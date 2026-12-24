@@ -1026,7 +1026,7 @@ export class Daemon {
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.settingsRepositories(),
       'agents.models': ({ agent }) => {
-        if (agent !== 'claude' && agent !== 'codex')
+        if (agent !== 'claude' && agent !== 'codex' && agent !== 'gemini')
           throw new RpcError('Unknown model provider', 'invalid');
         const settings = this.config.agents[agent];
         if (!settings) throw new RpcError('Unknown agent', 'invalid');

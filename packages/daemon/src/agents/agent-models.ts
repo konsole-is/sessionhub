@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { z } from 'zod';
 import {
+  DEFAULT_AGENTS,
   FrameDecoder,
   VERSION,
   claudeCommand,
@@ -11,7 +12,7 @@ import {
   type ResultOf,
 } from '@sessionhub/protocol';
 import { literalFolder } from '../config.ts';
-import { commandFor } from '../processes/command.ts';
+import { commandFor, run } from '../processes/command.ts';
 import { spawnTree, stopTree } from '../processes/stop-tree.ts';
 import { childEnv } from '../sessions/child-process.ts';
 
@@ -60,11 +61,33 @@ export async function listAgentModels(
   agent: string,
   env: NodeJS.ProcessEnv,
   {
-    command = agent,
+    command = agent === 'gemini' ? DEFAULT_AGENTS.gemini!.command : agent,
     shell,
     timeout = 10000,
   }: { command?: string; shell?: string; timeout?: number } = {},
 ): Promise<ResultOf<'agents.models'>> {
+  const models = new Map<string, string>();
+  const add = (value: string, label: string) => {
+    const name = modelNameSchema.safeParse(value);
+    if (name.success && !models.has(name.data)) models.set(name.data, label.trim() || name.data);
+  };
+  if (agent === 'gemini') {
+    if (command !== DEFAULT_AGENTS.gemini!.command)
+      throw new RpcError('Cannot determine the model source outside a session.', 'unavailable');
+    const { stdout } = await run('agy', ['models'], {
+      cwd: env.HOME || homedir(),
+      env: childEnv(env),
+      timeout,
+    }).catch(() => {
+      throw new RpcError('Could not load models from Antigravity.', 'unavailable');
+    });
+    for (const line of stdout.split(/\r?\n/)) {
+      const match = /^(gemini-[^\s]+)\t+(.+)$/.exec(line);
+      if (match) add(match[1]!, match[2]!);
+    }
+    if (!models.size) throw new RpcError('Antigravity listed no Gemini models.', 'unavailable');
+    return Array.from(models, ([value, label]) => ({ value, label }));
+  }
   if (agent !== 'claude' && agent !== 'codex')
     throw new RpcError('Unknown model provider', 'invalid');
 
@@ -99,11 +122,6 @@ export async function listAgentModels(
   });
   const input = child.stdin!;
   const output = child.stdout!;
-  const models = new Map<string, string>();
-  const add = (value: string, label: string) => {
-    const name = modelNameSchema.safeParse(value);
-    if (name.success && !models.has(name.data)) models.set(name.data, label.trim() || name.data);
-  };
   const send = (request: unknown) => input.write(JSON.stringify(request) + '\n');
   let timer: NodeJS.Timeout | undefined;
   try {

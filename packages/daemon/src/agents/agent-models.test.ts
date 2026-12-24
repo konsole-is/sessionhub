@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { expect, it } from 'vitest';
+import { writeProgram } from '../../test/fake-program.ts';
 import { listAgentModels } from './agent-models.ts';
 
 /** Put a test CLI on PATH that answers one JSON message at a time. */
@@ -92,3 +93,35 @@ it.each(['PATH=/opt/work/bin:$PATH codex', 'codex --remote=unix:///x', 'codex --
     });
   },
 );
+
+function withAgy(script: string) {
+  const home = mkdtempSync(join(tmpdir(), 'models-'));
+  writeProgram(home, 'agy', script);
+  return { ...process.env, HOME: home, PATH: home + delimiter + process.env.PATH };
+}
+
+it('reads distinct Gemini model IDs and labels from agy models outside the repository', async () => {
+  const env = withAgy(`
+    test "$*" = models && test . -ef "$HOME" || exit 1
+    printf 'Loading…\\nother\\tOther\\ngemini-pro\\tGemini Pro\\ngemini-fast\\tFast\\ngemini-pro\\tDuplicate\\n'
+  `);
+  expect(await listAgentModels('gemini', env)).toEqual([
+    { value: 'gemini-pro', label: 'Gemini Pro' },
+    { value: 'gemini-fast', label: 'Fast' },
+  ]);
+});
+
+it.each(['exit 1', 'echo Loading…', "printf 'gemini-a\\tA\\n'; exit 1"])(
+  'reports unavailable when agy models fails (%s)',
+  async (script) => {
+    await expect(listAgentModels('gemini', withAgy(script))).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+  },
+);
+
+it('skips model discovery for a custom Gemini command', async () => {
+  await expect(
+    listAgentModels('gemini', withAgy("printf 'gemini-a\\tA\\n'"), { command: 'gemini' }),
+  ).rejects.toMatchObject({ code: 'unavailable' });
+});

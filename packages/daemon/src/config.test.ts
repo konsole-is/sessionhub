@@ -18,6 +18,40 @@ import { defaultConfig } from '@sessionhub/protocol';
 import { expandHome, fillTemplate, literalFolder, loadConfig, saveConfig } from './config.ts';
 
 describe('loadConfig', () => {
+  it.each([{ command: 'gemini' }, { command: 'gemini', resume: null, model: '--model {model}' }])(
+    'upgrades the stock Gemini profile once and keeps later edits (%j)',
+    (gemini) => {
+      const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+      const other = { command: 'my-agent', extra: 1 };
+      writeFileSync(file, JSON.stringify({ agents: { gemini, other }, defaultAgent: 'other' }));
+      const config = loadConfig(file);
+      expect(config.agents.gemini?.command).toBe('agy --server');
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
+        defaultAgent: 'other',
+        agents: { gemini: { command: 'agy --server' }, other },
+      });
+      config.agents.gemini = { command: 'gemini', resume: null };
+      saveConfig(file, config);
+      expect(loadConfig(file).agents.gemini?.command).toBe('gemini');
+    },
+  );
+
+  it.each([
+    undefined,
+    { command: 'my-gemini' },
+    { command: 'gemini', resume: 'restore {id}' },
+    { command: 'gemini', model: '-m {model}' },
+    { command: 'gemini', defaultModel: 'my-choice' },
+    { command: 'gemini', prompt: '{prompt}' },
+    { command: 'gemini', extra: 'custom' },
+  ])('keeps an edited or removed Gemini profile (%j)', (gemini) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+    const original = JSON.stringify({ agents: { gemini } });
+    writeFileSync(file, original);
+    expect(loadConfig(file).agents.gemini?.command).toBe(gemini?.command);
+    expect(readFileSync(file, 'utf8')).toBe(original);
+  });
+
   it('loads a file whose shortcuts hold a value of the wrong type', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
     writeFileSync(file, JSON.stringify({ editor: 'zed {file}', shortcuts: { archive: false } }));

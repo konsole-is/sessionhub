@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { waitingFifo } from '../../test/helpers.ts';
+import { geminiPreparer } from './gemini-trust.ts';
 import { preparerFor, type WorktreePreparer } from './worktree-preparers.ts';
 
 let home: string;
@@ -92,7 +93,7 @@ describe('preparerFor', () => {
     const lock = `${file}.lock`;
     mkdirSync(lock);
     let unchanged = true;
-    const trust = preparer('gemini').trust(mainCheckout, worktree, null, () => unchanged);
+    const trust = geminiPreparer.trust(mainCheckout, worktree, null, () => unchanged);
     unchanged = false;
     rmdirSync(lock);
     await trust;
@@ -100,10 +101,10 @@ describe('preparerFor', () => {
     expect(existsSync(lock)).toBe(false);
   });
 
-  it('has a preparer for claude, codex and gemini only', () => {
+  it('has a preparer for Claude and Codex only', () => {
     expect(preparerFor('claude')).not.toBeNull();
     expect(preparerFor('codex')).not.toBeNull();
-    expect(preparerFor('gemini')).not.toBeNull();
+    expect(preparerFor('gemini')).toBeNull();
     expect(preparerFor('aider')).toBeNull();
   });
 
@@ -111,9 +112,8 @@ describe('preparerFor', () => {
     expect(preparer('claude').extraCopyFiles).toContain('.claude/settings.local.json');
   });
 
-  it('codex and gemini name no extra files', () => {
+  it('Codex names no extra files', () => {
     expect(preparer('codex').extraCopyFiles).toEqual([]);
-    expect(preparer('gemini').extraCopyFiles).toEqual([]);
   });
 });
 
@@ -121,7 +121,7 @@ describe('a trust record that is not a regular file', () => {
   it.skipIf(process.platform === 'win32')('is not opened when it is a FIFO', async () => {
     const { fifo, opened } = waitingFifo();
     vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', fifo);
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(await opened()).toBe(false);
   });
 
@@ -493,7 +493,7 @@ describe('gemini', () => {
 
   it('trusts the worktree when the main checkout is trusted', async () => {
     write(trustedFolders(), JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }));
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(readJson(trustedFolders())).toEqual({
       [mainCheckout]: 'TRUST_FOLDER',
       [key(worktree)]: 'TRUST_FOLDER',
@@ -502,7 +502,7 @@ describe('gemini', () => {
 
   it('counts a TRUST_PARENT rule of a folder inside the main checkout', async () => {
     write(trustedFolders(), JSON.stringify({ [join(mainCheckout, 'docs')]: 'TRUST_PARENT' }));
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(readJson(trustedFolders())[key(worktree)]).toBe('TRUST_FOLDER');
   });
 
@@ -514,7 +514,7 @@ describe('gemini', () => {
       [mainCheckout]: 'DO_NOT_TRUST',
     });
     write(trustedFolders(), content);
-    await preparer('gemini').trust(mainCheckout, elsewhere, null);
+    await geminiPreparer.trust(mainCheckout, elsewhere, null);
     expect(read(trustedFolders())).toBe(content);
   });
 
@@ -524,7 +524,7 @@ describe('gemini', () => {
       [worktree]: 'DO_NOT_TRUST',
     });
     write(trustedFolders(), content);
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(read(trustedFolders())).toBe(content);
   });
 
@@ -536,7 +536,7 @@ describe('gemini', () => {
       [join(home, 'worktrees')]: 'DO_NOT_TRUST',
     });
     write(trustedFolders(), content);
-    await preparer('gemini').trust(mainCheckout, dotted, null);
+    await geminiPreparer.trust(mainCheckout, dotted, null);
     expect(read(trustedFolders())).toBe(content);
   });
 
@@ -548,7 +548,7 @@ describe('gemini', () => {
       [mainCheckout]: 'DO_NOT_TRUST',
     });
     write(trustedFolders(), content);
-    await preparer('gemini').trust(mainCheckout, elsewhere, null);
+    await geminiPreparer.trust(mainCheckout, elsewhere, null);
     expect(read(trustedFolders())).toBe(content);
   });
 
@@ -560,7 +560,7 @@ describe('gemini', () => {
         [relativeKey]: 'TRUST_FOLDER',
       });
       write(trustedFolders(), content);
-      await preparer('gemini').trust(mainCheckout, worktree, null);
+      await geminiPreparer.trust(mainCheckout, worktree, null);
       expect(read(trustedFolders())).toBe(content);
     },
   );
@@ -569,7 +569,7 @@ describe('gemini', () => {
     const elsewhere = join(home, 'worktrees', 'repo-1a2b3c4d');
     mkdirSync(elsewhere, { recursive: true });
     write(trustedFolders(), JSON.stringify({ [`${mainCheckout}/`]: 'TRUST_FOLDER' }));
-    await preparer('gemini').trust(mainCheckout, elsewhere, null);
+    await geminiPreparer.trust(mainCheckout, elsewhere, null);
     expect(readJson(trustedFolders())).toEqual({
       [`${mainCheckout}/`]: 'TRUST_FOLDER',
       [key(elsewhere)]: 'TRUST_FOLDER',
@@ -580,7 +580,7 @@ describe('gemini', () => {
     const content = JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' });
     write(trustedFolders(), content);
     mkdirSync(`${trustedFolders()}.lock`);
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(read(trustedFolders())).toBe(content);
     expect(existsSync(`${trustedFolders()}.lock`)).toBe(true);
   });
@@ -591,9 +591,7 @@ describe('gemini', () => {
       write(trustedFolders(), JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }));
       chmodSync(join(home, '.gemini'), 0o555);
       try {
-        await expect(preparer('gemini').trust(mainCheckout, worktree, null)).rejects.toThrow(
-          /EACCES/,
-        );
+        await expect(geminiPreparer.trust(mainCheckout, worktree, null)).rejects.toThrow(/EACCES/);
       } finally {
         chmodSync(join(home, '.gemini'), 0o755);
       }
@@ -602,7 +600,7 @@ describe('gemini', () => {
 
   it('releases the lock of Gemini after it writes', async () => {
     write(trustedFolders(), JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }));
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(readJson(trustedFolders())[key(worktree)]).toBe('TRUST_FOLDER');
     expect(existsSync(`${trustedFolders()}.lock`)).toBe(false);
   });
@@ -610,7 +608,7 @@ describe('gemini', () => {
   it('a file that does not parse is left unchanged', async () => {
     const content = `{\n  // mine\n  "${inQuotes(mainCheckout)}": "TRUST_FOLDER"\n}\n`;
     write(trustedFolders(), content);
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(read(trustedFolders())).toBe(content);
   });
 
@@ -618,7 +616,7 @@ describe('gemini', () => {
     const file = join(home, 'elsewhere', 'trusted.json');
     vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', file);
     write(file, JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }));
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(readJson(file)[key(worktree)]).toBe('TRUST_FOLDER');
   });
 
@@ -629,7 +627,7 @@ describe('gemini', () => {
       join(geminiHome, '.gemini', 'trustedFolders.json'),
       JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }),
     );
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(readJson(file)[key(worktree)]).toBe('TRUST_FOLDER');
   });
 
@@ -639,18 +637,18 @@ describe('gemini', () => {
       join(configDir, 'trustedFolders.json'),
       JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }),
     );
-    await preparer('gemini').trust(mainCheckout, worktree, configDir);
+    await geminiPreparer.trust(mainCheckout, worktree, configDir);
     expect(readJson(file)[key(worktree)]).toBe('TRUST_FOLDER');
   });
 
   it.skipIf(windowsLacks('file modes'))('keeps the mode of the file', async () => {
     write(trustedFolders(), JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }), 0o640);
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(statSync(trustedFolders()).mode & 0o777).toBe(0o640);
   });
 
   it('creates no file when there is none', async () => {
-    await preparer('gemini').trust(mainCheckout, worktree, null);
+    await geminiPreparer.trust(mainCheckout, worktree, null);
     expect(existsSync(trustedFolders())).toBe(false);
   });
 });

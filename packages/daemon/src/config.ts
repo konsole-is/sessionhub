@@ -12,7 +12,8 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep, win32 } from 'node:path';
-import { configSchema, defaultConfig, type Config } from '@sessionhub/protocol';
+import { z } from 'zod';
+import { configSchema, DEFAULT_AGENTS, defaultConfig, type Config } from '@sessionhub/protocol';
 
 /** Replaces a leading `~` with the home folder. */
 export function expandHome(path: string, home = homedir()): string {
@@ -46,12 +47,30 @@ export function literalFolder(
   return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
 }
 
+const legacyGemini = z.looseObject({
+  geminiMigrated: z.never().optional(),
+  agents: z.looseObject({
+    gemini: z.strictObject({
+      command: z.literal('gemini'),
+      resume: z.null().optional(),
+      model: z.literal('--model {model}').optional(),
+    }),
+  }),
+});
+
+/** Upgrade only the original Gemini entry. A later choice of the same command belongs to the owner. */
 export function loadConfig(file: string): Config {
   if (!existsSync(file)) return defaultConfig();
   const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown;
   const parsed = configSchema.safeParse(raw);
   if (!parsed.success) {
     throw new Error(`the configuration in ${file} is not valid: ${parsed.error.message}`);
+  }
+  const legacy = legacyGemini.safeParse(raw);
+  if (legacy.success) {
+    const gemini = { ...DEFAULT_AGENTS.gemini! };
+    writeConfig(file, { ...legacy.data, agents: { ...legacy.data.agents, gemini } });
+    parsed.data.agents.gemini = gemini;
   }
   return parsed.data;
 }
@@ -62,19 +81,23 @@ export function loadConfig(file: string): Config {
  */
 export function saveConfig(file: string, config: Config): Config {
   const parsed = configSchema.parse(config);
+  writeConfig(file, parsed);
+  return parsed;
+}
+
+function writeConfig(file: string, config: object): void {
   // A rename onto a symlink would replace the link with a plain file.
   const target = followLinks(file);
   mkdirSync(dirname(target), { recursive: true });
   // The daemon watches the file and reads it on each change, so it must never see half of it.
   const temporary = `${target}.${process.pid}.tmp`;
   try {
-    writeFileSync(temporary, JSON.stringify(parsed, null, 2) + '\n');
+    writeFileSync(temporary, JSON.stringify({ ...config, geminiMigrated: true }, null, 2) + '\n');
     if (existsSync(target)) chmodSync(temporary, statSync(target).mode & 0o777);
     renameSync(temporary, target);
   } finally {
     rmSync(temporary, { force: true });
   }
-  return parsed;
 }
 
 /** The file that a chain of symlinks ends at, also when that file does not exist yet. */

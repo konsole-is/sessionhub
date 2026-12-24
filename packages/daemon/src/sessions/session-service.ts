@@ -19,12 +19,14 @@ import {
   addAgentArguments,
   claudeCommand,
   codexCommand,
+  DEFAULT_AGENTS,
   modelTemplate,
   RpcError,
   resolveWorktreeSettings,
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { GeminiServer } from '../agents/gemini-server.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
@@ -333,6 +335,7 @@ export class SessionService {
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
+  private readonly geminiServer = new GeminiServer();
   private readonly recordPermissionAnswer: NonNullable<
     SessionServiceOptions['recordPermissionAnswer']
   >;
@@ -551,6 +554,8 @@ export class SessionService {
     const placing = (async () => {
       const originalFolder = siblingOf ? captureFolder(folder) : undefined;
       const originalLayout = siblingOf ? gitLayout(folder) : null;
+      if (agent === 'gemini' && agentConfig.command === DEFAULT_AGENTS.gemini!.command)
+        await this.geminiServer.ensure(this.env);
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // A sibling reserves the checkout at insertion and transfers the marker at launch.
@@ -1630,6 +1635,13 @@ export class SessionService {
       if (origin && current.state === 'ended') this.checkIndependentStart(origin);
       if (origin) this.reopening.set(sessionId, origin);
       try {
+        if (
+          session.agent === 'gemini' &&
+          (agentSessionId && agentConfig?.resume
+            ? agentConfig.resume === DEFAULT_AGENTS.gemini!.resume
+            : agentConfig?.command === DEFAULT_AGENTS.gemini!.command)
+        )
+          await this.geminiServer.ensure(this.env);
         if (agentTerminal) {
           // The shell of an agent that exited stays open.
           this.host.kill(agentTerminal.id);

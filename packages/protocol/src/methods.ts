@@ -585,7 +585,7 @@ export interface Methods {
    */
   'repositories.list': { params: Record<string, never>; result: RepositoryRow[] };
   'agents.models': {
-    params: { agent: 'claude' | 'codex' };
+    params: { agent: 'claude' | 'codex' | 'gemini' };
     result: Array<{ value: string; label: string }>;
   };
   'config.get': { params: Record<string, never>; result: Config };

@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_AGENTS,
   PROJECT_CHANGED_NOTE,
   PROJECT_RULE,
   type Config,
@@ -27,7 +28,7 @@ import {
   type SessionAlert,
 } from '@sessionhub/protocol';
 import { connectToDaemon, requireProof, resolvePaths, type Paths } from '@sessionhub/protocol/node';
-import { geminiPreparer } from '../src/agents/gemini-trust.ts';
+import { claudePreparer } from '../src/agents/claude-trust.ts';
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
@@ -3573,6 +3574,169 @@ describe('daemon over its socket', () => {
       await waitForAgentArgs(() => daemon.host.buffer(terminal!.id));
       return daemon.host.buffer(terminal!.id);
     };
+
+    describe('Gemini in Antigravity', () => {
+      const launchArgs = async (sessionId: string) => {
+        const [terminal] = await client.request('terminals.list', { sessionId });
+        const args = await waitForAgentArgs(() => daemon.host.buffer(terminal!.id));
+        const settings = args.indexOf('--settings');
+        if (settings !== -1) args.splice(settings, 2);
+        return args;
+      };
+      const useGemini = async (defaultModel?: string) => {
+        writeProgram(
+          home,
+          'agy',
+          `
+          case "$*" in
+            --version) echo 1.6.3 ;;
+            "server status")
+              if test -f "$HOME/status"; then cat "$HOME/status"; else echo 'Status: inactive'; fi ;;
+            "server start")
+              test -z "$SESSIONHUB_SESSION$SESSIONHUB_PROCESS_OWNER$SESSIONHUB_MCP_TOKEN" || exit 1
+              echo start >> "$HOME/starts"
+              if test -f "$HOME/fail"; then echo 'could not bind' >&2; exit 1; fi
+              printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n' > "$HOME/status"
+              if test -f "$HOME/race"; then exit 1; fi ;;
+            models) printf 'gemini-pro\\tPro\\n' ;;
+            *--server*) exec ${fakeAgentCommand} "$@" ;;
+            *) echo "$*" >> "$HOME/unexpected"; exit 1 ;;
+          esac
+        `,
+        );
+        await restartDaemon(undefined, {
+          env: {
+            ...daemonEnv(),
+            PATH: home + delimiter + process.env.PATH,
+            SESSIONHUB_SESSION: 'other',
+            SESSIONHUB_MCP_TOKEN: 'other',
+            SESSIONHUB_PROCESS_OWNER: 'other',
+          },
+        });
+        await setConfig({
+          agents: { gemini: { ...DEFAULT_AGENTS.gemini!, defaultModel } },
+          defaultAgent: 'gemini',
+        });
+      };
+
+      it('shares one local start and passes each prompt and requested model as a single argument', async () => {
+        await useGemini('gemini-fast');
+        const prompt = "Check '$HOME'\nand $(echo hello).";
+        const [first, second] = await Promise.all([
+          daemon.sessions.create({ cwd: repo, prompt, model: 'gemini-pro' }),
+          daemon.sessions.create({ cwd: repo }),
+        ]);
+        expect(await launchArgs(first.id)).toEqual([
+          '--server',
+          '--model',
+          'gemini-pro',
+          '--prompt-interactive',
+          prompt,
+        ]);
+        expect(await launchArgs(second.id)).toEqual(['--server', '--model', 'gemini-fast']);
+        expect(readFileSync(join(home, 'starts'), 'utf8').trim()).toBe('start');
+        expect(await client.request('agents.models', { agent: 'gemini' })).toEqual([
+          { value: 'gemini-pro', label: 'Pro' },
+        ]);
+      });
+
+      it('reuses the local server and restores the saved conversation after a server restart', async () => {
+        await useGemini();
+        writeFileSync(
+          join(home, 'status'),
+          'Status: running\nMode: local\nVersion: 1.6.3\nAuth: ok\n',
+        );
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        expect(await launchArgs(id)).toEqual(['--server']);
+        expect(existsSync(join(home, 'starts'))).toBe(false);
+        await daemon.sessions.stop(id);
+        daemon.store.updateSession(id, { agentSessionId: 'original' });
+        rmSync(join(home, 'status'));
+        writeFileSync(join(home, 'race'), '');
+        await daemon.sessions.reopen(id);
+        expect(await launchArgs(id)).toEqual(['--server', '--conversation', 'original']);
+        expect(existsSync(join(home, 'starts'))).toBe(true);
+        expect(existsSync(join(home, 'unexpected'))).toBe(false);
+      });
+
+      it('reports server failure before creating a worktree and permits retry', async () => {
+        await useGemini();
+        await setConfig({
+          worktrees: {
+            ...(await client.request('config.get', {})).worktrees,
+            startSessionsInWorktree: true,
+          },
+        });
+        writeFileSync(join(home, 'fail'), '');
+        await expect(client.request('sessions.create', { cwd: repo })).rejects.toMatchObject({
+          code: 'gemini_server_failed',
+          message: expect.stringContaining('could not bind'),
+        });
+        expect(daemon.sessions.list()).toHaveLength(0);
+        expect(readdirSync(home).filter((name) => name.startsWith('repo-'))).toEqual([]);
+        rmSync(join(home, 'fail'));
+        const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+        expect(cwd).not.toBe(repo);
+        expect(await launchArgs(id)).toEqual(['--server']);
+      });
+
+      it.each(['Mode: remote\nVersion: 1.6.3', 'Mode: local\nVersion: 0.1.0', ''])(
+        'leaves an incompatible running server alone (%s)',
+        async (mode) => {
+          await useGemini();
+          writeFileSync(join(home, 'status'), 'Status: running\n' + mode + '\nAuth: ok\n');
+          await expect(daemon.sessions.create({ cwd: repo })).rejects.toMatchObject({
+            code: 'gemini_server_failed',
+          });
+          expect(existsSync(join(home, 'starts'))).toBe(false);
+          expect(existsSync(join(home, 'unexpected'))).toBe(false);
+        },
+      );
+
+      it('refuses to attach when the server rejects the client', async () => {
+        await useGemini();
+        writeFileSync(
+          join(home, 'status'),
+          'Status: running\nMode: local\nVersion: 1.6.3\nAuth: failed\n',
+        );
+        await expect(daemon.sessions.create({ cwd: repo })).rejects.toMatchObject({
+          code: 'gemini_server_failed',
+        });
+        expect(existsSync(join(home, 'starts'))).toBe(false);
+      });
+
+      it('refuses an untrusted review before starting a server', async () => {
+        await useGemini();
+        await expect(
+          daemon.sessions.create({ cwd: repo }, 'owner', { untrustedCode: true }),
+        ).rejects.toMatchObject({ code: 'invalid' });
+        expect(existsSync(join(home, 'starts'))).toBe(false);
+      });
+
+      it('leaves legacy trust files and custom Gemini commands alone', async () => {
+        const file = join(home, 'trustedFolders.json');
+        const original = JSON.stringify({ [repo]: 'TRUST_FOLDER' });
+        writeFileSync(file, original);
+        vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', file);
+        try {
+          await useGemini();
+          await setConfig({
+            agents: { gemini: { command: fakeAgentCommand, resume: null } },
+            worktrees: {
+              ...(await client.request('config.get', {})).worktrees,
+              startSessionsInWorktree: true,
+            },
+          });
+          const session = await daemon.sessions.create({ cwd: repo });
+          expect(session.cwd).not.toBe(repo);
+          expect(await agentArgs(session.id)).toContain('args: []');
+          expect(readFileSync(file, 'utf8')).toBe(original);
+          expect(existsSync(join(home, 'starts'))).toBe(false);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      });
+    });
 
     it('keeps one scrollback flag from the Codex model on start and resume', async () => {
       const command = `${fakeCodex(home)} ${fakeAgent}`;
@@ -9344,7 +9508,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       expect(readFileSync(marker, 'utf8')).toBe('previous-owner\n');
     });
 
-    const holdGeminiTrustLock = async () => {
+    const prepareTrustWait = async () => {
       const folders: string[] = [];
       await restartDaemon(() => {}, { processFolders: async () => folders });
       await turnOn();
@@ -9352,85 +9516,66 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       await setConfig({
         agents: {
           fake: { command: fakeAgentCommand, resume: null },
-          gemini: { command: fakeAgentCommand, resume: null },
+          claude: { command: fakeAgentCommand, resume: null },
         },
       });
-      const file = join(home, 'trustedFolders.json');
-      const lock = file + '.lock';
-      const original = JSON.stringify({ [realpathSync(repo)]: 'TRUST_FOLDER' });
-      writeFileSync(file, original);
-      mkdirSync(lock);
-      vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', file);
-      const trust = geminiPreparer.trust.bind(geminiPreparer);
-      return { folders, caller, file, lock, original, trust };
+      return { folders, caller };
     };
 
     it.each(['regular', 'sibling'])(
-      'stops a %s launch while Gemini waits for its trust lock',
+      'stops a %s launch while the trust check waits',
       async (kind) => {
-        const { caller, file, lock, original, trust } = await holdGeminiTrustLock();
+        const { caller } = await prepareTrustWait();
         const writes = vi.spyOn(daemon.host, 'write');
-        const waitForExit = daemon.host.waitForExit.bind(daemon.host);
         let stop: Promise<void> | undefined;
-        vi.spyOn(geminiPreparer, 'trust').mockImplementationOnce((...args) => {
-          const waiting = trust(...args);
-          vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (...args) => {
-            await waiting;
-            await waitForExit(...args);
-          });
-          const session = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
-          stop = daemon.sessions.stop(session.id);
-          rmSync(lock, { recursive: true });
-          return waiting;
-        });
-        try {
-          const start = daemon.sessions.create(
-            { cwd: repo, agent: 'gemini', prompt: 'Check the import.' },
-            'agent',
-            kind === 'sibling' ? { siblingOf: caller.id } : {},
-          );
-          if (kind === 'sibling') await expect(start).rejects.toThrow(/cancelled/i);
-          else await expect(start).resolves.toMatchObject({ state: 'ended' });
-          expect(stop).toBeDefined();
-          await stop;
-          expect(readFileSync(file, 'utf8')).toBe(original);
-          expect(writes).not.toHaveBeenCalled();
-        } finally {
-          vi.unstubAllEnvs();
-        }
+        let trusted = false;
+        vi.spyOn(claudePreparer, 'trust').mockImplementationOnce(
+          async (_main, _cwd, _dir, mayTrust, afterWait) => {
+            const session = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+            stop = daemon.sessions.stop(session.id);
+            if (await afterWait?.()) trusted = !!mayTrust?.();
+          },
+        );
+        const start = daemon.sessions.create(
+          { cwd: repo, agent: 'claude', prompt: 'Check the import.' },
+          'agent',
+          kind === 'sibling' ? { siblingOf: caller.id } : {},
+        );
+        if (kind === 'sibling') await expect(start).rejects.toThrow(/cancelled/i);
+        else await expect(start).resolves.toMatchObject({ state: 'ended' });
+        expect(stop).toBeDefined();
+        await stop;
+        expect(trusted).toBe(false);
+        expect(writes).not.toHaveBeenCalled();
       },
     );
 
     it.each(['released', 'timed out', 'still free'])(
-      'rechecks occupancy for a sibling launch after waiting for the Gemini trust lock (%s)',
+      'rechecks occupancy for a sibling launch after a trust check waits (%s)',
       async (outcome) => {
-        const { folders, caller, file, lock, original, trust } = await holdGeminiTrustLock();
-        vi.spyOn(geminiPreparer, 'trust').mockImplementationOnce((...args) => {
-          const waiting = trust(...args);
-          if (outcome !== 'still free') folders.push(args[1]);
-          if (outcome !== 'timed out') rmSync(lock, { recursive: true });
-          return waiting;
-        });
+        const { folders, caller } = await prepareTrustWait();
+        let trusted = false;
+        vi.spyOn(claudePreparer, 'trust').mockImplementationOnce(
+          async (_main, cwd, _dir, mayTrust, afterWait) => {
+            if (outcome !== 'still free') folders.push(cwd);
+            if ((await afterWait?.()) && outcome !== 'timed out') trusted = !!mayTrust?.();
+          },
+        );
         const writes = vi.spyOn(daemon.host, 'write');
-        try {
-          const start = daemon.sessions.create({ cwd: repo, agent: 'gemini' }, 'agent', {
-            siblingOf: caller.id,
-          });
-          if (outcome === 'still free') {
-            const sibling = await start;
-            expect(writes).toHaveBeenCalled();
-            expect(readFileSync(file, 'utf8')).not.toBe(original);
-            expect(sibling.cwd).not.toBe(caller.cwd);
-            return;
-          }
-          await expect(start).rejects.toThrow(/cancelled/i);
-          expect(writes).not.toHaveBeenCalled();
-          expect(readFileSync(file, 'utf8')).toBe(original);
-          expect(existsSync(lock)).toBe(outcome === 'timed out');
-          expect(existsSync(join(folders[0]!, 'restore.go'))).toBe(true);
-        } finally {
-          vi.unstubAllEnvs();
+        const start = daemon.sessions.create({ cwd: repo, agent: 'claude' }, 'agent', {
+          siblingOf: caller.id,
+        });
+        if (outcome === 'still free') {
+          const sibling = await start;
+          expect(writes).toHaveBeenCalled();
+          expect(trusted).toBe(true);
+          expect(sibling.cwd).not.toBe(caller.cwd);
+          return;
         }
+        await expect(start).rejects.toThrow(/cancelled/i);
+        expect(writes).not.toHaveBeenCalled();
+        expect(trusted).toBe(false);
+        expect(existsSync(join(folders[0]!, 'restore.go'))).toBe(true);
       },
     );
 
