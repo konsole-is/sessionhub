@@ -1666,6 +1666,25 @@ export class Store {
     return Number(result?.id ?? 0);
   }
 
+  discardUnsentComment(threadId: number, privateId: number | null, created: boolean): void {
+    this.transaction(() => {
+      if (privateId !== null)
+        this.db
+          .prepare(
+            'DELETE FROM messages WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
+          )
+          .run(threadId, privateId);
+      if (created)
+        this.db
+          .prepare(
+            `DELETE FROM threads WHERE id = ? AND NOT EXISTS (
+              SELECT 1 FROM messages WHERE thread_id = ? AND author <> 'host'
+            )`,
+          )
+          .run(threadId, threadId);
+    });
+  }
+
   addAgentReply(
     commentId: number,
     reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,

@@ -1093,8 +1093,8 @@ export class ReviewSessionService {
   }
 
   /**
-   * Asks the review session to propose comments for the whole pull request. False when its
-   * agent does not run; the review then records no request.
+   * Asks the review session to propose comments for the whole pull request.
+   * Returns false if delivery cannot be confirmed.
    */
   async propose(sessionId: string): Promise<ResultOf<'reviews.propose'>> {
     const review = this.reviewOf(sessionId);
@@ -1105,13 +1105,16 @@ export class ReviewSessionService {
       this.store.reviewComments(sessionId),
     );
     const label = { from: 'owner', purpose: 'a request to propose review comments' } as const;
-    if (!this.sessions.sendToAgent(sessionId, message, { label })) return false;
-    this.store.updateReview(sessionId, {
-      proposedOnce: true,
-      suggestions: { state: 'asked', at: Date.now(), found: 0 },
+    return this.sessions.deliverToAgent(sessionId, message, {
+      label,
+      onSubmitted: () => {
+        this.store.updateReview(sessionId, {
+          proposedOnce: true,
+          suggestions: { state: 'asked', at: Date.now(), found: 0 },
+        });
+        this.notifier.changed('reviews', sessionId);
+      },
     });
-    this.notifier.changed('reviews', sessionId);
-    return true;
   }
 
   /**

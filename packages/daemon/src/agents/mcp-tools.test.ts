@@ -951,7 +951,7 @@ describe('McpTools send_to_session', () => {
     store.insertSession(sessionRecord({ id: 'g', title: 'Grandchild', parentId: 'c' }));
     store.insertSession(sessionRecord({ id: 'x', title: 'Other work' }));
     vi.spyOn(sessions, 'refreshAgents').mockResolvedValue();
-    const send = vi.spyOn(sessions, 'sendToAgent').mockReturnValue(true);
+    const send = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(true);
     return { ...context, send };
   }
   const as = (id: string) => ({ sessionEnv: id, parentPid: 0 });
@@ -1036,10 +1036,22 @@ describe('McpTools send_to_session', () => {
 
   it('fails and adds no activity when the target agent does not run', async () => {
     const { store, tools, send } = family();
-    send.mockReturnValue(false);
+    send.mockResolvedValue(false);
     await expect(tools.call(as('c'), 'send_to_session', { text: 'Done.' })).rejects.toThrow(
-      /does not run/,
+      /Could not confirm delivery/,
     );
+    expect(store.activityOf(['c', 'p'])).toEqual([]);
+  });
+
+  it('reports a late delivery refusal without adding success activity', async () => {
+    const { store, send, tools } = family();
+    const delivery = Promise.withResolvers<boolean>();
+    send.mockReturnValue(delivery.promise);
+    const call = tools.call(as('c'), 'send_to_session', { text: 'Done.' });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(store.activityOf(['c', 'p'])).toEqual([]);
+    delivery.resolve(false);
+    await expect(call).rejects.toMatchObject({ code: 'invalid' });
     expect(store.activityOf(['c', 'p'])).toEqual([]);
   });
 

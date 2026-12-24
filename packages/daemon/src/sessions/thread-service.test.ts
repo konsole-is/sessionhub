@@ -24,8 +24,8 @@ class FakeHost extends EventEmitter {
     return this.alive.has(id);
   }
 
-  pid(): null {
-    return null;
+  pid(): number {
+    return 10;
   }
 
   shellIdentity(): null {
@@ -97,6 +97,11 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
   const config = () => defaultConfig();
   const sessionService = new SessionService({
     store,
+    readProcesses: async () => [
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'wrapper' },
+      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'agy' },
+    ],
     host: host as unknown as TerminalHost,
     notifier,
     config,
@@ -231,6 +236,93 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     await expect(threads.create({ ...comment, body: 'Fix it' })).rejects.toThrow(/no running/);
     expect(host.written).toEqual([]);
     expect(store.threadsOf('A')).toEqual([]);
+  });
+
+  it('leaves no new thread when a live process check finds an indirect agy launch', async () => {
+    const { threads, reopen, host, store, sessionService } = setup([{ id: 'A' }], []);
+    reopen('A');
+    sessionService['launches'].set('term-A', { command: 'wrapper', hasMessageRule: false });
+    await expect(
+      threads.create({
+        sessionId: 'A',
+        root: '/r',
+        path: 'b.go',
+        fromLine: 1,
+        toLine: 1,
+        body: 'Fix it',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(host.written).toEqual([]);
+    expect(store.threadsOf('A')).toEqual([]);
+  });
+
+  it.each(['reply', 'discussion', 'fix'])(
+    'keeps the existing thread intact on late %s refusal',
+    async (mode) => {
+      const { threads, copyOf, reopen, host, store, sessionService } = withItem(
+        [{ id: 'A' }],
+        ['A'],
+      );
+      reopen('A');
+      sessionService['launches'].set('term-A', { command: 'wrapper', hasMessageRule: false });
+      const id = copyOf['A']!;
+      const before = store.getThread(id);
+      const request =
+        mode === 'reply'
+          ? threads.reply(id, 'Why?')
+          : threads.ask({
+              key: KEY,
+              sessionId: 'A',
+              entry: { kind: 'thread', id: 'T1' },
+              body: 'Why?',
+              fix: mode === 'fix',
+            });
+      await expect(request).rejects.toMatchObject({ code: 'invalid' });
+      expect(store.getThread(id)).toEqual(before);
+      expect(store.hasDiscussion(KEY, 'T1')).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it('leaves a replacement question open when a fix waits for a draft', async () => {
+    const { threads, copyOf, reopen, store, sessionService, host } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const id = copyOf['A']!;
+    threads.askOwner('A', id, 'Rename it?');
+    sessionService.ownerTypes('term-A', 'draft');
+    const fix = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Go ahead.',
+      fix: true,
+    });
+    await vi.waitFor(() =>
+      expect(store.activityOf(['A']).some(({ text }) => text.includes('draft'))).toBe(true),
+    );
+    expect(store.getThread(id)?.messages.some((m) => m.body === 'Go ahead.')).toBe(false);
+    threads.askOwner('A', id, 'Delete it?');
+    sessionService.ownerTypes('term-A', '\r');
+    await expect(fix).rejects.toMatchObject({ code: 'invalid' });
+    expect(store.pendingQuestions('A')[0]?.question).toBe('Delete it?');
+    expect(store.getThread(id)?.fix).toBe(false);
+    expect(host.written.map(([, data]) => data)).toEqual(['draft', '\r']);
+  });
+
+  it('keeps the private reply reference when inbox delivery is uncertain', async () => {
+    const { threads, copyOf, reopen, store, sessionService, host } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const send = vi.fn(async (_text: string) => {
+      throw new Error('lost acknowledgment');
+    });
+    sessionService.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await expect(threads.reply(copyOf['A']!, 'Explain this')).rejects.toThrow(
+      'Could not confirm delivery',
+    );
+    const message = store.getThread(copyOf['A']!)!.messages.at(-1)!;
+    expect(message.body).toBe('Explain this');
+    expect(send.mock.calls[0]?.[0]).toContain('sessionhub comment -' + message.id);
+    expect(host.written).toEqual([]);
   });
 
   it('ignores the expected head of a new comment outside a review session', async () => {
@@ -601,7 +693,7 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     await threads.reply(thread!.id, 'Fix it', 'A');
     expect(authorsIn('B')).toEqual(['host', 'you']);
     expect(authorsIn('A')).toEqual(['host']);
-    expect(host.written.map(([terminal]) => terminal)).toEqual(['term-B']);
+    expect(host.written.map(([terminal]) => terminal)).toEqual(['term-B', 'term-B']);
     expect(thread!.id).toBe(copyOf['A']);
   });
 
@@ -611,12 +703,15 @@ describe('ThreadService.reply on a GitHub review thread', () => {
       const { threads, reopen, view, host } = setup([{ id: 'A' }], ['A']);
       reopen('A');
       const [thread] = await view('A');
-      await threads.reply(thread!.id, 'Fix it', 'A');
+      const delivery = threads.reply(thread!.id, 'Fix it', 'A');
+      await vi.advanceTimersByTimeAsync(0);
       expect(host.written).toHaveLength(1);
       expect(host.written[0]![1]).toContain('Fix it');
       expect(host.written[0]![1].endsWith('\r')).toBe(false);
       await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
       expect(host.written).toEqual([host.written[0], ['term-A', '\r']]);
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      await delivery;
     } finally {
       vi.useRealTimers();
     }
@@ -681,9 +776,13 @@ describe('ThreadService.reply on a GitHub review thread', () => {
       const { threads, reopen, view, host } = setup([{ id: 'A' }], ['A']);
       reopen('A');
       const [thread] = await view('A');
-      await threads.reply(thread!.id, 'Fix it', 'A');
+      const refusal = expect(threads.reply(thread!.id, 'Fix it', 'A')).rejects.toMatchObject({
+        code: 'invalid',
+      });
+      await vi.advanceTimersByTimeAsync(0);
       host.exit('term-A');
       await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      await refusal;
       expect(host.written).toHaveLength(1);
     } finally {
       vi.useRealTimers();

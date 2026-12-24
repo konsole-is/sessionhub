@@ -171,7 +171,7 @@ export class ThreadService {
     const review = this.store.review(params.sessionId);
     if (review && params.head !== undefined && params.head !== review.head)
       throw new RpcError(`the pinned head is ${review.head}, not ${params.head}`, 'outdated');
-    return this.store.transaction(() => {
+    return this.sendComment(() => {
       const threadId = this.store.createThread({
         sessionId: params.sessionId,
         root: params.root,
@@ -180,7 +180,7 @@ export class ThreadService {
         toLine: params.toLine,
         writtenAt: review?.head ?? null,
       });
-      return this.addAndSend(threadId, params.body);
+      return { threadId, body: params.body, created: true };
     });
   }
 
@@ -200,24 +200,29 @@ export class ThreadService {
     const host = thread.host;
     const key = host && this.reviews.keyOf(host.prUrl);
     if (thread.about) return this.discuss(thread.sessionId, thread.about, body);
-    return this.store.transaction(() => {
-      if (!host) return this.addAndSend(target, body);
-      if (key) this.store.openDiscussion(key, host.threadId, Date.now());
-      const reply = this.addAndSend(target, body, PRIVATE_DISCUSSION, 'private');
-      if (key) this.reviews.touch(key);
-      return reply;
-    });
+    return this.sendComment(() => ({
+      threadId: target,
+      body,
+      privateReply: !!host,
+      instruction: host ? PRIVATE_DISCUSSION : undefined,
+      submitted: () => {
+        if (!key || !host) return;
+        this.store.openDiscussion(key, host.threadId, Date.now());
+        this.reviews.touch(key);
+      },
+    }));
   }
 
   /**
    * Adds the owner's message to the discussion about a comment of the review in progress, and
    * types it into the session with the text of the comment as it is now.
    */
-  private discuss(sessionId: string, about: ThreadAbout, body: string): Thread {
-    return this.store.transaction(() => {
+  private discuss(sessionId: string, about: ThreadAbout, body: string): Promise<Thread> {
+    return this.sendComment(() => {
       const { by, text, outdated = false, oldSideOf, ...place } = this.discussed(sessionId, about);
+      const existing = this.store.discussionAbout(sessionId, about);
       const threadId =
-        this.store.discussionAbout(sessionId, about)?.id ??
+        existing?.id ??
         this.store.createThread({
           sessionId,
           root: this.sessions.get(sessionId).cwd,
@@ -232,7 +237,7 @@ export class ThreadService {
               (outdated ? OLD_LINES : '') + (oldSideOf ? oldSideLines(oldSideOf) : ''),
             );
       const author = typeof by === 'object' ? by.login : by === 'agent' ? 'you' : 'the owner';
-      return this.addAndSend(threadId, body, rule, 'local', { author, text });
+      return { threadId, body, created: !existing, instruction: rule, comment: { author, text } };
     });
   }
 
@@ -378,20 +383,26 @@ export class ThreadService {
         : question
           ? `This answers your question. Act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`
           : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
-    const send = (target: number) => {
-      this.store.openDiscussion(item.key, ref, Date.now());
-      if (params.fix) {
-        if (pending?.askedAt !== undefined)
-          this.answerQuestion(item.key, ref, this.get(target), pending.askedAt);
-        else this.store.clearHostQuestion(item.key, ref);
-        this.store.updateThread(target, { fix: true, resolved: false });
-      }
-      const context = question ? `Your pending question: ${question}\n${instruction}` : instruction;
-      const result = this.addAndSend(target, body, context, params.fix ? 'fix' : 'private');
-      if (params.fix) this.posting.delete(target);
-      this.reviews.touch(item.key);
-      return result;
-    };
+    const ready = () =>
+      !params.fix || this.store.openHostQuestion(item.key, ref)?.askedAt === pending?.askedAt;
+    const request = (threadId: number) => ({
+      threadId,
+      body,
+      privateReply: !params.fix,
+      instruction: question ? `Your pending question: ${question}\n${instruction}` : instruction,
+      ready,
+      submitted: () => {
+        if (!ready()) return;
+        this.store.openDiscussion(item.key, ref, Date.now());
+        if (params.fix) {
+          if (pending?.askedAt !== undefined)
+            this.answerQuestion(item.key, ref, this.get(threadId), pending.askedAt);
+          this.store.updateThread(threadId, { fix: true, resolved: false });
+          this.posting.delete(threadId);
+        }
+        this.reviews.touch(item.key);
+      },
+    });
     if (params.entry.kind === 'thread') {
       const copy = this.store
         .hostThreadCopies(params.entry.id)
@@ -408,17 +419,19 @@ export class ThreadService {
         await this.reviews.setResolved(target, false);
         checkQuestion();
       }
-      return this.store.transaction(() => send(target));
+      return this.sendComment(() => request(target));
     }
     const kind = params.entry.kind;
     const sessionId = this.entrySession(item, params.sessionId);
-    return this.store.transaction(() => {
+    return this.sendComment(() => {
+      const key = kind === 'conflict' ? `conflict:${item.key}` : params.entry.id;
+      const created = this.store.findHostThread(sessionId, key) === null;
       const threadId = this.entryThread(item, sessionId, { kind, id: params.entry.id });
       if (kind !== 'conflict') {
         const quote = this.entryText(item, { kind, id: params.entry.id });
         this.refreshQuote(threadId, quote);
       }
-      return send(threadId);
+      return { ...request(threadId), created };
     });
   }
 
@@ -781,54 +794,95 @@ export class ThreadService {
     };
   }
 
-  /**
-   * Call it inside a transaction: it types the message last and throws when the
-   * message cannot reach the agent, so the rollback leaves no message that the agent
-   * did not get.
-   */
-  private addAndSend(
-    threadId: number,
-    body: string,
-    instruction?: string,
-    mode: 'private' | 'fix' | 'local' = 'local',
-    comment?: { author: string; text: string },
-  ): Thread {
-    const thread = this.get(threadId);
-    const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
-    const reviewer = !thread.host
-      ? undefined
-      : edits
-        ? lastHostText(thread.messages)
-        : thread.messages.findLast((message) => message.author === 'host');
-    this.checkReply(thread, body);
-    const privateReply = mode === 'private';
-    const messageId = this.store.addMessage({
-      threadId,
-      author: 'you',
-      authorName: 'You',
-      body: body.trim() || 'Look at this review comment.',
-      ...(privateReply ? { privateReplyPending: true } : {}),
-      quoteId: privateReply ? reviewer?.id : undefined,
-    });
-    const text = formatComment(
-      privateReply ? { ...thread, id: -messageId } : thread,
-      body,
-      reviewer ? { author: reviewer.authorName, text: reviewer.body } : comment,
-      instruction,
-    );
-    const resolved =
-      mode === 'private' ? [] : this.copiesOf(thread).filter((copy) => copy.resolved);
-    for (const copy of resolved) this.store.updateThread(copy.id, { resolved: false });
-    const label = { from: 'owner', purpose: 'a comment on your work to act on' } as const;
-    if (!this.sessions.sendToAgent(thread.sessionId, text, { label })) {
-      throw new RpcError(
-        thread.host ? NO_TRACKING_SESSION : 'the session has no running terminal; reopen it first',
-        'invalid',
+  private async sendComment(
+    prepare: () => {
+      threadId: number;
+      body: string;
+      created?: boolean;
+      instruction?: string | undefined;
+      privateReply?: boolean;
+      comment?: { author: string; text: string };
+      ready?: () => boolean;
+      submitted?: () => void;
+    },
+  ): Promise<Thread> {
+    let submitting = false;
+    const pending = this.store.transaction(() => {
+      const { threadId, body, instruction, privateReply, comment, ready, submitted, created } =
+        prepare();
+      const thread = this.get(threadId);
+      const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
+      const reviewer = !thread.host
+        ? undefined
+        : edits
+          ? lastHostText(thread.messages)
+          : thread.messages.findLast((message) => message.author === 'host');
+      this.checkReply(thread, body);
+      const message = {
+        threadId,
+        author: 'you' as const,
+        authorName: 'You',
+        body: body.trim() || 'Look at this review comment.',
+      };
+      const privateId = privateReply
+        ? this.store.addMessage({
+            ...message,
+            privateReplyPending: true,
+            quoteId: reviewer?.id,
+          })
+        : null;
+      const text = formatComment(
+        privateId !== null ? { ...thread, id: -privateId } : thread,
+        body,
+        reviewer ? { author: reviewer.authorName, text: reviewer.body } : comment,
+        instruction,
       );
+
+      const label = { from: 'owner', purpose: 'a comment on your work to act on' } as const;
+      if (!this.sessions.agentRunning(thread.sessionId))
+        throw new RpcError(
+          thread.host
+            ? NO_TRACKING_SESSION
+            : 'the session has no running terminal; reopen it first',
+          'invalid',
+        );
+      const delivery = this.sessions.deliverToAgent(thread.sessionId, text, {
+        label,
+        ...(ready ? { ready, canSubmit: ready } : {}),
+        beforeSubmit: () => {
+          submitting = true;
+        },
+        onInboxRejected: () => {
+          submitting = false;
+        },
+        onSubmitted: () => {
+          this.store.transaction(() => {
+            if (!privateReply) {
+              this.store.addMessage(message);
+              for (const copy of this.copiesOf(this.get(threadId))) {
+                if (!copy.resolved) continue;
+                this.store.updateThread(copy.id, { resolved: false });
+                this.changed(copy.sessionId);
+              }
+            }
+            submitted?.();
+          });
+          this.changed(thread.sessionId);
+        },
+      });
+      return { delivery, threadId, privateId, created, sessionId: thread.sessionId };
+    });
+    if (!(await pending.delivery)) {
+      if (submitting)
+        throw new RpcError(
+          'Could not confirm delivery. Check the agent before resending.',
+          'invalid',
+        );
+      this.store.discardUnsentComment(pending.threadId, pending.privateId, !!pending.created);
+      this.changed(pending.sessionId);
+      throw new RpcError('The agent could not receive this comment.', 'invalid');
     }
-    for (const copy of resolved) this.changed(copy.sessionId);
-    this.changed(thread.sessionId);
-    return this.get(threadId);
+    return this.get(pending.threadId);
   }
 
   /**

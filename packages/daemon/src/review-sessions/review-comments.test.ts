@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   reviewProposeMessage,
   type HostReviewThread,
@@ -478,6 +478,12 @@ describe('drafts and comment actions', manyGitCommands, () => {
       });
       expect((await view()).overall).toBeNull();
     });
+  });
+
+  it('leaves proposals unrequested when delivery fails after queueing', async () => {
+    vi.spyOn(env.daemon.sessions, 'deliverToAgent').mockResolvedValue(false);
+    expect(await env.client.request('reviews.propose', { sessionId: session.id })).toBe(false);
+    expect((await view()).proposedOnce).toBe(false);
   });
 
   it('says false, and records no proposal request, when the agent of the review session stopped', async () => {

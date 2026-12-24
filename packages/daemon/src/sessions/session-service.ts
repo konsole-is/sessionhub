@@ -2191,15 +2191,15 @@ export class SessionService {
    * while the input box holds a draft of the owner or a dialog is open. The message can also
    * wait behind others: `ready`, when given, runs just before the message goes out, and again
    * before the typing when the inbox did not take it. When it returns false, nothing is sent.
-   * Returns false when the agent cannot take messages. Await refreshAgents first.
+   * True means queued. Use deliverToAgent to confirm delivery. Await refreshAgents first.
    */
   sendToAgent(sessionId: string, text: string, options: SendOptions): boolean {
     return this.sendBatchToAgent(sessionId, [text], options) !== null;
   }
 
   /**
-   * Sends a message as `sendToAgent` does, and resolves when it is out: true when the agent
-   * got it, false when it did not. Await refreshAgents first.
+   * True once the inbox accepts the message or the terminal writes Enter. False means
+   * delivery was refused or could not be confirmed. Await refreshAgents first.
    */
   deliverToAgent(sessionId: string, text: string, options: SendOptions): Promise<boolean> {
     return this.sendBatchToAgent(sessionId, [text], options) ?? Promise.resolve(false);

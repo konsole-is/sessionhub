@@ -1021,13 +1021,16 @@ export class McpTools {
     }
     await this.sessions.refreshAgents();
     if (
-      !this.sessions.sendToAgent(
+      !(await this.sessions.deliverToAgent(
         target.id,
         `[sessionhub message from session ${sessionLabel(session)}]\n${args.text}`,
         { label: { from: 'session', purpose: 'a message between sessions' } },
-      )
+      ))
     )
-      throw new RpcError(`the agent of session ${sessionLabel(target)} does not run`, 'invalid');
+      throw new RpcError(
+        `Could not confirm delivery to session ${sessionLabel(target)}.`,
+        'invalid',
+      );
     this.store.addActivity(session.id, `Sent a message to "${plainTitle(target)}"`);
     this.store.addActivity(target.id, `Message from "${plainTitle(session)}"`);
     overviewChanged(this.notifier, this.store, session.id);
