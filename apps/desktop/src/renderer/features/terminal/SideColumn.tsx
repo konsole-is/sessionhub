@@ -1,4 +1,5 @@
 import {
+  useId,
   useRef,
   useState,
   useLayoutEffect,
@@ -298,6 +299,7 @@ function SideTabs<T extends Panel>({
   const list = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const focusTab = useRef(false);
   const previousSide = useRef(side);
   const [open, setOpen] = useState(false);
@@ -432,13 +434,14 @@ function SideTabs<T extends Panel>({
             askedInMenu ? `More tabs, the agent asks you to review ${askedInMenu}` : 'More tabs'
           }
           aria-expanded={expanded}
+          aria-controls={expanded ? menuId : undefined}
           onClick={() => setOpen(!expanded)}
         >
           •••
           {askedInMenu && <AskedDot />}
         </button>
         {expanded && (
-          <div ref={menu} data-section="dialogs" className={styles.sideMenu}>
+          <div ref={menu} id={menuId} data-section="dialogs" className={styles.sideMenu}>
             {hidden.map((item) => (
               <button type="button" key={item} onClick={() => select(item)}>
                 {label(item)}

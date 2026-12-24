@@ -120,10 +120,10 @@ export function isTextField(target: EventTarget | null): boolean {
 
 /** Whether `target` is in an open menu or other popup, or is the button that opened it. */
 export function isInOpenPopup(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    !!target.closest('[data-section="dialogs"], [aria-haspopup][aria-expanded="true"]')
-  );
+  if (!(target instanceof Element)) return false;
+  const popup = '[data-section="dialogs"]';
+  const opened = target.closest('[aria-expanded="true"]')?.getAttribute('aria-controls');
+  return !!(target.closest(popup) ?? (opened && document.getElementById(opened)?.closest(popup)));
 }
 
 /** The next session in the list, wrapping at the ends. */

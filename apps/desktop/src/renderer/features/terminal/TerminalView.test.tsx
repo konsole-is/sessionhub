@@ -721,14 +721,19 @@ describe('TerminalView side column', () => {
       expect(text).toHaveFocus();
     });
 
-    it('leaves the list of side tabs that do not fit open', async () => {
+    it.each([
+      ['an item', /Activity/],
+      ['its button', 'More tabs'],
+    ])('leaves the list of hidden side tabs open while the focus is on %s', async (_, name) => {
       fitSideTabs(1);
       const { list } = await setupBeside(null);
-      await userEvent.click(screen.getByRole('button', { name: 'More tabs' }));
-      const item = screen.getByRole('button', { name: /Activity/ });
-      expect(item).toHaveFocus();
+      const more = screen.getByRole('button', { name: 'More tabs' });
+      await userEvent.click(more);
+      const focused = screen.getByRole('button', { name });
+      act(() => focused.focus());
       await list([terminal({})]);
-      expect(item).toHaveFocus();
+      expect(focused).toHaveFocus();
+      expect(more).toHaveAttribute('aria-expanded', 'true');
     });
   });
 
