@@ -236,6 +236,27 @@ it('keeps Bash pipeline changes in the stage that made them', () => {
   expect(agyCommand('{ declare -gx HOME=/work; }; agy')).toEqual({ home: '/work' });
 });
 
+it('keeps complete Bash loops in their pipeline stage', () => {
+  const inherited = { home: undefined };
+  expect(agyCommand('true | for HOME in /work; do :; done; agy')).toEqual(inherited);
+  expect(agyCommand('for HOME in /work; do :; done | agy')).toEqual(inherited);
+  expect(agyCommand('true | select HOME in /work; do break; done; agy')).toEqual(inherited);
+  expect(agyCommand('true | for dir in /work; do export HOME=$dir; done; agy')).toEqual(inherited);
+  expect(agyCommand('true | for HOME in /work; do while false; do :; done; agy; done')).toEqual({
+    home: null,
+  });
+  expect(agyCommand('true | for HOME in /work; do { HOME=/fixed agy; }; done')).toEqual({
+    home: '/fixed',
+  });
+  expect(
+    agyCommand(
+      'declare -gx HOME=/start; true |\nfor a in x; do for HOME in /work; do :; done; done; agy',
+    ),
+  ).toEqual({ home: '/start' });
+  expect(agyCommand('true | for HOME in /work; do :; done; agy', 'zsh')).toEqual({ home: null });
+  expect(agyCommand('for HOME in /work; do :; done | cat; agy', 'zsh')).toEqual(inherited);
+});
+
 it('keeps only the final Zsh pipeline stage in the calling shell', () => {
   const zsh = (command: string) => agyCommand(command, 'zsh');
   const inherited = { home: undefined };

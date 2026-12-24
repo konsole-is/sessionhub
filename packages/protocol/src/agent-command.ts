@@ -140,13 +140,13 @@ export function agyCommand(
   };
   const visit = (parsed: ShellCall, scope: Scope, conditionalCall = false) => {
     const { words, group } = parsed;
-    if (loopBinds(command, parsed, variable)) scope.home = null;
     if (parsed.pipeline) {
       visited.clear();
       visit({ ...parsed, pipeline: false }, fork(scope), conditionalCall);
       visited.clear();
       return;
     }
+    if (loopBinds(command, parsed, variable)) scope.home = null;
     if (group && !group.name && !group.subshell) {
       visitList(group.calls, scope, conditionalCall);
       return;
@@ -483,6 +483,7 @@ type ShellCall = ReturnType<typeof shellWords> & {
 };
 interface ShellGroup {
   name?: string;
+  loop?: boolean;
   pipeline?: boolean;
   conditional?: boolean;
   calls: ShellCall[];
@@ -591,6 +592,8 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       if (words.length || parsed.depth) shortCircuit = false;
       if (separator === '&&' || separator === '||') shortCircuit = true;
       if (pipelineGroups) {
+        const parent = groups.at(-1);
+        if (parent?.loop && cases.at(-1) !== 'pattern') parent.depth += parsed.loopBodies;
         for (let i = 0; i < parsed.depth; i++) {
           groups.push({ conditional, pipeline: afterPipe, calls: [], subshell: false, depth: 1 });
           afterPipe = false;
@@ -635,14 +638,31 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       }
       if (words.length === 1 && separator === '(' && /^\([ \t]*\)/.test(command.slice(end)))
         executable = false;
+      if (
+        pipelineGroups &&
+        !casePattern &&
+        (keyword === 'for' || keyword === 'select') &&
+        (separator === ';' || separator === '\n') &&
+        /^(?:\s|#[^\n]*\n)*do(?=[\s(<>])/.test(command.slice(end + 1))
+      ) {
+        groups.push({
+          conditional,
+          loop: true,
+          pipeline: parsed.pipeline,
+          calls: [],
+          subshell: false,
+          depth: 0,
+        });
+        parsed.pipeline = false;
+      }
       const group = groups.at(-1);
       if (group) {
-        const closes = keyword === (fish ? 'end' : '}');
+        const closes = !casePattern && keyword === (fish ? 'end' : group.loop ? 'done' : '}');
         if (executable && !closes) group.calls.push(parsed);
         if (!pipelineGroups) group.depth += parsed.depth;
         if (fishBlock) group.depth++;
         if (closes) group.depth--;
-        if (group.subshell ? separator === ')' && !casePattern : !group.depth) {
+        if (group.subshell ? separator === ')' && !casePattern : closes && !group.depth) {
           groups.pop();
           const block = {
             ...parsed,
@@ -694,6 +714,7 @@ function shellWords(
   const prefixes = shell === 'fish' ? fishPrefixes : shellPrefixes;
   let depth = 0;
   let branchStarts = 0;
+  let loopBodies = 0;
   let previousPrefix = '';
   const words: string[] = [];
   const spans: Span[] = [];
@@ -748,6 +769,7 @@ function shellWords(
             depth++;
           if (shell === 'fish' ? word === 'and' || word === 'or' : word === 'if' || word === 'do')
             branchStarts++;
+          if (word === 'do') loopBodies++;
           previousPrefix = word;
           continue;
         }
@@ -759,7 +781,18 @@ function shellWords(
     insertion = end;
     target = undefined;
   }
-  return { shell, words, spans, end: insertion, stop: i, redirects, heredocs, depth, branchStarts };
+  return {
+    shell,
+    words,
+    spans,
+    end: insertion,
+    stop: i,
+    redirects,
+    heredocs,
+    depth,
+    branchStarts,
+    loopBodies,
+  };
 }
 
 function assignedHome(command: string, span: Span, word: string, variable: string) {

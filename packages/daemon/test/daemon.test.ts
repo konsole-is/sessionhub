@@ -1523,6 +1523,7 @@ describe('daemon over its socket', () => {
         claude: { command: 'agents=(agy); (( agy + 1 )); claude', resume: null },
         background: { command: `declare -gx ${variable}="${work}" & wait; agy`, resume: null },
         pipeline: { command: `declare -gx ${variable}="${work}" | cat; agy`, resume: null },
+        loop: { command: `true | for ${variable} in "${work}"; do :; done; agy`, resume: null },
         wrapped: { command: `sh -c '${variable}="${work}" exec agy --server'`, resume: null },
         skipped: { command: 'if false; then agy() { codex; }; fi; agy', resume: null },
         work: { command: `run() { local ${variable}="${work}"; agy; }; run`, resume: null },
@@ -1544,6 +1545,9 @@ describe('daemon over its socket', () => {
     ]);
     expect(await check('pipeline')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
+    expect(await check('loop')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
     ]);
     expect(await check('wrapped')).toMatchObject([
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
