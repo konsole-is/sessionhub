@@ -76,7 +76,7 @@ The first time you open sessionhub, it shows a welcome screen. Click **Set up se
 
 Then take the sessions tour, or click **Open a repo** to start your first session.
 
-You can leave setup at any time. If you open a session or Settings before the end, click **Continue setup** in the middle of the window to go on. If you skipped setup, or if you used sessionhub before, open **Settings** > **General** > **Walkthrough** and click **Run again** next to Setup.
+You can leave setup at any time. To go on, or to run it again later, open **Settings** > **General** > **Walkthrough** and click **Run again** next to Setup. If you left setup before the end and no session is open, you can also click **Continue setup** in the middle of the window.
 
 If a step does not find an agent or the GitHub CLI, click **How to install**. After the installation, click **Look again** in that step. On Windows, close and open sessionhub first. If you finished setup before you installed the program, run setup again to get to the step.
 
@@ -90,10 +90,16 @@ If you prefer a terminal, run this command after you install sessionhub:
 sessionhub install
 ```
 
-If macOS does not find `sessionhub`, use its full path in each command of this page. On Windows, run the commands in Git Bash.
+On macOS and Windows, the installation does not add `sessionhub` to your PATH. If your terminal does not find it, use its full path in each command of this page. On macOS:
 
 ```sh
 /Applications/sessionhub.app/Contents/Resources/bin/sessionhub install
+```
+
+On Windows, in Git Bash:
+
+```sh
+"$LOCALAPPDATA/Programs/sessionhub/resources/bin/sessionhub" install
 ```
 
 Sessionhub checks your PATH for `claude` and `codex`. If it finds both, type `claude`, `codex` or `both`. If it finds one, type `y` to connect it. Press Enter without typing anything to cancel. The command installs the hooks, the MCP server and the `sessionhub` and `sessionhub-project` skills for the agents you choose. After you connect Codex, [approve its hooks](#approve-codex-hooks).

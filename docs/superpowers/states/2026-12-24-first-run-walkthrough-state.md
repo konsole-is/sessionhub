@@ -24,7 +24,7 @@ status: in-progress
 | #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged      |
 | #438  | 4          | feat/setup-requests        | ../sessionhub-0c0ab331 | #462 | merged      |
 | #439  | 5, 6       | feat/setup-screens         | ../sessionhub-0c0ab331 | #470 | merged      |
-| #440  | 7          | docs/connect-agents        | ../sessionhub-0c0ab331 |      | in progress |
+| #440  | 7          | docs/connect-agents        | ../sessionhub-0c0ab331 | #477 | in review   |
 | #441  | 8, 9       |                            |                        |      | not-started |
 | #442  | 10, 11     |                            |                        |      | on hold     |
 
