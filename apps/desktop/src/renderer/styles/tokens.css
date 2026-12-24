@@ -36,6 +36,35 @@
   --diff-selected: rgba(143, 180, 255, 0.14);
   --text-selection: rgba(143, 180, 255, 0.3);
 
+  /* A theme sets every value of this file again on each section, see features/themes. */
+  --ground: var(--bg);
+  --surface-fill: var(--surface);
+  --border-width: 1px;
+  --border-style: solid;
+  --shadow: #000;
+  --panel-shadow: 0 0 transparent;
+  --glow: 0 0 transparent;
+
+  /* The same colors, for text. A theme shifts them until they are readable. */
+  --accent-text: var(--accent);
+  --attention-text: var(--attention);
+  --done-text: var(--done);
+  --danger-text: var(--danger);
+  --recording-text: var(--recording);
+  --agent-text: var(--agent);
+  --private-text: var(--private);
+  --on-accent: var(--bg);
+  --on-attention: var(--bg);
+  --on-done: var(--bg);
+  --on-text: var(--bg);
+
+  --state-working: var(--accent);
+  --state-needs-you: var(--attention);
+  --state-waiting: var(--accent);
+  --state-idle: var(--done);
+  --state-done: var(--done);
+  --state-ended: var(--text-faint);
+
   --font-sans: Geist, Inter, system-ui, sans-serif;
   --font-mono: 'Geist Mono', 'JetBrains Mono', ui-monospace, monospace;
   --text-xs: 11px;

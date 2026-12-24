@@ -31,9 +31,10 @@
 
 .card {
   padding: var(--space-3) var(--space-4) var(--space-4);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--surface-fill);
+  box-shadow: var(--panel-shadow);
 }
 
 .heading {
@@ -70,7 +71,7 @@
   border: 1px solid var(--attention-line);
   border-radius: var(--radius-lg);
   background: var(--attention-tint);
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .activityPane {
@@ -122,7 +123,7 @@
   border: 1px solid var(--accent-line);
   border-radius: var(--radius-lg);
   background: var(--accent-tint);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .waiting p {
@@ -224,7 +225,7 @@
 
 .stepLabel {
   display: block;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-xs);
 }
 
@@ -328,7 +329,7 @@
 
 .askedFrom {
   display: block;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-xs);
 }
 
@@ -372,7 +373,7 @@
 }
 
 .children button:hover span:nth-child(2) {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .activity li {
@@ -426,7 +427,7 @@
 
 .gone {
   margin: 0 0 var(--space-1);
-  color: var(--attention);
+  color: var(--attention-text);
   font-size: var(--text-xs);
 }
 
@@ -436,11 +437,11 @@
 }
 
 .activity li[data-tone='attention'] {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .activity li[data-tone='done'] {
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .time {
@@ -497,7 +498,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   cursor: pointer;
 }
 .more:hover {
@@ -538,7 +539,7 @@
   vertical-align: middle;
 }
 .stepLinks a:not([data-pr-state]) {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .phases[data-compact] {
@@ -606,7 +607,7 @@
   .phaseItems {
     margin: 0 0 8px -17px;
     padding-left: 16px;
-    border-left: 1px solid var(--border);
+    border-left: var(--border-width) var(--border-style) var(--border);
   }
   .phaseItem {
     font-size: var(--text-sm);
@@ -633,13 +634,13 @@
   color: var(--text-faint);
 }
 .stateMark[data-state='done'] {
-  color: var(--done);
+  color: var(--done-text);
 }
 .stateMark[data-state='doing'],
 .phase[data-state='doing'] .fraction {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .stateMark[data-state='waiting'],
 .phaseWaiting {
-  color: var(--attention);
+  color: var(--attention-text);
 }

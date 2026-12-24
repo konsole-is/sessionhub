@@ -10,6 +10,7 @@ import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
 import { isTextField } from '../../shortcuts.ts';
 import { token } from '../../styles/tokens.ts';
+import { onThemeChange } from '../themes/ThemeStyles.tsx';
 import { countCellsAsAgents } from './cell-widths.ts';
 import { claudeGap } from './claude-gap.ts';
 import { cellText } from './file-links.ts';
@@ -176,6 +177,43 @@ function ignoreSavedQueries({ parser }: Terminal) {
   return () => handlers.forEach((handler) => handler.dispose());
 }
 
+const paletteNames = [
+  'black',
+  'red',
+  'green',
+  'yellow',
+  'blue',
+  'magenta',
+  'cyan',
+  'white',
+  'brightBlack',
+  'brightRed',
+  'brightGreen',
+  'brightYellow',
+  'brightBlue',
+  'brightMagenta',
+  'brightCyan',
+  'brightWhite',
+] as const;
+
+/** The colors of xterm.js for a terminal in `element`, from the theme of the app. */
+function terminalLook(element: Element) {
+  const palette = paletteNames.flatMap((name, index) => {
+    const color = token(`--terminal-${index}`, element);
+    return color ? [[name, color] as const] : [];
+  });
+  return {
+    minimumContrastRatio: Number(token('--terminal-contrast', element)) || 1,
+    theme: {
+      background: token('--bg', element),
+      foreground: token('--text', element),
+      cursor: token('--terminal-cursor', element) || token('--text', element),
+      selectionBackground: token('--text-selection', element),
+      ...Object.fromEntries(palette),
+    },
+  };
+}
+
 /** One terminal of the daemon, shown with xterm.js. */
 export function TerminalPane({
   terminalId,
@@ -286,15 +324,10 @@ export function TerminalPane({
       },
     };
     const term = new Terminal({
-      fontFamily: token('--font-mono'),
+      fontFamily: token('--font-mono', element),
       fontSize,
       scrollback,
-      theme: {
-        background: token('--bg'),
-        foreground: token('--text'),
-        cursor: token('--text'),
-        selectionBackground: token('--text-selection'),
-      },
+      ...terminalLook(element),
       cursorBlink: true,
       macOptionClickForcesSelection: true,
       // The cell widths are set through an API that xterm.js marks as proposed.
@@ -302,6 +335,10 @@ export function TerminalPane({
       linkHandler,
     });
     countCellsAsAgents(term);
+    const stopFollowing = onThemeChange(() => {
+      term.options.fontFamily = token('--font-mono', element);
+      Object.assign(term.options, terminalLook(element));
+    });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
@@ -623,6 +660,7 @@ export function TerminalPane({
 
     return () => {
       cancelFocus?.();
+      stopFollowing();
       disposed = true;
       stopJump();
       setTip(null);

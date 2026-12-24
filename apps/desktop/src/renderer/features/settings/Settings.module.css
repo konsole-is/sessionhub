@@ -12,7 +12,7 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
 }
 
 .heading {
@@ -36,7 +36,7 @@
   width: 208px;
   padding: var(--space-3) var(--space-2);
   overflow: auto;
-  border-right: 1px solid var(--border);
+  border-right: var(--border-width) var(--border-style) var(--border);
 }
 
 .searchBox {
@@ -45,7 +45,7 @@
   gap: var(--space-2);
   height: 30px;
   padding: 0 10px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg-sunken);
   color: var(--text-dim);
@@ -239,7 +239,8 @@
   overflow: hidden;
   border: 1px solid var(--surface-hover);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--surface-fill);
+  box-shadow: var(--panel-shadow);
 }
 
 .card > :not([hidden]) ~ :not([hidden]) {
@@ -288,7 +289,7 @@
 
 .markOn {
   background: var(--done-tint);
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .markOff {
@@ -307,7 +308,7 @@
   align-items: center;
   gap: var(--space-3);
   padding: 12px 14px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg);
   color: var(--text);
@@ -368,7 +369,7 @@
   height: 32px;
   box-sizing: border-box;
   padding: 0 10px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
@@ -393,7 +394,7 @@
 }
 
 .error {
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: var(--text-sm);
 }
 
@@ -469,7 +470,7 @@
   content: '';
   position: absolute;
   inset: 0 auto var(--space-3) calc(var(--space-4) + 3px);
-  border-left: 1px solid var(--border-strong);
+  border-left: var(--border-width) var(--border-style) var(--border-strong);
   pointer-events: none;
 }
 
@@ -537,7 +538,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .localOnly {
@@ -574,7 +575,7 @@
   padding: 3px 8px;
   border-radius: var(--radius-sm);
   background: var(--accent-tint);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .repository {
@@ -596,7 +597,7 @@
 }
 
 .agentName {
-  color: var(--agent);
+  color: var(--agent-text);
   font-family: var(--font-mono);
   font-size: 13.5px;
 }
@@ -682,7 +683,7 @@
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--accent-tint);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-xs);
 }
 
@@ -726,7 +727,7 @@
 }
 
 .table tr {
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 
 .action {
@@ -751,7 +752,7 @@
   margin: 0;
   padding: var(--space-2);
   overflow-x: auto;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-sunken);
   color: var(--text-dim);
@@ -767,7 +768,7 @@
   align-items: start;
   gap: var(--space-3);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 
 .promptButtons {
@@ -835,7 +836,7 @@
 .select {
   height: 32px;
   padding: 0 28px 0 12px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg)
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%23a0a0a8' stroke-width='1.6'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E")
@@ -859,7 +860,7 @@
 .selectIcons::picker(select) {
   margin-block: var(--space-1);
   padding: var(--space-1);
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface-raised);
   color: var(--text);
@@ -898,7 +899,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: 10px 12px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: 8px;
   background: var(--bg-sunken);
   color: var(--text-soft);
@@ -953,7 +954,7 @@
   flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: 8px;
   background: var(--bg);
 }

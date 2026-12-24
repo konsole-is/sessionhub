@@ -1,0 +1,313 @@
+import {
+  BLACK,
+  TEXT_CONTRAST,
+  WHITE,
+  blend,
+  contrast,
+  hex,
+  readable,
+  rgb,
+  rgba,
+  worstContrast,
+  type Rgb,
+} from './color.ts';
+import {
+  sectionIds,
+  type Fill,
+  type Look,
+  type Scene,
+  type SectionId,
+  type Theme,
+} from './theme.ts';
+
+/** The place that a color or a fault belongs to: a section, or the whole app. */
+export type Place = SectionId | 'base';
+
+/** A chosen color that text shows in another shade, because the chosen one is hard to read. */
+export interface Shift {
+  place: Place;
+  name: string;
+  from: string;
+  to: string;
+}
+
+/** Two backgrounds of one place that no single text color is readable on. */
+export interface Clash {
+  place: Place;
+  colors: [string, string];
+}
+
+export interface ResolvedTheme {
+  /** The custom properties of each place, by their name without the dashes. */
+  values: Record<Place, Record<string, string>>;
+  shifts: Shift[];
+  /** Empty for a theme that sessionhub accepts. */
+  clashes: Clash[];
+}
+
+/** The color that a section paints itself with, among the shared ones that its styles use. */
+const groundOf: Partial<Record<Place, 'surface' | 'sunken'>> = {
+  sidebar: 'surface',
+  dialogs: 'surface',
+  'title-bar': 'sunken',
+};
+
+/** The shades of Midnight that no rule gives. They keep the look that sessionhub always had. */
+const midnightShades = {
+  raised: '#1a1a1d',
+  hover: '#1f1f23',
+  sunken: '#09090a',
+  borderStrong: '#34343b',
+  text: '#ededf0',
+  'text-soft': '#c4c4cb',
+  'text-muted': '#a0a0a8',
+  'text-dim': '#85858e',
+  'text-faint': '#6b6b73',
+};
+
+/** The colors along a fill. Two colors can pass through a darker one, so the ends are not enough. */
+function samples(fill: Fill): Rgb[] {
+  if (typeof fill === 'string') return [rgb(fill)];
+  const stops = fill.stops.map(rgb);
+  return stops.flatMap((stop, index) => {
+    const next = stops[index + 1];
+    return next ? [0, 0.25, 0.5, 0.75].map((part) => blend(next, stop, part)) : [stop];
+  });
+}
+
+const middle = (fill: Fill): Rgb => {
+  const all = samples(fill);
+  return all[Math.floor(all.length / 2)]!;
+};
+
+export const fillCss = (fill: Fill): string =>
+  typeof fill === 'string' ? fill : `linear-gradient(${fill.angle}deg, ${fill.stops.join(', ')})`;
+
+/** How see-through the tint and the line of each color are. */
+const tints = {
+  accent: [0.1, 0.24],
+  attention: [0.07, 0.28],
+  done: [0.08, 0.3],
+  danger: [0.08, 0.3],
+  private: [0.1, 0.28],
+} as const;
+
+function resolveLook(theme: Theme, look: Look, place: Place) {
+  const shades = theme.id === 'midnight' ? midnightShades : null;
+  const grounds = samples(look.background);
+  const panels = samples(look.panel);
+  const solid = [...grounds, ...panels];
+  const light = worstContrast(BLACK, solid) > worstContrast(WHITE, solid);
+  const accent = rgb(look.accent);
+  // The far end of every shift, with a trace of the accent.
+  const strongest = blend(accent, light ? BLACK : WHITE, light ? 0.14 : 0.07);
+  const extreme = light ? BLACK : WHITE;
+
+  const ground = middle(look.background);
+  const panel = middle(look.panel);
+  const upper = groundOf[place] === 'surface' ? ground : panel;
+  const lower = groundOf[place] === 'surface' ? panel : ground;
+  const raised = shades ? rgb(shades.raised) : blend(strongest, upper, light ? 0.025 : 0.035);
+  const hover = shades ? rgb(shades.hover) : blend(strongest, upper, light ? 0.06 : 0.075);
+  const sunken = shades
+    ? rgb(shades.sunken)
+    : light
+      ? blend(strongest, lower, 0.03)
+      : blend(BLACK, lower, 0.3);
+  const colors = {
+    accent,
+    attention: rgb(look.attention),
+    done: rgb(look.success),
+    danger: rgb(look.danger),
+    private: rgb(look.private),
+  };
+  const added = rgb(theme.added);
+  const removed = rgb(theme.removed);
+  const plain = [...solid, raised, hover, sunken];
+  const tinted = solid.flatMap((under) =>
+    Object.entries(colors).map(([name, color]) =>
+      blend(color, under, tints[name as keyof typeof tints][0]),
+    ),
+  );
+  const lines = [...solid, sunken].flatMap((under) => [
+    blend(added, under, 0.1),
+    blend(removed, under, 0.1),
+    blend(accent, under, 0.14),
+  ]);
+  const backgrounds = [...plain, ...tinted];
+  const pressed = solid.map((under) => blend(accent, under, 0.16));
+
+  const clashes: Clash[] = [];
+  if (worstContrast(extreme, [...backgrounds, ...lines]) < TEXT_CONTRAST) {
+    const byLight = [...solid].sort((a, b) => contrast(a, BLACK) - contrast(b, BLACK));
+    clashes.push({ place, colors: [hex(byLight[0]!), hex(byLight.at(-1)!)] });
+  }
+
+  const shifts: Shift[] = [];
+  const asText = (name: string, color: string, on = backgrounds) => {
+    const shifted = hex(readable(rgb(color), on, extreme));
+    if (shifted !== color.toLowerCase()) shifts.push({ place, name, from: color, to: shifted });
+    return shifted;
+  };
+  // Each fainter shade keeps a part of the contrast that the strongest text has over the minimum.
+  const reach = Math.max(worstContrast(strongest, backgrounds), TEXT_CONTRAST);
+  const shade = (name: keyof typeof midnightShades, part: number) => {
+    // The dim shade stays a little above the faint one, which sits on the minimum.
+    const minimum = name === 'text-dim' ? TEXT_CONTRAST + 0.35 : TEXT_CONTRAST;
+    if (shades) return hex(readable(rgb(shades[name]), backgrounds, extreme, minimum));
+    const target = TEXT_CONTRAST + (reach - TEXT_CONTRAST) * part;
+    const toward = worstContrast(strongest, backgrounds) >= target ? strongest : extreme;
+    return hex(
+      readable(blend(strongest, middle(look.background), 0.3), backgrounds, toward, target),
+    );
+  };
+  const on = (fill: Rgb) => (contrast(WHITE, fill) > contrast(BLACK, fill) ? '#ffffff' : '#0b0b0d');
+  const radius = (size: number) => `${Math.round(size * look.corners * 10) / 10}px`;
+  const { shadow, glow } = look;
+  const terminals = [ground];
+
+  const values: Record<string, string> = {
+    ground: fillCss(look.background),
+    bg: hex(lower),
+    surface: hex(upper),
+    'surface-fill': fillCss(groundOf[place] === 'surface' ? look.background : look.panel),
+    'bg-sunken': hex(sunken),
+    'surface-raised': hex(raised),
+    'surface-hover': hex(hover),
+    border: look.border.color,
+    'border-strong': shades
+      ? shades.borderStrong
+      : hex(blend(strongest, rgb(look.border.color), 0.14)),
+    'border-width': `${look.border.width}px`,
+    'border-style': look.border.style,
+    'radius-sm': radius(4),
+    radius: radius(6),
+    'radius-lg': radius(10),
+    shadow: shadow.color,
+    glow: glow.strength
+      ? `0 0 ${Math.round(8 + 18 * glow.strength)}px ${rgba(rgb(glow.color), glow.strength * 0.6)}`
+      : '0 0 transparent',
+    text: shade('text', 0.95),
+    'text-soft': shade('text-soft', 0.55),
+    'text-muted': shade('text-muted', 0.24),
+    'text-dim': shade('text-dim', 0.08),
+    'text-faint': shade('text-faint', 0),
+    accent: look.accent,
+    'accent-hover': hex(
+      readable(
+        shades ? rgb('#b8cfff') : blend(extreme, accent, 0.3),
+        [...backgrounds, ...pressed],
+        extreme,
+      ),
+    ),
+    attention: look.attention,
+    done: look.success,
+    danger: look.danger,
+    recording: look.recording,
+    agent: look.agent,
+    private: look.private,
+    'accent-text': asText('Accent', look.accent),
+    'attention-text': asText('Attention', look.attention),
+    'done-text': asText('Success', look.success),
+    'danger-text': asText('Danger', look.danger),
+    'recording-text': asText('Recording', look.recording),
+    'agent-text': asText('Agent', look.agent),
+    'private-text': asText('Private', look.private),
+    'on-accent': on(accent),
+    'on-attention': on(colors.attention),
+    'on-done': on(colors.done),
+    'on-text': light ? '#ffffff' : '#0b0b0d',
+    'diff-add': rgba(added, light ? 0.1 : 0.08),
+    'diff-del': rgba(removed, light ? 0.1 : 0.08),
+    'diff-selected': rgba(accent, 0.14),
+    'text-selection': rgba(rgb(theme.terminal.selection), 0.3),
+    'font-sans': look.interfaceFont,
+    'font-mono': look.codeFont,
+  };
+  values['panel-shadow'] =
+    [
+      shadow.strength
+        ? `0 ${Math.round(2 + 8 * shadow.strength)}px ${Math.round(8 + 32 * shadow.strength)}px ${rgba(rgb(shadow.color), Math.round(shadow.strength * (light ? 22 : 80)) / 100)}`
+        : '',
+      glow.strength ? values.glow : '',
+    ]
+      .filter(Boolean)
+      .join(', ') || '0 0 transparent';
+  for (const [name, [tint, line]] of Object.entries(tints)) {
+    const color = colors[name as keyof typeof colors];
+    values[`${name}-tint`] = rgba(color, tint);
+    values[`${name}-line`] = rgba(color, light ? line + 0.12 : line);
+  }
+  for (const [name, color] of Object.entries(theme.states)) values[`state-${name}`] = color;
+  for (const [name, color] of Object.entries(theme.code))
+    values[`code-${name}`] = asText(`Code, ${name}`, color, [...solid, sunken, ...lines]);
+  // Midnight keeps the finer kinds that its code always had.
+  const finer = { storage: 'keyword', property: 'variable', plain: 'text' } as const;
+  for (const [name, like] of Object.entries(finer)) {
+    const own = shades
+      ? { storage: '#cb7676', property: '#b8a965', plain: '#dbd7ca' }[name]!
+      : null;
+    const color = own ?? (like === 'text' ? values.text! : theme.code[like]);
+    values[`code-${name}`] = hex(readable(rgb(color), [...solid, sunken, ...lines], extreme));
+  }
+  if (theme.terminal.palette) {
+    values['terminal-contrast'] = String(TEXT_CONTRAST);
+    theme.terminal.palette.forEach((color, index) => (values[`terminal-${index}`] = color));
+  }
+  values['terminal-cursor'] = hex(readable(rgb(theme.terminal.cursor), terminals, extreme, 3));
+  return { values, shifts, clashes };
+}
+
+export function lookOf(theme: Theme, place: Place): Look {
+  return place === 'base' ? theme.base : { ...theme.base, ...theme.sections[place] };
+}
+
+export function resolveTheme(theme: Theme): ResolvedTheme {
+  const result: ResolvedTheme = { values: {} as ResolvedTheme['values'], shifts: [], clashes: [] };
+  for (const place of ['base', ...sectionIds] as const) {
+    const { values, shifts, clashes } = resolveLook(theme, lookOf(theme, place), place);
+    result.values[place] = values;
+    result.shifts.push(...shifts);
+    result.clashes.push(...clashes);
+  }
+  return result;
+}
+
+const image = ({ svg, opacity }: Scene) =>
+  `url("data:image/svg+xml,${encodeURIComponent(svg.replace('<svg ', `<svg opacity="${opacity}" `))}")`;
+
+/** The drawings of a theme. Nothing shows for a person who asks the system for less motion. */
+function sceneCss(theme: Theme, scope: string): string[] {
+  const order = ['top', 'bottom', 'fill'];
+  return sectionIds.flatMap((id) => {
+    const layers = (theme.scenes ?? [])
+      .filter((scene) => scene.section === id)
+      .sort((a, b) => order.indexOf(a.place) - order.indexOf(b.place))
+      .map((scene) => {
+        if (scene.place === 'fill') return `${image(scene)} 0 0 repeat`;
+        if (scene.place === 'top') return `${image(scene)} 0 0 repeat-x`;
+        return `${image(scene)} 0 calc(100% - ${scene.offset ?? 0}px)/100% ${scene.height ?? 100}px no-repeat`;
+      });
+    if (!layers.length) return [];
+    return [
+      `@media (prefers-reduced-motion: no-preference){${scope} [data-section='${id}']{background:${[...layers, 'var(--ground)'].join(',')}}}`,
+    ];
+  });
+}
+
+/**
+ * The style sheet of a theme. `scope` is the selector of the element that shows the theme, and
+ * each `data-section` element in it takes the values of its section.
+ */
+export function themeCss(theme: Theme, scope = ':root'): string {
+  const { values } = resolveTheme(theme);
+  const block = (selector: string, place: Place) =>
+    `${selector}{${Object.entries(values[place])
+      .map(([name, value]) => `--${name}:${value}`)
+      .join(';')}}`;
+  return [
+    block(scope, 'base'),
+    ...sectionIds.map((id) => block(`${scope} [data-section='${id}']`, id)),
+    ...sceneCss(theme, scope),
+  ].join('\n');
+}

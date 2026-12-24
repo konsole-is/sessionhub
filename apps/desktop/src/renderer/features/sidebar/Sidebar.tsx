@@ -183,6 +183,7 @@ function ProjectRow({
       {onDelete && (
         <div
           ref={menu}
+          data-section="dialogs"
           className={styles.projectMenu}
           popover="auto"
           onBlur={(event) => {
@@ -426,7 +427,13 @@ export function Sidebar({
     );
 
   return (
-    <nav ref={nav} className={styles.sidebar} style={{ width }} aria-label="Sessions">
+    <nav
+      ref={nav}
+      data-section="sidebar"
+      className={styles.sidebar}
+      style={{ width }}
+      aria-label="Sessions"
+    >
       <div className={styles.brand}>
         <img className={styles.logo} src={logoUrl} alt="" />
         <span className={styles.name}>sessionhub</span>

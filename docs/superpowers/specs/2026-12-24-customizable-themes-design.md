@@ -1,6 +1,6 @@
 # Customizable themes
 
-Status: draft, waits for the approval of the owner.
+Status: approved by the owner on 2026-12-24.
 
 Entries marked "(call)" are choices of the author that the owner did not make. The owner can overrule each one.
 
@@ -13,14 +13,16 @@ People want sessionhub to look the way they like. Today its look is fixed in the
 - Every section of the app is stylable on its own.
 - Each session state has its own color.
 - sessionhub picks the text colors and makes sure that text stays readable on every theme.
-- sessionhub ships five themes.
+- sessionhub ships five themes, and a seasonal one for Christmas.
 - A person can keep up to five themes of their own.
+- An agent can draw animations of its own for a theme.
 - An agent can propose a look. The old look returns after 10 seconds unless the owner keeps the new one.
 
 ## Non-goals
 
 - Layout: position, size, spacing and text size stay as they are.
-- Free CSS, background images, and fonts from the web.
+- Free CSS, code in a theme, and images or fonts from the web.
+- Animations that react to the app, such as a figure that waves when a session is done. They need code from the agent. (call)
 - Sharing, importing and exporting themes. A theme is one block of JSON, so this can come later. (call)
 - Following the light or dark mode of the system. (call)
 - The launch animations, the logos of agents and code hosts, and windows that the system draws. (call)
@@ -54,17 +56,17 @@ A theme has a name, base values, section overrides, state colors and code colors
 
 ### Base values, which a section can override
 
-| Value | Accepts |
-| --- | --- |
-| Background | A color, or a gradient of 2 to 4 colors with an angle |
-| Panel background | A color or a gradient, for cards, lists and inputs |
-| Border | A color, a width from 0 to 3 px, and solid, dashed or dotted |
-| Corners | One roundness from square to very round, which scales the three corner sizes of today |
-| Shadow | A color and a strength, from none to strong |
-| Glow | A color and a strength, from none to strong, around panels and active items |
-| Accent | A color, for links, buttons, focus and selection |
-| Meaning colors | Attention, success, danger, recording, agent and private |
-| Fonts | An installed font for the interface and one for code |
+| Value            | Accepts                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------- |
+| Background       | A color, or a gradient of 2 to 4 colors with an angle                                 |
+| Panel background | A color or a gradient, for cards, lists and inputs                                    |
+| Border           | A color, a width from 0 to 3 px, and solid, dashed or dotted                          |
+| Corners          | One roundness from square to very round, which scales the three corner sizes of today |
+| Shadow           | A color and a strength, from none to strong                                           |
+| Glow             | A color and a strength, from none to strong, around panels and active items           |
+| Accent           | A color, for links, buttons, focus and selection                                      |
+| Meaning colors   | Attention, success, danger, recording, agent and private                              |
+| Fonts            | An installed font for the interface and one for code                                  |
 
 Hover, raised and sunken backgrounds and the pale tints of each color come from these values. A person does not set them. (call)
 
@@ -116,15 +118,34 @@ The same code decides this for the built-in themes, Settings and the agent tools
 
 Each one shows a different part of what a theme can do. The names and looks are proposals, and the owner approves them in Storybook. (call)
 
-| Name | Look |
-| --- | --- |
-| Midnight | The look of today, and the default |
-| Daylight | A light theme with soft shadows |
-| Neon | Deep purple with a gradient sidebar, bright borders and glow |
+| Name     | Look                                                                 |
+| -------- | -------------------------------------------------------------------- |
+| Midnight | The look of today, and the default                                   |
+| Daylight | A light theme with soft shadows                                      |
+| Neon     | Deep purple with a gradient sidebar, bright borders and glow         |
 | Phosphor | Near black and green, with square corners and a code font everywhere |
-| Ember | Warm browns and amber, with very round corners |
+| Ember    | Warm browns and amber, with very round corners                       |
 
 A built-in theme cannot be changed or deleted. Editing one starts a copy.
+
+Christmas is a sixth built-in theme with snow, lights and a walking Santa. The Themes page marks it as "Seasonal". It is there all year, and sessionhub never applies it by itself. (call)
+
+## Animations
+
+A theme can hold animated drawings. Each one is an SVG file, and the theme says where it goes:
+
+- the section
+- the place: over the whole section, along its top edge, or along its bottom edge
+- the opacity, and for the bottom edge the height and the distance from the edge
+
+A drawing is a layer of the background of its section, so text always stays in front of it. The contrast rule does not count drawings. The owner decided that how well text reads over a drawing is up to the person who makes the theme.
+
+- A browser plays an SVG image without running scripts and without loading other files. sessionhub also refuses a file that holds a script or a link to another file. (call)
+- A theme can hold up to 8 drawings of at most 256 KiB each. (call)
+- Terminals show no drawings, because a terminal paints its own solid background.
+- A switch on the Themes page turns all animations off. They also do not show when the system asks for less motion. (call)
+- The agent gives the paths of its SVG files to `propose_theme`. After "Keep", sessionhub holds its own copy, so a later change of the files does nothing. (call)
+- The scene of the Christmas theme uses about 28% of one processor core in a test, against 4% without drawings. The build must lower this.
 
 ## The Themes page in Settings
 
@@ -145,7 +166,7 @@ A theme that is applied from Settings has no 10-second window, because the perso
 Two tools of the sessionhub MCP server serve every agent. The names are proposals. (call)
 
 - `read_theme` gives the theme in use, the names of the other themes, and every value with what it accepts.
-- `propose_theme` takes changes on top of the theme in use or of a named theme.
+- `propose_theme` takes changes on top of the theme in use or of a named theme. It can also name a saved theme to update.
 
 The tool descriptions tell the agent to propose a look only when the owner asks for one.
 
@@ -161,7 +182,9 @@ Rules for this flow:
 - sessionhub writes the new look to disk only after "Keep".
 - One proposal can wait at a time. A second one is refused.
 - If the main window is closed or minimized, the proposal is refused, because nobody can see it. (call)
-- A kept look shows on the Themes page as "Not saved", with "Save and apply" and "Save". So an agent never fills or replaces one of the five places. (call)
+- A proposal can update a saved theme, so that the owner can work on one theme with an agent in many small rounds. The window then says which theme changes, for example "Update Deep water". "Keep" writes the new look into that theme and uses it. In every other case the saved theme stays as it was.
+- A proposal that names no saved theme never changes one. A kept look then shows on the Themes page as "Not saved", with "Save and apply" and "Save". The next proposal continues from that look, because it is the theme in use. (call)
+- An agent cannot update a built-in theme, and it cannot add or delete a saved theme. (call)
 - If the owner applies another theme while a look is not saved, the page asks first. (call)
 
 ## Constraints
@@ -179,13 +202,14 @@ The owner chose to start with the built-in themes and then to test with an agent
 
 1. The theme format, the readable text, the sections, and the five built-in themes with a page to pick one.
 2. The agent tools and the 10-second window. The owner then tries them in a real session.
-3. The editor and the saved themes.
+3. The editor and the saved themes. The agent tools then learn to update a saved theme.
+4. Animations that an agent draws. The Christmas theme comes in step 1, because its drawings are part of the app.
 
 ## Tests
 
 - Every text and background pair of each built-in theme passes the contrast rule, apart from the terminal output in Midnight.
 - A test fails when a style file hard-codes a color, apart from a list of exceptions.
-- End-to-end tests with a scripted agent cover Keep, Change back, no answer, and a refused theme.
+- End-to-end tests with a scripted agent cover Keep, Change back, no answer, a refused theme, and an update of a saved theme.
 
 ## Left to the builder
 

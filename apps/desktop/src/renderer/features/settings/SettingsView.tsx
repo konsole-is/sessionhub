@@ -42,6 +42,7 @@ import { NotificationsSection } from './NotificationsSection.tsx';
 import { SearchContext } from './search.ts';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
+import { ThemesSection } from '../themes/ThemesSection.tsx';
 import { settingsTabs, type SectionId } from './tabs.ts';
 import styles from './Settings.module.css';
 
@@ -209,7 +210,7 @@ export function SettingsView({
   const current = sections.find((item) => item.id === section)!;
   const total = Object.values(counts).reduce((sum, count) => sum + (count ?? 0), 0);
   return (
-    <main ref={page} className={styles.page}>
+    <main ref={page} data-section="settings" className={styles.page}>
       <header className={styles.header}>
         <Button variant="ghost" size="sm" onClick={onClose}>
           <Icon name="back" size={14} />
@@ -378,6 +379,8 @@ function Section({
   switch (id) {
     case 'general':
       return <General {...props} />;
+    case 'themes':
+      return <ThemesSection />;
     case 'agents':
       return <Agents {...props} />;
     case 'terminal':

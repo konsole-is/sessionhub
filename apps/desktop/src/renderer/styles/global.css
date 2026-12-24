@@ -23,6 +23,13 @@ body {
   overflow: hidden;
 }
 
+/* No specificity, so the styles of a section win over these. */
+:where([data-section]) {
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
 html[data-page='panel'] body {
   background: transparent;
 }

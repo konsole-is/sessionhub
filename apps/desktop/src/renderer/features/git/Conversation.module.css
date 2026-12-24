@@ -25,17 +25,17 @@
   font-weight: 600;
 }
 .count[data-filter='waiting'] {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 .count[data-filter='autoFixed'] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .bar button:hover {
   color: var(--text);
 }
 .conversation article {
   --tone: var(--text-muted);
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 .conversation article[data-tone='fix'] {
   --tone: var(--accent);
@@ -64,8 +64,8 @@
 }
 .conversation article:has(> .detail:not([hidden])) {
   margin-block: 4px;
-  border-bottom: 1px solid var(--border-strong);
-  background: var(--surface);
+  border-bottom: var(--border-width) var(--border-style) var(--border-strong);
+  background: var(--surface-fill);
   box-shadow: inset 2px 0 var(--tone);
 }
 .threadHeader {
@@ -92,7 +92,7 @@
   font-size: var(--text-sm);
 }
 .threadHeader .row:hover .kind {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .decisions {
   margin-left: auto;
@@ -159,7 +159,7 @@
   margin: 8px 0 16px;
 }
 .meta button {
-  color: var(--accent);
+  color: var(--accent-text);
   padding: 0;
 }
 .meta code {
@@ -194,7 +194,7 @@
 .sides {
   margin-top: 18px;
   padding-top: 8px;
-  border-top: 1px solid var(--border-strong);
+  border-top: var(--border-width) var(--border-style) var(--border-strong);
 }
 .composer p {
   max-width: 96ch;
@@ -245,7 +245,7 @@
   top: 33px;
   left: -21px;
   width: 16px;
-  border-top: 1px solid var(--border-strong);
+  border-top: var(--border-width) var(--border-style) var(--border-strong);
 }
 @container (max-width:680px) {
   .threads {

@@ -35,7 +35,7 @@
 .field select {
   height: 32px;
   padding: 0 12px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);

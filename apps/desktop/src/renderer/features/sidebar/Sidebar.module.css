@@ -3,8 +3,8 @@
   flex: none;
   flex-direction: column;
   height: 100%;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
+  border-right: var(--border-width) var(--border-style) var(--border);
+  background: var(--ground);
 }
 
 .brand {
@@ -50,7 +50,7 @@
   gap: var(--space-2);
   margin: var(--space-1) var(--space-3) var(--space-2);
   padding: 6px var(--space-3);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text-muted);
@@ -189,7 +189,9 @@ button.section {
 
 .session[aria-current='true'] {
   background: var(--surface-hover);
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow:
+    inset 2px 0 0 var(--accent),
+    var(--glow);
 }
 
 .session[data-switch-target='true'] {
@@ -255,7 +257,7 @@ button.section {
   border: 1px solid var(--attention-line);
   border-radius: var(--radius);
   background: var(--attention-tint);
-  color: var(--attention);
+  color: var(--attention-text);
   font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
@@ -274,7 +276,7 @@ button.section {
   justify-content: center;
   margin-left: auto;
   padding: var(--space-2);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: transparent;
   color: var(--text-dim);
@@ -299,7 +301,7 @@ button.section {
   top: 6px;
   right: var(--space-2);
   padding: 2px var(--space-2);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--text-dim);
@@ -322,17 +324,19 @@ button.section {
 .projectMenu {
   margin: 0;
   padding: var(--space-1);
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface-raised);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow:
+    0 8px 24px color-mix(in srgb, var(--shadow) 40%, transparent),
+    var(--glow);
 }
 .projectMenu button {
   padding: 6px var(--space-3);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--danger);
+  color: var(--danger-text);
   cursor: pointer;
 }
 .projectMenu button:hover {
@@ -365,7 +369,9 @@ button.section {
 
 .project[aria-current='true'] {
   background: var(--surface-hover);
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow:
+    inset 2px 0 0 var(--accent),
+    var(--glow);
 }
 
 .project .title {
@@ -373,7 +379,7 @@ button.section {
 }
 
 .project .meta[data-waits='true'] {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .projectMark {
@@ -382,10 +388,10 @@ button.section {
   place-items: center;
   width: 22px;
   height: 22px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .fold {
@@ -410,7 +416,7 @@ button.section {
 /* The sessions of a project hang from a line under the project mark. */
 .projectSessions {
   margin-left: 18px;
-  border-left: 1px solid var(--border);
+  border-left: var(--border-width) var(--border-style) var(--border);
 }
 
 .inProject {

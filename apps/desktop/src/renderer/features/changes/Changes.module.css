@@ -26,7 +26,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   cursor: pointer;
 }
 
@@ -36,7 +36,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--border);
+  border-right: var(--border-width) var(--border-style) var(--border);
 }
 
 .navFiles {
@@ -56,7 +56,7 @@
   flex-direction: column;
   max-height: 45%;
   padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
 }
 
 .openComments ul {
@@ -66,7 +66,7 @@
 .openComments > button {
   flex: none;
   padding-block: var(--space-2);
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .openComments > button svg:last-child {
@@ -173,7 +173,7 @@
 }
 
 .navChange[data-kind='unexplained'] .navChangeTitle {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .navChange[data-kind='landed'] .navChangeTitle {
@@ -209,11 +209,11 @@
 
 .navBranch[data-pr-state='open'] svg,
 .navBranch[data-pr-state='draft'] svg {
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .navBranch[data-pr-state='merged'] svg {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .navBranchText {
@@ -261,7 +261,7 @@ section > .navBranch {
 .navTestCount {
   flex: none;
   padding: 0 6px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: 999px;
   color: var(--text-faint);
   font-size: var(--text-xs);
@@ -271,7 +271,7 @@ section > .navBranch {
   display: inline-grid;
   flex: none;
   width: 12px;
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .navPath {
@@ -296,11 +296,11 @@ section > .navBranch {
 }
 
 .plus {
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .minus {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .navFolded {
@@ -355,7 +355,7 @@ section > .navBranch {
 }
 
 .agentName {
-  color: var(--agent);
+  color: var(--agent-text);
 }
 
 .fileHeader {
@@ -367,7 +367,7 @@ section > .navBranch {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
   background: var(--bg);
 }
 
@@ -384,7 +384,7 @@ section > .navBranch {
 .segmented {
   display: inline-flex;
   margin-left: auto;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   overflow: hidden;
 }
@@ -425,7 +425,7 @@ section > .navBranch {
   width: 15px;
   height: 15px;
   margin: 0;
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: 4px;
   background: transparent;
   appearance: none;
@@ -515,7 +515,7 @@ section > .navBranch {
 }
 
 .number button:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .marker {
@@ -541,7 +541,7 @@ section > .navBranch {
 }
 
 .add .marker {
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .del {
@@ -549,11 +549,15 @@ section > .navBranch {
 }
 
 .del .marker {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .selected {
   background: var(--diff-selected);
+}
+
+.selected .number {
+  color: var(--text-muted);
 }
 
 [data-comment-kind] {
@@ -593,7 +597,7 @@ section > .navBranch {
 
 .coverageKey,
 .number .uncovered {
-  color: var(--attention);
+  color: var(--attention-text);
   box-shadow: inset 2px 0 0 var(--attention);
 }
 
@@ -608,7 +612,7 @@ section > .navBranch {
   padding: 2px var(--space-3);
   border: 0;
   border-block: 1px solid var(--surface-hover);
-  background: var(--surface);
+  background: var(--surface-fill);
   color: var(--text-dim);
   font: inherit;
   text-align: left;
@@ -639,14 +643,14 @@ section > .navBranch {
 .thread {
   --tone: var(--text-muted);
   container-type: inline-size;
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
   font-family: var(--font-sans);
   overflow-wrap: anywhere;
 }
 
 .thread[data-collapsed='false'] {
-  border-bottom: 1px solid var(--border-strong);
-  background: var(--surface);
+  border-bottom: var(--border-width) var(--border-style) var(--border-strong);
+  background: var(--surface-fill);
   box-shadow: inset 2px 0 var(--tone);
 }
 
@@ -710,7 +714,7 @@ section > .navBranch {
 }
 
 .threadToggle:hover .threadKind {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .threadExcerpt {
@@ -742,9 +746,10 @@ section > .navBranch {
 .tests {
   margin-top: var(--space-4);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--surface-fill);
+  box-shadow: var(--panel-shadow);
 }
 
 .testsTitle {
@@ -777,6 +782,6 @@ section > .navBranch {
 
 .uncoveredNote {
   margin: var(--space-3) 0 0;
-  color: var(--attention);
+  color: var(--attention-text);
   font-size: var(--text-sm);
 }

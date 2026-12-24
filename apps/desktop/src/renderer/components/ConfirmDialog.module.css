@@ -16,13 +16,13 @@
 }
 
 .danger {
-  color: var(--danger);
+  color: var(--danger-text);
   border-color: var(--danger-line);
   background: var(--danger-tint);
 }
 
 .primary {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent-line);
   background: var(--accent-tint);
 }
@@ -77,7 +77,7 @@
   align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface-raised);
 }
@@ -134,7 +134,7 @@
   justify-content: flex-end;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
   background: color-mix(in srgb, var(--bg) 40%, var(--surface));
 }
 
@@ -147,7 +147,7 @@
 
 .footer .danger:hover:not([aria-disabled='true']) {
   background: color-mix(in srgb, var(--danger) 17%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .hint {
@@ -174,7 +174,7 @@
   min-width: 20px;
   height: 19px;
   padding: 0 var(--space-1);
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius-sm);
   color: var(--text-soft);
   font-size: var(--text-md);

@@ -3,7 +3,7 @@
   align-items: center;
   gap: 4px;
   padding: 0 7px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: 999px;
   font-size: var(--text-xs);
   line-height: 18px;
@@ -12,31 +12,31 @@
 }
 
 .accent {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent-line);
   background: var(--accent-tint);
 }
 
 .done {
-  color: var(--done);
-  border-color: rgba(111, 207, 151, 0.28);
+  color: var(--done-text);
+  border-color: color-mix(in srgb, var(--done) 28%, transparent);
   background: var(--done-tint);
 }
 
 .attention {
-  color: var(--attention);
+  color: var(--attention-text);
   border-color: var(--attention-line);
   background: var(--attention-tint);
 }
 
 .danger {
-  color: var(--danger);
-  border-color: rgba(255, 155, 155, 0.28);
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
   background: var(--danger-tint);
 }
 
 .private {
-  color: var(--private);
+  color: var(--private-text);
   border-color: var(--private-line);
   background: var(--private-tint);
 }

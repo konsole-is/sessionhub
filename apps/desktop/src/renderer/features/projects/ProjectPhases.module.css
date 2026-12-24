@@ -9,9 +9,9 @@
   align-self: flex-start;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--surface-fill);
 }
 
 .switch button {
@@ -113,7 +113,7 @@
   padding: 0 6px;
   border: 1px solid var(--accent-line);
   border-radius: var(--radius-sm);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-xs);
 }
 
@@ -131,7 +131,7 @@
 
 .phaseLabel {
   padding: 0 5px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-sm);
   color: var(--text-dim);
   font-size: var(--text-xs);
@@ -142,7 +142,7 @@
   flex-direction: column;
   gap: var(--space-1);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 
 .heading {
@@ -167,7 +167,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   font-size: var(--text-sm);
   cursor: pointer;

@@ -190,12 +190,13 @@ export function SessionView({
     id: panelId(id),
     role: 'tabpanel',
     'aria-labelledby': tabId(id),
+    'data-section': id === 'terminal' ? 'terminals' : id === 'review' ? 'changes' : id,
     className: styles.panel,
     hidden: tab !== id,
   });
 
   return (
-    <main className={styles.view}>
+    <main data-section="session" className={styles.view}>
       <SessionHeader
         session={session}
         childCount={childCount}

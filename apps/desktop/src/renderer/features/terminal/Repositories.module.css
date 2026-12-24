@@ -23,7 +23,7 @@
   padding: var(--space-2) 0;
 }
 .results section + section {
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 .results small {
   color: var(--text-dim);
@@ -81,7 +81,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   cursor: pointer;
 }
@@ -99,7 +99,7 @@
   white-space: nowrap;
 }
 .results button.title {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .item span:first-child {
   flex: none;

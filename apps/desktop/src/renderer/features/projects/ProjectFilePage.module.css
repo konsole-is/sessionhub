@@ -12,7 +12,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 14px clamp(16px, 3cqw, 36px);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -55,7 +55,7 @@
   margin: 28px 0 8px;
 }
 .layout h2:focus {
-  color: var(--accent);
+  color: var(--accent-text);
   outline: none;
 }
 .note {
@@ -70,7 +70,7 @@
   display: grid;
   gap: 12px;
   padding-left: 18px;
-  border-left: 1px solid var(--border);
+  border-left: var(--border-width) var(--border-style) var(--border);
   font-size: 13px;
 }
 .layout nav button {
@@ -82,7 +82,7 @@
   cursor: pointer;
 }
 .layout nav button:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 @container (max-width: 900px) {
   .layout nav {

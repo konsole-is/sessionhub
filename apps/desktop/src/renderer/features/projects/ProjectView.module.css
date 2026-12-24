@@ -40,7 +40,7 @@
   display: flex;
   gap: var(--space-1);
   padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
 }
 
 .tabs button {
@@ -80,7 +80,7 @@
   min-width: 0;
   padding: 6px 8px;
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   color: var(--text);
   border-radius: var(--radius);
   font: inherit;
@@ -103,7 +103,7 @@
   .grid > [data-session-side] {
     min-width: 0;
     max-width: 100%;
-    border-top: 1px solid var(--border);
+    border-top: var(--border-width) var(--border-style) var(--border);
   }
 }
 @container (max-width:480px) {
@@ -115,7 +115,7 @@
     width: 100% !important;
     max-height: 32%;
     border-right: none;
-    border-bottom: 1px solid var(--border);
+    border-bottom: var(--border-width) var(--border-style) var(--border);
   }
   .index + [role='separator'] {
     display: none;
@@ -136,7 +136,7 @@
   flex-direction: column;
   min-width: 0;
   padding: var(--space-2) 0;
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 
 .repositories li > span {
@@ -167,7 +167,7 @@
 .editor textarea {
   min-height: 120px;
   padding: 8px 12px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
