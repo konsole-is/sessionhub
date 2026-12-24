@@ -551,6 +551,15 @@ describe('openDatabase', () => {
     expect(() => openDatabase(file)).toThrow(/schema version 999.*update sessionhub/);
   });
 
+  it('does not flush the disk at each save, in the one journal mode where that is safe', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const db = openDatabase(file);
+    expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
+    // 1 is NORMAL. The default is 2, FULL, which flushes at each commit.
+    expect(db.prepare('PRAGMA synchronous').get()).toEqual({ synchronous: 1 });
+    db.close();
+  });
+
   it.skipIf(windowsLacks('file modes'))(
     'creates the folder of the database private to the owner',
     () => {
