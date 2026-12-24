@@ -28,11 +28,11 @@ const REVIEW_GUIDE = [
   'An answer to the review text goes on the pull request as a new comment. If a part needs my decision, call ask_owner with its id.',
 ].join('\n');
 
-type PendingFix = { confirm: () => void; reject: () => void };
+type StagedComment = { commit: () => void; reject: () => void };
 
 type ReviewBlock = {
   threadId?: number;
-  fix?: PendingFix;
+  staged?: StagedComment;
   block: string;
   target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
   comment?: { text: string; at: number };
@@ -145,7 +145,7 @@ export class ThreadService {
   private readonly store: Store;
   private readonly sessions: SessionService;
   private readonly reviews: ReviewService;
-  private readonly pendingFixes = new Map<number, () => void>();
+  private readonly stagedComments = new Map<number, () => void>();
   private readonly pendingComments = new Map<number, { count: number; provisional: boolean }>();
   private readonly notifier: Notifier;
 
@@ -638,15 +638,15 @@ export class ThreadService {
       let attempt: number;
       const finish = (accepted: boolean) => {
         this.store.transaction(() => {
-          for (const { target, record, fix } of parts[0]!) {
+          for (const { target, record, staged } of parts[0]!) {
             if (!target) continue;
             const { key, id } = target;
             this.store.finishHostSend(key, id, attempt, accepted);
             if (!accepted) {
-              fix?.reject();
+              staged?.reject();
               continue;
             }
-            if (fix) fix.confirm();
+            if (staged) staged.commit();
             else if (target.acceptsAnswer?.() !== false) record?.();
             sent.set(key, [...(sent.get(key) ?? []), id]);
           }
@@ -666,7 +666,7 @@ export class ThreadService {
           for (const part of parts[0]!) {
             const { threadId, target, record } = part;
             if (threadId === undefined) continue;
-            part.fix = this.stageFix(threadId, () => {
+            part.staged = this.stageComment(threadId, () => {
               if (target?.acceptsAnswer?.() !== false) record?.();
             });
           }
@@ -703,19 +703,19 @@ export class ThreadService {
     });
   }
 
-  private stageFix(threadId: number, record: () => void): PendingFix {
-    const previous = this.pendingFixes.get(threadId);
-    this.pendingFixes.set(threadId, record);
+  private stageComment(commentId: number, record: () => void): StagedComment {
+    const previous = this.stagedComments.get(commentId);
+    this.stagedComments.set(commentId, record);
     return {
-      confirm: () => {
-        if (this.pendingFixes.get(threadId) !== record) return;
+      commit: () => {
+        if (this.stagedComments.get(commentId) !== record) return;
         record();
-        this.pendingFixes.delete(threadId);
+        this.stagedComments.delete(commentId);
       },
       reject: () => {
-        if (this.pendingFixes.get(threadId) !== record) return;
-        if (previous) this.pendingFixes.set(threadId, previous);
-        else this.pendingFixes.delete(threadId);
+        if (this.stagedComments.get(commentId) !== record) return;
+        if (previous) this.stagedComments.set(commentId, previous);
+        else this.stagedComments.delete(commentId);
       },
     };
   }
@@ -728,11 +728,11 @@ export class ThreadService {
     let thread = this.get(message?.threadId ?? commentId);
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${thread.id} belongs to another session`, 'invalid');
-    const record = this.pendingFixes.get(commentId);
+    const record = this.stagedComments.get(commentId);
     if (record) {
       this.store.transaction(record);
-      this.pendingFixes.delete(commentId);
-      thread = this.get(commentId);
+      this.stagedComments.delete(commentId);
+      thread = this.get(thread.id);
     }
     const request = thread.messages.findLast(
       (m) => m.author === 'you' && m.privateReplyPending === undefined,
@@ -873,7 +873,7 @@ export class ThreadService {
       submitted?: () => void;
     },
   ): Promise<Thread> {
-    let submitting = false;
+    let staged: StagedComment | undefined;
     const pending = this.store.transaction(() => {
       const { threadId, body, instruction, privateReply, comment, ready, submitted, created } =
         prepare();
@@ -913,7 +913,6 @@ export class ThreadService {
             : 'the session has no running terminal; reopen it first',
           'invalid',
         );
-      let fix: PendingFix | undefined;
       const record = () => {
         this.store.transaction(() => {
           if (!privateReply) {
@@ -932,17 +931,13 @@ export class ThreadService {
         label,
         ...(ready ? { ready, canSubmit: ready } : {}),
         beforeSubmit: () => {
-          submitting = true;
-          if (thread.host && !privateReply) fix = this.stageFix(threadId, record);
+          staged = this.stageComment(privateId === null ? threadId : -privateId, record);
         },
         onInboxRejected: () => {
-          fix?.reject();
-          submitting = false;
+          staged?.reject();
+          staged = undefined;
         },
-        onSubmitted: () => {
-          if (fix) fix.confirm();
-          else record();
-        },
+        onSubmitted: () => staged?.commit(),
       });
       return { delivery, threadId, privateId, created, sessionId: thread.sessionId };
     });
@@ -955,11 +950,13 @@ export class ThreadService {
     this.pendingComments.set(threadId, requests);
     try {
       if (await pending.delivery) return this.get(threadId);
-      if (submitting)
+      if (staged) {
+        if (pending.privateId !== null) staged.commit();
         throw new RpcError(
           'Could not confirm delivery. Check the agent before resending.',
           'invalid',
         );
+      }
       this.store.discardUnsentComment(
         threadId,
         pending.privateId,
@@ -968,7 +965,7 @@ export class ThreadService {
       this.changed(pending.sessionId);
       throw new RpcError('The agent could not receive this comment.', 'invalid');
     } finally {
-      if (submitting) requests.provisional = false;
+      if (staged) requests.provisional = false;
       if (--requests.count === 0) this.pendingComments.delete(threadId);
     }
   }

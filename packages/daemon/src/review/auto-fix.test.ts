@@ -1888,6 +1888,72 @@ describe('AutoFix', () => {
     await vi.waitFor(() => expect(typed()).toContain('Rename it.'));
   });
 
+  it('keeps an uncertain private delivery out of auto-fix until the owner closes the discussion', async () => {
+    const { autoFix, settings, add, sessions, reviews, threads, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await add(comment('IC_manual', 'erin', 'Rename it.'), comment('IC_other', 'erin', 'Keep it.'));
+    const send = vi.fn(async () => {
+      throw new Error('lost acknowledgment');
+    });
+    sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+    await expect(
+      threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'comment', id: 'IC_manual' },
+        body: 'Why?',
+        fix: false,
+      }),
+    ).rejects.toThrow('Could not confirm delivery');
+    sessions.setInbox('A', null);
+    await autoFix.run();
+    expect(typed()).toContain('Keep it.');
+    expect(typed()).not.toContain('Rename it.');
+    expect(store.hostSends(true).get(KEY)).not.toContain('IC_manual');
+    expect(store.hasDiscussion(KEY, 'IC_manual')).toBe(true);
+    expect(reviews.canAutoFixEntry(KEY, 'IC_manual')).toBe(false);
+    reviews.resolveDiscussion(KEY, 'IC_manual');
+    expect(reviews.canAutoFixEntry(KEY, 'IC_manual')).toBe(true);
+  });
+
+  it('keeps a private delivery closed when the owner resolves it before acknowledgment', async () => {
+    const { add, sessions, reviews, threads, store } = await setup();
+    await add(comment('IC_manual', 'erin', 'Rename it.'));
+    const started = Promise.withResolvers<void>();
+    const ack = Promise.withResolvers<boolean>();
+    sessions.setInbox('A', {
+      open: async () => ({
+        send: async () => {
+          started.resolve();
+          return ack.promise;
+        },
+        close: vi.fn(),
+      }),
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment', id: 'IC_manual' },
+      body: 'Why?',
+      fix: false,
+    });
+    await started.promise;
+    const thread = store.getThread(store.findHostThread('A', 'IC_manual')!)!;
+    await threads.agentReply(
+      'A',
+      -thread.messages.find((m) => m.privateReplyPending)!.id,
+      'Private.',
+      true,
+    );
+    const opened = store.hasDiscussion(KEY, 'IC_manual');
+    reviews.resolveDiscussion(KEY, 'IC_manual');
+    ack.resolve(true);
+    await request;
+    expect(opened).toBe(true);
+    expect(store.hasDiscussion(KEY, 'IC_manual')).toBe(false);
+  });
+
   it('refuses a question about a comment that is no review feedback', async () => {
     const { threads, store } = await setup();
     const threadId = store.createThread({

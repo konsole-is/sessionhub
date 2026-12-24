@@ -321,9 +321,53 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     );
     const message = store.getThread(copyOf['A']!)!.messages.at(-1)!;
     expect(message.body).toBe('Explain this');
+    expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
     expect(send.mock.calls[0]?.[0]).toContain('sessionhub comment -' + message.id);
     expect(host.written).toEqual([]);
   });
+
+  it.each(['new', 'follow-up'])(
+    'records the %s local comment before an early answer',
+    async (mode) => {
+      const { threads, store, sessionService, reopen } = setup([{ id: 'A' }], []);
+      reopen('A');
+      const location = { sessionId: 'A', root: '/r', path: 'a.go', fromLine: 1, toLine: 1 };
+      const previous = mode === 'follow-up' ? store.createThread(location) : null;
+      if (previous !== null) {
+        store.addMessage({
+          threadId: previous,
+          author: 'you',
+          authorName: 'You',
+          body: 'Earlier.',
+        });
+        await threads.resolve(previous, true);
+      }
+      const started = Promise.withResolvers<void>();
+      const ack = Promise.withResolvers<boolean>();
+      sessionService.setInbox('A', {
+        open: async () => ({
+          send: async () => {
+            started.resolve();
+            return ack.promise;
+          },
+          close: vi.fn(),
+        }),
+      });
+      const request =
+        previous === null
+          ? threads.create({ ...location, body: 'Fix it.' })
+          : threads.reply(previous, 'Fix it.');
+      await started.promise;
+      const id = store.threadsOf('A')[0]!.id;
+      await threads.agentReply('A', id, 'Done.', true);
+      const answered = store.getThread(id);
+      ack.resolve(true);
+      const delivered = await request;
+      expect(answered?.messages.slice(-2).map((m) => m.body)).toEqual(['Fix it.', 'Done.']);
+      expect(answered?.resolved).toBe(true);
+      expect(delivered).toEqual(answered);
+    },
+  );
 
   it('ignores the expected head of a new comment outside a review session', async () => {
     const { threads, reopen, store } = setup([{ id: 'A' }], []);
