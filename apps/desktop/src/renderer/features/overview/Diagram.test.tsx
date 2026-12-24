@@ -36,6 +36,14 @@ it('draws the diagram again in the colors of a new theme', async () => {
   await screen.findByLabelText(theme('neon').base.accent);
 });
 
+it('keeps the diagram on the page while it draws it again', async () => {
+  const { rerender } = render(inTheme(theme('midnight')));
+  await waitFor(() => expect(draw).toHaveBeenCalledTimes(1));
+  rerender(inTheme(theme('neon')));
+  await waitFor(() => expect(draw).toHaveBeenCalledTimes(2));
+  expect(draw.mock.calls[1]![0]).not.toBe(draw.mock.calls[0]![0]);
+});
+
 it('shows the source when it does not parse', async () => {
   draw.mockRejectedValue(new Error('Parse error'));
   render(inTheme(theme('midnight')));

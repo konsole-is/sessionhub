@@ -9,7 +9,7 @@ const files = globSync('**/*.css', { cwd: root }).map((path) => path.replaceAll(
 const pictures = ['features/session/UsbLaunch.module.css', 'features/session/Octopus.module.css'];
 
 const fixedColor =
-  /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|hwb|lab|lch|oklab|oklch)a?\(|(?<![\w-])(?:white|black|gray|grey|red|green|blue|yellow|orange|purple)(?![\w-])/gi;
+  /(?:#|%23)[0-9a-f]{3,8}\b|\b(?:rgb|hsl|hwb|lab|lch|oklab|oklch)a?\(|(?<![\w-])(?:white|black|gray|grey|red|green|blue|yellow|orange|purple)(?![\w-])/gi;
 
 /** The declarations that can show a color. A mask shows none: its black is only "opaque". */
 const declarations = (css: string) =>
@@ -28,6 +28,25 @@ describe('the style files', () => {
     (path) => {
       const fixed = css(path).filter((part) => part.match(fixedColor));
       expect(fixed.map((part) => part.trim())).toEqual([]);
+    },
+  );
+
+  it.each(files)('%s marks the focus with more than a border, which a theme can remove', (path) => {
+    const rules =
+      readFileSync(join(root, path), 'utf8').match(/[^{}]*:focus[^{}]*\{[^{}]*\}/g) ?? [];
+    const hidden = rules.filter(
+      (rule) => /border-color:/.test(rule) && !/outline: \d+px solid var\(--focus\)/.test(rule),
+    );
+    expect(hidden).toEqual([]);
+  });
+
+  it.each(files)(
+    '%s puts no text on a stronger tint of the danger color than the theme checks',
+    (path) => {
+      const mixed = css(path).filter((part) =>
+        /^\s*background[^:]*:.*color-mix\([^)]*--danger/.test(part),
+      );
+      expect(mixed).toEqual([]);
     },
   );
 

@@ -1,11 +1,12 @@
 import { act, render } from '@testing-library/react';
-import { builtInThemes, midnight, type Theme } from '@sessionhub/protocol/themes';
+import { builtInThemes, midnight, resolveTheme, type Theme } from '@sessionhub/protocol/themes';
 import { describe, expect, it } from 'vitest';
 import { token } from '../../styles/tokens.ts';
 import { themeCss } from './css.ts';
 import { onThemeChange, ThemeStyles } from './ThemeStyles.tsx';
 
 const neon = builtInThemes.find(({ id }) => id === 'neon')!;
+const daylight = builtInThemes.find(({ id }) => id === 'daylight')!;
 const christmas = builtInThemes.find(({ id }) => id === 'christmas')!;
 
 describe('ThemeStyles', () => {
@@ -39,10 +40,17 @@ describe('themeCss', () => {
   it('shows drawings only to a person who did not ask for less motion', () => {
     const drawings = themeCss(christmas)
       .split('\n')
-      .filter((line) => line.includes('data:image/svg+xml'));
+      .filter((line) => line.includes('background:url("data:image/svg+xml'));
     expect(drawings.length).toBeGreaterThan(0);
     for (const line of drawings)
       expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
+  });
+
+  it('draws the arrow of a select in a text color of each place', () => {
+    const { values } = resolveTheme(daylight);
+    const css = themeCss(daylight);
+    for (const { 'text-muted': color } of [values.base, values.dialogs])
+      expect(css).toContain(`stroke%3D%22${encodeURIComponent(color!)}%22`);
   });
 
   it.each(['gone', 'constructor'])('leaves out a drawing called %s', (drawing) => {

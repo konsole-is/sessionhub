@@ -17,6 +17,14 @@ describe('highlighting', () => {
     }
   });
 
+  it('gives code that no rule colors the plain color of the theme', async () => {
+    const { result } = renderHook(() => useTokens('const total = 1;', 'sample.ts'));
+    await waitFor(() => expect(result.current).not.toBeNull(), { timeout: 10_000 });
+    const colors = result.current!.flat().map(({ color }) => color);
+    expect(colors.length).toBeGreaterThan(1);
+    for (const color of colors) expect(color).toMatch(/^var\(--code-/);
+  }, 15_000);
+
   it('highlights a known language', () => {
     expect(highlightLanguage('package main\n', 'retry.go')).toBe('go');
   });

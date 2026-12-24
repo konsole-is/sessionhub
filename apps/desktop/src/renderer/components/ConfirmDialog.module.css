@@ -110,7 +110,7 @@
     appearance: none;
     border: 1.5px solid var(--text-dim);
     border-radius: 50%;
-    background: var(--bg);
+    background: var(--panel-fill);
   }
 
   .options input:checked {
@@ -146,7 +146,7 @@
 }
 
 .footer .danger:hover:not([aria-disabled='true']) {
-  background: color-mix(in srgb, var(--danger) 17%, transparent);
+  background: var(--danger-tint);
   color: var(--danger-text);
 }
 
