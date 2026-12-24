@@ -14,11 +14,11 @@ async function startServer(env: NodeJS.ProcessEnv, cwd: string, timeout: number)
   const fd = openSync(path, 'wx+', 0o600);
   try {
     unlinkSync(path);
-    // The shared server must outlive the session and stay outside its process group.
+    // On Windows, Node's job tracks only the launcher. The shared server must outlive the session.
     const child = spawn(start.command, start.args, {
       cwd,
       env,
-      detached: true,
+      detached: process.platform !== 'win32',
       windowsHide: true,
       timeout,
       killSignal: 'SIGKILL',
