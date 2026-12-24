@@ -5,6 +5,7 @@ import { isAbsolute, join, posix, resolve } from 'node:path';
 import type { z } from 'zod';
 import type {
   Artifact,
+  DoneReport,
   McpCaller,
   PendingPlanChange,
   PhaseItem,
@@ -203,7 +204,7 @@ export class McpTools {
   /**
    * Checks what the agent said with end_turn. The daemon keeps the choice and applies it when
    * the turn ends, because the tools that the agent runs after this call show it as working.
-   * A "done" stores its report on the session at once, and any other value clears it.
+   * Gemini waits for a final idle Stop. Other agents store a "done" report at once.
    */
   private async endTurn(
     session: SessionRecord,
@@ -211,6 +212,9 @@ export class McpTools {
   ): Promise<string> {
     // A late call of an agent that stopped must not change the report of the session.
     if (!this.canReport(session)) throw new RpcError('the session has stopped', 'invalid');
+    const nativeGemini = session.agent === 'gemini' && this.sessions.gemini.ownsSession(session.id);
+    if (nativeGemini && !this.sessions.gemini.current(session.id)?.turn)
+      throw new RpcError('Gemini has no active turn for this report.', 'invalid');
     const question = args.question ?? '';
     const waitingOn = args.waiting_on ?? '';
     if ((args.waiting_for === 'answer') !== Boolean(question))
@@ -260,7 +264,9 @@ export class McpTools {
         else if (previous !== key) this.clearArtifactFollowUp(session.id);
       }
       return `When the turn ends, the session waits for the owner: ${question}${
-        options.length > 0 ? ` The owner can answer with a button: ${options.join(' / ')}.` : ''
+        !nativeGemini && options.length > 0
+          ? ` The owner can answer with a button: ${options.join(' / ')}.`
+          : ''
       }`;
     }
     if (args.waiting_for === 'external')
@@ -315,6 +321,8 @@ export class McpTools {
     const folders = (record: SessionRecord | null) =>
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const run = this.agentRun(session.id);
+    const turn =
+      session.agent === 'gemini' ? this.sessions.gemini.current(session.id)?.turn : undefined;
     try {
       return await this.checkDone(session, args, call, deadline, folders, run);
     } catch (error) {
@@ -323,6 +331,7 @@ export class McpTools {
       const now = this.store.getSession(session.id);
       if (
         this.endTurns.get(session.id) === call &&
+        (!turn || this.sessions.gemini.current(session.id)?.turn === turn) &&
         this.agentRun(session.id) === run &&
         now &&
         this.canReport(now)
@@ -432,33 +441,51 @@ export class McpTools {
         'invalid',
       );
     const artifacts = this.store.artifactsOf([session.id]);
-    this.store.updateSession(session.id, {
-      done: {
-        delivered: (args.delivered ?? []).map(({ item, delivered, links }) => ({
-          item,
-          delivered,
-          ...(links && links.length > 0
-            ? { links: links.map((text) => readPhaseLink(text, artifacts)) }
-            : {}),
-        })),
-        leftOut: leftOut.map((entry) => ({
-          item: entry.item,
-          reason: entry.reason,
-          ...(entry.refers_to === undefined ? {} : { refersTo: refersTo(entry) }),
-        })),
-        summary: args.summary ?? '',
-        at: Date.now(),
-        clearedAt: null,
-      },
-    });
-    this.notifier.changed('sessions');
+    const done: DoneReport = {
+      delivered: (args.delivered ?? []).map(({ item, delivered, links }) => ({
+        item,
+        delivered,
+        ...(links && links.length > 0
+          ? { links: links.map((text) => readPhaseLink(text, artifacts)) }
+          : {}),
+      })),
+      leftOut: leftOut.map((entry) => ({
+        item: entry.item,
+        reason: entry.reason,
+        ...(entry.refers_to === undefined ? {} : { refersTo: refersTo(entry) }),
+      })),
+      summary: args.summary ?? '',
+      at: Date.now(),
+      clearedAt: null,
+    };
+    if (session.agent === 'gemini' && this.sessions.gemini.has(run ?? '')) {
+      const turn = this.sessions.gemini.current(session.id)?.turn;
+      if (!turn) throw new RpcError('Gemini has no active turn for this report.', 'invalid');
+      turn.done = done;
+    } else {
+      this.store.updateSession(session.id, { done });
+      this.notifier.changed('sessions');
+    }
     return 'When the turn ends, the session shows as done with your report, until a new prompt starts the next turn.';
   }
 
-  /** Finds the caller's session by its environment, or by the agent process that started the MCP server. */
+  /** Antigravity shares both process and environment across unrelated conversations. */
   resolveCaller(caller: McpCaller): SessionRecord {
+    if (caller.gemini) {
+      const { rootConversationId, conversationId } = caller.gemini;
+      const launch =
+        rootConversationId === conversationId && this.sessions.gemini.find(rootConversationId);
+      if (!launch)
+        throw new RpcError(
+          'Sessionhub cannot identify a live Gemini conversation.',
+          'unknown_session',
+        );
+      return this.sessions.get(launch.sessionId);
+    }
     if (caller.sessionEnv) {
       const session = this.store.getSession(caller.sessionEnv);
+      if (session && this.sessions.gemini.ownsSession(session.id))
+        throw new RpcError('Gemini requests need a conversation ID.', 'unknown_session');
       if (session) return session;
     }
     const match = this.store
@@ -467,7 +494,8 @@ export class McpTools {
         (session) =>
           session.state !== 'ended' &&
           session.state !== 'archived' &&
-          session.ancestors.includes(caller.parentPid),
+          session.ancestors.includes(caller.parentPid) &&
+          !this.sessions.gemini.ownsSession(session.id),
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!match) {
@@ -685,8 +713,11 @@ export class McpTools {
     overviewChanged(this.notifier, this.store, session.id);
     // Open work that the done report does not account for ends the done state.
     const current = this.store.getSession(session.id);
-    const done = current?.done;
+    const done =
+      current?.done ??
+      (current?.agent === 'gemini' ? this.sessions.gemini.activeTurn(session.id)?.done : undefined);
     if (
+      current &&
       done &&
       this.canReport(current) &&
       done.clearedAt === null &&

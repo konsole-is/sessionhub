@@ -31,6 +31,7 @@ import {
 import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
 import { ThemeProposals } from './themes/theme-proposals.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
 import { listAgentModels } from './agents/agent-models.ts';
 import { HostedMcp } from './agents/hosted-mcp.ts';
@@ -62,7 +63,7 @@ import {
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
-import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
+import { changesChanged, gitChanged, Notifier, overviewChanged } from './notifier.ts';
 import { readProcesses, type ProcessRow } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
@@ -197,11 +198,7 @@ export class Daemon {
       config,
       env: this.env,
       gitHooksDir,
-      seeMainCheckout: (session) =>
-        Promise.race([
-          this.checkoutWatch.see(session),
-          new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
-        ]),
+      seeMainCheckout: this.seeMainCheckout,
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
@@ -233,7 +230,10 @@ export class Daemon {
       config,
       hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
-      getsCiResults: (id) => this.sessions.agentRunning(id) && this.sessions.tracksTurns(id),
+      getsCiResults: (id) =>
+        this.sessions.agentRunning(id) &&
+        this.sessions.tracksTurns(id) &&
+        !this.sessions.gemini.ownsSession(id),
       // Without turn reports, nothing tells when the agent takes a message, so the owner must
       // see what waits.
       getsAutoFix: (id) =>
@@ -563,13 +563,20 @@ export class Daemon {
     );
     return {
       session: this.shown([publicSession(session)])[0]!,
-      canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
+      canAnswerPermission:
+        !session.outside &&
+        !this.sessions.isCodexSession(session) &&
+        !this.sessions.gemini.ownsSession(sessionId),
       status,
       lastMessage:
         !status && session.transcriptPath
           ? (lastAssistantMessage(
               session.transcriptPath,
-              this.sessions.isCodexSession(session) ? 'codex' : 'claude',
+              this.sessions.isCodexSession(session)
+                ? 'codex'
+                : this.sessions.gemini.ownsTranscript(session)
+                  ? 'gemini'
+                  : 'claude',
             )?.text ?? null)
           : null,
       children: this.shown(children.map(publicSession)),
@@ -604,6 +611,21 @@ export class Daemon {
     }
   }
 
+  private readonly seeMainCheckout = (session: SessionRecord) => {
+    // An edit that the agent makes before the first snapshot would not warn.
+    return Promise.race([
+      this.checkoutWatch.see(session),
+      new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
+    ]);
+  };
+
+  private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
+    this.pendingStops.delete(id);
+    this.mcp.newTurn(id);
+    if (startedAt === 'canceled') this.turns.forget(id);
+    else void this.turns.start(id, startedAt);
+  };
+
   /**
    * Applies a hook event that came over the socket. At the end of a turn that left work
    * unreported or changed the main checkout, the answer asks Claude Code to keep the agent
@@ -614,6 +636,28 @@ export class Daemon {
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
     const event = parsed.data;
+    if (this.stopping && event.agent === 'gemini') return null;
+    const gemini =
+      event.agent === 'gemini'
+        ? await this.sessions.gemini.handle(event, this.turns, this.resetGeminiTurn)
+        : undefined;
+    if (event.agent === 'gemini') {
+      if (!gemini) return null;
+      const { session } = gemini;
+      if (event.event !== 'Stop') {
+        await this.seeMainCheckout(session);
+        if (!gemini.takeInstructions()) return null;
+        return injectGeminiInstructions(
+          this.sessions.launchInstructions(!!this.projects.projectOf(session.id), true),
+        );
+      }
+      if (!gemini.turn) {
+        this.projects.discussionEnded(session.id);
+        this.reviewSessions.turnEnded(session.id, true);
+        this.checkoutWatch.turnEnded(session.id);
+        return null;
+      }
+    }
     if (event.event === 'SessionStart') await this.sessions.refreshAgents();
     const shell = this.missingShell(event);
     if (shell !== null) {
@@ -625,7 +669,7 @@ export class Daemon {
       )
         return null;
     }
-    const session = this.handleHook(event);
+    const session = gemini?.session ?? this.handleHook(event);
     // A done check of the turn before must not store its report in the new turn.
     if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
       this.pendingStops.delete(session.id);
@@ -643,11 +687,7 @@ export class Daemon {
         if (!current) return null;
       }
       const run = event.event === 'PostToolUse' ? agentRun() : undefined;
-      // An edit that the agent makes before the first snapshot would not warn.
-      await Promise.race([
-        this.checkoutWatch.see(session),
-        new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
-      ]);
+      await this.seeMainCheckout(session);
       if (event.agent === 'codex' && event.event === 'SessionStart') {
         const additionalContext = this.sessions.launchInstructions(
           !!this.projects.projectOf(session.id),
@@ -688,25 +728,42 @@ export class Daemon {
     const run = agentRun();
     this.pendingStops.set(session.id, event);
     try {
-      const again = event.payload.stop_hook_active === true;
+      const again = gemini
+        ? gemini.turn?.reminded ||
+          event.payload.continuationActive === true ||
+          Number(event.payload.executionNum) > 0
+        : event.payload.stop_hook_active === true;
+      const skipReminder =
+        again || !this.config.remindToReport || gemini?.turn?.hooksSeen === false;
       const [warning, reminder] = await Promise.all([
         this.checkoutWatch.check(session, this.reminderTimeoutMs),
         Promise.race([
-          this.turns.end(session.id, again || !this.config.remindToReport),
+          this.turns.end(session.id, skipReminder),
           new Promise<null>((done) => setTimeout(done, this.reminderTimeoutMs, null).unref()),
         ]).catch(() => null),
       ]);
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (
         this.pendingStops.get(session.id) !== event ||
+        (gemini && this.sessions.gemini.activeTurn(session.id) !== gemini.turn) ||
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
       )
         return null;
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
-      const ci = this.ciSender.take(session.id);
+      const ci = gemini ? null : this.ciSender.take(session.id);
       if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
-      if (!reminder && !warning && !ci) {
+      if (
+        (!reminder && !warning && !ci) ||
+        (gemini && (again || !this.sessions.geminiStatus(session.id)))
+      ) {
+        if (gemini) {
+          this.sessions.gemini.finish(session.id, this.turns, event.at);
+          if (collectTranscriptReplies(this.store, session, null, 'gemini') > 0) {
+            changesChanged(this.notifier, this.store, session.id);
+            gitChanged(this.notifier, this.store, session.id);
+          }
+        }
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
@@ -721,15 +778,15 @@ export class Daemon {
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
-        this.claude.recordBlockedStop(session.id, event.at);
+        if (gemini?.turn) gemini.turn.reminded = true;
+        else this.claude.recordBlockedStop(session.id, event.at);
         if (turn?.id) this.toolTurns.set(session.id, { id: turn.id, tools: new Set() });
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
       }
       const reason = [warning, reminder, ci, redo].filter(Boolean).join('\n\n');
-      // The form that Claude Code reads from the output of a Stop hook.
-      return { stdout: JSON.stringify({ decision: 'block', reason }) };
+      return { stdout: JSON.stringify({ decision: gemini ? 'continue' : 'block', reason }) };
     } finally {
       if (this.pendingStops.get(session.id) === event) {
         this.pendingStops.delete(session.id);
@@ -1141,6 +1198,7 @@ export class Daemon {
             removed.mcpError ?? `Remove sessionhub from ${removed.mcpLeftIn} manually.`;
         return status;
       },
+      'gemini.status': (params) => this.sessions.gemini.report(params, this.resetGeminiTurn),
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': (params) => this.callMcp(params),
       'daemon.stop': () => {
@@ -1156,6 +1214,25 @@ export class Daemon {
   }
 
   private async callMcp({ caller, tool, args }: McpCallParams) {
+    let sameTurn = () => true;
+    if (caller.gemini) {
+      const { rootConversationId, conversationId } = caller.gemini;
+      const { gemini } = this.sessions;
+      const revision = gemini.turnRevision;
+      const launch = await gemini.waitFor(rootConversationId, conversationId);
+      if (
+        !launch ||
+        launch.turnRevision > revision ||
+        (launch.turn?.statusStartRevision ?? 0) > revision ||
+        gemini.find(rootConversationId) !== launch
+      )
+        throw new RpcError(
+          'Sessionhub cannot identify a live Gemini turn for this call.',
+          'unknown_session',
+        );
+      const turn = launch.turn;
+      sameTurn = () => gemini.find(rootConversationId) === launch && launch.turn === turn;
+    }
     let session: SessionRecord | null = null;
     try {
       session = this.mcp.resolveCaller(caller);
@@ -1163,10 +1240,10 @@ export class Daemon {
       // The call itself reports an unknown caller.
     }
     const text = await this.mcp.call(caller, tool, args);
-    if (!session) return { text };
+    if (!session || !sameTurn()) return { text };
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
-    if (warning) this.mcp.interruptArtifactFollowUp(session.id);
+    if (warning && sameTurn()) this.mcp.interruptArtifactFollowUp(session.id);
     return { text: warning ? `${text}\n\n${warning}` : text };
   }
 

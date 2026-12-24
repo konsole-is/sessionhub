@@ -231,13 +231,18 @@ export async function main(argv: string[]): Promise<number> {
 async function run(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
+    case 'gemini-status': {
+      const { geminiStatusCommand } = await import('./commands/gemini-status.ts');
+      return geminiStatusCommand(rest[0]);
+    }
     case 'hook': {
       const { hookCommand } = await import('./commands/hook.ts');
       return hookCommand(rest[0] ?? 'claude', rest[1] ?? 'unknown');
     }
     case 'mcp': {
       const { mcpCommand } = await import('./commands/mcp.ts');
-      return mcpCommand();
+      const { values } = parseArgs({ args: rest, options: { agent: { type: 'string' } } });
+      return mcpCommand(values.agent);
     }
     case 'daemon':
       return daemonCommand(rest[0]);

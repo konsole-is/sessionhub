@@ -1384,7 +1384,7 @@ export function collectTranscriptReplies(
     if (!answer) continue;
     store.addAgentReply(commentId, {
       threadId: request.threadId,
-      authorName: agent === 'codex' ? 'Codex' : 'Claude',
+      authorName: agent === 'codex' ? 'Codex' : agent === 'gemini' ? 'Gemini' : 'Claude',
       body: answer.text,
       at: answer.at,
       fromTranscript: true,

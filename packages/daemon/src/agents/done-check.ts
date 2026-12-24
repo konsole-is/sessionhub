@@ -244,8 +244,12 @@ export function endDoneForPullRequest(
   dropDone: (sessionId: string) => void,
 ): boolean {
   const session = store.getSession(sessionId);
-  if (!session?.done || session.done.clearedAt !== null || session.state === 'archived')
+  if (!session || session.state === 'archived') return false;
+  if (!session.done) {
+    if (session.agent === 'gemini') dropDone(sessionId);
     return false;
+  }
+  if (session.done.clearedAt !== null) return false;
   store.updateSession(sessionId, { done: null });
   dropDone(sessionId);
   return true;
