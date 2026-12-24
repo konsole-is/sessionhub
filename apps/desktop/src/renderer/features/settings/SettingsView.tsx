@@ -68,7 +68,7 @@ function useSave() {
         if (!current) return 'refused';
         let result: SaveConfigResult;
         try {
-          result = await bridge().saveConfig(change(current));
+          result = await bridge().saveConfig(change(current), current);
         } catch (error) {
           result = { saved: false, config: null, error: (error as Error).message };
         }

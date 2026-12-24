@@ -1,4 +1,5 @@
 import { configSchema, type Config } from '@sessionhub/protocol';
+import { applyConfigChanges } from '@sessionhub/protocol/node';
 import type { SaveConfigResult } from '../shared/bridge.ts';
 
 /** A command setting whose value changed. A null value is a command that is not set. */
@@ -11,7 +12,8 @@ export interface CommandChange {
 /** The daemon calls that saving needs. */
 export interface ConfigStore {
   getConfig(): Promise<Config>;
-  setConfig(config: Config): Promise<Config>;
+  /** Saves what differs from `base`, and rejects when one of these settings changed since. */
+  setConfig(config: Config, base: Config): Promise<Config>;
 }
 
 function commands(config: Config): Array<[string, string | null]> {
@@ -53,7 +55,8 @@ export function changedCommands(before: Config, after: Config): CommandChange[] 
 }
 
 /**
- * Saves a configuration that the renderer sent. A value that the configuration schema refuses
+ * Saves the settings of `next` that differ from `base`, the configuration that the renderer read.
+ * A setting that changed since then is not saved. A value that the configuration schema refuses
  * is not saved, and the error is the schema's message for the first refused value. When a
  * command setting changed (see changedCommands), it saves only after `confirm` resolves true.
  * The result holds the configuration that is in force afterwards, or null when the daemon did
@@ -62,6 +65,7 @@ export function changedCommands(before: Config, after: Config): CommandChange[] 
 export async function saveConfig(
   daemon: ConfigStore,
   next: unknown,
+  base: unknown,
   confirm: (changes: CommandChange[]) => Promise<boolean>,
 ): Promise<SaveConfigResult> {
   let current: Config;
@@ -75,11 +79,14 @@ export async function saveConfig(
     const message = parsed.error.issues[0]?.message ?? parsed.error.message;
     return { saved: false, config: current, error: message };
   }
-  const changes = changedCommands(current, parsed.data);
-  if (changes.length > 0 && !(await confirm(changes))) return { saved: false, config: current };
   try {
-    return { saved: true, config: await daemon.setConfig(parsed.data) };
+    current = configSchema.parse(current);
+    const config = applyConfigChanges(configSchema.parse(base), parsed.data, current);
+    const changes = changedCommands(current, config);
+    if (changes.length > 0 && !(await confirm(changes))) return { saved: false, config: current };
+    return { saved: true, config: await daemon.setConfig(config, current) };
   } catch (error) {
-    return { saved: false, config: current, error: (error as Error).message };
+    const newest = await daemon.getConfig().catch(() => current);
+    return { saved: false, config: newest, error: (error as Error).message };
   }
 }
