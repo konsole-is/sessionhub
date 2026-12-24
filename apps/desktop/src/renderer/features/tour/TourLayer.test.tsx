@@ -70,6 +70,23 @@ describe('TourLayer', () => {
     expect(within(card()).getByText('1 of 3')).toBeVisible();
   });
 
+  it('explains each mark of the legend of a stop', () => {
+    const legend = [{ mark: <i data-testid="mark" />, label: 'Idle', text: 'It finished.' }];
+    render(
+      <TourLayer
+        stops={[{ ...stops[0]!, legend }]}
+        index={0}
+        onIndex={() => {}}
+        onLeave={onLeave}
+      />,
+    );
+    const row = within(card()).getByRole('listitem');
+    expect(row).toHaveTextContent('Idle');
+    expect(row).toHaveTextContent('It finished.');
+    expect(within(row).getByTestId('mark')).toBeInTheDocument();
+    expect(card()).toHaveAccessibleDescription(/Idle.*It finished\./);
+  });
+
   it('goes on and back with the buttons', async () => {
     const user = userEvent.setup();
     render(<Page />);

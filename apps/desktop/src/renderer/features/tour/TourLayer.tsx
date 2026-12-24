@@ -223,6 +223,18 @@ export function TourLayer({
         </h2>
         <div id={`${id}-text`} className={styles.text}>
           <p>{stop.text}</p>
+          {stop.legend && (
+            <ul className={styles.legend}>
+              {stop.legend.map(({ mark, label, text }) => (
+                <li key={label}>
+                  <span className={styles.mark} aria-hidden>
+                    {mark}
+                  </span>
+                  <span className={styles.label}>{label}</span> <span>{text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           {stop.tryIt && <p className={styles.tryIt}>{stop.tryIt}</p>}
         </div>
         {stop.action && (

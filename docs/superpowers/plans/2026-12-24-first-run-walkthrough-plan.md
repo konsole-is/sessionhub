@@ -38,7 +38,7 @@ After step 7, a new user has the complete first version: setup and the sessions 
 
 - A tour never starts an agent, writes to a repository, calls GitHub or changes a setting of the user.
 - Auto-fix stays off until the user turns it on.
-- At most seven stops in a tour, and at most two short sentences in a stop.
+- At most seven stops in a tour, and at most two short sentences in a stop. A stop can add a legend: one short line for each mark that the app shows there.
 - The text of every screen names agents neutrally. The demo shows sessions of Claude Code and of Codex.
 - Every screen works at 960 by 600, with the keyboard alone, and with reduced motion.
 - Demo data uses `acme/storefront` and `acme/api`, and no name of a real person.
@@ -120,6 +120,7 @@ export interface TourStop {
   corner?: 'left' | 'right'; // where the card goes when the target leaves no room beside it
   title: string;
   text: string;
+  legend?: { mark: ReactNode; label: string; text: string }[]; // the marks of the app, and what they mean
   tryIt?: string; // the invitation, such as "Try it: pick an answer."
   action?: { label: string; settings: SectionId };
 }
@@ -178,7 +179,7 @@ onLeaveTour(listener: () => void): () => void;
 **Files:** `features/tour/sessions-tour.ts`, `features/tour/demo/world.ts`, `features/tour/demo/sessions.ts`, `features/tour/demo/terminal.ts`, `features/tour/SessionsTour.stories.tsx`
 
 - [ ] Build `demo/world.ts`: the shared story of `acme`, with people, sessions of both agents, one pull request with a review comment, and one project. Export `createWorld(parts)`, which merges handlers and refuses two handlers for one method.
-- [ ] Write the seven stops of the spec in `sessions-tour.ts`. The answers of the agent follow an action after 1,000 ms.
+- [ ] Write the seven stops of the spec in `sessions-tour.tsx`. The answers of the agent follow an action after 1,000 ms.
 - [ ] Add one story for each stop, one that starts at the first stop, and one of the first stop at 960 by 600.
 - [ ] Give the owner the links with `add_artifact` and `show_artifacts`. Ask about the text, the order and the card. Change the stories until the owner approves. The approved look of the card applies to all tours.
 

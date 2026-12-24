@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useEffect, useState } from 'react';
 import { connectQueries } from '../../api/queries.ts';
 import { Button } from '../../components/Button.tsx';
-import { sessionsTour } from './sessions-tour.ts';
+import { sessionsTour } from './sessions-tour.tsx';
 import { startDemo } from './start-demo.ts';
 import type { TourAction } from './tour.ts';
 import { TourPage } from './TourPage.tsx';

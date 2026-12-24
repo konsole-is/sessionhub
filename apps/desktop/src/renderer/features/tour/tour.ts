@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { FakeBridge, FakeHandlers } from '../../demo/fake-bridge.ts';
 import type { OpenGit } from '../git/target.ts';
 import type { Tab } from '../session/SessionView.tsx';
@@ -24,6 +25,13 @@ export interface TourAction {
   settings: SectionId;
 }
 
+/** A mark of the app, such as the dot of a session, and what it means. */
+export interface LegendRow {
+  mark: ReactNode;
+  label: string;
+  text: string;
+}
+
 export interface TourStop {
   id: string;
   place: TourPlace;
@@ -34,6 +42,7 @@ export interface TourStop {
   title: string;
   /** At most two short sentences. */
   text: string;
+  legend?: LegendRow[];
   /** The `data-tour` value of the one element that takes clicks and keys. It can be inside `target`. */
   live?: string;
   /** The invitation to use the `live` element, such as "Try it: pick an answer." */

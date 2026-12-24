@@ -100,7 +100,7 @@ The last screen says that setup is done. It offers the sessions tour as the main
 
 ### How a tour works
 
-A tour is a list of stops. Each stop names a place in the app, the element that it explains, a title, and at most two short sentences. A card beside the element shows the text, the position ("2 of 6"), Back, Next and Leave tour. The rest of the window is dimmed and takes no clicks and no keys. So the demo needs no answer for a session that the user stops or a page that the user opens.
+A tour is a list of stops. Each stop names a place in the app, the element that it explains, a title, and at most two short sentences. A stop can also have a legend, which explains the colors and marks that the app shows there, such as the state of a session. A card beside the element shows the text, the position ("2 of 6"), Back, Next and Leave tour. The rest of the window is dimmed and takes no clicks and no keys. So the demo needs no answer for a session that the user stops or a page that the user opens.
 
 - Next goes to the next stop and opens its place. The user never has to find a control to continue.
 - Some stops invite an action, such as answering the agent. Only then does the bright element take clicks and keys. The action works on the demo data. Next works without it.

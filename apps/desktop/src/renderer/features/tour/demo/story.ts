@@ -87,6 +87,12 @@ export function demoSessions(now: number): Session[] {
       ...api,
     }),
     session(now, {
+      id: 'demo-checkout',
+      title: 'Explain the checkout steps',
+      minutes: 10,
+      state: 'idle',
+    }),
+    session(now, {
       id: 'demo-rounding',
       title: 'Fix rounding in order totals',
       minutes: 200,

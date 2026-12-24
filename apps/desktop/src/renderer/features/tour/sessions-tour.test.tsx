@@ -2,8 +2,10 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connectQueries } from '../../api/queries.ts';
+import { isDone, stateLabel } from '../../components/sessionState.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { sessionsTour } from './sessions-tour.ts';
+import { demoSessions } from './demo/story.ts';
+import { sessionsTour } from './sessions-tour.tsx';
 import { startDemo } from './start-demo.ts';
 import { TourPage } from './TourPage.tsx';
 
@@ -108,6 +110,20 @@ describe('the sessions tour', () => {
     expect(onLeave).toHaveBeenCalledExactlyOnceWith(null);
     expect(refused).toEqual([]);
     expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('explains the state of every session in the list', () => {
+    show(at('sidebar'));
+    const dots = screen
+      .getByRole('dialog', { name: 'All your sessions' })
+      .querySelectorAll('[role="img"]');
+    const states = demoSessions(0).map((session) =>
+      isDone(session) ? 'Done' : stateLabel[session.state],
+    );
+    expect([...dots].map((dot) => dot.getAttribute('aria-label')).sort()).toEqual(
+      [...new Set(states)].sort(),
+    );
+    expect(dots).toHaveLength(5);
   });
 
   it('goes back to the first stop through each place', async () => {

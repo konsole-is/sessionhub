@@ -1,3 +1,5 @@
+import { StateDot } from '../../components/StateDot.tsx';
+import { CountBadge } from '../git/CountBadge.tsx';
 import { CART, FIXED_COMMENT, PULL_REQUEST } from './demo/story.ts';
 import { sessionsWorld } from './demo/sessions-world.ts';
 import type { Tour, TourPlace } from './tour.ts';
@@ -22,7 +24,22 @@ export const sessionsTour: Tour = {
       place: inCart('terminal'),
       target: 'sidebar-sessions',
       title: 'All your sessions',
-      text: 'Each session is one agent at work, and many can work at the same time. An orange dot marks a session that needs you.',
+      text: 'Each session is one agent at work, and many can work at the same time. The dot shows the state of each one.',
+      legend: [
+        {
+          mark: <StateDot state="needs_you" />,
+          label: 'Needs you',
+          text: 'Something waits for you.',
+        },
+        { mark: <StateDot state="working" />, label: 'Working', text: 'The agent is busy.' },
+        {
+          mark: <StateDot state="waiting" />,
+          label: 'Waiting',
+          text: 'Other work runs, such as CI.',
+        },
+        { mark: <StateDot state="idle" />, label: 'Idle', text: 'Ready for your next message.' },
+        { mark: <StateDot state="idle" done />, label: 'Done', text: 'All the work is finished.' },
+      ],
     },
     {
       id: 'answer',
@@ -61,6 +78,18 @@ export const sessionsTour: Tour = {
       corner: 'left',
       title: 'Follow the pull request',
       text: 'See what waits for you, the CI results, and what still blocks the merge. New comments from GitHub show here too.',
+      legend: [
+        {
+          mark: <CountBadge kind="waiting" count={1} />,
+          label: 'Waits for you',
+          text: 'You decide or answer.',
+        },
+        {
+          mark: <CountBadge kind="fixed" count={1} />,
+          label: 'Auto-fixed',
+          text: 'The agent handled it.',
+        },
+      ],
     },
     {
       id: 'autofix',
