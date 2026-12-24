@@ -1214,6 +1214,7 @@ export class Daemon {
   }
 
   private async callMcp({ caller, tool, args }: McpCallParams) {
+    let sameTurn = () => true;
     if (caller.gemini) {
       const { rootConversationId, conversationId } = caller.gemini;
       const { gemini } = this.sessions;
@@ -1229,6 +1230,8 @@ export class Daemon {
           'Sessionhub cannot identify a live Gemini turn for this call.',
           'unknown_session',
         );
+      const turn = launch.turn;
+      sameTurn = () => gemini.find(rootConversationId) === launch && launch.turn === turn;
     }
     let session: SessionRecord | null = null;
     try {
@@ -1237,10 +1240,10 @@ export class Daemon {
       // The call itself reports an unknown caller.
     }
     const text = await this.mcp.call(caller, tool, args);
-    if (!session) return { text };
+    if (!session || !sameTurn()) return { text };
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
-    if (warning) this.mcp.interruptArtifactFollowUp(session.id);
+    if (warning && sameTurn()) this.mcp.interruptArtifactFollowUp(session.id);
     return { text: warning ? `${text}\n\n${warning}` : text };
   }
 

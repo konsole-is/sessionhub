@@ -1465,6 +1465,33 @@ it.each(finalReports)(
   },
 );
 
+it.each(finalReports)(
+  'keeps a late $report.waiting_for result out of the next prompt',
+  async ({ report }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const run = daemon.mcp.call.bind(daemon.mcp);
+    const pending = vi.spyOn(daemon.mcp, 'call').mockImplementationOnce(async (...args) => {
+      const result = await run(...args);
+      await hook('a', 'PreInvocation', { lastUserInput: 'Second request', invocationNum: 0 });
+      await call('a', 'end_turn', { waiting_for: 'answer', question: 'New question?' });
+      return result;
+    });
+    try {
+      await call('a', 'end_turn', report);
+    } finally {
+      pending.mockRestore();
+    }
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attention: 'New question?',
+      done: null,
+    });
+  },
+);
+
 it('rejects a delayed tool call when a later status starts new work', async () => {
   const a = await start();
   await a.status('a');
