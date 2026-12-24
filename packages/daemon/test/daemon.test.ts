@@ -3599,10 +3599,6 @@ describe('daemon over its socket', () => {
             "server start")
               test -z "$SESSIONHUB_SESSION$SESSIONHUB_PROCESS_OWNER$SESSIONHUB_MCP_TOKEN" || exit 1
               echo start >> "$HOME/starts"
-              if test -f "$HOME/hold-stderr"; then
-                (sleep 1; touch "$HOME/released") </dev/null >/dev/null &
-              fi
-              if test -f "$HOME/fail"; then echo 'could not bind' >&2; exit 1; fi
               printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n' > "$HOME/status"
               if test -f "$HOME/race"; then exit 1; fi ;;
             models) printf 'gemini-pro\\tPro\\n' ;;
@@ -3834,10 +3830,40 @@ describe('daemon over its socket', () => {
         await expectParentMessage(id);
       });
 
+      const failServerStart = (holdStderr = false) => {
+        const windows = process.platform === 'win32';
+        const launcher = join(home, windows ? 'agy.cmd' : 'agy');
+        const original = readFileSync(launcher);
+        writeFileSync(
+          join(home, 'fail-start.cjs'),
+          `
+          const { spawn } = require('node:child_process');
+          if (process.argv[3] === 'status') {
+            console.log('Status: inactive');
+          } else if (process.argv[3] === 'start') {
+            if (${holdStderr}) {
+              const release = "setTimeout(() => require('node:fs').writeFileSync('released', ''), 1500)";
+              spawn(process.execPath, ['-e', release], {
+                cwd: __dirname, detached: true, stdio: ['ignore', 'ignore', 'inherit']
+              }).unref();
+            }
+            console.error('could not bind');
+            process.exitCode = 1;
+          } else process.exitCode = 2;
+          `,
+        );
+        writeFileSync(
+          launcher,
+          windows
+            ? `@"${process.execPath}" "%~dp0fail-start.cjs" %*\r\n`
+            : '#!/bin/sh\nexec node "$HOME/fail-start.cjs" "$@"\n',
+        );
+        return () => writeFileSync(launcher, original);
+      };
+
       it('reports a failed start while a helper still holds stderr open', async () => {
         await useGemini();
-        writeFileSync(join(home, 'hold-stderr'), '');
-        writeFileSync(join(home, 'fail'), '');
+        failServerStart(true);
         await expect(daemon.sessions.create({ cwd: repo })).rejects.toMatchObject({
           code: 'gemini_server_failed',
           message: expect.stringContaining('could not bind'),
@@ -3856,14 +3882,14 @@ describe('daemon over its socket', () => {
             startSessionsInWorktree: true,
           },
         });
-        writeFileSync(join(home, 'fail'), '');
+        const restore = failServerStart();
         await expect(client.request('sessions.create', { cwd: repo })).rejects.toMatchObject({
           code: 'gemini_server_failed',
           message: expect.stringContaining('could not bind'),
         });
         expect(daemon.sessions.list()).toHaveLength(0);
         expect(readdirSync(home).filter((name) => name.startsWith('repo-'))).toEqual([]);
-        rmSync(join(home, 'fail'));
+        restore();
         const { id, cwd } = await daemon.sessions.create({ cwd: repo });
         expect(cwd).not.toBe(repo);
         expect(await launchArgs(id)).toEqual(['--server']);
