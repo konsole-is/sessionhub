@@ -262,6 +262,21 @@ it('keeps Bash loop conditions, branches and bodies in the same pipeline stage',
   );
 });
 
+it('keeps a complete case command in its pipeline stage', () => {
+  const branch = 'case local in local) declare -gx HOME=/work ;; esac';
+  expect(agyCommand(branch + ' | cat; agy --server')).toEqual({ home: undefined });
+  expect(agyCommand('declare -gx HOME=/start; true | ' + branch + '; agy')).toEqual({
+    home: '/start',
+  });
+  expect(agyCommand('case x in x|y) ' + branch + ' ;; esac | agy')).toEqual({ home: undefined });
+  expect(agyCommand('case x in x) HOME=/fixed agy ;; esac | cat')).toEqual({ home: '/fixed' });
+  expect(agyCommand('echo /work | case x in x) read HOME; agy ;; esac')).toEqual({ home: null });
+  expect(agyCommand('case x in x|y) export HOME=/work ;; esac; agy')).toEqual({ home: null });
+  expect(agyCommand(branch + '; agy')).toEqual({ home: null });
+  expect(agyCommand(branch + ' | cat; agy', 'zsh')).toEqual({ home: undefined });
+  expect(agyCommand('true | ' + branch + '; agy', 'zsh')).toEqual({ home: null });
+});
+
 it('keeps complete Bash loops in their pipeline stage', () => {
   const inherited = { home: undefined };
   expect(agyCommand('true | for HOME in /work; do :; done; agy')).toEqual(inherited);

@@ -1523,6 +1523,10 @@ describe('daemon over its socket', () => {
           command: '(codex() { agy; }); [[ -n "$MODE" && agy == "$MODE" ]]; codex',
           resume: null,
         },
+        afterCase: {
+          command: `case local in local) declare -gx ${variable}="${work}" ;; esac | cat; agy --server`,
+          resume: null,
+        },
         afterLoop: {
           command: `true | while true; do export ${variable}="${work}"; break; done; agy`,
           resume: null,
@@ -1553,6 +1557,9 @@ describe('daemon over its socket', () => {
     ]);
     expect(await check('pipeline')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
+    expect(await check('afterCase')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
     ]);
     expect(await check('afterLoop')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },

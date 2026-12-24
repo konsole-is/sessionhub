@@ -499,9 +499,10 @@ type ShellCall = ReturnType<typeof shellWords> & {
   conditional?: boolean;
   pipeline?: boolean;
 };
+type GroupEnd = 'fi' | 'done' | 'esac' | '}';
 interface ShellGroup {
   name?: string;
-  end?: 'fi' | 'done' | '}';
+  end?: GroupEnd;
   pipeline?: boolean;
   conditional?: boolean;
   calls: ShellCall[];
@@ -609,7 +610,10 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       parsed.conditional = conditional;
       if (words.length || parsed.depth) shortCircuit = false;
       if (separator === '&&' || separator === '||') shortCircuit = true;
+      const startsCase =
+        !fish && keyword === 'case' && words.length > 1 && cases.at(-1) !== 'pattern';
       if (pipelineGroups) {
+        if (startsCase) parsed.groupEnds.push('esac');
         const parent = groups.at(-1);
         if (parent?.end === 'done' && cases.at(-1) !== 'pattern') parent.depth += parsed.loopBodies;
         for (const end of parsed.groupEnds) {
@@ -625,7 +629,8 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
           afterPipe = false;
         }
         if (words.length || separator === '(') {
-          const pipe = separator === '|' || separator === '|&';
+          const pattern = startsCase || (cases.at(-1) === 'pattern' && keyword !== 'esac');
+          const pipe = !pattern && (separator === '|' || separator === '|&');
           parsed.pipeline = afterPipe || pipe;
           // Zsh runs the last pipeline stage in the current shell.
           afterPipe = shell === 'bash' && pipe;
@@ -653,8 +658,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
         }
       }
       if (keyword === 'esac') cases.pop();
-      else if (!fish && keyword === 'case' && words.length > 1 && cases.at(-1) !== 'pattern')
-        cases.push('pattern');
+      else if (startsCase) cases.push('pattern');
       const casePattern = cases.at(-1) === 'pattern';
       if (casePattern) {
         executable = false;
@@ -741,7 +745,7 @@ function shellWords(
   let depth = 0;
   let branchStarts = 0;
   let loopBodies = 0;
-  const groupEnds: ('fi' | 'done' | '}')[] = [];
+  const groupEnds: GroupEnd[] = [];
   let previousPrefix = '';
   const words: string[] = [];
   const spans: Span[] = [];
