@@ -202,6 +202,16 @@ describe('SessionPhases', () => {
     await waitFor(() => expect(screen.getByRole('img', { name: /Release notes/ })).toHaveFocus());
   });
 
+  it('moves the focus to the current step when the plan loses the step with the focus', async () => {
+    const { client } = setup([drawButton]);
+    const free = await screen.findByRole('img', { name: /Release notes/ });
+    act(() => free.focus());
+    act(() => client.setQueryData(keys.project('p1'), withSteps(format, button, guide)));
+    await waitFor(async () => expect(await own('Export button')).toHaveFocus());
+    await userEvent.setup().keyboard('{ArrowRight}');
+    expect(await own('Write the guide')).toHaveFocus();
+  });
+
   it('leaves the focus alone when a plan change comes after it left the track', async () => {
     const { client } = setup([drawButton]);
     const user = userEvent.setup();

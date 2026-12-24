@@ -85,11 +85,12 @@ export function ProjectTrack({
   const at = currentStop(stops);
   const named = byId(hovered) ?? byId(focused) ?? byId(lit) ?? at;
   const atId = at?.step.id;
-  // A step that the session takes or loses gets a new element, and the old one takes the focus
-  // with it. React reports no blur for that, so `focused` still names the step.
+  // The focus goes away with the element of a step that leaves the plan, or that the session
+  // takes or loses. React reports no blur for that, so `focused` still names the step.
   useLayoutEffect(() => {
     if (focused === null || document.activeElement !== document.body) return;
-    track.current?.querySelector<HTMLElement>(`[data-stop="${CSS.escape(focused)}"]`)?.focus();
+    const stop = (selector: string) => track.current?.querySelector<HTMLElement>(selector);
+    (stop(`[data-stop="${CSS.escape(focused)}"]`) ?? stop('[data-stop][tabindex="0"]'))?.focus();
   });
   // A narrow panel can scroll the track. It then starts with the step of the session in view.
   useEffect(() => {
