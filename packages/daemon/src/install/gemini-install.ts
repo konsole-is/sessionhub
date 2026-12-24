@@ -1,6 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { InstallStatus } from '@sessionhub/protocol';
 import { availableAgents, shellQuote, type CliCommand } from '@sessionhub/protocol/node';
@@ -228,9 +228,13 @@ export function geminiSetup(
   });
   status.skills = installed.every(Boolean);
   if (action !== 'remove') {
+    const root =
+      basename(configDir) === 'config' && basename(dirname(configDir)) === '.gemini'
+        ? dirname(configDir)
+        : join(home, '.gemini');
     for (const folder of ['antigravity-cli/skills', 'skills']) {
       for (const [name, markdown] of skills) {
-        const file = join(home, '.gemini', folder, name, 'SKILL.md');
+        const file = join(root, folder, name, 'SKILL.md');
         const compatible = inspect(file, (raw) => {
           if (raw !== undefined && raw !== markdown)
             throw new Error('Antigravity loads this skill instead of the Sessionhub copy.');

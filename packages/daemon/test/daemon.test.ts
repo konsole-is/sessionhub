@@ -1420,6 +1420,45 @@ describe('daemon over its socket', () => {
     });
   });
 
+  it('keeps command lookups and heredoc examples out of Gemini setup', async () => {
+    await setConfig({
+      agents: {
+        claude: { command: "cat <<'EOF'\nagy --server\nEOF\nclaude", resume: null },
+        codex: { command: 'command -v agy >/dev/null && codex', resume: null },
+      },
+    });
+    for (const profile of ['claude', 'codex']) {
+      expect(await client.request('install.status', { profile })).toMatchObject([
+        { agent: profile },
+      ]);
+    }
+  });
+
+  it('connects Gemini in the profile home and refuses to guess a dynamic home', async () => {
+    const work = join(home, 'work home');
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home } });
+    await setConfig({
+      agents: {
+        work: { command: `${variable}="${work}" agy --server`, resume: null },
+        dynamic: { command: `env ${variable}="$WORK_HOME" agy --server`, resume: null },
+        unset: { command: `env -u ${variable} agy --server`, resume: null },
+        exported: { command: `export ${variable}="$WORK_HOME" && agy --server`, resume: null },
+      },
+    });
+    const check = (profile: string) => client.request('install.status', { profile });
+    const target = { agent: 'gemini', configDir: join(work, '.gemini', 'config') } as const;
+    expect(await check('work')).toMatchObject([{ ...target, hooks: false }]);
+    expect(await client.request('install.run', target)).toMatchObject({ ...target, hooks: true });
+    expect(await check('work')).toMatchObject([{ ...target, hooks: true }]);
+    expect(existsSync(join(home, '.gemini'))).toBe(false);
+    for (const name of ['dynamic', 'unset', 'exported']) {
+      expect(await check(name)).toMatchObject([
+        { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
+      ]);
+    }
+  });
+
   it('checks the chosen profile before launch without guessing a dynamic home', async () => {
     const dir = join(home, 'work');
     await setConfig({

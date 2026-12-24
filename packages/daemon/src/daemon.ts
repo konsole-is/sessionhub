@@ -16,8 +16,8 @@ import type {
 import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import {
+  agyCommand,
   claudeCommand,
-  isAgyCommand,
   FEATURES,
   RpcError,
   VERSION,
@@ -1138,12 +1138,27 @@ export class Daemon {
     return literalFolder(home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
   }
 
-  private async geminiStatus(dir = '~/.gemini/config'): Promise<InstallStatus[]> {
-    const availability = await geminiAvailability(this.env);
+  private async geminiStatus(dir = '~/.gemini/config', env = this.env): Promise<InstallStatus[]> {
+    const availability = await geminiAvailability(env);
     return [
       {
-        ...geminiSetup(dir, this.cliCommand, 'status', { env: this.env }),
+        ...geminiSetup(dir, this.cliCommand, 'status', { env }),
         ...availability,
+      },
+    ];
+  }
+
+  private unknownConfigDir(agent: NonNullable<InstallStatus['agent']>): InstallStatus[] {
+    return [
+      {
+        agent,
+        configDir: '',
+        hooks: false,
+        mcp: false,
+        problem:
+          'This profile chooses its configuration folder at launch. Run sessionhub install --agent ' +
+          agent +
+          ' --config-dir <folder> in a terminal.',
       },
     ];
   }
@@ -1151,26 +1166,20 @@ export class Daemon {
   private async profileStatus(profile: string): Promise<InstallStatus[]> {
     const agents = this.config.agents;
     if (!Object.hasOwn(agents, profile)) return [];
-    if (isAgyCommand(agents[profile]!.command, this.sessions.shellName()))
-      return this.geminiStatus();
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const agy = agyCommand(agents[profile]!.command, this.sessions.shellName(), variable);
+    if (agy) {
+      if (agy.home === undefined) return this.geminiStatus();
+      const home = agy.home && literalFolder(agy.home, this.env.HOME);
+      if (!home) return this.unknownConfigDir('gemini');
+      return this.geminiStatus(undefined, { ...this.env, [variable]: home });
+    }
     const codex = this.sessions.isCodex(profile);
     const claude = claudeCommand(agents[profile]!.command, this.sessions.shellName());
     if (!codex && !claude.matches && profile !== 'claude') return [];
     const agent = codex ? 'codex' : 'claude';
     const dir = codex ? this.sessions.codexHome(profile) : this.claudeHome(claude.home);
-    if (!dir)
-      return [
-        {
-          agent,
-          configDir: '',
-          hooks: false,
-          mcp: false,
-          problem:
-            'This profile chooses its configuration folder at launch. Run sessionhub install --agent ' +
-            agent +
-            ' --config-dir <folder> in a terminal.',
-        },
-      ];
+    if (!dir) return this.unknownConfigDir(agent);
     return [
       codex
         ? codexStatus(dir, this.cliCommand, this.env.HOME)

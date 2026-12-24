@@ -220,6 +220,19 @@ it('uses the Windows profile for Gemini setup and leaves explicit paths alone', 
   expect(json(join(explicit, 'hooks.json')).sessionhub).toBeDefined();
 });
 
+it('checks higher-priority skills beside the selected Gemini profile', () => {
+  const root = join(home, 'work', '.gemini');
+  const override = join(root, 'skills', 'sessionhub');
+  mkdirSync(override, { recursive: true });
+  const file = join(override, 'SKILL.md');
+  writeFileSync(file, 'owner copy');
+  const result = geminiSetup(join(root, 'config'), cli, 'install');
+  expect(result.skills).toBe(false);
+  expect(result.problem).toContain(file);
+  expect(read(file)).toBe('owner copy');
+  expect(geminiSetup(config, cli, 'install').skills).toBe(true);
+});
+
 it('reports a disabled hook group and removes only the owned events', () => {
   geminiSetup(config, cli, 'install');
   const current = json(hooks);

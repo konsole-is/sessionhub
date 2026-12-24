@@ -77,10 +77,33 @@ const fishPrefixes = new Set(['if', 'else', 'while', 'and', 'or', 'not', 'time']
 
 /** Recognizes literal agy launches in shell branches and groups, including through env, command or exec. */
 export function isAgyCommand(command: string, shell = 'bash'): boolean {
+  return agyCommand(command, shell) !== undefined;
+}
+
+/** Returns undefined without agy. Its home is the assignment, undefined to inherit, or null if uncertain. */
+export function agyCommand(
+  command: string,
+  shell = 'bash',
+  variable: 'HOME' | 'USERPROFILE' = 'HOME',
+) {
+  let launch: { home: string | null | undefined } | undefined;
+  let changed = false;
   for (const { parsed } of shellCommands(command, shell, 'compound')) {
-    if (agentCommand(command, 'agy', parsed).matches) return true;
+    const result = agentCommand(command, 'agy', parsed, variable);
+    const words = parsed.words;
+    if (result.matches) {
+      const home = result.home === undefined && changed ? null : result.home;
+      if (launch && launch.home !== home) return { home: null };
+      launch = { home };
+    } else if (
+      words[0]?.startsWith(variable + '=') ||
+      (['export', 'unset', 'set', 'declare', 'typeset'].includes(words[0]!) &&
+        words.some((word) => word === variable || word.startsWith(variable + '=')))
+    ) {
+      changed = true;
+    }
   }
-  return false;
+  return launch;
 }
 
 /**
@@ -224,7 +247,13 @@ export function bashCommands(command: string) {
   }));
 }
 
+interface Heredoc {
+  delimiter: string;
+  stripTabs: boolean;
+}
+
 function* shellCommands(command: string, shell: string, mode: 'simple' | 'compound' = 'simple') {
+  const pending: Heredoc[] = [];
   let start = 0;
   while (start < command.length) {
     const parsed = shellWords(command, shell, undefined, start, mode);
@@ -235,6 +264,18 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
     if (words.length) yield { parsed, separator };
     if (end === -1) break;
     start = end + separator.length;
+    pending.push(...parsed.heredocs);
+    if (separator !== '\n') continue;
+    for (const { delimiter, stripTabs } of pending) {
+      while (start < command.length) {
+        const newline = command.indexOf('\n', start);
+        if (newline < 0) return;
+        const line = command.slice(start, newline);
+        start = newline + 1;
+        if ((stripTabs ? line.replace(/^\t+/, '') : line) === delimiter) break;
+      }
+    }
+    pending.length = 0;
   }
 }
 
@@ -251,7 +292,8 @@ function shellWords(
   const spans: Span[] = [];
   const redirects: string[] = [];
   let fd = '';
-  let target = false;
+  const heredocs: Heredoc[] = [];
+  let target: string | undefined;
   let i = argumentsAt ?? start ?? /^[ \t\n]*/.exec(command)![0].length;
   let insertion = i;
   while (i < command.length) {
@@ -267,12 +309,12 @@ function shellWords(
     }
     if (shell === 'fish' && /^\d*>\|/.test(command.slice(i))) break;
     if (startsRedirect(command, i, shell) || (char === '&' && command[i + 1] === '>')) {
-      const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
+      const redirect = /^(?:&>>?|>>?|<<<|<<-?|<)[&|]?/.exec(command.slice(i))!;
       redirects.push(fd + redirect[0]);
       fd = '';
       i += redirect[0].length;
       insertion = i;
-      target = true;
+      target = redirect[0];
       continue;
     }
     const start = i;
@@ -282,6 +324,8 @@ function shellWords(
     const descriptor =
       /^\d+$/.test(command.slice(start, end)) && startsRedirect(command, end, shell);
     if (descriptor) fd = word;
+    if (mode === 'compound' && (target === '<<' || target === '<<-'))
+      heredocs.push({ delimiter: word, stripTabs: target === '<<-' });
     if (!target && !descriptor) {
       if (mode === 'compound' && !words.length && prefixes.has(command.slice(start, end))) continue;
       if (argumentsAt !== undefined && word === '--') break;
@@ -289,19 +333,20 @@ function shellWords(
       words.push(word);
     }
     insertion = end;
-    target = false;
+    target = undefined;
   }
-  return { words, spans, end: insertion, stop: i, redirects };
+  return { words, spans, end: insertion, stop: i, redirects, heredocs };
 }
 
 function agentCommand(
   command: string,
   agent: string,
   { words, spans }: ReturnType<typeof shellWords>,
-  variable?: string,
+  variable: string,
 ) {
+  const resetHome = agent === 'agy' ? null : `~/.${agent}`;
   let foreground: string | undefined;
-  let home: string | undefined;
+  let home: string | null | undefined;
   let changesHome = false;
   let env = false;
   let exec = false;
@@ -310,18 +355,17 @@ function agentCommand(
     if (env && (word === '-u' || word === '--unset')) {
       const key = words[++index];
       if (key === 'HOME') changesHome = true;
-      if (variable && key === variable) home = `~/.${agent}`;
+      if (key === variable) home = resetHome;
       continue;
     }
     if (
-      variable &&
       env &&
       ['-i', '--ignore-environment', '-', `--unset=${variable}`, `-u${variable}`].includes(word)
     )
-      home = `~/.${agent}`;
+      home = resetHome;
     if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
       changesHome = true;
-    if (variable && word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
+    if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     if (
       (exec && /^-[cl]*a$/.test(word)) ||
@@ -339,7 +383,7 @@ function agentCommand(
       return {
         matches: true,
         program: word,
-        home: changesHome ? null : home,
+        home: changesHome && agent !== 'agy' ? null : home,
         exec,
         foreground,
         programAt: spans[index]!.start,
@@ -357,6 +401,8 @@ function agentCommand(
       continue;
     }
     if (program !== 'command') break;
+    while (words[index + 1] === '-p') index++;
+    if (/^-p*[vV]/.test(words[index + 1] ?? '')) break;
   }
   return { matches: false, home: null, exec: false };
 }

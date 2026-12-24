@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   addAgentArguments,
+  agyCommand,
   bashCommands,
   claudeCommand,
   codexCommand,
@@ -89,6 +90,28 @@ it.each([
   'if true; then "then" agy; fi',
 ])('ignores agy outside the program position in %s', (command) => {
   expect(isAgyCommand(command)).toBe(false);
+});
+
+it.each(['-v', '-V', '-pv', '-p -V'])('ignores a command %s lookup of agy', (flags) => {
+  expect(isAgyCommand('command ' + flags + ' agy >/dev/null && codex')).toBe(false);
+  expect(isAgyCommand('command ' + flags + ' agy && command -p agy --server')).toBe(true);
+});
+
+it('distinguishes explicit, inherited and uncertain Antigravity homes', () => {
+  expect(agyCommand('env HOME="/work home" agy --server')).toEqual({ home: '/work home' });
+  expect(agyCommand('agy --server')).toEqual({ home: undefined });
+  expect(agyCommand('env -i agy --server')).toEqual({ home: null });
+  expect(agyCommand('HOME=/a agy || HOME=/b agy')).toEqual({ home: null });
+  expect(agyCommand('USERPROFILE=C:/work agy', 'bash', 'USERPROFILE')).toEqual({ home: 'C:/work' });
+});
+
+it('skips heredoc text and resumes scanning after the last delimiter', () => {
+  expect(isAgyCommand("cat <<'EOF'\nagy --server\nEOF\nclaude")).toBe(false);
+  const docs = 'cat <<ONE <<-"END-TWO" | cat\nagy\nONE\n\tagy --server\n\tEND-TWO\n';
+  expect(isAgyCommand(docs + 'codex')).toBe(false);
+  expect(isAgyCommand(docs + 'agy --server')).toBe(true);
+  expect(isAgyCommand("echo '<<EOF'\nagy --server")).toBe(true);
+  expect(isAgyCommand('cat <<< example\nagy --server')).toBe(true);
 });
 
 it('stops at the program that env runs', () => {
