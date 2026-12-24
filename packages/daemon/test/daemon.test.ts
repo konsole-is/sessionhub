@@ -3814,6 +3814,7 @@ describe('daemon over its socket', () => {
         'CODEX_HOME=~/agy codex',
         '(builtin exec -a agy codex)',
         'command -v agy >/dev/null && codex',
+        'agy server status >/dev/null || codex',
         'agy() { echo unavailable; }; codex',
         'launch() { agy --server; }; codex',
         'if false; then launch() { agy --server; }; fi; codex',

@@ -127,6 +127,36 @@ it.each([
   expect(isAgyCommand(command)).toBe(true);
 });
 
+it.each([
+  'agy --version',
+  'env NO_COLOR=1 /opt/bin/agy --help',
+  'command agy models',
+  'agy --server models',
+  'agy --model abc models',
+  'agy --project=work server status',
+  'agy usage --json',
+  'agy login --status',
+  'agy server status',
+  'agy conversations list',
+  "bash -c 'agy mcp list'",
+])('ignores preliminary agy checks before Codex in %s', (check) => {
+  expect(isAgyCommand(check + ' >/dev/null 2>&1 && exec codex')).toBe(false);
+  expect(isAgyCommand(check + ' && exec agy --server')).toBe(true);
+});
+
+it.each([
+  'agy --server --model models',
+  'agy --model --version',
+  'agy --model $OPTIONAL models',
+  'agy login --status=false',
+  'agy --prompt-interactive "server status"',
+  'agy -- models',
+  'agy agentview',
+  'agy login',
+])('keeps protecting interactive commands in %s', (command) => {
+  expect(isAgyCommand(command + ' && codex')).toBe(true);
+});
+
 it.each(['-v', '-V', '-pv', '-p -V'])('ignores a command %s lookup of agy', (flags) => {
   expect(isAgyCommand('command ' + flags + ' agy >/dev/null && codex')).toBe(false);
   expect(isAgyCommand('command ' + flags + ' agy && command -p agy --server')).toBe(true);

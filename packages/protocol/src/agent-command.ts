@@ -89,7 +89,7 @@ const shellPrefixes = new Set([
 const zshPrefixes = new Set(['noglob', 'nocorrect']);
 const fishPrefixes = new Set(['if', 'else', 'while', 'and', 'or', 'not', 'time']);
 
-/** Recognizes literal agy launches in shell branches and groups, including through env, command or exec. */
+/** Recognizes possible agy terminal launches in shell branches and groups, excluding known checks. */
 export function isAgyCommand(command: string, shell = 'bash'): boolean {
   type Binding = ShellGroup | 'external';
   type Functions = Map<string, Binding[]>;
@@ -549,6 +549,27 @@ function shellRunsAgy(shell: string, words: string[], index: number): boolean {
   return scripts.some((script) => isAgyCommand(script, shell));
 }
 
+function isAgyCheck(words: string[], index: number): boolean {
+  for (; index < words.length; index++) {
+    const word = words[index]!;
+    if (word === '--server' || word === '--no-server') continue;
+    const option = /^--(?:model|agent|project|settings|add-dir)(?:=(.*))?$/.exec(word);
+    if (option) {
+      const value = option[1] ?? words[++index];
+      if (!value || !/^[\w./:@+-]+$/.test(value)) return false;
+      continue;
+    }
+    const next = words[index + 1];
+    if (word === 'login') return next === '--status' && index + 2 === words.length;
+    if (word === 'server' || word === 'remote-control') return next === 'status';
+    if (['conversations', 'mcp', 'plugin', 'plugins'].includes(word)) return next === 'list';
+    return ['-h', '--help', '--version', 'help', 'models', 'usage', 'agent', 'agents'].includes(
+      word,
+    );
+  }
+  return false;
+}
+
 function agentCommand(
   command: string,
   agent: string,
@@ -608,11 +629,9 @@ function agentCommand(
       .split(/[\\/]/)
       .at(-1)!
       .replace(/\.(exe|cmd)$/i, '');
-    if (
-      program === agent ||
-      (agent === 'agy' &&
-        (program.toLowerCase() === agent || shellRunsAgy(program, words, index + 1)))
-    )
+    const agy = agent === 'agy' && program.toLowerCase() === agent;
+    if (agy && isAgyCheck(words, index + 1)) break;
+    if (program === agent || agy || (agent === 'agy' && shellRunsAgy(program, words, index + 1)))
       return {
         matches: true,
         program: word,

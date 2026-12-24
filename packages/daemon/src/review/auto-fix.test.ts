@@ -1463,6 +1463,27 @@ describe('AutoFix', () => {
     await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
   });
 
+  it('delivers parent messages and feedback to Codex after a preliminary agy check', async () => {
+    const { autoFix, settings, add, sessions, terminals, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    store.updateSession('A', { agent: 'codex' });
+    terminals.child = 'codex';
+    vi.spyOn(terminals, 'foreground').mockReturnValue('codex');
+    sessions['launches'].set('term-A', {
+      command: 'agy login --status >/dev/null && exec codex',
+      hasMessageRule: false,
+    });
+    await sessions.refreshAgents();
+    const label = { from: 'session', purpose: 'parent message' } as const;
+    expect(await sessions.deliverToAgent('A', 'Continue work.', { label })).toBe(true);
+    expect(typed()).toContain('Continue work.');
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    await vi.waitFor(() => expect(typed()).toContain('Rename it.'));
+    expect(store.hostSends().get(KEY)).toContain('IC_new');
+  });
+
   it.each(['profile', 'foreground', 'wrapper'])(
     'keeps feedback pending when Antigravity is detected by the %s',
     async (source) => {
