@@ -10,6 +10,8 @@ import {
   KEPT_THEME,
   readTheme,
   resolveTheme,
+  savedThemes,
+  keptTheme,
   themeGuide,
   themeInUse,
   type Shift,
@@ -22,7 +24,10 @@ export const TRIAL_SECONDS = 10;
 
 export interface ThemeProposalsOptions {
   settings(): ThemeSettings;
-  /** Stores the look and makes it the theme in use. Throws when that fails. */
+  /**
+   * Stores the look and makes it the theme in use. Its id is the one of a saved theme that it
+   * updates, or `KEPT_THEME`. Throws when that fails.
+   */
   keep(theme: Theme): void;
   send<N extends 'theme.proposed' | 'theme.ended'>(name: N, params: Notifications[N]): void;
   seconds?: number;
@@ -42,8 +47,9 @@ interface Waiting {
   end(outcome: Outcome): void;
 }
 
+const kept = 'It is the theme in use now, so your next changes start from it.';
+
 const outcomes = {
-  keep: 'The owner kept the look. It is the theme in use now, so your next changes start from it.',
   'change-back': 'The owner changed it back, so the old look is on screen again.',
   'no-answer':
     'The owner did not press "Keep" in time, so the old look is on screen again. Ask them before you propose it again.',
@@ -76,10 +82,13 @@ export class ThemeProposals {
   /** The theme in use, the themes that a proposal can start from, and every value, as JSON. */
   read(): string {
     const { id, name, seasonal: _, description: __, ...values } = this.inUse();
+    const names = (themes: readonly Theme[]) =>
+      themes.map((theme) => ({ id: theme.id, name: theme.name }));
     return JSON.stringify(
       {
         in_use: { id, name, ...values },
-        start_from: builtInThemes.map((theme) => ({ id: theme.id, name: theme.name })),
+        saved_themes: names(this.saved()),
+        built_in_themes: names(builtInThemes),
         accepts: themeGuide,
       },
       null,
@@ -93,9 +102,14 @@ export class ThemeProposals {
    */
   async propose(
     sessionTitle: string,
-    { changes, start_from }: { changes: Record<string, unknown>; start_from?: string },
+    {
+      changes,
+      start_from,
+      update,
+    }: { changes: Record<string, unknown>; start_from?: string; update?: string },
   ): Promise<string> {
-    const theme = this.build(changes, start_from);
+    const updated = this.toUpdate(update);
+    const theme = this.build(changes, start_from, updated);
     const { shifts, clashes } = resolveTheme(theme);
     if (clashes.length)
       throw new RpcError(
@@ -107,11 +121,17 @@ export class ThemeProposals {
       );
     if (this.waiting)
       throw new RpcError('Another look waits for the owner. Try again when it ends.', 'conflict');
-    const outcome = await this.show(sessionTitle, theme);
+    const outcome = await this.show(sessionTitle, theme, updated?.name ?? null);
     if (outcome === 'hidden') throw new RpcError(HIDDEN, 'invalid');
     if (typeof outcome === 'object')
       throw new RpcError(`The old look is on screen again: ${outcome.failed}`, 'internal');
-    return outcomes[outcome] + shiftText(shifts);
+    const text =
+      outcome !== 'keep'
+        ? outcomes[outcome]
+        : updated
+          ? `The owner kept the look, and the saved theme "${theme.name}" has it. ${kept}`
+          : `The owner kept the look. ${kept}`;
+    return text + shiftText(shifts);
   }
 
   /** Takes what the app says about the look that waits. Rejects for one that ended. */
@@ -147,21 +167,51 @@ export class ThemeProposals {
     return themeInUse({ ...this.options.settings(), animations: true });
   }
 
-  private build(changes: Record<string, unknown>, from: string | undefined): Theme {
+  private saved(): Theme[] {
+    return savedThemes(this.options.settings()).map(({ shown }) => shown);
+  }
+
+  private toUpdate(id: string | undefined): Theme | null {
+    if (id === undefined) return null;
+    const saved = this.saved();
+    const found = saved.find((theme) => theme.id === id);
+    if (found) return found;
+    throw new RpcError(
+      saved.length
+        ? `update must be the id of a saved theme: ${saved.map((theme) => theme.id).join(', ')}`
+        : 'There are no saved themes to update. Leave out update: the owner can save the look in Settings after they keep it.',
+      'invalid',
+    );
+  }
+
+  private build(
+    changes: Record<string, unknown>,
+    from: string | undefined,
+    updated: Theme | null,
+  ): Theme {
     const used = this.inUse();
+    const unsaved = keptTheme(this.options.settings());
+    const themes = [used, ...(unsaved ? [unsaved.shown] : []), ...this.saved(), ...builtInThemes];
     const start =
-      from === undefined || from === used.id ? used : builtInThemes.find(({ id }) => id === from);
+      from === undefined ? (updated ?? used) : themes.find((theme) => theme.id === from);
     if (!start)
       throw new RpcError(
-        `start_from must be one of ${builtInThemes.map(({ id }) => id).join(', ')}`,
+        `start_from must be one of ${[...new Set(themes.map(({ id }) => id))].join(', ')}`,
         'invalid',
       );
     const { seasonal: _, ...plain } = start;
-    const own = start.id === KEPT_THEME;
+    const named =
+      updated ??
+      (start.id === KEPT_THEME
+        ? start
+        : {
+            name: `${start.name}, changed`.slice(0, 40),
+            description: 'A look that an agent made.',
+          });
     const { theme, problems } = readTheme(changes, {
       ...plain,
-      name: own ? start.name : `${start.name}, changed`.slice(0, 40),
-      description: 'A look that an agent made.',
+      name: named.name,
+      description: named.description,
     });
     const drawings = new Set(
       builtInThemes.flatMap(({ scenes = [] }) => scenes.map(({ drawing }) => drawing)),
@@ -173,12 +223,12 @@ export class ThemeProposals {
         `Nothing changed. Correct these values:\n${problems.map((line) => `- ${line}`).join('\n')}`,
         'invalid',
       );
-    return { ...theme, id: KEPT_THEME };
+    return { ...theme, id: updated?.id ?? KEPT_THEME };
   }
 
-  private show(session: string, theme: Theme): Promise<Outcome> {
+  private show(session: string, theme: Theme, updates: string | null): Promise<Outcome> {
     const { send, seconds = TRIAL_SECONDS, showMs = 5000 } = this.options;
-    const proposal: ThemeProposal = { id: randomUUID(), session, theme, seconds };
+    const proposal: ThemeProposal = { id: randomUUID(), session, theme, updates, seconds };
     return new Promise((resolve) => {
       const waiting: Waiting = {
         id: proposal.id,

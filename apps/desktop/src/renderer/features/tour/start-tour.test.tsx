@@ -53,7 +53,8 @@ function liveBridge() {
             if (typeof args[0] === 'function') listeners[name] = args[0] as () => void;
             return (value as (...args: unknown[]) => unknown)(...args);
           };
-        return typeof value === 'object' && value ? record(value, `${name}.`) : value;
+        const isGroup = typeof value === 'object' && value && !Array.isArray(value);
+        return isGroup ? record(value, `${name}.`) : value;
       },
     });
   return { bridge: record(createFakeBridge().bridge, '') as Bridge, calls, listeners };

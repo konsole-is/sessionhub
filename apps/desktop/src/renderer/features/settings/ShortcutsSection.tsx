@@ -76,6 +76,17 @@ const refusals: Record<KeyRefusal, string> = {
 // A modifier alone does not end a recording.
 const modifierCode = /^(Shift|Control|Alt|Meta|OS)(Left|Right)?$/;
 
+type Shortcuts = Record<string, unknown>;
+
+/** Why the action `id` cannot take the key `text`, or null when it can. */
+function problemOf(shortcuts: Shortcuts, id: ShortcutId, text: string): string | null {
+  const check = checkShortcut(shortcuts, id, text, platform);
+  if (!check) return null;
+  if ('refused' in check) return refusals[check.refused];
+  const kind = isLetter(check.taken) ? 'single key' : 'key';
+  return `${keyLabel(text, platform)} is the ${kind} of ${labelOf(check.taken)}.`;
+}
+
 /**
  * Every shortcut with its keys. Change records the next key press: a key that the app cannot
  * use, or that another action has, is refused with the reason, and Escape cancels. Reset gives
@@ -87,8 +98,9 @@ export function ShortcutsSection({
   onSave,
   error,
 }: {
-  shortcuts: Record<string, unknown>;
-  onSave: (shortcuts: Record<string, unknown>) => Promise<SaveOutcome>;
+  shortcuts: Shortcuts;
+  /** Saves what `edit` makes of the newest shortcuts. */
+  onSave: (edit: (shortcuts: Shortcuts) => Shortcuts) => Promise<SaveOutcome>;
   error?: string;
 }) {
   const map = useMemo(() => buildShortcutMap(shortcuts, platform), [shortcuts]);
@@ -96,11 +108,16 @@ export function ShortcutsSection({
   const [recording, setRecording] = useState<ShortcutId | null>(null);
   const [problem, setProblem] = useState<{ id: ShortcutId; text: string } | null>(null);
 
-  const without = (id: ShortcutId) =>
-    Object.fromEntries(Object.entries(shortcuts).filter(([name]) => name !== id));
+  const reset = (id: ShortcutId) =>
+    onSave((newest) => Object.fromEntries(Object.entries(newest).filter(([name]) => name !== id)));
 
   const save = (id: ShortcutId, text: string | null) =>
-    onSave(text === defaults[id] ? without(id) : { ...shortcuts, [id]: text });
+    onSave((newest) => {
+      const taken = text && problemOf(newest, id, text);
+      if (taken) throw new Error(taken);
+      const { [id]: _, ...others } = newest;
+      return text === defaults[id] ? others : { ...others, [id]: text };
+    });
 
   const record = (id: ShortcutId, event: KeyboardEvent<HTMLButtonElement>) => {
     // The app and the page must not act on the key that the owner records.
@@ -112,20 +129,10 @@ export function ShortcutsSection({
       return;
     }
     const text = keyFromEvent(event, platform);
-    const check = text
-      ? checkShortcut(shortcuts, id, text, platform)
-      : { refused: 'unreadable' as const };
     setRecording(null);
-    if (check && 'refused' in check) {
-      setProblem({ id, text: refusals[check.refused] });
-      return;
-    }
-    if (check) {
-      const kind = isLetter(check.taken) ? 'single key' : 'key';
-      setProblem({
-        id,
-        text: `${keyLabel(text!, platform)} is the ${kind} of ${labelOf(check.taken)}.`,
-      });
+    const refused = text ? problemOf(shortcuts, id, text) : refusals.unreadable;
+    if (refused) {
+      setProblem({ id, text: refused });
       return;
     }
     setProblem(null);
@@ -184,7 +191,7 @@ export function ShortcutsSection({
             </Button>
           )}
           {changed && (
-            <Button size="sm" variant="ghost" onClick={() => void onSave(without(id))}>
+            <Button size="sm" variant="ghost" onClick={() => void reset(id)}>
               Reset
             </Button>
           )}
@@ -197,7 +204,7 @@ export function ShortcutsSection({
     <div className={styles.shortcuts}>
       <div className={styles.shortcutsBar}>
         <p className={styles.hint}>A change works at once.</p>
-        <Button size="sm" onClick={() => void onSave({})}>
+        <Button size="sm" onClick={() => void onSave(() => ({}))}>
           Reset all
         </Button>
       </div>

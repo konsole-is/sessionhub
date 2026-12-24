@@ -14,6 +14,26 @@
   zoom: 0.5;
 }
 
+.pickable {
+  width: 100%;
+  zoom: 0.7;
+  pointer-events: auto;
+}
+
+.pickable [data-section] {
+  cursor: pointer;
+}
+
+.pickable [data-section]:hover:not(:has([data-section]:hover)) {
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+.pickable [data-picked] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .titleBar {
   flex: none;
   padding: 5px 12px;
@@ -148,23 +168,8 @@
   font-style: normal;
 }
 
-.terminal [data-c='1'] {
-  color: var(--terminal-1, var(--xterm-1));
-}
-.terminal [data-c='2'] {
-  color: var(--terminal-2, var(--xterm-2));
-}
-.terminal [data-c='3'] {
-  color: var(--terminal-3, var(--xterm-3));
-}
-.terminal [data-c='5'] {
-  color: var(--terminal-5, var(--xterm-5));
-}
-.terminal [data-c='6'] {
-  color: var(--terminal-6, var(--xterm-6));
-}
-.terminal [data-c='10'] {
-  color: var(--terminal-10, var(--xterm-10));
+.selected {
+  background: var(--text-selection);
 }
 
 .cursor {
@@ -172,6 +177,16 @@
   height: 14px;
   margin-top: 3px;
   background: var(--terminal-cursor);
+}
+
+.palette {
+  display: grid;
+  grid-template-columns: repeat(8, 14px);
+  margin-top: 10px;
+}
+
+.palette span {
+  height: 10px;
 }
 
 .side {
@@ -189,6 +204,27 @@
 .pane + .pane {
   flex: 1;
   border-top: var(--border-width) var(--border-style) var(--border);
+}
+
+.page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 14px 18px;
+}
+
+.page h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.page > .card,
+.page > .code {
+  align-self: stretch;
 }
 
 .card {
@@ -273,6 +309,17 @@
   box-shadow:
     0 10px 28px color-mix(in srgb, var(--popup-shadow) 45%, transparent),
     var(--glow);
+}
+
+.panel {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  width: 200px;
+  padding: 6px;
+  border: var(--border-width) var(--border-style) var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--panel-shadow);
 }
 
 .button {

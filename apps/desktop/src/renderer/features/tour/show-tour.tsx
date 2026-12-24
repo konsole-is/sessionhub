@@ -17,8 +17,10 @@ export async function showTour(id: TourId, live: Bridge): Promise<void> {
   const tour = await tours[id].load();
   const { bridge } = startDemo(tour);
   const { startTheme } = live;
-  if (startTheme)
-    await bridge.saveConfig({ ...(await bridge.request('config.get', {})), theme: startTheme });
+  if (startTheme) {
+    const config = await bridge.request('config.get', {});
+    await bridge.saveConfig({ ...config, theme: startTheme }, config);
+  }
   setBridge({
     ...bridge,
     platform: live.platform,

@@ -128,10 +128,11 @@ export interface Bridge {
     onMaximized(listener: (maximized: boolean) => void): () => void;
   };
   /**
-   * Saves the whole configuration. The window cannot call `config.set`: this goes through the
-   * main process, which asks the owner in a native dialog first when a command setting changed.
+   * Saves the settings of `config` that differ from `base`, the configuration that the page read.
+   * The window cannot call `config.set`: this goes through the main process, which asks the owner
+   * in a native dialog first when a command setting changed.
    */
-  saveConfig(config: Config): Promise<SaveConfigResult>;
+  saveConfig(config: Config, base: Config): Promise<SaveConfigResult>;
   /** The theme settings that the app knew when the page started, or null when unknown. */
   startTheme: ThemeSettings | null;
   /** Brings the main window forward and shows a session in it. */

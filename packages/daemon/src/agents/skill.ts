@@ -235,6 +235,10 @@ new look at once, and the old one comes back after 10 seconds unless the owner p
 "Keep". Tell the owner that they have 10 seconds before you call it. Make one round of
 changes at a time, and use what the owner says about it in the next round.
 
+A look that the owner keeps is not saved yet. The owner saves it in Settings, under Themes.
+When the owner asks you to change a theme that they saved, give its id as \`update\`.
+"Keep" then writes the look into that theme. \`read_theme\` lists the saved themes.
+
 ## end_turn
 
 Call \`end_turn\` as the last call of every turn, also a short reply with no other

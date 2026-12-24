@@ -21,6 +21,7 @@ export type GroupId =
   | 'walkthrough'
   | 'apps'
   | 'built-in-themes'
+  | 'your-themes'
   | 'theme-animations'
   | 'claude'
   | 'codex'
@@ -107,6 +108,12 @@ export const settingsTabs: readonly SettingsTab[] = [
           'style',
           ...builtInThemes.map(({ name }) => name),
         ],
+      },
+      {
+        id: 'your-themes',
+        title: 'Your themes',
+        description: 'Themes that you make by hand or with an agent.',
+        words: ['theme', 'color', 'custom', 'editor', 'save', 'agent'],
       },
       { id: 'theme-animations', title: 'Animations' },
     ],

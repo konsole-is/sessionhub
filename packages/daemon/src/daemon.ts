@@ -13,15 +13,22 @@ import type {
   Overview,
   Session,
 } from '@sessionhub/protocol';
-import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
+import {
+  applyConfigChanges,
+  availableAgents,
+  type CliCommand,
+  type Paths,
+} from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import {
   claudeCommand,
+  configSchema,
   FEATURES,
   RpcError,
   VERSION,
   type InstallStatus,
 } from '@sessionhub/protocol';
+import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
 import { ThemeProposals } from './themes/theme-proposals.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
@@ -278,8 +285,16 @@ export class Daemon {
     this.themes = new ThemeProposals({
       settings: () => this.config.theme,
       keep: (theme) => {
-        const settings = { ...this.config.theme, use: theme.id, kept: { ...theme } };
-        this.setConfig({ ...this.config, theme: settings });
+        const settings = this.config.theme;
+        const saved = settings.saved.some(({ id }) => id === theme.id);
+        if (!saved && theme.id !== KEPT_THEME)
+          throw new RpcError('The owner deleted the saved theme.', 'gone');
+        this.setConfig({
+          ...this.config,
+          theme: saved
+            ? saveTheme(settings, theme, { apply: true })
+            : { ...settings, use: KEPT_THEME, kept: { ...theme } },
+        });
       },
       send: (name, params) => this.server.broadcast(name, params),
     });
@@ -1058,7 +1073,12 @@ export class Daemon {
         });
       },
       'config.get': () => this.config,
-      'config.set': ({ config }) => this.setConfig(config),
+      'config.set': ({ config, base }) =>
+        this.setConfig(
+          base
+            ? applyConfigChanges(configSchema.parse(base), configSchema.parse(config), this.config)
+            : config,
+        ),
       'theme.answer': (params) => (this.themes.answer(params), null),
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);

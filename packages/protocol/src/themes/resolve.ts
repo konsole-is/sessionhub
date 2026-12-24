@@ -15,10 +15,12 @@ import {
 import { midnight } from './built-in.ts';
 import {
   sectionIds,
+  stateIds,
   type CodeId,
   type Fill,
   type Look,
   type SectionId,
+  type StateId,
   type Theme,
 } from './theme.ts';
 
@@ -346,4 +348,10 @@ export function resolveTheme(theme: Theme): ResolvedTheme {
     result.clashes.push(...clashes);
   }
   return result;
+}
+
+/** The session states whose dot has a contrast below 3 to 1 in the sidebar, which shows them all. */
+export function faintStates(theme: Theme): StateId[] {
+  const grounds = extremes(stopsOf(lookOf(theme, 'sidebar').background));
+  return stateIds.filter((id) => worstContrast(rgb(theme.states[id]), grounds) < 3);
 }

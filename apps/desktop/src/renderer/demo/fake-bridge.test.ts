@@ -35,7 +35,7 @@ describe('createFakeBridge', () => {
   it('gives a saved configuration as the answer of config.get', async () => {
     const { bridge } = createFakeBridge({ handlers: { 'config.get': defaultConfig } });
     const config = { ...defaultConfig(), defaultAgent: 'codex' };
-    await bridge.saveConfig(config);
+    await bridge.saveConfig(config, config);
     await expect(bridge.request('config.get', {})).resolves.toEqual(config);
   });
 });

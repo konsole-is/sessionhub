@@ -49,9 +49,9 @@
 
 ## 4. Editor and saved themes (#451)
 
-- [ ] Bring the editor from the preview, on top of `theme.saved`. Keep the sample in view while the page scrolls.
-- [ ] Add save, save and apply, replace, rename and delete, and the "Not saved" banner.
-- [ ] Let `propose_theme` name a saved theme to update.
+- [x] Bring the editor from the preview, on top of `theme.saved`. Keep the sample in view while the page scrolls.
+- [x] Add save, save and apply, replace, rename and delete, and the "Not saved" banner.
+- [x] Let `propose_theme` name a saved theme to update.
 
 ## 5. Drawings from an agent (#452)
 

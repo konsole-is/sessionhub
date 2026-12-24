@@ -83,4 +83,13 @@ describe('themeCss', () => {
     expect(token('--terminal-1', sample)).toBe('');
     expect(token('--accent', sample)).toBe(midnight.base.accent);
   });
+
+  it('shows each of the 16 terminal colors in a picture of a theme', () => {
+    const { container } = render(<ThemeSample theme={neon} />);
+    const terminal = container.querySelector('[data-section="terminals"]')!;
+    const grounds = [...terminal.querySelectorAll<HTMLElement>('[style*="background"]')].map(
+      (part) => /--terminal-\d+/.exec(part.style.background)![0] as `--${string}`,
+    );
+    expect(grounds.map((name) => token(name, terminal))).toEqual(neon.terminal.palette);
+  });
 });
