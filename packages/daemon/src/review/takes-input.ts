@@ -5,6 +5,14 @@ export function expectsTurnHooks(sessions: SessionService, session: SessionRecor
   return sessions.isCodexSession(session) || sessions.tracksTurns(session.id);
 }
 
+/**
+ * Whether a message to `session` must wait for the first hook of its agent. Before that hook, a
+ * login or trust dialog can take typed text as its answer, but a message queue is safe.
+ */
+export function awaitsFirstHook(sessions: SessionService, session: SessionRecord): boolean {
+  return expectsTurnHooks(sessions, session) && !sessions.queueOpen(session.id);
+}
+
 /** A reopened conversation can appear idle before the replacement agent checks in. */
 export function awaitingAgent(session: SessionRecord, expectsHooks = true): boolean {
   return (

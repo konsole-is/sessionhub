@@ -942,6 +942,7 @@ export function App({
                         : undefined
                     }
                     onShowSession={select}
+                    onOpenProject={openProject}
                     onOpenThreads={(prUrl, hostThreadId) => {
                       remember();
                       setTab('changes');

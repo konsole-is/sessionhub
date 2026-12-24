@@ -21,7 +21,7 @@ The sketches are in the sessionhub UI canvas (https://claude.ai/artifact/AVAvdFy
 - The Story tab shows everything that happened in the project, newest first. Agents of every member can search the story, so a person can ask their agent "why did we do this?" (owner, 2026-12-17).
 - The Git tab shows the pull requests and issues of every session in the project, across people and repositories.
 - The Sessions tab shows every session of the project: running, stopped and finished.
-- A session that belongs to a project shows the project plan in its Phases column, with its own phases under its step.
+- A session that belongs to a project shows its own phases in its Phases column, and above them which steps of the project plan it does.
 - An agent can wait for a project prerequisite, check the result when its session resumes and then request review. An owner can keep a pull request in draft.
 - Later: a member reviews a teammate's pull request inside sessionhub, with the author's grouping of the files.
 - Two machines connect directly, with no server of ours and no router port forward.
@@ -467,10 +467,13 @@ From the ProjectGit board:
 
 ### A project session
 
-From the ProjectSessionPhases board. The Phases column beside the terminal gets a switch (owner, 2026-12-17: keep it):
+The Phases column beside the terminal shows the session's own phases, as it does for a session outside a project. Above them, a track shows where the session is in the project (owner, 2026-12-24: this replaces the switch between the project plan and the session):
 
-- **Project**: the project plan. This session's step has a "This session" mark, and the session's own phases sit under it. Other steps show their session and person. Phases that serve no step show under "This session's work outside the plan", each with "Propose as a step".
-- **This session**: the session's own phases. Each one names the project step it serves, or "Not in the project plan".
+- The track has one stop for each step of the plan, in the order of the project page, with a gap where a phase of the project starts. The steps of this session show their number in the whole plan. The other steps are dots.
+- The line below the track names the step that the session is at, with its state. When the pointer or the focus is on another stop, the line names that step and the session that does it.
+- A click on a step of this session dims the phases that work on other steps. A second click ends this.
+- When the session does more than one step, each phase shows the number of the step that it works on.
+- The name of the project opens the project page.
 
 The session header names the project, with a link to it.
 

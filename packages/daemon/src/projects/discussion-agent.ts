@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { RpcError, type DecisionComment, type ProjectDecision } from '@sessionhub/protocol';
-import { awaitingAgent, expectsTurnHooks } from '../review/takes-input.ts';
+import { awaitingAgent, awaitsFirstHook } from '../review/takes-input.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
 
@@ -233,7 +233,7 @@ export class DiscussionAgent {
         if (
           running &&
           record &&
-          (!resuming || !awaitingAgent(record, expectsTurnHooks(this.sessions, record)))
+          (!resuming || !awaitingAgent(record, awaitsFirstHook(this.sessions, record)))
         )
           return;
         const state = record?.state;

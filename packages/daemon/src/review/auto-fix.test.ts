@@ -240,6 +240,20 @@ describe('AutoFix', () => {
     expect(typed().match(/Rename it\./g)).toHaveLength(1);
   });
 
+  it('sends feedback to the queue of a resumed Codex that ran no hook yet', async () => {
+    const { autoFix, settings, add, typed, store, sessions } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    store.updateSession('A', { state: 'waiting', agent: 'codex', hooksSeen: false });
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith(expect.stringContaining('Rename it.'));
+    expect(typed()).toBe('');
+  });
+
   it('sends nothing while auto-fix is off', async () => {
     const { autoFix, add, typed, waiting } = await setup();
     await add(comment('IC_new', 'erin', 'Rename it.'));

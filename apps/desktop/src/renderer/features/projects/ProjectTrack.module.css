@@ -1,0 +1,255 @@
+/* Reaches the edges of the side panel, whose padding is one --space-3. */
+.area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0 var(--space-3) var(--space-3);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+/* The place changes with the pointer. If the line wrapped, the track would move away from it. */
+.head > *,
+.place > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.place {
+  display: flex;
+  max-width: 65%;
+}
+
+.place > :last-child {
+  flex: none;
+  white-space: pre;
+}
+
+.head button,
+.head strong {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: 500;
+  text-align: left;
+}
+
+.head button {
+  cursor: pointer;
+}
+
+.head button:hover {
+  color: var(--accent-text);
+}
+
+/* The dots and the gaps shrink with the panel. A number does not, so the line can scroll. */
+.track {
+  --gap: clamp(4px, 2.2cqi, 9px);
+
+  position: relative;
+  display: flex;
+  align-items: center;
+  overflow: auto hidden;
+  background: linear-gradient(var(--border-strong), var(--border-strong)) 0 13.5px / 100% 1px
+    no-repeat;
+}
+
+.stop,
+.dot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+}
+
+.stop {
+  flex: none;
+  min-width: 24px;
+  padding: 0 1px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.stop:hover .number {
+  border-color: var(--text);
+}
+
+.dot {
+  flex: 1;
+  min-width: 3px;
+}
+
+/* A ring for a next step, and a full dot for the other states. */
+.dot::after {
+  --mark: var(--text-dim);
+
+  flex: none;
+  box-sizing: border-box;
+  width: clamp(3px, round(down, 75%, 1px), 6px);
+  aspect-ratio: 1;
+  border: 1px solid var(--mark);
+  border-radius: 50%;
+  background: var(--mark);
+  content: '';
+}
+
+.dot[data-state='next']::after {
+  background: var(--bg);
+}
+
+.dot[data-state='done']::after {
+  --mark: var(--done);
+}
+
+.dot[data-state='waiting']::after {
+  --mark: var(--attention);
+}
+
+.dot:hover::after,
+.dot:focus-visible::after {
+  --mark: var(--text);
+
+  background: var(--mark);
+}
+
+.stop:focus-visible,
+.dot:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+/* The line breaks where the next phase of the project starts. */
+.track [data-starts] {
+  margin-left: var(--gap);
+}
+
+.track [data-starts]::before {
+  position: absolute;
+  top: 12px;
+  left: calc(1px - var(--gap));
+  width: calc(var(--gap) - 3px);
+  height: 4px;
+  background: var(--bg);
+  content: '';
+}
+
+.number {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.number[data-state='done'] {
+  border-color: color-mix(in srgb, var(--done) 45%, var(--bg));
+  color: var(--done-text);
+}
+
+.number[data-state='doing'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  color: var(--accent-hover);
+}
+
+.number[data-state='waiting'] {
+  border-color: var(--attention);
+  background: color-mix(in srgb, var(--attention) 7%, var(--bg));
+  color: var(--attention-text);
+}
+
+.number[data-lit] {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--on-text);
+}
+
+.hiddenText {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.named {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: 20px;
+  line-height: 20px;
+}
+
+.named svg {
+  margin-top: 2px;
+}
+
+.named > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.named small {
+  flex: none;
+  max-width: 45%;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.named small[data-waits] {
+  color: var(--attention-text);
+}
+
+/* Too narrow for two texts on one line. */
+@container (max-width: 240px) {
+  .head {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .head > * {
+    max-width: 100%;
+  }
+
+  .named {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .named small {
+    flex-basis: 100%;
+    max-width: none;
+    padding-left: calc(16px + var(--space-2));
+  }
+}
