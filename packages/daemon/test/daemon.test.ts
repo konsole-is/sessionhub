@@ -3749,6 +3749,24 @@ describe('daemon over its socket', () => {
         await waitFor(() => daemon.host.buffer(agent!.id).includes('got: message from a parent'));
       };
 
+      const fish = process.env.PATH?.split(delimiter)
+        .map((dir) => join(dir, 'fish'))
+        .find(existsSync);
+      it.skipIf(process.platform === 'win32' || !fish)(
+        'delivers messages to Codex after Fish checks whether agy is available',
+        async () => {
+          await useGemini(undefined, fish);
+          writeProgram(home, 'codex', `exec ${fakeAgentCommand} "$@"`);
+          daemon.host.on('data', (id, data) => {
+            if (data.includes('\x1b[0c')) daemon.host.write(id, '\x1b[?1;2c');
+          });
+          const command = 'command -q agy; and codex';
+          await setConfig({ agents: { codex: { command, resume: null } } });
+          const { id } = await daemon.sessions.create({ cwd: repo, agent: 'codex' });
+          await expectParentMessage(id);
+        },
+      );
+
       it('delivers messages to a custom Gemini profile running another program', async () => {
         await useGemini();
         await setConfig({ agents: { gemini: { command: fakeAgentCommand, resume: null } } });

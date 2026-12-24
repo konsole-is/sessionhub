@@ -132,6 +132,20 @@ it.each(['-v', '-V', '-pv', '-p -V'])('ignores a command %s lookup of agy', (fla
   expect(isAgyCommand('command ' + flags + ' agy && command -p agy --server')).toBe(true);
 });
 
+it.each(['-q', '-s', '-a', '-v', '-sq', '-vq', '--query', '--quiet', '--search', '--all'])(
+  'distinguishes a Fish command %s lookup from a later launch',
+  (flag) => {
+    const lookup = 'command ' + flag + ' agy; and ';
+    expect(isAgyCommand(lookup + 'codex', 'fish')).toBe(false);
+    expect(isAgyCommand(lookup + 'command agy --server', 'fish')).toBe(true);
+  },
+);
+
+it('keeps command -p launches in Bash and plain command launches in Fish', () => {
+  expect(isAgyCommand('command -p agy --server', 'bash')).toBe(true);
+  expect(isAgyCommand('command agy --server', 'fish')).toBe(true);
+});
+
 it('skips heredoc text and resumes scanning after the last delimiter', () => {
   expect(isAgyCommand("cat <<'EOF'\nagy --server\nEOF\nclaude")).toBe(false);
   const docs = 'cat <<ONE <<-"END-TWO" | cat\nagy\nONE\n\tagy --server\n\tEND-TWO\n';

@@ -433,6 +433,7 @@ function agentCommand(
         continue;
     }
     if (program !== 'command') break;
+    if (shell === 'fish' && words[index + 1]?.startsWith('-')) break;
     zshModifiers = false;
     while (words[index + 1] === '-p') index++;
     if (/^-p*[vV]/.test(words[index + 1] ?? '')) break;
