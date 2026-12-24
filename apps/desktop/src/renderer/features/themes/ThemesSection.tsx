@@ -139,7 +139,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
         throw new Error(`“${start.name}” is not the same any more. Nothing was saved.`);
       // The owner can keep a newer look before this save runs. The app then goes on with that one.
       const newest = kept !== undefined && sameLook(kept, current.kept);
-      const applies = apply && (newest || !kept);
+      const applies = kept ? newest && (apply || current.use === KEPT_THEME) : apply;
       const target = current.saved.find(({ id }) => id === (replace ?? theme.id));
       if (target && !applies && current.use === target.id)
         throw new Error(
