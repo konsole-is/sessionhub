@@ -86,6 +86,7 @@ const shellPrefixes = new Set([
   '!',
   'time',
 ]);
+const bashOrZsh = (shell: string) => shell === 'bash' || shell === 'zsh';
 const zshPrefixes = new Set(['noglob', 'nocorrect']);
 const fishPrefixes = new Set(['if', 'else', 'while', 'and', 'or', 'not', 'time']);
 
@@ -120,6 +121,9 @@ export function agyCommand(
   const active = new Set<ShellGroup>();
   const visited = new Map<ShellGroup, Map<Home, Home>>();
   let launch: { home: Home } | undefined;
+  const parse = (source: string) =>
+    Array.from(shellCommands(source, shell, 'compound'), ({ parsed }) => parsed);
+  let evalDepth = 0;
   const visitList = (calls: ShellCall[], scope: Scope, conditionalCall = false) => {
     for (let i = 0; i < calls.length;) {
       let end = i;
@@ -139,7 +143,7 @@ export function agyCommand(
     }
   };
   const visit = (parsed: ShellCall, scope: Scope, conditionalCall = false) => {
-    const { words, group } = parsed;
+    const { words, group, command } = parsed;
     if (parsed.pipeline) {
       visited.clear();
       visit({ ...parsed, pipeline: false }, fork(scope), conditionalCall);
@@ -165,7 +169,7 @@ export function agyCommand(
       return;
     }
     if (
-      shell === 'bash' &&
+      bashOrZsh(shell) &&
       parsed.spans.some(({ start, end }) => {
         const raw = command.slice(start, end);
         return /^(?:\(\(|(?:\w+=)?"?\$\(\()/.test(raw) && arithmeticWrite.test(raw);
@@ -180,7 +184,7 @@ export function agyCommand(
     let assigned: Home;
     while (index < words.length) {
       const word = words[index]!;
-      const update = shell === 'bash' && bashUpdate.exec(word)?.[1];
+      const update = bashOrZsh(shell) && assignmentUpdate.exec(word)?.[1];
       if (!update && !assignment.test(word)) break;
       if (update === variable) assigned = null;
       if (word.startsWith(variable + '=')) assigned = scope.attributed ? null : value(index);
@@ -232,6 +236,22 @@ export function agyCommand(
       if (assigned !== undefined) scope.home = null;
       return;
     }
+    if (program === 'eval' && index + 1 < words.length) {
+      const script = words.slice(index + 1).join(' ');
+      const previous = scope.home;
+      if (assigned !== undefined) scope.home = assigned;
+      if (evalDepth >= 8) scope.home = null;
+      else {
+        const dynamic = /[$`]/.test(script);
+        if (dynamic) scope.home = null;
+        evalDepth++;
+        visitList(parse(script), scope, conditionalCall || parsed.conditional);
+        evalDepth--;
+        if (dynamic) scope.home = null;
+      }
+      if (assigned !== undefined) scope.home = previous;
+      return;
+    }
     if (program === 'read') {
       if (readAssigns(words, index + 1, shell, variable)) scope.home = null;
       return;
@@ -259,8 +279,8 @@ export function agyCommand(
       ['export', 'unset', 'set', 'declare', 'typeset', 'local', 'readonly'].includes(program)
     ) {
       if (
-        shell === 'bash' &&
-        words.slice(index + 1).some((word) => bashUpdate.exec(word)?.[1] === variable)
+        bashOrZsh(shell) &&
+        words.slice(index + 1).some((word) => assignmentUpdate.exec(word)?.[1] === variable)
       ) {
         scope.home = null;
         return;
@@ -289,7 +309,7 @@ export function agyCommand(
         repeated ||
         !literal ||
         parsed.conditional ||
-        ((global || program === 'readonly') && conditionalCall);
+        ((global || program === 'readonly' || evalDepth > 0) && conditionalCall);
       if (readOnly || !literal) scope.attributed = true;
       const home = uncertain || words[key] === variable ? null : value(key);
       if (global) {
@@ -308,10 +328,7 @@ export function agyCommand(
     }
   };
   const root: Scope = { functions: new Map(), home: undefined };
-  visitList(
-    Array.from(shellCommands(command, shell, 'compound'), ({ parsed }) => parsed),
-    root,
-  );
+  visitList(parse(command), root);
   return launch;
 }
 
@@ -381,7 +398,7 @@ function shellWord(
   let word = '';
   let position: 'command' | 'argument' | 'inside' = 'command';
   let i = start;
-  if (mode === 'command' && shell === 'bash' && /^\[\[(?=\s)/.test(line.slice(start))) {
+  if (mode === 'command' && bashOrZsh(shell) && /^\[\[(?=\s)/.test(line.slice(start))) {
     closers.push(']]');
     word = '[[';
     i += 2;
@@ -404,14 +421,14 @@ function shellWord(
     )
       return { word: word + ']]', end: i + 2 };
     if (!close && mode !== 'simple' && (c === '(' || c === ')')) {
-      if (shell === 'bash' && i === start && c === '(' && next === '(') {
+      if (bashOrZsh(shell) && i === start && c === '(' && next === '(') {
         closers.push('))');
         word += '((';
         i++;
         continue;
       }
       const array =
-        shell === 'bash' && c === '(' && /^[a-zA-Z_]\w*\+?=$/.test(line.slice(start, i));
+        bashOrZsh(shell) && c === '(' && /^[a-zA-Z_]\w*\+?=$/.test(line.slice(start, i));
       if (!array) break;
     }
     if (close === ')' || close === 'esac' || close === '`') {
@@ -430,13 +447,7 @@ function shellWord(
       } else if (c === '<' || c === '>') position = 'argument';
       else if (c !== '\\' || next !== '\n') position = 'inside';
     }
-    if (
-      c === '$' &&
-      next === "'" &&
-      close !== "'" &&
-      close !== '"' &&
-      (shell === 'bash' || shell === 'zsh')
-    ) {
+    if (c === '$' && next === "'" && close !== "'" && close !== '"' && bashOrZsh(shell)) {
       const quoted = ansiQuote(line, i + 2);
       word += quoted.word;
       i = quoted.end - 1;
@@ -510,7 +521,7 @@ interface ShellGroup {
   depth: number;
 }
 const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const bashUpdate = /^([A-Za-z_]\w*)(?:\+|\[[^\]]+\]\+?)=/;
+const assignmentUpdate = /^([A-Za-z_]\w*)(?:\+|\[[^\]]+\]\+?)=/;
 const functionHeader =
   /^(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?|([\w.-]+)[ \t]*\([ \t]*\))\s*(?:#[^\n]*\n\s*)*([({])/;
 
@@ -573,7 +584,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
   let shortCircuit = false;
   let guardedBraces = 0;
   let afterPipe = false;
-  const pipelineGroups = mode === 'compound' && (shell === 'bash' || shell === 'zsh');
+  const pipelineGroups = mode === 'compound' && bashOrZsh(shell);
   let start = 0;
   while (start < command.length) {
     const parsed: ShellCall = shellWords(command, shell, undefined, start, mode);
@@ -613,6 +624,12 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       const startsCase =
         !fish && keyword === 'case' && words.length > 1 && cases.at(-1) !== 'pattern';
       if (pipelineGroups) {
+        if (
+          shell === 'zsh' &&
+          parsed.branchStarts &&
+          /^(?:\s|#[^\n]*\n)*then(?=[\s(<>])/.test(command.slice(end + 1))
+        )
+          parsed.groupEnds.push('fi');
         if (startsCase) parsed.groupEnds.push('esac');
         const parent = groups.at(-1);
         if (parent?.end === 'done' && cases.at(-1) !== 'pattern') parent.depth += parsed.loopBodies;
@@ -821,6 +838,7 @@ function shellWords(
     target = undefined;
   }
   return {
+    command,
     shell,
     words,
     spans,
@@ -909,8 +927,8 @@ function agentCommand(
           : word.slice(variable.length + 1);
     if (agent === 'agy' && exec && /^-[cl]+a?$/.test(word) && word.includes('c')) home = null;
     if (assignment.test(word)) continue;
-    if (shell === 'bash' && agent === 'agy') {
-      const update = bashUpdate.exec(word)?.[1];
+    if (bashOrZsh(shell) && agent === 'agy') {
+      const update = assignmentUpdate.exec(word)?.[1];
       if (update === variable) home = null;
       if (update) continue;
     }

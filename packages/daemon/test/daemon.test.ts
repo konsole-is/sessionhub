@@ -1591,12 +1591,24 @@ describe('daemon over its socket', () => {
       const work = join(home, 'work home');
       await setConfig({
         agents: {
+          codex: { command: 'agents=(agy --server); codex', resume: null },
+          claude: { command: '[[ -n "$HOME" && agy == "$MODE" ]]; claude', resume: null },
+          evaluated: { command: 'eval "$SETUP"; agy --server', resume: null },
+          literal: { command: `eval 'typeset -gx HOME="${work}"'; agy --server`, resume: null },
           isolated: { command: `typeset -gx HOME="${work}" | cat; agy --server`, resume: null },
           changed: { command: `true | typeset -gx HOME="${work}"; agy --server`, resume: null },
           dynamic: { command: 'print /work | read -r HOME; agy --server', resume: null },
         },
       });
       const check = (profile: string) => client.request('install.status', { profile });
+      for (const profile of ['codex', 'claude'])
+        expect(await check(profile)).toMatchObject([{ agent: profile }]);
+      expect(await check('evaluated')).toMatchObject([
+        { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
+      ]);
+      expect(await check('literal')).toMatchObject([
+        { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+      ]);
       expect(await check('isolated')).toMatchObject([
         { configDir: join(home, '.gemini', 'config') },
       ]);

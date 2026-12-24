@@ -298,6 +298,39 @@ it('keeps complete Bash loops in their pipeline stage', () => {
   expect(agyCommand('for HOME in /work; do :; done | cat; agy', 'zsh')).toEqual(inherited);
 });
 
+it('keeps Zsh array elements and conditional operands out of Gemini setup', () => {
+  const zsh = (command: string) => agyCommand(command, 'zsh');
+  expect(zsh('agents=(agy --server); codex')).toBeUndefined();
+  expect(zsh('typeset -a checklist; checklist+=(agy "value )"); claude')).toBeUndefined();
+  expect(zsh('[[ -n "$HOME" && agy == "$MODE" ]]; codex')).toBeUndefined();
+  expect(zsh('if [[ -n foo || agy == "$MODE" ]]; then claude; fi')).toBeUndefined();
+  expect(zsh('(( agy + 1 )); codex')).toBeUndefined();
+  expect(zsh('typeset -a agents=(agy); HOME=/explicit agy')).toEqual({ home: '/explicit' });
+  expect(zsh('if [[ ( agy == "$MODE" ) ]]; then HOME=/work agy; fi')).toEqual({ home: '/work' });
+  expect(zsh('if [[ -n foo ]]; then typeset -gx HOME=/work; fi | cat; agy')).toEqual({
+    home: undefined,
+  });
+  expect(zsh('if [[ -n x ]] { echo ready; }; agy')).toEqual({ home: undefined });
+  expect(zsh('HOME+=/other; agy')).toEqual({ home: null });
+  expect(zsh('HOME[1]=x; agy')).toEqual({ home: null });
+  expect(zsh('(( HOME = 3 )); agy')).toEqual({ home: null });
+});
+
+it.each(['bash', 'zsh'])('checks the home visible after eval in %s', (shell) => {
+  const scan = (command: string) => agyCommand(command, shell);
+  expect(scan("eval 'export HOME=/work'; agy")).toEqual({ home: null });
+  expect(scan('eval "$SETUP"; agy')).toEqual({ home: null });
+  expect(scan('eval "$SETUP"; HOME=/fixed agy')).toEqual({ home: '/fixed' });
+  expect(scan("eval 'typeset -gx HOME=/work'; agy")).toEqual({ home: '/work' });
+  expect(scan("eval 'HOME=/work agy --server'")).toEqual({ home: '/work' });
+  expect(scan('HOME=/work eval "agy"')).toEqual({ home: '/work' });
+  expect(scan("eval 'HOME=$WORK agy --server'")).toEqual({ home: '$WORK' });
+  expect(scan("false && eval 'typeset -x HOME=/other'; agy")).toEqual({ home: null });
+  expect(scan("eval 'echo agy'; codex")).toBeUndefined();
+  expect(scan("(eval 'export HOME=/work'); agy")).toEqual({ home: undefined });
+  expect(scan("eval 'export HOME=/work' | cat; agy")).toEqual({ home: undefined });
+});
+
 it('keeps only the final Zsh pipeline stage in the calling shell', () => {
   const zsh = (command: string) => agyCommand(command, 'zsh');
   const inherited = { home: undefined };
