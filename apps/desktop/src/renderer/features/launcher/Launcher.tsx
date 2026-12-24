@@ -15,6 +15,8 @@ interface LauncherProps {
   onClose: () => void;
   /** Starts a session. The app shows it at once and closes the launcher. */
   onStart: (start: StartRequest) => void;
+  /** False while a tour shows the launcher, with its card outside it. */
+  modal?: boolean;
 }
 
 const kindLabel = { repo: 'repo', pinned: 'pinned', folder: 'folder' } as const;
@@ -26,7 +28,7 @@ const kindLabel = { repo: 'repo', pinned: 'pinned', folder: 'folder' } as const;
 const projectKey = platform === 'mac' ? 'Ctrl+Alt+J' : 'Alt+J';
 
 /** Checks the chosen profile and offers setup before starting an agent for the selected folder. */
-export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) {
+export function Launcher({ initialProjectId, onClose, onStart, modal = true }: LauncherProps) {
   const listId = useId();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -121,7 +123,14 @@ export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) 
   };
 
   return (
-    <Dialog label="Open a repo" onClose={onClose} top width={620} data-tour="launcher">
+    <Dialog
+      label="Open a repo"
+      onClose={onClose}
+      top
+      width={620}
+      modal={modal}
+      data-tour="launcher"
+    >
       {showProject && (
         <label className={styles.project} data-selected={destination ? 'true' : undefined}>
           <span>New session in</span>

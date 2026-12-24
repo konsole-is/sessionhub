@@ -56,11 +56,18 @@ const card = () => screen.getByRole('dialog', { name: /The / });
 const title = () => within(card()).getByRole('heading').textContent;
 
 beforeEach(() => {
+  // jsdom has no layout, and a part without a size counts as missing.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 100, 50),
+  );
   onLeave.mockClear();
   answered.mockClear();
   outside.mockClear();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe('TourLayer', () => {
   it('says that the data is not real, where the stop is, and what it explains', () => {
@@ -249,6 +256,20 @@ describe('TourLayer', () => {
     expect(root.dataset.tourLayer).toBe('missing');
     fireEvent.click(screen.getByRole('button', { name: 'Leave tour' }));
     expect(onLeave).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['without a size', new DOMRect()],
+    ['outside the window', new DOMRect(0, -200, 100, 50)],
+  ])('shows the card without a highlight for an element %s', (_, rect) => {
+    vi.useFakeTimers();
+    const { container } = render(<Page />);
+    vi.spyOn(
+      container.querySelector<HTMLElement>('[data-tour="list"]')!,
+      'getBoundingClientRect',
+    ).mockReturnValue(rect);
+    act(() => void vi.advanceTimersByTime(2_100));
+    expect(container.querySelector('[data-tour-layer="missing"]')).toBeInTheDocument();
   });
 
   it('does not count an element in a hidden tab as shown', () => {

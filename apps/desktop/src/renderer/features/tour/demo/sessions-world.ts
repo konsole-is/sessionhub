@@ -2,6 +2,7 @@ import {
   AUTO_FIX_AUTHOR,
   defaultConfig,
   type Activity,
+  type ChangeFile,
   type GitView,
   type Message,
   type Overview,
@@ -47,6 +48,7 @@ export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
   let answer: string | null = null;
   let screen = cartScreen;
   let threads: Thread[] = [];
+  let workspace = cartWorkspace;
   let lastId = 100;
   const nextId = () => ++lastId;
 
@@ -175,7 +177,21 @@ export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
     // The demo terminal takes no input.
     'terminals.write': () => null,
     'files.locate': () => [],
-    'changes.get': () => ({ sessionId: CART, workspaces: [cartWorkspace], threads }),
+    'changes.get': () => ({ sessionId: CART, workspaces: [workspace], threads }),
+    'files.setReviewed': ({ path, reviewed }) => {
+      const mark = (file: ChangeFile) => (file.path === path ? { ...file, reviewed } : file);
+      workspace = {
+        ...workspace,
+        changes: workspace.changes.map((change) => ({ ...change, files: change.files.map(mark) })),
+      };
+      emit('changed', { topic: 'changes', sessionId: CART });
+      return null;
+    },
+    'files.openInEditor': () => {
+      throw new Error(
+        'The demo has no files on your disk. In your own session, this opens your editor.',
+      );
+    },
     'files.read': ({ path }) => ({ content: cartFiles.get(path) ?? '' }),
     'git.get': (): GitView => ({
       items: [demoPullRequest(now)],

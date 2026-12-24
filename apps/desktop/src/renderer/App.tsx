@@ -1023,6 +1023,7 @@ export function App({
               }
               onClose={() => setLauncher(null)}
               onStart={startSession}
+              modal={!touring}
             />
           )}
           {restartOpen && <RestartDialog onClose={() => setRestartOpen(false)} />}

@@ -17,6 +17,8 @@ interface DialogProps {
   top?: boolean;
   /** True while the dialog's request runs: Escape, the Close button and a click outside then do nothing, so its result stays visible. */
   busy?: boolean;
+  /** False when something outside the dialog stays in use, such as the card of a tour. */
+  modal?: boolean;
   /** The id of the element that describes the dialog to screen readers. */
   describedBy?: string;
   /** The name by which a stop of a tour finds the dialog. */
@@ -58,6 +60,7 @@ export function Dialog({
   width = 560,
   top = false,
   busy = false,
+  modal = true,
   describedBy,
   'data-tour': tourName,
   children,
@@ -131,7 +134,7 @@ export function Dialog({
       <div
         ref={ref}
         role="dialog"
-        aria-modal="true"
+        aria-modal={modal}
         aria-label={label}
         aria-describedby={describedBy}
         data-tour={tourName}

@@ -76,6 +76,14 @@ beforeEach(() => {
   refused = [];
   printed.length = 0;
   localStorage.clear();
+  // jsdom has no layout, and a part without a size counts as missing.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.hasAttribute('data-title-bar')
+      ? new DOMRect(0, 0, 1200, 32)
+      : new DOMRect(0, 32, 1200, 700);
+  });
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -100,7 +108,7 @@ describe('the sessions tour', () => {
     const user = userEvent.setup();
     const errors = vi.spyOn(console, 'error');
     const { onLeave } = show();
-    await screen.findAllByText('Get the pull request merged');
+    await screen.findByRole('heading', { name: 'Keep the cart after sign-in' });
     for (const stop of stops) {
       expect(screen.getByRole('heading', { name: stop.title })).toBeInTheDocument();
       await found();
@@ -190,6 +198,26 @@ describe('the sessions tour', () => {
       await screen.findByText(/^This answer is part of the demo/, {}, { timeout: 3_000 }),
     ).toBeInTheDocument();
     expect(refused).toEqual([]);
+  });
+
+  it('has an answer for the actions beside the comments', async () => {
+    const user = userEvent.setup();
+    show(at('changes'));
+    await user.click(await screen.findByRole('checkbox', { name: 'Reviewed' }));
+    await waitFor(() => expect(screen.getAllByText('1 of 3')).not.toHaveLength(0));
+    await user.click(screen.getByRole('checkbox', { name: /Whole group reviewed/ }));
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: 'Whole group reviewed' })).toBeChecked(),
+    );
+    expect(refused).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Open in editor' }));
+    expect(await screen.findByText(/^The demo has no files on your disk\./)).toBeInTheDocument();
+  });
+
+  it('leaves the card in reach of a screen reader while the launcher is open', async () => {
+    show(at('launcher'));
+    expect(await screen.findByRole('dialog', { name: 'Open a repo' })).toBeInTheDocument();
+    expect(document.querySelector('[aria-modal="true"]')).toBeNull();
   });
 
   it('shows the comment that auto-fix handled as finished', async () => {

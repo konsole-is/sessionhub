@@ -30,17 +30,14 @@ interface View {
   card: Pick<Box, 'left' | 'top'>;
 }
 
-/** The part of `found` in `area`. */
-function boxOf(found: HTMLElement, area: Box): Box {
+/** The part of `found` that shows in `area`, or null when none of it does. */
+function boxOf(found: HTMLElement, area: Box): Box | null {
   const rect = found.getBoundingClientRect();
   const left = Math.max(area.left, rect.left);
   const top = Math.max(area.top, rect.top);
-  return {
-    left,
-    top,
-    width: Math.max(0, Math.min(area.left + area.width, rect.right) - left),
-    height: Math.max(0, Math.min(area.top + area.height, rect.bottom) - top),
-  };
+  const width = Math.min(area.left + area.width, rect.right) - left;
+  const height = Math.min(area.top + area.height, rect.bottom) - top;
+  return width > 0 && height > 0 ? { left, top, width, height } : null;
 }
 
 function measure(stop: TourStop, card: HTMLElement, waited: number): View {
