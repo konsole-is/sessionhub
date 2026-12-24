@@ -48,7 +48,7 @@ sessionhub supports Claude Code and Codex CLI. Use Codex with native hooks (test
 
 ## Installation
 
-sessionhub runs on Linux (x64), macOS 12 or later, and Windows 10 or later (x64). You must have git and either Claude Code (`claude`) or Codex CLI (`codex`) installed. Windows support for Claude Code and Codex CLI is in preview. The Windows tests use scripts in place of both agents.
+sessionhub runs on Linux (x64), macOS 12 or later, and Windows 10 or later (x64). You must have git and either Claude Code (`claude`) or Codex CLI (`codex`) installed. Pull requests, reviews and auto-fix also need the [GitHub CLI](https://cli.github.com) (`gh`), signed in with `gh auth login`. Windows support for Claude Code and Codex CLI is in preview. The Windows tests use scripts in place of both agents.
 
 Download the package for your system from the [latest release](https://github.com/konsole-is/sessionhub/releases/latest).
 
@@ -66,17 +66,37 @@ xattr -dr com.apple.quarantine /Applications/sessionhub.app
 
 On Windows, first install [Git for Windows](https://git-scm.com/downloads/win), because sessionhub runs each session in its Git Bash. Then download the `.exe` file and open it. It installs sessionhub for your user and needs no administrator rights. The installer has no signature, so Windows can show the message "Windows protected your PC". To continue, click More info and then Run anyway. If sessionhub runs while you install a new version, the installer asks before it stops sessionhub and its agents. After the update, the installer starts sessionhub again. You can then reopen each session, and its agent picks up where it left off.
 
-### Connect Claude Code and Codex CLI
+### Start sessionhub for the first time
 
-Run this command in a terminal after installing sessionhub. On macOS, use `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub` in place of `sessionhub` if it is outside your PATH. On Windows, click **Connect** on the Claude Code or Codex card in the sidebar, or open **Settings** > **Agents** > **Integrations**. You can also run `sessionhub install codex` in Git Bash if the launcher is on your PATH.
+The first time you open sessionhub, it shows a welcome screen. Click **Set up sessionhub** and follow three steps. Each change saves at once.
+
+1. **Connect your agents.** Click **Connect** next to Claude Code or Codex. If you have both, also choose which one new sessions start. After you connect Codex, [approve its hooks](#approve-codex-hooks).
+2. **Find your repositories.** sessionhub searches `~/Documents` until you change it. If your repositories are somewhere else, click **Choose a folder**. The step shows how many repositories each folder holds.
+3. **Recommended settings.** Decide if review comments go straight to the agent (auto-fix), and if each new session gets its own branch and folder. The step also shows if the GitHub CLI is ready.
+
+Then take the sessions tour, or click **Open a repo** to start your first session.
+
+You can leave setup at any time. If you open a session or Settings before the end, click **Continue setup** in the middle of the window to go on. If you skipped setup, or if you used sessionhub before, open **Settings** > **General** > **Walkthrough** and click **Run again** next to Setup.
+
+If a step does not find an agent or the GitHub CLI, click **How to install**. After the installation, click **Look again** in that step. On Windows, close and open sessionhub first. If you finished setup before you installed the program, run setup again to get to the step.
+
+You can also change these things without setup. If an agent is not connected, or its integration is incomplete or out of date, the sidebar shows a card with **Connect** or **Repair**. To see each configuration folder, or to remove an integration, open **Settings** > **Agents** > **Integrations**. To change the folders that sessionhub searches, open **Settings** > **General** > **Launcher**.
+
+### Connect an agent from a terminal
+
+If you prefer a terminal, run this command after you install sessionhub:
 
 ```sh
 sessionhub install
 ```
 
-Sessionhub checks your PATH for `claude` and `codex`. If it finds both, type `claude`, `codex` or `both`. If it finds one, type `y` to connect it. Press Enter without typing anything to cancel. Setup installs the hooks, the MCP server and the `sessionhub` and `sessionhub-project` skills for the agents you choose.
+If macOS does not find `sessionhub`, use its full path in each command of this page. On Windows, run the commands in Git Bash.
 
-You can also connect an agent in the app. If sessionhub finds an agent that is not connected, or an integration that is incomplete or out of date, the sidebar shows a card with **Connect** or **Repair**. To see each configuration folder, or to remove an integration, open **Settings** > **Agents** > **Integrations**.
+```sh
+/Applications/sessionhub.app/Contents/Resources/bin/sessionhub install
+```
+
+Sessionhub checks your PATH for `claude` and `codex`. If it finds both, type `claude`, `codex` or `both`. If it finds one, type `y` to connect it. Press Enter without typing anything to cancel. The command installs the hooks, the MCP server and the `sessionhub` and `sessionhub-project` skills for the agents you choose. After you connect Codex, [approve its hooks](#approve-codex-hooks).
 
 Claude Code and Codex sessions started in sessionhub can share one local MCP server. If you connected Codex before this update, choose **Repair** for its configuration folder under **Settings** > **Agents** > **Integrations**, or run `sessionhub install --agent codex`. Repair copies your existing SessionHub tool approvals to `sessionhub_hosted`. Codex saves later changes to the two servers separately. Start a new session or reopen a stopped one to use the shared server. Outside terminals, older installations and custom commands that cannot take the connection settings keep using the `sessionhub mcp` helper.
 
@@ -89,8 +109,10 @@ To choose a target directly, use one of these commands. Plain `sessionhub instal
 | Connect both                      | `sessionhub install --agent both`                             |
 | Check both without changing files | `sessionhub install --agent both --status`                    |
 | Connect a separate Codex home     | `sessionhub install --agent codex --config-dir ~/.codex-work` |
+| Remove Claude Code                | `sessionhub uninstall --agent claude`                         |
+| Remove Codex                      | `sessionhub uninstall --agent codex`                          |
 
-Before the launcher or an interactive `sessionhub open` starts a session, it checks the selected profile. If setup is missing or incomplete, you can install or repair it, skip setup for this session, or cancel. Skipping can leave session activity and reports unavailable. To start new sessions with Codex by default, select `codex` under **Default agent** in Settings.
+Before the launcher or an interactive `sessionhub open` starts a session, it checks the selected profile. If the integration is missing or incomplete, you can install or repair it, skip it for this session, or cancel. Skipping can leave session activity and reports unavailable. To start new sessions with Codex by default, select `codex` under **Default agent** in Settings.
 
 ### Choose a default model
 
@@ -110,7 +132,7 @@ Sessionhub adds hooks and the MCP server under `CODEX_HOME` (by default `~/.code
 2. Run `sessionhub install --agent codex --status` to check the hooks, skills and MCP configuration. Run `codex mcp get sessionhub` to inspect the stdio server. The `sessionhub_hosted` entry stays disabled until sessionhub launches Codex.
 3. Start a Codex session in sessionhub and send a prompt. If the terminal still shows no hook events, check `/hooks` and make sure that **Settings** > **Agents** > **Integrations** shows Codex as **Connected**.
 
-Run `sessionhub uninstall --agent codex` to remove the integration. Sessionhub keeps edited entries and skills that another Codex home still uses.
+If you remove the integration, sessionhub keeps edited entries and skills that another Codex home still uses.
 
 ## Contributing
 
