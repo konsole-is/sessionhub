@@ -47,7 +47,7 @@ function templateWords(template: string): string[] {
 
 /** Recognizes Codex and literal CODEX_HOME assignments in a profile's launch command. */
 export function codexCommand(command: string, shell = 'bash') {
-  return agentCommand(command, 'codex', 'CODEX_HOME', shell);
+  return agentCommand(command, 'codex', shellWords(command, shell), 'CODEX_HOME');
 }
 
 /** Codex arguments before a shell separator, comment or `--`, or null for another program. */
@@ -58,7 +58,15 @@ export function codexArguments(command: string, shell = 'bash'): string[] | null
 }
 
 export function claudeCommand(command: string, shell = 'bash') {
-  return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR', shell);
+  return agentCommand(command, 'claude', shellWords(command, shell), 'CLAUDE_CONFIG_DIR');
+}
+
+/** Checks each simple command, including launches through env, command or exec. */
+export function isAgyCommand(command: string, shell = 'bash'): boolean {
+  for (const { parsed } of shellCommands(command, shell)) {
+    if (agentCommand(command, 'agy', parsed).matches) return true;
+  }
+  return false;
 }
 
 /**
@@ -194,18 +202,29 @@ function shellWord(line: string, start: number, shell: string) {
 
 /** Simple Bash commands with redirects and separators kept apart from arguments. Omit heredoc bodies first. */
 export function bashCommands(command: string) {
-  const commands: Array<{ words: string[]; separator: string; redirects: string[] }> = [];
+  return Array.from(shellCommands(command, 'bash'), ({ parsed, separator }) => ({
+    words: parsed.words,
+    separator,
+    redirects: parsed.redirects,
+  }));
+}
+
+function* shellCommands(command: string, shell: string) {
   let start = 0;
   while (start < command.length) {
-    const { words, stop, redirects } = shellWords(command, 'bash', undefined, start);
+    const parsed = shellWords(command, shell, undefined, start);
+    const { words, spans, stop } = parsed;
+    if (shell === 'fish' && (words[0] === 'and' || words[0] === 'or')) {
+      words.shift();
+      spans.shift();
+    }
     const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
     const pair = command.slice(end, end + 2);
     const separator = pair === '||' || pair === '&&' ? pair : (command[end] ?? '');
-    if (words.length) commands.push({ words, separator, redirects });
+    if (words.length) yield { parsed, separator };
     if (end === -1) break;
     start = end + separator.length;
   }
-  return commands;
 }
 
 /** Shell words without redirects. After the executable, `--` ends the options. */
@@ -255,8 +274,12 @@ function shellWords(command: string, shell: string, argumentsAt?: number, start?
   return { words, spans, end: insertion, stop: i, redirects };
 }
 
-function agentCommand(command: string, agent: string, variable: string, shell: string) {
-  const { words, spans } = shellWords(command, shell);
+function agentCommand(
+  command: string,
+  agent: string,
+  { words, spans }: ReturnType<typeof shellWords>,
+  variable?: string,
+) {
   let foreground: string | undefined;
   let home: string | undefined;
   let changesHome = false;
@@ -267,17 +290,18 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
     if (env && (word === '-u' || word === '--unset')) {
       const key = words[++index];
       if (key === 'HOME') changesHome = true;
-      if (key === variable) home = `~/.${agent}`;
+      if (variable && key === variable) home = `~/.${agent}`;
       continue;
     }
     if (
+      variable &&
       env &&
       ['-i', '--ignore-environment', '-', `--unset=${variable}`, `-u${variable}`].includes(word)
     )
       home = `~/.${agent}`;
     if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
       changesHome = true;
-    if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
+    if (variable && word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     if (
       (exec && /^-[cl]*a$/.test(word)) ||
@@ -291,7 +315,7 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
       .split(/[\\/]/)
       .at(-1)!
       .replace(/\.(exe|cmd)$/i, '');
-    if (program === agent)
+    if (program === agent || (agent === 'agy' && program.toLowerCase() === agent))
       return {
         matches: true,
         program: word,
