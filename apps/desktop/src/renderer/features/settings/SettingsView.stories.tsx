@@ -54,7 +54,9 @@ const daemon = (patch: StoryBridgeOptions = {}): StoryBridgeOptions => ({
             { value: 'sonnet', label: 'Sonnet' },
             { value: 'opus', label: 'Opus' },
           ]
-        : [{ value: 'codex-example', label: 'Codex example' }],
+        : agent === 'gemini'
+          ? [{ value: 'gemini-example', label: 'Gemini example' }]
+          : [{ value: 'codex-example', label: 'Codex example' }],
     'repositories.list': () => repositories,
     ...integrationAnswers([claudeConnected, codexConnected]),
     ...patch.handlers,

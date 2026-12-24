@@ -524,7 +524,8 @@ describe('CiSender', () => {
     expect(terminals.written[0]).toContain('All 2 checks passed.');
     sender.stop();
     await vi.waitFor(() => expect(terminals.written).toHaveLength(2), 3000);
-    expect(terminals.written[1]).toBe('\x15');
+    const lines = terminals.written[0]!.split('\x1b\r');
+    expect(terminals.written[1]).toBe(lines.map(() => '\x15').join('\x7f'));
     expect(store.ciResult(key(5))?.status).toBe('due');
   });
 

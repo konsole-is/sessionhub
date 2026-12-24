@@ -4,7 +4,7 @@
  * never splits a word, also when it holds spaces.
  */
 export function fillTemplate(template: string, values: Record<string, string>): string[] {
-  return templateWords(template).map((part) =>
+  return splitWords(template, 'template').map((part) =>
     part.replace(/\{(\w+)\}/g, (match, key: string) =>
       Object.hasOwn(values, key) ? values[key]! : match,
     ),
@@ -23,11 +23,24 @@ function endsCommand(line: string, i: number): boolean {
   return ';|&\n'.includes(line[i]!);
 }
 
-function templateWords(template: string): string[] {
+function splitWords(text: string, mode: 'template' | 'env'): string[] {
   const words: string[] = [];
   let word: string | null = null;
   let quote: string | null = null;
-  for (const char of template) {
+  for (let i = 0; i < text.length; i++) {
+    let char = text[i]!;
+    if (mode === 'env') {
+      if (char === '#' && word === null) break;
+      if (char === '\\' && quote !== "'" && i + 1 < text.length) {
+        const escape = text[++i]!;
+        if (escape === 'c') break;
+        if (escape !== '_') {
+          word = (word ?? '') + escape;
+          continue;
+        }
+        char = ' ';
+      }
+    }
     if (quote) {
       if (char === quote) quote = null;
       else word += char;
@@ -47,7 +60,7 @@ function templateWords(template: string): string[] {
 
 /** Recognizes Codex and literal CODEX_HOME assignments in a profile's launch command. */
 export function codexCommand(command: string, shell = 'bash') {
-  return agentCommand(command, 'codex', 'CODEX_HOME', shell);
+  return agentCommand(command, 'codex', shellWords(command, shell), 'CODEX_HOME');
 }
 
 /** Codex arguments before a shell separator, comment or `--`, or null for another program. */
@@ -58,7 +71,75 @@ export function codexArguments(command: string, shell = 'bash'): string[] | null
 }
 
 export function claudeCommand(command: string, shell = 'bash') {
-  return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR', shell);
+  return agentCommand(command, 'claude', shellWords(command, shell), 'CLAUDE_CONFIG_DIR');
+}
+
+const shellPrefixes = new Set([
+  'if',
+  'then',
+  'elif',
+  'else',
+  'while',
+  'until',
+  'do',
+  '{',
+  '!',
+  'time',
+]);
+const zshPrefixes = new Set(['noglob', 'nocorrect']);
+const fishPrefixes = new Set(['if', 'else', 'while', 'and', 'or', 'not', 'time']);
+
+/** Recognizes possible agy terminal launches in shell branches and groups, excluding known checks. */
+export function isAgyCommand(command: string, shell = 'bash'): boolean {
+  type Binding = ShellGroup | 'external';
+  type Functions = Map<string, Binding[]>;
+  const functions: Functions = new Map();
+  const active = new Set<ShellGroup>();
+  const visited = new Set<ShellGroup>();
+  const visit = (parsed: ShellCall, scope: Functions, conditionalCall = false): boolean => {
+    const { words, group } = parsed;
+    const conditional = conditionalCall || parsed.conditional;
+    const define = (name: string, body: Binding, uncertain = false) => {
+      const previous = conditional || uncertain ? (scope.get(name) ?? ['external']) : [];
+      if (previous.includes(body)) return;
+      scope.set(name, [...previous, body]);
+      visited.clear();
+    };
+    if (group?.name) {
+      define(group.name, group);
+      return false;
+    }
+    const index = words.findIndex(
+      (word) => !assignment.test(word) && !(shell === 'zsh' && zshPrefixes.has(word)),
+    );
+    const program = words[index];
+    const bodies = group ? [group] : program && scope.get(program);
+    if (bodies) {
+      for (const body of bodies) {
+        if (body === 'external' || active.has(body) || visited.has(body)) continue;
+        active.add(body);
+        visited.add(body);
+        const child = body.subshell ? new Map(scope) : scope;
+        const matches = body.calls.some((call) =>
+          visit(call, child, conditional || bodies.length > 1),
+        );
+        active.delete(body);
+        if (body.subshell) visited.clear();
+        if (matches) return true;
+      }
+      if (!bodies.includes('external')) return false;
+    }
+    const removed = removedFunctions(words, index, shell);
+    if (removed) {
+      for (const name of removed.names) define(name, 'external', removed.uncertain);
+      return false;
+    }
+    return agentCommand(command, 'agy', parsed).matches;
+  };
+  for (const { parsed } of shellCommands(command, shell, 'compound')) {
+    if (visit(parsed, functions)) return true;
+  }
+  return false;
 }
 
 /**
@@ -117,7 +198,7 @@ function startsRedirect(line: string, i: number, shell: string) {
 }
 
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
-function shellWord(line: string, start: number, shell: string) {
+function shellWord(line: string, start: number, shell: string, splitGroups: boolean) {
   const closers: string[] = [];
   let word = '';
   let position: 'command' | 'argument' | 'inside' = 'command';
@@ -127,6 +208,7 @@ function shellWord(line: string, start: number, shell: string) {
     const next = line[i + 1];
     const close = closers.at(-1);
     if (!close && (/[ \t\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;
+    if (!close && splitGroups && (c === '(' || c === ')')) break;
     if (close === ')' || close === 'esac' || close === '`') {
       if (c === '#' && position !== 'inside') {
         const end = line.indexOf('\n', i);
@@ -194,27 +276,185 @@ function shellWord(line: string, start: number, shell: string) {
 
 /** Simple Bash commands with redirects and separators kept apart from arguments. Omit heredoc bodies first. */
 export function bashCommands(command: string) {
-  const commands: Array<{ words: string[]; separator: string; redirects: string[] }> = [];
+  return Array.from(shellCommands(command, 'bash'), ({ parsed, separator }) => ({
+    words: parsed.words,
+    separator,
+    redirects: parsed.redirects,
+  }));
+}
+
+interface Heredoc {
+  delimiter: string;
+  stripTabs: boolean;
+}
+
+type ShellCall = ReturnType<typeof shellWords> & { group?: ShellGroup; conditional?: boolean };
+interface ShellGroup {
+  name?: string;
+  conditional?: boolean;
+  calls: ShellCall[];
+  subshell: boolean;
+  depth: number;
+}
+const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const functionHeader =
+  /^(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?|([\w.-]+)[ \t]*\([ \t]*\))\s*(?:#[^\n]*\n\s*)*([({])/;
+
+function removedFunctions(words: string[], index: number, shell: string) {
+  if (shell === 'fish')
+    return words[index] === 'functions' && ['-e', '--erase'].includes(words[index + 1] ?? '')
+      ? { names: words.slice(index + 2), uncertain: false }
+      : undefined;
+  if (shell === 'zsh') {
+    while (words[index] === 'builtin') index++;
+  } else {
+    while (words[index] === 'command' || (shell === 'bash' && words[index] === 'builtin')) {
+      const wrapper = words[index++];
+      if (wrapper === 'command') {
+        while (/^-p+$/.test(words[index] ?? '')) index++;
+      }
+      if (words[index] === '--') index++;
+    }
+  }
+  if (words[index++] !== 'unset') return;
+  const bash = shell === 'bash' || shell === 'sh';
+  const flags = bash ? /^-[fn]+$/ : /^-f+$/;
+  const first = index;
+  let functionsOnly = false;
+  while (flags.test(words[index] ?? '')) {
+    if (words[index++]!.includes('f')) functionsOnly = true;
+  }
+  if (!functionsOnly && (!bash || index !== first)) return;
+  if (words[index] === '--') index++;
+  else if (words[index]?.startsWith('-')) return;
+  return { names: words.slice(index), uncertain: !functionsOnly };
+}
+
+function* shellCommands(command: string, shell: string, mode: 'simple' | 'compound' = 'simple') {
+  const groups: ShellGroup[] = [];
+  const pending: Heredoc[] = [];
+  const cases: ('pattern' | 'body')[] = [];
+  let branches = 0;
+  let shortCircuit = false;
+  let guardedBraces = 0;
   let start = 0;
   while (start < command.length) {
-    const { words, stop, redirects } = shellWords(command, 'bash', undefined, start);
+    const parsed: ShellCall = shellWords(command, shell, undefined, start, mode);
+    const { words, stop } = parsed;
     const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
     const pair = command.slice(end, end + 2);
     const separator = pair === '||' || pair === '&&' ? pair : (command[end] ?? '');
-    if (words.length) commands.push({ words, separator, redirects });
+    let executable = words.length > 0;
+    if (mode === 'compound') {
+      const fish = shell === 'fish';
+      const first = parsed.spans[0];
+      const keyword = first && command.slice(first.start, first.end);
+      const fishBlock = fish && keyword && ['for', 'begin', 'switch'].includes(keyword);
+      if (fish) {
+        if (parsed.branchStarts) shortCircuit = true;
+        branches += parsed.depth + (fishBlock ? 1 : 0);
+        if (keyword === 'end' && groups.at(-1)?.depth !== 1) branches = Math.max(0, branches - 1);
+      } else {
+        branches += parsed.branchStarts;
+        if (keyword === 'fi' || keyword === 'done') branches = Math.max(0, branches - 1);
+        if (shortCircuit || guardedBraces) guardedBraces += parsed.depth;
+        if (keyword === '}' && guardedBraces && groups.at(-1)?.depth !== 1) guardedBraces--;
+      }
+      const conditional = shortCircuit || guardedBraces > 0 || branches > 0 || cases.length > 0;
+      parsed.conditional = conditional;
+      if (words.length || parsed.depth) shortCircuit = false;
+      if (separator === '&&' || separator === '||') shortCircuit = true;
+      if (fish && keyword === 'function' && words[1] && !words[1].startsWith('-')) {
+        groups.push({ name: words[1], conditional, calls: [], subshell: false, depth: 1 });
+        executable = false;
+      }
+      if (!fish && first && cases.at(-1) !== 'pattern') {
+        const header = functionHeader.exec(command.slice(first.start));
+        if (header) {
+          const parent = groups.at(-1);
+          if (parent) parent.depth += parsed.depth;
+          groups.push({
+            name: header[1] ?? header[2]!,
+            conditional,
+            calls: [],
+            subshell: header[3] === '(',
+            depth: 1,
+          });
+          start = first.start + header[0].length;
+          continue;
+        }
+      }
+      if (keyword === 'esac') cases.pop();
+      else if (!fish && keyword === 'case' && words.length > 1 && cases.at(-1) !== 'pattern')
+        cases.push('pattern');
+      const casePattern = cases.at(-1) === 'pattern';
+      if (casePattern) {
+        executable = false;
+        if (separator === ')') cases[cases.length - 1] = 'body';
+      } else if (cases.length && (pair === ';;' || pair === ';&')) {
+        cases[cases.length - 1] = 'pattern';
+      }
+      if (words.length === 1 && separator === '(' && /^\([ \t]*\)/.test(command.slice(end)))
+        executable = false;
+      const group = groups.at(-1);
+      if (group) {
+        const closes = keyword === (fish ? 'end' : '}');
+        if (executable && !closes) group.calls.push(parsed);
+        group.depth += parsed.depth;
+        if (fishBlock) group.depth++;
+        if (closes) group.depth--;
+        if (group.subshell ? separator === ')' && !casePattern : !group.depth) {
+          groups.pop();
+          const block = { ...parsed, words: [], spans: [], group, conditional: group.conditional };
+          const parent = groups.at(-1);
+          if (parent) parent.calls.push(block);
+          else yield { parsed: block, separator };
+          if (!group.subshell && separator === ')') {
+            start = end;
+            continue;
+          }
+        }
+        executable = false;
+      }
+      if (!fish && separator === '(' && !casePattern)
+        groups.push({ subshell: true, calls: [], depth: 0 });
+    }
+    if (executable) yield { parsed, separator };
     if (end === -1) break;
     start = end + separator.length;
+    pending.push(...parsed.heredocs);
+    if (separator !== '\n') continue;
+    for (const { delimiter, stripTabs } of pending) {
+      while (start < command.length) {
+        const newline = command.indexOf('\n', start);
+        if (newline < 0) return;
+        const line = command.slice(start, newline);
+        start = newline + 1;
+        if ((stripTabs ? line.replace(/^\t+/, '') : line) === delimiter) break;
+      }
+    }
+    pending.length = 0;
   }
-  return commands;
 }
 
 /** Shell words without redirects. After the executable, `--` ends the options. */
-function shellWords(command: string, shell: string, argumentsAt?: number, start?: number) {
+function shellWords(
+  command: string,
+  shell: string,
+  argumentsAt?: number,
+  start?: number,
+  mode: 'simple' | 'compound' = 'simple',
+) {
+  const prefixes = shell === 'fish' ? fishPrefixes : shellPrefixes;
+  let depth = 0;
+  let branchStarts = 0;
+  let previousPrefix = '';
   const words: string[] = [];
   const spans: Span[] = [];
   const redirects: string[] = [];
   let fd = '';
-  let target = false;
+  const heredocs: Heredoc[] = [];
+  let target: string | undefined;
   let i = argumentsAt ?? start ?? /^[ \t\n]*/.exec(command)![0].length;
   let insertion = i;
   while (i < command.length) {
@@ -230,36 +470,116 @@ function shellWords(command: string, shell: string, argumentsAt?: number, start?
     }
     if (shell === 'fish' && /^\d*>\|/.test(command.slice(i))) break;
     if (startsRedirect(command, i, shell) || (char === '&' && command[i + 1] === '>')) {
-      const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
+      const redirect = /^(?:&>>?|>>?|<<<|<<-?|<)[&|]?/.exec(command.slice(i))!;
       redirects.push(fd + redirect[0]);
       fd = '';
       i += redirect[0].length;
       insertion = i;
-      target = true;
+      target = redirect[0];
       continue;
     }
     const start = i;
-    const { word, end } = shellWord(command, start, shell);
+    const { word, end } = shellWord(command, start, shell, mode === 'compound');
+    if (end === start) break;
     i = end;
     const descriptor =
       /^\d+$/.test(command.slice(start, end)) && startsRedirect(command, end, shell);
     if (descriptor) fd = word;
+    if (mode === 'compound' && (target === '<<' || target === '<<-'))
+      heredocs.push({ delimiter: word, stripTabs: target === '<<-' });
     if (!target && !descriptor) {
+      if (mode === 'compound' && !words.length) {
+        const raw = command.slice(start, end);
+        const timingOption =
+          shell === 'bash' &&
+          ((previousPrefix === 'time' && raw === '-p') ||
+            ((previousPrefix === 'time' || previousPrefix === '-p') && raw === '--'));
+        if (prefixes.has(raw) || timingOption) {
+          if (
+            word === '{' ||
+            (shell === 'fish' && (word === 'while' || (word === 'if' && previousPrefix !== 'else')))
+          )
+            depth++;
+          if (shell === 'fish' ? word === 'and' || word === 'or' : word === 'if' || word === 'do')
+            branchStarts++;
+          previousPrefix = word;
+          continue;
+        }
+      }
       if (argumentsAt !== undefined && word === '--') break;
       spans.push({ start, end });
       words.push(word);
     }
     insertion = end;
-    target = false;
+    target = undefined;
   }
-  return { words, spans, end: insertion, stop: i, redirects };
+  return { shell, words, spans, end: insertion, stop: i, redirects, heredocs, depth, branchStarts };
 }
 
-function agentCommand(command: string, agent: string, variable: string, shell: string) {
-  const { words, spans } = shellWords(command, shell);
+const commandShells = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'csh', 'tcsh', 'fish']);
+
+function shellRunsAgy(shell: string, words: string[], index: number): boolean {
+  if (!commandShells.has(shell)) return false;
+  const scripts: string[] = [];
+  let commandString = false;
+  while (words[index]?.startsWith('-')) {
+    const option = words[index++]!;
+    if (option === '--') break;
+    if (option === '--help' || option === '--version') return false;
+    if (shell === 'fish') {
+      if (option === '--no-execute' || /^-[Nil]*n/.test(option)) return false;
+      const flag = /^(?:-[Nil]*[cC]|--(?:init-)?command(?:=|$))/.exec(option)?.[0];
+      if (flag) {
+        const script =
+          flag === option && !flag.endsWith('=') ? words[index++] : option.slice(flag.length);
+        if (script) scripts.push(script);
+      }
+      continue;
+    }
+    if (['-o', '-O', '--rcfile', '--init-file'].includes(option)) {
+      index++;
+      continue;
+    }
+    if (!/^-[a-zA-Z]+$/.test(option)) continue;
+    if (option.includes('n')) return false;
+    if (option.includes('c')) commandString = true;
+  }
+  const script = words[index];
+  if (commandString && script) scripts.push(script);
+  return scripts.some((script) => isAgyCommand(script, shell));
+}
+
+function isAgyCheck(words: string[], index: number): boolean {
+  for (; index < words.length; index++) {
+    const word = words[index]!;
+    if (word === '--server' || word === '--no-server') continue;
+    const option = /^--(?:model|agent|project|settings|add-dir)(?:=(.*))?$/.exec(word);
+    if (option) {
+      const value = option[1] ?? words[++index];
+      if (!value || !/^[\w./:@+-]+$/.test(value)) return false;
+      continue;
+    }
+    const next = words[index + 1];
+    if (word === 'login') return next === '--status' && index + 2 === words.length;
+    if (word === 'server' || word === 'remote-control') return next === 'status';
+    if (['conversations', 'mcp', 'plugin', 'plugins'].includes(word)) return next === 'list';
+    return ['-h', '--help', '--version', 'help', 'models', 'usage', 'agent', 'agents'].includes(
+      word,
+    );
+  }
+  return false;
+}
+
+function agentCommand(
+  command: string,
+  agent: string,
+  { shell, words, spans }: ReturnType<typeof shellWords>,
+  variable?: string,
+) {
   let foreground: string | undefined;
   let home: string | undefined;
   let changesHome = false;
+  let zshModifiers = shell === 'zsh' && agent === 'agy';
   let env = false;
   let exec = false;
   for (let index = 0; index < words.length; index++) {
@@ -267,18 +587,19 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
     if (env && (word === '-u' || word === '--unset')) {
       const key = words[++index];
       if (key === 'HOME') changesHome = true;
-      if (key === variable) home = `~/.${agent}`;
+      if (variable && key === variable) home = `~/.${agent}`;
       continue;
     }
     if (
+      variable &&
       env &&
       ['-i', '--ignore-environment', '-', `--unset=${variable}`, `-u${variable}`].includes(word)
     )
       home = `~/.${agent}`;
     if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
       changesHome = true;
-    if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
+    if (variable && word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
+    if (assignment.test(word)) continue;
     if (
       (exec && /^-[cl]*a$/.test(word)) ||
       (env && ['-C', '--chdir', '-a', '--argv0', '-P'].includes(word))
@@ -286,12 +607,31 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
       index++;
       continue;
     }
+    if (env && agent === 'agy') {
+      const split = /^(?:-([iv]*)S|--split-string(?:=|$))/.exec(word);
+      if (split) {
+        const separate = split[0] === word && !word.endsWith('=');
+        const value = separate ? words[index + 1] : word.slice(split[0].length);
+        if (value === undefined) break;
+        const args = splitWords(value, 'env');
+        if (split[1]?.includes('i')) args.unshift('-i');
+        const end = index + (separate ? 2 : 1);
+        const span = spans[end - 1]!;
+        words = [...args, ...words.slice(end)];
+        spans = [...args.map(() => span), ...spans.slice(end)];
+        index = -1;
+        continue;
+      }
+    }
+    if (zshModifiers && zshPrefixes.has(word)) continue;
     if (word.startsWith('-')) continue;
     const program = word
       .split(/[\\/]/)
       .at(-1)!
       .replace(/\.(exe|cmd)$/i, '');
-    if (program === agent)
+    const agy = agent === 'agy' && program.toLowerCase() === agent;
+    if (agy && isAgyCheck(words, index + 1)) break;
+    if (program === agent || agy || (agent === 'agy' && shellRunsAgy(program, words, index + 1)))
       return {
         matches: true,
         program: word,
@@ -302,6 +642,7 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
         argumentsAt: spans[index]!.end,
       };
     if (program === 'env') {
+      zshModifiers = false;
       env = true;
       continue;
     }
@@ -312,7 +653,17 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
       exec = true;
       continue;
     }
+    if (shell === 'bash' && !env && !exec && word === 'builtin') {
+      if (words[index + 1] === '--') index++;
+      const name = words[index + 1];
+      if (name === 'command' || (agent === 'agy' && (name === 'exec' || name === 'builtin')))
+        continue;
+    }
     if (program !== 'command') break;
+    if (shell === 'fish' && words[index + 1]?.startsWith('-')) break;
+    zshModifiers = false;
+    while (words[index + 1] === '-p') index++;
+    if (/^-p*[vV]/.test(words[index + 1] ?? '')) break;
   }
   return { matches: false, home: null, exec: false };
 }

@@ -1068,7 +1068,7 @@ export class Daemon {
       'setup.folders': () => setupFolders(this.config),
       'setup.github': () => githubReady(),
       'agents.models': ({ agent }) => {
-        if (agent !== 'claude' && agent !== 'codex')
+        if (agent !== 'claude' && agent !== 'codex' && agent !== 'gemini')
           throw new RpcError('Unknown model provider', 'invalid');
         const settings = this.config.agents[agent];
         if (!settings) throw new RpcError('Unknown agent', 'invalid');

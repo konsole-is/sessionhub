@@ -102,12 +102,15 @@ export function autoFixMessages(
   instructions: string,
   limit = AUTO_FIX_MESSAGE_LIMIT,
 ): string[] {
-  return splitBlocks(items, limit).map((part) => {
-    const { labels } = partSummary(part);
-    const count = part
-      .flatMap((item) => item.blocks)
-      .reduce((sum, block) => sum + (block.match(/\[sessionhub comment /g)?.length ?? 0), 0);
-    const head = `Auto-fix: ${count} new ${count === 1 ? 'entry' : 'entries'} of review feedback on ${labels}.`;
-    return blockMessage(head, part, instructions);
-  });
+  return splitBlocks(items, limit).map((part) => autoFixMessage(part, instructions));
+}
+
+/** Formats one part from splitBlocks without splitting it again. */
+export function autoFixMessage(part: AutoFixItem[], instructions: string): string {
+  const { labels } = partSummary(part);
+  const count = part
+    .flatMap((item) => item.blocks)
+    .reduce((sum, block) => sum + (block.match(/\[sessionhub comment /g)?.length ?? 0), 0);
+  const head = `Auto-fix: ${count} new ${count === 1 ? 'entry' : 'entries'} of review feedback on ${labels}.`;
+  return blockMessage(head, part, instructions);
 }

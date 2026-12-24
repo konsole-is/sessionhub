@@ -69,8 +69,36 @@ export interface HostFix {
   reopenedAt: number | null;
 }
 
+export type PendingComment =
+  | PendingFix
+  | { local: string; at?: number; earlier?: Array<{ body: string; at: number }> }
+  | {
+      privateAnswer: {
+        key: string;
+        ref: string;
+        id: string;
+        askedAt: number;
+        at: number;
+        attempt: number;
+      };
+    };
+
+export interface PendingFix {
+  key: string;
+  ref: string;
+  askedAt: number | null;
+  body: string;
+  auto?: {
+    id: string;
+    attempt: number;
+    at: number;
+    quote: { author: string; text: string; at: number; hostId?: string };
+  };
+}
+
 /** A question of a session that a reply of the owner on the code host can answer. */
 export interface AnswerableQuestion {
+  askedAt: number;
   text: string;
   sessionId: string;
   /** The id of the private message that the session asked about, negative, or null. */
@@ -1044,14 +1072,19 @@ export class Store {
     });
   }
 
-  /** Records that auto-fix sent the entries `ids` of the item `key` to its session. */
-  addHostSends(key: string, ids: string[], at: number): void {
-    const insert = this.db.prepare(
-      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at) VALUES (?, ?, ?)',
-    );
-    this.transaction(() => {
-      for (const id of ids) insert.run(key, id, at);
-    });
+  /** Blocks a second attempt across restarts without claiming delivery. Throws on a duplicate. */
+  reserveHostSend(key: string, id: string, at: number): void {
+    this.db
+      .prepare('INSERT INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 2)')
+      .run(key, id, at);
+  }
+
+  /** Confirms or releases the matching attempt. Leave it reserved if the outcome is unknown. */
+  finishHostSend(key: string, id: string, at: number, accepted: boolean): void {
+    const action = accepted ? 'UPDATE host_sends SET skipped = 0' : 'DELETE FROM host_sends';
+    this.db
+      .prepare(action + ' WHERE key = ? AND entry_id = ? AND sent_at = ? AND skipped = 2')
+      .run(key, id, at);
   }
 
   /** Forgets that auto-fix sent the entry `id`, so that it can send it again. */
@@ -1074,8 +1107,8 @@ export class Store {
   }
 
   /**
-   * The ids of the entries that auto-fix sent, by item key; with `skipped`, also those that
-   * waited when auto-fix was turned on.
+   * Entries sent by item key. With `skipped`, include entries waiting at turn-on and
+   * attempts whose delivery is still uncertain.
    */
   hostSends(skipped = false): Map<string, Set<string>> {
     const sends = new Map<string, Set<string>>();
@@ -1197,6 +1230,7 @@ export class Store {
       const item = questions.get(key) ?? new Map<string, AnswerableQuestion>();
       item.set(row.ref as string, {
         text: row.question as string,
+        askedAt: row.asked_at as number,
         sessionId: row.session_id as string,
         privateId: (row.comment_id as number) < 0 ? (row.comment_id as number) : null,
         from: (row.answers_from ?? row.asked_at) as number,
@@ -1205,6 +1239,15 @@ export class Store {
       questions.set(key, item);
     }
     return questions;
+  }
+
+  acceptsHostAnswer(key: string, ref: string, askedAt: number, answeredAt: number): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM host_questions WHERE key = ?1 AND ref = ?2 AND asked_at = ?3
+       AND COALESCE(answers_from, asked_at) <= ?4 AND (closed_at IS NULL OR closed_at >= ?4)`,
+      )
+      .get(key, ref, askedAt, answeredAt);
   }
 
   clearHostQuestion(key: string, ref: string): void {
@@ -1592,6 +1635,22 @@ export class Store {
     return (row?.id as number | undefined) ?? null;
   }
 
+  pendingComment(id: number): PendingComment | null {
+    const sql =
+      id < 0
+        ? 'SELECT pending_answer AS data FROM messages WHERE id = ?'
+        : 'SELECT pending_comment AS data FROM threads WHERE id = ?';
+    return json<PendingComment | null>(this.db.prepare(sql).get(Math.abs(id))?.data, null);
+  }
+
+  setPendingComment(id: number, pending: PendingComment | null): void {
+    const sql =
+      id < 0
+        ? 'UPDATE messages SET pending_answer = ? WHERE id = ?'
+        : 'UPDATE threads SET pending_comment = ? WHERE id = ?';
+    this.db.prepare(sql).run(pending ? JSON.stringify(pending) : null, Math.abs(id));
+  }
+
   updateThread(
     id: number,
     patch: {
@@ -1659,6 +1718,25 @@ export class Store {
         input.privateReplyPending === undefined ? null : Number(input.privateReplyPending),
       );
     return Number(result?.id ?? 0);
+  }
+
+  discardUnsentComment(threadId: number, privateId: number | null, created: boolean): void {
+    this.transaction(() => {
+      if (privateId !== null)
+        this.db
+          .prepare(
+            'DELETE FROM messages WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
+          )
+          .run(threadId, privateId);
+      if (created)
+        this.db
+          .prepare(
+            `DELETE FROM threads WHERE id = ? AND NOT EXISTS (
+              SELECT 1 FROM messages WHERE thread_id = ? AND author <> 'host'
+            )`,
+          )
+          .run(threadId, threadId);
+    });
   }
 
   addAgentReply(

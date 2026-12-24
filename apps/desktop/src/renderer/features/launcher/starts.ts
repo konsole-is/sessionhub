@@ -70,6 +70,7 @@ const codeOf = (failure: unknown) =>
 
 function retryFor(failure: unknown, params: Params): Retry | null {
   const code = codeOf(failure);
+  if (code === 'gemini_server_failed') return { label: 'Retry', params };
   if (code === 'worktree_failed')
     return { label: 'Start in the main checkout', params: { inMainCheckout: true } };
   if (code === 'worktree_in_use')
