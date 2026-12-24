@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../test/platform.ts';
 import { defaultConfig } from '@sessionhub/protocol';
 import { expandHome, fillTemplate, literalFolder, loadConfig, saveConfig } from './config.ts';
@@ -33,6 +33,26 @@ describe('loadConfig', () => {
       config.agents.gemini = { command: 'gemini', resume: null };
       saveConfig(file, config);
       expect(loadConfig(file).agents.gemini?.command).toBe('gemini');
+    },
+  );
+
+  it.skipIf(windowsLacks('file modes') || process.getuid?.() === 0)(
+    'upgrades the stock Gemini profile in memory when the config folder is read-only',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'sessionhub-config-'));
+      const file = join(dir, 'config.json');
+      const original = JSON.stringify({ agents: { gemini: { command: 'gemini' } } });
+      writeFileSync(file, original);
+      chmodSync(dir, 0o555);
+      const warning = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      try {
+        expect(loadConfig(file).agents.gemini?.command).toBe('agy --server');
+        expect(warning).toHaveBeenCalledWith(expect.stringContaining(file));
+        expect(readFileSync(file, 'utf8')).toBe(original);
+      } finally {
+        warning.mockRestore();
+        chmodSync(dir, 0o755);
+      }
     },
   );
 

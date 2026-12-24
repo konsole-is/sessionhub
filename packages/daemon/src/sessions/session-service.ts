@@ -332,7 +332,7 @@ export class SessionService {
   private readonly messageCodes = new Map<string, string>();
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   /** How the agent of each agent terminal was started, by terminal id. */
-  private readonly launches = new Map<string, AgentLaunch>();
+  private readonly launches = new Map<string, AgentLaunch & { gemini: boolean }>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
@@ -1642,8 +1642,15 @@ export class SessionService {
           (agentSessionId && agentConfig?.resume
             ? agentConfig.resume === DEFAULT_AGENTS.gemini!.resume
             : agentConfig?.command === DEFAULT_AGENTS.gemini!.command)
-        )
+        ) {
           await this.geminiServer.ensure(this.env);
+          if (agentTerminal) {
+            await this.refreshAgents();
+            if (this.agentProcessRunning(sessionId))
+              throw new RpcError('Finish the running command before retrying Gemini.', 'invalid');
+          }
+          if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
+        }
         if (agentTerminal) {
           // The shell of an agent that exited stays open.
           this.host.kill(agentTerminal.id);
@@ -2167,6 +2174,7 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
+    if (this.launches.get(id)?.gemini) return null;
     const before = this.messages.get(id);
     const mustWait =
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
@@ -3138,6 +3146,7 @@ export class SessionService {
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
+      gemini,
       shell: this.shellName(),
       hasMessageRule: this.messageCodes.has(record.sessionId),
     });

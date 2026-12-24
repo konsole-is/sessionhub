@@ -3591,10 +3591,17 @@ describe('daemon over its socket', () => {
           case "$*" in
             --version) echo 1.6.3 ;;
             "server status")
+              if test -f "$HOME/hold"; then
+                touch "$HOME/checking"
+                while test -f "$HOME/hold"; do sleep 0.02; done
+              fi
               if test -f "$HOME/status"; then cat "$HOME/status"; else echo 'Status: inactive'; fi ;;
             "server start")
               test -z "$SESSIONHUB_SESSION$SESSIONHUB_PROCESS_OWNER$SESSIONHUB_MCP_TOKEN" || exit 1
               echo start >> "$HOME/starts"
+              if test -f "$HOME/hold-stderr"; then
+                (sleep 1; touch "$HOME/released") </dev/null >/dev/null &
+              fi
               if test -f "$HOME/fail"; then echo 'could not bind' >&2; exit 1; fi
               printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n' > "$HOME/status"
               if test -f "$HOME/race"; then exit 1; fi ;;
@@ -3661,6 +3668,34 @@ describe('daemon over its socket', () => {
         expect(existsSync(join(home, 'unexpected'))).toBe(false);
       });
 
+      it('never types an automatic message into a Gemini client during onboarding', async () => {
+        await useGemini();
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await launchArgs(id);
+        await daemon.sessions.refreshAgents();
+        expect(daemon.sessions.agentRunning(id)).toBe(true);
+        const sent = await daemon.sessions.deliverToAgent(id, 'message from a parent', {
+          label: { from: 'session', purpose: 'a message between sessions' },
+        });
+        expect(sent).toBe(false);
+        const [agent] = daemon.sessions.terminals(id);
+        expect(daemon.host.buffer(agent!.id)).not.toContain('message from a parent');
+      });
+
+      it('reports a failed start while a helper still holds stderr open', async () => {
+        await useGemini();
+        writeFileSync(join(home, 'hold-stderr'), '');
+        writeFileSync(join(home, 'fail'), '');
+        await expect(daemon.sessions.create({ cwd: repo })).rejects.toMatchObject({
+          code: 'gemini_server_failed',
+          message: expect.stringContaining('could not bind'),
+        });
+        const released = () => existsSync(join(home, 'released'));
+        const hadToWait = released();
+        await waitFor(released);
+        expect(hadToWait).toBe(false);
+      });
+
       it('reports server failure before creating a worktree and permits retry', async () => {
         await useGemini();
         await setConfig({
@@ -3720,6 +3755,28 @@ describe('daemon over its socket', () => {
         await client.request('sessions.reopen', { sessionId: id });
         expect(await launchArgs(id)).toEqual(['--server', '--model', 'gemini-pro']);
         expect(daemon.sessions.terminals(id)[0]?.geminiFailed).toBeFalsy();
+      });
+
+      it('keeps a job started in the shell during the Retry server check', async () => {
+        await useGemini();
+        writeFileSync(join(home, 'attach-fail'), '');
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        const [agent] = daemon.sessions.terminals(id);
+        await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+        await waitFor(() => !daemon.sessions.agentProcessRunning(id));
+        const hold = join(home, 'hold');
+        writeFileSync(hold, '');
+        const retry = daemon.sessions.reopen(id);
+        try {
+          await waitFor(() => existsSync(join(home, 'checking')));
+          daemon.host.write(agent!.id, fakeAgentCommand + '\r');
+          await launchArgs(id);
+        } finally {
+          rmSync(hold);
+        }
+        await expect(retry).rejects.toMatchObject({ code: 'invalid' });
+        expect(daemon.host.isAlive(agent!.id)).toBe(true);
+        expect(daemon.sessions.agentProcessRunning(id)).toBe(true);
       });
 
       it('refuses to attach when the server rejects the client', async () => {

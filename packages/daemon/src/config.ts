@@ -69,7 +69,11 @@ export function loadConfig(file: string): Config {
   const legacy = legacyGemini.safeParse(raw);
   if (legacy.success) {
     const gemini = { ...DEFAULT_AGENTS.gemini! };
-    writeConfig(file, { ...legacy.data, agents: { ...legacy.data.agents, gemini } });
+    try {
+      writeConfig(file, { ...legacy.data, agents: { ...legacy.data.agents, gemini } });
+    } catch (error) {
+      process.stderr.write(`Could not save the Gemini upgrade in ${file}. ${error}\n`);
+    }
     parsed.data.agents.gemini = gemini;
   }
   return parsed.data;

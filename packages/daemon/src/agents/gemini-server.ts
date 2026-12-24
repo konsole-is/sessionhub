@@ -26,6 +26,10 @@ function startServer(env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
     child.on('error', reject);
     child.on('exit', (code) => {
       if (code === 0) child.stderr?.destroy();
+      else {
+        const drain = setTimeout(() => child.stderr?.destroy(), 100);
+        child.once('close', () => clearTimeout(drain));
+      }
     });
     child.on('close', (code) => {
       if (code === 0) resolve();
