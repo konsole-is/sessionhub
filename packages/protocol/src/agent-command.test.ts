@@ -146,6 +146,52 @@ it('keeps command -p launches in Bash and plain command launches in Fish', () =>
   expect(isAgyCommand('command agy --server', 'fish')).toBe(true);
 });
 
+it.each([
+  'launch() { agy --server; }',
+  'function launch { echo ready; agy --server; }',
+  'function launch() { { echo "}"; agy --server; }; }',
+  'launch ()\n{\n  HOME=/work agy --server\n}',
+  'launch() (agy --server)',
+  'launch() # optional Gemini helper\n{ agy --server; }',
+])('only scans the function body when called in %s', (definition) => {
+  expect(isAgyCommand(definition + '; codex --profile launch')).toBe(false);
+  expect(isAgyCommand(definition + '; launch')).toBe(true);
+});
+
+it('keeps shell functions in the scope that defined them', () => {
+  expect(isAgyCommand('(codex() { agy; }); codex')).toBe(false);
+  expect(isAgyCommand('(agy() { codex; }); agy --server')).toBe(true);
+  expect(isAgyCommand('(run() { agy; }; run)')).toBe(true);
+  expect(isAgyCommand('run() { agy; }; (run() { codex; }); run')).toBe(true);
+  expect(isAgyCommand('agy() { codex; }; unset -f agy; agy')).toBe(true);
+  expect(isAgyCommand('run() { helper() { agy; }; codex; }; run')).toBe(false);
+  expect(isAgyCommand('run() { helper() { agy; }; helper; }; run')).toBe(true);
+  expect(
+    isAgyCommand('helper() { codex; }; run() { helper; }; (run; helper() { agy; }; run)'),
+  ).toBe(true);
+  expect(
+    isAgyCommand('run() { helper; }; helper() { agy; }; ((helper() { codex; }; run); run)'),
+  ).toBe(true);
+});
+
+it('follows function calls with assignments, nested helpers and recursion', () => {
+  expect(isAgyCommand('launch() { agy; }; HOME=/work launch')).toBe(true);
+  expect(isAgyCommand('launch() { agy; }; noglob launch', 'zsh')).toBe(true);
+  expect(isAgyCommand('launch() { agy; }; nocorrect launch', 'zsh')).toBe(true);
+  expect(isAgyCommand('launch() { agy; }; run() { launch; }; run')).toBe(true);
+  expect(isAgyCommand('run() { run; }; run; codex')).toBe(false);
+  expect(isAgyCommand('launch() { agy; }; unset -f launch; launch')).toBe(false);
+});
+
+it('only scans a Fish function when the profile calls it', () => {
+  const definition = 'function launch; if true; echo ready; end; agy --server; end; ';
+  expect(isAgyCommand(definition + 'codex', 'fish')).toBe(false);
+  expect(isAgyCommand(definition + 'launch', 'fish')).toBe(true);
+  expect(isAgyCommand(definition + 'functions -e launch; launch', 'fish')).toBe(false);
+  expect(isAgyCommand(definition + 'agy --server', 'fish')).toBe(true);
+  expect(isAgyCommand('function --help; agy --server', 'fish')).toBe(true);
+});
+
 it('skips heredoc text and resumes scanning after the last delimiter', () => {
   expect(isAgyCommand("cat <<'EOF'\nagy --server\nEOF\nclaude")).toBe(false);
   const docs = 'cat <<ONE <<-"END-TWO" | cat\nagy\nONE\n\tagy --server\n\tEND-TWO\n';

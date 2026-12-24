@@ -3709,6 +3709,7 @@ describe('daemon over its socket', () => {
         'builtin command agy --server',
         '(builtin exec agy --server)',
         'case local in local) agy --server ;; esac',
+        'launch() { agy --server; }; launch',
         '"$HOME/agy" --server',
         '"$HOME/tools dir/agy.exe" --server',
         ...zshCommands,
@@ -3779,6 +3780,7 @@ describe('daemon over its socket', () => {
         '(builtin exec -a agy codex)',
         'command -v agy >/dev/null && codex',
         'agy() { echo unavailable; }; codex',
+        'launch() { agy --server; }; codex',
         'case local in local) echo ready ;; agy) echo unavailable ;; esac; codex',
       ])('delivers messages to Codex when %s mentions agy', async (command) => {
         writeProgram(home, 'agy', 'exit 1');
