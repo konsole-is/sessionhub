@@ -548,11 +548,15 @@ describe('loading a Changes list before opening a file', () => {
     git('rm', '-q', 'base.txt');
     writeFileSync(join(dir, 'binary'), Buffer.from([1, 0, 2]));
     writeFileSync(join(dir, 'new.txt'), 'new file\n');
+    writeFileSync(join(dir, '.gitkeep'), '');
     writeFileSync(join(dir, 'large.bin'), Buffer.alloc(1_000_001, 65));
     const { changes, session } = service(dir);
     const [full] = (await changes.view(session)).workspaces;
     const [summary] = (await changes.view(session, 'summary')).workspaces;
-    expect(summary!.diff).toHaveLength(5);
+    expect(summary!.diff).toHaveLength(6);
+    expect(summary!.diff).toContainEqual(
+      expect.objectContaining({ path: '.gitkeep', additions: 0 }),
+    );
     for (const file of summary!.diff) {
       const expected = full!.diff.find((other) => other.path === file.path);
       expect(file).toEqual({ ...expected, hunks: [], patchVersion: expect.any(String) });

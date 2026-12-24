@@ -155,13 +155,11 @@ export function untrackedFileDiff(path: string, content: UntrackedContent): Diff
   }
   const lines = content.endsWith('\n') ? content.slice(0, -1).split('\n') : content.split('\n');
   const status: FileStatus = 'added';
+  const file = { path, oldPath: null, status, binary: false, deletions: 0 };
+  if (!content) return { ...file, additions: 0, hunks: [] };
   return {
-    path,
-    oldPath: null,
-    status,
-    binary: false,
+    ...file,
     additions: lines.length,
-    deletions: 0,
     hunks: [
       {
         context: '',

@@ -58,6 +58,29 @@ describe('pinnedDiff', manyGitCommands, () => {
     ]);
   });
 
+  it('does not call a rename too large when the diff as a whole is at its limit', async () => {
+    const repo = fetchedRepo();
+    repo.git(repo.dir, 'checkout', '-q', '--detach', repo.head);
+    const write = (index: number, length: number) =>
+      writeFileSync(join(repo.dir, `a${index}.txt`), `${'x'.repeat(length)}\n`);
+    const commit = (...args: string[]) => {
+      repo.git(repo.dir, 'add', '.');
+      repo.git(repo.dir, 'commit', '-q', '-m', 'more', ...args);
+      return repo.git(repo.dir, 'rev-parse', 'HEAD');
+    };
+    writeFileSync(join(repo.dir, 'y.txt'), 'moved\n');
+    const base = commit();
+    for (let index = 0; index < 8; index++) write(index, 8_000_000);
+    write(8, 1_000_000);
+    const { text } = await diffCommitsText(repo.dir, base, commit());
+    write(8, 1_000_000 + 64 * 1024 * 1024 - text.length);
+    repo.git(repo.dir, 'mv', 'y.txt', 'z.txt');
+    const files = await pinnedDiff(repo.dir, base, commit('--amend'));
+    expect(files).toHaveLength(10);
+    expect(files.filter((file) => file.tooLarge)).toEqual([]);
+    expect(files.at(-1)).toMatchObject({ path: 'z.txt', status: 'renamed' });
+  });
+
   it('ignores uncommitted edits and new commits in the worktree', async () => {
     const repo = fetchedRepo();
     const before = await pinnedDiff(repo.dir, repo.mergeBase, repo.head);

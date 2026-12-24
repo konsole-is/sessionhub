@@ -190,7 +190,7 @@ async function countUntracked(full: string): Promise<Cached['counts'] | null> {
   if (content !== null && typeof content === 'object')
     return { binary: false, deletions: 0, tooLarge: true, ...content };
   let additions = 0;
-  if (content !== null) {
+  if (content) {
     additions = 1;
     for (let i = 0; i < content.length - 1; i++) if (content[i] === '\n') additions++;
   }

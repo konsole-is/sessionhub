@@ -622,7 +622,7 @@ async function diffRevisions(
   let over = false;
   const finishFile = () => {
     if (index < 0) return;
-    if (over || total + header.length + bodyLength > MAX_DIFF) {
+    if (over || (inBody && total + header.length + bodyLength > MAX_DIFF)) {
       parts.push(header);
       tooLarge.push({ index, additions, deletions });
       total += header.length;
