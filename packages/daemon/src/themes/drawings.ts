@@ -28,7 +28,7 @@ const refused: Array<[pattern: RegExp, what: string]> = [
   [/<(?:[\w.-]+:)?foreignObject(?![\w.-])/i, 'a foreignObject element'],
   [/[\s"'/](?:[\w.-]+:)?on[a-z]+\s*=/i, 'an event handler'],
   [
-    /:\/\/|href\s*=\s*["']\s*[^#\s]|url\(\s*(?:["']\s*)?[^#"'\s]|@import|image-set\(|\\/i,
+    /:\/\/|href\s*=\s*["']\s*[^#\s]|url\(\s*(?:["']\s*)?[^#"'\s]|xml:base|@import|image-set\(|\\/i,
     'a link to something outside the file, or an embedded file',
   ],
   [/attributeName\s*=\s*["']\s*(?:[\w.-]+:)?href/i, 'an animation of a link'],

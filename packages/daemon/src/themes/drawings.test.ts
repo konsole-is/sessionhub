@@ -50,6 +50,7 @@ describe('readDrawing', () => {
     ['an outside image', svg('<image href="//a.example/b.png"/>'), 'a link'],
     ['an embedded image', svg('<image href="data:image/png;base64,AA"/>'), 'a link'],
     ['an outside fill', svg('<g fill="url(b.svg#x)"/>'), 'a link'],
+    ['another base for links', svg('<g xml:base="b.svg"><use href="#a"/></g>'), 'a link'],
     ['an import', svg('<style>@import "b.css"</style>'), 'a link'],
     ['a hidden import', svg('<style>@\\69mport "b.css"</style>'), 'a link'],
     ['a hidden handler', svg('<a href="&#106;avascript:x()"/>'), 'a character reference'],
