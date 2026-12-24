@@ -39,6 +39,8 @@ export const keys = {
   config: ['config'] as const,
   launcher: (query: string) => ['launcher', query] as const,
   repositories: ['repositories'] as const,
+  setupFolders: ['setup', 'folders'] as const,
+  setupGithub: ['setup', 'github'] as const,
   speechModels: ['speechModels'] as const,
   review: (sessionId: string) => ['reviews', sessionId] as const,
   // Under `projects`, so that the notice of that topic marks the list and each project stale.
@@ -51,12 +53,15 @@ export const useSessions = () =>
 
 const noProjects: Project[] = [];
 
-/** The projects, oldest first. Empty while they load, on an error, and from a daemon without projects. */
-export const useProjects = (): Project[] =>
+/** The query of the projects, oldest first. A daemon without projects gives an empty list. */
+export const useProjectsQuery = () =>
   useQuery({
     queryKey: keys.projects,
     queryFn: () => projectsFromOlderDaemon(request('projects.list', {})),
-  }).data ?? noProjects;
+  });
+
+/** The projects, oldest first. Empty while they load, on an error, and from a daemon without projects. */
+export const useProjects = (): Project[] => useProjectsQuery().data ?? noProjects;
 
 /** The plan, sessions, repositories and pending changes of one project. */
 export const useProject = (projectId: string) =>
@@ -360,6 +365,27 @@ export const useRepositories = () =>
     queryKey: keys.repositories,
     queryFn: () => request('repositories.list', {}),
     // The daemon sends no notice when a repository appears on disk.
+    staleTime: 0,
+  });
+
+const supportsSetupChecks = async () =>
+  (await bridge().daemonInfo()).features.includes('setup-checks');
+
+/** The folders of the launcher and the suggested ones. Null from a daemon that cannot count. */
+export const useSetupFolders = () =>
+  useQuery({
+    queryKey: keys.setupFolders,
+    queryFn: async () => ((await supportsSetupChecks()) ? request('setup.folders', {}) : null),
+    // The daemon sends no notice when a repository appears on disk.
+    staleTime: 0,
+  });
+
+/** Whether the GitHub CLI works. Null from a daemon that cannot tell. */
+export const useSetupGithub = () =>
+  useQuery({
+    queryKey: keys.setupGithub,
+    queryFn: async () => ((await supportsSetupChecks()) ? request('setup.github', {}) : null),
+    // The user signs in with a command outside the app.
     staleTime: 0,
   });
 

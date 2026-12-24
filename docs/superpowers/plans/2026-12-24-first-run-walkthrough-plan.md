@@ -232,22 +232,22 @@ lookAgain(): Promise<boolean>;
 
 **Files:** in `features/setup/`: `SetupPage.tsx`, `SetupPage.module.css`, `Welcome.tsx`, `AgentsStep.tsx`, `FoldersStep.tsx`, `RecommendedStep.tsx`, `SetupDone.tsx`, `SetupPage.stories.tsx`
 
-- [ ] Build the screens on story data with the types of step 4. `SetupPage({ onClose, onOpenLauncher, onStartTour })` owns the current step. Reuse `useInstallStatus`, `useIntegrationChanges` and `useSave`. Move `useSave` out of `SettingsView.tsx` to `settings/useSave.ts`.
-- [ ] Add stories of the welcome screen, and of the last screen with one tour and with two. For agents: none found, only Codex, both, and Codex as default. For folders: repositories found, none found, and a missing folder. For the settings: GitHub ready, GitHub signed out, and auto-fix on. Each text that the spec asks for shows in one of them, such as `/hooks` for Codex and the access question of macOS.
-- [ ] Give the owner the links and change the stories until the owner approves.
+- [x] Build the screens on story data with the types of step 4. `SetupPage({ onClose, onOpenLauncher, onStartTour })` owns the current step. Reuse `useInstallStatus`, `useIntegrationChanges` and `useSave`. Move `useSave` out of `SettingsView.tsx` to `settings/useSave.ts`.
+- [x] Add stories of the welcome screen, and of the last screen with one tour and with two. For agents: none found, only Codex, both, and Codex as default. For folders: repositories found, none found, and a missing folder. For the settings: GitHub ready, GitHub signed out, and auto-fix on. Each text that the spec asks for shows in one of them, such as `/hooks` for Codex and the access question of macOS.
+- [x] Give the owner the links and change the stories until the owner approves.
 
 ## Step 6. Ship setup
 
-- [ ] Test `isFirstLaunch({ sessions, projects, storage })` in `features/setup/first-launch.ts`. It is true for no sessions and for only `outside` sessions. It is false with a session of sessionhub (also an archived one), a project, `walkthrough.setup`, or `sessionhub.lastSession`.
-- [ ] Test in `App`: the decision waits for both reads, and a failed read of the projects does not show the welcome screen. A session that appears later does not close it. Opening a session, the launcher or Settings leaves it, and the empty main area then offers "Continue setup". The cards that connect an agent hide while it shows. `useProjects` hides its errors, so read the query state.
-- [ ] Add `'setup'` to the views of `App`, and open it for `{ page: 'main', setup: true }`.
-- [ ] Test the behavior of the steps: one found agent becomes `defaultAgent` with one save. Codex as default shows the note about reviews. A new folder is saved to `roots`, and its count shows. Auto-fix sends no save until the user turns it on. A daemon without `setup-checks` shows the folders without counts and hides the GitHub row.
-- [ ] Add "Run setup again" to the Walkthrough group.
-- [ ] Start the app with an empty profile and an empty configuration, and complete setup. Run all checks and open a PR.
+- [x] Test `isFirstLaunch({ sessions, projects, storage })` in `features/setup/first-launch.ts`. It is true for no sessions and for only `outside` sessions. It is false with a session of sessionhub (also an archived one), a project, `walkthrough.setup`, or `sessionhub.lastSession`.
+- [x] Test in `App`: the decision waits for both reads, and a failed read of the projects does not show the welcome screen. A session that appears later does not close it. Opening a session, a repository or Settings leaves it, and the empty main area then offers "Continue setup". If the user closes the launcher without a choice, setup shows again at the same step. The cards that connect an agent hide while it shows. `useProjects` hides its errors, so read the query state. If a session that the user did not open is behind Settings, its Back button returns to setup.
+- [x] Add `'setup'` to the views of `App`. No address opens it: Settings and the empty main area open it on the same page.
+- [x] Test the behavior of the steps: one found agent becomes `defaultAgent` with one save. Codex as default shows the note about reviews. A new folder is saved to `roots`, and its count shows. Auto-fix sends no save until the user turns it on. A daemon without `setup-checks` shows the folders without counts and hides the GitHub row.
+- [x] Add "Run setup again" to the Walkthrough group.
+- [x] Start the app with an empty profile and an empty configuration, and complete setup. Run all checks and open a PR.
 
 ## Step 7. Test and document the walkthrough
 
-- [ ] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. `sessions-tour.spec.ts` already takes the tour itself. A restart of the app shows no welcome screen.
+- [x] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. `sessions-tour.spec.ts` already takes the tour itself. A restart of the app shows no welcome screen. It came with step 6.
 - [ ] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. The README and `docs/development.md` already describe the tour. Steps 9 and 11 extend them.
 - [ ] Run `make check` and `make e2e-app`. Open a PR.
 

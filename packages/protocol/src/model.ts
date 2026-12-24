@@ -1019,6 +1019,8 @@ export interface SetupFolder {
   configured: boolean;
   exists: boolean;
   repositories: number;
+  /** Those of `repositories` that no folder before this one in the list holds. */
+  added: number;
 }
 
 /** Whether sessionhub can read GitHub through the gh command line tool. */

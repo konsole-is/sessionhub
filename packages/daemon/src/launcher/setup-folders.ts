@@ -36,11 +36,11 @@ export async function setupFolders(
   home = homedir(),
 ): Promise<SetupFolder[]> {
   const limited = limiter(SCAN_CONCURRENCY);
-  const read = async (path: string, configured: boolean): Promise<SetupFolder> => {
+  const read = async (path: string, configured: boolean) => {
     const folder = expandHome(path, home);
     const exists = await isFolder(folder);
-    const repositories = exists ? (await findRepositories(folder, scanDepth, limited)).length : 0;
-    return { path, configured, exists, repositories };
+    const found = exists ? await findRepositories(folder, scanDepth, limited) : [];
+    return { path, configured, exists, found };
   };
 
   const listed: Array<{ real: string; identity: string | null }> = [];
@@ -66,5 +66,12 @@ export async function setupFolders(
     Promise.all(roots.map((path) => read(path, true))),
     Promise.all(common.map((path) => read(path, false))),
   ]);
-  return [...configured, ...suggested.filter(({ repositories }) => repositories > 0)];
+  const seen = new Set<string>();
+  return [...configured, ...suggested.filter(({ found }) => found.length > 0)].map(
+    ({ found, ...folder }) => {
+      const before = seen.size;
+      for (const repository of found) seen.add(repository);
+      return { ...folder, repositories: found.length, added: seen.size - before };
+    },
+  );
 }
