@@ -719,6 +719,59 @@ it('decodes control escapes in env split strings without splitting the Gemini ho
   expect(agyCommand('env -S "HOME=\'/work\\ttools\' agy"')).toEqual({ home: '/work\\ttools' });
 });
 
+it.each(['sh', 'dash', 'ksh', 'ksh93'])(
+  'keeps special builtin assignments in their %s scope',
+  (shell) => {
+    const scan = (command: string) => agyCommand(command, shell);
+    for (const builtin of [':', 'export FLAG=1', 'readonly FLAG=1', 'unset FLAG', 'eval true']) {
+      const setup = 'HOME=/work ' + builtin;
+      expect(scan(setup + '; agy')).toEqual({ home: '/work' });
+      expect(scan('(' + setup + '; (agy))')).toEqual({ home: '/work' });
+      expect(scan('(' + setup + '); agy')).toEqual({ home: undefined });
+    }
+    expect(scan('HOME=/work command :; agy')).toEqual({ home: undefined });
+    expect(scan('HOME=/work true; agy')).toEqual({ home: undefined });
+    expect(scan('HOME=/work : | cat; agy')).toEqual({ home: undefined });
+    expect(scan('true | HOME=/work :; agy')).toEqual({
+      home: shell.startsWith('ksh') ? '/work' : undefined,
+    });
+    expect(scan('test -n "$MODE" && HOME=/work :; agy')).toEqual({ home: null });
+  },
+);
+
+it('uses the shell that runs the special builtin to resolve the Gemini home', () => {
+  expect(agyCommand("bash --posix -c 'HOME=/work :; agy'")).toEqual({ home: '/work' });
+  expect(agyCommand('set -o posix; HOME=/work :; agy')).toEqual({ home: '/work' });
+  expect(agyCommand('setup() { set -o posix; }; setup; HOME=/work :; agy')).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand('(set -o posix); HOME=/work :; agy')).toEqual({ home: undefined });
+  expect(agyCommand('emulate sh; HOME=/work :; agy', 'zsh')).toEqual({ home: '/work' });
+  expect(agyCommand('HOME=/work exec; agy', 'zsh')).toEqual({ home: '/work' });
+  expect(agyCommand('HOME=/work readonly HOME=/other; agy', 'zsh')).toEqual({ home: null });
+  expect(agyCommand("sh -c 'HOME=/work export FLAG=1; agy'")).toEqual({ home: '/work' });
+  expect(agyCommand("HOME=/outer dash -c '(HOME=/work :); agy'")).toEqual({ home: '/outer' });
+  expect(agyCommand('sh -c \'HOME=/work eval "unset HOME"; agy\'')).toEqual({ home: null });
+  for (const shell of ['bash', 'zsh']) {
+    expect(agyCommand('(HOME=/work :; agy)', shell)).toEqual({ home: undefined });
+    expect(agyCommand('HOME=/work export FLAG=1; agy', shell)).toEqual({ home: undefined });
+  }
+});
+
+it('checks whether a local home reaches a child launched in a subshell', () => {
+  const local = 'run() { (local HOME=/work; agy); }; run';
+  expect(agyCommand(local, 'bash')).toEqual({ home: '/work' });
+  expect(agyCommand(local, 'zsh')).toEqual({ home: null });
+  expect(agyCommand('run() { local HOME=/work; (agy); }; run', 'zsh')).toEqual({ home: null });
+  expect(agyCommand('run() { (local -x HOME=/work; agy); }; run', 'zsh')).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand('(local HOME=/work; agy)', 'bash')).toEqual({ home: undefined });
+  expect(agyCommand('(typeset HOME=/work; agy)', 'sh')).toEqual({ home: null });
+  expect(agyCommand('(typeset HOME=/work; agy)', 'dash')).toEqual({ home: undefined });
+  expect(agyCommand('run() { typeset HOME=/work; }; (run; agy)', 'ksh')).toEqual({ home: '/work' });
+});
+
 it('does not assume a cleared home or expand a quoted tilde', () => {
   expect(agyCommand('HOME=/work exec -c agy')).toEqual({ home: null });
   expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other' });

@@ -95,6 +95,27 @@ const shellPrefixes = new Set([
   'time',
 ]);
 const bashOrZsh = (shell: string) => shell === 'bash' || shell === 'zsh';
+const bourneShells = new Set(['sh', 'dash', 'ash']);
+const kornShells = new Set(['ksh', 'ksh93']);
+const posixShells = new Set([...bourneShells, ...kornShells]);
+const blockShells = new Set([...posixShells, 'bash']);
+const specialBuiltins = new Set([
+  ':',
+  '.',
+  'break',
+  'continue',
+  'eval',
+  'exec',
+  'exit',
+  'export',
+  'readonly',
+  'return',
+  'set',
+  'shift',
+  'times',
+  'trap',
+  'unset',
+]);
 const zshPrefixes = new Set(['noglob', 'nocorrect']);
 const fishPrefixes = new Set(['if', 'else', 'while', 'and', 'or', 'not', 'time']);
 
@@ -116,6 +137,8 @@ export function agyCommand(
     aliases: Map<string, string>;
     home: Home;
     attributed?: boolean;
+    inFunction?: boolean;
+    posix?: boolean | null;
     saved?: Home;
     parent?: Scope;
   };
@@ -125,6 +148,8 @@ export function agyCommand(
   const fork = (scope: Scope): Scope => ({
     home: scope.home,
     attributed: scope.attributed,
+    inFunction: scope.inFunction,
+    posix: scope.posix,
     functions: new Map(scope.functions),
     aliases: new Map(scope.aliases),
   });
@@ -236,6 +261,8 @@ export function agyCommand(
           active.add(body);
           const child: Scope = {
             home: start,
+            inFunction: !!body.name || scope.inFunction,
+            posix: scope.posix,
             attributed: scope.attributed,
             functions: body.subshell ? new Map(scope.functions) : scope.functions,
             aliases: body.subshell ? new Map(scope.aliases) : scope.aliases,
@@ -245,7 +272,13 @@ export function agyCommand(
           visitList(body.calls, child, conditionalCall || parsed.conditional || bodies.length > 1);
           active.delete(body);
           if (body.subshell) visited.clear();
-          else if (!('saved' in child) && child.attributed) scope.attributed = true;
+          else {
+            if (scope.posix !== child.posix) {
+              scope.posix = child.posix;
+              visited.clear();
+            }
+            if (!('saved' in child) && child.attributed) scope.attributed = true;
+          }
           restored = 'saved' in child ? child.saved : child.home;
           if (assigned === undefined) homes.set(start, restored);
         }
@@ -269,6 +302,34 @@ export function agyCommand(
       if (assigned !== undefined) scope.home = null;
       return;
     }
+    const korn = kornShells.has(shell);
+    const special = name === program && specialBuiltins.has(program);
+    const persistent =
+      (special && (posixShells.has(shell) || scope.posix === true)) ||
+      (korn && ['typeset', 'export', 'readonly'].includes(program)) ||
+      (shell === 'zsh' && program === 'exec' && !parsed.redirects.length);
+    if (assigned !== undefined && special && scope.posix === null) scope.home = null;
+    if (assigned !== undefined && persistent)
+      scope.home = conditionalCall || parsed.conditional ? null : assigned;
+    const previousMode = scope.posix;
+    const option = words[index + 1];
+    if (
+      shell === 'bash' &&
+      program === 'set' &&
+      (option === '-o' || option === '+o') &&
+      words[index + 2] === 'posix'
+    )
+      scope.posix = conditionalCall || parsed.conditional ? null : option === '-o';
+    if (shell === 'zsh' && program === 'emulate' && option)
+      scope.posix =
+        conditionalCall || parsed.conditional ? null : option === 'sh' || option === 'ksh';
+    if (
+      shell === 'zsh' &&
+      (program === 'setopt' || program === 'unsetopt') &&
+      words.slice(index + 1).some((flag) => /^posix_?builtins$/i.test(flag))
+    )
+      scope.posix = conditionalCall || parsed.conditional ? null : program === 'setopt';
+    if (previousMode !== scope.posix) visited.clear();
     if (shell === 'bash' && (program === 'alias' || program === 'unalias')) {
       for (const word of words.slice(index + 1)) {
         if (program === 'unalias') {
@@ -290,7 +351,7 @@ export function agyCommand(
     if (program === 'eval' && index + 1 < words.length) {
       const script = words.slice(index + 1).join(' ');
       const previous = scope.home;
-      if (assigned !== undefined) scope.home = assigned;
+      if (assigned !== undefined && !persistent) scope.home = assigned;
       if (evalDepth >= 8) scope.home = null;
       else {
         const dynamic = /[$`]/.test(script);
@@ -300,7 +361,7 @@ export function agyCommand(
         evalDepth--;
         if (dynamic) scope.home = null;
       }
-      if (assigned !== undefined) scope.home = previous;
+      if (assigned !== undefined && !persistent) scope.home = previous;
       return;
     }
     if (program === 'printf' && bashOrZsh(shell)) {
@@ -348,7 +409,13 @@ export function agyCommand(
         scope.home = null;
         return;
       }
-      let global = false;
+      if (program === 'local' && ((shell === 'bash' && !scope.inFunction) || korn)) return;
+      if (bourneShells.has(shell) && (program === 'typeset' || program === 'declare')) {
+        if (shell !== 'dash') scope.home = null;
+        return;
+      }
+      let global = korn && program === 'typeset';
+      let exported = false;
       let literal = true;
       let readOnly = program === 'readonly';
       for (let i = index + 1; i < key && /^[-+][a-zA-Z]+$/.test(words[i]!); i++) {
@@ -356,11 +423,15 @@ export function agyCommand(
         if (!/^-[gxrt]+$/.test(flags)) literal = false;
         if (flags.includes('r')) readOnly = true;
         if (flags.includes('g')) global = true;
+        if (flags.includes('x')) exported = true;
       }
+      if (shell === 'zsh' && exported && program !== 'local') global = true;
       const repeated =
         readOnly && words.slice(index + 1, key).some((word) => word.startsWith(variable + '='));
       const uncertain =
         scope.attributed ||
+        (shell === 'zsh' &&
+          (assigned !== undefined || (scope.inFunction && !exported && !global))) ||
         repeated ||
         !literal ||
         parsed.conditional ||
@@ -649,7 +720,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
   let shortCircuit = false;
   let guardedBraces = 0;
   let afterPipe = false;
-  const pipelineGroups = mode === 'compound' && bashOrZsh(shell);
+  const pipelineGroups = mode === 'compound' && (blockShells.has(shell) || shell === 'zsh');
   let start = 0;
   while (start < command.length) {
     const parsed: ShellCall = shellWords(command, shell, undefined, start, mode);
@@ -715,7 +786,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
           const pipe = !pattern && (separator === '|' || separator === '|&');
           parsed.pipeline = afterPipe || pipe;
           // Zsh runs the last pipeline stage in the current shell.
-          afterPipe = shell === 'bash' && pipe;
+          afterPipe = (shell === 'bash' || bourneShells.has(shell)) && pipe;
         }
       }
       if (fish && keyword === 'function' && words[1] && !words[1].startsWith('-')) {
@@ -888,8 +959,10 @@ function shellWords(
           if (shell === 'fish' ? word === 'and' || word === 'or' : word === 'if' || word === 'do')
             branchStarts++;
           if (word === '{') groupEnds.push('}');
-          if (shell === 'bash' && word === 'if') groupEnds.push('fi');
-          if (shell === 'bash' && (word === 'while' || word === 'until')) groupEnds.push('done');
+          if (blockShells.has(shell)) {
+            if (word === 'if') groupEnds.push('fi');
+            if (word === 'while' || word === 'until') groupEnds.push('done');
+          }
           if (word === 'do') loopBodies++;
           previousPrefix = word;
           continue;
@@ -925,7 +998,7 @@ function assignedHome(command: string, span: Span, word: string, variable: strin
   return value;
 }
 
-const commandShells = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'csh', 'tcsh', 'fish']);
+const commandShells = new Set([...blockShells, 'zsh', 'csh', 'tcsh', 'fish']);
 
 function shellScript(shell: string, words: string[], index: number) {
   const scripts: string[] = [];
@@ -934,6 +1007,8 @@ function shellScript(shell: string, words: string[], index: number) {
     const option = words[index++]!;
     if (option === '--') break;
     if (option === '--help' || option === '--version') return;
+    if (shell === 'bash' && (option === '--posix' || (option === '-o' && words[index] === 'posix')))
+      scripts.push('set -o posix');
     if (shell === 'fish') {
       if (option === '--no-execute' || /^-[Nil]*n/.test(option)) return;
       const flag = /^(?:-[Nil]*[cC]|--(?:init-)?command(?:=|$))/.exec(option)?.[0];
