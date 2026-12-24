@@ -1,5 +1,6 @@
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TourId } from '../../../shared/page-address.ts';
+import { loadPage } from '../../load-page.ts';
 
 /** A `localStorage` that ends with the page. */
 class MemoryStorage implements Storage {
@@ -33,6 +34,9 @@ export async function startTour(id: TourId, live: Bridge): Promise<void> {
     configurable: true,
     value: new MemoryStorage(),
   });
+  // The main process sends each of these once, also while the tour still loads.
+  live.onShowSession((session) => loadPage({ page: 'main', session }));
+  live.onLeaveTour(() => loadPage({ page: 'main' }));
   const { showTour } = await import('./show-tour.tsx');
   await showTour(id, live);
 }

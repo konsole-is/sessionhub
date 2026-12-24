@@ -23,8 +23,6 @@ export async function showTour(id: TourId, live: Bridge): Promise<void> {
   });
   // Without this, the main process holds back the notifications of the session that showed last.
   live.alerts.setShownSession(null);
-  live.onShowSession((session) => loadPage({ page: 'main', session }));
-  live.onLeaveTour(() => loadPage({ page: 'main' }));
   renderPage(
     <TourPage
       tour={tour}

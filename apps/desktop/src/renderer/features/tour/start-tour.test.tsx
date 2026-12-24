@@ -80,7 +80,12 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   document.body.innerHTML = '<div id="root"></div>';
   const live = liveBridge();
 
-  await act(() => startTour('sessions', live.bridge));
+  await act(() => {
+    const started = startTour('sessions', live.bridge);
+    // The user can click a notification before the tour loaded.
+    expect(live.calls).toEqual(['onShowSession', 'onLeaveTour']);
+    return started;
+  });
   for (let stop = 0; stop < sessionsTour.stops.length - 1; stop++)
     await user.click(within(await card(stop)).getByRole('button', { name: 'Next' }));
   const last = await card(sessionsTour.stops.length - 1);
