@@ -291,18 +291,19 @@ function shellWords(
     insertion = end;
     target = false;
   }
-  return { words, spans, end: insertion, stop: i, redirects };
+  return { shell, words, spans, end: insertion, stop: i, redirects };
 }
 
 function agentCommand(
   command: string,
   agent: string,
-  { words, spans }: ReturnType<typeof shellWords>,
+  { shell, words, spans }: ReturnType<typeof shellWords>,
   variable?: string,
 ) {
   let foreground: string | undefined;
   let home: string | undefined;
   let changesHome = false;
+  let zshModifiers = shell === 'zsh' && agent === 'agy';
   let env = false;
   let exec = false;
   for (let index = 0; index < words.length; index++) {
@@ -330,6 +331,7 @@ function agentCommand(
       index++;
       continue;
     }
+    if (zshModifiers && (word === 'noglob' || word === 'nocorrect')) continue;
     if (word.startsWith('-')) continue;
     const program = word
       .split(/[\\/]/)
@@ -346,6 +348,7 @@ function agentCommand(
         argumentsAt: spans[index]!.end,
       };
     if (program === 'env') {
+      zshModifiers = false;
       env = true;
       continue;
     }
@@ -357,6 +360,7 @@ function agentCommand(
       continue;
     }
     if (program !== 'command') break;
+    zshModifiers = false;
   }
   return { matches: false, home: null, exec: false };
 }

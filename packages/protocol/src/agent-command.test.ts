@@ -58,6 +58,23 @@ it('recognizes agy after Fish assignments and skips the name passed to exec', ()
   expect(isAgyCommand('if test -n "$RUN"; exec agy --server; end', 'fish')).toBe(true);
 });
 
+it.each(['noglob', 'nocorrect'])('recognizes %s as a Zsh modifier before agy', (modifier) => {
+  const command = modifier + ' agy --server';
+  expect(isAgyCommand(command, 'zsh')).toBe(true);
+  expect(isAgyCommand('NO_COLOR=1 ' + command, 'zsh')).toBe(true);
+  expect(isAgyCommand('echo ' + command, 'zsh')).toBe(false);
+  expect(isAgyCommand(modifier + ' codex --profile agy', 'zsh')).toBe(false);
+  expect(isAgyCommand(command, 'bash')).toBe(false);
+  expect(isAgyCommand(command, 'fish')).toBe(false);
+});
+
+it('recognizes combined Zsh modifiers before a wrapped or quoted launch', () => {
+  expect(isAgyCommand('nocorrect noglob env NO_COLOR=1 agy --server', 'zsh')).toBe(true);
+  expect(isAgyCommand('exec noglob "/opt/tools dir/agy" --server', 'zsh')).toBe(true);
+  expect(isAgyCommand('env noglob agy --server', 'zsh')).toBe(false);
+  expect(isAgyCommand('exec -a noglob codex agy', 'zsh')).toBe(false);
+});
+
 it('recognizes agy after shell setup without matching quoted text or comments', () => {
   expect(isAgyCommand('export NO_COLOR=1 && agy --server')).toBe(true);
   expect(isAgyCommand('cd /work; env FLAG=1 exec-tool || command "/opt/agy" --server')).toBe(true);

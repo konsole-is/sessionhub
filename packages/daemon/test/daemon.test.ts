@@ -3583,7 +3583,7 @@ describe('daemon over its socket', () => {
         if (settings !== -1) args.splice(settings, 2);
         return args;
       };
-      const useGemini = async (defaultModel?: string) => {
+      const useGemini = async (defaultModel?: string, shell = '/bin/sh') => {
         writeProgram(
           home,
           'agy',
@@ -3616,6 +3616,7 @@ describe('daemon over its socket', () => {
         await restartDaemon(undefined, {
           env: {
             ...daemonEnv(),
+            SHELL: shell,
             PATH: home + delimiter + process.env.PATH,
             SESSIONHUB_SESSION: 'other',
             SESSIONHUB_MCP_TOKEN: 'other',
@@ -3668,6 +3669,13 @@ describe('daemon over its socket', () => {
         expect(existsSync(join(home, 'unexpected'))).toBe(false);
       });
 
+      const zsh = process.env.PATH?.split(delimiter)
+        .map((dir) => join(dir, 'zsh'))
+        .find(existsSync);
+      const zshCommands =
+        process.platform !== 'win32' && zsh
+          ? ['noglob agy --server', 'nocorrect agy --server']
+          : [];
       it.each([
         'agy --server',
         'agy  --server',
@@ -3680,8 +3688,9 @@ describe('daemon over its socket', () => {
         'command agy --server',
         '"$HOME/agy" --server',
         '"$HOME/tools dir/agy.exe" --server',
+        ...zshCommands,
       ])('never types an automatic message into %s during onboarding', async (command) => {
-        await useGemini();
+        await useGemini(undefined, zshCommands.includes(command) ? zsh : undefined);
         if (command.includes('agy.exe')) {
           const bin = join(home, 'tools dir');
           mkdirSync(bin);
