@@ -100,7 +100,7 @@ export function agyCommand(
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
 ) {
   type Home = string | null | undefined;
-  type Scope = { functions: Map<string, ShellGroup>; home: Home; saved?: Home };
+  type Scope = { functions: Map<string, ShellGroup>; home: Home; saved?: Home; parent?: Scope };
   const active = new Set<ShellGroup>();
   const visited = new Map<ShellGroup, Map<Home, Home>>();
   let launch: { home: Home } | undefined;
@@ -127,19 +127,22 @@ export function agyCommand(
       if (active.has(body)) return;
       const start = assigned === undefined ? scope.home : assigned;
       const homes = visited.get(body) ?? new Map<Home, Home>();
-      if (!homes.has(start)) {
+      if (assigned !== undefined || !homes.has(start)) {
         visited.set(body, homes);
         active.add(body);
         const child: Scope = {
           home: start,
           functions: body.subshell ? new Map(scope.functions) : scope.functions,
         };
+        if (!body.subshell) child.parent = scope;
+        if (assigned !== undefined) child.saved = scope.home;
         for (const call of body.calls) visit(call, child);
         active.delete(body);
         if (body.subshell) visited.clear();
-        homes.set(start, 'saved' in child ? child.saved : child.home);
-      }
-      if (!body.subshell && assigned === undefined) scope.home = homes.get(start);
+        const restored = 'saved' in child ? child.saved : child.home;
+        if (assigned === undefined) homes.set(start, restored);
+        if (!body.subshell) scope.home = restored;
+      } else if (!body.subshell) scope.home = homes.get(start);
       return;
     }
     if (program === undefined) {
@@ -161,9 +164,27 @@ export function agyCommand(
         (word, i) => i > index && (word === variable || word.startsWith(variable + '=')),
       );
       if (key < 0) return;
-      const local = ['local', 'declare', 'typeset'].includes(program) && !words.includes('-g');
-      if (local && !('saved' in scope)) scope.saved = scope.home;
-      scope.home = local && words[key] !== variable ? value(key) : null;
+      if (!['local', 'declare', 'typeset'].includes(program)) {
+        scope.home = null;
+        return;
+      }
+      let global = false;
+      for (let i = index + 1; i < key && /^-[a-zA-Z]+$/.test(words[i]!); i++) {
+        if (words[i]!.includes('g')) global = true;
+      }
+      const home = words[key] === variable ? null : value(key);
+      if (global) {
+        visited.clear();
+        let shadow: Scope | undefined;
+        for (let frame: Scope | undefined = scope; frame; frame = frame.parent) {
+          if ('saved' in frame) shadow = frame;
+        }
+        if (shadow) {
+          shadow.saved = home;
+          return;
+        }
+      } else if (!('saved' in scope)) scope.saved = scope.home;
+      scope.home = home;
     }
   };
   const scope: Scope = { functions: new Map(), home: undefined };

@@ -1466,12 +1466,19 @@ describe('daemon over its socket', () => {
       agents: {
         codex: { command: '(codex() { agy; }); codex', resume: null },
         work: { command: `run() { local ${variable}="${work}"; agy; }; run`, resume: null },
+        global: {
+          command: `setup() { declare -gx ${variable}="${work}"; }; setup; agy --server`,
+          resume: null,
+        },
         other: { command: `(export ${variable}="${work}"); agy`, resume: null },
       },
     });
     const check = (profile: string) => client.request('install.status', { profile });
     expect(await check('codex')).toMatchObject([{ agent: 'codex' }]);
     expect(await check('work')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
+    expect(await check('global')).toMatchObject([
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
     ]);
     expect(await check('other')).toMatchObject([

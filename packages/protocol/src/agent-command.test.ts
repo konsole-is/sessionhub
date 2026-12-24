@@ -200,6 +200,27 @@ it('restores the parent home after a subshell or a local declaration', () => {
   expect(agyCommand('run() { HOME=~/nested agy; }; HOME=/other run')).toEqual({ home: null });
 });
 
+it.each(['declare -gx', 'declare -xg', 'declare -g -x', 'typeset -xg'])(
+  'keeps the global home after a function uses %s',
+  (declaration) => {
+    const setup = 'setup() { ' + declaration + ' HOME=/work; }; ';
+    expect(agyCommand(setup + 'setup; agy --server')).toEqual({ home: '/work' });
+    expect(agyCommand(setup + '(setup); agy --server')).toEqual({ home: undefined });
+  },
+);
+
+it('keeps global declarations separate from a temporary home', () => {
+  expect(agyCommand('setup() { declare -x HOME=/work; }; setup; agy')).toEqual({ home: undefined });
+  const setup = 'setup() { declare -gx HOME=/work; }; ';
+  expect(agyCommand(setup + 'HOME=/temp setup; agy')).toEqual({ home: '/work' });
+  expect(agyCommand(setup + 'run() { local HOME=/inner; setup; agy; }; run')).toEqual({
+    home: '/inner',
+  });
+  expect(agyCommand(setup + 'run() { local HOME=/inner; setup; }; run; agy')).toEqual({
+    home: '/work',
+  });
+});
+
 it('checks every assignment before choosing the Gemini home', () => {
   expect(agyCommand('A=1 HOME=/work; agy')).toEqual({ home: null });
   expect(agyCommand('A=1 HOME="$WORK_HOME" && agy')).toEqual({ home: null });
