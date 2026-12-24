@@ -223,14 +223,29 @@
   text-decoration: underline;
 }
 
-.stepLabel {
-  display: block;
-  color: var(--accent-text);
-  font-size: var(--text-xs);
+.stepTag {
+  margin-left: 4px;
+  white-space: nowrap;
 }
 
-.stepLabel[data-outside] {
-  color: var(--text-dim);
+/* One gray for all the colors in the row. Opacity makes the text and the links too faint to read. */
+.phase[data-dimmed],
+.phaseItem[data-dimmed] {
+  --text: var(--text-dim);
+  --text-soft: var(--text-dim);
+  --text-muted: var(--text-dim);
+  --accent: var(--text-dim);
+  --accent-hover: var(--text-dim);
+  --accent-text: var(--text-dim);
+  --attention: var(--text-dim);
+  --attention-text: var(--text-dim);
+  --done: var(--text-dim);
+  --done-text: var(--text-dim);
+  --danger: var(--text-dim);
+  --danger-text: var(--text-dim);
+  --private: var(--text-dim);
+  --private-text: var(--text-dim);
+  color: var(--text);
 }
 
 .phaseItems {
