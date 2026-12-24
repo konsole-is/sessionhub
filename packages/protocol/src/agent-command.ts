@@ -100,49 +100,76 @@ export function agyCommand(
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
 ) {
   type Home = string | null | undefined;
-  const functions = new Map<string, ShellCall[]>();
-  const visited = new Map<ShellCall[], Map<Home, Home>>();
+  type Scope = { functions: Map<string, ShellGroup>; home: Home; saved?: Home };
+  const active = new Set<ShellGroup>();
+  const visited = new Map<ShellGroup, Map<Home, Home>>();
   let launch: { home: Home } | undefined;
-  const visit = (parsed: ShellCall, inherited: Home): Home => {
-    const { words } = parsed;
+  const visit = (parsed: ShellCall, scope: Scope) => {
+    const { words, group } = parsed;
+    if (group?.name) {
+      scope.functions.set(group.name, group);
+      visited.clear();
+      return;
+    }
+    const value = (i: number) => {
+      const home = assignedHome(command, parsed.spans[i]!, words[i]!, variable);
+      return home?.startsWith('~') && scope.home !== undefined ? null : home;
+    };
     let index = 0;
     let assigned: Home;
     while (index < words.length && assignment.test(words[index]!)) {
-      const word = words[index++]!;
-      if (word.startsWith(variable + '='))
-        assigned = assignedHome(command, parsed.spans[index - 1]!, word, variable);
+      if (words[index]!.startsWith(variable + '=')) assigned = value(index);
+      index++;
     }
     const program = words[index];
-    if (program === undefined) return assigned === undefined ? inherited : null;
-    const body = functions.get(program);
+    const body = group ?? (program && scope.functions.get(program));
     if (body) {
-      const start = assigned === undefined ? inherited : assigned;
+      if (active.has(body)) return;
+      const start = assigned === undefined ? scope.home : assigned;
       const homes = visited.get(body) ?? new Map<Home, Home>();
       if (!homes.has(start)) {
         visited.set(body, homes);
-        homes.set(start, start);
-        let home = start;
-        for (const call of body) home = visit(call, home);
-        homes.set(start, home);
+        active.add(body);
+        const child: Scope = {
+          home: start,
+          functions: body.subshell ? new Map(scope.functions) : scope.functions,
+        };
+        for (const call of body.calls) visit(call, child);
+        active.delete(body);
+        if (body.subshell) visited.clear();
+        homes.set(start, 'saved' in child ? child.saved : child.home);
       }
-      return assigned === undefined ? homes.get(start) : inherited;
+      if (!body.subshell && assigned === undefined) scope.home = homes.get(start);
+      return;
+    }
+    if (program === undefined) {
+      if (assigned !== undefined) scope.home = null;
+      return;
+    }
+    if (program === 'unset' && words[index + 1] === '-f') {
+      for (const name of words.slice(index + 2)) scope.functions.delete(name);
+      visited.clear();
+      return;
     }
     const result = agentCommand(command, 'agy', parsed, variable);
     if (result.matches) {
-      const home = result.home === undefined ? inherited : result.home;
+      let home = result.home === undefined ? scope.home : result.home;
+      if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
       launch = { home: launch && launch.home !== home ? null : home };
-    } else if (
-      ['export', 'unset', 'set', 'declare', 'typeset'].includes(program) &&
-      words.some((word) => word === variable || word.startsWith(variable + '='))
-    ) {
-      return null;
+    } else if (['export', 'unset', 'set', 'declare', 'typeset', 'local'].includes(program)) {
+      const key = words.findIndex(
+        (word, i) => i > index && (word === variable || word.startsWith(variable + '=')),
+      );
+      if (key < 0) return;
+      const local = ['local', 'declare', 'typeset'].includes(program) && !words.includes('-g');
+      if (local && !('saved' in scope)) scope.saved = scope.home;
+      scope.home = local && words[key] !== variable ? value(key) : null;
     }
-    return inherited;
   };
-  let home: Home;
-  for (const { parsed } of shellCommands(command, shell, functions)) {
+  const scope: Scope = { functions: new Map(), home: undefined };
+  for (const { parsed } of shellCommands(command, shell, 'compound')) {
     visited.clear();
-    home = visit(parsed, home);
+    visit(parsed, scope);
   }
   return launch;
 }
@@ -293,14 +320,19 @@ interface Heredoc {
   stripTabs: boolean;
 }
 
-type ShellCall = ReturnType<typeof shellWords>;
+type ShellCall = ReturnType<typeof shellWords> & { group?: ShellGroup };
+interface ShellGroup {
+  name?: string;
+  calls: ShellCall[];
+  subshell: boolean;
+  braces: number;
+}
 const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const functionHeader =
   /^(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?|([\w.-]+)[ \t]*\([ \t]*\))\s*([({])/;
 
-function* shellCommands(command: string, shell: string, functions?: Map<string, ShellCall[]>) {
-  const mode = functions ? 'compound' : 'simple';
-  let definition: { name: string; body: ShellCall[]; close: string; depth: number } | undefined;
+function* shellCommands(command: string, shell: string, mode: 'simple' | 'compound' = 'simple') {
+  const groups: ShellGroup[] = [];
   const pending: Heredoc[] = [];
   const cases: ('pattern' | 'body')[] = [];
   let start = 0;
@@ -311,27 +343,27 @@ function* shellCommands(command: string, shell: string, functions?: Map<string, 
     const pair = command.slice(end, end + 2);
     const separator = pair === '||' || pair === '&&' ? pair : (command[end] ?? '');
     let executable = words.length > 0;
-    if (functions && shell !== 'fish') {
+    if (mode === 'compound' && shell !== 'fish') {
       const first = parsed.spans[0];
       const keyword = first && command.slice(first.start, first.end);
-      if (first && !definition && cases.at(-1) !== 'pattern') {
+      if (first && cases.at(-1) !== 'pattern') {
         const header = functionHeader.exec(command.slice(first.start));
         if (header) {
-          definition = {
+          groups.push({
             name: header[1] ?? header[2]!,
-            body: [],
-            close: header[3] === '{' ? '}' : ')',
-            depth: 1,
-          };
+            calls: [],
+            subshell: header[3] === '(',
+            braces: 1,
+          });
           start = first.start + header[0].length;
           continue;
         }
       }
-      const pattern = cases.at(-1) === 'pattern';
       if (keyword === 'esac') cases.pop();
       else if (keyword === 'case' && words.length > 1 && cases.at(-1) !== 'pattern')
         cases.push('pattern');
-      if (cases.at(-1) === 'pattern') {
+      const casePattern = cases.at(-1) === 'pattern';
+      if (casePattern) {
         executable = false;
         if (separator === ')') cases[cases.length - 1] = 'body';
       } else if (cases.length && (pair === ';;' || pair === ';&')) {
@@ -339,21 +371,25 @@ function* shellCommands(command: string, shell: string, functions?: Map<string, 
       }
       if (words.length === 1 && separator === '(' && /^\([ \t]*\)/.test(command.slice(end)))
         executable = false;
-      if (definition) {
-        if (definition.close === '}') {
-          definition.depth += parsed.braces;
-          if (keyword === '}') definition.depth--;
-        } else if (!pattern) {
-          if (separator === '(') definition.depth++;
-          if (separator === ')') definition.depth--;
-        }
-        if (executable && keyword !== '}') definition.body.push(parsed);
-        if (!definition.depth) {
-          functions.set(definition.name, definition.body);
-          definition = undefined;
+      const group = groups.at(-1);
+      if (group) {
+        if (executable && keyword !== '}') group.calls.push(parsed);
+        group.braces += parsed.braces;
+        if (keyword === '}') group.braces--;
+        if (group.subshell ? separator === ')' && !casePattern : !group.braces) {
+          groups.pop();
+          const block = { ...parsed, words: [], spans: [], group };
+          const parent = groups.at(-1);
+          if (parent) parent.calls.push(block);
+          else yield { parsed: block, separator };
+          if (!group.subshell && separator === ')') {
+            start = end;
+            continue;
+          }
         }
         executable = false;
       }
+      if (separator === '(' && !casePattern) groups.push({ subshell: true, calls: [], braces: 0 });
     }
     if (executable) yield { parsed, separator };
     if (end === -1) break;
@@ -528,7 +564,12 @@ function agentCommand(
       exec = true;
       continue;
     }
-    if (shell === 'bash' && word === 'builtin' && words[index + 1] === 'command') continue;
+    if (shell === 'bash' && !env && !exec && word === 'builtin') {
+      if (words[index + 1] === '--') index++;
+      const name = words[index + 1];
+      if (name === 'command' || (agent === 'agy' && (name === 'exec' || name === 'builtin')))
+        continue;
+    }
     if (program !== 'command') break;
     zshModifiers = false;
     while (words[index + 1] === '-p') index++;

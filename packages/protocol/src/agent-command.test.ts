@@ -164,6 +164,42 @@ it('uses the home at a shell function call and ignores unused assignments', () =
   expect(isAgyCommand('launch() { agy; }; run() { launch; }; run')).toBe(true);
 });
 
+it('keeps shell functions in the scope that defined them', () => {
+  expect(isAgyCommand('(codex() { agy; }); codex')).toBe(false);
+  expect(isAgyCommand('(agy() { codex; }); agy --server')).toBe(true);
+  expect(isAgyCommand('(run() { agy; }; run)')).toBe(true);
+  expect(isAgyCommand('run() { agy; }; (run() { codex; }); run')).toBe(true);
+  expect(isAgyCommand('agy() { codex; }; unset -f agy; agy')).toBe(true);
+  expect(isAgyCommand('run() { helper() { agy; }; codex; }; run')).toBe(false);
+  expect(isAgyCommand('run() { helper() { agy; }; helper; }; run')).toBe(true);
+  expect(
+    isAgyCommand('helper() { codex; }; run() { helper; }; (run; helper() { agy; }; run)'),
+  ).toBe(true);
+  expect(
+    isAgyCommand('run() { helper; }; helper() { agy; }; ((helper() { codex; }; run); run)'),
+  ).toBe(true);
+});
+
+it('restores the parent home after a subshell or a local declaration', () => {
+  expect(agyCommand('(export HOME=/tmp); agy')).toEqual({ home: undefined });
+  expect(agyCommand('(agy; HOME=/work codex)')).toEqual({ home: undefined });
+  expect(agyCommand('run() { local HOME=/work; builtin exec agy; }; run')).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand('setup() (HOME=/work); setup; agy')).toEqual({ home: undefined });
+  expect(agyCommand('setup() { HOME=/work; }; (setup); agy')).toEqual({ home: undefined });
+  expect(agyCommand('run() { local HOME="/work home"; agy; }; run')).toEqual({
+    home: '/work home',
+  });
+  expect(agyCommand('run() { local HOME=/inner; agy; }; HOME=/outer run')).toEqual({
+    home: '/inner',
+  });
+  expect(agyCommand('run() { local HOME=/work; }; run; agy')).toEqual({ home: undefined });
+  expect(agyCommand('run() { declare HOME=/work; }; run; agy')).toEqual({ home: undefined });
+  expect(agyCommand('HOME=/other; HOME=~/nested agy')).toEqual({ home: null });
+  expect(agyCommand('run() { HOME=~/nested agy; }; HOME=/other run')).toEqual({ home: null });
+});
+
 it('checks every assignment before choosing the Gemini home', () => {
   expect(agyCommand('A=1 HOME=/work; agy')).toEqual({ home: null });
   expect(agyCommand('A=1 HOME="$WORK_HOME" && agy')).toEqual({ home: null });
@@ -213,6 +249,18 @@ it('distinguishes Bash builtin command launches from lookups', () => {
   expect(isAgyCommand('builtin command -v agy && codex')).toBe(false);
   expect(isAgyCommand('builtin command codex --profile agy')).toBe(false);
   expect(isAgyCommand('builtin command agy --server', 'fish')).toBe(false);
+});
+
+it('recognizes Bash builtin exec without mistaking the process name for the executable', () => {
+  expect(isAgyCommand('(builtin exec agy --server)')).toBe(true);
+  expect(isAgyCommand('builtin -- exec -a helper "/tools dir/agy" --server')).toBe(true);
+  expect(isAgyCommand('command builtin exec env NO_COLOR=1 agy')).toBe(true);
+  expect(isAgyCommand('builtin builtin exec agy')).toBe(true);
+  expect(isAgyCommand('(builtin exec -a agy codex)')).toBe(false);
+  expect(isAgyCommand('builtin exec codex --profile agy')).toBe(false);
+  expect(isAgyCommand('builtin echo exec agy')).toBe(false);
+  expect(isAgyCommand('env builtin exec agy')).toBe(false);
+  expect(isAgyCommand('builtin exec agy', 'fish')).toBe(false);
 });
 
 it('reads Gemini home changes in a split environment', () => {

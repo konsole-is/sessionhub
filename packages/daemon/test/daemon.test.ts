@@ -1456,6 +1456,29 @@ describe('daemon over its socket', () => {
     ]);
   });
 
+  it('limits Gemini setup to the shell scope of the launch', async () => {
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const work = join(home, 'work home');
+    await restartDaemon(undefined, {
+      env: { ...daemonEnv(), USERPROFILE: home, PATH: home, SHELL: '/bin/bash' },
+    });
+    await setConfig({
+      agents: {
+        codex: { command: '(codex() { agy; }); codex', resume: null },
+        work: { command: `run() { local ${variable}="${work}"; agy; }; run`, resume: null },
+        other: { command: `(export ${variable}="${work}"); agy`, resume: null },
+      },
+    });
+    const check = (profile: string) => client.request('install.status', { profile });
+    expect(await check('codex')).toMatchObject([{ agent: 'codex' }]);
+    expect(await check('work')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
+    expect(await check('other')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
+  });
+
   it('connects Gemini in the profile home and refuses to guess a dynamic home', async () => {
     const work = join(home, 'work home');
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
