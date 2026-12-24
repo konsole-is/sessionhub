@@ -1,5 +1,5 @@
 import { rmSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { z } from 'zod';
 import {
@@ -37,9 +37,17 @@ interface Launch {
   sessionId: string;
   matches: () => boolean;
   marker?: string;
+  generation: number;
   status?: GeminiStatus;
+  lastAgentState?: string;
   instructed?: boolean;
-  turn?: { reminded: boolean; hooksSeen: boolean; recordedInput?: boolean; done?: DoneReport };
+  turn?: {
+    reminded: boolean;
+    hooksSeen: boolean;
+    recordedInput?: string;
+    sawIdle?: boolean;
+    done?: DoneReport;
+  };
 }
 
 export function injectGeminiInstructions(text: string) {
@@ -69,14 +77,15 @@ export class GeminiAdapter {
     foreground: () => number | null,
   ) {
     if (state) {
-      const matches = () => readRegularFile(state, 16)?.bytes.toString() === 'gemini';
-      this.launches.set(terminalId, { sessionId, matches });
-      return 'printf gemini >| ' + shellQuote(state.replaceAll('\\', '/')) + ' && ' + command;
+      const file = resolve(state);
+      const matches = () => readRegularFile(file, 16)?.bytes.toString() === 'gemini';
+      this.launches.set(terminalId, { sessionId, generation: 0, matches });
+      return 'printf gemini >| ' + shellQuote(file.replaceAll('\\', '/')) + ' && ' + command;
     }
     makePrivateDir(dir);
-    const marker = join(dir, terminalId + '.gemini.pid');
+    const marker = resolve(dir, terminalId + '.gemini.pid');
     const matches = () => Number(readRegularFile(marker, 16)?.bytes.toString()) === foreground();
-    this.launches.set(terminalId, { sessionId, matches, marker });
+    this.launches.set(terminalId, { sessionId, generation: 0, matches, marker });
     // exec keeps the process group leader's PID. The next job in this shell gets a different one.
     const wrapper = 'set -C; printf %s "$$" > "$0" && exec "$@"';
     return '/bin/sh -c ' + shellQuote(wrapper) + ' ' + shellQuote(marker) + ' ' + command;
@@ -133,14 +142,16 @@ export class GeminiAdapter {
     const { sessionId: id, launchId } = identity.data;
     const launch = this.launches.get(launchId);
     if (!launch || launch.sessionId !== id) return null;
+    const generation = ++launch.generation;
     const parsed = statusSchema.safeParse(params);
     if (!parsed.success) {
       delete launch.status;
       return null;
     }
     const { sessionId: _id, launchId: _launchId, ...status } = parsed.data;
+    if (launch.status?.conversationId !== status.conversationId) delete launch.status;
     await this.sessions.refreshAgents();
-    if (!this.live(launchId, id)) return null;
+    if (generation !== launch.generation || !this.live(launchId, id)) return null;
     const session = this.store.getSession(id)!;
     launch.status = status;
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
@@ -157,6 +168,10 @@ export class GeminiAdapter {
       this.store.setValue(transcriptKey(id), transcriptPath);
       patch.transcriptPath = transcriptPath;
     }
+    const working = agentState === 'working' || agentState === 'tool_use';
+    const newWork = working && !launch.turn && launch.lastAgentState !== agentState;
+    launch.lastAgentState = agentState;
+    if (launch.turn && agentState === 'idle') launch.turn.sawIdle = true;
     if (toolConfirmationPending) {
       if (session.attentionKind !== 'permission') {
         patch.state = 'needs_you';
@@ -164,9 +179,8 @@ export class GeminiAdapter {
         patch.attention = 'Answer the permission request in Antigravity.';
         this.store.addActivity(id, patch.attention, 'attention');
       }
-    } else if (session.state === 'starting' || session.attentionKind === 'permission') {
-      patch.state =
-        launch.turn || agentState === 'working' || agentState === 'tool_use' ? 'working' : 'idle';
+    } else if (newWork || session.state === 'starting' || session.attentionKind === 'permission') {
+      patch.state = launch.turn || working ? 'working' : 'idle';
       if (!launch.turn && patch.state === 'working') {
         launch.turn = { reminded: false, hooksSeen: false };
         resetTurn(id, Date.now());
@@ -257,24 +271,27 @@ export class GeminiAdapter {
       case 'PreInvocation':
       case 'PreToolUse':
       case 'PostToolUse': {
-        if (!launch.turn) {
+        const input =
+          typeof payload.lastUserInput === 'string' && isFromOwner(payload.lastUserInput)
+            ? payload.lastUserInput
+            : undefined;
+        const newPrompt =
+          invocation &&
+          launch.turn?.sawIdle &&
+          !launch.turn.reminded &&
+          input &&
+          launch.turn.recordedInput !== input &&
+          payload.continuationActive !== true &&
+          Number(payload.executionNum ?? 0) === 0;
+        if (!launch.turn || newPrompt) {
           if (event.event === 'PostToolUse') return;
           launch.turn = { reminded: false, hooksSeen: true };
           resetTurn(id, at);
           patch.done = null;
         } else launch.turn.hooksSeen = true;
-        if (
-          !launch.turn.recordedInput &&
-          typeof payload.lastUserInput === 'string' &&
-          payload.lastUserInput &&
-          isFromOwner(payload.lastUserInput)
-        ) {
-          launch.turn.recordedInput = true;
-          this.store.addOwnerMessage(
-            id,
-            payload.lastUserInput.replace(/\s+/g, ' ').slice(0, 160),
-            at,
-          );
+        if (!launch.turn.recordedInput && input) {
+          launch.turn.recordedInput = input;
+          this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
         }
         if (!launch.status?.toolConfirmationPending) {
           patch.state = 'working';

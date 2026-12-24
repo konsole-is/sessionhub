@@ -1,13 +1,13 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon } from '@sessionhub/protocol/node';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, testDaemonPaths } from '../../test/helpers.ts';
@@ -634,4 +634,137 @@ it('records the owner message once without losing a report when status precedes 
   ).toHaveLength(1);
   expect(await stop('a')).toBeNull();
   expect(a.session().attention).toBe('New question?');
+});
+
+it('accepts a completion after missed hooks while a fork was visible', async () => {
+  const a = await start();
+  await a.status('a');
+  await a.status('fork', { agent_state: 'working' });
+  await invoke('a');
+  await hook('a', 'PreToolUse');
+  expect(a.session().state).toBe('idle');
+  await a.status('a', { agent_state: 'working' });
+  await call('a', 'end_turn', {
+    waiting_for: 'done',
+    summary: 'Finished',
+    delivered: [{ item: 'A', delivered: 'B' }],
+  });
+  await stop('a');
+  expect(a.session().done?.summary).toBe('Finished');
+  await a.status('a', { agent_state: 'working' });
+  expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+});
+
+it.each(['working', 'tool_use'])(
+  'accepts a new %s turn after idle without hooks',
+  async (agent_state) => {
+    const a = await start();
+    await a.status('a');
+    await a.status('a', { agent_state });
+    expect(a.session().state).toBe('working');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Where next?' });
+    await stop('a');
+    await a.status('a', { agent_state });
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Where next?' });
+    await a.status('a');
+    await a.status('a', { agent_state });
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
+
+it('drops an old question after a missed Stop and a new prompt', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+  await a.status('a');
+  await hook('a', 'PreInvocation', { lastUserInput: 'New prompt', invocationNum: 0 });
+  expect((await stop('a'))?.stdout).toContain('end_turn');
+  await stop('a', { continuationActive: true });
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+  expect(daemon.store.activityOf([a.id]).some((row) => row.text === 'New prompt')).toBe(true);
+});
+
+it('keeps the active report during a continuation after an idle sample', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'external', waiting_on: 'the build' });
+  await a.status('a');
+  await hook('a', 'PreInvocation', {
+    lastUserInput: 'Continue',
+    continuationActive: true,
+    executionNum: 1,
+  });
+  await stop('a', { continuationActive: true });
+  expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build' });
+});
+
+it.each(['malformed', 'fork'])(
+  'discards a slow report superseded by a %s status',
+  async (newer) => {
+    const a = await start();
+    await a.status('a');
+    let resume!: () => void;
+    const pending = new Promise<void>((done) => {
+      resume = done;
+    });
+    const refresh = vi.spyOn(daemon.sessions, 'refreshAgents').mockReturnValueOnce(pending);
+    const old = rpc.request('gemini.status', {
+      ...daemon.sessions.geminiStatus(a.id)!,
+      sessionId: a.id,
+      launchId: a.terminal.id,
+      agentState: 'tool_use',
+      toolConfirmationPending: true,
+    });
+    try {
+      await waitFor(() => refresh.mock.calls.length > 0);
+      if (newer === 'malformed') await a.rawStatus('{');
+      else await a.status('fork');
+    } finally {
+      refresh.mockRestore();
+      resume();
+      await old;
+    }
+    expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+    expect(a.session().state).toBe('idle');
+  },
+);
+
+it.each([true, false])(
+  'writes the launch marker under a relative runtime directory (state file %s)',
+  (useState) => {
+    const child = join(cwd(), 'a', 'b', 'c', 'd', 'e', 'f');
+    mkdirSync(child, { recursive: true });
+    const dir = relative(process.cwd(), paths.runtimeDir);
+    const state = useState ? join(dir, 'relative.state') : undefined;
+    const command = daemon.sessions.gemini.start(
+      'relative',
+      'test',
+      'true',
+      dir,
+      state,
+      () => null,
+    );
+    try {
+      const job = spawnSync('sh', ['-c', command], { cwd: child });
+      expect(job.status, job.stderr.toString()).toBe(0);
+    } finally {
+      daemon.sessions.gemini.forget('relative');
+    }
+  },
+);
+
+it('never reminds twice if the reminder follows an idle sample', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  const reminder = await stop('a');
+  await a.status('a');
+  await hook('a', 'PreInvocation', {
+    lastUserInput: JSON.parse(reminder!.stdout).reason,
+    invocationNum: 1,
+  });
+  expect(await stop('a')).toBeNull();
+  expect(a.session().state).toBe('idle');
 });
