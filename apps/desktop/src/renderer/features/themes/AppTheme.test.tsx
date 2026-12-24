@@ -1,7 +1,7 @@
 import { act, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
-import { builtInThemes, midnight } from '@sessionhub/protocol/themes';
+import { builtInThemes, midnight, themeSettingsSchema } from '@sessionhub/protocol/themes';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { AppTheme } from './AppTheme.tsx';
@@ -14,27 +14,20 @@ const withTheme = (theme: Partial<Config['theme']>): Config => {
 const page = () => getComputedStyle(document.documentElement);
 const accent = () => page().getPropertyValue('--accent').trim();
 const midnightAccent = '#8fb4ff';
-
-beforeEach(() => {
-  localStorage.clear();
-  sessionStorage.clear();
-});
+const phosphorAccent = builtInThemes.find(({ id }) => id === 'phosphor')!.base.accent;
 
 describe('AppTheme', () => {
-  it('starts in the theme of the last time while the daemon does not answer', async () => {
-    installBridge({ 'config.get': () => withTheme({ use: 'phosphor' }) });
-    const answered = renderWithQueries(<AppTheme />);
-    await waitFor(() => expect(accent()).not.toBe(midnightAccent));
-    const phosphor = accent();
-    answered.unmount();
-
-    installBridge({ 'config.get': () => new Promise<never>(() => {}) });
+  it('starts in the theme of the configuration file, then follows the daemon', async () => {
+    const answer = Promise.withResolvers<Config>();
+    installBridge({ 'config.get': () => answer.promise });
+    window.sessionhub!.startTheme = themeSettingsSchema.parse({ use: 'phosphor' });
     renderWithQueries(<AppTheme />);
-    expect(accent()).toBe(phosphor);
+    expect(accent()).toBe(phosphorAccent);
+    answer.resolve(withTheme({ use: 'midnight' }));
+    await waitFor(() => expect(accent()).toBe(midnightAccent));
   });
 
-  it('shows Midnight when what it kept is broken', () => {
-    localStorage.setItem('sessionhub.theme', '{"use":');
+  it('starts in Midnight when the app does not know the theme of the file', () => {
     installBridge({ 'config.get': () => new Promise<never>(() => {}) });
     renderWithQueries(<AppTheme />);
     expect(accent()).toBe(midnightAccent);

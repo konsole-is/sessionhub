@@ -41,11 +41,12 @@ export function ThemeSample({
 }) {
   const scope = useId();
   const drawings = useDrawings(theme);
-  // The attribute counts twice, so these values win over those of the page.
-  const css = useMemo(
-    () => themeCss(theme, `[data-theme-scope='${scope}'][data-theme-scope]`, drawings),
-    [theme, scope, drawings],
-  );
+  const css = useMemo(() => {
+    // The attribute counts twice, so these values win over those of the page.
+    const selector = `[data-theme-scope='${scope}'][data-theme-scope]`;
+    // The first rule keeps the drawings of the page out.
+    return `${selector} [data-section]{background:var(--ground)}\n${themeCss(theme, selector, drawings)}`;
+  }, [theme, scope, drawings]);
   const mark = (id: SectionId) => ({
     'data-section': id,
     'data-picked': picked === id || undefined,

@@ -60,6 +60,7 @@ export function installBridge(handlers: Handlers = {}) {
   };
   const bridge = {
     platform: 'linux',
+    startTheme: null,
     request,
     on: () => () => {},
     onConnection: () => () => {},
