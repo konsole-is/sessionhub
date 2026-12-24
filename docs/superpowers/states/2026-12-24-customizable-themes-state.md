@@ -17,12 +17,12 @@ status: foundational-wave
 
 ## PRs / worktrees
 
-| Issue | Branch                   | Worktree               | PR      | Status      |
-| ----- | ------------------------ | ---------------------- | ------- | ----------- |
-| #448  | feat/customizable-themes | ../sessionhub-d8bab823 | pending | in-progress |
-| #449  | feat/pick-a-theme        | ../sessionhub-d8bab823 | pending | planned     |
-| #450  | feat/agent-themes        | ../sessionhub-d8bab823 | pending | planned     |
-| #451  | feat/theme-editor        | ../sessionhub-d8bab823 | pending | planned     |
-| #452  | feat/agent-drawings      | ../sessionhub-d8bab823 | pending | planned     |
+| Issue | Branch                   | Worktree               | PR      | Status    |
+| ----- | ------------------------ | ---------------------- | ------- | --------- |
+| #448  | feat/customizable-themes | ../sessionhub-d8bab823 | #453    | in-review |
+| #449  | feat/pick-a-theme        | ../sessionhub-d8bab823 | pending | built     |
+| #450  | feat/agent-themes        | ../sessionhub-d8bab823 | pending | built     |
+| #451  | feat/theme-editor        | ../sessionhub-d8bab823 | pending | planned   |
+| #452  | feat/agent-drawings      | ../sessionhub-d8bab823 | pending | planned   |
 
 The owner asked for autonomous delivery on 2026-12-24: local review before each pull request, Copilot reviews until clean, and a merge only when every check on the latest commit is green. The local branch `themes-preview` holds the approved page and editor.

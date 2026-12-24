@@ -3,6 +3,7 @@ import { builtInThemes, midnight, resolveTheme, type Theme } from '@sessionhub/p
 import { describe, expect, it } from 'vitest';
 import { token } from '../../styles/tokens.ts';
 import { themeCss } from './css.ts';
+import { ThemeSample } from './ThemeSample.tsx';
 import { onThemeChange, ThemeStyles } from './ThemeStyles.tsx';
 
 const neon = builtInThemes.find(({ id }) => id === 'neon')!;
@@ -68,5 +69,18 @@ describe('themeCss', () => {
       scenes: [{ sections: ['git'], place: 'fill', drawing, opacity: 1 }],
     };
     expect(themeCss(theme)).toBe(themeCss(midnight));
+  });
+
+  it('keeps the colors of the page out of a picture of another theme', () => {
+    render(
+      <>
+        <ThemeStyles theme={neon} />
+        <ThemeSample theme={midnight} />
+      </>,
+    );
+    const sample = document.querySelector('[data-theme-scope] [data-section="terminals"]')!;
+    expect(token('--terminal-1')).toBe(neon.terminal.palette![1]);
+    expect(token('--terminal-1', sample)).toBe('');
+    expect(token('--accent', sample)).toBe(midnight.base.accent);
   });
 });

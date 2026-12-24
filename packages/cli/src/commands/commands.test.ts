@@ -266,6 +266,7 @@ describe('sessionhub mcp', () => {
         'propose_decision',
         'propose_plan_change',
         'propose_review_comments',
+        'propose_theme',
         'publish_project',
         'read_change',
         'read_decision',
@@ -273,6 +274,7 @@ describe('sessionhub mcp', () => {
         'read_project',
         'read_status',
         'read_step',
+        'read_theme',
         'reply_to_comment',
         'report_coverage',
         'report_status',
@@ -368,6 +370,29 @@ describe('sessionhub daemon', () => {
     }
     expect(cli('daemon', 'status').status).toBe(1);
     expect(readFileSync(resolvePaths(env).log, 'utf8')).not.toContain('could not start');
+  });
+
+  it('brings the default look back when no daemon runs, and keeps the other settings', () => {
+    const env = isolatedEnv();
+    const cli = (...args: string[]) =>
+      spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+    const paths = resolvePaths(env);
+    mkdirSync(paths.configDir, { recursive: true });
+    const theme = { use: 'daylight', animations: false };
+    writeFileSync(paths.config, JSON.stringify({ defaultAgent: 'codex', theme }));
+    try {
+      expect(cli('daemon', 'status').status).toBe(1);
+      expect(cli('theme', 'reset')).toMatchObject({
+        status: 0,
+        stdout: 'sessionhub uses the theme Midnight again.\n',
+      });
+      expect(JSON.parse(readFileSync(paths.config, 'utf8'))).toMatchObject({
+        defaultAgent: 'codex',
+        theme: { use: 'midnight', animations: false },
+      });
+    } finally {
+      expect(cli('daemon', 'stop').status).toBe(0);
+    }
   });
 
   it('reports a CLI command that cannot run, without waiting for the full timeout', () => {

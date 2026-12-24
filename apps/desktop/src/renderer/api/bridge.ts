@@ -7,8 +7,16 @@ declare global {
   }
 }
 
+let replaced: Bridge | undefined;
+
+/** The bridge that the app uses: the one of `setBridge`, else the live one. */
 export function bridge(): Bridge {
-  return window.sessionhub!;
+  return replaced ?? window.sessionhub!;
+}
+
+/** Replaces the live bridge for the life of the page. A page cannot change `window.sessionhub`. */
+export function setBridge(next: Bridge): void {
+  replaced = next;
 }
 
 /**

@@ -26,7 +26,7 @@ import {
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const daemonBin = join(root, 'packages/daemon/bin/sessionhubd.js');
-const cliBin = join(root, 'packages/cli/bin/sessionhub.js');
+export const cliBin = join(root, 'packages/cli/bin/sessionhub.js');
 const fakeAgent = join(root, 'packages/daemon/test/fixtures/fake-agent.mjs');
 /** Where a failed flow, or a daemon that did not start, leaves its daemon log for CI to upload. */
 export const FAILED_LOGS = join(root, 'test-results', 'e2e');

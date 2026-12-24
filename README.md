@@ -14,6 +14,10 @@ sessionhub is not another code editor. It is mission control for your agents.
 - Talk instead of type. Hold a key and speak your next instruction.
 - Nothing gets lost. Close the window or restart your computer, and your agents pick up where they left off.
 
+## Take the tour
+
+To see what sessionhub does before you start an agent, take the sessions tour. It shows the app with demo data in seven stops: how you start an agent, answer it, review its changes and follow its pull request. The tour changes no session, repository or setting of yours. To start it, open **Settings** > **General** > **Walkthrough**. If no session is open, you can also click **Take the sessions tour** in the middle of the window. To go back to your own sessions, press Escape.
+
 ## Projects
 
 A project groups the sessions that work toward one goal, also across repositories, and holds one plan of steps. To make one, click + next to Projects in the sidebar, or choose New project from this session in the More menu of a session. Each phase of that session becomes a step that it holds. To add a session, choose Add to project in its More menu.
@@ -27,6 +31,14 @@ To change a requirement, ask your agent to propose a decision. Open **Decisions*
 Choose **Accept** or **Reject** for the entire proposal, with an optional comment. Accepting applies the displayed edits together and tells affected sessions which change to read. Rejecting leaves the plan and design alone.
 
 To keep an original sketch for reference, open the project's **Artifacts** tab and choose **Share file**. Sessionhub saves a copy that survives edits to the original. Choose **Share new version** to add another copy while keeping earlier versions. Files you share only in a session stay in that session.
+
+## Themes
+
+Open **Settings** > **Themes** to change how sessionhub looks. Each theme shows a small picture of the app. Click **Apply** to change every window at once. Christmas has snow and other moving drawings. Turn off **Animate themes** to hide the drawings of every theme.
+
+You can also ask the agent in a session for a look, for example "make the sidebar dark green and square off the corners". The whole app then shows that look, and a small window asks if you want to keep it. If you do not click **Keep** within 10 seconds, the look you had comes back by itself. So a look that hides half of the app cannot lock you out.
+
+sessionhub picks the text colors itself, so that text stays readable in each theme. If you want the default look back, run `sessionhub theme reset` in a terminal.
 
 ## Supported agents
 

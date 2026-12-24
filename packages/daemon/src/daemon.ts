@@ -22,6 +22,7 @@ import {
   VERSION,
   type InstallStatus,
 } from '@sessionhub/protocol';
+import { ThemeProposals } from './themes/theme-proposals.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
 import { listAgentModels } from './agents/agent-models.ts';
@@ -139,6 +140,7 @@ export class Daemon {
   private readonly checkoutWatch: MainCheckoutWatch;
   readonly launcher: Launcher;
   private readonly server: SocketServer;
+  private readonly themes: ThemeProposals;
   private readonly paths: Paths;
   private readonly env: NodeJS.ProcessEnv;
   private readonly cliCommand: CliCommand;
@@ -273,7 +275,16 @@ export class Daemon {
       mirrors,
       (session, ownOnly) => this.worktrees.claim(session, ownOnly),
     );
+    this.themes = new ThemeProposals({
+      settings: () => this.config.theme,
+      keep: (theme) => {
+        const settings = { ...this.config.theme, use: theme.id, kept: { ...theme } };
+        this.setConfig({ ...this.config, theme: settings });
+      },
+      send: (name, params) => this.server.broadcast(name, params),
+    });
     this.mcp = new McpTools({
+      themes: this.themes,
       storeProposals: (sessionId, rows, overall) =>
         this.reviewSessions.storeProposals(sessionId, rows, overall),
       updateDiscussed: (sessionId, threadId, readId, body) =>
@@ -479,12 +490,23 @@ export class Daemon {
     }
   }
 
+  private setConfig(config: Config): Config {
+    this.config = saveConfig(this.paths.config, config);
+    this.launcher.invalidate();
+    // The file watch notices the write too, but only after its next poll. What waits in
+    // the Git tab follows the Review alerts.
+    this.notifier.changed('sessions');
+    this.notifier.changed('git');
+    return this.config;
+  }
+
   stop(): Promise<void> {
     this.stopping ??= (async () => {
       try {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
+        this.themes.stop();
         this.changeNotes.stop();
         this.ciSender.stop();
         this.reviews.stop();
@@ -1036,15 +1058,8 @@ export class Daemon {
         });
       },
       'config.get': () => this.config,
-      'config.set': ({ config }) => {
-        this.config = saveConfig(this.paths.config, config);
-        this.launcher.invalidate();
-        // The file watch notices the write too, but only after its next poll. What waits in
-        // the Git tab follows the Review alerts.
-        this.notifier.changed('sessions');
-        this.notifier.changed('git');
-        return this.config;
-      },
+      'config.set': ({ config }) => this.setConfig(config),
+      'theme.answer': (params) => (this.themes.answer(params), null),
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
         const dirs = configDir ? [configDir] : this.knownConfigDirs();

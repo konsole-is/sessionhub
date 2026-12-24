@@ -12,7 +12,10 @@ vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events');
   return {
     contextBridge: { exposeInMainWorld: electron.expose },
-    ipcRenderer: Object.assign(new EventEmitter(), { invoke: electron.invoke }),
+    ipcRenderer: Object.assign(new EventEmitter(), {
+      invoke: electron.invoke,
+      sendSync: () => null,
+    }),
   };
 });
 vi.mock('../speech/sherpa.ts', () => ({ loadRecognizer: vi.fn(), loadPunctuation: () => null }));

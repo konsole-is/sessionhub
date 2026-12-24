@@ -79,6 +79,11 @@ const bridge: Bridge = {
     void (ipcRenderer.invoke(channels.connectionState) as Promise<ConnectionState>).then(listener);
     return subscribe(channels.connection, listener);
   },
+  onThemeTrial(listener) {
+    const stop = subscribe(channels.themeTrial, listener);
+    ipcRenderer.send(channels.themeTrial);
+    return stop;
+  },
   daemonInfo: () => ipcRenderer.invoke(channels.daemonInfo),
   restartDaemon: () => ipcRenderer.invoke(channels.restartDaemon),
   clipboard: {
@@ -100,8 +105,10 @@ const bridge: Bridge = {
     },
   },
   saveConfig: (config) => ipcRenderer.invoke(channels.saveConfig, config),
+  startTheme: ipcRenderer.sendSync(channels.startTheme) as Bridge['startTheme'],
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
+  onLeaveTour: (listener) => subscribe(channels.leaveTour, listener),
   alerts: {
     showInbox: () => ipcRenderer.send(channels.showInbox),
     onInbox: (listener) => {

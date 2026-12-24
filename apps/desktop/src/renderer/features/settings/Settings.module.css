@@ -118,7 +118,7 @@
 }
 
 .sectionDim {
-  opacity: 0.5;
+  color: var(--text-faint);
 }
 
 .count {
@@ -878,7 +878,10 @@
 
 /* A setting whose switch is off: it still works, so only its look changes. */
 .faded:not(:hover, :focus-within) {
-  opacity: 0.78;
+  --text: var(--text-dim);
+  --text-soft: var(--text-dim);
+  --text-muted: var(--text-dim);
+  color: var(--text);
 }
 
 .controlRow {

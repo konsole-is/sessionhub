@@ -321,6 +321,10 @@ A theme is data: a base look, a look for each section of the app, the colors of 
 
 `ThemeStyles` (`src/renderer/features/themes/`) writes the values as custom properties on the page and on each element with a `data-section` attribute. When you write styles for a component, take every color, border, corner and font from these properties. Use `--accent-text` and the like for text, `--accent` for dots, borders and fills, and `--on-accent` for text on such a fill. A test fails when a style file holds a fixed color. A part that does not draw with CSS, such as a terminal or a diagram, reads the values with `token` and draws again on `onThemeChange`.
 
+The `theme` setting of the configuration names the theme in use. A value that cannot be read takes its default, so that a theme never makes the file invalid. `AppTheme` shows the page in that theme. The main process gives the setting to the page before the page draws, and it keeps the color of the window behind the page the same as the theme. It reads the file only until the daemon answers, because the daemon keeps its configuration while the file is broken. `sessionhub theme reset` goes back to Midnight.
+
+An agent changes the look with two MCP tools. `read_theme` returns the theme in use and what a theme can hold. `propose_theme` sends changes on top of that theme, and its call stays open until the owner decides. `ThemeProposals` (`packages/daemon/src/themes/theme-proposals.ts`) refuses a look with unreadable text before anyone sees it, and shows one proposal at a time. The app gets `theme.proposed`, shows the look in every window, and opens a window of its own with the buttons (`src/main/theme-window.ts`). That window takes no style from the theme, so a bad look cannot hide it. The daemon writes the configuration only after the owner clicks **Keep**. An answer, the end of the countdown, a closed app or a lost connection all end the trial, and the page goes back to the configuration.
+
 A drawing of a theme is an SVG image in the background of a section. An image runs no scripts and loads no files. The contrast rule does not count drawings.
 
 ## Speech to text
