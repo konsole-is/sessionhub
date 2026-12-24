@@ -671,6 +671,7 @@ it('does not replay the previous question when a turn has only status updates', 
   await call('a', 'end_turn', { waiting_for: 'answer', question: 'Previous question?' });
   await stop('a');
   expect(a.session().attention).toBe('Previous question?');
+  await a.status('a');
   await a.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
   await a.status('a', { agent_state: 'working' });
   expect(a.session().state).toBe('working');
@@ -1203,6 +1204,36 @@ it('keeps the active report when a tool repeats the current prompt after idle', 
   await stop('a');
   expect(a.session().attention).toBe('Current question?');
 });
+
+it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
+  'ignores the first permission sample after %s until a new invocation',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', {
+      waiting_for: 'done',
+      summary: 'Finished',
+      delivered: [{ item: 'A', delivered: 'B' }],
+    });
+    await stop('a', { terminationReason });
+    const pending = { agent_state: 'tool_use', tool_confirmation_pending: true };
+    await a.status('a', pending);
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      done: terminationReason === 'USER_CANCELED' ? null : { summary: 'Finished' },
+    });
+    expect(daemon.sessions.gemini.activeTurn(a.id)).toBeUndefined();
+    await invoke('a');
+    await a.status('a', pending);
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+      done: null,
+    });
+  },
+);
 
 it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
   'ignores a repeated permission sample after %s until the next turn',
