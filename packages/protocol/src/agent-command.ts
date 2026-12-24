@@ -496,7 +496,7 @@ function scanAgy(
       }
       if (program === 'unsetenv') scope.home = null;
     }
-    const result = agentCommand(command, 'agy', parsed, variable);
+    const result = agentCommand(command, 'agy', parsed, variable, scope.posix);
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
@@ -1113,7 +1113,7 @@ function shellWords(
 
 function assignedHome(command: string, span: Span, word: string, variable: string) {
   const value = word.slice(variable.length + 1);
-  if (command.startsWith(variable + '=(', span.start)) return null;
+  if (command.startsWith(variable + '=(', span.start) || value.includes(':~')) return null;
   if (value.startsWith('~') && !command.startsWith(variable + '=~', span.start)) return null;
   return value;
 }
@@ -1171,6 +1171,7 @@ function agentCommand(
   agent: string,
   { shell, words, spans }: ReturnType<typeof shellWords>,
   variable: string,
+  posix: boolean | null = false,
 ) {
   const resetHome = agent === 'agy' ? null : `~/.${agent}`;
   let foreground: string | undefined;
@@ -1194,11 +1195,14 @@ function agentCommand(
       home = resetHome;
     if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
       changesHome = true;
-    if (word.startsWith(variable + '='))
+    if (word.startsWith(variable + '=')) {
       home =
         agent === 'agy'
           ? assignedHome(command, spans[index]!, word, variable)
           : word.slice(variable.length + 1);
+      if (agent === 'agy' && env && home?.startsWith('~') && (shell !== 'bash' || posix !== false))
+        home = null;
+    }
     if (agent === 'agy' && exec && /^-[cl]+a?$/.test(word) && word.includes('c')) home = null;
     if (assignment.test(word)) continue;
     if (bashOrZsh(shell) && agent === 'agy') {

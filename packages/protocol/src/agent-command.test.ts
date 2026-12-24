@@ -915,6 +915,16 @@ it('retains the configured agy executable through wrappers and distinguishes amb
   expect(agyCommand('/one/agy || /two/agy')).toEqual({ home: undefined, executable: null });
 });
 
+it('only expands a tilde passed through env when the shell expands assignment arguments', () => {
+  for (const shell of ['bash', 'dash', 'sh', 'ksh', 'fish', 'zsh']) {
+    expect(agyCommand('HOME=~/work agy', shell)?.home).toBe('~/work');
+    expect(agyCommand('env HOME=~/work agy', shell)?.home).toBe(shell === 'bash' ? '~/work' : null);
+  }
+  expect(agyCommand("bash --posix -c 'env HOME=~/work agy'")?.home).toBeNull();
+  expect(agyCommand("dash -c 'env HOME=~/work agy'")?.home).toBeNull();
+  expect(agyCommand('HOME=/base:~/work agy')?.home).toBeNull();
+});
+
 it('does not assume a cleared home or expand a quoted tilde', () => {
   expect(agyCommand('HOME=/work exec -c agy')).toEqual({ home: null });
   expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other', searchPath: null });

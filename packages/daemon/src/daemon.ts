@@ -1180,8 +1180,7 @@ export class Daemon {
     );
     const folders = new Map([[realPathOrSame(base), base]]);
     if (dir === undefined)
-      for (const [key, matches] of byFolder)
-        if (!folders.has(key)) folders.set(key, matches[0]!.configDir);
+      for (const [key, matches] of byFolder) folders.set(key, matches[0]!.configDir);
     const statuses = [];
     for (const [key, configDir] of folders) {
       const status = geminiSetup(configDir, this.geminiCallback, 'status', { env: this.env });
@@ -1191,7 +1190,9 @@ export class Daemon {
       const first = matches?.[0];
       const ambiguous = matches?.some(
         (profile) =>
-          profile.executable !== first?.executable || profile.searchPath !== first?.searchPath,
+          profile.configDir !== first?.configDir ||
+          profile.executable !== first?.executable ||
+          profile.searchPath !== first?.searchPath,
       );
       statuses.push(this.geminiStatus(status, ambiguous ? null : first));
     }
@@ -1205,7 +1206,7 @@ export class Daemon {
     if (profile === null) return status;
     const availability = await geminiAvailability(
       this.env,
-      status.configDir,
+      profile?.configDir ?? status.configDir,
       profile?.executable,
       profile?.searchPath,
     );

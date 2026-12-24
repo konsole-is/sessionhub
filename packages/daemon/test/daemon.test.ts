@@ -1488,6 +1488,36 @@ describe('daemon over its socket', () => {
     ).toMatchObject([{ auth: 'signed-in' }]);
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'checks Gemini sign-in in the profile home when only the config folder is linked',
+    async () => {
+      const work = join(home, 'work');
+      const shared = join(home, '.gemini', 'config');
+      const linked = join(work, '.gemini', 'config');
+      mkdirSync(shared, { recursive: true });
+      mkdirSync(join(work, '.gemini'), { recursive: true });
+      symlinkSync(shared, linked);
+      writeProgram(home, 'agy', 'case "$HOME" in */work) exit 1 ;; *) exit 0 ;; esac');
+      await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home } });
+      const profile = { command: `HOME="${work}" agy --server`, resume: null };
+      await setConfig({ agents: { gemini: profile } });
+      const list = () => client.request('install.status', { agent: 'gemini' });
+      const login = { auth: 'signed-out', loginHome: { variable: 'HOME', path: work } };
+      expect(await list()).toMatchObject([{ configDir: linked, ...login }]);
+      const target = { agent: 'gemini', configDir: shared } as const;
+      expect(await client.request('install.status', target)).toMatchObject([
+        { ...target, ...login },
+      ]);
+      await setConfig({ agents: { gemini: { command: 'agy', resume: null }, work: profile } });
+      expect(await list()).toHaveLength(1);
+      expect((await list())[0]!.auth).toBeUndefined();
+      expect(await client.request('install.status', { profile: 'work' })).toMatchObject([login]);
+      expect(await client.request('install.status', { profile: 'gemini' })).toMatchObject([
+        { auth: 'signed-in' },
+      ]);
+    },
+  );
+
   it('leaves Gemini sign-in unset when PATH and explicit executables share a folder', async () => {
     const bin = join(home, 'other tools');
     mkdirSync(bin);
