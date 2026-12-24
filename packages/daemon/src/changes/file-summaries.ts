@@ -36,6 +36,8 @@ import {
 import type { CoverageRecord } from '../store/store.ts';
 
 const MAX_UNTRACKED_BYTES = 1_000_000;
+/** Git takes a file for binary when one of its first bytes, this many, is NUL. */
+const BINARY_CHECK_BYTES = 8000;
 
 const COUNT_STEP = 1024 * 1024;
 
@@ -76,7 +78,7 @@ export async function untrackedContent(
   const countable = stat.size > MAX_UNTRACKED_BYTES && stat.size <= MAX_FILE_DIFF;
   const start = await readRegularFileAsync(full, countable ? MAX_FILE_DIFF : MAX_UNTRACKED_BYTES);
   if (!start) return undefined;
-  if (diff !== 'set' && start.bytes.includes(0)) return null;
+  if (diff !== 'set' && start.bytes.subarray(0, BINARY_CHECK_BYTES).includes(0)) return null;
   if (start.truncated) return { additions: 0 };
   if (countable) return { additions: await countLines(start.bytes) };
   return start.bytes.toString('utf8');

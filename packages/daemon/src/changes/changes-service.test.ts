@@ -588,7 +588,7 @@ describe('loading a Changes list before opening a file', () => {
     }
   });
 
-  it('takes a file for binary by its diff attribute, the same before and after git add', async () => {
+  it('takes the same files for binary before and after git add', async () => {
     const { dir, git } = repo();
     writeFileSync(join(dir, '.gitattributes'), '*.dat -diff\n*.raw diff\n');
     git('add', '.');
@@ -597,14 +597,18 @@ describe('loading a Changes list before opening a file', () => {
     writeFileSync(join(dir, 'large.dat'), 'line of text\n'.repeat(100_000));
     writeFileSync(join(dir, 'small.raw'), 'a\0\nb\n');
     writeFileSync(join(dir, 'large.raw'), 'line\0of text\n'.repeat(100_000));
+    writeFileSync(join(dir, 'early.txt'), 'x'.repeat(7_999) + '\0\n');
+    writeFileSync(join(dir, 'late.txt'), 'x'.repeat(8_000) + '\0\n');
     const { changes, session } = service(dir);
     const counts = async (mode?: 'summary') => {
       const [workspace] = (await changes.view(session, mode)).workspaces;
       return workspace!.diff.map((file) => [file.path, file.additions, file.binary]).sort();
     };
     const expected = [
+      ['early.txt', 0, true],
       ['large.dat', 0, true],
       ['large.raw', 100_000, false],
+      ['late.txt', 1, false],
       ['small.dat', 0, true],
       ['small.raw', 2, false],
     ];
