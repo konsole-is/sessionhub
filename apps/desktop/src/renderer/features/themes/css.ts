@@ -21,31 +21,30 @@ const arrow = (color: string) =>
     1,
   );
 
-function layer(
-  { place, drawing, opacity, height = 100, offset = 0 }: Scene,
-  drawings: Record<string, string>,
-): string[] {
-  const from = [builtInDrawings, drawings].find((some) => Object.hasOwn(some, drawing));
-  if (!from) return [];
-  const svg = from[drawing]!;
-  const shown = image(svg, opacity);
-  if (place === 'fill') return [`${shown} 0 0 repeat`];
-  if (place === 'top') return [`${shown} 0 0 repeat-x`];
-  return [`${shown} 0 calc(100% - ${offset}px)/100% ${height}px no-repeat`];
+function layer({ place, height = 100, offset = 0 }: Scene, picture: string): string {
+  if (place === 'fill') return `${picture} 0 0 repeat`;
+  if (place === 'top') return `${picture} 0 0 repeat-x`;
+  return `${picture} 0 calc(100% - ${offset}px)/100% ${height}px no-repeat`;
 }
 
 /** The drawings of a theme. Nothing shows for a person who asks the system for less motion. */
 function sceneCss(theme: Theme, scope: string, drawings: Record<string, string>): string[] {
+  const known = { ...drawings, ...builtInDrawings };
   const order = ['top', 'bottom', 'fill'];
-  return sectionIds.flatMap((id) => {
-    const layers = (theme.scenes ?? [])
-      .filter((scene) => scene.sections.includes(id))
-      .sort((a, b) => order.indexOf(a.place) - order.indexOf(b.place))
-      .flatMap((scene) => layer(scene, drawings));
-    if (!layers.length) return [];
-    return [
-      `@media (prefers-reduced-motion: no-preference){${scope} [data-section='${id}']{background:${[...layers, 'var(--ground)'].join(',')}}}`,
-    ];
+  const scenes = (theme.scenes ?? [])
+    .filter(({ drawing }) => Object.hasOwn(known, drawing))
+    .sort((a, b) => order.indexOf(a.place) - order.indexOf(b.place));
+  const layers = scenes.map((scene) => layer(scene, image(known[scene.drawing]!, scene.opacity)));
+  // A drawing can be large, so sections with the same drawings share one rule. A custom property
+  // for each drawing makes every style update of the page slow.
+  const alike = Map.groupBy(sectionIds, (id) =>
+    scenes.flatMap(({ sections }, index) => (sections.includes(id) ? [index] : [])).join(),
+  );
+  alike.delete('');
+  return [...alike].map(([shown, ids]) => {
+    const selector = ids.map((id) => `${scope} [data-section='${id}']`).join(',');
+    const background = [...shown.split(',').map((index) => layers[Number(index)]), 'var(--ground)'];
+    return `@media (prefers-reduced-motion: no-preference){${selector}{background:${background.join(',')}}}`;
   });
 }
 
