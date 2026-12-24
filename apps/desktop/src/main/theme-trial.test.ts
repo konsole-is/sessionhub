@@ -12,6 +12,7 @@ function setup({ visible = true, opens = true } = {}) {
   const log: string[] = [];
   const pressed = Promise.withResolvers<boolean>();
   const refused = new Set<ThemeAnswer>();
+  const unanswered = new Set<ThemeAnswer>();
   const trials = new ThemeTrials({
     canShow: () => visible,
     open: () => ({
@@ -23,6 +24,7 @@ function setup({ visible = true, opens = true } = {}) {
     send: async (_id, answer) => {
       log.push(`answer ${answer}`);
       if (refused.has(answer)) throw new Error('refused');
+      if (unanswered.has(answer)) await new Promise(() => {});
     },
   });
   return {
@@ -30,6 +32,7 @@ function setup({ visible = true, opens = true } = {}) {
     log,
     press: pressed.resolve,
     refuse: (answer: ThemeAnswer) => refused.add(answer),
+    hang: (answer: ThemeAnswer) => unanswered.add(answer),
   };
 }
 
@@ -52,6 +55,24 @@ it('brings the old look back when the daemon does not store the look', async () 
   await trials.propose(proposal);
   expect(log.at(-1)).toBe('old look');
 });
+
+it.each([
+  ['keep', true],
+  ['change-back', false],
+] as const)(
+  'brings the old look back and takes the next one when the daemon hangs on "%s"',
+  async (answer, keep) => {
+    const { trials, log, press, hang } = setup();
+    hang(answer);
+    press(keep);
+    const done = trials.propose(proposal);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await done;
+    expect(log).toContain('old look');
+    void trials.propose({ ...proposal, id: 'p2' });
+    expect(log.at(-1)).toBe('new look');
+  },
+);
 
 it('brings the old look back after "Change back"', async () => {
   const { trials, log, press } = setup();

@@ -28,7 +28,7 @@ import {
 import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
-import { themeSettingsSchema, type ThemeSettings } from '@sessionhub/protocol/themes';
+import { themeSettingsSchema, type Theme, type ThemeSettings } from '@sessionhub/protocol/themes';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
@@ -107,6 +107,8 @@ let panelWindow: BrowserWindow | null = null;
  */
 let daemonTheme: ThemeSettings | null = null;
 const themeSettings = () => daemonTheme ?? readThemeSettings();
+/** The look that the owner tries now. */
+let triedTheme: Theme | null = null;
 
 function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
@@ -366,6 +368,10 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   ipcMain.on(channels.startTheme, (event) => {
     event.returnValue = isAppPage(event.senderFrame?.url ?? '') ? themeSettings() : null;
   });
+  ipcMain.on(channels.themeTrial, (event) => {
+    if (triedTheme && isAppPage(event.senderFrame?.url ?? ''))
+      event.reply(channels.themeTrial, triedTheme, false);
+  });
   handle(channels.clipboardRead, () => clipboard.readText());
   handle(channels.clipboardWrite, (_event, text: string) => clipboard.writeText(text));
   handle(
@@ -533,6 +539,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       canShow: () => !!mainWindow?.isVisible() && !mainWindow.isMinimized(),
       open: (proposal) => openThemeWindow(mainWindow!, proposal),
       look: (theme, kept) => {
+        triedTheme = theme;
         broadcast(channels.themeTrial, theme, kept);
         if (kept) syncBackground();
       },
