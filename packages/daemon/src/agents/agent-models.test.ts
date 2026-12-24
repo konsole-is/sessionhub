@@ -130,6 +130,21 @@ it.each(['exit 1', 'echo Loading…', "printf 'gemini-a\\tA\\n'; exit 1"])(
   },
 );
 
+it.skipIf(process.platform === 'win32')(
+  'allows retry when agy models ignores SIGTERM',
+  async () => {
+    const env = withAgy("trap '' TERM; exec sleep 3");
+    await expect(listAgentModels('gemini', env, { timeout: 250 })).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    writeProgram(env.HOME, 'agy', 'echo "gemini-pro  Pro"');
+    await expect(listAgentModels('gemini', env)).resolves.toEqual([
+      { value: 'gemini-pro', label: 'Pro' },
+    ]);
+  },
+  2000,
+);
+
 it('skips model discovery for a custom Gemini command', async () => {
   await expect(
     listAgentModels('gemini', withAgy("printf 'gemini-a\\tA\\n'"), { command: 'gemini' }),

@@ -78,6 +78,7 @@ export async function listAgentModels(
       cwd: env.HOME || homedir(),
       env: childEnv(env),
       timeout,
+      killSignal: 'SIGKILL',
     }).catch(() => {
       throw new RpcError('Could not load models from Antigravity.', 'unavailable');
     });
