@@ -32,10 +32,11 @@ describe('the style files', () => {
   );
 
   it.each(files)('%s shows text only in shades that stay readable', (path) => {
+    // xterm.js raises the contrast of the terminal colors itself.
     const readable =
-      /^(?:text(?:-(?:soft|muted|dim|faint))?|[a-z-]+-text|on-[a-z-]+|accent-hover|code-[a-z]+)$/;
+      /^(?:text(?:-(?:soft|muted|dim|faint))?|[a-z-]+-text|on-[a-z-]+|accent-hover|code-[a-z]+|terminal-\d+)$/;
     const shades = css(path).flatMap(
-      (part) => part.match(/^\s*color:\s*var\(--([a-z-]+)/)?.[1] ?? [],
+      (part) => part.match(/^\s*color:\s*var\(--([a-z\d-]+)/)?.[1] ?? [],
     );
     expect(shades.filter((name) => !readable.test(name))).toEqual([]);
   });
