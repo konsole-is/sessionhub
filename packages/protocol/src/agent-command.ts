@@ -99,8 +99,8 @@ export function isAgyCommand(command: string, shell = 'bash'): boolean {
   const visit = (parsed: ShellCall, scope: Functions, conditionalCall = false): boolean => {
     const { words, group } = parsed;
     const conditional = conditionalCall || parsed.conditional;
-    const define = (name: string, body: Binding) => {
-      const previous = conditional ? (scope.get(name) ?? ['external']) : [];
+    const define = (name: string, body: Binding, uncertain = false) => {
+      const previous = conditional || uncertain ? (scope.get(name) ?? ['external']) : [];
       if (previous.includes(body)) return;
       scope.set(name, [...previous, body]);
       visited.clear();
@@ -131,7 +131,7 @@ export function isAgyCommand(command: string, shell = 'bash'): boolean {
     }
     const removed = removedFunctions(words, index, shell);
     if (removed) {
-      for (const name of removed) define(name, 'external');
+      for (const name of removed.names) define(name, 'external', removed.uncertain);
       return false;
     }
     return agentCommand(command, 'agy', parsed).matches;
@@ -303,7 +303,7 @@ const functionHeader =
 function removedFunctions(words: string[], index: number, shell: string) {
   if (shell === 'fish')
     return words[index] === 'functions' && ['-e', '--erase'].includes(words[index + 1] ?? '')
-      ? words.slice(index + 2)
+      ? { names: words.slice(index + 2), uncertain: false }
       : undefined;
   if (shell === 'zsh') {
     while (words[index] === 'builtin') index++;
@@ -316,7 +316,18 @@ function removedFunctions(words: string[], index: number, shell: string) {
       if (words[index] === '--') index++;
     }
   }
-  if (words[index] === 'unset' && words[index + 1] === '-f') return words.slice(index + 2);
+  if (words[index++] !== 'unset') return;
+  const bash = shell === 'bash' || shell === 'sh';
+  const flags = bash ? /^-[fn]+$/ : /^-f+$/;
+  const first = index;
+  let functionsOnly = false;
+  while (flags.test(words[index] ?? '')) {
+    if (words[index++]!.includes('f')) functionsOnly = true;
+  }
+  if (!functionsOnly && (!bash || index !== first)) return;
+  if (words[index] === '--') index++;
+  else if (words[index]?.startsWith('-')) return;
+  return { names: words.slice(index), uncertain: !functionsOnly };
 }
 
 function* shellCommands(command: string, shell: string, mode: 'simple' | 'compound' = 'simple') {

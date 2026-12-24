@@ -3695,6 +3695,8 @@ describe('daemon over its socket', () => {
         'builtin command agy --server',
         '(builtin exec agy --server)',
         'launch() { agy --server; }; time -p launch',
+        'agy() { codex; }; unset agy; agy --server',
+        'launch() { agy --server; }; launch=1; unset launch; launch',
         'agy() { codex; }; builtin unset -f agy; agy --server',
         'agy() { codex; }; command unset -f agy; agy --server',
         'if false; then agy() { codex; }; fi; agy --server',

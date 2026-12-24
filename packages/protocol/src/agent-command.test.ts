@@ -198,6 +198,20 @@ it.each([
   expect(isAgyCommand(shadow + wrapper + ' unset -v agy; agy')).toBe(false);
 });
 
+it('allows for both variable and function removal after a bare Bash unset', () => {
+  const shadow = 'agy() { codex; }; ';
+  expect(isAgyCommand(shadow + 'unset agy; agy --server')).toBe(true);
+  expect(isAgyCommand(shadow + 'builtin unset -- other agy; agy')).toBe(true);
+  expect(isAgyCommand(shadow + 'command unset agy; agy', 'sh')).toBe(true);
+  expect(isAgyCommand('launch() { agy; }; launch=1; unset launch; launch')).toBe(true);
+  expect(isAgyCommand(shadow + '(unset agy); agy')).toBe(false);
+  expect(isAgyCommand(shadow + 'unset -n agy; agy')).toBe(false);
+  expect(isAgyCommand(shadow + 'unset -f -f agy; agy')).toBe(true);
+  expect(isAgyCommand(shadow + 'unset -nf agy; agy')).toBe(true);
+  expect(isAgyCommand(shadow + 'unset agy; agy', 'zsh')).toBe(false);
+  expect(isAgyCommand('launch() { agy; }; unset -f -- launch; launch')).toBe(false);
+});
+
 it('distinguishes a wrapped unset in Zsh from an external command', () => {
   const shadow = 'agy() { codex; }; ';
   expect(isAgyCommand(shadow + 'builtin unset -f agy; agy', 'zsh')).toBe(true);
