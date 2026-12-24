@@ -69,6 +69,20 @@ export interface HostFix {
   reopenedAt: number | null;
 }
 
+export type PendingComment =
+  | PendingFix
+  | { local: string }
+  | {
+      privateAnswer: {
+        key: string;
+        ref: string;
+        id: string;
+        askedAt: number;
+        at: number;
+        attempt: number;
+      };
+    };
+
 export interface PendingFix {
   key: string;
   ref: string;
@@ -1621,9 +1635,20 @@ export class Store {
     return (row?.id as number | undefined) ?? null;
   }
 
-  pendingFix(id: number): PendingFix | null {
-    const row = this.db.prepare('SELECT pending_fix FROM threads WHERE id = ?').get(id);
-    return json<PendingFix | null>(row?.pending_fix, null);
+  pendingComment(id: number): PendingComment | null {
+    const sql =
+      id < 0
+        ? 'SELECT pending_answer AS data FROM messages WHERE id = ?'
+        : 'SELECT pending_comment AS data FROM threads WHERE id = ?';
+    return json<PendingComment | null>(this.db.prepare(sql).get(Math.abs(id))?.data, null);
+  }
+
+  setPendingComment(id: number, pending: PendingComment | null): void {
+    const sql =
+      id < 0
+        ? 'UPDATE messages SET pending_answer = ? WHERE id = ?'
+        : 'UPDATE threads SET pending_comment = ? WHERE id = ?';
+    this.db.prepare(sql).run(pending ? JSON.stringify(pending) : null, Math.abs(id));
   }
 
   updateThread(
@@ -1635,7 +1660,6 @@ export class Store {
       fromLine?: number | null;
       toLine?: number | null;
       fix?: boolean;
-      pendingFix?: PendingFix | null;
       /** Null when the lines follow no head any more. */
       writtenAt?: string | null;
       about?: ThreadAbout;
@@ -1645,8 +1669,6 @@ export class Store {
     const columns: Array<[string, string | number | null]> = [];
     if (patch.resolved !== undefined) columns.push(['resolved', patch.resolved ? 1 : 0]);
     if (patch.fix !== undefined) columns.push(['fix', patch.fix ? 1 : 0]);
-    if (patch.pendingFix !== undefined)
-      columns.push(['pending_fix', patch.pendingFix ? JSON.stringify(patch.pendingFix) : null]);
     if (patch.host !== undefined) columns.push(['host_ref', JSON.stringify(patch.host)]);
     if (patch.path !== undefined) columns.push(['path', patch.path]);
     if (patch.fromLine !== undefined) columns.push(['from_line', patch.fromLine]);

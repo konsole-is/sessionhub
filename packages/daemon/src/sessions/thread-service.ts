@@ -17,7 +17,7 @@ import { lastHostText, type ReviewService } from '../review/review-service.ts';
 import type { DueEntry } from '../review/waiting.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
-import type { PendingFix, Store } from '../store/store.ts';
+import type { PendingComment, PendingFix, Store } from '../store/store.ts';
 import type { SessionService } from './session-service.ts';
 import { formatComment } from './terminal-input.ts';
 import { textId } from './text-id.ts';
@@ -36,8 +36,7 @@ type ReviewBlock = {
   block: string;
   target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
   comment?: { text: string; at: number };
-  record?: () => void;
-  fix?: (attempt: number) => PendingFix;
+  pending?: (attempt: number) => PendingComment;
 };
 
 /** The blocks of auto-fix for one item. */
@@ -531,10 +530,16 @@ export class ThreadService {
               entry,
               target,
               commentId: answer.privateId,
-              record: () => {
-                this.store.clearHostQuestion(item.key, entry.threadId!);
-                this.reviews.touch(item.key);
-              },
+              pending: (attempt) => ({
+                privateAnswer: {
+                  key: item.key,
+                  ref: target.ref,
+                  id: entry.id,
+                  askedAt: answer.askedAt,
+                  at: entry.at,
+                  attempt,
+                },
+              }),
               block: formatComment(
                 { ...this.get(threadId), id: answer.privateId },
                 '',
@@ -563,7 +568,7 @@ export class ThreadService {
                   `Your pending question: ${answer.question}\n${hostReplyInstruction(item.hostName)}`,
                 )
               : formatComment(thread, '', quote),
-            fix: (attempt) => ({
+            pending: (attempt) => ({
               key: item.key,
               ref: target.ref,
               askedAt: answer?.askedAt ?? null,
@@ -642,16 +647,13 @@ export class ThreadService {
               if (target) this.store.reserveHostSend(target.key, target.id, attempt);
             }
             for (const part of parts[0]!) {
-              const { commentId, target, record } = part;
-              if (commentId === undefined) continue;
-              const fix = part.fix?.(attempt);
+              const { commentId, pending } = part;
+              if (commentId === undefined || !pending) continue;
+              const request = pending(attempt);
               part.staged = this.stageComment(
                 commentId,
-                () => {
-                  if (fix) this.confirmFix(commentId, fix);
-                  else if (target?.acceptsAnswer?.() !== false) record?.();
-                },
-                fix,
+                () => this.confirmComment(commentId, request),
+                request,
               );
             }
           });
@@ -697,9 +699,23 @@ export class ThreadService {
     }
   }
 
+  private confirmComment(commentId: number, pending: PendingComment): void {
+    this.store.setPendingComment(commentId, null);
+    if ('local' in pending) {
+      this.recordOwnerMessage(commentId, pending.local);
+    } else if ('privateAnswer' in pending) {
+      const { key, ref, id, askedAt, at, attempt } = pending.privateAnswer;
+      this.store.finishHostSend(key, id, attempt, true);
+      if (!this.store.acceptsHostAnswer(key, ref, askedAt, at)) return;
+      this.store.clearHostQuestion(key, ref);
+      this.reviews.touch(key);
+    } else {
+      this.confirmFix(commentId, pending);
+    }
+  }
+
   private confirmFix(threadId: number, fix: PendingFix): void {
     const { key, ref, askedAt, auto, body } = fix;
-    this.store.updateThread(threadId, { pendingFix: null });
     if (auto) {
       this.store.finishHostSend(key, auto.id, auto.attempt, true);
       if (askedAt !== null && !this.store.acceptsHostAnswer(key, ref, askedAt, auto.at)) return;
@@ -734,10 +750,14 @@ export class ThreadService {
     this.store.addMessage({ threadId, quoteId, author: 'you', authorName: AUTO_FIX_AUTHOR, body });
   }
 
-  private stageComment(commentId: number, record: () => void, fix?: PendingFix): StagedComment {
+  private stageComment(
+    commentId: number,
+    record: () => void,
+    pending?: PendingComment,
+  ): StagedComment {
     const previous = this.stagedComments.get(commentId);
-    const previousFix = fix ? this.store.pendingFix(commentId) : null;
-    if (fix) this.store.updateThread(commentId, { pendingFix: fix });
+    const prior = pending ? this.store.pendingComment(commentId) : null;
+    if (pending) this.store.setPendingComment(commentId, pending);
     this.stagedComments.set(commentId, record);
     return {
       commit: () => {
@@ -747,7 +767,7 @@ export class ThreadService {
       },
       reject: () => {
         if (this.stagedComments.get(commentId) !== record) return;
-        if (fix) this.store.updateThread(commentId, { pendingFix: previousFix });
+        if (pending) this.store.setPendingComment(commentId, prior);
         if (previous) this.stagedComments.set(commentId, previous);
         else this.stagedComments.delete(commentId);
       },
@@ -763,10 +783,10 @@ export class ThreadService {
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${thread.id} belongs to another session`, 'invalid');
     const record = this.stagedComments.get(commentId);
-    const fix = !record && commentId > 0 && thread.host ? this.store.pendingFix(commentId) : null;
-    if (record || fix) {
+    const pending = record ? null : this.store.pendingComment(commentId);
+    if (record || pending) {
       this.store.transaction(() => {
-        if (fix) this.confirmFix(commentId, fix);
+        if (pending) this.confirmComment(commentId, pending);
         else record!();
       });
       this.stagedComments.delete(commentId);
@@ -961,11 +981,11 @@ export class ThreadService {
             : 'the session has no running terminal; reopen it first',
           'invalid',
         );
+      const request = privateReply ? undefined : (fix ?? { local: message.body });
       const record = () => {
         this.store.transaction(() => {
           onDelivery?.();
-          if (fix) this.confirmFix(threadId, fix);
-          else if (!privateReply) this.recordOwnerMessage(threadId, message.body);
+          if (request) this.confirmComment(threadId, request);
         });
         this.changed(thread.sessionId);
       };
@@ -973,7 +993,7 @@ export class ThreadService {
         label,
         ...(ready ? { ready, canSubmit: ready } : {}),
         beforeSubmit: () => {
-          staged = this.stageComment(privateId === null ? threadId : -privateId, record, fix);
+          staged = this.stageComment(privateId === null ? threadId : -privateId, record, request);
         },
         onInboxRejected: () => {
           staged?.reject();
@@ -984,7 +1004,7 @@ export class ThreadService {
       const unconfirmed = () => {
         if (this.stagedComments.get(threadId) !== record) return;
         onDelivery?.();
-        if (fix) this.stagedComments.delete(threadId);
+        this.stagedComments.delete(threadId);
       };
       return { delivery, threadId, privateId, created, sessionId: thread.sessionId, unconfirmed };
     });

@@ -1244,22 +1244,134 @@ describe('ThreadService.ask from the Git tab', () => {
     },
   );
 
+  function delayedInbox() {
+    const fixture = withItem([{ id: 'A' }], ['A']);
+    fixture.reopen('A');
+    const started = Promise.withResolvers<void>();
+    const ack = Promise.withResolvers<boolean>();
+    fixture.sessionService.setInbox('A', {
+      open: async () => ({
+        send: () => {
+          started.resolve();
+          return ack.promise;
+        },
+        close: vi.fn(),
+      }),
+    });
+    return { ...fixture, started: started.promise, ack };
+  }
+
+  describe('restart during inbox delivery', () => {
+    function handoff() {
+      const fixture = delayedInbox();
+      const snapshot = async () => {
+        await fixture.started;
+        const dir = mkdtempSync(join(tmpdir(), 'sessionhub-handoff-'));
+        const file = join(dir, 'store.sqlite');
+        fixture.store.db.prepare('VACUUM INTO ?').run(file);
+        fixture.ack.resolve(true);
+        const restored = new Store(openDatabase(file));
+        return {
+          ...setup([], [], restored),
+          close: () => {
+            restored.db.close();
+            rmSync(dir, { recursive: true, force: true });
+          },
+        };
+      };
+      return { ...fixture, snapshot };
+    }
+
+    it('recovers the local comment exactly once before the agent reply', async () => {
+      const { threads, snapshot } = handoff();
+      const request = threads.create({
+        sessionId: 'A',
+        root: '/r',
+        path: 'a.go',
+        fromLine: 1,
+        toLine: 1,
+        body: 'Fix it.',
+      });
+      const restored = await snapshot();
+      try {
+        const { id } = await request;
+        expect(restored.store.getThread(id)?.messages).toEqual([]);
+        await restored.threads.agentReply('A', id, 'Done.', true);
+        await restored.threads.agentReply('A', id, 'Verified.', true);
+        expect(restored.store.getThread(id)?.messages.map((m) => m.body)).toEqual([
+          'Fix it.',
+          'Done.',
+          'Verified.',
+        ]);
+        expect(restored.store.getThread(id)?.resolved).toBe(true);
+      } finally {
+        restored.close();
+      }
+    });
+
+    it.each(['original', 'replacement'])(
+      'reconciles the private answer against the %s question',
+      async (generation) => {
+        const { threads, store, reviews, copyOf, snapshot } = handoff();
+        const threadId = copyOf['A']!;
+        const privateId = -store.addMessage({
+          threadId,
+          author: 'you',
+          authorName: 'You',
+          body: 'Explain.',
+          privateReplyPending: true,
+        });
+        threads.askOwner('A', privateId, 'Proceed?');
+        const { askedAt, question } = store.openHostQuestion(KEY, 'T1')!;
+        const request = threads.sendAutoFix(
+          'A',
+          [
+            {
+              item: reviews.gitView('A').items[0]!,
+              entries: [
+                {
+                  kind: 'thread',
+                  threadId: 'T1',
+                  id: 'answer',
+                  author: { login: 'owner', bot: false },
+                  at: askedAt + 1,
+                  answer: { askedAt, question, sessionId: 'A', privateId, text: 'Yes.' },
+                },
+              ],
+            },
+          ],
+          '',
+        );
+        const restored = await snapshot();
+        try {
+          await request;
+          const db = restored.store;
+          expect(db.hostSends(true).get(KEY)).toContain('answer');
+          expect(db.hostSends().get(KEY)).toBeUndefined();
+          expect(db.openHostQuestion(KEY, 'T1')?.question).toBe('Proceed?');
+          if (generation === 'replacement')
+            db.setHostQuestion(KEY, 'T1', 'Continue?', askedAt + 2, {
+              sessionId: 'A',
+              commentId: privateId,
+            });
+          await restored.threads.agentReply('A', privateId, 'Understood.', true);
+          expect(db.openHostQuestion(KEY, 'T1')?.question).toBe(
+            generation === 'original' ? undefined : 'Continue?',
+          );
+          expect(db.hostSends().get(KEY)).toContain('answer');
+          expect(db.hasDiscussion(KEY, 'T1')).toBe(true);
+          expect(restored.queries).toEqual([]);
+        } finally {
+          restored.close();
+        }
+      },
+    );
+  });
+
   describe.each(['manual', 'automatic'])('%s fix before acknowledgment', (mode) => {
     function handoff() {
-      const fixture = withItem([{ id: 'A' }], ['A']);
-      const { threads, reopen, sessionService, reviews, copyOf } = fixture;
-      reopen('A');
-      const started = Promise.withResolvers<void>();
-      const ack = Promise.withResolvers<boolean>();
-      sessionService.setInbox('A', {
-        open: async () => ({
-          send: async () => {
-            started.resolve();
-            return ack.promise;
-          },
-          close: vi.fn(),
-        }),
-      });
+      const fixture = delayedInbox();
+      const { threads, reviews, copyOf } = fixture;
       const item = reviews.gitView('A').items[0]!;
       const send = () =>
         mode === 'manual'
@@ -1280,7 +1392,7 @@ describe('ThreadService.ask from the Git tab', () => {
               ],
               '',
             );
-      return { ...fixture, started: started.promise, ack, send, id: copyOf['A']! };
+      return { ...fixture, send, id: copyOf['A']! };
     }
 
     it.each(['delayed', 'lost'])(
