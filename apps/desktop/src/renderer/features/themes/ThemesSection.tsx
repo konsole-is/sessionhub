@@ -129,9 +129,14 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
   };
   const store = async ({ theme, apply, kept }: Saving, replace?: string) => {
     const outcome = await change((current) => {
-      const target = replace && current.saved.find(({ id }) => id === replace);
-      if (target && !apply && current.use === replace)
-        throw new Error(`The app uses “${target.name}” now. Choose another theme to replace.`);
+      const target = current.saved.find(({ id }) => id === (replace ?? theme.id));
+      if (target && !apply && current.use === target.id)
+        throw new Error(
+          `The app uses “${target.name}” now. ` +
+            (replace
+              ? 'Choose another theme to replace.'
+              : 'Save your changes as a new theme, or save and apply them.'),
+        );
       if (!kept) return saveTheme(current, theme, { apply, replace });
       // The owner can keep a newer look before this save runs. The app then goes on with that one.
       const newest = sameLook(kept, current.kept);
