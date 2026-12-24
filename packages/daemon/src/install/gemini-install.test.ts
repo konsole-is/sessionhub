@@ -220,6 +220,17 @@ it('uses the Windows profile for Gemini setup and leaves explicit paths alone', 
   expect(json(join(explicit, 'hooks.json')).sessionhub).toBeDefined();
 });
 
+it('uses the selected Windows profile for skills with mixed-case Gemini folder names', () => {
+  const root = join(home, 'work', '.GEMINI');
+  const override = join(root, 'skills', 'sessionhub');
+  mkdirSync(override, { recursive: true });
+  const file = join(override, 'SKILL.md');
+  writeFileSync(file, 'owner copy');
+  const result = geminiSetup(join(root, 'Config'), cli, 'install', { platform: 'win32' });
+  expect(result.skills).toBe(false);
+  expect(result.problem).toContain(file);
+});
+
 it('checks higher-priority skills beside the selected Gemini profile', () => {
   const root = join(home, 'work', '.gemini');
   const override = join(root, 'skills', 'sessionhub');

@@ -1220,11 +1220,13 @@ export class Daemon {
       .map(({ command }) => this.geminiProfile(command))
       .filter((profile) => profile !== undefined);
     const base = resolve(expandHome(dir ?? '~/.gemini/config', geminiHome(this.env)));
+    const folderKey = (folder: string) =>
+      process.platform === 'win32' ? folder.toLowerCase() : folder;
     const byFolder = Map.groupBy(
       profiles.filter((profile) => profile !== null),
-      (profile) => realPathOrSame(profile.configDir),
+      (profile) => folderKey(realPathOrSame(profile.configDir)),
     );
-    const folders = new Map([[realPathOrSame(base), base]]);
+    const folders = new Map([[folderKey(realPathOrSame(base)), base]]);
     if (dir === undefined)
       for (const [key, matches] of byFolder) folders.set(key, matches[0]!.configDir);
     const statuses = [];
@@ -1234,12 +1236,14 @@ export class Daemon {
       if (dir === undefined && profiles.length && !matches && !status.managed && !status.problem)
         continue;
       const first = matches?.[0];
-      const ambiguous = matches?.some(
-        (profile) =>
-          profile.configDir !== first?.configDir ||
-          profile.executable !== first?.executable ||
-          profile.searchPath !== first?.searchPath,
-      );
+      const ambiguous =
+        first &&
+        matches?.some(
+          (profile) =>
+            folderKey(profile.configDir) !== folderKey(first.configDir) ||
+            profile.executable !== first.executable ||
+            profile.searchPath !== first.searchPath,
+        );
       statuses.push(this.geminiStatus(status, ambiguous ? null : first));
     }
     return Promise.all(statuses);

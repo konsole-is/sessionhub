@@ -1319,6 +1319,15 @@ it.each(['agy.bat', 'AGY.COM', 'C:/Program Files/agy.bat', '/opt/bin/agy.com'])(
   },
 );
 
+it('distinguishes an unset Gemini search path from an uncertain one', () => {
+  expect(agyCommand('unset PATH; agy')?.searchPath).toBe('');
+  expect(agyCommand('unset -v PATH; agy')?.searchPath).toBe('');
+  expect(agyCommand('unset -f PATH; agy')?.searchPath).toBeUndefined();
+  expect(agyCommand('test -f flag && unset PATH; agy')?.searchPath).toBeNull();
+  expect(agyCommand('(unset PATH); agy')?.searchPath).toBeUndefined();
+  expect(agyCommand('unset PATH; export PATH=/tools; agy')?.searchPath).toBe('/tools');
+});
+
 it('preserves launcher names and scoped search paths for Gemini sign-in', () => {
   for (const name of ['AGY', 'agy.exe', 'AgY.CMD'])
     expect(agyCommand(`exec ${name} --server`)?.executable).toBe(name);

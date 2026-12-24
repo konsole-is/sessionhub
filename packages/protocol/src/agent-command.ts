@@ -731,6 +731,18 @@ function scanAgy(
         (word, i) => i > index && (word === variable || word.startsWith(variable + '=')),
       );
       if (key < 0) return;
+      if (
+        variable === 'PATH' &&
+        program === 'unset' &&
+        words[key] === variable &&
+        (shell === 'bash' || bourneShells.has(shell)) &&
+        words
+          .slice(index + 1, key)
+          .every((arg) => !arg.startsWith('-') || arg === '-v' || arg === '--')
+      ) {
+        scope.home = parsed.conditional || conditionalCall || scope.attributed ? null : '';
+        return;
+      }
       if (variable === 'PATH' && program === 'export' && words[key] !== variable) {
         scope.home = parsed.conditional || conditionalCall || scope.attributed ? null : value(key);
         return;

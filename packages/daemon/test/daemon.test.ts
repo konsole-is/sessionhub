@@ -1490,6 +1490,23 @@ describe('daemon over its socket', () => {
     ).toMatchObject([{ auth: 'signed-in' }]);
   });
 
+  it('checks Gemini sign-in using the platform casing rules for an explicit folder', async () => {
+    const windows = process.platform === 'win32';
+    const work = join(home, 'other');
+    mkdirSync(work);
+    const variable = windows ? 'USERPROFILE' : 'HOME';
+    writeProgram(home, 'agy', `case "$${variable}" in *other) exit 1 ;; *) exit 0 ;; esac`);
+    await restartDaemon(undefined, {
+      env: { ...daemonEnv(), USERPROFILE: home, PATH: home + delimiter + process.env.PATH },
+    });
+    const target = { agent: 'gemini', configDir: join(work, '.GEMINI', 'Config') } as const;
+    const [status] = await client.request('install.status', target);
+    expect(status?.auth).toBe(windows ? 'signed-out' : 'signed-in');
+    expect(status?.loginHome).toEqual(
+      windows ? { variable: 'USERPROFILE', path: work } : undefined,
+    );
+  });
+
   it.skipIf(process.platform === 'win32')(
     'checks Gemini sign-in in the profile home when only the config folder is linked',
     async () => {
@@ -1603,6 +1620,15 @@ describe('daemon over its socket', () => {
       },
     });
     expect((await client.request('install.status', target))[0]!.auth).toBeUndefined();
+    for (const command of ['unset PATH; agy', 'PATH= agy', 'unset PATH; agy.exe']) {
+      await profile(command);
+      const result = await status();
+      expect(result).toMatchObject({ ...target, available: false });
+      expect(result.auth).toBeUndefined();
+      expect(geminiSignInHint(result)).toBeDefined();
+    }
+    await profile(`unset PATH; "${join(bin, windows ? 'agy.cmd' : 'agy')}" --server`);
+    expect(await status()).toMatchObject({ ...target, available: true, auth: 'signed-out' });
     for (const command of ['PATH="$TOOLS:$PATH" agy', 'PATH=./bin agy', 'env -u PATH agy']) {
       await profile(command);
       const result = await status();
@@ -1648,6 +1674,12 @@ describe('daemon over its socket', () => {
       expect.objectContaining(expected),
     );
     expect(await client.request('install.status', target)).toMatchObject([expected]);
+    if (process.platform === 'win32') {
+      const mixed = { ...target, configDir: join(work, '.GEMINI', 'Config') };
+      expect(await client.request('install.status', mixed)).toMatchObject([
+        { ...mixed, available: true, auth: 'signed-out' },
+      ]);
+    }
     rmSync(executable);
     const [missing] = await client.request('install.status', { profile: 'work' });
     expect(missing?.available).toBe(false);

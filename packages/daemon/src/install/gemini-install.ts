@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { InstallStatus } from '@sessionhub/protocol';
+import { isAgyExecutableName, type InstallStatus } from '@sessionhub/protocol';
 import { availableAgents, shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { windowsPathEntries } from '@sessionhub/protocol/windows';
 import { z } from 'zod';
@@ -88,9 +88,11 @@ function hooksFor(prefix: string) {
   };
 }
 
-function geminiRoot(configDir: string) {
-  if (basename(configDir) === 'config' && basename(dirname(configDir)) === '.gemini')
-    return dirname(configDir);
+function geminiRoot(configDir: string, platform = process.platform) {
+  const name = (dir: string) =>
+    platform === 'win32' ? basename(dir).toLowerCase() : basename(dir);
+  const root = dirname(configDir);
+  if (name(configDir) === 'config' && name(root) === '.gemini') return root;
 }
 
 export function geminiHome(env: NodeJS.ProcessEnv, platform = process.platform) {
@@ -239,7 +241,7 @@ export function geminiSetup(
   });
   status.skills = installed.every(Boolean);
   if (action !== 'remove') {
-    const root = geminiRoot(configDir) ?? join(home, '.gemini');
+    const root = geminiRoot(configDir, platform) ?? join(home, '.gemini');
     for (const folder of ['antigravity-cli/skills', 'skills']) {
       for (const [name, markdown] of skills) {
         const file = join(root, folder, name, 'SKILL.md');
@@ -300,9 +302,14 @@ export async function geminiAvailability(
   if (searchPath !== undefined) {
     const windows = process.platform === 'win32';
     const nativeList = searchPath.includes(';') || /^"?[a-z]:[\\/]/i.test(searchPath);
-    const dirs = windows
-      ? windowsPathEntries(searchPath, nativeList ? ';' : ':')
-      : searchPath.split(':');
+    if (searchPath === '' && isAgyExecutableName(executable))
+      return { available: false, ...(loginCommand && { loginCommand }) };
+    const dirs =
+      searchPath === ''
+        ? []
+        : windows
+          ? windowsPathEntries(searchPath, nativeList ? ';' : ':')
+          : searchPath.split(':');
     if (dirs.some((dir) => dir.startsWith('~') || !literalFolder(dir))) return {};
     const path = dirs.map((dir) => {
       const native = nativeShellPath(dir);
