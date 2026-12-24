@@ -15,6 +15,7 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
 import { requireProof } from './server-proof.ts';
+import { windowsPathEntries, windowsSearchPath } from './windows.ts';
 
 export { applyConfigChanges } from './config-changes.ts';
 export { answerChallenge, requireProof } from './server-proof.ts';
@@ -26,10 +27,9 @@ export function availableAgents(
 ): ('claude' | 'codex' | 'gemini')[] {
   const windows = platform === 'win32';
   const extensions = windows ? ['.exe', '.cmd', '.bat', '.com'] : [''];
-  const path = env.PATH ?? env.Path ?? '';
   const dirs = windows
-    ? path.replaceAll('"', '').split(';').filter(isAbsolute)
-    : path.split(delimiter).filter(Boolean);
+    ? windowsPathEntries(windowsSearchPath(env)).filter(isAbsolute)
+    : (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
   return (['claude', 'codex', 'gemini'] as const).filter((name) =>
     dirs.some((dir) =>
       extensions.some((extension) => {

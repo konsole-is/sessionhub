@@ -4,6 +4,7 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { InstallStatus } from '@sessionhub/protocol';
 import { availableAgents, shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { windowsPathEntries } from '@sessionhub/protocol/windows';
 import { z } from 'zod';
 import { expandHome, literalFolder, nativeShellPath } from '../config.ts';
 import { run } from '../processes/command.ts';
@@ -298,10 +299,16 @@ export async function geminiAvailability(
   let loginCommand = executable === 'agy' ? undefined : shellQuote(executable);
   if (searchPath !== undefined) {
     const windows = process.platform === 'win32';
-    const path = windows ? searchPath.replaceAll('"', '') : searchPath;
-    const dirs = windows && /^[a-z]:[\\/]/i.test(path) ? path.split(';') : path.split(':');
+    const nativeList = searchPath.includes(';') || /^"?[a-z]:[\\/]/i.test(searchPath);
+    const dirs = windows
+      ? windowsPathEntries(searchPath, nativeList ? ';' : ':')
+      : searchPath.split(':');
     if (dirs.some((dir) => dir.startsWith('~') || !literalFolder(dir))) return {};
-    env = { ...env, PATH: dirs.map((dir) => nativeShellPath(dir)).join(delimiter) };
+    const path = dirs.map((dir) => {
+      const native = nativeShellPath(dir);
+      return windows && native.includes(';') ? '"' + native + '"' : native;
+    });
+    env = { ...env, PATH: path.join(delimiter) };
     loginCommand = `env PATH=${shellQuote(searchPath)} ${shellQuote(executable)}`;
   }
   const command = loginCommand ? { loginCommand } : {};

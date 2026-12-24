@@ -6,10 +6,20 @@ import { describe, expect, it } from 'vitest';
 import {
   startedInTerminal,
   windowsJob,
+  windowsPathEntries,
   windowsProcessEnvironment,
   windowsProcesses,
   windowsProcessFolder,
 } from './windows.ts';
+
+it('splits Windows search paths only outside quotes', () => {
+  expect(windowsPathEntries('"//server/tools; bin";D:/bin')).toEqual([
+    '//server/tools; bin',
+    'D:/bin',
+  ]);
+  expect(windowsPathEntries('"/c/one two":/d/bin', ':')).toEqual(['/c/one two', '/d/bin']);
+  expect(windowsPathEntries('C:/bin;"D:/open')).toEqual(['C:/bin', '']);
+});
 
 describe('startedInTerminal', () => {
   it('takes no program that is older than the terminal, such as winlogon', () => {

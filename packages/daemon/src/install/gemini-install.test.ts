@@ -340,7 +340,7 @@ it.each([
 it.runIf(process.platform === 'win32')(
   'checks sign-in through quoted Windows PATH entries',
   async () => {
-    const dir = join(home, 'Antigravity CLI');
+    const dir = join(home, 'Antigravity; CLI');
     mkdirSync(dir);
     writeFileSync(join(dir, 'agy.cmd'), '@if "%*"=="login --status" exit /b 1\r\n@exit /b 3\r\n');
     const path = '"' + dir + '";' + home;

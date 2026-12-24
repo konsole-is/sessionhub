@@ -247,6 +247,19 @@ it('finds Antigravity in a quoted Windows PATH entry with spaces', () => {
   expect(availableAgents({ Path: ';"";"' + dir + '";' }, 'win32')).toEqual(['gemini']);
 });
 
+it('keeps a quoted semicolon in a Windows agent directory', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'Antigravity; CLI '));
+  writeFileSync(join(dir, 'agy.exe'), '', { mode: 0o700 });
+  expect(availableAgents({ Path: '"' + dir + '";' }, 'win32')).toEqual(['gemini']);
+});
+
+it('matches the case of the Windows search path used for launch', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'Antigravity '));
+  writeFileSync(join(dir, 'agy.exe'), '', { mode: 0o700 });
+  expect(availableAgents({ path: dir }, 'win32')).toEqual(['gemini']);
+  expect(availableAgents({ Path: dir, PATH: '' }, 'win32')).toEqual([]);
+});
+
 it.skipIf(process.platform === 'win32')('keeps literal quotes in Unix PATH entries', () => {
   const dir = mkdtempSync(join(tmpdir(), 'Antigravity CLI '));
   writeFileSync(join(dir, 'agy'), '', { mode: 0o700 });

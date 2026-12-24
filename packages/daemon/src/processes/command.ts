@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, resolve } from 'node:path';
-import { windowsJob } from '@sessionhub/protocol/windows';
+import { windowsJob, windowsPathEntries, windowsSearchPath } from '@sessionhub/protocol/windows';
 
 /** What to pass to `spawn` or `execFile` to run a program. */
 export interface Command {
@@ -66,15 +66,11 @@ function programFile(command: string, env: NodeJS.ProcessEnv, cwd: string): stri
   if (/[\\/]/.test(command)) return names(resolve(cwd, command)).find(isFile) ?? null;
   // A copy of process.env keeps the case of each name, and Windows writes "Path". Of two
   // such names, Node.js gives the program the first one in sorted order.
-  const name = Object.keys(env)
-    .sort()
-    .find((each) => each.toUpperCase() === 'PATH');
-  const path = (name && env[name]) ?? '';
+  const path = windowsSearchPath(env);
   const key = `${path}\0${command}`;
   const known = found.get(key);
   if (known && Date.now() - known.at < FOUND_MS && isFile(known.file)) return known.file;
-  for (const entry of path.split(';')) {
-    const folder = entry.replaceAll('"', '');
+  for (const folder of windowsPathEntries(path)) {
     if (!isAbsolute(folder)) continue;
     const file = names(join(folder, command)).find(isFile);
     if (!file) continue;

@@ -1,6 +1,28 @@
 import { createRequire } from 'node:module';
 import type * as Koffi from 'koffi';
 
+export function windowsSearchPath(env: NodeJS.ProcessEnv): string {
+  const name = Object.keys(env)
+    .sort()
+    .find((each) => each.toUpperCase() === 'PATH');
+  return (name && env[name]) ?? '';
+}
+
+export function windowsPathEntries(path: string, separator = ';'): string[] {
+  const entries: string[] = [];
+  let quoted = false;
+  let dir = '';
+  for (const char of path) {
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && char === separator) {
+      entries.push(dir);
+      dir = '';
+    } else dir += char;
+  }
+  entries.push(quoted ? '' : dir);
+  return entries;
+}
+
 /** A process of the computer. `name` is the file name of its program, without `.exe`. */
 export interface WindowsProcess {
   pid: number;
