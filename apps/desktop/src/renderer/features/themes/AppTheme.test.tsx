@@ -64,6 +64,15 @@ describe('the Themes page', () => {
     expect(saveConfig.mock.lastCall![0].theme).toEqual({ use: 'christmas', animations: false });
   });
 
+  it('says why a setting was not saved, also during a search', async () => {
+    const { user, saveConfig } = setup(withTheme({}));
+    saveConfig.mockResolvedValue({ saved: false, config: null, error: 'The disk is full.' });
+    await screen.findByRole('switch', { name: 'Animate themes' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), 'animate');
+    await user.click(screen.getByRole('switch', { name: 'Animate themes' }));
+    expect(await screen.findByText('The disk is full.')).toBeVisible();
+  });
+
   it('says what to do when the daemon is older than the app', async () => {
     const older = withTheme({});
     Reflect.deleteProperty(older, 'theme');

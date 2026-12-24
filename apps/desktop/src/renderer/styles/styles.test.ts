@@ -79,6 +79,12 @@ describe('the style files', () => {
     },
   );
 
+  it.each(files)('%s also dims the text that takes its color from the part around it', (path) => {
+    const rules = readFileSync(join(root, path), 'utf8').match(/[^{}]*\{[^{}]*\}/g) ?? [];
+    const dims = rules.filter((rule) => /\s--text:/.test(rule));
+    expect(dims.filter((rule) => !/\scolor: var\(--text\)/.test(rule))).toEqual([]);
+  });
+
   it.each(files)('%s shows text only in shades that stay readable', (path) => {
     // xterm.js raises the contrast of the terminal colors itself.
     const readable =
