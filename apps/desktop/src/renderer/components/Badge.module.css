@@ -11,6 +11,13 @@
   color: var(--text-muted);
 }
 
+.small {
+  padding: 0 5px;
+  font-size: 9px;
+  line-height: 13px;
+  text-transform: none;
+}
+
 .accent {
   color: var(--accent-text);
   border-color: var(--accent-line);
