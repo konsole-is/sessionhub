@@ -1,0 +1,53 @@
+/*
+ * A select whose open list has the style of the app. The base appearance also draws the icons
+ * of the options. The element in each selector makes it win over the class of the field.
+ */
+select.picker,
+select.picker::picker(select) {
+  appearance: base-select;
+}
+
+.picker::picker-icon {
+  display: none;
+}
+
+.picker::picker(select) {
+  margin-block: var(--space-1);
+  padding: var(--space-1);
+  border: var(--border-width) var(--border-style) var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow:
+    0 8px 24px color-mix(in srgb, var(--popup-shadow) 50%, transparent),
+    var(--glow);
+  color: var(--text);
+  /* The ::-webkit-scrollbar rules of the app do not reach this list. */
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.picker button,
+.picker option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.picker option {
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.picker option:is(:hover, :focus-visible) {
+  outline: none;
+  background: var(--accent-tint);
+}
+
+.picker option::checkmark {
+  order: 1;
+  margin-left: auto;
+  color: var(--accent-text);
+}
