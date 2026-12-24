@@ -48,7 +48,7 @@ export function AutoFixSection({ config, save, errors }: SectionProps) {
       <SettingsGroup id="review-feedback">
         <CheckSetting
           label="Send new review feedback to the session to fix"
-          hint="The agent follows your instructions and replies or asks you a question. Feedback already waiting when you turn this on stays with you."
+          hint="The agent posts replies under your account or asks you a question. Replies about merge conflicts stay in sessionhub. Only new feedback goes to the agent."
           checked={reviews.autoFix}
           error={errors['reviews.autoFix']}
           onSave={(value) => set('autoFix', value)}
@@ -61,7 +61,7 @@ export function AutoFixSection({ config, save, errors }: SectionProps) {
               value: 'idle',
               label: 'When the agent waits for input',
               description:
-                'If the agent is busy, send feedback together when its turn ends. Skip resolved threads.',
+                'Send pending feedback together when the agent’s turn ends, even if the agent is waiting for CI.',
             },
             {
               value: 'now',

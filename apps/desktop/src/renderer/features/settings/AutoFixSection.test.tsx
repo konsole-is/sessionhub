@@ -8,6 +8,20 @@ import {
 import { openSettings, rowOf } from './settingsTestSetup.tsx';
 
 describe('The review feedback of the Auto-fix tab', () => {
+  it('explains whose account posts replies before the owner enables auto-fix', async () => {
+    await openSettings('autofix', { autoFix: false });
+    expect(
+      screen.getByRole('switch', { name: 'Send new review feedback to the session to fix' }),
+    ).toHaveAccessibleDescription(/posts replies.*your account/i);
+  });
+
+  it.each(['At once', 'Codex queues'])('can set delivery after a search for %s', async (term) => {
+    const { user, saved } = await openSettings('general', { autoFix: true, sendWhen: 'idle' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), term);
+    await user.click(screen.getByRole('radio', { name: 'At once' }));
+    expect(saved().reviews.sendWhen).toBe('now');
+  });
+
   it('explains both delivery times before the owner picks one', async () => {
     await openSettings('autofix', { autoFix: true });
     expect(
