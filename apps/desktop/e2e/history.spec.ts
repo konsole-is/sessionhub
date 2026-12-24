@@ -4,9 +4,70 @@ import {
   gitRepo,
   startScriptSession,
   startTestDaemon,
+  type TestDaemon,
   waitFor,
 } from '../../../test/e2e/harness.ts';
 import { launchApp, type TestApp } from './app.ts';
+
+async function terminalColumns({ client }: TestDaemon, terminalId: string) {
+  const { cols } = await client.request('terminals.attach', { terminalId, latest: true });
+  await client.request('terminals.detach', { terminalId });
+  if (!cols || cols < 1) throw new Error('The active terminal has no width.');
+  return cols;
+}
+
+test('answer terminal queries once and return to the shell after resizing and reopening an editor', async () => {
+  const script = fileURLToPath(new URL('../../../test/e2e/terminal-screen.mjs', import.meta.url));
+  const daemon = await startTestDaemon(script);
+  let app: TestApp | undefined;
+  try {
+    const { id: sessionId } = await startScriptSession(daemon, { cwd: gitRepo(daemon, 'editor') });
+    const terminals = await daemon.client.request('terminals.list', { sessionId });
+    const terminalId = terminals.find((term) => term.kind === 'agent')!.id;
+    const columns = () => terminalColumns(daemon, terminalId);
+    app = await launchApp(daemon);
+    const page = app.window;
+    const terminal = page.getByRole('region', { name: 'Agent terminal' });
+    const screen = terminal.locator('.xterm-screen');
+    const visible = async () => {
+      const rows = await terminal.locator('.xterm-rows > div').allTextContents();
+      return rows.map((row) => row.trimEnd()).filter(Boolean);
+    };
+    const shell = (typed = '') => [
+      'fake agent ready',
+      'shell>',
+      ...(process.platform === 'win32'
+        ? ['ESC[3;7R' + typed]
+        : [
+            'ESC[3;7R',
+            expect.stringMatching(/^ESC\]11;rgb:[\da-f]{4}\/[\da-f]{4}\/[\da-f]{4}$/),
+            'ESC\\',
+            'ESC[0n' + typed,
+          ]),
+    ];
+    const editor = (typed = '') => ['editor', 'draft>', 'ESC[4;7R' + typed];
+    await expect.poll(visible).toEqual(shell());
+    await screen.click();
+    await page.keyboard.type('+');
+    await expect.poll(visible).toEqual(editor());
+    const initial = await columns();
+    await page.getByRole('separator', { name: 'Agent terminal width' }).press('Shift+ArrowLeft');
+    await expect.poll(columns).toBeLessThan(initial);
+    await expect.poll(visible).toEqual(editor());
+    await page.reload();
+    await expect.poll(visible).toEqual(editor());
+    await screen.click();
+    await page.keyboard.type('live');
+    await expect.poll(visible).toEqual(editor('live'));
+    await page.keyboard.type('-');
+    await expect.poll(visible).toEqual(shell());
+    await page.keyboard.type('done');
+    await expect.poll(visible).toEqual(shell('done'));
+  } finally {
+    await app?.close();
+    await daemon.stop();
+  }
+});
 
 test('reopen both terminal screens and keep the reading position through a resize and reset', async () => {
   test.skip(process.platform === 'win32', 'ConPTY translates the raw terminal control sequences.');
@@ -19,12 +80,7 @@ test('reopen both terminal screens and keep the reading position through a resiz
     const terminals = await client.request('terminals.list', { sessionId });
     const terminalId = terminals.find((term) => term.kind === 'agent')!.id;
     const write = (data: string) => client.request('terminals.write', { terminalId, data });
-    const columns = async () => {
-      const { cols } = await client.request('terminals.attach', { terminalId, latest: true });
-      await client.request('terminals.detach', { terminalId });
-      if (!cols || cols < 1) throw new Error('The active terminal has no width.');
-      return cols;
-    };
+    const columns = () => terminalColumns(daemon, terminalId);
     app = await launchApp(daemon);
     const page = app.window;
     const terminal = page.getByRole('region', { name: 'Agent terminal' });

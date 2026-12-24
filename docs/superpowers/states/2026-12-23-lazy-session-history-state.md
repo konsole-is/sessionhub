@@ -49,3 +49,5 @@ When trimming split a string terminator between ESC and the backslash, replay fo
 If a program sent a backspace between ESC and the next part of a command, reopening could print the rest of the command as text. The daemon now preserves the unfinished command and applies the cursor move once.
 
 A reset or scrollback clear during a history read could leave a launch-task jump pointing at the old screen. The desktop now stops that jump and lets a new one search the replacement screen.
+
+The new Electron test runs on both Linux and Windows CI. A test program asks for the cursor position before the app opens and again in a full-screen editor. It prints each reply so the test can detect missing or repeated answers across a resize, reload and return to the shell. Unix also checks the order of the background color and status replies. On Linux, a separate comparison with an uninterrupted session matched all 27 visible rows. Selection and link targets survived paging through 500 lines.
