@@ -43,6 +43,10 @@ export function followTheme(theme: ThemeRegistration): ThemeRegistration {
   return {
     ...theme,
     name: THEME,
+    colors: {
+      ...theme.colors,
+      'editor.foreground': follow(theme.colors?.['editor.foreground'] ?? '#dbd7ca'),
+    },
     tokenColors: theme.tokenColors?.map((rule) => ({
       ...rule,
       settings: {

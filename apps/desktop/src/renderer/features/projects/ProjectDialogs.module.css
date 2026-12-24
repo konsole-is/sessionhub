@@ -37,7 +37,7 @@
   padding: 0 12px;
   border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--panel-fill);
   color: var(--text);
   font: inherit;
   font-size: var(--text-md);
@@ -45,14 +45,12 @@
 
 .field select {
   padding-right: 28px;
-  background: var(--bg)
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%23a0a0a8' stroke-width='1.6'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E")
-    no-repeat right 10px center;
+  background: var(--panel-fill) var(--select-arrow) no-repeat right 10px center;
   appearance: none;
 }
 
 .field input:focus-visible,
 .field select:focus-visible {
-  border-color: var(--accent-line);
-  outline: none;
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }

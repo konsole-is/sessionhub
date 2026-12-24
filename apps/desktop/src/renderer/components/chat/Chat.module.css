@@ -125,7 +125,8 @@
   border-radius: calc(var(--radius-lg) * 2.2);
 }
 .field:focus-within {
-  border-color: var(--accent);
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 .field textarea {
   min-width: 0;

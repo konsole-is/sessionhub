@@ -52,7 +52,7 @@
   padding: 6px var(--space-3);
   border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--panel-fill);
   color: var(--text-muted);
   cursor: pointer;
 }
@@ -303,7 +303,7 @@ button.section {
   padding: 2px var(--space-2);
   border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--panel-fill);
   color: var(--text-dim);
   font-size: var(--text-xs);
   cursor: pointer;
@@ -390,7 +390,7 @@ button.section {
   height: 22px;
   border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--panel-fill);
   color: var(--accent-text);
 }
 

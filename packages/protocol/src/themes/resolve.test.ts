@@ -70,6 +70,26 @@ describe('resolveTheme', () => {
     expect(values.base).toMatchObject({ text: '#ededf0', 'surface-hover': '#1f1f23' });
   });
 
+  it('takes a border color of its own on the ground of Midnight', () => {
+    const { values } = resolveTheme({
+      ...midnight,
+      sections: { dialogs: { border: { ...midnight.base.border, color: '#ff0000' } } },
+    });
+    expect(values.base['border-strong']).toBe('#34343b');
+    expect(rgb(values.dialogs['border-strong']!)[0]).toBeGreaterThan(200);
+  });
+
+  it('keeps the gradient of the panels where the section has another background', () => {
+    const { values } = resolveTheme({
+      ...midnight,
+      sections: {
+        sidebar: { background: '#151518', panel: { angle: 90, stops: ['#101020', '#201010'] } },
+      },
+    });
+    expect(values.sidebar['panel-fill']).toBe('linear-gradient(90deg, #101020, #201010)');
+    expect(values.sidebar.ground).toBe('#151518');
+  });
+
   it('paints terminals in one color when the app has a gradient', () => {
     const { values } = resolveTheme(
       withBase({ background: { angle: 0, stops: ['#101020', '#201010'] } }),

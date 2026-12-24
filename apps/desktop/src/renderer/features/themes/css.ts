@@ -11,6 +11,13 @@ import { builtInDrawings } from './drawings.ts';
 const image = (svg: string, opacity: number) =>
   `url("data:image/svg+xml,${encodeURIComponent(svg.replace('<svg ', `<svg opacity="${opacity}" `))}")`;
 
+/** The arrow of a select. An image takes no color from the page, so each place has its own. */
+const arrow = (color: string) =>
+  image(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="${color}" stroke-width="1.6"><path d="M4 6l4 4 4-4"/></svg>`,
+    1,
+  );
+
 function layer({ place, drawing, opacity, height = 100, offset = 0 }: Scene): string[] {
   if (!Object.hasOwn(builtInDrawings, drawing)) return [];
   const svg = builtInDrawings[drawing]!;
@@ -42,7 +49,10 @@ function sceneCss(theme: Theme, scope: string): string[] {
 export function themeCss(theme: Theme, scope = ':root'): string {
   const { values } = resolveTheme(theme);
   const block = (selector: string, place: Place) =>
-    `${selector}{${Object.entries(values[place])
+    `${selector}{${Object.entries({
+      ...values[place],
+      'select-arrow': arrow(values[place]['text-muted']!),
+    })
       .map(([name, value]) => `--${name}:${value}`)
       .join(';')}}`;
   return [
