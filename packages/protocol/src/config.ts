@@ -285,7 +285,7 @@ export const configSchema = z.preprocess(
      * the owner types it. The daemon does not read it.
      */
     prompts: z.array(z.object({ name: z.string(), text: z.string() })).default([]),
-    /** How the app looks. The daemon does not read it. */
+    /** How the app looks. */
     theme: themeSettingsSchema,
     /** Where new sessions in a git repository start. */
     worktrees: z

@@ -26,6 +26,8 @@ const NOTIFICATIONS: NotificationName[] = [
   'terminal.exit',
   'git.alert',
   'session.alert',
+  'theme.proposed',
+  'theme.ended',
 ];
 
 /**

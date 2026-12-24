@@ -162,8 +162,8 @@ const each = <K extends string, T>(names: readonly K[], reader: Reader<T>) =>
 /**
  * Reads a theme from a file or from an agent. `fallback` gives every value that is missing or
  * wrong, so changes on top of a theme are read with that theme as the fallback. A look of a section
- * falls back to the base of the result. Nothing in the result can end the CSS value that it is
- * written into.
+ * falls back to the base of the result, and null in its place removes the one of `fallback`.
+ * Nothing in the result can end the CSS value that it is written into.
  */
 export function readTheme(value: unknown, fallback: Theme): ReadTheme {
   const problems: string[] = [];
@@ -204,6 +204,10 @@ export function readTheme(value: unknown, fallback: Theme): ReadTheme {
   );
   for (const id of sectionIds) {
     if (read[id] === undefined) continue;
+    if (read[id] === null) {
+      delete sections[id];
+      continue;
+    }
     const own = fallback.sections[id];
     const path = `sections.${id}`;
     const changed = {

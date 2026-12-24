@@ -17,6 +17,7 @@ import {
 } from 'electron';
 import {
   RpcError,
+  type ThemeProposal,
   speechModelIds,
   type GitAlert,
   type Notifications,
@@ -27,7 +28,7 @@ import {
 import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
-import { themeSettingsSchema, type ThemeSettings } from '@sessionhub/protocol/themes';
+import { themeSettingsSchema, type Theme, type ThemeSettings } from '@sessionhub/protocol/themes';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
@@ -38,6 +39,8 @@ import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
 import { saveConfig } from './save-config.ts';
+import { ThemeTrials } from './theme-trial.ts';
+import { openThemeWindow } from './theme-window.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 import { isTourUrl } from './page-url.ts';
@@ -105,6 +108,8 @@ let panelWindow: BrowserWindow | null = null;
  */
 let daemonTheme: ThemeSettings | null = null;
 const themeSettings = () => daemonTheme ?? readThemeSettings();
+/** The look that the owner tries now. */
+let triedTheme: Theme | null = null;
 
 function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
@@ -370,6 +375,10 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   ipcMain.on(channels.startTheme, (event) => {
     event.returnValue = isAppPage(event.senderFrame?.url ?? '') ? themeSettings() : null;
   });
+  ipcMain.on(channels.themeTrial, (event) => {
+    if (triedTheme && isAppPage(event.senderFrame?.url ?? ''))
+      event.reply(channels.themeTrial, triedTheme, false);
+  });
   handle(channels.clipboardRead, () => clipboard.readText());
   handle(channels.clipboardWrite, (_event, text: string) => clipboard.writeText(text));
   handle(
@@ -534,8 +543,19 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of the configuration asks again.
         });
     };
+    const trials = new ThemeTrials({
+      canShow: () => !!mainWindow?.isVisible() && !mainWindow.isMinimized(),
+      open: (proposal) => openThemeWindow(mainWindow!, proposal),
+      look: (theme, kept) => {
+        triedTheme = theme;
+        broadcast(channels.themeTrial, theme, kept);
+        if (kept) syncBackground();
+      },
+      send: (proposalId, answer) => connection.request('theme.answer', { proposalId, answer }, 0),
+    });
     connection.on('state', (state) => {
       broadcast(channels.connection, state);
+      if (state !== 'connected') trials.end();
       if (state === 'connected') {
         syncBackground();
         syncGit();
@@ -543,6 +563,9 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       }
     });
     connection.on('notification', (name, params) => {
+      if (name === 'theme.proposed') return void trials.propose(params as ThemeProposal);
+      if (name === 'theme.ended')
+        return trials.end((params as Notifications['theme.ended']).proposalId);
       broadcast(channels.notification, name, params);
       if (name === 'changed') {
         const { topic, sessionId } = params as Notifications['changed'];

@@ -1,4 +1,4 @@
-import { builtInThemes } from '@sessionhub/protocol/themes';
+import { builtInThemes, themeSettingsSchema } from '@sessionhub/protocol/themes';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import { startTour } from './start-tour.ts';
 // jsdom has no canvas, so xterm.js cannot draw.
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
+    options = {};
     buffer = { active: { type: 'normal' }, onBufferChange() {} };
     loadAddon() {}
     open() {}
@@ -40,7 +41,7 @@ vi.mock('../../load-page.ts', () => ({ loadPage: vi.fn() }));
 /** A live bridge that keeps the path of every call, and the listeners that the page gave it. */
 function liveBridge() {
   const calls: string[] = [];
-  const listeners: Record<string, (value?: unknown) => void> = {};
+  const listeners: Record<string, (...values: unknown[]) => void> = {};
   const record = (target: object, path: string): object =>
     new Proxy(target, {
       get(from, key) {
@@ -57,6 +58,9 @@ function liveBridge() {
     });
   return { bridge: record(createFakeBridge().bridge, '') as Bridge, calls, listeners };
 }
+
+const theme = (id: string) => builtInThemes.find((known) => known.id === id)!;
+const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
 
 const card = (stop: number) =>
   screen.findByRole('dialog', { name: sessionsTour.stops[stop]!.title });
@@ -80,7 +84,7 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   storage.setItem('sessionhub.lastSession', 'live-session');
   document.body.innerHTML = '<div id="root"></div>';
   const live = liveBridge();
-  live.bridge.startTheme = { use: 'phosphor', animations: true };
+  live.bridge.startTheme = themeSettingsSchema.parse({ use: 'phosphor' });
 
   await act(() => {
     const started = startTour('sessions', live.bridge);
@@ -93,9 +97,15 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   const last = await card(sessionsTour.stops.length - 1);
 
   // The page has the theme of the user, also after the demo gave its configuration.
-  expect(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()).toBe(
-    builtInThemes.find(({ id }) => id === 'phosphor')!.base.accent,
-  );
+  expect(accent()).toBe(theme('phosphor').base.accent);
+  // A look that an agent proposes shows in the tour too, and stays when the user keeps it.
+  act(() => live.listeners.onThemeTrial!(theme('neon'), false));
+  expect(accent()).toBe(theme('neon').base.accent);
+  act(() => live.listeners.onThemeTrial!(null, false));
+  expect(accent()).toBe(theme('phosphor').base.accent);
+  act(() => live.listeners.onThemeTrial!(theme('neon'), false));
+  await act(async () => live.listeners.onThemeTrial!(null, true));
+  expect(accent()).toBe(theme('neon').base.accent);
   // The app of the tour stored the demo session that it shows, and the live storage kept its own.
   await waitFor(() =>
     expect(window.localStorage.getItem('sessionhub.lastSession')).toMatch(/^demo-/),
@@ -108,6 +118,7 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
       'appWindow.onMaximized',
       'onShowSession',
       'onLeaveTour',
+      'onThemeTrial',
     ]),
   );
 

@@ -36,6 +36,8 @@ To keep an original sketch for reference, open the project's **Artifacts** tab a
 
 Open **Settings** > **Themes** to change how sessionhub looks. Each theme shows a small picture of the app. Click **Apply** to change every window at once. Christmas has snow and other moving drawings. Turn off **Animate themes** to hide the drawings of every theme.
 
+You can also ask the agent in a session for a look, for example "make the sidebar dark green and square off the corners". The whole app then shows that look, and a small window asks if you want to keep it. If you do not click **Keep** within 10 seconds, the look you had comes back by itself. So a look that hides half of the app cannot lock you out.
+
 sessionhub picks the text colors itself, so that text stays readable in each theme. If you want the default look back, run `sessionhub theme reset` in a terminal.
 
 ## Supported agents

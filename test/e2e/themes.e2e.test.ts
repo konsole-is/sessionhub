@@ -1,0 +1,52 @@
+import type { ThemeAnswer, ThemeProposal } from '@sessionhub/protocol';
+import { expect, it } from 'vitest';
+import {
+  agentScript,
+  gitRepo,
+  saveLogOnFailure,
+  startScriptSession,
+  startTestDaemon,
+} from './harness.ts';
+
+it('stores a look that an agent proposes only when the owner keeps it', async ({ task }) => {
+  const daemon = await startTestDaemon();
+  try {
+    const { client } = daemon;
+    const session = await startScriptSession(daemon, {
+      cwd: gitRepo(daemon, 'widgets'),
+      title: 'Restyle',
+    });
+    let press: ThemeAnswer = 'change-back';
+    const proposals: ThemeProposal[] = [];
+    client.on('theme.proposed', (proposal) => {
+      proposals.push(proposal);
+      const answer = (value: ThemeAnswer) =>
+        client.request('theme.answer', { proposalId: proposal.id, answer: value });
+      void answer('shown').then(() => answer(press));
+    });
+    const used = async () => (await client.request('config.get', {})).theme.use;
+    const agent = await agentScript(daemon, session.id);
+    try {
+      const changes = { name: 'Deep water', base: { accent: '#4cc9f0' } };
+      expect(JSON.parse(await agent.call('read_theme', {})).in_use.id).toBe('midnight');
+      expect(await agent.call('propose_theme', { changes })).toContain('changed it back');
+      expect(proposals[0]).toMatchObject({ session: 'Restyle', theme: { name: 'Deep water' } });
+      expect(await used()).toBe('midnight');
+
+      await expect(
+        agent.call('propose_theme', { changes: { base: { accent: 'blue' } } }),
+      ).rejects.toThrow('base.accent must be a color');
+      expect(proposals).toHaveLength(1);
+
+      press = 'keep';
+      expect(await agent.call('propose_theme', { changes })).toContain('kept the look');
+      expect(await used()).toBe('kept');
+      expect(JSON.parse(await agent.call('read_theme', {})).in_use).toMatchObject(changes);
+    } finally {
+      await agent.close();
+    }
+  } finally {
+    saveLogOnFailure(daemon, task);
+    await daemon.stop();
+  }
+});

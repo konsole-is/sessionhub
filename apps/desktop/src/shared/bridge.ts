@@ -9,7 +9,7 @@ import type {
   SessionAlert,
   SpeechModelId,
 } from '@sessionhub/protocol';
-import type { ThemeSettings } from '@sessionhub/protocol/themes';
+import type { Theme, ThemeSettings } from '@sessionhub/protocol/themes';
 
 export type NoticeSource =
   | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry' | 'entries'>)
@@ -140,6 +140,11 @@ export interface Bridge {
   /** The owner clicked a notification during a tour, whose page cannot show it. */
   onLeaveTour(listener: () => void): () => void;
   speech: SpeechBridge;
+  /**
+   * Gives the look that the owner tries, also one from before the call, and null when the trial
+   * ends. `kept` tells that the look is in the configuration now.
+   */
+  onThemeTrial(listener: (theme: Theme | null, kept: boolean) => void): () => void;
   alerts: {
     showInbox(): void;
     onInbox(listener: (items: Notice[], open?: boolean) => void): () => void;
@@ -205,4 +210,6 @@ export const channels = {
   alertOpen: 'sessionhub:alert-open',
   /** The main process asks a window to play the sound of a notification. */
   alertPlaySound: 'sessionhub:alert-play-sound',
+  /** The main process gives every window the look that the owner tries. A new page asks for it. */
+  themeTrial: 'sessionhub:theme-trial',
 } as const;

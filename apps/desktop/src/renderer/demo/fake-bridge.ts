@@ -107,6 +107,7 @@ export function createFakeBridge({
       },
       requestMicrophone: async () => true,
     },
+    onThemeTrial: none,
     alerts: {
       showInbox: () => {},
       onInbox: () => () => {},

@@ -22,6 +22,11 @@ export async function showTour(id: TourId, live: Bridge): Promise<void> {
     ...bridge,
     platform: live.platform,
     startTheme,
+    // The configuration of the demo never gets a look that the user kept, so the tried one stays.
+    onThemeTrial: (listener) =>
+      live.onThemeTrial((theme, kept) => {
+        if (!kept) listener(theme, kept);
+      }),
     appWindow: live.appWindow,
     alerts: { ...bridge.alerts, onPlaySound: live.alerts.onPlaySound },
   });
