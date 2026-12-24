@@ -1048,8 +1048,8 @@ const commandShells = new Set([...blockShells, 'zsh', 'csh', 'tcsh', 'fish']);
 function shellScript(shell: string, words: string[], index: number) {
   const scripts: string[] = [];
   let commandString = false;
-  let expandAliases = false;
-  while (words[index]?.startsWith('-')) {
+  let expandAliases: boolean | undefined;
+  while (words[index]?.startsWith('-') || (shell === 'bash' && words[index] === '+O')) {
     const option = words[index++]!;
     if (option === '--') break;
     if (option === '--help' || option === '--version') return;
@@ -1058,10 +1058,12 @@ function shellScript(shell: string, words: string[], index: number) {
       (option === '--posix' || (option === '-o' && words[index] === 'posix'))
     ) {
       scripts.push('set -o posix');
-      expandAliases = true;
+      expandAliases ??= true;
     }
-    if (shell === 'bash' && option === '-O' && words[index] === 'expand_aliases')
-      expandAliases = true;
+    if (shell === 'bash' && (option === '-O' || option === '+O')) {
+      if (words[index++] === 'expand_aliases') expandAliases = option === '-O';
+      continue;
+    }
     if (shell === 'fish') {
       if (option === '--no-execute' || /^-[Nil]*n/.test(option)) return;
       const flag = /^(?:-[Nil]*[cC]|--(?:init-)?command(?:=|$))/.exec(option)?.[0];
@@ -1077,6 +1079,7 @@ function shellScript(shell: string, words: string[], index: number) {
       continue;
     }
     if (!/^-[a-zA-Z]+$/.test(option)) continue;
+    if (shell === 'bash' && option.includes('i')) expandAliases ??= true;
     if (option.includes('n')) return;
     if (option.includes('c')) commandString = true;
   }

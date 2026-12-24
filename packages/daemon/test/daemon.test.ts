@@ -1706,6 +1706,7 @@ describe('daemon over its socket', () => {
       agents: {
         codex: { command, resume: null },
         custom: { command, resume: null },
+        interactive: { command: `bash -ic '${command}'`, resume: null },
         conditional: {
           command: 'alias agy=codex\ntest -n "$RUN" && unalias agy\nagy',
           resume: null,
@@ -1716,6 +1717,7 @@ describe('daemon over its socket', () => {
     const check = (profile: string) => client.request('install.status', { profile });
     expect(await check('codex')).toMatchObject([{ agent: 'codex' }]);
     expect(await check('custom')).toEqual([]);
+    expect(await check('interactive')).toEqual([]);
     expect(await check('conditional')).toMatchObject([
       { configDir: '', problem: expect.stringContaining('--config-dir') },
     ]);

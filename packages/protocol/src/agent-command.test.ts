@@ -803,6 +803,19 @@ it('respects disabled Bash alias expansion in a launch profile', () => {
   expect(isAgyCommand("bash -c 'shopt -s expand_aliases\n" + script + "'")).toBe(false);
 });
 
+it.each(['-ic', '-i -c', '-ci', '-lic'])('expands interactive Bash aliases with %s', (flags) => {
+  expect(isAgyCommand('bash ' + flags + " 'alias agy=codex\nagy'")).toBe(false);
+  expect(isAgyCommand('bash ' + flags + " 'alias run=agy\nrun'")).toBe(true);
+});
+
+it('honours explicit alias settings over the interactive Bash default', () => {
+  const script = "'alias agy=codex\nagy'";
+  expect(isAgyCommand('bash +O expand_aliases -ic ' + script)).toBe(true);
+  expect(isAgyCommand('bash -i +O expand_aliases -c ' + script)).toBe(true);
+  expect(isAgyCommand("bash -ic 'shopt -u expand_aliases\nalias agy=codex\nagy'")).toBe(true);
+  expect(isAgyCommand('bash --noprofile -c ' + script)).toBe(true);
+});
+
 it('does not assume a cleared home or expand a quoted tilde', () => {
   expect(agyCommand('HOME=/work exec -c agy')).toEqual({ home: null });
   expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other' });
