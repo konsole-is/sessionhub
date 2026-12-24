@@ -321,7 +321,7 @@ A theme is data: a base look, a look for each section of the app, the colors of 
 
 `ThemeStyles` (`src/renderer/features/themes/`) writes the values as custom properties on the page and on each element with a `data-section` attribute. When you write styles for a component, take every color, border, corner and font from these properties. Use `--accent-text` and the like for text, `--accent` for dots, borders and fills, and `--on-accent` for text on such a fill. A test fails when a style file holds a fixed color. A part that does not draw with CSS, such as a terminal or a diagram, reads the values with `token` and draws again on `onThemeChange`.
 
-The `theme` setting of the configuration names the theme in use. A value that cannot be read takes its default, so that a theme never makes the file invalid. `AppTheme` shows the page in that theme. The main process reads the same setting from the file. It gives the setting to the page before the page draws, and it keeps the color of the window behind the page the same as the theme. `sessionhub theme reset` goes back to Midnight.
+The `theme` setting of the configuration names the theme in use. A value that cannot be read takes its default, so that a theme never makes the file invalid. `AppTheme` shows the page in that theme. The main process gives the setting to the page before the page draws, and it keeps the color of the window behind the page the same as the theme. It reads the file only until the daemon answers, because the daemon keeps its configuration while the file is broken. `sessionhub theme reset` goes back to Midnight.
 
 A drawing of a theme is an SVG image in the background of a section. An image runs no scripts and loads no files. The contrast rule does not count drawings.
 

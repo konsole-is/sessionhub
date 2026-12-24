@@ -132,7 +132,7 @@ export interface Bridge {
    * main process, which asks the owner in a native dialog first when a command setting changed.
    */
   saveConfig(config: Config): Promise<SaveConfigResult>;
-  /** The theme settings of the configuration file when the page started, or null when unknown. */
+  /** The theme settings that the app knew when the page started, or null when unknown. */
   startTheme: ThemeSettings | null;
   /** Brings the main window forward and shows a session in it. */
   showSession(sessionId: string): Promise<void>;
