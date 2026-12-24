@@ -343,6 +343,39 @@ describe('the theme editor', () => {
     expect(saveConfig).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['changed', [own('ocean', { corners: 0 })], ['ocean', 'ocean 2']],
+    ['was deleted', [], ['ocean']],
+  ])('saves a new theme when the edited one %s in the meantime', async (what, now, names) => {
+    const { client, press, stored } = setup(withTheme({ saved: [own('ocean')] }));
+    await press('Edit ocean');
+    setColor('Accent', '#00ff00');
+    act(() => client.setQueryData(keys.config, withTheme({ saved: now })));
+    expect(
+      await screen.findByText(new RegExp(`“ocean” ${what} after you opened it`)),
+    ).toBeVisible();
+    await press('Save and apply');
+    const { saved, use } = stored();
+    expect(saved.map((theme) => theme.name)).toEqual(names);
+    expect(saved.slice(0, -1)).toEqual(now);
+    expect(saved.at(-1)).toMatchObject({ id: use, base: { accent: '#00ff00' } });
+  });
+
+  it('does not save over a theme that changed while the save waited', async () => {
+    const { press, saveConfig, user } = setup(withTheme({ saved: [own('ocean')] }));
+    const end = holdSave(saveConfig);
+    await press('Notifications');
+    await user.click(await screen.findByRole('switch', { name: 'Play a sound' }));
+    await press('Themes');
+    await press('Edit ocean');
+    setColor('Accent', '#00ff00');
+    await press('Save');
+    end({ saved: true, config: withTheme({ saved: [own('ocean', { corners: 0 })] }) });
+    expect(await screen.findByRole('button', { name: 'Save as a new theme' })).toBeEnabled();
+    expect(screen.getByLabelText('Accent')).toHaveValue('#00ff00');
+    expect(saveConfig).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the shade that code gets in Changes', async () => {
     const { press } = setup(withTheme({}));
     await press('Customize Midnight');
