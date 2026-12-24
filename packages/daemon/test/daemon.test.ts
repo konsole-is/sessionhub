@@ -1819,6 +1819,10 @@ describe('daemon over its socket', () => {
     await setConfig({
       agents: {
         work: { command: `${variable}="${work}" agy --server`, resume: null },
+        chained: {
+          command: `bash -c 'HOME="${slashed(work)}" ${variable}=~/account agy --server'`,
+          resume: null,
+        },
         split: {
           command: `env -S '${variable}="${slashed(work)}" FLAG=1' agy --server`,
           resume: null,
@@ -1858,6 +1862,11 @@ describe('daemon over its socket', () => {
     expect(await client.request('install.run', target)).toMatchObject({ ...target, hooks: true });
     expect(await check('work')).toMatchObject([{ ...target, hooks: true }]);
     expect(await check('split')).toMatchObject([{ ...target, hooks: true }]);
+    const account = { ...target, configDir: join(work, 'account', '.gemini', 'config') };
+    expect(await check('chained')).toMatchObject([{ ...account, hooks: false }]);
+    await client.request('install.run', account);
+    expect(await check('chained')).toMatchObject([{ ...account, hooks: true }]);
+    expect(existsSync(join(home, 'account', '.gemini'))).toBe(false);
     expect(existsSync(join(home, '.gemini'))).toBe(false);
     for (const name of [
       'dynamic',

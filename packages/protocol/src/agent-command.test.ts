@@ -1217,6 +1217,31 @@ it('clears inherited Gemini paths when env groups the reset with other flags', (
   expect(agyCommand('env -v -C/dir agy')).toStrictEqual(agyCommand('agy'));
 });
 
+it('expands a tilde against an earlier HOME in the same launch', () => {
+  expect(agyCommand('HOME=/work HOME=~/account agy')).toEqual({ home: '/work/account' });
+  expect(agyCommand('HOME=/work FLAG=1 HOME=~ agy', 'dash')?.home).toBe('/work');
+  expect(agyCommand('HOME=~/work HOME=~/one HOME=~/two agy')?.home).toBe('~/work/one/two');
+  expect(agyCommand('run() { agy; }; HOME="/work home" HOME=~/account run')?.home).toBe(
+    '/work home/account',
+  );
+  expect(agyCommand("HOME=/work HOME=~/account bash -c 'agy'")?.home).toBe('/work/account');
+  expect(agyCommand('HOME=/work USERPROFILE=~/profile agy', 'bash', 'USERPROFILE')?.home).toBe(
+    '/work/profile',
+  );
+  expect(agyCommand('HOME=/work PATH=~/bin agy')?.searchPath).toBe('/work/bin');
+  expect(agyCommand("HOME=/work HOME='~/account' agy")?.home).toBeNull();
+  expect(agyCommand("HOME='~/work' HOME=~/account agy")?.home).toBeNull();
+});
+
+it('keeps shell tilde expansion separate from env arguments and declarations', () => {
+  expect(agyCommand('env HOME=/work HOME=~/account agy')?.home).toBe('~/account');
+  expect(agyCommand('HOME=/work env HOME=~/account agy')?.home).toBe('~/account');
+  expect(agyCommand('declare -gx HOME=/work HOME=~/account; agy')?.home).toBe('~/account');
+  expect(
+    agyCommand('USERPROFILE=/work USERPROFILE=~/profile agy', 'bash', 'USERPROFILE')?.home,
+  ).toBe('~/profile');
+});
+
 it('requires an unquoted tilde and separator before expanding the Gemini home', () => {
   for (const value of ['~"/work"', "~'/'work", '~\\/work', '~""'])
     expect(agyCommand(`HOME=${value} agy`)).toEqual({ home: null });

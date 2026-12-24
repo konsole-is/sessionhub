@@ -257,20 +257,29 @@ function scanAgy(
       return;
     }
     if (parsed.arithmetic.some((expression) => arithmeticWrite.test(expression))) scope.home = null;
-    const value = (i: number) => {
-      const home = assignedHome(command, parsed.spans[i]!, words[i]!, variable);
-      return home?.startsWith('~') && scope.home !== undefined ? null : home;
+    const value = (i: number, key = variable, base?: Home) => {
+      const home = assignedHome(command, parsed.spans[i]!, words[i]!, key);
+      if (!home?.startsWith('~')) return home;
+      if (base === undefined) return scope.home === undefined ? home : null;
+      if (base === null || (shell !== 'bash' && !bourneShells.has(shell))) return null;
+      return base + home.slice(1);
     };
     let index = 0;
     let assigned: Home;
+    let tildeBase: Home;
     while (index < words.length) {
       const word = words[index]!;
       const update = bashOrZsh(shell) && assignmentUpdate.exec(word)?.[1];
       if (!update && !assignment.test(word)) break;
       if (update === variable) assigned = null;
-      if (word.startsWith(variable + '=')) assigned = scope.attributed ? null : value(index);
+      if (update === 'HOME') tildeBase = null;
+      if (word.startsWith(variable + '='))
+        assigned = scope.attributed ? null : value(index, variable, tildeBase);
+      if (word.startsWith('HOME='))
+        tildeBase = variable === 'HOME' ? assigned : value(index, 'HOME', tildeBase);
       index++;
     }
+    const prefixEnd = index;
     let allowAlias = true;
     if (shell === 'zsh')
       while (zshPrefixes.has(words[index] ?? '')) {
@@ -546,7 +555,12 @@ function scanAgy(
       }
       if (program === 'unsetenv') scope.home = null;
     }
-    const result = agentCommand(command, 'agy', parsed, variable, scope.posix, scope.home === null);
+    const result = agentCommand(command, 'agy', parsed, variable, {
+      prefixEnd,
+      assigned,
+      posix: scope.posix,
+      unknownHome: scope.home === null,
+    });
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
@@ -1288,17 +1302,22 @@ function agentCommand(
   agent: string,
   { shell, words, spans }: ReturnType<typeof shellWords>,
   variable: string,
-  posix: boolean | null = false,
-  unknownHome = false,
+  prefix?: {
+    prefixEnd: number;
+    assigned: string | null | undefined;
+    posix?: boolean | null;
+    unknownHome: boolean;
+  },
 ) {
+  const { posix = false, unknownHome = false, prefixEnd = 0 } = prefix ?? {};
   const resetHome = agent === 'agy' ? null : `~/.${agent}`;
   let foreground: string | undefined;
-  let home: string | null | undefined;
+  let home = prefix?.assigned;
   let changesHome = false;
   let zshModifiers = shell === 'zsh' && agent === 'agy';
   let env = false;
   let exec = false;
-  for (let index = 0; index < words.length; index++) {
+  for (let index = prefixEnd; index < words.length; index++) {
     let word = words[index]!;
     const flags = env && /^-[iv]+(?=[uCaPS]|$)/.exec(word)?.[0];
     if (flags) {
