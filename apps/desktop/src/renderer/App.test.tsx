@@ -6260,7 +6260,13 @@ describe('Back from a phase or review', () => {
 });
 
 describe('Back in filtered views', () => {
-  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  beforeEach(() => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
   it('restores a Settings search after opening the already selected section', async () => {
     setup([session()], { 'config.get': () => defaultConfig() });
     const user = userEvent.setup();
