@@ -1,10 +1,14 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { prNode } from '../../test/github-answers.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
+import { openDatabase } from '../store/db.ts';
+import { Store } from '../store/store.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
@@ -85,8 +89,11 @@ class FakeHost extends EventEmitter {
  * a running agent until the test reopens it. Each session in `copies` holds a copy of the
  * review thread T1.
  */
-function setup(sessions: Array<{ id: string; parentId?: string }>, copies: string[]) {
-  const store = memoryStore();
+function setup(
+  sessions: Array<{ id: string; parentId?: string }>,
+  copies: string[],
+  store = memoryStore(),
+) {
   for (const { id, parentId = null } of sessions) {
     const cwd = tmpdir();
     store.insertSession(sessionRecord({ id, parentId, cwd, state: 'idle', needsReopen: true }));
@@ -1195,6 +1202,48 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(operations()).toEqual([]);
   });
 
+  it.each(['git.ask', 'threads.reply'])(
+    'keeps a discussion closed when a private %s follow-up arrives late',
+    async (method) => {
+      const { threads, store, reviews, reopen, sessionService, copyOf } = withItem(
+        [{ id: 'A' }],
+        ['A'],
+      );
+      reopen('A');
+      const id = copyOf['A']!;
+      const started = Promise.withResolvers<void>();
+      const ack = Promise.withResolvers<boolean>();
+      sessionService.setInbox('A', {
+        open: async () => ({
+          send: async () => {
+            started.resolve();
+            return ack.promise;
+          },
+          close: vi.fn(),
+        }),
+      });
+      store.openDiscussion(KEY, 'T1', 1);
+      const send = () =>
+        method === 'threads.reply'
+          ? threads.reply(id, 'Why?')
+          : threads.ask({
+              sessionId: 'A',
+              key: KEY,
+              entry: { kind: 'thread', id: 'T1' },
+              body: 'Why?',
+              fix: false,
+            });
+      const request = send();
+      await started.promise;
+      reviews.resolveDiscussion(KEY, 'T1');
+      ack.resolve(true);
+      await request;
+      expect(store.hasDiscussion(KEY, 'T1')).toBe(false);
+      await send();
+      expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
+    },
+  );
+
   describe.each(['manual', 'automatic'])('%s fix before acknowledgment', (mode) => {
     function handoff() {
       const fixture = withItem([{ id: 'A' }], ['A']);
@@ -1265,6 +1314,52 @@ describe('ThreadService.ask from the Git tab', () => {
         ]);
       },
     );
+
+    it('routes a reply after a lost acknowledgment and a daemon restart', async () => {
+      const { started, ack, send, id, store } = handoff();
+      const request = send();
+      await started;
+      ack.reject(new Error('lost acknowledgment'));
+      if (mode === 'manual') await expect(request).rejects.toThrow('Could not confirm delivery');
+      else expect(await request).toEqual(new Map());
+      const dir = mkdtempSync(join(tmpdir(), 'sessionhub-fix-'));
+      const file = join(dir, 'store.sqlite');
+      store.db.prepare('VACUUM INTO ?').run(file);
+      store.db.close();
+      const restored = new Store(openDatabase(file));
+      try {
+        const { threads, queries, mutations } = setup([], [], restored);
+        expect(restored.getThread(id)?.fix).toBe(false);
+        await expect(threads.agentReply('B', id, 'Wrong session.', true)).rejects.toThrow(
+          'another session',
+        );
+        if (mode === 'automatic') {
+          expect(restored.hostSends(true).get(KEY)).toContain('C1');
+          expect(restored.hostSends().get(KEY)).toBeUndefined();
+        }
+        await threads.agentReply('A', id, 'Done.', true);
+        expect(queries.filter((q) => q.includes('addPullRequestReviewThreadReply'))).toHaveLength(
+          1,
+        );
+        expect(mutations[0]?.body).toBe(
+          (mode === 'manual' ? '[Claude]' : '[Claude Autofix]') + '\n\nDone.',
+        );
+        expect(restored.getThread(id)).toMatchObject({ fix: false, resolved: true });
+        expect(restored.getThread(id)?.messages.map((m) => m.author)).toEqual([
+          'host',
+          'you',
+          'agent',
+        ]);
+        if (mode === 'automatic') expect(restored.hostSends().get(KEY)).toContain('C1');
+        await threads.agentReply('A', id, 'Local update.', false);
+        expect(queries.filter((q) => q.includes('addPullRequestReviewThreadReply'))).toHaveLength(
+          1,
+        );
+      } finally {
+        restored.db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
 
     it.runIf(mode === 'manual')(
       'does not reopen an answered fix when the acknowledgment is lost',

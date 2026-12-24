@@ -17,7 +17,7 @@ import { lastHostText, type ReviewService } from '../review/review-service.ts';
 import type { DueEntry } from '../review/waiting.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
-import type { Store } from '../store/store.ts';
+import type { PendingFix, Store } from '../store/store.ts';
 import type { SessionService } from './session-service.ts';
 import { formatComment } from './terminal-input.ts';
 import { textId } from './text-id.ts';
@@ -37,6 +37,7 @@ type ReviewBlock = {
   target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
   comment?: { text: string; at: number };
   record?: () => void;
+  fix?: (attempt: number) => PendingFix;
 };
 
 /** The blocks of auto-fix for one item. */
@@ -207,7 +208,7 @@ export class ThreadService {
     const key = host && this.reviews.keyOf(host.prUrl);
     const ref = host?.entry === 'conflict' ? 'conflict' : host?.threadId;
     if (thread.about) return this.discuss(thread.sessionId, thread.about, body);
-    const send = () =>
+    const send = (openDiscussion?: () => void) =>
       this.sendComment(() => ({
         threadId: target,
         body,
@@ -215,7 +216,7 @@ export class ThreadService {
         instruction: host ? PRIVATE_DISCUSSION : undefined,
         onDelivery: () => {
           if (!key || !ref) return;
-          this.store.openDiscussion(key, ref, Date.now());
+          openDiscussion?.();
           this.reviews.touch(key);
         },
       }));
@@ -361,10 +362,16 @@ export class ThreadService {
   async ask(params: AskParams): Promise<Thread> {
     if (!params.fix && !params.body.trim()) throw new RpcError('the question is empty', 'invalid');
     const ref = params.entry.kind === 'conflict' ? 'conflict' : params.entry.id;
-    return this.reviews.withManualRequest(params.key, ref, () => this.askEntry(params, ref));
+    return this.reviews.withManualRequest(params.key, ref, (open) =>
+      this.askEntry(params, ref, open),
+    );
   }
 
-  private async askEntry(params: AskParams, ref: string): Promise<Thread> {
+  private async askEntry(
+    params: AskParams,
+    ref: string,
+    openDiscussion: () => void,
+  ): Promise<Thread> {
     await this.sessions.refreshAgents();
     const item = this.reviews.gitView(params.sessionId).items.find((i) => i.key === params.key);
     if (!item) throw new RpcError('This pull request or issue is no longer listed.', 'not_found');
@@ -401,15 +408,10 @@ export class ThreadService {
       privateReply: !params.fix,
       instruction: question ? `Your pending question: ${question}\n${instruction}` : instruction,
       ready,
-      onDelivery: (state: 'submitted' | 'uncertain') => {
+      ...(params.fix && { fix: { key: item.key, ref, askedAt: pending?.askedAt ?? null, body } }),
+      onDelivery: () => {
         if (!ready()) return;
-        this.store.openDiscussion(item.key, ref, Date.now());
-        if (params.fix && state === 'submitted') {
-          if (pending?.askedAt !== undefined)
-            this.answerQuestion(item.key, ref, this.get(threadId), pending.askedAt);
-          this.store.updateThread(threadId, { fix: true, resolved: false });
-          this.posting.delete(threadId);
-        }
+        openDiscussion();
         this.reviews.touch(item.key);
       },
     });
@@ -561,34 +563,13 @@ export class ThreadService {
                   `Your pending question: ${answer.question}\n${hostReplyInstruction(item.hostName)}`,
                 )
               : formatComment(thread, '', quote),
-            record: () => {
-              this.posting.delete(threadId);
-              this.store.updateThread(threadId, { fix: true, resolved: false });
-              if (entry.kind === 'comment' || entry.kind === 'review')
-                this.refreshQuote(threadId, quote);
-              const current = this.get(threadId);
-              if (answer) this.answerQuestion(item.key, entry.threadId!, current, entry.at);
-              // The pull request snapshot can reach auto-fix before its comments reach the thread.
-              const quoteId = quote.hostId
-                ? (current.messages.find((m) => m.hostId === quote.hostId)?.id ??
-                  this.store.addMessage({
-                    threadId,
-                    author: 'host',
-                    authorName: quote.author,
-                    body: quote.text,
-                    at: quote.at,
-                    posted: true,
-                    hostId: quote.hostId,
-                  }))
-                : undefined;
-              this.store.addMessage({
-                threadId,
-                quoteId,
-                author: 'you',
-                authorName: AUTO_FIX_AUTHOR,
-                body: `Auto-fix sent this to ${agent}.`,
-              });
-            },
+            fix: (attempt) => ({
+              key: item.key,
+              ref: target.ref,
+              askedAt: answer?.askedAt ?? null,
+              body: `Auto-fix sent this to ${agent}.`,
+              auto: { id: entry.id, attempt, at: entry.at, quote },
+            }),
           });
         }
         const blocks = groupReviewBlocks(item, parts);
@@ -660,14 +641,20 @@ export class ThreadService {
             for (const { target } of parts[0]!) {
               if (target) this.store.reserveHostSend(target.key, target.id, attempt);
             }
+            for (const part of parts[0]!) {
+              const { commentId, target, record } = part;
+              if (commentId === undefined) continue;
+              const fix = part.fix?.(attempt);
+              part.staged = this.stageComment(
+                commentId,
+                () => {
+                  if (fix) this.confirmFix(commentId, fix);
+                  else if (target?.acceptsAnswer?.() !== false) record?.();
+                },
+                fix,
+              );
+            }
           });
-          for (const part of parts[0]!) {
-            const { commentId, target, record } = part;
-            if (commentId === undefined) continue;
-            part.staged = this.stageComment(commentId, () => {
-              if (target?.acceptsAnswer?.() !== false) record?.();
-            });
-          }
         },
         onInboxRejected: () => finish(false),
         onSubmitted: () => {
@@ -701,8 +688,56 @@ export class ThreadService {
     });
   }
 
-  private stageComment(commentId: number, record: () => void): StagedComment {
+  private recordOwnerMessage(threadId: number, body: string): void {
+    this.store.addMessage({ threadId, author: 'you', authorName: 'You', body });
+    for (const copy of this.copiesOf(this.get(threadId))) {
+      if (!copy.resolved) continue;
+      this.store.updateThread(copy.id, { resolved: false });
+      this.changed(copy.sessionId);
+    }
+  }
+
+  private confirmFix(threadId: number, fix: PendingFix): void {
+    const { key, ref, askedAt, auto, body } = fix;
+    this.store.updateThread(threadId, { pendingFix: null });
+    if (auto) {
+      this.store.finishHostSend(key, auto.id, auto.attempt, true);
+      if (askedAt !== null && !this.store.acceptsHostAnswer(key, ref, askedAt, auto.at)) return;
+    } else {
+      this.recordOwnerMessage(threadId, body);
+      if ((this.store.openHostQuestion(key, ref)?.askedAt ?? null) !== askedAt) return;
+    }
+    this.posting.delete(threadId);
+    this.store.updateThread(threadId, { fix: true, resolved: false });
+    const current = this.get(threadId);
+    if (askedAt !== null) {
+      this.answerQuestion(key, ref, current, auto?.at ?? askedAt);
+      this.reviews.touch(key);
+    }
+    if (!auto) return;
+    const { quote } = auto;
+    if (current.host?.entry === 'comment' || current.host?.entry === 'review')
+      this.refreshQuote(threadId, quote);
+    // The pull request snapshot can reach auto-fix before its comments reach the thread.
+    const quoteId = quote.hostId
+      ? (current.messages.find((m) => m.hostId === quote.hostId)?.id ??
+        this.store.addMessage({
+          threadId,
+          author: 'host',
+          authorName: quote.author,
+          body: quote.text,
+          at: quote.at,
+          posted: true,
+          hostId: quote.hostId,
+        }))
+      : undefined;
+    this.store.addMessage({ threadId, quoteId, author: 'you', authorName: AUTO_FIX_AUTHOR, body });
+  }
+
+  private stageComment(commentId: number, record: () => void, fix?: PendingFix): StagedComment {
     const previous = this.stagedComments.get(commentId);
+    const previousFix = fix ? this.store.pendingFix(commentId) : null;
+    if (fix) this.store.updateThread(commentId, { pendingFix: fix });
     this.stagedComments.set(commentId, record);
     return {
       commit: () => {
@@ -712,6 +747,7 @@ export class ThreadService {
       },
       reject: () => {
         if (this.stagedComments.get(commentId) !== record) return;
+        if (fix) this.store.updateThread(commentId, { pendingFix: previousFix });
         if (previous) this.stagedComments.set(commentId, previous);
         else this.stagedComments.delete(commentId);
       },
@@ -727,8 +763,12 @@ export class ThreadService {
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${thread.id} belongs to another session`, 'invalid');
     const record = this.stagedComments.get(commentId);
-    if (record) {
-      this.store.transaction(record);
+    const fix = !record && commentId > 0 && thread.host ? this.store.pendingFix(commentId) : null;
+    if (record || fix) {
+      this.store.transaction(() => {
+        if (fix) this.confirmFix(commentId, fix);
+        else record!();
+      });
       this.stagedComments.delete(commentId);
       thread = this.get(thread.id);
     }
@@ -868,13 +908,23 @@ export class ThreadService {
       privateReply?: boolean;
       comment?: { author: string; text: string };
       ready?: () => boolean;
-      onDelivery?: (state: 'submitted' | 'uncertain') => void;
+      fix?: PendingFix;
+      onDelivery?: () => void;
     },
   ): Promise<Thread> {
     let staged: StagedComment | undefined;
     const pending = this.store.transaction(() => {
-      const { threadId, body, instruction, privateReply, comment, ready, onDelivery, created } =
-        prepare();
+      const {
+        threadId,
+        body,
+        instruction,
+        privateReply,
+        comment,
+        ready,
+        onDelivery,
+        created,
+        fix,
+      } = prepare();
       const thread = this.get(threadId);
       const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
       const reviewer = !thread.host
@@ -913,15 +963,9 @@ export class ThreadService {
         );
       const record = () => {
         this.store.transaction(() => {
-          if (!privateReply) {
-            this.store.addMessage(message);
-            for (const copy of this.copiesOf(this.get(threadId))) {
-              if (!copy.resolved) continue;
-              this.store.updateThread(copy.id, { resolved: false });
-              this.changed(copy.sessionId);
-            }
-          }
-          onDelivery?.('submitted');
+          onDelivery?.();
+          if (fix) this.confirmFix(threadId, fix);
+          else if (!privateReply) this.recordOwnerMessage(threadId, message.body);
         });
         this.changed(thread.sessionId);
       };
@@ -929,7 +973,7 @@ export class ThreadService {
         label,
         ...(ready ? { ready, canSubmit: ready } : {}),
         beforeSubmit: () => {
-          staged = this.stageComment(privateId === null ? threadId : -privateId, record);
+          staged = this.stageComment(privateId === null ? threadId : -privateId, record, fix);
         },
         onInboxRejected: () => {
           staged?.reject();
@@ -938,7 +982,9 @@ export class ThreadService {
         onSubmitted: () => staged?.commit(),
       });
       const unconfirmed = () => {
-        if (this.stagedComments.get(threadId) === record) onDelivery?.('uncertain');
+        if (this.stagedComments.get(threadId) !== record) return;
+        onDelivery?.();
+        if (fix) this.stagedComments.delete(threadId);
       };
       return { delivery, threadId, privateId, created, sessionId: thread.sessionId, unconfirmed };
     });

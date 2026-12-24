@@ -136,7 +136,7 @@ export class ReviewService {
   private readonly viewers = new Map<string, string>();
   /** Messages whose post to the code host has not returned yet. */
   private readonly posting = new Set<number>();
-  private readonly manualRequests = new Set<{ key: string; ref: string }>();
+  private readonly manualRequests = new Set<{ key: string; ref: string; closed: boolean }>();
   /**
    * Messages whose post failed, which the code host may still have taken, as after a timeout, with
    * the time the first post started.
@@ -764,11 +764,17 @@ export class ReviewService {
     };
   }
 
-  async withManualRequest<T>(key: string, ref: string, send: () => Promise<T>): Promise<T> {
-    const request = { key, ref };
+  async withManualRequest<T>(
+    key: string,
+    ref: string,
+    send: (openDiscussion: () => void) => Promise<T>,
+  ): Promise<T> {
+    const request = { key, ref, closed: false };
     this.manualRequests.add(request);
     try {
-      return await send();
+      return await send(() => {
+        if (!request.closed) this.store.openDiscussion(key, ref, Date.now());
+      });
     } finally {
       this.manualRequests.delete(request);
       if (this.canAutoFixEntry(key, ref)) this.notifier.changed('git');
@@ -1069,6 +1075,8 @@ export class ReviewService {
     const now = Date.now();
     const entry = detail && discussionEntry(detail, ref, now);
     const question = entry?.threadId ? this.store.openHostQuestion(key, ref) : null;
+    for (const request of this.manualRequests)
+      if (request.key === key && request.ref === ref) request.closed = true;
     this.store.closeDiscussion(key, ref);
     this.store.closeHostQuestion(key, ref, now);
     if (detail && 'threads' in detail && entry?.threadId) {
