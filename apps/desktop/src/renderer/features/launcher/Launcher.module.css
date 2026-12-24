@@ -84,7 +84,7 @@
   color: var(--text);
 }
 .project select {
-  min-width: 0;
+  min-width: 172px;
   max-width: 52%;
   height: 28px;
   padding: 0 28px 0 var(--space-2);
@@ -93,7 +93,18 @@
   background: var(--panel-fill) var(--select-arrow) no-repeat right 8px center;
   color: var(--text);
   font: inherit;
-  appearance: none;
+}
+
+/* A flex box, which the picker style uses, cannot shorten a long name with an ellipsis. */
+.project select button {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project select::picker(select) {
+  max-width: 420px;
 }
 
 .project select:focus-visible {
