@@ -9,8 +9,8 @@ import { hash, read, skills, update } from './install-files.ts';
 
 const registry = z.strictObject({
   hooks: z.record(z.string(), z.array(z.unknown())),
-  mcp: z.record(z.string(), z.unknown()).optional(),
   skills: z.record(z.string(), z.string()),
+  mcp: z.record(z.string(), z.unknown()).optional(),
 });
 
 const nativeJSON = JSON as JSON & {
@@ -88,9 +88,13 @@ export function geminiSetup(
     managed: false,
   };
   const manifest = join(configDir, '.sessionhub.json');
+  const linkedManifest = () => lstatSync(manifest, { throwIfNoEntry: false })?.isSymbolicLink();
+  const linkProblem =
+    'The ownership record is a symbolic link. Restore the original file and retry.';
   let original: string | undefined;
   let owned: z.infer<typeof registry>;
   try {
+    if (linkedManifest()) return { ...status, problem: manifest + ': ' + linkProblem };
     original = read(manifest);
     owned = registry.parse(
       original === undefined ? { hooks: {}, skills: {} } : parseSettings(original),
@@ -208,6 +212,7 @@ export function geminiSetup(
     const written: typeof changes = [];
     for (const change of changes) {
       try {
+        if (change.file === manifest && linkedManifest()) throw new Error(linkProblem);
         checkSkillPath(change.file);
         update(change.file, change.before, change.after);
         written.push(change);

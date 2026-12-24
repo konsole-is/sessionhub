@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { beforeEach, expect, it } from 'vitest';
 import { writeProgram } from '../../test/fake-program.ts';
+import { waitingFifo } from '../../test/helpers.ts';
 import { installCodex } from './codex-install.ts';
 import { geminiAvailability, geminiSetup } from './gemini-install.ts';
 
@@ -59,7 +60,14 @@ it('leaves status read-only and registers native hooks, stdio and personal skill
     args: ['mcp', '--agent', 'gemini'],
   });
   expect(existsSync(join(home, '.agents'))).toBe(false);
-  const files = [hooks, mcp, skill(), skill('sessionhub-project'), skill('sessionhub-review')];
+  const files = [
+    hooks,
+    mcp,
+    skill(),
+    skill('sessionhub-project'),
+    skill('sessionhub-review'),
+    join(config, '.sessionhub.json'),
+  ];
   const before = files.map(read);
   expect(geminiSetup(config, cli, 'install')).toMatchObject(ready);
   expect(files.map(read)).toEqual(before);
@@ -260,5 +268,34 @@ it.each(['9007199254740993', '0.1234567890123456789', '1e400', '-0'])(
       expect(geminiSetup(config, cli, action).problem).toBeUndefined();
       expect(read(mcp).replace(/\s/g, '')).toContain('"id":' + number + '}');
     }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'reports the MCP file without opening a named pipe',
+  async () => {
+    mkdirSync(config, { recursive: true });
+    const { fifo, opened } = waitingFifo();
+    symlinkSync(fifo, mcp);
+    const status = geminiSetup(config, cli, 'status');
+    expect(await opened()).toBe(false);
+    expect(status.problem).toContain(mcp);
+  },
+);
+
+it.skipIf(process.platform === 'win32').each(['status', 'install', 'remove'] as const)(
+  'reports a linked ownership record during %s without changing files',
+  (action) => {
+    geminiSetup(config, cli, 'install');
+    const manifest = join(config, '.sessionhub.json');
+    const target = join(home, 'record');
+    renameSync(manifest, target);
+    symlinkSync(target, manifest);
+    const files = [hooks, mcp, skill(), target];
+    const before = files.map(read);
+    const result = geminiSetup(config, { command: 'new', args: [] }, action);
+    expect.soft(result.problem).toContain(manifest);
+    expect(readlinkSync(manifest)).toBe(target);
+    expect(files.map(read)).toEqual(before);
   },
 );

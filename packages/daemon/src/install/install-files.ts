@@ -1,8 +1,9 @@
-import { isUtf8 } from 'node:buffer';
+import { constants, isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realPath } from '../fs/folders.ts';
+import { readRegularFile } from '../fs/regular-file.ts';
 import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
 import { REVIEW_SKILL_MARKDOWN, REVIEW_SKILL_NAME } from '../agents/review-skill.ts';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
@@ -16,17 +17,14 @@ export const skills = [
 
 /** Returns undefined for a missing file and throws on other read errors. */
 export function read(file: string): string | undefined {
-  try {
-    const raw = readFileSync(file);
-    if (!isUtf8(raw)) throw new Error('Invalid UTF-8. Correct the file and retry.');
-    return raw.toString('utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      if (!lstatSync(file, { throwIfNoEntry: false })) return undefined;
-      throw new Error('The link target is missing. Restore it and retry.', { cause: error });
-    }
-    throw error;
+  const content = readRegularFile(file, constants.MAX_STRING_LENGTH, { followSymlinks: true });
+  if (!content) {
+    if (!lstatSync(file, { throwIfNoEntry: false })) return undefined;
+    throw new Error('Expected a readable regular file.');
   }
+  if (content.truncated) throw new Error('The file is too large to read.');
+  if (!isUtf8(content.bytes)) throw new Error('Invalid UTF-8. Correct the file and retry.');
+  return content.bytes.toString('utf8');
 }
 
 /** Fails if the contents changed. An undefined replacement removes the file. */
