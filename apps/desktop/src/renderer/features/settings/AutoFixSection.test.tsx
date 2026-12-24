@@ -8,6 +8,16 @@ import {
 import { openSettings, rowOf } from './settingsTestSetup.tsx';
 
 describe('The review feedback of the Auto-fix tab', () => {
+  it('explains both delivery times before the owner picks one', async () => {
+    await openSettings('autofix', { autoFix: true });
+    expect(
+      screen.getByRole('radio', { name: 'When the agent waits for input' }),
+    ).toHaveAccessibleDescription(/together.*turn ends/i);
+    expect(screen.getByRole('radio', { name: 'At once' })).toHaveAccessibleDescription(
+      /as it arrives.*Codex queues/i,
+    );
+  });
+
   it('saves auto-fix and when it sends', async () => {
     const { user, saved } = await openSettings('autofix');
     await user.click(
@@ -20,7 +30,9 @@ describe('The review feedback of the Auto-fix tab', () => {
 
   it('fades what depends on auto-fix while it is off', async () => {
     await openSettings('autofix', { autoFix: false, ciResults: true });
-    expect(rowOf(screen.getByRole('radiogroup', { name: 'Send it' })).className).toMatch(/faded/);
+    expect(rowOf(screen.getByRole('radiogroup', { name: 'When to send' })).className).toMatch(
+      /faded/,
+    );
     expect(rowOf(screen.getByRole('textbox', { name: 'Your instructions' })).className).toMatch(
       /faded/,
     );
@@ -34,7 +46,7 @@ describe('The review feedback of the Auto-fix tab', () => {
     const field = screen.getByRole('textbox', { name: 'Your instructions' });
     await user.clear(field);
     await user.type(field, 'Only fix typos.');
-    expect(screen.getByLabelText('A message of auto-fix')).toHaveTextContent(
+    expect(screen.getByLabelText('Message preview')).toHaveTextContent(
       "The owner's instructions: Only fix typos.",
     );
     await user.tab();
