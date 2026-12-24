@@ -842,6 +842,24 @@ it.each(['-ic', '-i -c', '-ci', '-lic'])('expands interactive Bash aliases with 
   expect(isAgyCommand('bash ' + flags + " 'alias run=agy\nrun'")).toBe(true);
 });
 
+it.each(['-euo pipefail -c', '-co pipefail', '-eoc pipefail', '-c +eo pipefail'])(
+  'finds the Bash script after %s',
+  (flags) => {
+    expect(agyCommand(`bash ${flags} 'HOME=/work agy --server'`)).toEqual({ home: '/work' });
+    expect(isAgyCommand(`bash ${flags} 'codex' agy`)).toBe(false);
+  },
+);
+
+it('applies named options in combined Bash flags before scanning the script', () => {
+  const script = "'alias run=agy\nrun --server'";
+  expect(isAgyCommand('bash -eOc expand_aliases ' + script)).toBe(true);
+  expect(isAgyCommand('bash -oOc pipefail expand_aliases ' + script)).toBe(true);
+  expect(isAgyCommand('bash -eoc posix ' + script)).toBe(true);
+  expect(isAgyCommand('bash -ic +eO expand_aliases ' + script)).toBe(false);
+  expect(isAgyCommand("bash -eco noexec 'agy'")).toBe(false);
+  expect(isAgyCommand("bash -eco noexec +n 'agy'")).toBe(true);
+});
+
 it('honours explicit alias settings over the interactive Bash default', () => {
   const script = "'alias agy=codex\nagy'";
   expect(isAgyCommand('bash +O expand_aliases -ic ' + script)).toBe(true);

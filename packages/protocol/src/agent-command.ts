@@ -1127,19 +1127,30 @@ function shellScript(shell: string, words: string[], index: number) {
   const scripts: string[] = [];
   let commandString = false;
   let expandAliases: boolean | undefined;
-  while (words[index]?.startsWith('-') || (shell === 'bash' && words[index] === '+O')) {
+  let interactive = false;
+  let posix = false;
+  let noexec = false;
+  while (
+    words[index]?.startsWith('-') ||
+    (shell === 'bash' && /^\+[a-zA-Z]+$/.test(words[index] ?? ''))
+  ) {
     const option = words[index++]!;
-    if (option === '--') break;
+    if (option === '--' || (shell === 'bash' && option === '-')) break;
     if (option === '--help' || option === '--version') return;
-    if (
-      shell === 'bash' &&
-      (option === '--posix' || (option === '-o' && words[index] === 'posix'))
-    ) {
-      scripts.push('set -o posix');
-      expandAliases ??= true;
-    }
-    if (shell === 'bash' && (option === '-O' || option === '+O')) {
-      if (words[index++] === 'expand_aliases') expandAliases = option === '-O';
+    if (shell === 'bash' && option === '--posix') posix = true;
+    if (shell === 'bash' && /^[-+][a-zA-Z]+$/.test(option)) {
+      const enabled = option[0] === '-';
+      for (const flag of option.slice(1)) {
+        if (flag === 'c') commandString = true;
+        if (flag === 'i') interactive = enabled;
+        if (flag === 'n') noexec = enabled;
+        if (flag === 'o' || flag === 'O') {
+          const name = words[index++];
+          if (flag === 'O' && name === 'expand_aliases') expandAliases = enabled;
+          if (flag === 'o' && name === 'posix') posix = enabled;
+          if (flag === 'o' && name === 'noexec') noexec = enabled;
+        }
+      }
       continue;
     }
     if (shell === 'fish') {
@@ -1157,13 +1168,15 @@ function shellScript(shell: string, words: string[], index: number) {
       continue;
     }
     if (!/^-[a-zA-Z]+$/.test(option)) continue;
-    if (shell === 'bash' && option.includes('i')) expandAliases ??= true;
     if (option.includes('n')) return;
     if (option.includes('c')) commandString = true;
   }
   const script = words[index];
   if (commandString && script) {
-    if (shell === 'bash' && !expandAliases) scripts.push('shopt -u expand_aliases');
+    if (noexec) return;
+    if (posix) scripts.push('set -o posix');
+    if (shell === 'bash' && !(expandAliases ?? (interactive || posix)))
+      scripts.push('shopt -u expand_aliases');
     scripts.push(script);
   }
   return scripts.join('\n');

@@ -1390,12 +1390,13 @@ describe('daemon over its socket', () => {
         gemini: { command: 'agy --server', resume: null },
         model: { command: 'agy --server --model gemini-pro', resume: null },
         setup: { command: 'export NO_COLOR=1 && agy --server', resume: null },
+        strict: { command: "bash -euo pipefail -c 'agy --server'", resume: null },
         argument: { command: 'echo "agy --server"', resume: null },
         other: { command: 'gemini', resume: null },
       },
     });
     const target = { agent: 'gemini', configDir: join(home, '.gemini', 'config') } as const;
-    for (const profile of ['gemini', 'model', 'setup']) {
+    for (const profile of ['gemini', 'model', 'setup', 'strict']) {
       expect(await client.request('install.status', { profile })).toMatchObject([
         { ...target, available: false, hooks: false },
       ]);
