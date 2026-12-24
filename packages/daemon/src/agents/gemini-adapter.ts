@@ -169,11 +169,16 @@ export class GeminiAdapter {
       patch.transcriptPath = transcriptPath;
     }
     const working = agentState === 'working' || agentState === 'tool_use';
-    const newWork = working && !launch.turn && !launch.wasWorking;
+    const newWork = !launch.turn && (toolConfirmationPending || (working && !launch.wasWorking));
     if (working) launch.wasWorking = true;
     if (agentState === 'idle') {
       launch.wasWorking = false;
       if (launch.turn) launch.turn.sawIdle = true;
+    }
+    if (newWork) {
+      launch.turn = { reminded: false, hooksSeen: false };
+      resetTurn(id, Date.now());
+      patch.done = null;
     }
     if (toolConfirmationPending) {
       if (session.attentionKind !== 'permission') {
@@ -184,11 +189,6 @@ export class GeminiAdapter {
       }
     } else if (newWork || session.state === 'starting' || session.attentionKind === 'permission') {
       patch.state = launch.turn || working ? 'working' : 'idle';
-      if (!launch.turn && patch.state === 'working') {
-        launch.turn = { reminded: false, hooksSeen: false };
-        resetTurn(id, Date.now());
-        patch.done = null;
-      }
       patch.attention = null;
     }
     if (Object.keys(patch).length) this.update(id, patch);
@@ -303,7 +303,7 @@ export class GeminiAdapter {
           launch.turn.recordedInput = true;
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
         }
-        if (!launch.status?.toolConfirmationPending) {
+        if (this.store.getSession(id)?.attentionKind !== 'permission') {
           patch.state = 'working';
           patch.attention = null;
         }

@@ -989,3 +989,27 @@ it('does not wait for a detached terminal to identify another conversation', asy
     refresh.mockRestore();
   }
 });
+
+it.each([true, false])(
+  'ends a permission wait that preceded the first hook (fork %s)',
+  async (fork) => {
+    const a = await start();
+    await a.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+    expect(a.session().attentionKind).toBe('permission');
+    if (fork) await a.status('fork');
+    await stop('a', fork ? { terminationReason: 'USER_CANCELED' } : {});
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+  },
+);
+
+it('starts working immediately after a canceled permission wait', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await a.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+  await stop('a', { terminationReason: 'USER_CANCELED' });
+  await invoke('a');
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  await a.status('a', { agent_state: 'working' });
+  expect(a.session().state).toBe('working');
+});
