@@ -3817,7 +3817,12 @@ describe('daemon over its socket', () => {
         } finally {
           rmSync(hold);
         }
-        await expect(retry).rejects.toMatchObject({ code: 'invalid' });
+        const busy = {
+          code: 'invalid',
+          message: 'Finish the running command before retrying Gemini.',
+        };
+        await expect(retry).rejects.toMatchObject(busy);
+        await expect(daemon.sessions.reopen(id)).rejects.toMatchObject(busy);
         expect(daemon.host.isAlive(agent!.id)).toBe(true);
         expect(daemon.sessions.agentProcessRunning(id)).toBe(true);
       });

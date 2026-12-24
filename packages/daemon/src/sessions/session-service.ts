@@ -1619,7 +1619,11 @@ export class SessionService {
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
-    if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
+    const running = agentTerminal && this.agentProcessRunning(sessionId);
+    const busyGeminiShell = () =>
+      new RpcError('Finish the running command before retrying Gemini.', 'invalid');
+    if (running && this.geminiExits.get(agentTerminal.id)?.failed) throw busyGeminiShell();
+    if (!running) {
       if (
         session.usesCodex !== undefined &&
         (session.usesCodex !== codex || (codex && !agentConfig && session.agent !== 'codex'))
@@ -1647,8 +1651,7 @@ export class SessionService {
           await this.geminiServer.ensure(this.env);
           if (agentTerminal) {
             await this.refreshAgents();
-            if (this.agentProcessRunning(sessionId))
-              throw new RpcError('Finish the running command before retrying Gemini.', 'invalid');
+            if (this.agentProcessRunning(sessionId)) throw busyGeminiShell();
           }
           if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
         }
@@ -3230,7 +3233,7 @@ export class SessionService {
       }
       try {
         if (gemini) {
-          rejectControlCharacters(this.shellStateDir, 'runtime folder');
+          rejectControlCharacters(resolve(this.shellStateDir), 'runtime folder');
           const exit = watchGeminiExit(this.shellStateDir, record.id, () => {
             this.notifier.changed('terminals', record.sessionId);
           });

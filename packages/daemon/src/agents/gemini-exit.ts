@@ -1,5 +1,5 @@
 import { rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { makePrivateDir } from '../private-dir.ts';
@@ -7,7 +7,7 @@ import { makePrivateDir } from '../private-dir.ts';
 /** The shell stays open after agy exits. Append the suffix to its command and close the watch with the terminal. */
 export function watchGeminiExit(dir: string, terminalId: string, onExit: () => void) {
   makePrivateDir(dir);
-  const file = join(dir, terminalId + '.agy');
+  const file = resolve(dir, terminalId + '.agy');
   writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
   const path = shellQuote(process.platform === 'win32' ? file.replaceAll('\\', '/') : file);
   let observer: FSWatcher;
