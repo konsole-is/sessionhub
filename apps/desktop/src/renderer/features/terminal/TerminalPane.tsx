@@ -21,7 +21,7 @@ import {
   type ScreenRow,
 } from './history-jump.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
-import { openScrollback, restoreJoinState, type HistoryNotice } from './scrollback.ts';
+import { openScrollback, restoreParserState, type HistoryNotice } from './scrollback.ts';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
 
@@ -588,6 +588,9 @@ export function TerminalPane({
           // clamp a footer redraw onto the prompt when the pane gets shorter.
           term.resize(first.cols, first.rows);
         } else if (element.clientWidth && element.clientHeight) fit.fit();
+        // A snapshot can exceed the pane's scrollback limit. After a trim, a wider
+        // pane has room again but the older page no longer joins the first row.
+        const snapshotStart = snapshot.older ? term.registerMarker(0) : undefined;
         let position = 0;
         let resize = 1;
         const progress = (offset: number) => {
@@ -609,12 +612,11 @@ export function TerminalPane({
           // xterm parses writes in order, even when live output is already queued.
           writeOutput(last, () => {
             if (disposed) return;
-            if (snapshot.precedingJoinState !== undefined)
-              restoreJoinState(term, snapshot.precedingJoinState);
-            if (older) {
-              pages.current = openScrollback(term, terminalId, older, setNotice);
+            restoreParserState(term, snapshot);
+            if (older && snapshotStart) {
+              pages.current = openScrollback(term, terminalId, older, snapshotStart, setNotice);
               older = undefined;
-            }
+            } else snapshotStart?.dispose();
             if (snapshot.pendingReplies && end !== undefined && attachedGeneration !== undefined) {
               const replies = snapshot.pendingReplies.map(
                 (reply) => reply ?? themeReplies?.shift(),

@@ -405,6 +405,39 @@ describe('Scrollback', () => {
     term.dispose();
   });
 
+  it.each([
+    ['\x1b(A', '#', '£'],
+    ['\x1b)K\x1b*R\x1b+Z', '\x0e@\x1bn@\x1bo[', '§à¡'],
+    ['\x1b(A\x1b7\x1b(B', '\x1b8#', '£'],
+    ['\x1b(0\x1b7\x1b(B\x1b8', 'x\x0e\x0fx', '│x'],
+    ['\x1b)0\x0e\x1b7\x1b)B\x1b8', 'x\x0f\x0ex', '│x'],
+    ['\x1b(A\x1b[?1049h\x1b(B', '\x1b[?1049l#', '£'],
+  ])(
+    'matches live character set switches after attach (case %#)',
+    async (before, live, expected) => {
+      const history = new Scrollback();
+      history.append(before);
+      const { buffer } = await history.latest();
+      for (const prefix of [before, buffer]) {
+        const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+        await new Promise<void>((done) => term.write(prefix + live, done));
+        expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe(expected);
+        term.dispose();
+      }
+    },
+  );
+
+  it('keeps the next shift separate from the character set inherited by a full-screen app', async () => {
+    const history = new Scrollback();
+    history.append('\x1b(A\x1b7\x1b(0\x1b8\x1b[?1049h');
+    const snapshot = await history.latest();
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(snapshot.buffer + '#', done));
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('£');
+    expect(snapshot.shiftCharset).toBe('0');
+    term.dispose();
+  });
+
   it('keeps the background of erased cells throughout an older page', async () => {
     const history = new Scrollback();
     history.append('\x1b[41m' + 'a\x1b[K\r\n'.repeat(410));

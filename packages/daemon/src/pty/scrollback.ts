@@ -247,8 +247,16 @@ export class Scrollback {
   async latest(parsed = 0) {
     const { cols, rows } = this.currentSize;
     const modes = this.modes.prefix();
-    const { width, content, cursor, older, expandAt, precedingJoinState, pendingReplies } =
-      await this.current.serialize(Math.max(parsed, this.end - this.size));
+    const {
+      width,
+      content,
+      cursor,
+      older,
+      expandAt,
+      precedingJoinState,
+      shiftCharset,
+      pendingReplies,
+    } = await this.current.serialize(Math.max(parsed, this.end - this.size));
     const sizes =
       width === cols
         ? undefined
@@ -257,7 +265,14 @@ export class Scrollback {
             ...(expandAt ? [{ offset: expandAt, cols: width, rows }] : []),
             { offset: content.length, cols, rows },
           ];
-    return { buffer: content + cursor + modes, sizes, older, precedingJoinState, pendingReplies };
+    return {
+      buffer: content + cursor + modes,
+      sizes,
+      older,
+      precedingJoinState,
+      shiftCharset,
+      pendingReplies,
+    };
   }
 
   older(before: string) {
@@ -406,6 +421,35 @@ class TerminalModes {
   }
 }
 
+type Charset = Record<string, string>;
+const charsetCodes = new Map<Charset, string>();
+
+function charsetCode(set?: Charset): string {
+  if (!set) return 'B';
+  if (!charsetCodes.size) {
+    // xterm shares the same tables across terminals but exposes no reverse lookup.
+    const probe = new xterm.Terminal({ cols: 2, rows: 1 });
+    const { _core } = probe as unknown as {
+      _core: {
+        _inputHandler: { selectCharset(designation: string): void };
+        _charsetService: { charset?: Charset };
+      };
+    };
+    for (let final = 0x30; final <= 0x7e; final++) {
+      const code = String.fromCharCode(final);
+      _core._inputHandler.selectCharset('(' + code);
+      const table = _core._charsetService.charset;
+      if (table) charsetCodes.set(table, code);
+    }
+    probe.dispose();
+  }
+  return charsetCodes.get(set) ?? 'B';
+}
+
+function designate(set?: Charset, slot = '('): string {
+  return set ? '\x1b' + slot + charsetCode(set) : '';
+}
+
 // xterm 6 exposes the margins and saved cursor only on the underlying buffer.
 type ScreenBuffer = xterm.IBuffer & {
   _buffer?: {
@@ -414,7 +458,7 @@ type ScreenBuffer = xterm.IBuffer & {
     savedX: number;
     savedY: number;
     savedCurAttrData: { fg: number; bg: number };
-    savedCharset?: Record<string, string>;
+    savedCharset?: Charset;
     tabs: Record<number, boolean>;
   };
 };
@@ -562,8 +606,9 @@ class TerminalScreen {
 
   private savedStyle({ _buffer }: ScreenBuffer) {
     if (!this.pages || !_buffer) return '\x1b[0m';
-    const charset = _buffer.savedCharset?.x === '│' ? '\x1b(0' : '';
-    return this.serializeCell(undefined, 0, _buffer.savedCurAttrData) + charset;
+    return (
+      this.serializeCell(undefined, 0, _buffer.savedCurAttrData) + designate(_buffer.savedCharset)
+    );
   }
 
   write(data: string, done: () => void, end?: number): void {
@@ -594,6 +639,7 @@ class TerminalScreen {
     older?: string;
     expandAt?: number;
     precedingJoinState?: number;
+    shiftCharset?: string;
     pendingReplies?: (string | null)[];
   }> {
     return new Promise((resolve) => {
@@ -675,18 +721,21 @@ class TerminalScreen {
               };
             };
             _charsetService: {
-              charset?: Record<string, string>;
+              charset?: Charset;
               glevel: number;
-              _charsets: (Record<string, string> | undefined)[];
+              _charsets: (Charset | undefined)[];
             };
             _inputHandler: { _parser: { precedingJoinState: number } };
           };
         };
         const sets = _core._charsetService;
+        // ESC 8 restores the active table without changing the table selected by a later shift.
+        const selected = sets._charsets[sets.glevel];
+        const restored = sets.charset !== selected && sets.charset === _buffer?.savedCharset;
         const charset =
           Array.from('()*+', (prefix, i) => {
-            const set = i === sets.glevel ? sets.charset : sets._charsets[i];
-            return set?.x === '│' ? '\x1b' + prefix + '0' : '';
+            const set = !restored && i === sets.glevel ? sets.charset : sets._charsets[i];
+            return designate(set, prefix);
           }).join('') + ['', '\x0e', '\x1bn', '\x1bo'][sets.glevel];
         const { cursorStyle, cursorBlink } = _core.coreService.decPrivateModes;
         let appearance = this.terminal.options.cursorBlink ? '' : '\x1b[?12l';
@@ -702,12 +751,15 @@ class TerminalScreen {
             (normal ? saved : '') +
             (this.pages ? tabStops(this.terminal.buffer.active, this.terminal.cols) : '') +
             region +
+            (this.pages && restored ? charset + '\x1b8' + this.serializeCell() : '') +
             `\x1b[${row + 1};${column + 1}H` +
             last +
             (this.terminal.options.convertEol ? '\x1b[20h' : '') +
-            (this.pages ? appearance + charset + activeLink(this.terminal) : ''),
+            (this.pages ? appearance + (restored ? '' : charset) + activeLink(this.terminal) : ''),
           older: this.pages?.newest,
           precedingJoinState: _core._inputHandler._parser.precedingJoinState,
+          // A buffer switch can leave the active table saved only on the other screen.
+          shiftCharset: !restored && sets.charset !== selected ? charsetCode(selected) : undefined,
           pendingReplies: replies?.pendingReplies,
         });
       });

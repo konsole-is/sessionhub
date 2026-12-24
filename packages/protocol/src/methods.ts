@@ -220,6 +220,8 @@ export interface Methods {
       older?: string;
       /** xterm 6 uses this to join a combining mark or repeat the character before attach. */
       precedingJoinState?: number;
+      /** Character set to select on the next shift back to the current slot, if different. */
+      shiftCharset?: string;
       /** Replies to unanswered queries in order. Each null takes the next desktop color reply. */
       pendingReplies?: (string | null)[];
     };

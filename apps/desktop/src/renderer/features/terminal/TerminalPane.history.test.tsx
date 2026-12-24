@@ -37,6 +37,7 @@ async function open(
   buffer = '› Repeat\r\n\r\nlive\r\nprompt',
   scrollback = 100,
   precedingJoinState?: number,
+  shiftCharset?: string,
 ) {
   const { request } = installBridge({
     'terminals.attach': () => ({
@@ -47,6 +48,7 @@ async function open(
       end: buffer.length,
       older: 'first',
       precedingJoinState,
+      shiftCharset,
     }),
     'terminals.older': older,
     'terminals.write': () => null,
@@ -182,6 +184,25 @@ describe('terminal history on demand', () => {
     term.scrollToTop();
     expect(reads()).toHaveLength(1);
   });
+
+  it.each([
+    ['trimmed\r\n', 0],
+    ['', 1],
+  ] as const)(
+    'only loads contiguous history after widening a full snapshot (case %#)',
+    async (prefix, count) => {
+      const { term, pane, reads } = await open(
+        () => ({ cols: 12, rows: 1, buffer: 'older row' }),
+        prefix + 'abcdefghijklmnop\r\nlive\r\nprompt',
+        2,
+      );
+      term.resize(24, 2);
+      expect(text(term, 0)).toBe('abcdefghijklmnop');
+      await pane.jumpTo(history, 'absent', 0);
+      expect(reads()).toHaveLength(count);
+      expect(text(term, 0)).toBe(count ? 'older row' : 'abcdefghijklmnop');
+    },
+  );
 
   it('uses the saved cursor for live output and never sends replies to old escape sequences', async () => {
     const { term, request, live } = await open(
@@ -420,6 +441,21 @@ describe('terminal history on demand', () => {
     const moving = ref.current!.jumpTo(history, 'Older', 0);
     reply.resolve({ buffer: 'live\r\nprompt', cols: 12, rows: 2, older: 'first' });
     expect(await moving).toBe('found');
+  });
+
+  it.each([
+    ['0', '│'],
+    ['B', 'x'],
+  ])('keeps the active character set until a shift to %s', async (shiftCharset, shifted) => {
+    const { term, live } = await open(
+      () => ({ cols: 12, rows: 1, buffer: 'old' }),
+      'one\r\ntwo\r\nthree\r\n\x1b)A\x0e',
+      100,
+      undefined,
+      shiftCharset,
+    );
+    await live('#\x0f\x0ex#');
+    expect(text(term, 3)).toBe('£' + shifted + '#');
   });
 
   it('continues a repeat command that started before the session opened', async () => {

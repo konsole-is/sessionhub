@@ -30,7 +30,11 @@ interface Link {
   uri: string;
 }
 interface Core {
-  _inputHandler: { _parser: { precedingJoinState: number } };
+  _inputHandler: {
+    _parser: { precedingJoinState: number };
+    selectCharset(designation: string): void;
+  };
+  _charsetService: { glevel: number; charset?: Record<string, string> };
   _bufferService: { scrollLines(amount: number): void };
   _selectionService: { _model: { isSelectAllActive: boolean; handleTrim(amount: number): void } };
   _oscLinkService: {
@@ -44,8 +48,15 @@ const normalBuffer = (term: Terminal) =>
   (term.buffer.normal as unknown as { _buffer: NormalBuffer })._buffer;
 const coreOf = (term: Terminal) => (term as unknown as { _core: Core })._core;
 
-export function restoreJoinState(term: Terminal, state: number) {
-  coreOf(term)._inputHandler._parser.precedingJoinState = state;
+export function restoreParserState(term: Terminal, snapshot: ResultOf<'terminals.attach'>) {
+  if (snapshot.precedingJoinState !== undefined)
+    coreOf(term)._inputHandler._parser.precedingJoinState = snapshot.precedingJoinState;
+  if (snapshot.shiftCharset) {
+    const { _inputHandler, _charsetService } = coreOf(term);
+    const active = _charsetService.charset;
+    _inputHandler.selectCharset('()*+'[_charsetService.glevel]! + snapshot.shiftCharset);
+    _charsetService.charset = active;
+  }
 }
 
 // Unwrapping can remove the only marker that keeps an OSC 8 target alive.
@@ -129,10 +140,10 @@ export function openScrollback(
   term: Terminal,
   terminalId: string,
   older: string,
+  first: IMarker,
   notify: (value: HistoryNotice) => void,
 ) {
   const normal = normalBuffer(term);
-  let first = normal.addMarker(0);
   const joins = new Set<IMarker>();
   let before: string | undefined = older;
   let reading: Promise<PageResult> | undefined;
