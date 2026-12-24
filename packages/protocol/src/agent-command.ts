@@ -163,7 +163,7 @@ function scanAgy(
     parent?: Scope;
   };
   const arithmeticWrite = new RegExp(
-    `(?:\\b${variable}\\s*(?:(?:[+*/%&|^-]|<<|>>)?=(?!=)|[+][+]|--)|(?:[+][+]|--)\\s*${variable}\\b)`,
+    `(?:\\b${variable}(?:\\[[^\\]]+\\])?\\s*(?:(?:[+*/%&|^-]|<<|>>)?=(?!=)|[+][+]|--)|(?:[+][+]|--)\\s*${variable}\\b)`,
   );
   const fork = (scope: Scope): Scope => ({
     home: scope.home,
@@ -269,9 +269,11 @@ function scanAgy(
     let tildeBase: Home;
     while (index < words.length) {
       const word = words[index]!;
-      const update = bashOrZsh(shell) && assignmentUpdate.exec(word)?.[1];
+      const match = bashOrZsh(shell) ? assignmentUpdate.exec(word) : null;
+      const update = match?.[1];
       if (!update && !assignment.test(word)) break;
       if (update === variable) assigned = null;
+      if (shell === 'bash' && match?.[2] && arithmeticWrite.test(match[2])) scope.home = null;
       if (update === 'HOME') tildeBase = null;
       if (word.startsWith(variable + '='))
         assigned = scope.attributed ? null : value(index, variable, tildeBase);
@@ -534,6 +536,10 @@ function scanAgy(
       if (assigned !== undefined && !persistent) scope.home = previous;
       return;
     }
+    if (program === 'let' && shell === 'bash') {
+      if (words.slice(index + 1).some((arg) => arithmeticWrite.test(arg))) scope.home = null;
+      return;
+    }
     if (program === 'printf' && bashOrZsh(shell)) {
       if (printfAssigns(words, index + 1, shell, variable)) scope.home = null;
       return;
@@ -712,6 +718,8 @@ function shellWord(
   let expansion: { arithmeticStart?: number; depth: number } | undefined;
   let word = '';
   let position: 'command' | 'argument' | 'inside' = 'command';
+  let testStart = start;
+  let numericTest = false;
   let i = start;
   if (mode === 'command' && bashOrZsh(shell) && /^\[\[(?=\s)/.test(line.slice(start))) {
     closers.push(']]');
@@ -728,14 +736,32 @@ function shellWord(
       arithmetic.push(line.slice(start + 2, i));
       return { word: word + '))', end: i + 2 };
     }
+    if (close === ']]') {
+      const end =
+        c === ']' &&
+        next === ']' &&
+        /[\s)]/.test(line[i - 1]!) &&
+        /^(?:[\s;&|)<>]|$)/.test(line.slice(i + 2));
+      if (shell === 'bash') {
+        if (c === '-' && /\s/.test(line[i - 1]!) && /^-(?:eq|ne|lt|le|gt|ge)\s/.test(line.slice(i)))
+          numericTest = true;
+        if (end || ((c === '&' || c === '|') && next === c)) {
+          if (numericTest) arithmetic.push(line.slice(testStart, i));
+          testStart = i + 2;
+          numericTest = false;
+        }
+      }
+      if (end) return { word: word + ']]', end: i + 2 };
+    }
     if (
-      close === ']]' &&
-      c === ']' &&
-      next === ']' &&
-      /[\s)]/.test(line[i - 1]!) &&
-      /^(?:[\s;&|)<>]|$)/.test(line.slice(i + 2))
+      !close &&
+      c === '[' &&
+      shell === 'bash' &&
+      mode !== 'simple' &&
+      /^[a-zA-Z_]\w*$/.test(line.slice(start, i)) &&
+      /^\[[^\]\n;]+\]\+?=/.test(line.slice(i))
     )
-      return { word: word + ']]', end: i + 2 };
+      closers.push(']');
     if (!close && mode !== 'simple' && (c === '(' || c === ')')) {
       if (bashOrZsh(shell) && i === start && c === '(' && next === '(') {
         closers.push('))');
@@ -783,18 +809,27 @@ function shellWord(
       closers.pop();
       if (expansion && closers.length === expansion.depth) {
         if (expansion.arithmeticStart !== undefined)
-          arithmetic.push(line.slice(expansion.arithmeticStart, i - 1));
+          arithmetic.push(line.slice(expansion.arithmeticStart, c === ')' ? i - 1 : i));
         expansion = undefined;
       }
       position = 'inside';
       if (!closers.length && (c === '"' || c === "'")) continue;
     } else if (close !== "'") {
-      if (c === '$' && (next === '(' || next === '{')) {
-        if (next === '(' && !expansion && !closers.includes('`')) {
-          expansion = { depth: closers.length };
-          if (line[i + 2] === '(' && shell !== 'fish') expansion.arithmeticStart = i + 3;
+      if (c === '$' && (next === '(' || next === '{' || (shell === 'bash' && next === '['))) {
+        if (!expansion && !closers.includes('`')) {
+          if (next === '(') {
+            expansion = { depth: closers.length };
+            if (line[i + 2] === '(' && shell !== 'fish') expansion.arithmeticStart = i + 3;
+          } else if (next === '[') {
+            expansion = { depth: closers.length, arithmeticStart: i + 2 };
+          } else if (shell === 'bash') {
+            const parameter = /^[a-zA-Z_]\w*(?:\[([^\]]*)\]|:(?![-+=?])([^}]*))/.exec(
+              line.slice(i + 2),
+            );
+            if (parameter) arithmetic.push(parameter[1] ?? parameter[2]!);
+          }
         }
-        closers.push(next === '(' ? ')' : '}');
+        closers.push(next === '(' ? ')' : next === '[' ? ']' : '}');
         position = next === '(' ? 'command' : 'inside';
         word += c + next;
         i++;
@@ -847,7 +882,7 @@ interface ShellGroup {
   depth: number;
 }
 const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const assignmentUpdate = /^([A-Za-z_]\w*)(?:\+|\[[^\]]+\]\+?)=/;
+const assignmentUpdate = /^([A-Za-z_]\w*)(?:\+|\[([^\]]+)\]\+?)=/;
 const functionHeader =
   /^(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?|([\w.-]+)[ \t]*\([ \t]*\))\s*(?:#[^\n]*\n\s*)*([({])/;
 

@@ -484,6 +484,41 @@ it('ignores literal text and subshell writes around embedded arithmetic', () => 
     expect(agyCommand('echo ' + word + '; agy')).toEqual({ home: undefined });
 });
 
+it.each([
+  'let HOME=42',
+  "builtin let 'HOME = 42'",
+  "command let n=1 'HOME=n+1'",
+  '(( HOME[0] = 4 ))',
+  ': "$[HOME=42]"',
+  '[[ HOME=42 -eq 42 ]]',
+  '[[ 1 -lt "HOME=42" ]]',
+  "[[ 'HOME=42 && 2' -eq 1 ]]",
+  'x[ HOME=42 ]=v',
+  'x[HOME=42]=a',
+  'echo "${x[HOME=42]}"',
+  'x=test; echo "${x:HOME=1}"',
+])('leaves the Gemini folder unknown after Bash arithmetic in %s', (setup) => {
+  expect(agyCommand(setup + '; agy')).toEqual({ home: null });
+});
+
+it('limits Bash arithmetic writes to the affected scope and variable', () => {
+  expect(agyCommand("bash -c 'let USERPROFILE=1; agy'", 'sh', 'USERPROFILE')?.home).toBeNull();
+  expect(agyCommand('let PATH=1; agy')?.searchPath).toBeNull();
+  expect(agyCommand('let HOME=42; HOME=/fixed agy')?.home).toBe('/fixed');
+  for (const setup of [
+    'let HOME=42 | cat',
+    '(let HOME=42)',
+    'let "OTHER=HOME==42"',
+    'echo "let HOME=42"',
+    "echo '$[HOME=42]'",
+    'echo "${x:-HOME=42}"',
+    'echo "x[HOME=42]=a"',
+    "[[ -n 'HOME=42 -eq 1' ]]",
+    '[[ HOME=42 == HOME=42 && 1 -eq 1 ]]',
+  ])
+    expect(agyCommand(setup + '; agy')).toEqual({ home: undefined });
+});
+
 it('keeps Bash pipeline changes in the stage that made them', () => {
   const inherited = { home: undefined };
   expect(agyCommand('declare -gx HOME=/work | cat; agy')).toEqual(inherited);
