@@ -1514,6 +1514,8 @@ describe('daemon over its socket', () => {
     await setConfig({
       agents: {
         codex: { command: '(codex() { agy; }); codex', resume: null },
+        claude: { command: 'agents=(agy); (( agy + 1 )); claude', resume: null },
+        pipeline: { command: `declare -gx ${variable}="${work}" | cat; agy`, resume: null },
         work: { command: `run() { local ${variable}="${work}"; agy; }; run`, resume: null },
         global: {
           command: `setup() { declare -gx ${variable}="${work}"; }; setup; agy --server`,
@@ -1526,6 +1528,10 @@ describe('daemon over its socket', () => {
     expect(await check('codex')).toMatchObject([{ agent: 'codex' }]);
     expect(await check('work')).toMatchObject([
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
+    expect(await check('claude')).toMatchObject([{ agent: 'claude' }]);
+    expect(await check('pipeline')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
     ]);
     expect(await check('global')).toMatchObject([
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },

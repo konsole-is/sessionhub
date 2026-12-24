@@ -169,6 +169,43 @@ it('resolves shell-specific Gemini launches and home changes', () => {
   }
 });
 
+it('keeps Bash array values out of the command list', () => {
+  expect(isAgyCommand('agents=(agy --server); codex')).toBe(false);
+  expect(isAgyCommand('declare -a agents; agents+=(\nagy "a )"\n); claude')).toBe(false);
+  expect(agyCommand('names=(agy); HOME=/work agy')).toEqual({ home: '/work' });
+  expect(agyCommand('declare -a HOME=(/work); agy')).toEqual({ home: null });
+  expect(agyCommand('HOME+=(/alt); agy')).toEqual({ home: null });
+  expect(agyCommand('HOME[0]=/alt; agy')).toEqual({ home: null });
+  expect(agyCommand('HOME+=/alt agy')).toEqual({ home: null });
+  expect(agyCommand('echo HOME[0]=/alt; agy')).toEqual({ home: undefined });
+});
+
+it('distinguishes Bash arithmetic from a subshell launch', () => {
+  expect(isAgyCommand('(( agy + 1 )); codex')).toBe(false);
+  expect(isAgyCommand('for (( agy = 0; agy < 1; agy++ )); do codex; done')).toBe(false);
+  expect(agyCommand('(( agy | (1 << 2) )); HOME=/work agy')).toEqual({ home: '/work' });
+  expect(agyCommand('(( HOME = 3 )); agy')).toEqual({ home: null });
+  expect(agyCommand('(( HOME <<= 1 )); agy')).toEqual({ home: null });
+  expect(agyCommand('echo "$(( HOME++ ))"; agy')).toEqual({ home: null });
+  expect(agyCommand('echo "(( HOME = 3 ))"; agy')).toEqual({ home: undefined });
+  expect(isAgyCommand('((agy); (echo example))')).toBe(true);
+  expect(agyCommand('( (HOME=/work agy) )')).toEqual({ home: '/work' });
+});
+
+it('keeps Bash pipeline changes in the stage that made them', () => {
+  const inherited = { home: undefined };
+  expect(agyCommand('declare -gx HOME=/work | cat; agy')).toEqual(inherited);
+  expect(agyCommand('true | declare -gx HOME=/work; agy')).toEqual(inherited);
+  expect(agyCommand('declare -gx HOME=/work |& agy')).toEqual(inherited);
+  expect(agyCommand('true |\n { declare -gx HOME=/work; }; agy')).toEqual(inherited);
+  expect(agyCommand('{ declare -gx HOME=/work; } | cat; agy')).toEqual(inherited);
+  expect(agyCommand('setup() { declare -gx HOME=/work; }; setup | cat; agy')).toEqual(inherited);
+  expect(isAgyCommand('agy() { codex; }; unset -f agy | cat; agy')).toBe(false);
+  expect(agyCommand('true | { declare -gx HOME=/work; agy; }')).toEqual({ home: '/work' });
+  expect(agyCommand('HOME=/work agy | cat')).toEqual({ home: '/work' });
+  expect(agyCommand('{ declare -gx HOME=/work; }; agy')).toEqual({ home: '/work' });
+});
+
 it('distinguishes explicit, inherited and uncertain Antigravity homes', () => {
   expect(agyCommand('env HOME="/work home" agy --server')).toEqual({ home: '/work home' });
   expect(agyCommand('agy --server')).toEqual({ home: undefined });
