@@ -191,7 +191,8 @@ export const settingsTabs: readonly SettingsTab[] = [
   {
     id: 'autofix',
     label: 'Auto-fix',
-    description: 'Choose which pull request updates go to the agent and how it should respond.',
+    description:
+      'Choose which updates the agent receives from tracked pull requests and issues and how it responds.',
     groups: [
       {
         id: 'review-feedback',
