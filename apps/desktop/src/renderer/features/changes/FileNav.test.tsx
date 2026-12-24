@@ -539,6 +539,29 @@ describe('FileNav', () => {
       expect(screen.getByText('No changes against the base branch.')).toBeInTheDocument();
     });
 
+    it('names a folder on its base branch, without a branch, or without git for what it is', () => {
+      const folder = (name: string, patch: Partial<Workspace>) => ({
+        ...design,
+        root: `/${name}`,
+        name,
+        ...patch,
+      });
+      render(
+        <List
+          workspaces={[
+            retries(),
+            folder('charts', { branch: 'main' }),
+            folder('detached', { branch: null }),
+            folder('notes', { isGit: false, branch: null, baseRef: null, changes: [] }),
+          ]}
+        />,
+      );
+      const lines = [...document.querySelectorAll('[data-group-head]')].map((el) => el.textContent);
+      expect(lines).toContain('No pull request yetcharts · main0 of 1');
+      expect(lines).toContain('No pull request yetdetached · against main0 of 1');
+      expect(lines).toContain('notesno git');
+    });
+
     it('names a pull request by its number when an older daemon sends no title', () => {
       render(<List workspaces={[retries({ pullRequest: { number: 7, url, state: 'open' } })]} />);
       expect(head('Pull request')).toHaveTextContent('Pull request#7');

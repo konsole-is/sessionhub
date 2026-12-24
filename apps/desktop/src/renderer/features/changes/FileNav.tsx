@@ -463,11 +463,14 @@ function PullRequestSection(props: GroupProps) {
     if (next) props.onEnter({ root: workspace.root, path: next.path });
   };
   const base = workspace.baseRef?.replace(/^origin\//, '');
-  const branches = [workspace.branch, base].filter(Boolean).join(' → ');
+  const { branch } = workspace;
+  const against = base && (branch ? `${branch} → ${base}` : `against ${base}`);
+  const branches = branch === base ? branch : (against ?? branch);
+  const name = workspace.isGit ? 'No pull request yet' : workspace.name;
   const line = [
     pr && prStateLabel[pr.state],
     // Several folders can be without a pull request, so their headings need the name.
-    !pr && showName && workspace.name,
+    !pr && showName && workspace.isGit && workspace.name,
     branches,
   ].filter(Boolean);
   let content: ReactNode;
@@ -489,7 +492,7 @@ function PullRequestSection(props: GroupProps) {
   return (
     <section className={styles.navSection} data-group data-pr-state={pr?.state}>
       <GroupHead
-        title={pr ? (pr.title ?? 'Pull request') : 'No pull request yet'}
+        title={pr ? (pr.title ?? 'Pull request') : name}
         open={open}
         current={current}
         onToggle={() => setOpen(!open)}
@@ -503,7 +506,9 @@ function PullRequestSection(props: GroupProps) {
         badge={pr && <PullRequestLink pr={pr} />}
         count={
           files.length === 0
-            ? 'no changes'
+            ? workspace.isGit
+              ? 'no changes'
+              : 'no git'
             : toReview.length === 0
               ? fileCount(files.length)
               : done
