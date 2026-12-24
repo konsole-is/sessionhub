@@ -121,7 +121,7 @@ const fishPrefixes = new Set(['if', 'else', 'while', 'and', 'or', 'not', 'time']
 
 /** Recognizes literal agy launches in shell branches and groups, including through env, command or exec. */
 export function isAgyCommand(command: string, shell = 'bash'): boolean {
-  return agyCommand(command, shell) !== undefined;
+  return scanAgy(command, shell, 'HOME', false) !== undefined;
 }
 
 type AgyLaunch = { home: string | null | undefined; executable: string | null | undefined };
@@ -131,14 +131,17 @@ export function agyCommand(
   command: string,
   shell = 'bash',
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
-): AgyLaunch | undefined {
-  return scanAgy(command, shell, variable, false);
+): (AgyLaunch & { searchPath?: string | null }) | undefined {
+  const launch = scanAgy(command, shell, variable, false);
+  if (!launch || launch.home === null) return launch;
+  const path = scanAgy(command, shell, 'PATH', false);
+  return { ...launch, searchPath: path ? path.home : null };
 }
 
 function scanAgy(
   command: string,
   shell: string,
-  variable: 'HOME' | 'USERPROFILE',
+  variable: 'HOME' | 'USERPROFILE' | 'PATH',
   singleInput: boolean,
 ): AgyLaunch | undefined {
   type Home = string | null | undefined;
@@ -371,7 +374,9 @@ function scanAgy(
     }
     const program = words[index];
     if (program === undefined) {
-      if (assigned !== undefined) scope.home = null;
+      if (assigned !== undefined)
+        scope.home =
+          variable === 'PATH' && !parsed.conditional && !conditionalCall ? assigned : null;
       return;
     }
     const korn = kornShells.has(shell);
@@ -496,10 +501,7 @@ function scanAgy(
       let home = result.home === undefined ? scope.home : result.home;
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
       if ((alias && alias.conditional) || (scope.attributed && assigned !== undefined)) home = null;
-      const executable =
-        result.program && /^agy(?:\.exe|\.cmd)?$/i.test(result.program)
-          ? undefined
-          : result.program;
+      const executable = result.program === 'agy' ? undefined : result.program;
       launch = {
         home: launch && launch.home !== home ? null : home,
         executable: launch && launch.executable !== executable ? null : executable,
@@ -518,6 +520,10 @@ function scanAgy(
         (word, i) => i > index && (word === variable || word.startsWith(variable + '=')),
       );
       if (key < 0) return;
+      if (variable === 'PATH' && program === 'export' && words[key] !== variable) {
+        scope.home = parsed.conditional || conditionalCall || scope.attributed ? null : value(key);
+        return;
+      }
       if (!['local', 'declare', 'typeset', 'readonly'].includes(program)) {
         scope.home = null;
         return;
@@ -1204,6 +1210,7 @@ function agentCommand(
       (exec && /^-[cl]*a$/.test(word)) ||
       (env && ['-C', '--chdir', '-a', '--argv0', '-P'].includes(word))
     ) {
+      if (variable === 'PATH' && word === '-P') home = null;
       index++;
       continue;
     }
@@ -1231,7 +1238,7 @@ function agentCommand(
       .replace(/\.(exe|cmd)$/i, '');
     const wrapper =
       agent === 'agy' &&
-      (variable === 'HOME' || variable === 'USERPROFILE') &&
+      (variable === 'HOME' || variable === 'USERPROFILE' || variable === 'PATH') &&
       commandShells.has(program);
     let executable: string | null = word;
     if (wrapper) {
@@ -1273,7 +1280,10 @@ function agentCommand(
     if (program !== 'command') break;
     if (shell === 'fish' && words[index + 1]?.startsWith('-')) break;
     zshModifiers = false;
-    while (words[index + 1] === '-p') index++;
+    while (words[index + 1] === '-p') {
+      if (variable === 'PATH') home = null;
+      index++;
+    }
     if (/^-p*[vV]/.test(words[index + 1] ?? '')) break;
   }
   return { matches: false, home: null, exec: false };

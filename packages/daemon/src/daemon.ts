@@ -1158,11 +1158,15 @@ export class Daemon {
         : agy.home && literalFolder(agy.home, this.env.HOME);
     if (!home) return null;
     let executable = agy.executable;
-    if (executable) {
+    if (executable && !/^agy(?:\.exe|\.cmd)?$/i.test(executable)) {
       executable = nativeShellPath(executable);
       if (!isAbsolute(executable) || /[$`]/.test(executable)) executable = null;
     }
-    return { configDir: resolve(home, '.gemini', 'config'), executable };
+    return {
+      configDir: resolve(home, '.gemini', 'config'),
+      executable,
+      searchPath: agy.searchPath,
+    };
   }
 
   private async geminiStatuses(dir?: string): Promise<InstallStatus[]> {
@@ -1184,18 +1188,28 @@ export class Daemon {
       const matches = byFolder.get(key);
       if (dir === undefined && profiles.length && !matches && !status.managed && !status.problem)
         continue;
-      const commands = new Set(matches?.map((profile) => profile.executable));
-      const executable = commands.size > 1 ? null : commands.values().next().value;
-      statuses.push(this.geminiStatus(status, executable));
+      const first = matches?.[0];
+      const ambiguous = matches?.some(
+        (profile) =>
+          profile.executable !== first?.executable || profile.searchPath !== first?.searchPath,
+      );
+      statuses.push(this.geminiStatus(status, ambiguous ? null : first));
     }
     return Promise.all(statuses);
   }
 
   private async geminiStatus(
     status: InstallStatus,
-    executable?: string | null,
+    profile?: ReturnType<Daemon['geminiProfile']>,
   ): Promise<InstallStatus> {
-    return { ...status, ...(await geminiAvailability(this.env, status.configDir, executable)) };
+    if (profile === null) return status;
+    const availability = await geminiAvailability(
+      this.env,
+      status.configDir,
+      profile?.executable,
+      profile?.searchPath,
+    );
+    return { ...status, ...availability };
   }
 
   private unknownConfigDir(agent: NonNullable<InstallStatus['agent']>): InstallStatus[] {
@@ -1222,7 +1236,7 @@ export class Daemon {
       const status = geminiSetup(gemini.configDir, this.geminiCallback, 'status', {
         env: this.env,
       });
-      return [await this.geminiStatus(status, gemini.executable)];
+      return [await this.geminiStatus(status, gemini)];
     }
     const codex = this.sessions.isCodex(profile);
     const claude = claudeCommand(agents[profile]!.command, this.sessions.shellName());

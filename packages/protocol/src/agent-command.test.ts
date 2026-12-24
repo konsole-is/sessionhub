@@ -320,11 +320,11 @@ it.each(['bash', 'zsh'])('checks the home visible after eval in %s', (shell) => 
   const scan = (command: string) => agyCommand(command, shell);
   expect(scan("eval 'export HOME=/work'; agy")).toEqual({ home: null });
   expect(scan('eval "$SETUP"; agy')).toEqual({ home: null });
-  expect(scan('eval "$SETUP"; HOME=/fixed agy')).toEqual({ home: '/fixed' });
+  expect(scan('eval "$SETUP"; HOME=/fixed agy')).toEqual({ home: '/fixed', searchPath: null });
   expect(scan("eval 'typeset -gx HOME=/work'; agy")).toEqual({ home: '/work' });
   expect(scan("eval 'HOME=/work agy --server'")).toEqual({ home: '/work' });
   expect(scan('HOME=/work eval "agy"')).toEqual({ home: '/work' });
-  expect(scan("eval 'HOME=$WORK agy --server'")).toEqual({ home: '$WORK' });
+  expect(scan("eval 'HOME=$WORK agy --server'")).toEqual({ home: '$WORK', searchPath: null });
   expect(scan("false && eval 'typeset -x HOME=/other'; agy")).toEqual({ home: null });
   expect(scan("eval 'echo agy'; codex")).toBeUndefined();
   expect(scan("(eval 'export HOME=/work'); agy")).toEqual({ home: undefined });
@@ -622,7 +622,7 @@ it.each(['bash', 'zsh'])('treats a sourced script as an unknown home in its %s s
   expect(scan('source ./profile && agy --server')).toEqual({ home: null });
   expect(scan('builtin . "$PROFILE"; agy')).toEqual({ home: null });
   expect(scan('typeset -gx HOME=/work; . ./profile; agy')).toEqual({ home: null });
-  expect(scan('source ./profile; HOME=/fixed agy')).toEqual({ home: '/fixed' });
+  expect(scan('source ./profile; HOME=/fixed agy')).toEqual({ home: '/fixed', searchPath: null });
   expect(scan('(source ./profile); agy')).toEqual({ home: undefined });
   expect(scan('. ./profile | cat; agy')).toEqual({ home: undefined });
   expect(scan('echo source ./profile; agy')).toEqual({ home: undefined });
@@ -877,6 +877,23 @@ it('limits Bash argument expansion to the next eligible unquoted word', () => {
   });
 });
 
+it('preserves launcher names and scoped search paths for Gemini sign-in', () => {
+  for (const name of ['AGY', 'agy.exe', 'AgY.CMD'])
+    expect(agyCommand(`exec ${name} --server`)?.executable).toBe(name);
+  expect(agyCommand('agy || agy.exe')?.executable).toBeNull();
+  expect(agyCommand('env PATH=/tools HOME=/work bash -c "agy.cmd --server"')).toEqual({
+    home: '/work',
+    executable: 'agy.cmd',
+    searchPath: '/tools',
+  });
+  expect(agyCommand('PATH=/tools; agy')?.searchPath).toBe('/tools');
+  expect(agyCommand('export PATH=/tools; agy')?.searchPath).toBe('/tools');
+  expect(agyCommand('(export PATH=/tools); agy')?.searchPath).toBeUndefined();
+  expect(agyCommand('PATH=/one agy || PATH=/two agy')?.searchPath).toBeNull();
+  expect(agyCommand('env -u PATH agy')?.searchPath).toBeNull();
+  expect(agyCommand('command -p agy')?.searchPath).toBeNull();
+});
+
 it('retains the configured agy executable through wrappers and distinguishes ambiguous launches', () => {
   expect(agyCommand('bash -c \'env HOME=/work "/my tools/agy" --server\'')).toEqual({
     home: '/work',
@@ -887,7 +904,7 @@ it('retains the configured agy executable through wrappers and distinguishes amb
 
 it('does not assume a cleared home or expand a quoted tilde', () => {
   expect(agyCommand('HOME=/work exec -c agy')).toEqual({ home: null });
-  expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other' });
+  expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other', searchPath: null });
   expect(agyCommand('HOME=~/work agy')).toEqual({ home: '~/work' });
   expect(agyCommand("HOME='~/work' agy")).toEqual({ home: null });
   expect(agyCommand("env -S 'HOME=~/work agy'")).toEqual({ home: null });

@@ -1519,6 +1519,56 @@ describe('daemon over its socket', () => {
     }
   });
 
+  it('checks Gemini sign-in with the exact launcher and profile PATH', async () => {
+    const bin = join(home, 'other tools');
+    mkdirSync(bin);
+    const windows = process.platform === 'win32';
+    if (windows) {
+      writeFileSync(join(home, 'agy.cmd'), '@exit /b 0\r\n');
+      writeFileSync(join(bin, 'agy.cmd'), '@exit /b 1\r\n');
+    } else {
+      writeProgram(home, 'agy', 'exit 0');
+      writeProgram(home, 'agy.exe', 'exit 1');
+      writeProgram(bin, 'agy', 'exit 1');
+    }
+    await restartDaemon(undefined, { env: { ...daemonEnv(), USERPROFILE: home, PATH: home } });
+    const target = { agent: 'gemini', configDir: join(home, '.gemini', 'config') } as const;
+    const profile = (command: string) =>
+      setConfig({ agents: { gemini: { command, resume: null } } });
+    const status = async () => (await client.request('install.status', { profile: 'gemini' }))[0]!;
+    await profile('agy --server');
+    expect(await status()).toMatchObject({ available: true, auth: 'signed-in' });
+    await profile('agy.exe --server');
+    expect(await status()).toMatchObject(
+      windows
+        ? { available: false, loginCommand: 'agy.exe' }
+        : { available: true, auth: 'signed-out', loginCommand: 'agy.exe' },
+    );
+    await profile(`env PATH="${bin}" agy --server`);
+    for (const result of [
+      await status(),
+      ...(await client.request('install.status', target)),
+      ...(await client.request('install.status', { agent: 'gemini' })),
+    ]) {
+      expect(result).toMatchObject({ available: true, auth: 'signed-out' });
+      expect(geminiSignInHint(result)).toContain(bin);
+    }
+    await setConfig({
+      agents: {
+        gemini: { command: 'agy --server', resume: null },
+        other: { command: `PATH="${bin}" agy --server`, resume: null },
+      },
+    });
+    expect((await client.request('install.status', target))[0]!.auth).toBeUndefined();
+    for (const command of ['PATH="$TOOLS:$PATH" agy', 'PATH=./bin agy', 'env -u PATH agy']) {
+      await profile(command);
+      const result = await status();
+      expect(result).toMatchObject(target);
+      expect(result.available).toBeUndefined();
+      expect(result.auth).toBeUndefined();
+    }
+  });
+
   it('checks Gemini sign-in with the configured executable outside PATH', async () => {
     const bin = join(home, 'my tools');
     mkdirSync(bin);

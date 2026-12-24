@@ -1,11 +1,11 @@
 import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { InstallStatus } from '@sessionhub/protocol';
 import { availableAgents, shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { z } from 'zod';
-import { expandHome } from '../config.ts';
+import { expandHome, literalFolder, nativeShellPath } from '../config.ts';
 import { run } from '../processes/command.ts';
 import { hash, read, skills, update } from './install-files.ts';
 
@@ -292,9 +292,20 @@ export async function geminiAvailability(
   env: NodeJS.ProcessEnv,
   configDir?: string,
   executable: string | null = 'agy',
+  searchPath?: string | null,
 ): Promise<Pick<InstallStatus, 'available' | 'auth' | 'loginHome' | 'loginCommand'>> {
-  if (executable === null) return {};
-  const command = executable === 'agy' ? {} : { loginCommand: shellQuote(executable) };
+  if (executable === null || searchPath === null) return {};
+  let loginCommand = executable === 'agy' ? undefined : shellQuote(executable);
+  if (searchPath !== undefined) {
+    const dirs =
+      process.platform === 'win32' && /^[a-z]:[\\/]/i.test(searchPath)
+        ? searchPath.split(';')
+        : searchPath.split(':');
+    if (dirs.some((dir) => dir.startsWith('~') || !literalFolder(dir))) return {};
+    env = { ...env, PATH: dirs.map((dir) => nativeShellPath(dir)).join(delimiter) };
+    loginCommand = `env PATH=${shellQuote(searchPath)} ${shellQuote(executable)}`;
+  }
+  const command = loginCommand ? { loginCommand } : {};
   const root = configDir && geminiRoot(configDir);
   const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
   let loginHome: InstallStatus['loginHome'];
@@ -302,7 +313,8 @@ export async function geminiAvailability(
     loginHome = { variable, path: dirname(root) };
     env = { ...env, [variable]: loginHome.path };
   }
-  if (executable === 'agy' && !availableAgents(env).includes('gemini')) return { available: false };
+  if (executable === 'agy' && !availableAgents(env).includes('gemini'))
+    return { ...command, available: false };
   try {
     await run(executable, ['login', '--status'], { env, timeout: 3000, killSignal: 'SIGKILL' });
     return { ...command, available: true, auth: 'signed-in' };
