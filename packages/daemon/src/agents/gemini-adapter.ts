@@ -46,7 +46,7 @@ interface Launch {
     reminded: boolean;
     hooksSeen: boolean;
     statusStartRevision?: number;
-    recordedInput?: string;
+    recordedInput?: { text: string; revision: number };
     sawIdle?: boolean;
     done?: DoneReport;
   };
@@ -291,7 +291,7 @@ export class GeminiAdapter {
       rootConversationId !== conversationId
     )
       return;
-    const revision = this.revision;
+    const revision = ++this.revision;
     let launch = await this.waitFor(rootConversationId, conversationId);
     if (!launch && event.event === 'Stop') {
       const original = this.store.findSessionByAgentId('gemini', rootConversationId);
@@ -319,13 +319,15 @@ export class GeminiAdapter {
       case 'PreInvocation':
       case 'PreToolUse':
       case 'PostToolUse': {
+        const previous = launch.turn?.recordedInput;
+        if (previous && previous.revision > revision) return;
         const input =
           typeof payload.lastUserInput === 'string' && isFromOwner(payload.lastUserInput)
             ? payload.lastUserInput
             : undefined;
-        const previous = launch.turn?.recordedInput;
         const newPrompt =
-          ((invocation && launch.turn?.sawIdle) || (input && previous && input !== previous)) &&
+          ((invocation && launch.turn?.sawIdle) ||
+            (input && previous && input !== previous.text)) &&
           Number(payload.invocationNum ?? 0) === 0 &&
           payload.continuationActive !== true &&
           Number(payload.executionNum ?? 0) === 0;
@@ -339,7 +341,7 @@ export class GeminiAdapter {
         } else launch.turn.hooksSeen = true;
         if (invocation) launch.turn.sawIdle = false;
         if (!launch.turn.recordedInput && input) {
-          launch.turn.recordedInput = input;
+          launch.turn.recordedInput = { text: input, revision };
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
         }
         if (this.store.getSession(id)?.attentionKind !== 'permission') {

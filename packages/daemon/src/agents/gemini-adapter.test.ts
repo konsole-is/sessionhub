@@ -1554,17 +1554,39 @@ it('accepts a delayed Stop across a status update for the same turn', async () =
   expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
 });
 
-it('accepts a startup invocation while the first status reports work', async () => {
-  const a = await start();
-  const result = await delayRefresh(
-    () => invoke('a'),
-    () => a.status('a', { agent_state: 'working' }),
-  );
-  expect(result?.stdout).toContain('Act in this session.');
-  expect(daemon.store.activityOf([a.id]).some((item) => item.text === 'Inspect this folder')).toBe(
-    true,
-  );
-});
+it.each(finalReports)(
+  'keeps newer input and its $report.waiting_for report when a delayed PreInvocation resumes',
+  async ({ report, expected }) => {
+    const a = await start();
+    await a.status('a');
+    await delayRefresh(
+      () => hook('a', 'PreInvocation', { lastUserInput: 'Old request', invocationNum: 0 }),
+      async () => {
+        await a.status('a', { agent_state: 'working' });
+        await invoke('a');
+        await call('a', 'end_turn', report);
+      },
+    );
+    await stop('a');
+    expect(a.session()).toMatchObject(expected);
+    const messages = daemon.store.activityOf([a.id]).filter((item) => item.kind === 'message');
+    expect(messages.map((item) => item.text)).toEqual(['Inspect this folder']);
+  },
+);
+
+it.each(['at startup', 'after idle'])(
+  'accepts a delayed PreInvocation as the first input when status reports work %s',
+  async (phase) => {
+    const a = await start();
+    if (phase === 'after idle') await a.status('a');
+    const result = await delayRefresh(
+      () => invoke('a'),
+      () => a.status('a', { agent_state: 'working' }),
+    );
+    expect(result?.stdout).toContain('Act in this session.');
+    expect(daemon.store.activityOf([a.id]).map((row) => row.text)).toContain('Inspect this folder');
+  },
+);
 
 async function delayRefresh<T>(send: () => Promise<T>, during: () => Promise<unknown>) {
   const pending = Promise.withResolvers<void>();
