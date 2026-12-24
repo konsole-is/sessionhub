@@ -1845,6 +1845,10 @@ describe('daemon over its socket', () => {
           command: `env -u ${variable} bash -c 'declare ${variable}="${work}"; agy --server'`,
           resume: null,
         },
+        reference: {
+          command: `bash -c 'declare -n ref=${variable}; ref=/work; agy --server'`,
+          resume: null,
+        },
         arithmetic: { command: `bash -c 'let ${variable}=42; agy --server'`, resume: null },
         selection: {
           command: `ksh93 -c 'select ${variable} in /one /two; do agy --server; done'`,
@@ -1875,6 +1879,7 @@ describe('daemon over its socket', () => {
       'unexported',
       'nested',
       'arithmetic',
+      'reference',
       'selection',
       'exported',
       'cleared',

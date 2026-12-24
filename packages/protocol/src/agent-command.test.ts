@@ -1252,6 +1252,55 @@ it('clears inherited Gemini paths when env groups the reset with other flags', (
   expect(agyCommand('env -v -C/dir agy')).toStrictEqual(agyCommand('agy'));
 });
 
+it('checks the shell HOME before expanding a Windows profile tilde', () => {
+  const profile = (command: string) => agyCommand(command, 'bash', 'USERPROFILE')?.home;
+  expect(profile('HOME=/work; USERPROFILE=~/profile agy')).toBeNull();
+  expect(profile('export HOME=/work; USERPROFILE=~ agy')).toBeNull();
+  expect(profile("HOME=/work bash -c 'USERPROFILE=~/profile agy'")).toBeNull();
+  expect(profile('run() { USERPROFILE=~/profile agy; }; HOME=/work run')).toBeNull();
+  expect(profile('HOME=/work; USERPROFILE=C:/fixed agy')).toBe('C:/fixed');
+  expect(profile('(HOME=/work); USERPROFILE=~/profile agy')).toBe('~/profile');
+  expect(profile('HOME=/work; agy')).toBeUndefined();
+});
+
+it('leaves the Gemini folder unknown for Bash writes through variable references', () => {
+  for (const setup of [
+    'declare -n ref=HOME; declare -gx HOME=/work; printf -v ref /other',
+    'declare -n ref=HOME; read ref <<< /work',
+    'declare -n ref=HOME; ((ref=42))',
+    'declare -n ref=HOME; ref=/work',
+    'builtin typeset -gn ref=HOME; printf -v ref /work',
+    'run() { local -n ref=HOME; ref=/work; }; run',
+    'target=HOME; declare -n ref="$target"; ref=/work',
+    'ref=HOME; declare -n ref; ref=/work',
+    'target=HOME; export "$target=/work"',
+    'target=HOME; unset "$target"',
+    'declare -n ref=HOME; declare -gx HOME=/work; ref=/other',
+    'declare expr="HOME=42"; ((expr))',
+    'declare -i expr="HOME=42"',
+    'expr="HOME=42"; ((expr))',
+    'dest=HOME; (( $dest=3 ))',
+  ])
+    expect(agyCommand(setup + '; agy')?.home, setup).toBeNull();
+  expect(
+    agyCommand('declare -n ref=USERPROFILE; ref=/work; agy', 'bash', 'USERPROFILE')?.home,
+  ).toBeNull();
+  expect(agyCommand('declare -n ref=PATH; ref=/bin; agy')?.searchPath).toBeNull();
+});
+
+it('keeps literal Gemini folders and isolates unrelated Bash references', () => {
+  expect(agyCommand('declare -n ref=HOME; HOME=/fixed ref=/work agy')?.home).toBeNull();
+  expect(agyCommand('declare -n ref=HOME; ref=/work HOME=/fixed agy')?.home).toBe('/fixed');
+  expect(agyCommand('declare -n ref=HOME; echo "$ref"; agy')).toEqual({ home: undefined });
+  expect(agyCommand('declare -n ref=HOME; ref=/work; HOME=/fixed agy')?.home).toBe('/fixed');
+  expect(agyCommand('declare -n ref=OTHER; ref=/work; agy')).toEqual({ home: undefined });
+  expect(agyCommand('(declare -n ref=HOME; ref=/work); agy')).toEqual({ home: undefined });
+  expect(agyCommand('expr="HOME=42"; expr=7; ((expr)); agy')).toEqual({ home: undefined });
+  expect(agyCommand('declare expr="HOME=42"; echo "$expr"; agy')).toEqual({ home: undefined });
+  expect(agyCommand('expr="HOME=42"; echo "$expr"; agy')).toEqual({ home: undefined });
+  expect(agyCommand('export OTHER="$HOME"; agy')).toEqual({ home: undefined });
+});
+
 it('expands a tilde against an earlier HOME in the same launch', () => {
   expect(agyCommand('HOME=/work HOME=~/account agy')).toEqual({ home: '/work/account' });
   expect(agyCommand('HOME=/work FLAG=1 HOME=~ agy', 'dash')?.home).toBe('/work');

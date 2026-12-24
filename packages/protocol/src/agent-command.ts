@@ -134,6 +134,12 @@ export function agyCommand(
 ): (AgyLaunch & { searchPath?: string | null }) | undefined {
   const launch = scanAgy(command, shell, variable, false);
   if (!launch || launch.home === null) return launch;
+  if (
+    variable === 'USERPROFILE' &&
+    launch.home?.startsWith('~') &&
+    scanAgy(command, shell, 'HOME', false)?.home !== undefined
+  )
+    return { ...launch, home: null };
   const path = scanAgy(command, shell, 'PATH', false);
   return { ...launch, searchPath: path ? path.home : null };
 }
@@ -157,16 +163,64 @@ function scanAgy(
     jobControlOff?: boolean;
     home: Home;
     attributed?: boolean;
+    arithmeticRefs: Set<string>;
+    nameRefs: Set<string>;
     inFunction?: boolean;
     posix?: boolean | null;
     saved?: Home;
     parent?: Scope;
   };
+  const target =
+    shell === 'bash'
+      ? '(?:\\b' + variable + '\\b|\\$(?:\\w+|\\{\\w+\\}))'
+      : '\\b' + variable + '\\b';
   const arithmeticWrite = new RegExp(
-    `(?:\\b${variable}(?:\\[[^\\]]+\\])?\\s*(?:(?:[+*/%&|^-]|<<|>>)?=(?!=)|[+][+]|--)|(?:[+][+]|--)\\s*${variable}\\b)`,
+    `${target}(?:\\[[^\\]]+\\])?\\s*(?:(?:[+*/%&|^-]|<<|>>)?=(?!=)|[+][+]|--)|(?:[+][+]|--)\\s*${target}`,
   );
+  const writesInArithmetic = (scope: Scope, expression: string) =>
+    arithmeticWrite.test(expression) ||
+    ((scope.arithmeticRefs.size > 0 || scope.nameRefs.size > 0) &&
+      expression
+        .match(/[a-zA-Z_]\w*/g)
+        ?.some((key) => scope.arithmeticRefs.has(key) || scope.nameRefs.has(key)));
+  const bashAssignments = (
+    scope: Scope,
+    args: string[],
+    conditional: boolean,
+    program?: string,
+  ) => {
+    const declaration = program === 'declare' || program === 'local' || program === 'typeset';
+    let reference = false;
+    let integer = false;
+    let i = 0;
+    if (program) {
+      while (/^[-+][a-zA-Z]+$/.test(args[i] ?? '')) {
+        const flags = args[i++]!;
+        if (declaration && flags.includes('n')) reference = flags.startsWith('-');
+        if (declaration && flags.includes('i')) integer = flags.startsWith('-');
+      }
+      if (args[i] === '--') i++;
+    }
+    for (const word of args.slice(i)) {
+      const equals = word.indexOf('=');
+      const key = equals < 0 ? word : word.slice(0, equals);
+      const value = word.slice(equals + 1);
+      if (reference && (equals < 0 || mayAssign(value, variable) || scope.nameRefs.has(value))) {
+        scope.nameRefs.add(key);
+        continue;
+      }
+      if (scope.nameRefs.has(key) || /[$`]/.test(key)) scope.home = null;
+      if (equals < 0) continue;
+      if (writesInArithmetic(scope, value)) {
+        scope.arithmeticRefs.add(key);
+        if (integer) scope.home = null;
+      } else if (!conditional) scope.arithmeticRefs.delete(key);
+    }
+  };
   const fork = (scope: Scope): Scope => ({
     home: scope.home,
+    arithmeticRefs: new Set(scope.arithmeticRefs),
+    nameRefs: new Set(scope.nameRefs),
     attributed: scope.attributed,
     inFunction: scope.inFunction,
     posix: scope.posix,
@@ -237,7 +291,9 @@ function scanAgy(
       visited.clear();
       return;
     }
-    if (loopBinds(command, parsed, variable)) scope.home = null;
+    const targets = (check: (key: string) => boolean) =>
+      check(variable) || (scope.nameRefs.size > 0 && [...scope.nameRefs].some(check));
+    if (targets((key) => loopBinds(command, parsed, key))) scope.home = null;
     if (group && !group.name && !group.subshell) {
       visitList(group.calls, scope, conditionalCall, aliases);
       return;
@@ -256,7 +312,8 @@ function scanAgy(
       define(group.name, group);
       return;
     }
-    if (parsed.arithmetic.some((expression) => arithmeticWrite.test(expression))) scope.home = null;
+    if (parsed.arithmetic.some((expression) => writesInArithmetic(scope, expression)))
+      scope.home = null;
     const value = (i: number, key = variable, base?: Home) => {
       const home = assignedHome(command, parsed.spans[i]!, words[i]!, key);
       if (!home?.startsWith('~')) return home;
@@ -272,8 +329,9 @@ function scanAgy(
       const match = bashOrZsh(shell) ? assignmentUpdate.exec(word) : null;
       const update = match?.[1];
       if (!update && !assignment.test(word)) break;
-      if (update === variable) assigned = null;
-      if (shell === 'bash' && match?.[2] && arithmeticWrite.test(match[2])) scope.home = null;
+      if (update === variable || scope.nameRefs.has(update || word.slice(0, word.indexOf('='))))
+        assigned = null;
+      if (shell === 'bash' && match?.[2] && writesInArithmetic(scope, match[2])) scope.home = null;
       if (update === 'HOME') tildeBase = null;
       if (word.startsWith(variable + '='))
         assigned = scope.attributed ? null : value(index, variable, tildeBase);
@@ -365,6 +423,8 @@ function scanAgy(
           active.add(body);
           const child: Scope = {
             home: start,
+            arithmeticRefs: body.subshell ? new Set(scope.arithmeticRefs) : scope.arithmeticRefs,
+            nameRefs: body.subshell ? new Set(scope.nameRefs) : scope.nameRefs,
             inFunction: !!body.name || scope.inFunction,
             posix: scope.posix,
             attributed: scope.attributed,
@@ -414,6 +474,8 @@ function scanAgy(
     }
     const program = words[index];
     if (program === undefined) {
+      if (shell === 'bash')
+        bashAssignments(scope, words.slice(0, prefixEnd), conditionalCall || !!parsed.conditional);
       if (assigned !== undefined)
         scope.home =
           variable === 'PATH' && !parsed.conditional && !conditionalCall ? assigned : null;
@@ -537,15 +599,15 @@ function scanAgy(
       return;
     }
     if (program === 'let' && shell === 'bash') {
-      if (words.slice(index + 1).some((arg) => arithmeticWrite.test(arg))) scope.home = null;
+      if (words.slice(index + 1).some((arg) => writesInArithmetic(scope, arg))) scope.home = null;
       return;
     }
     if (program === 'printf' && bashOrZsh(shell)) {
-      if (printfAssigns(words, index + 1, shell, variable)) scope.home = null;
+      if (targets((key) => printfAssigns(words, index + 1, shell, key))) scope.home = null;
       return;
     }
     if (program === 'read') {
-      if (readAssigns(words, index + 1, shell, variable)) scope.home = null;
+      if (targets((key) => readAssigns(words, index + 1, shell, key))) scope.home = null;
       return;
     }
     const removal = functionRemoval(shell, words, index);
@@ -586,6 +648,13 @@ function scanAgy(
         scope.home = null;
         return;
       }
+      if (shell === 'bash' && program !== 'set')
+        bashAssignments(
+          scope,
+          words.slice(index + 1),
+          conditionalCall || !!parsed.conditional,
+          program,
+        );
       const key = words.findLastIndex(
         (word, i) => i > index && (word === variable || word.startsWith(variable + '=')),
       );
@@ -648,6 +717,8 @@ function scanAgy(
   const root: Scope = {
     functions: new Map(),
     aliases: new Map(),
+    arithmeticRefs: new Set(),
+    nameRefs: new Set(),
     home: unknownHome ? null : undefined,
     lastpipe: false,
   };
