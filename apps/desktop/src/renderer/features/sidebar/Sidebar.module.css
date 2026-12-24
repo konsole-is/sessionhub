@@ -195,7 +195,7 @@ button.section {
 }
 
 .session[data-switch-target='true'] {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 

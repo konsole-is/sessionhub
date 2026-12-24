@@ -12,7 +12,14 @@ import {
   type Rgb,
 } from './color.ts';
 import { midnight } from './built-in.ts';
-import { sectionIds, type Fill, type Look, type SectionId, type Theme } from './theme.ts';
+import {
+  sectionIds,
+  type CodeId,
+  type Fill,
+  type Look,
+  type SectionId,
+  type Theme,
+} from './theme.ts';
 
 /** The place that a color or a fault belongs to: a section, or the whole app. */
 export type Place = SectionId | 'base';
@@ -92,6 +99,30 @@ const tints = {
   danger: [0.08, 0.3],
   private: [0.1, 0.28],
 } as const;
+
+/**
+ * The finer kinds of code that a theme does not set: the kind that each one follows, and its shade
+ * in Midnight.
+ */
+const finerCode = {
+  plain: ['plain', '#dbd7ca'],
+  bracket: ['plain', '#d1d5da'],
+  link: ['plain', '#dedcd5'],
+  storage: ['keyword', '#cb7676'],
+  constant: ['number', '#c99076'],
+  escape: ['string', '#e6cc77'],
+  regexp: ['string', '#c4704f'],
+  property: ['variable', '#b8a965'],
+  namespace: ['type', '#db889a'],
+  identifier: ['type', '#6872ab'],
+  quote: ['comment', '#5d99a9'],
+  list: ['punctuation', '#d4976c'],
+  inserted: ['added', '#85e89d'],
+  deleted: ['removed', '#fdaeb7'],
+  changed: ['number', '#ffab70'],
+  range: ['type', '#b392f0'],
+  heading: ['function', '#79b8ff'],
+} as const satisfies Record<string, [CodeId | 'added' | 'removed' | 'plain', string]>;
 
 function resolveLook(theme: Theme, look: Look, place: Place) {
   const shades = hasMidnightGround(look, place) ? midnightShades : null;
@@ -195,6 +226,7 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     'text-dim': shade('text-dim', 0.08),
     'text-faint': shade('text-faint', 0),
     accent: look.accent,
+    focus: hex(readable(accent, plain, extreme, 3)),
     'accent-hover': hex(
       readable(
         look.accent === midnight.base.accent ? rgb('#b8cfff') : blend(extreme, accent, 0.3),
@@ -243,17 +275,20 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
   for (const [name, color] of Object.entries(theme.states)) values[`state-${name}`] = color;
   for (const [name, color] of Object.entries(theme.code))
     values[`code-${name}`] = asText(`Code, ${name}`, color, [...solid, sunken, ...lines]);
-  // Midnight has two code colors that a theme does not set.
-  const finer = {
-    storage: ['keyword', '#cb7676'],
-    property: ['variable', '#b8a965'],
-  } as const;
+  const chosen = { ...theme.code, added: theme.added, removed: theme.removed };
+  const chosenInMidnight = { ...midnight.code, added: midnight.added, removed: midnight.removed };
   const onCode = [...solid, sunken, ...lines];
-  for (const [name, [like, own]] of Object.entries(finer)) {
-    const color = theme.code[like] === midnight.code[like] ? own : theme.code[like];
+  for (const [name, [like, own]] of Object.entries(finerCode)) {
+    const color =
+      like === 'plain'
+        ? shades
+          ? own
+          : values.text!
+        : chosen[like] === chosenInMidnight[like]
+          ? own
+          : chosen[like];
     values[`code-${name}`] = hex(readable(rgb(color), onCode, extreme));
   }
-  values['code-plain'] = hex(readable(rgb(shades ? '#dbd7ca' : values.text!), onCode, extreme));
   if (theme.terminal.palette) {
     values['terminal-contrast'] = String(TEXT_CONTRAST);
     theme.terminal.palette.forEach((color, index) => (values[`terminal-${index}`] = color));

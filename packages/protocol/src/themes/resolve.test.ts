@@ -44,6 +44,13 @@ describe('resolveTheme', () => {
     });
   });
 
+  it('shifts the focus outline less than text, because an outline needs less contrast', () => {
+    const outline = (accent: string) => resolveTheme(withBase({ accent })).values.base.focus;
+    expect(outline(midnight.base.accent)).toBe(midnight.base.accent);
+    expect(outline('#5a6fd0')).toBe('#5a6fd0');
+    expect(outline('#20264a')).not.toBe('#20264a');
+  });
+
   it('gives a section the look of the whole app until it sets its own', () => {
     const { values } = resolveTheme({
       ...withBase({ accent: '#ffcc00' }),

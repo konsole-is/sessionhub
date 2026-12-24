@@ -1,8 +1,22 @@
 import { renderHook, waitFor } from '@testing-library/react';
+import { midnight, resolveTheme } from '@sessionhub/protocol/themes';
+import vitesse from 'shiki/themes/vitesse-dark.mjs';
 import { describe, expect, it } from 'vitest';
-import { highlightLanguage, useTokens } from './highlight.ts';
+import { followTheme, highlightLanguage, useTokens } from './highlight.ts';
 
 describe('highlighting', () => {
+  it('takes every color of the code from the theme of the app', () => {
+    const { values } = resolveTheme(midnight);
+    const colors = followTheme(vitesse).tokenColors!.flatMap(
+      ({ settings }) => settings.foreground ?? [],
+    );
+    expect(colors.length).toBeGreaterThan(20);
+    for (const color of colors) {
+      const name = /^var\(--(code-[a-z]+), #/.exec(color)?.[1];
+      expect(name && values.changes[name], color).toBeTruthy();
+    }
+  });
+
   it('highlights a known language', () => {
     expect(highlightLanguage('package main\n', 'retry.go')).toBe('go');
   });

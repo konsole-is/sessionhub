@@ -10,20 +10,32 @@ const codeColors: Record<string, string> = {
   '#4d9375': 'keyword',
   '#cb7676': 'storage',
   '#c98a7d': 'string',
-  '#c4704f': 'string',
-  '#e6cc77': 'number',
+  '#c4704f': 'regexp',
+  '#e6cc77': 'escape',
   '#4c9a91': 'number',
-  '#c99076': 'number',
+  '#c99076': 'constant',
   '#80a665': 'function',
   '#5da994': 'type',
-  '#6872ab': 'type',
-  '#db889a': 'type',
+  '#6872ab': 'identifier',
+  '#db889a': 'namespace',
   '#b8a965': 'property',
   '#bd976a': 'variable',
   '#dbd7ca': 'plain',
+  '#d1d5da': 'bracket',
+  '#24292e': 'plain',
+  '#dedcd5': 'link',
+  '#5d99a9': 'quote',
+  '#d4976c': 'list',
+  '#85e89d': 'inserted',
+  '#fdaeb7': 'deleted',
+  '#ffab70': 'changed',
+  '#2f363d': 'comment',
+  '#b392f0': 'range',
+  '#79b8ff': 'heading',
 };
 
-function followTheme(theme: ThemeRegistration): ThemeRegistration {
+/** Exported for the test, which makes sure that no color of the highlighter stays fixed. */
+export function followTheme(theme: ThemeRegistration): ThemeRegistration {
   const follow = (color: string) => {
     const name = codeColors[color.slice(0, 7).toLowerCase()];
     return name ? `var(--code-${name}, ${color})` : color;

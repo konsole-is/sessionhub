@@ -63,6 +63,8 @@ describe('the built-in themes', () => {
         if (worst < 4.5) failures.push(`${name} ${values[name]} has ${worst.toFixed(2)}`);
       }
     };
+    for (const back of [...solid, ...plain])
+      if (ratio(parse(values.focus!), back) < 3) failures.push(`focus ${values.focus}`);
     const isText = (name: string) => /^text(-(soft|muted|dim|faint))?$|-text$/.test(name);
     const names = Object.keys(values);
     check(
