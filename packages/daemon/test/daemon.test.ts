@@ -3668,8 +3668,19 @@ describe('daemon over its socket', () => {
         expect(existsSync(join(home, 'unexpected'))).toBe(false);
       });
 
-      it('never types an automatic message into a Gemini client during onboarding', async () => {
+      it.each([
+        'agy --server',
+        'agy  --server',
+        '"$HOME/agy" --server',
+        '"$HOME/tools dir/agy.exe" --server',
+      ])('never types an automatic message into %s during onboarding', async (command) => {
         await useGemini();
+        if (command.includes('agy.exe')) {
+          const bin = join(home, 'tools dir');
+          mkdirSync(bin);
+          writeProgram(bin, 'agy.exe', `exec ${fakeAgentCommand} "$@"`);
+        }
+        await setConfig({ agents: { gemini: { command, resume: null } } });
         const { id } = await daemon.sessions.create({ cwd: repo });
         await launchArgs(id);
         await daemon.sessions.refreshAgents();
@@ -3680,6 +3691,21 @@ describe('daemon over its socket', () => {
         expect(sent).toBe(false);
         const [agent] = daemon.sessions.terminals(id);
         expect(daemon.host.buffer(agent!.id)).not.toContain('message from a parent');
+        expect(existsSync(join(home, 'starts'))).toBe(command === 'agy --server');
+      });
+
+      it('delivers messages to a custom Gemini profile running another program', async () => {
+        await useGemini();
+        await setConfig({ agents: { gemini: { command: fakeAgentCommand, resume: null } } });
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await launchArgs(id);
+        await daemon.sessions.refreshAgents();
+        const sent = await daemon.sessions.deliverToAgent(id, 'message from a parent', {
+          label: { from: 'session', purpose: 'a message between sessions' },
+        });
+        expect(sent).toBe(true);
+        const [agent] = daemon.sessions.terminals(id);
+        await waitFor(() => daemon.host.buffer(agent!.id).includes('got: message from a parent'));
       });
 
       it('reports a failed start while a helper still holds stderr open', async () => {
