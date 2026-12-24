@@ -1,5 +1,5 @@
 import type { Theme } from '@sessionhub/protocol/themes';
-import { useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 /** The key of the open draft in the storage of the window. */
 export const OPEN_DRAFT = 'sessionhub.theme-draft';
@@ -12,21 +12,42 @@ export interface ThemeDraft {
   from: string;
 }
 
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
+let text: string | null = null;
+let read: ThemeDraft | null = null;
+let saving = false;
+
 function openDraft(): ThemeDraft | null {
+  const stored = sessionStorage.getItem(OPEN_DRAFT);
+  if (stored === text) return read;
+  text = stored;
   try {
-    return JSON.parse(sessionStorage.getItem(OPEN_DRAFT) ?? 'null') as ThemeDraft | null;
+    read = JSON.parse(stored ?? 'null') as ThemeDraft | null;
   } catch {
-    return null;
+    read = null;
   }
+  return read;
+}
+
+function setDraft(next: ThemeDraft | null) {
+  if (next) sessionStorage.setItem(OPEN_DRAFT, JSON.stringify(next));
+  else sessionStorage.removeItem(OPEN_DRAFT);
+  for (const listener of listeners) listener();
+}
+
+function setSaving(next: boolean) {
+  saving = next;
+  for (const listener of listeners) listener();
 }
 
 /** The theme in the editor. It stays while the owner looks at another page, until the app closes. */
-export function useThemeDraft() {
-  const [draft, setDraft] = useState(openDraft);
-  const change = (next: ThemeDraft | null) => {
-    if (next) sessionStorage.setItem(OPEN_DRAFT, JSON.stringify(next));
-    else sessionStorage.removeItem(OPEN_DRAFT);
-    setDraft(next);
-  };
-  return [draft, change] as const;
-}
+export const useThemeDraft = () => [useSyncExternalStore(subscribe, openDraft), setDraft] as const;
+
+/** Whether a change of the themes is on its way, also one from before the owner left the page. */
+export const useThemeSaving = () =>
+  [useSyncExternalStore(subscribe, () => saving), setSaving] as const;

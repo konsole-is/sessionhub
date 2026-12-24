@@ -19,7 +19,7 @@ import { CheckSetting } from '../settings/fields.tsx';
 import { useSettingsSearch } from '../settings/search.ts';
 import { SettingsGroup } from '../settings/SettingsGroup.tsx';
 import type { SectionProps } from '../settings/SettingsView.tsx';
-import { useThemeDraft } from './draft.ts';
+import { useThemeDraft, useThemeSaving } from './draft.ts';
 import { ThemeEditor } from './ThemeEditor.tsx';
 import { ThemeSample } from './ThemeSample.tsx';
 import styles from './Themes.module.css';
@@ -101,7 +101,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
   const settings: ThemeSettings | undefined = config.theme;
   const [draft, setDraft] = useThemeDraft();
   const [question, setQuestion] = useState<Question | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useThemeSaving();
   const [closed, setClosed] = useState<string | null>(null);
   const searching = useSettingsSearch().query.trim() !== '';
   const saved = useMemo(() => (settings?.saved ? savedThemes(settings) : []), [settings]);
@@ -132,7 +132,9 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
     );
     if (outcome !== 'saved') return;
     setQuestion(null);
-    closeEditor(theme.id);
+    // The editor can hold another theme by now, when the look that was saved is the kept one.
+    if (!kept) setDraft(null);
+    setClosed(theme.id);
   };
   // The app follows the theme in use, so only a theme that the app then uses can replace that one.
   const places = (apply: boolean) =>
@@ -144,6 +146,13 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
   };
   const edit = (theme: Theme, from: string) => setDraft({ theme, start: theme, from });
 
+  const offered = question?.ask === 'replace' ? places(question.saving.apply) : [];
+  // Another window can apply or delete the chosen theme while the question shows.
+  const replace =
+    question?.ask === 'replace' && offered.some(({ id }) => id === question.replace)
+      ? question.replace
+      : '';
+
   const dialog = question && (
     <>
       {question.ask === 'replace' && (
@@ -153,15 +162,16 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
           confirm={question.saving.apply ? 'Replace and apply' : 'Replace'}
           variant="danger"
           busy={busy}
+          disabled={!replace}
           error={error}
           options={{
             legend: `You have ${MAX_SAVED_THEMES} saved themes. Choose the one that “${question.saving.theme.name}” replaces.`,
-            items: places(question.saving.apply).map(({ id, name }) => [id, name] as const),
-            value: question.replace,
+            items: offered.map(({ id, name }) => [id, name] as const),
+            value: replace,
             onChange: (replace) => setQuestion({ ...question, replace }),
           }}
           onClose={() => setQuestion(null)}
-          onConfirm={() => void store(question.saving, question.replace)}
+          onConfirm={() => void store(question.saving, replace)}
         />
       )}
       {question.ask === 'delete' && (
@@ -221,9 +231,16 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
     return (
       <>
         <ErrorText error={error} />
-        <SettingsGroup id="your-themes" card={false} names={[draft.theme.name]}>
+        <SettingsGroup
+          id="your-themes"
+          card={false}
+          names={[draft.theme, ...saved.map(({ theme }) => theme), ...builtInThemes].map(
+            ({ name }) => name,
+          )}
+        >
           <p className={styles.description}>
-            The editor holds “{draft.theme.name}”. Clear the search to go on with it.
+            The editor holds “{draft.theme.name}”. Clear the search to go on with it. The other
+            themes show again when you close the editor.
           </p>
         </SettingsGroup>
         {animations}
@@ -268,7 +285,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
   const saveKept = (apply: boolean) =>
     kept &&
     askOrStore({
-      theme: copyOf(kept.theme, kept.theme.name, kept.theme.description),
+      theme: copyOf(kept.shown, kept.theme.name, kept.theme.description),
       apply,
       kept: true,
     });
