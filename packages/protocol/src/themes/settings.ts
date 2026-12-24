@@ -15,16 +15,17 @@ type StoredTheme = Record<string, unknown> & { id: string };
 
 /** Gives a new id to each theme that has none of its own, so that every id names one theme. */
 function withIds(themes: Array<Record<string, unknown> | null>): StoredTheme[] {
-  const taken = new Set([KEPT_THEME, ...builtInThemes.map(({ id }) => id)]);
+  const given = new Set(themes.map((theme) => theme?.id));
+  const taken = new Set<unknown>([KEPT_THEME, ...builtInThemes.map(({ id }) => id)]);
   return themes.flatMap((theme) => {
     if (!theme) return [];
     let id = theme.id;
     if (typeof id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(id) || taken.has(id)) {
       let number = 1;
-      while (taken.has(`saved-${number}`)) number++;
+      while (taken.has(`saved-${number}`) || given.has(`saved-${number}`)) number++;
       id = `saved-${number}`;
     }
-    taken.add(id as string);
+    taken.add(id);
     return [{ ...theme, id: id as string }];
   });
 }

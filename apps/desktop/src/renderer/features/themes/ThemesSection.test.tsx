@@ -5,6 +5,8 @@ import { defaultConfig, type Config } from '@sessionhub/protocol';
 import {
   builtInThemes,
   midnight,
+  sectionIds,
+  sectionLabels,
   themeSettingsSchema,
   type Look,
   type Theme,
@@ -307,6 +309,34 @@ describe('the theme editor', () => {
     expect(screen.getByText(/The editor holds “My Midnight”/)).toBeVisible();
     await user.clear(search);
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('My Midnight');
+  });
+
+  it('takes no edits while a save is on its way, which the end of the save would drop', async () => {
+    const { press, saveConfig } = setup(withTheme({}));
+    let fail!: () => void;
+    saveConfig.mockReturnValue(
+      new Promise((resolve) => {
+        fail = () => resolve({ saved: false, config: null, error: 'The disk is full.' });
+      }),
+    );
+    await press('Customize Midnight');
+    await press('Save');
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Accent, as text' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fail();
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Name' })).toBeEnabled());
+  });
+
+  it('shows each section that the owner picks in the sample', async () => {
+    const { container, press, user } = setup(withTheme({}));
+    await press('Customize Midnight');
+    const sections = within(screen.getByRole('list', { name: 'Sections' }));
+    for (const id of sectionIds) {
+      await user.click(sections.getByRole('button', { name: sectionLabels[id] }));
+      const picked = [...container.querySelectorAll('[data-picked]')];
+      expect(picked.map((element) => element.getAttribute('data-section'))).toEqual([id]);
+    }
   });
 
   it('stays open with the reason when the theme cannot be saved', async () => {

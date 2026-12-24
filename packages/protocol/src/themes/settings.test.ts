@@ -66,6 +66,12 @@ describe('the theme settings', () => {
     expect(read({ saved: 'all' }).saved).toEqual([]);
   });
 
+  it('keep the id of a saved theme when one before it has none', () => {
+    const settings = read({ use: 'saved-1', saved: [{}, { id: 'saved-1', name: 'Ocean' }] });
+    expect(settings.saved).toEqual([{ id: 'saved-2' }, { id: 'saved-1', name: 'Ocean' }]);
+    expect(themeInUse(settings).name).toBe('Ocean');
+  });
+
   it('do not share values between two configurations', () => {
     expect(read()).not.toBe(read());
   });
