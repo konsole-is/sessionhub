@@ -143,6 +143,7 @@ function scanAgy(
   shell: string,
   variable: 'HOME' | 'USERPROFILE' | 'PATH',
   singleInput: boolean,
+  unknownHome = false,
 ): AgyLaunch | undefined {
   type Home = string | null | undefined;
   type Binding = ShellGroup | 'external';
@@ -422,7 +423,10 @@ function scanAgy(
       (shell === 'zsh' && program === 'exec' && !parsed.redirects.length);
     if (assigned !== undefined && special && scope.posix === null) scope.home = null;
     if (assigned !== undefined && persistent)
-      scope.home = conditionalCall || parsed.conditional ? null : assigned;
+      scope.home =
+        conditionalCall || parsed.conditional || (variable !== 'PATH' && scope.home === null)
+          ? null
+          : assigned;
     const previousMode = scope.posix;
     const option = words[index + 1];
     if (
@@ -549,7 +553,7 @@ function scanAgy(
       }
       if (program === 'unsetenv') scope.home = null;
     }
-    const result = agentCommand(command, 'agy', parsed, variable, scope.posix);
+    const result = agentCommand(command, 'agy', parsed, variable, scope.posix, scope.home === null);
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
@@ -610,7 +614,7 @@ function scanAgy(
         readOnly && words.slice(index + 1, key).some((word) => word.startsWith(variable + '='));
       const uncertain =
         scope.attributed ||
-        (shell === 'bash' && variable !== 'PATH' && !exported && priorHome === null) ||
+        (variable !== 'PATH' && !exported && priorHome === null) ||
         (shell === 'zsh' &&
           (assigned !== undefined || (scope.inFunction && !exported && !global))) ||
         repeated ||
@@ -631,7 +635,7 @@ function scanAgy(
   const root: Scope = {
     functions: new Map(),
     aliases: new Map(),
-    home: undefined,
+    home: unknownHome ? null : undefined,
     lastpipe: false,
   };
   visitList(parse(command), root, false, singleInput ? new Map() : undefined);
@@ -832,7 +836,8 @@ function loopBinds(command: string, { words, spans, shell }: ShellCall, variable
   const first = spans[0];
   if (!first || shell === 'csh' || shell === 'tcsh') return false;
   const keyword = command.slice(first.start, first.end);
-  if (keyword === 'select' && ['bash', 'zsh', 'ksh'].includes(shell)) return words[1] === variable;
+  if (keyword === 'select' && (bashOrZsh(shell) || kornShells.has(shell)))
+    return words[1] === variable;
   if (keyword !== 'for' && !(shell === 'zsh' && keyword === 'foreach')) return false;
   if (shell !== 'zsh') return words[1] === variable;
   for (let i = 1; i < words.length && words[i] !== 'in'; i++) {
@@ -1276,6 +1281,7 @@ function agentCommand(
   { shell, words, spans }: ReturnType<typeof shellWords>,
   variable: string,
   posix: boolean | null = false,
+  unknownHome = false,
 ) {
   const resetHome = agent === 'agy' ? null : `~/.${agent}`;
   let foreground: string | undefined;
@@ -1355,7 +1361,8 @@ function agentCommand(
     let executable: string | null = word;
     if (wrapper) {
       const script = shellScript(program, words, index + 1);
-      const inner = script && scanAgy(script, program, variable, program === 'zsh');
+      const unknown = home === undefined ? unknownHome : home === null;
+      const inner = script && scanAgy(script, program, variable, program === 'zsh', unknown);
       if (!inner) break;
       executable = inner.executable === undefined ? 'agy' : inner.executable;
       if (inner.home !== undefined)

@@ -767,6 +767,29 @@ it.each(['unset HOME', 'export -n HOME'])(
   },
 );
 
+it('tracks whether nested shells inherit an exported home', () => {
+  for (const prefix of ['export -n HOME;', 'unset HOME;', 'env -u HOME', 'env -i', 'exec -c']) {
+    const scan = (script: string) => agyCommand(prefix + " bash -c '" + script + "; agy'");
+    expect(scan('declare HOME=/work')).toEqual({ home: null });
+    expect(scan('declare -x HOME=/work')?.home).toBe('/work');
+  }
+  expect(agyCommand("env -u HOME dash -c 'readonly HOME=/work; agy'")?.home).toBeNull();
+  expect(agyCommand("env -u HOME sh -c 'HOME=/work :; agy'")?.home).toBeNull();
+  expect(agyCommand("unset HOME; HOME=/outer bash -c 'declare HOME=/work; agy'")?.home).toBe(
+    '/work',
+  );
+  expect(agyCommand("env -u HOME bash -c 'HOME=/fixed agy'")?.home).toBe('/fixed');
+});
+
+it.each(['ksh', 'ksh93'])('leaves homes chosen by %s selection loops unresolved', (shell) => {
+  const script = 'select HOME in /one /two; do agy --server; break; done';
+  expect(agyCommand(script, shell)).toEqual({ home: null });
+  expect(agyCommand(shell + " -c '" + script + "'")).toEqual({ home: null });
+  expect(agyCommand(script.replace('select HOME', 'select label'), shell)).toEqual({
+    home: undefined,
+  });
+});
+
 it('checks the export state of the global Bash home behind a local declaration', () => {
   const setup = 'export -n HOME; run() { local -x HOME=/inner; ';
   expect(agyCommand(setup + 'declare -g HOME=/work; }; run; agy')?.home).toBeNull();
