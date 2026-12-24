@@ -1,24 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import { connectQueries } from './api/queries.ts';
-import { App } from './App.tsx';
-import { Panel } from './features/panel/Panel.tsx';
-import './styles/global.css';
+import { readAddress } from '../shared/page-address.ts';
+import { bridge } from './api/bridge.ts';
+import { startTour } from './features/tour/start-tour.ts';
 
-// The daemon pushes a notice for each change, so data never turns stale on a timer.
-const client = new QueryClient({
-  defaultOptions: { queries: { staleTime: Infinity, retry: 1, refetchOnWindowFocus: false } },
-});
-client.setQueryDefaults(['project-discussion-draft'], { gcTime: Infinity });
-connectQueries(client);
-
-const isPanel = window.location.hash === '#panel';
-// The panel window is see-through, so its page paints only the rounded panel.
-if (isPanel) document.documentElement.dataset.page = 'panel';
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <QueryClientProvider client={client}>{isPanel ? <Panel /> : <App />}</QueryClientProvider>
-  </StrictMode>,
-);
+const address = readAddress(window.location.hash);
+// The app loads on its own, so that no part of it runs before a tour replaced the live bridge and
+// the storage.
+if (address.page === 'tour') void startTour(address.tour, bridge());
+else void import('./start-app.tsx').then(({ startApp }) => startApp(address));

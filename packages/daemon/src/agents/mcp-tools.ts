@@ -38,6 +38,7 @@ import {
   unexcused,
 } from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
+import type { ThemeProposals } from '../themes/theme-proposals.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 import { pathInRepository } from '../fs/folders.ts';
 
@@ -48,6 +49,7 @@ export interface McpToolsOptions {
   changes: ChangesService;
   notifier: Notifier;
   projects: ProjectService;
+  themes: Pick<ThemeProposals, 'read' | 'propose'>;
   /** Drops the "done" choice that the turn of the session recorded. */
   dropDone?: (sessionId: string) => void;
   /**
@@ -165,6 +167,7 @@ export class McpTools {
   private readonly changes: ChangesService;
   private readonly notifier: Notifier;
   private readonly projects: ProjectService;
+  private readonly themes: McpToolsOptions['themes'];
   private readonly dropDone: (sessionId: string) => void;
   private readonly pullRequestStates: NonNullable<McpToolsOptions['pullRequestStates']>;
   private readonly storeProposals: McpToolsOptions['storeProposals'];
@@ -181,6 +184,7 @@ export class McpTools {
     this.changes = options.changes;
     this.notifier = options.notifier;
     this.projects = options.projects;
+    this.themes = options.themes;
     this.dropDone = options.dropDone ?? (() => {});
     this.pullRequestStates = options.pullRequestStates ?? (async () => new Map());
     this.storeProposals = options.storeProposals;
@@ -608,6 +612,10 @@ export class McpTools {
         return this.declareWorkspace(session, args);
       case 'name_session':
         return this.nameSession(session, args);
+      case 'read_theme':
+        return this.themes.read();
+      case 'propose_theme':
+        return this.themes.propose(session.title, args);
       case 'end_turn':
         return this.endTurn(session, args);
     }

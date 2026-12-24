@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import { integrationConfigured, type InstallStatus } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useConfig, useLauncher, useProjects } from '../../api/queries.ts';
@@ -8,6 +8,7 @@ import { keyLabel, matchesKey } from '../../keys/shortcuts-map.ts';
 import { platform } from '../../platform.ts';
 import { SetupDialog } from './SetupDialog.tsx';
 import type { StartRequest } from './starts.ts';
+import pickerStyles from '../../components/Picker.module.css';
 import styles from './Launcher.module.css';
 
 interface LauncherProps {
@@ -15,18 +16,20 @@ interface LauncherProps {
   onClose: () => void;
   /** Starts a session. The app shows it at once and closes the launcher. */
   onStart: (start: StartRequest) => void;
+  /** False while a tour shows the launcher, with its card outside it. */
+  modal?: boolean;
 }
 
 const kindLabel = { repo: 'repo', pinned: 'pinned', folder: 'folder' } as const;
 
 /**
- * Moves the focus to the Project field. Tab picks the agent, so it cannot reach the field.
+ * Opens the list of projects. Tab picks the agent, so it cannot reach the Project field.
  * Option and a letter types a character on macOS, and Control+Option types none.
  */
 const projectKey = platform === 'mac' ? 'Ctrl+Alt+J' : 'Alt+J';
 
 /** Checks the chosen profile and offers setup before starting an agent for the selected folder. */
-export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) {
+export function Launcher({ initialProjectId, onClose, onStart, modal = true }: LauncherProps) {
   const listId = useId();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -100,6 +103,33 @@ export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) 
     );
   }
 
+  const openProjects = (event: KeyboardEvent) => {
+    event.preventDefault();
+    projectField.current?.focus();
+    projectField.current?.showPicker();
+  };
+
+  const onProjectKeyDown = (event: KeyboardEvent<HTMLSelectElement>) => {
+    // An open list sends its keys from the option that has the focus.
+    const listOpen = event.target instanceof HTMLOptionElement;
+    if (matchesKey(projectKey, event, platform)) {
+      // Focus on the field would take the arrow keys and Escape away from an open list.
+      if (listOpen) event.preventDefault();
+      else openProjects(event);
+      return;
+    }
+    // Escape closes only the list, not the dialog.
+    if (listOpen && event.key === 'Escape') event.stopPropagation();
+  };
+
+  const onProjectFocus = (event: FocusEvent<HTMLSelectElement>) => {
+    // The browser moves the focus from an option to the field each time that the list closes.
+    if (event.target !== projectField.current) return;
+    if (!(event.relatedTarget instanceof HTMLOptionElement)) return;
+    // The browser is still closing the list during this event.
+    setTimeout(() => field.current?.focus());
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (checking) return;
     if (event.key === 'ArrowDown') {
@@ -109,8 +139,7 @@ export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) 
       event.preventDefault();
       setIndex(Math.max(active - 1, 0));
     } else if (showProject && matchesKey(projectKey, event, platform)) {
-      event.preventDefault();
-      projectField.current?.focus();
+      openProjects(event);
     } else if (event.key === 'Tab' && agents.length > 1) {
       event.preventDefault();
       setAgentIndex(agentIndex + (event.shiftKey ? agents.length - 1 : 1));
@@ -121,17 +150,30 @@ export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) 
   };
 
   return (
-    <Dialog label="Open a repo" onClose={onClose} top width={620}>
+    <Dialog
+      label="Open a repo"
+      onClose={onClose}
+      top
+      width={620}
+      modal={modal}
+      data-tour="launcher"
+    >
       {showProject && (
         <label className={styles.project} data-selected={destination ? 'true' : undefined}>
           <span>New session in</span>
           <select
             aria-label="Project"
+            className={pickerStyles.picker}
             disabled={checking}
             ref={projectField}
             value={projectId}
             onChange={(event) => setProjectId(event.target.value)}
+            onKeyDown={onProjectKeyDown}
+            onFocus={onProjectFocus}
           >
+            <button type="button" aria-hidden="true">
+              {destination?.name ?? (unavailable ? 'Project unavailable' : 'No project')}
+            </button>
             {unavailable && (
               <option value={projectId} disabled>
                 Project unavailable

@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Artifact, Phase } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
-import { itemCount, Phases } from './Phases.tsx';
+import { itemCount, PhaseChoices, Phases, usePhaseKeys } from './Phases.tsx';
 
 const tests: Phase = {
   title: 'Fix the flaky tests',
@@ -316,48 +317,170 @@ describe('Phases with links', () => {
 });
 
 describe('Phases with the steps of a project plan', () => {
-  const stepTitles = new Map([['step-1', 'Export button in the header']]);
   const linked: Phase = { title: 'Add the button', state: 'doing', stepId: 'step-1' };
-  const loose: Phase = { title: 'Fix a flaky test', state: 'done' };
-  const removed: Phase = { title: 'Old idea', state: 'done', stepId: 'gone' };
+  const mixed: Phase = {
+    title: 'Small fixes',
+    state: 'doing',
+    items: [
+      { title: 'Wire the click', state: 'doing', stepId: 'step-1' },
+      { title: 'Rename a file', state: 'done' },
+    ],
+  };
+  const stepTag = (id: string) => (id === 'step-1' ? 'Step 1' : null);
+  const row = (title: string) => screen.getByText(title).closest('li')!;
 
-  it('labels a phase with the title of its step', () => {
-    render(<Phases phases={[linked]} stepTitles={stepTitles} />);
-    expect(screen.getByText('Add the button').closest('li')).toHaveTextContent(
-      'Export button in the header',
-    );
+  it('tags a phase and an item with their own step, and no work without a known step', () => {
+    const removed: Phase = { title: 'Old idea', state: 'done', stepId: 'gone' };
+    render(<Phases compact phases={[linked, mixed, removed]} stepTag={stepTag} />);
+    expect(row('Add the button')).toHaveTextContent('Step 1');
+    expect(row('Wire the click')).toHaveTextContent('Step 1');
+    expect(row('Rename a file')).not.toHaveTextContent('Step 1');
+    expect(row('Old idea')).not.toHaveTextContent('Step 1');
   });
 
-  it('labels a phase without a step, or with a step that left the plan, as outside the plan', () => {
-    render(<Phases phases={[loose, removed]} stepTitles={stepTitles} />);
-    expect(screen.getByText('Fix a flaky test').closest('li')).toHaveTextContent(
-      'outside the plan',
-    );
-    expect(screen.getByText('Old idea').closest('li')).toHaveTextContent('outside the plan');
+  it('tags an item only when its step is not the step of its phase', () => {
+    render(<Phases compact phases={[{ ...mixed, stepId: 'step-1' }]} stepTag={stepTag} />);
+    expect(screen.getAllByText('Step 1')).toHaveLength(1);
+    expect(row('Wire the click')).not.toHaveTextContent('Step 1');
   });
 
-  it('labels an item with the title of its own step', () => {
-    const phase: Phase = {
-      title: 'Small fixes',
-      state: 'doing',
-      items: [
-        { title: 'Wire the click', state: 'doing', stepId: 'step-1' },
-        { title: 'Rename a file', state: 'done' },
-      ],
-    };
-    render(<Phases phases={[phase]} stepTitles={stepTitles} />);
-    expect(screen.getByText('Wire the click').closest('li')).toHaveTextContent(
-      'Export button in the header',
-    );
-    expect(screen.getByText('Rename a file').closest('li')).not.toHaveTextContent(
-      'Export button in the header',
-    );
+  describe('with a new report', () => {
+    const build = (stepId?: string): Phase => ({
+      title: 'Build',
+      state: 'done',
+      ...(stepId ? { stepId } : {}),
+      items: [{ title: `Part of ${stepId ?? 'none'}`, state: 'done' }],
+    });
+    const toggles = () => screen.getAllByRole('button', { name: /Build/ });
+    const opened = () => toggles().map((toggle) => toggle.getAttribute('aria-expanded') === 'true');
+
+    it('keeps a choice with the project step when phases with one title change places', async () => {
+      const { rerender } = render(<Phases compact phases={[build('a'), build('b')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('b'), build('a')]} />);
+      expect(screen.getByText('Part of a')).toBeVisible();
+      expect(screen.queryByText('Part of b')).toBeNull();
+    });
+
+    it('keeps the choice and the focus when another phase with the title comes and goes', async () => {
+      const { rerender } = render(<Phases compact phases={[build('b')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('a'), build('b')]} />);
+      expect(opened()).toEqual([false, true]);
+      expect(toggles()[1]).toHaveFocus();
+      rerender(<Phases compact phases={[build('b')]} />);
+      expect(opened()).toEqual([true]);
+      expect(toggles()[0]).toHaveFocus();
+    });
+
+    it('keeps the choice and the focus when a phase gets a project step or loses it', async () => {
+      const { rerender } = render(<Phases compact phases={[build()]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      for (const phase of [build('a'), build()]) {
+        rerender(<Phases compact phases={[phase]} />);
+        expect(opened()).toEqual([true]);
+        expect(toggles()[0]).toHaveFocus();
+      }
+    });
+
+    it('gives no choice or focus to two new phases when either can be the one before', async () => {
+      const { rerender } = render(<Phases compact phases={[build('a')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('b')]} />);
+      rerender(<Phases compact phases={[build('a'), build('c')]} />);
+      expect(opened()).toEqual([false, false]);
+      for (const toggle of toggles()) expect(toggle).not.toHaveFocus();
+    });
+
+    it('gives a new phase no choice of the phase that had its title and step before', async () => {
+      const { rerender } = render(<Phases compact phases={[build()]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('a')]} />);
+      rerender(<Phases compact phases={[build(), build('a')]} />);
+      expect(opened()).toEqual([false, true]);
+    });
+
+    const buildItems = (...stepIds: string[]): Phase => ({
+      title: 'Build',
+      state: 'done',
+      items: stepIds.map((stepId) => ({ title: `Part of ${stepId}`, state: 'done', stepId })),
+    });
+
+    it('keeps a choice with the project steps of the items when phases change places', async () => {
+      const { rerender } = render(<Phases compact phases={[buildItems('a'), buildItems('b')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[buildItems('b'), buildItems('a')]} />);
+      expect(opened()).toEqual([false, true]);
+    });
+
+    it('keeps a choice when phases with one title change places and get more items', async () => {
+      const { rerender } = render(<Phases compact phases={[buildItems('a'), buildItems('b')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[buildItems('b', 'c'), buildItems('a', 'd')]} />);
+      expect(opened()).toEqual([false, true]);
+    });
+
+    it('gives a new phase no choice of a phase that left after it changed its step', async () => {
+      const { rerender } = render(<Phases compact phases={[build('a'), tests]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('b'), tests]} />);
+      rerender(<Phases compact phases={[tests]} />);
+      rerender(<Phases compact phases={[build('a'), tests]} />);
+      expect(opened()).toEqual([false]);
+    });
+
+    it('keeps the choice of a phase that leaves and comes back', async () => {
+      const { rerender } = render(<Phases compact phases={[build('a')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('b')]} />);
+      rerender(<Phases compact phases={[]} />);
+      rerender(<Phases compact phases={[build('b')]} />);
+      expect(opened()).toEqual([true]);
+    });
+
+    it('keeps the choice of a phase that gets the steps of a phase that left', async () => {
+      const { rerender } = render(
+        <Phases compact phases={[buildItems('a'), buildItems('a', 'b')]} />,
+      );
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[buildItems('a')]} />);
+      rerender(<Phases compact phases={[buildItems('a', 'b')]} />);
+      expect(opened()).toEqual([true]);
+      expect(toggles()[0]).toHaveFocus();
+    });
+
+    describe('while the list is closed', () => {
+      function Side({ phases, shown }: { phases: Phase[]; shown: boolean }) {
+        const choices = useState(new Map<string, boolean>());
+        return (
+          <PhaseChoices value={[...choices, usePhaseKeys(phases)]}>
+            {shown && <Phases compact phases={phases} />}
+          </PhaseChoices>
+        );
+      }
+
+      it('keeps each choice with its phase', async () => {
+        const { rerender } = render(<Side shown phases={[build('a')]} />);
+        await userEvent.setup().click(toggles()[0]!);
+        rerender(<Side shown={false} phases={[build('b')]} />);
+        rerender(<Side shown phases={[build('a'), build('b')]} />);
+        expect(opened()).toEqual([false, true]);
+      });
+
+      it('gives a new phase no choice from before a report without phases', async () => {
+        const { rerender } = render(<Side shown phases={[build('a')]} />);
+        await userEvent.setup().click(toggles()[0]!);
+        rerender(<Side shown={false} phases={[]} />);
+        rerender(<Side shown phases={[build('b')]} />);
+        expect(opened()).toEqual([false]);
+      });
+    });
   });
 
-  it('shows no step labels without the map', () => {
-    render(<Phases phases={[linked, loose]} />);
-    expect(screen.queryByText(/outside the plan/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Export button/)).not.toBeInTheDocument();
+  it('dims nothing without a lit step', () => {
+    render(<Phases compact phases={[linked, mixed]} stepTag={stepTag} />);
+    expect(row('Add the button')).not.toHaveAttribute('data-dimmed');
+    expect(row('Rename a file')).not.toHaveAttribute('data-dimmed');
   });
 });
 

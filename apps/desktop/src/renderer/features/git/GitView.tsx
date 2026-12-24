@@ -93,6 +93,7 @@ export function GitView({
         tab: target.entry.kind === 'conflict' ? 'conflicts' : 'conversation',
         conversationFilter: 'all',
       });
+    else if (target.summary) setItemView(null);
   }
   const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
   const rows = useRef<HTMLDivElement>(null);
@@ -282,6 +283,7 @@ export function GitView({
       onClickCapture={cancelPendingTarget}
       onKeyDownCapture={cancelPendingTarget}
       className={styles.layout}
+      data-tour="session-git"
       style={{ gridTemplateColumns: `${width}px auto minmax(0, 1fr)` }}
     >
       <nav className={styles.list} aria-label="Pull requests and issues" data-part-column>

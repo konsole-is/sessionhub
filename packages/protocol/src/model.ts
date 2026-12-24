@@ -981,6 +981,23 @@ export interface LauncherEntry {
   detail: string;
 }
 
+/** A folder that setup lists, with what the launcher finds in it. */
+export interface SetupFolder {
+  /** As in `roots` of the configuration, or with ~ for a suggestion. */
+  path: string;
+  /** False for a common folder that the launcher does not search yet. */
+  configured: boolean;
+  exists: boolean;
+  repositories: number;
+}
+
+/** Whether sessionhub can read GitHub through the gh command line tool. */
+export interface GithubReady {
+  state: 'ready' | 'missing' | 'signed_out' | 'unreachable';
+  /** The login of the user when ready, else why not. */
+  detail: string;
+}
+
 /** A repository in the Repositories settings tab. */
 export interface RepositoryRow {
   /** The folder name of the main checkout. */

@@ -33,16 +33,16 @@
   font-size: 12px;
 }
 .avatar[data-who='Sam'] {
-  color: var(--done);
+  color: var(--done-text);
   background: var(--done-tint);
 }
 .avatar[data-who='Your agent'] {
-  color: var(--agent);
+  color: var(--agent-text);
   background: var(--attention-tint);
   font-size: 17px;
 }
 .tag {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .status,
 .hint {
@@ -60,13 +60,14 @@
   container-type: inline-size;
   scroll-margin-bottom: 14px;
   margin-top: 12px;
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--surface-fill);
   padding: 8px 12px;
 }
 .composer:focus-within {
-  border-color: var(--accent);
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 .thread .composer textarea {
   margin: 0 0 6px;
@@ -94,7 +95,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   padding-top: 9px;
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 .buttons {
   margin-left: auto;
@@ -107,12 +108,12 @@
 .buttons .accept {
   background: var(--done-tint);
   border-color: var(--done);
-  color: var(--done);
+  color: var(--done-text);
   font-weight: 550;
 }
 .buttons .accept:hover:not(:disabled) {
   background: var(--done);
-  color: var(--bg);
+  color: var(--on-done);
 }
 @container (max-width: 480px) {
   .controls {
@@ -140,7 +141,7 @@
   }
 }
 .entry[data-verdict] {
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
   padding-top: 16px;
 }
 .entry[data-verdict] small {

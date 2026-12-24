@@ -15,7 +15,7 @@ export const END_TURN_CHOICES = `Use waiting_for "answer" with your question whe
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, update_review_comment, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
+description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, update_review_comment, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, read_theme, propose_theme, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -224,6 +224,19 @@ If you pass your own worktree to \`spawn_session\`, the child works on your bran
 Two sessions that edit one worktree at the same time can overwrite each other's
 changes. A child that shares your worktree must work on other files or wait until
 you stop.
+
+## read_theme and propose_theme
+
+Use them only when the owner asks you to change how sessionhub looks. Call \`read_theme\`
+first. It gives the look of now and every value that you can change, for the whole app and
+for each section. Then call \`propose_theme\` with the values to change. The app shows the
+new look at once, and the old one comes back after 10 seconds unless the owner presses
+"Keep". Tell the owner that they have 10 seconds before you call it. Make one round of
+changes at a time, and use what the owner says about it in the next round.
+
+A look that the owner keeps is not saved yet. The owner saves it in Settings, under Themes.
+When the owner asks you to change a theme that they saved, give its id as \`update\`.
+"Keep" then writes the look into that theme. \`read_theme\` lists the saved themes.
 
 ## end_turn
 

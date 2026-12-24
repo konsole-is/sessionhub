@@ -4,42 +4,42 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--text-faint);
+  background: var(--state-ended);
 }
 
 .starting,
 .working {
-  background: var(--accent);
+  background: var(--state-working);
   animation: pulse 1.6s ease-in-out infinite;
 }
 
 .needs_you {
-  background: var(--attention);
+  background: var(--state-needs-you);
 }
 
 .idle {
-  background: var(--done);
+  background: var(--state-idle);
 }
 
 /* A hollow accent ring: the agent is not busy here, but its work goes on elsewhere. */
 .waiting {
   background: transparent;
-  border: 2px solid var(--accent);
+  border: 2px solid var(--state-waiting);
 }
 
 .ended,
 .archived {
   background: transparent;
-  border: 1px solid var(--text-faint);
+  border: 1px solid var(--state-ended);
 }
 
 /* A done session: the idle dot with a ring around it, and an ended one keeps the ring. */
 .idle.done {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--done) 40%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--state-done) 40%, transparent);
 }
 
 .ended.done {
-  border-color: var(--done);
+  border-color: var(--state-done);
 }
 
 @keyframes pulse {

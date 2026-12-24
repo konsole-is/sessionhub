@@ -11,6 +11,7 @@ const electronBinary = createRequire(import.meta.url)('electron') as unknown as 
 
 /** The app that `launchApp` started, with its main window. */
 export interface TestApp {
+  app: ElectronApplication;
   window: Page;
   /** Closes the app. With `tracePath`, it first saves the Playwright trace of the run there. */
   close(tracePath?: string): Promise<void>;
@@ -53,6 +54,7 @@ export async function launchApp(daemon: TestDaemon, savedProfile?: string): Prom
     throw error;
   }
   return {
+    app,
     window,
     async close(tracePath) {
       try {

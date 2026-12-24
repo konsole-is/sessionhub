@@ -116,6 +116,7 @@ export function MoreMenu({
           id={menuId}
           role="menu"
           aria-label="More actions"
+          data-section="dialogs"
           className={styles.menu}
           onKeyDown={onMenuKeyDown}
         >

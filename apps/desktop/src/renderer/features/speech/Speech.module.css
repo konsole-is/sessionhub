@@ -9,7 +9,7 @@
 
 .mic[data-state='downloading'],
 .mic[data-state='transcribing'] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .draftControls {
@@ -35,9 +35,9 @@
   height: 22px;
   box-sizing: border-box;
   padding: 0 var(--space-2);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--surface-fill);
   color: var(--text-soft);
   font-size: var(--text-sm);
   white-space: nowrap;
@@ -176,5 +176,5 @@
 
 .error p {
   margin: 0;
-  color: var(--danger);
+  color: var(--danger-text);
 }

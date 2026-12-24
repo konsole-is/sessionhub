@@ -243,6 +243,10 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return this.running.has(id);
   }
 
+  anyAlive(): boolean {
+    return this.running.size > 0;
+  }
+
   write(id: string, data: string): void {
     this.running.get(id)?.process.write(data);
   }

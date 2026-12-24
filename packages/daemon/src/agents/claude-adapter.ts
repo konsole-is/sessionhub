@@ -1097,20 +1097,17 @@ export class ClaudeAdapter {
     const replay = spooled && event.at <= this.startedAt();
     const agents = replay ? this.previousAgents : this.agentClaudes;
     const recorded = agents.get(session.id);
-    if (
-      event.agent === 'codex' &&
-      recorded &&
-      own &&
-      own.pid !== recorded.pid &&
-      session.state !== 'starting' &&
-      session.state !== 'ended'
-    )
-      return false;
+    const replaced = event.agent === 'codex' && recorded && own && own.pid !== recorded.pid;
+    // A resumed Codex can be idle before its first hook, while its old process is still recorded.
+    const starting =
+      session.state === 'starting' ||
+      (replaced && !replay && !session.hooksSeen && session.state !== 'ended');
+    if (replaced && !starting && session.state !== 'ended') return false;
     const record = () => {
       if (own) agents.set(session.id, own);
     };
-    if (!session.agentSessionId || !payload.session_id || session.state === 'starting') {
-      if (!this.stale && (session.state === 'starting' || !recorded)) record();
+    if (!session.agentSessionId || !payload.session_id || starting) {
+      if (!this.stale && (starting || !recorded)) record();
       return true;
     }
     if (payload.session_id === session.agentSessionId) {

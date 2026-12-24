@@ -95,7 +95,14 @@ export function FilterMenu({
         </svg>
       </button>
       {open && (
-        <div ref={menu} id={menuId} role="menu" aria-label={title} className={styles.menu}>
+        <div
+          ref={menu}
+          id={menuId}
+          data-section="dialogs"
+          role="menu"
+          aria-label={title}
+          className={styles.menu}
+        >
           <span className={styles.title} aria-hidden="true">
             {title}
           </span>

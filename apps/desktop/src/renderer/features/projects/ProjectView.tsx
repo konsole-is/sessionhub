@@ -13,6 +13,7 @@ import { RepositoryChoices, type RepositorySelection } from '../terminal/Reposit
 import { PaneResizer } from '../terminal/PaneResizer.tsx';
 import { moveHandle, useSavedSizes } from '../terminal/sizes.ts';
 import { useProject } from '../../api/queries.ts';
+import { AlphaBadge } from '../../components/AlphaBadge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { ClampedMarkdown } from '../overview/ClampedMarkdown.tsx';
@@ -194,7 +195,7 @@ export function ProjectView({
   };
   const waiting = design.decisions.filter((d) => d.status === 'pending');
   return (
-    <section ref={page} className={styles.view} aria-label={project.name}>
+    <section ref={page} data-section="projects" className={styles.view} aria-label={project.name}>
       {file && (
         <SharedFile
           key={file.id + ':' + file.version}
@@ -206,7 +207,9 @@ export function ProjectView({
       )}
       <div hidden={!!file} className={ui.content}>
         <header className={styles.header}>
-          <span className={styles.kicker}>Project</span>
+          <span className={styles.kicker}>
+            Project <AlphaBadge />
+          </span>
           <div className={styles.headingRow}>
             <h1 className={styles.name}>{project.name}</h1>
             {onDeleteProject && (

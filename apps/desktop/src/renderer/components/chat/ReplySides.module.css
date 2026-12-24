@@ -31,7 +31,7 @@
 }
 
 .notice {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .notice:empty {

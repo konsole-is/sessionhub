@@ -70,26 +70,26 @@ describe('saveConfig', () => {
     const fake = daemon(base());
     const confirm = vi.fn(async () => true);
     const next = { ...base(), scanDepth: 5 };
-    expect(await saveConfig(fake, next, confirm)).toEqual({ saved: true, config: next });
+    expect(await saveConfig(fake, next, base(), confirm)).toEqual({ saved: true, config: next });
     expect(confirm).not.toHaveBeenCalled();
-    expect(fake.setConfig).toHaveBeenCalledWith(next);
+    expect(fake.setConfig).toHaveBeenCalledWith(next, base());
   });
 
   it('asks before it saves a changed editor command, and saves after a yes', async () => {
     const fake = daemon(base());
     const confirm = vi.fn(async () => true);
     const next = { ...base(), editor: 'zed {file}:{line}' };
-    expect(await saveConfig(fake, next, confirm)).toEqual({ saved: true, config: next });
+    expect(await saveConfig(fake, next, base(), confirm)).toEqual({ saved: true, config: next });
     expect(confirm).toHaveBeenCalledWith([
       { label: 'Editor command', before: 'code -g {file}:{line}', after: 'zed {file}:{line}' },
     ]);
-    expect(fake.setConfig).toHaveBeenCalledWith(next);
+    expect(fake.setConfig).toHaveBeenCalledWith(next, base());
   });
 
   it('saves nothing after a no, and gives back the saved configuration', async () => {
     const fake = daemon(base());
     const next = { ...base(), editor: 'zed {file}:{line}' };
-    expect(await saveConfig(fake, next, async () => false)).toEqual({
+    expect(await saveConfig(fake, next, base(), async () => false)).toEqual({
       saved: false,
       config: base(),
     });
@@ -101,7 +101,7 @@ describe('saveConfig', () => {
     const confirm = vi.fn(async () => false);
     const next = base();
     next.agents = { ...next.agents, fake: { command: 'fake-agent', resume: null } };
-    await saveConfig(fake, next, confirm);
+    await saveConfig(fake, next, base(), confirm);
     expect(confirm).toHaveBeenCalledOnce();
     expect(fake.setConfig).not.toHaveBeenCalled();
   });
@@ -110,7 +110,7 @@ describe('saveConfig', () => {
     const fake = daemon(base());
     const confirm = vi.fn(async () => true);
     const next = { ...base(), terminal: { ...base().terminal, fontSize: 40 } };
-    const result = await saveConfig(fake, next, confirm);
+    const result = await saveConfig(fake, next, base(), confirm);
     expect(result).toMatchObject({ saved: false, config: base() });
     expect(result.error).toMatch(/32/);
     expect(confirm).not.toHaveBeenCalled();
@@ -119,7 +119,7 @@ describe('saveConfig', () => {
 
   it('refuses a value that is not a configuration at all', async () => {
     const fake = daemon(base());
-    const result = await saveConfig(fake, 'not a config', async () => true);
+    const result = await saveConfig(fake, 'not a config', base(), async () => true);
     expect(result).toMatchObject({ saved: false, config: base() });
     expect(result.error).toBeTruthy();
     expect(fake.setConfig).not.toHaveBeenCalled();
@@ -128,7 +128,27 @@ describe('saveConfig', () => {
   it('reports a failed write as not saved, with its message', async () => {
     const fake = daemon(base());
     fake.setConfig.mockRejectedValueOnce(new Error('the disk is full'));
-    const result = await saveConfig(fake, { ...base(), scanDepth: 4 }, async () => true);
+    const result = await saveConfig(fake, { ...base(), scanDepth: 4 }, base(), async () => true);
     expect(result).toEqual({ saved: false, config: base(), error: 'the disk is full' });
+  });
+
+  it('keeps a setting that changed since the page read it, and asks for no command of it', async () => {
+    const fake = daemon({ ...base(), editor: 'zed {file}:{line}' });
+    const confirm = vi.fn(async () => true);
+    await saveConfig(fake, { ...base(), scanDepth: 5 }, base(), confirm);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(fake.setConfig.mock.lastCall![0]).toMatchObject({
+      editor: 'zed {file}:{line}',
+      scanDepth: 5,
+    });
+  });
+
+  it('refuses a change of a setting that changed in the meantime, and gives the newest', async () => {
+    const newest = { ...base(), scanDepth: 6 };
+    const fake = daemon(newest);
+    const result = await saveConfig(fake, { ...base(), scanDepth: 5 }, base(), async () => true);
+    expect(result).toMatchObject({ saved: false, config: newest });
+    expect(result.error).toMatch(/changed in the meantime/);
+    expect(fake.setConfig).not.toHaveBeenCalled();
   });
 });

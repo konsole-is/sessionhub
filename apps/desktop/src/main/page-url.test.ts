@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { isPageUrl } from './page-url.ts';
+import { isPageUrl, isTourUrl } from './page-url.ts';
 
 const page = resolve('/opt/My Apps 100%/sessionhub/resources/app/out/renderer/index.html');
 
@@ -24,5 +24,16 @@ describe('isPageUrl', () => {
   it('accepts any page of the dev server, and only of it, when devUrl is set', () => {
     expect(isPageUrl('http://localhost:5173/#main', page, 'http://localhost:5173')).toBe(true);
     expect(isPageUrl('http://localhost:5174/', page, 'http://localhost:5173')).toBe(false);
+  });
+});
+
+describe('isTourUrl', () => {
+  it('is true only while the page runs a tour', () => {
+    const url = pathToFileURL(page).href;
+    expect(isTourUrl(`${url}#tour=sessions`)).toBe(true);
+    expect(isTourUrl(`${url}#main`)).toBe(false);
+    expect(isTourUrl(url)).toBe(false);
+    // A window that did not load its page yet.
+    expect(isTourUrl('')).toBe(false);
   });
 });

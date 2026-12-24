@@ -1,0 +1,128 @@
+import type {
+  Config,
+  MethodName,
+  NotificationName,
+  Notifications,
+  ParamsOf,
+  ResultOf,
+} from '@sessionhub/protocol';
+import { FEATURES } from '@sessionhub/protocol';
+import type { Bridge, SaveConfigResult, SpeechModelInfo } from '../../shared/bridge.ts';
+
+export type FakeHandlers = {
+  [M in MethodName]?: (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>>;
+};
+
+/** What the fake bridge answers with. */
+export interface FakeBridgeOptions {
+  /** The answers of the daemon, by method. A method without a handler rejects. */
+  handlers?: FakeHandlers;
+  /** The value of `bridge().platform`. Linux when left out. */
+  platform?: string;
+  /** The speech models on disk. */
+  speechModels?: SpeechModelInfo[];
+  /** The version that the daemon reports. The version of the app, 0.0.0, when left out. */
+  daemonVersion?: string;
+}
+
+export interface FakeBridge {
+  bridge: Bridge;
+  /** Sends a notification of the daemon to the listeners of `bridge.on`. */
+  emit: <N extends NotificationName>(name: N, params: Notifications[N]) => void;
+}
+
+/**
+ * Makes a bridge that needs no main process and no daemon. It answers daemon calls from
+ * `handlers`, saves every configuration, and does nothing for the window, clipboard and speech
+ * calls. A saved configuration becomes the answer of `config.get`, so an edit stays.
+ */
+export function createFakeBridge({
+  handlers = {},
+  platform = 'linux',
+  speechModels = [],
+  daemonVersion = '0.0.0',
+}: FakeBridgeOptions = {}): FakeBridge {
+  let models = speechModels;
+  const answers: FakeHandlers = { ...handlers };
+  const request = async (method: MethodName, params: unknown) => {
+    const handler = answers[method] as ((params: unknown) => unknown) | undefined;
+    if (!handler) throw new Error(`The fake bridge has no answer for ${method}.`);
+    return handler(params);
+  };
+  const saveConfig = async (config: Config): Promise<SaveConfigResult> => {
+    answers['config.get'] = () => config;
+    return { saved: true, config };
+  };
+  const none = () => () => {};
+  const listeners: { [N in NotificationName]?: Set<(params: Notifications[N]) => void> } = {};
+  const listenersOf = <N extends NotificationName>(name: N) =>
+    (listeners[name] ??= new Set() as NonNullable<(typeof listeners)[N]>);
+  const bridge: Bridge = {
+    platform,
+    request: request as Bridge['request'],
+    on: (name, listener) => {
+      const own = listenersOf(name);
+      own.add(listener);
+      return () => void own.delete(listener);
+    },
+    onConnection: (listener) => {
+      listener('connected');
+      return () => {};
+    },
+    daemonInfo: async () => ({ app: '0.0.0', daemon: daemonVersion, features: [...FEATURES] }),
+    restartDaemon: async () => false,
+    lookAgain: async () => false,
+    pickFolder: async () => null,
+    clipboard: {
+      readText: async () => '',
+      writeText: async () => {},
+      hasOnlyImage: async () => false,
+    },
+    openUrl: async () => {},
+    revealProjectFile: async () => {},
+    openPath: async () => {},
+    openPanel: async () => {},
+    openMain: async () => {},
+    appWindow: {
+      minimize: async () => {},
+      toggleMaximize: async () => {},
+      close: async () => {},
+      onMaximized: (listener) => {
+        listener(false);
+        return () => {};
+      },
+    },
+    saveConfig,
+    startTheme: null,
+    showSession: async () => {},
+    onShowSession: none,
+    onLeaveTour: none,
+    speech: {
+      start: () => new Promise<void>(() => {}),
+      pushAudio: () => {},
+      stop: async () => {},
+      cancel: async () => {},
+      onEvent: none,
+      listModels: async () => models,
+      deleteModel: async (model) => {
+        models = models.filter((info) => info.id !== model);
+      },
+      requestMicrophone: async () => true,
+    },
+    onThemeTrial: none,
+    alerts: {
+      showInbox: () => {},
+      onInbox: () => () => {},
+      mark: () => {},
+      setShownSession: () => {},
+      onOpen: none,
+      onPlaySound: none,
+    },
+  };
+  return {
+    bridge,
+    emit: (name, params) => {
+      for (const listener of listenersOf(name)) listener(params);
+    },
+  };
+}

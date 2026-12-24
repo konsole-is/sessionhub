@@ -16,13 +16,17 @@ import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
 import type { DueCiResult, EndedPullRequest, ReviewService } from './review-service.ts';
 import { awaitingAgent, expectsTurnHooks, takesInput, withOpenQuestion } from './takes-input.ts';
 
-/** Whether the agent can take a PR update now, later, or no longer at all. */
+/**
+ * Whether the agent can take a PR update now, later, or no longer at all. `queueOpen` is
+ * SessionService.queueOpen for the session.
+ */
 export function ciDelivery(
   session: SessionRecord,
   sendWhen: 'idle' | 'now',
+  queueOpen = false,
 ): 'send' | 'keep' | 'drop' {
   if (session.state === 'ended' || session.state === 'archived') return 'drop';
-  if (awaitingAgent(session)) return 'keep';
+  if (awaitingAgent(session, !queueOpen)) return 'keep';
   return takesInput(session, sendWhen) ? 'send' : 'keep';
 }
 
@@ -167,7 +171,7 @@ export class CiSender {
       const session = store.getSession(sessionId);
       const action =
         session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
-          ? ciDelivery(session, settings.sendWhen)
+          ? ciDelivery(session, settings.sendWhen, sessions.queueOpen(sessionId))
           : 'drop';
       const send: DueCiResult[] = [];
       const prepare: DueCiResult[] = [];
@@ -204,7 +208,7 @@ export class CiSender {
       if (!expectsTurnHooks(sessions, session)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';
-      return ciDelivery(session, 'idle');
+      return ciDelivery(session, 'idle', sessions.queueOpen(sessionId));
     };
     for (const [sessionId, all] of Map.groupBy(
       this.ended.filter((entry) => !this.telling.has(entry)),
@@ -338,7 +342,7 @@ export class CiSender {
     for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
     if (
       this.held.has(session.id) ||
-      ciDelivery(now, settings.sendWhen) !== 'send' ||
+      ciDelivery(now, settings.sendWhen, sessions.queueOpen(session.id)) !== 'send' ||
       !sessions.agentRunning(session.id) ||
       this.viaHook(now) ||
       !sessions.takesMessage(session.id, CI_PURPOSE)
@@ -361,7 +365,7 @@ export class CiSender {
         !!latest &&
         config.ciResults &&
         !this.held.has(session.id) &&
-        ciDelivery(latest, config.sendWhen) === 'send' &&
+        ciDelivery(latest, config.sendWhen, sessions.queueOpen(session.id)) === 'send' &&
         !this.viaHook(latest) &&
         withOpenQuestion(config.ciInstructions, latest) === instructions &&
         this.stillDue(batch).length === batch.length
