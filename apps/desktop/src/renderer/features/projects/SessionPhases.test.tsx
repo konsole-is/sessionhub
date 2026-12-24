@@ -155,16 +155,64 @@ describe('SessionPhases', () => {
     expect(row('Freed work')).not.toHaveTextContent('Step');
   });
 
-  it('starts with the current step in the middle when the track is wider than the panel', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(20);
-    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      return this.hasAttribute('aria-current') ? 300 : 0;
+  describe('when the track is wider than the panel', () => {
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(20);
+      // Each stop starts 100 px after the one before it.
+      vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return 100 * [...this.parentElement!.children].indexOf(this);
+      });
     });
-    setup([drawButton]);
-    expect((await track()).scrollLeft).toBe(260);
+
+    it('starts with the current step in the middle', async () => {
+      setup([drawButton]);
+      expect((await track()).scrollLeft).toBe(60);
+    });
+
+    it('keeps the step with the focus in the middle when the current step changes', async () => {
+      const { client } = setup([drawButton]);
+      const notesStop = within(await track()).getByRole('img', { name: /Release notes/ });
+      act(() => notesStop.focus());
+      const moved = withSteps(format, { ...button, state: 'done' }, notes, guide);
+      act(() => client.setQueryData(keys.project('p1'), moved));
+      await waitFor(async () =>
+        expect(await own('Write the guide')).toHaveAttribute('aria-current'),
+      );
+      expect((await track()).scrollLeft).toBe(160);
+    });
+  });
+
+  it('keeps the focus on a step when the plan gives it to this session or takes it away', async () => {
+    const { client } = setup([drawButton]);
+    const free = await screen.findByRole('img', { name: /Release notes/ });
+    act(() => free.focus());
+    const change = (sessionId: string | null) =>
+      act(() =>
+        client.setQueryData(
+          keys.project('p1'),
+          withSteps(format, button, { ...notes, sessionId }, guide),
+        ),
+      );
+    change('s1');
+    await waitFor(async () => expect(await own('Release notes')).toHaveFocus());
+    change(null);
+    await waitFor(() => expect(screen.getByRole('img', { name: /Release notes/ })).toHaveFocus());
+  });
+
+  it('leaves the focus alone when a plan change comes after it left the track', async () => {
+    const { client } = setup([drawButton]);
+    const user = userEvent.setup();
+    const free = await screen.findByRole('img', { name: /Release notes/ });
+    act(() => free.focus());
+    await user.click(await screen.findByText('Draw the button'));
+    expect(document.body).toHaveFocus();
+    const taken = withSteps(format, button, { ...notes, sessionId: 's1' }, guide);
+    act(() => client.setQueryData(keys.project('p1'), taken));
+    expect(await own('Release notes')).toBeVisible();
+    expect(document.body).toHaveFocus();
   });
 
   it('says that a step waits, for the owner only when it is a step of this session', async () => {

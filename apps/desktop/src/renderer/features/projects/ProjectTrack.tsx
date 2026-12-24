@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DesignPhase, ProjectStep, ProjectView } from '@sessionhub/protocol';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { StateMark } from '../overview/Phases.tsx';
@@ -85,12 +85,20 @@ export function ProjectTrack({
   const at = currentStop(stops);
   const named = byId(hovered) ?? byId(focused) ?? byId(lit) ?? at;
   const atId = at?.step.id;
+  // A step that the session takes or loses gets a new element, and the old one takes the focus
+  // with it. React reports no blur for that, so `focused` still names the step.
+  useLayoutEffect(() => {
+    if (focused === null || document.activeElement !== document.body) return;
+    track.current?.querySelector<HTMLElement>(`[data-stop="${CSS.escape(focused)}"]`)?.focus();
+  });
   // A narrow panel can scroll the track. It then starts with the step of the session in view.
   useEffect(() => {
     const element = track.current;
     if (!element || atId === undefined) return;
     const observer = new ResizeObserver(() => {
-      const stop = element.querySelector<HTMLElement>('[aria-current]');
+      const stop =
+        element.querySelector<HTMLElement>('[data-stop]:focus') ??
+        element.querySelector<HTMLElement>('[aria-current]');
       if (!stop) return;
       element.scrollLeft = stop.offsetLeft - (element.clientWidth - stop.offsetWidth) / 2;
     });
@@ -139,7 +147,7 @@ export function ProjectTrack({
           {stops.map((stop, index) => {
             const { step, number, mine, phase } = stop;
             const common = {
-              'data-stop': true,
+              'data-stop': step.id,
               'data-starts': (index > 0 && stops[index - 1]!.phase !== phase) || undefined,
               'aria-label': `Step ${number}, ${step.title}, ${stateLabel[step.state]}, ${holderOf(stop)}`,
               ...point(stop),
