@@ -701,7 +701,7 @@ it('keeps a permission request while a blank state makes the binding unavailable
   expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
 });
 
-it.each([
+const finalReports = [
   {
     report: { waiting_for: 'answer', question: 'Where next?', options: ['A', 'B'] },
     expected: { state: 'needs_you', attention: 'Where next?', attentionOptions: null },
@@ -718,7 +718,29 @@ it.each([
     },
     expected: { state: 'idle', done: { summary: 'Finished' } },
   },
-])(
+];
+
+it.each(
+  finalReports.flatMap((item) =>
+    ['USER_CANCELED', 'ERROR'].map((terminationReason) => ({ ...item, terminationReason })),
+  ),
+)(
+  'keeps a finalized $report.waiting_for report after a late $terminationReason Stop',
+  async ({ report, expected, terminationReason }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', report);
+    await stop('a');
+    expect(a.session()).toMatchObject(expected);
+    const activity = daemon.store.activityOf([a.id]);
+    expect(await stop('a', { terminationReason })).toBeNull();
+    expect(a.session()).toMatchObject(expected);
+    expect(daemon.store.activityOf([a.id])).toEqual(activity);
+  },
+);
+
+it.each(finalReports)(
   'applies a fresh $report.waiting_for report after both startup hooks timed out',
   async ({ report, expected }) => {
     const a = await start();

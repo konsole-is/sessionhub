@@ -286,10 +286,8 @@ export class GeminiAdapter {
     if (!launch && event.event === 'Stop') {
       const original = this.store.findSessionByAgentId('gemini', rootConversationId);
       if (original) launch = this.running(original.id);
-      if (!launch?.turn) return;
     }
     if (!launch || launch.turnRevision > revision) return;
-    if (event.event === 'Stop' && (launch.turn?.statusStartRevision ?? 0) > revision) return;
     const id = launch.sessionId;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     const invocation = event.event === 'PreInvocation';
@@ -340,6 +338,7 @@ export class GeminiAdapter {
         break;
       }
       case 'Stop': {
+        if (!launch.turn || (launch.turn.statusStartRevision ?? 0) > revision) return;
         const canceled =
           payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR';
         if (!canceled && payload.fullyIdle !== true) return;
@@ -356,7 +355,7 @@ export class GeminiAdapter {
             'info',
             at,
           );
-        } else if (!launch.turn) return;
+        }
         break;
       }
       default:
