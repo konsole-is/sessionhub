@@ -4,6 +4,8 @@ import {
   midnight,
   resolveTheme,
   sectionIds,
+  themeInUse,
+  themeSettingsSchema,
   type SectionId,
   type Theme,
 } from '@sessionhub/protocol/themes';
@@ -46,14 +48,22 @@ describe('ThemeStyles', () => {
 });
 
 describe('themeCss', () => {
-  it('shows drawings only to a person who did not ask for less motion', () => {
-    const drawings = themeCss(christmas)
-      .split('\n')
-      .filter((line) => line.includes('background:url("data:image/svg+xml'));
-    expect(drawings.length).toBeGreaterThan(0);
-    for (const line of drawings)
-      expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
-  });
+  it.each(['christmas', 'in-the-matrix'])(
+    '%s shows all its drawings only when the system allows motion',
+    (use) => {
+      const theme = themeInUse(themeSettingsSchema.parse({ use }));
+      const scenes = theme.scenes ?? [];
+      expect(scenes.length).toBeGreaterThan(0);
+      for (const scene of scenes) {
+        const drawings = themeCss({ ...theme, scenes: [scene] })
+          .split('\n')
+          .filter((line) => line.includes('background:url("data:image/svg+xml'));
+        expect(drawings.length, scene.drawing).toBeGreaterThan(0);
+        for (const line of drawings)
+          expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
+      }
+    },
+  );
 
   it('holds a drawing one time for all sections that show the same drawings', () => {
     const drawn = (title: string) =>

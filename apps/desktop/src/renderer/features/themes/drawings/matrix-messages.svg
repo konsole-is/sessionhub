@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 322" preserveAspectRatio="xMinYMax meet">
+  <style>
+    @keyframes drift {
+      0% { transform: translateY(-28px); opacity: 0 }
+      .5%, 2% { opacity: 1 }
+      2.5%, 100% { transform: translateY(140px); opacity: 0 }
+    }
+    text {
+      writing-mode: vertical-rl;
+      text-orientation: upright;
+      font: bold 12px monospace;
+      fill: #72ff98;
+      opacity: 0;
+      animation: drift 200s steps(12) infinite;
+    }
+    tspan { opacity: .46 }
+  </style>
+  <text x="88" y="28" style="animation-delay:14s"><tspan>01</tspan>wake up<tspan>7</tspan></text>
+  <text x="184" style="animation-delay:61s"><tspan>4</tspan>the sky loops<tspan>01</tspan></text>
+  <text x="88" y="14" style="animation-delay:119s"><tspan>10</tspan>deja vu<tspan>3</tspan></text>
+  <text x="184" style="animation-delay:158s"><tspan>0</tspan>still asleep?<tspan>11</tspan></text>
+</svg>
