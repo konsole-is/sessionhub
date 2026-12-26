@@ -175,6 +175,40 @@ describe('change notes', () => {
   });
 
   describe('typed notes', () => {
+    it('queues only one project note while Gemini shows a fork', async () => {
+      setState('b', {
+        state: 'idle',
+        agent: 'gemini',
+        agentSessionId: 'original',
+        hooksSeen: true,
+      });
+      const status = {
+        conversationId: 'fork',
+        transcriptPath: join(mkdtempSync(join(tmpdir(), 'note-')), 'log'),
+        searchPath: '/bin',
+      };
+      const send = vi.fn(async () => true);
+      const queue = new GeminiQueue(store, () => status, vi.fn(), process.env, send);
+      const sessions = {
+        tracksTurns: () => true,
+        refreshAgents: async () => {},
+        agentRunning: () => true,
+        queueOpen: () => true,
+        takesMessage: () => true,
+        deliverToAgent: queue.enqueue.bind(queue),
+      } as unknown as SessionService;
+      notes = new ChangeNotes({ store, projects, sessions, notifier });
+      changeByA();
+      for (let i = 0; i < 4; i++) await notes.run();
+      await queue.settle();
+      expect(queue.pending('b')?.count).toBe(1);
+      status.conversationId = 'original';
+      queue.wake('b');
+      await queue.settle();
+      expect(send).toHaveBeenCalledOnce();
+      expect(queue.pending('b')).toBeUndefined();
+    });
+
     it.each(['retry', 'read', 'confirmed'])(
       'rechecks a project update after restart (%s)',
       async (action) => {

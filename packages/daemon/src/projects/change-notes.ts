@@ -33,6 +33,7 @@ export class ChangeNotes {
   private readonly options: ChangeNotesOptions;
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly held = new Set<string>();
+  private readonly sending = new Set<string>();
   private readonly unsubmitted = new Set<() => void>();
   private stopped = false;
   private scheduled = false;
@@ -107,7 +108,12 @@ export class ChangeNotes {
     const { projects, sessions } = this.options;
     const due = projects
       .changedSessions()
-      .filter((sessionId) => this.mayType(sessionId) && sessions.tracksTurns(sessionId));
+      .filter(
+        (sessionId) =>
+          !this.sending.has(sessionId) &&
+          this.mayType(sessionId) &&
+          sessions.tracksTurns(sessionId),
+      );
     if (due.length === 0) return;
     await sessions.refreshAgents();
     for (const sessionId of due) {
@@ -136,6 +142,7 @@ export class ChangeNotes {
         if (delivery) this.unsubmitted.add(delivery.retry);
         return current();
       };
+      this.sending.add(sessionId);
       void sessions
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
@@ -151,9 +158,13 @@ export class ChangeNotes {
           },
         })
         .then((sent) => {
+          if ((sent && delivery) || projects.peekNote(sessionId) !== note) this.schedule();
           if (!delivery) return;
           this.unsubmitted.delete(delivery.retry);
           if (!sent && !this.stopped) delivery.retry();
+        })
+        .finally(() => {
+          this.sending.delete(sessionId);
         });
     }
   }

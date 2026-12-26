@@ -64,6 +64,7 @@ export class GeminiQueue {
   private readonly confirmComment: ((id: number, pending: PendingComment) => void) | undefined;
   private readonly canRetryFeedback:
     ((sessionId: string, requests: PendingComment[]) => boolean | 'wait') | undefined;
+  private readonly hasReadItem: ((key: string) => boolean) | undefined;
   private readonly submit: typeof sendToGemini;
   private readonly listeners = new Map<string, Listener>();
   private readonly reschedule = new Set<string>();
@@ -78,6 +79,7 @@ export class GeminiQueue {
     submit = sendToGemini,
     confirmComment?: (id: number, pending: PendingComment) => void,
     canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait',
+    hasReadItem?: (key: string) => boolean,
   ) {
     this.store = store;
     this.binding = binding;
@@ -86,6 +88,7 @@ export class GeminiQueue {
     this.submit = submit;
     this.confirmComment = confirmComment;
     this.canRetryFeedback = canRetryFeedback;
+    this.hasReadItem = hasReadItem;
   }
 
   pendingCi(sessionId: string) {
@@ -94,13 +97,17 @@ export class GeminiQueue {
 
   private expired(message: Message) {
     const listener = this.listeners.get(message.id);
-    return listener ? !!listener.options.signal?.aborted : message.label.from === 'session';
+    if (listener) return !!listener.options.signal?.aborted;
+    return message.label.from !== 'sessionhub' && this.missingChecks(message);
   }
 
   private needsProducer(message: Message) {
+    return message.label.from === 'sessionhub' && this.missingChecks(message);
+  }
+
+  private missingChecks(message: Message) {
     return (
       message.guarded &&
-      message.label.from !== 'session' &&
       !message.comment &&
       !message.autoFix &&
       !message.projectNote &&
@@ -237,6 +244,12 @@ export class GeminiQueue {
         'Cannot verify the Gemini transcript. Reconnect and try again.',
         'unavailable',
       );
+    const discussion = first.comment?.discussion;
+    if (discussion && this.hasReadItem?.(discussion.key) === false)
+      throw new RpcError(
+        'Wait for a refresh of the pull request or issue before retrying.',
+        'unavailable',
+      );
     const expired = this.expired(first);
     this.wake(sessionId, { id, transcript });
     if (expired)
@@ -345,6 +358,12 @@ export class GeminiQueue {
       let sent = attempted && acceptedByGemini(transcriptPath, id, !!expected, expected);
       if (!sent) {
         if (attempted && !expected) return;
+        if (
+          !listener &&
+          comment?.discussion &&
+          this.hasReadItem?.(comment.discussion.key) === false
+        )
+          return;
         const signal = options?.signal
           ? AbortSignal.any([options.signal, this.abort.signal])
           : this.abort.signal;
@@ -404,7 +423,8 @@ export class GeminiQueue {
             this.write(sessionId, queue);
             return true;
           });
-        } catch {
+        } catch (error) {
+          if (attempted) throw error;
           ready = false;
         }
         if (ready) {
@@ -439,6 +459,17 @@ export class GeminiQueue {
           } else if (!listener && comment?.pending && pending())
             this.confirmComment?.(comment.id, comment.pending);
           else options?.onSubmitted?.();
+        } else if (attempted && feedback) {
+          if (listener) listener.options.onInboxRejected?.();
+          else
+            for (const { id, pending } of feedback) {
+              if ('local' in pending) continue;
+              const key = 'privateAnswer' in pending ? pending.privateAnswer.key : pending.key;
+              const auto = 'privateAnswer' in pending ? pending.privateAnswer : pending.auto;
+              if (auto) this.store.finishHostSend(key, auto.id, auto.attempt, false);
+              if (JSON.stringify(this.store.pendingComment(id)) === JSON.stringify(pending))
+                this.store.setPendingComment(id, null);
+            }
         } else if (!attempted && comment && comment.id < 0) {
           if (listener) listener.options.onInboxRejected?.();
           else {

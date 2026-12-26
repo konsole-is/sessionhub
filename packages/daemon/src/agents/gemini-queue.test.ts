@@ -703,44 +703,45 @@ it.each([true, false])(
   },
 );
 
-it.each(['accepted', 'uncertain', 'waiting'])(
-  'rechecks an interrupted MCP handoff after restart (%s)',
-  async (result) => {
-    const { queue, send, status, open, switchTo } = setup();
-    if (result === 'waiting') switchTo('fork');
-    send.mockResolvedValueOnce(false);
-    const old = queue.enqueue(sessionId, 'from parent', {
-      label: { from: 'session', purpose: 'a message between sessions' },
-      signal: new AbortController().signal,
-      beforeSubmit: vi.fn(),
-      ready: () => true,
-    });
-    await queue.settle();
-    await queue.stop();
-    expect(await old).toBe(false);
-    switchTo('original');
-    writeFileSync(
-      status.transcriptPath,
-      result === 'accepted'
-        ? JSON.stringify({
-            type: 'USER_INPUT',
-            source: 'USER_EXPLICIT',
-            status: 'DONE',
-            content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
-          })
-        : '{}\n',
-    );
-    const restarted = open();
-    restarted.wake(sessionId);
-    await restarted.settle();
-    if (result === 'uncertain') {
-      const pending = restarted.pending(sessionId)!;
-      expect(pending.state).toBe('uncertain');
-      expect(() => restarted.retry(sessionId, pending.id)).toThrow(/expired/i);
+it.each(['session', 'owner'] as const)(
+  'rechecks an interrupted %s handoff after restart',
+  async (from) => {
+    for (const result of ['accepted', 'uncertain', 'waiting']) {
+      const { queue, send, status, open, switchTo } = setup();
+      if (result === 'waiting') switchTo('fork');
+      send.mockResolvedValueOnce(false);
+      const old = queue.enqueue(sessionId, 'from parent', {
+        label: { from, purpose: from === 'owner' ? 'answer' : 'a message between sessions' },
+        ...(from === 'session' && { signal: new AbortController().signal, beforeSubmit: vi.fn() }),
+        ready: () => true,
+      });
+      await queue.settle();
+      await queue.stop();
+      expect(await old).toBe(false);
+      switchTo('original');
+      writeFileSync(
+        status.transcriptPath,
+        result === 'accepted'
+          ? JSON.stringify({
+              type: 'USER_INPUT',
+              source: 'USER_EXPLICIT',
+              status: 'DONE',
+              content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+            })
+          : '{}\n',
+      );
+      const restarted = open();
+      restarted.wake(sessionId);
       await restarted.settle();
+      if (result === 'uncertain') {
+        const pending = restarted.pending(sessionId)!;
+        expect(pending.state).toBe('uncertain');
+        expect(() => restarted.retry(sessionId, pending.id)).toThrow(/expired/i);
+        await restarted.settle();
+      }
+      expect(restarted.pending(sessionId)).toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(result === 'waiting' ? 0 : 1);
     }
-    expect(restarted.pending(sessionId)).toBeUndefined();
-    expect(send).toHaveBeenCalledTimes(result === 'waiting' ? 0 : 1);
   },
 );
 
@@ -787,5 +788,115 @@ it.each([false, true])(
     expect(send).not.toHaveBeenCalled();
     expect(store.getThread(threadId)?.messages).toEqual([]);
     expect(store.hasDiscussion('repo', 'host')).toBe(existing);
+  },
+);
+
+it('waits for the first host read before retrying a restored manual conflict', async () => {
+  const { queue, send, store, status } = setup();
+  const id = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
+  const refresh = (clean: boolean) =>
+    store.saveHostItem('repo', {
+      kind: 'pr',
+      title: 'PR',
+      fetchedAt: 1,
+      final: false,
+      detail: prRead(clean ? { mergeable: 'MERGEABLE' as 'CONFLICTING' } : {}).detail,
+    });
+  refresh(false);
+  store.openDiscussion('repo', 'conflict', 5);
+  send.mockResolvedValueOnce(false);
+  const old = queue.enqueue(sessionId, 'Resolve and push.', {
+    label,
+    commentId: id,
+    discussion: { key: 'repo', ref: 'conflict' },
+    beforeSubmit: () =>
+      store.setPendingComment(id, { key: 'repo', ref: 'conflict', askedAt: null, body: 'Fix' }),
+  });
+  await queue.settle();
+  await queue.stop();
+  expect(await old).toBe(false);
+  writeFileSync(status.transcriptPath, '{}\n');
+  let fresh = false;
+  const restarted = new GeminiQueue(
+    store,
+    () => status,
+    vi.fn(),
+    process.env,
+    send,
+    undefined,
+    undefined,
+    (key) => key === 'repo' && fresh,
+  );
+  const retry = () => restarted.retry(sessionId, restarted.pending(sessionId)!.id);
+  expect(retry).toThrow(/refresh/i);
+  await restarted.settle();
+  expect(send).toHaveBeenCalledOnce();
+  refresh(true);
+  fresh = true;
+  retry();
+  await restarted.settle();
+  expect(send).toHaveBeenCalledOnce();
+  expect(restarted.pending(sessionId)).toBeUndefined();
+});
+
+it.each([true, false])(
+  'releases the matching reservations after a stale batch retry (restart %s)',
+  async (restart) => {
+    const { send, store, status } = setup();
+    const ids = ['a', 'b'].map((path) =>
+      store.createThread({ sessionId, root: '/r', path, fromLine: 1, toLine: 1 }),
+    );
+    const open = () =>
+      new GeminiQueue(
+        store,
+        () => status,
+        vi.fn(),
+        process.env,
+        send,
+        vi.fn(),
+        () => false,
+      );
+    const queue = open();
+    send.mockResolvedValueOnce(false);
+    const release = vi.fn(() => {
+      for (const id of ids) {
+        store.finishHostSend('repo', String(id), 5, false);
+        store.setPendingComment(id, null);
+      }
+    });
+    const old = queue.enqueue(sessionId, 'A and B', {
+      label,
+      autoFixIds: () => ids,
+      beforeSubmit: () => {
+        for (const id of ids) {
+          store.reserveHostSend('repo', String(id), 5);
+          store.setPendingComment(id, {
+            key: 'repo',
+            ref: String(id),
+            askedAt: null,
+            body: 'Fix',
+            auto: {
+              id: String(id),
+              at: 1,
+              attempt: 5,
+              quote: { author: 'dev', text: 'revise', at: 1 },
+            },
+          });
+        }
+      },
+      onInboxRejected: release,
+    });
+    await queue.settle();
+    expect(store.hostSends(true).get('repo')?.size).toBe(2);
+    if (restart) await queue.stop();
+    const current = restart ? open() : queue;
+    writeFileSync(status.transcriptPath, '{}\n');
+    current.retry(sessionId, current.pending(sessionId)!.id);
+    await current.settle();
+    expect(send).toHaveBeenCalledOnce();
+    expect(await old).toBe(false);
+    expect(store.hostSends(true).get('repo')).toBeUndefined();
+    expect(ids.map((id) => store.pendingComment(id))).toEqual([null, null]);
+    expect(release).toHaveBeenCalledTimes(restart ? 0 : 1);
   },
 );

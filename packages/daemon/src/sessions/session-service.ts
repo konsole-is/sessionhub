@@ -106,6 +106,7 @@ import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
   confirmComment?: (id: number, pending: PendingComment) => void;
+  hasReadItem?: (key: string) => boolean;
   canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait';
   recordPermissionAnswer?: (
     session: SessionRecord,
@@ -450,6 +451,7 @@ export class SessionService {
       undefined,
       options.confirmComment,
       options.canRetryFeedback,
+      options.hasReadItem,
     );
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;

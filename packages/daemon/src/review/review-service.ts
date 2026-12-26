@@ -839,6 +839,10 @@ export class ReviewService {
     return !this.store.hasDiscussion(key, ref);
   }
 
+  hasReadItem(key: string) {
+    return this.readThisRun.has(key);
+  }
+
   currentHostAnswer(key: string, entry: DueEntry) {
     const detail = this.store.hostItems().get(key)?.detail;
     if (!detail || !entry.author || !entry.answer) return false;
