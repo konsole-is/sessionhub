@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 284" preserveAspectRatio="xMidYMax slice">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-130 0 560 284" preserveAspectRatio="xMidYMax slice">
 <style>
 
 
 
-@keyframes sw{from{transform:translateX(-90px)}to{transform:translateX(390px)}}.sw{animation:sw 34s steps(1020) -9s infinite}
-@keyframes ws{from{transform:translateX(390px) scaleX(-1)}to{transform:translateX(-90px) scaleX(-1)}}.ws{animation:ws 47s steps(1410) -30s infinite}
+@keyframes sw{from{transform:translateX(-200px)}to{transform:translateX(500px)}}.sw{animation:sw 34s steps(1020) -9s infinite}
+@keyframes ws{from{transform:translateX(500px) scaleX(-1)}to{transform:translateX(-200px) scaleX(-1)}}.ws{animation:ws 47s steps(1410) -30s infinite}
 @keyframes wd{from{transform:rotate(-4deg)}to{transform:rotate(5deg)}}.wd{animation:wd 4s steps(120) infinite alternate}
 @keyframes up{0%{transform:translateY(0);opacity:0;animation-timing-function:steps(30)}8%{transform:translateY(-13.6px);opacity:.8;animation-timing-function:steps(285)}84%{transform:translateY(-142.8px);opacity:.6;animation-timing-function:steps(60)}100%{transform:translateY(-170px);opacity:0}}.up{animation:up 11s linear infinite}
 
@@ -34,7 +34,7 @@
 <g class="sw" fill="#ffc06b"><g transform="translate(0 62) scale(0.9)"><path d="M9 0Q3 -5 -4 -1.200L-9 -4.500Q-7.500 0 -9 4.500L-4 1.200Q3 5 9 0Z"/></g><g transform="translate(-20 52) scale(0.75)"><path d="M9 0Q3 -5 -4 -1.200L-9 -4.500Q-7.500 0 -9 4.500L-4 1.200Q3 5 9 0Z"/></g><g transform="translate(-24 72) scale(0.8)"><path d="M9 0Q3 -5 -4 -1.200L-9 -4.500Q-7.500 0 -9 4.500L-4 1.200Q3 5 9 0Z"/></g><g transform="translate(-44 60) scale(0.7)"><path d="M9 0Q3 -5 -4 -1.200L-9 -4.500Q-7.500 0 -9 4.500L-4 1.200Q3 5 9 0Z"/></g><g transform="translate(-46 80) scale(0.6)"><path d="M9 0Q3 -5 -4 -1.200L-9 -4.500Q-7.500 0 -9 4.500L-4 1.200Q3 5 9 0Z"/></g></g>
 <g class="ws" fill="#5cc9d6"><g transform="translate(0 28) scale(0.7)"><path d="M9 0Q3 -5 -4 -1.200L-9 -4.500Q-7.500 0 -9 4.500L-4 1.200Q3 5 9 0Z"/></g><g transform="translate(-17 36) scale(0.6)"><path d="M9 0Q3 -5 -4 -1.200L-9 -4.500Q-7.500 0 -9 4.500L-4 1.200Q3 5 9 0Z"/></g><g transform="translate(-32 26) scale(0.55)"><path d="M9 0Q3 -5 -4 -1.200L-9 -4.500Q-7.500 0 -9 4.500L-4 1.200Q3 5 9 0Z"/></g></g>
 <g transform="translate(22 236)"><path class="wd" style="animation-delay:-0s" d="M-3 0Q-9 -29 -1 -53Q5 -77 0 -96Q12 -72 5 -48Q-1 -24 4 0Z" fill="#1c6b66"/></g><g transform="translate(36 236)"><path class="wd" style="animation-delay:-1.5s" d="M-3 0Q-9 -20 -1 -36Q5 -53 0 -66Q12 -50 5 -33Q-1 -16 4 0Z" fill="#2a8a78"/></g><g transform="translate(274 236)"><path class="wd" style="animation-delay:-2.4s" d="M-3 0Q-9 -32 -1 -59Q5 -86 0 -108Q12 -81 5 -54Q-1 -27 4 0Z" fill="#1c6b66"/></g><g transform="translate(260 236)"><path class="wd" style="animation-delay:-0.8s" d="M-3 0Q-9 -21 -1 -38Q5 -56 0 -70Q12 -52 5 -35Q-1 -18 4 0Z" fill="#2a8a78"/></g>
-<path d="M0 206Q40 190 92 202T190 200T300 196V284H0Z" fill="#0f4552"/>
+<path d="M-130 200Q-65 212 0 206Q40 190 92 202T190 200T300 196Q370 188 430 202V284H-130Z" fill="#0f4552"/>
 <path transform="translate(12 214) scale(0.9)" d="M0 0V-16M0 -7Q-9 -9 -10 -20M0 -11Q9 -13 9 -25M-9.500 -15Q-15 -17 -16 -23M8.500 -18Q14 -20 15 -27M0 -16Q-2 -22 -1 -30" fill="none" stroke="#b8475f" stroke-width="4" stroke-linecap="round"/><path transform="translate(286 210) scale(1)" d="M0 0V-16M0 -7Q-9 -9 -10 -20M0 -11Q9 -13 9 -25M-9.500 -15Q-15 -17 -16 -23M8.500 -18Q14 -20 15 -27M0 -16Q-2 -22 -1 -30" fill="none" stroke="#c9713f" stroke-width="4" stroke-linecap="round"/>
 <g transform="translate(150 138) scale(.98)"><g class="swim"><g transform="translate(-100 -110)">
 <g class="m-back-left">
@@ -99,6 +99,6 @@
 <path  d="M128 80 L132 80 L120 104 L116 104 Z" fill="#FFFFFF" fill-opacity="0.2"></path>
 </g>
 <path class="glint" fill="#FFFFFF" d="M143 58 Q144 73 157 74 Q144 75 143 90 Q142 75 129 74 Q142 73 143 58Z"/>
-</g></g></g><path d="M0 226Q60 212 130 224T300 218V284H0Z" fill="#0a3340"/>
+</g></g></g><path d="M-130 218Q-60 236 0 226Q60 212 130 224T300 218Q370 212 430 222V284H-130Z" fill="#0a3340"/>
 <g fill="none" stroke="#b5f3f0" stroke-width="1"><circle class="up" style="animation-duration:12.5s;animation-delay:-1s;animation-timing-function:step-end" cx="52" cy="205" r="2.6"/><circle class="up" style="animation-duration:12.5s;animation-delay:-6s;animation-timing-function:step-end" cx="57" cy="205" r="1.6"/><circle class="up" style="animation-duration:12.5s;animation-delay:-4s;animation-timing-function:step-end" cx="246" cy="205" r="3"/><circle class="up" style="animation-duration:12.5s;animation-delay:-8s;animation-timing-function:step-end" cx="240" cy="205" r="1.7"/><circle class="up" style="animation-duration:12.5s;animation-delay:-11s;animation-timing-function:step-end" cx="251" cy="205" r="1.4"/></g>
 </svg>

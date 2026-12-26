@@ -66,7 +66,7 @@ export const octopusGarden: Theme = {
   scenes: [
     { sections: ['sidebar'], place: 'bottom', drawing: 'octopus', opacity: 0.95, height: 284 },
     { sections: ['title-bar'], place: 'top', drawing: 'waves', opacity: 1 },
-    { sections: pages, place: 'bottom', drawing: 'reef', opacity: 0.6, height: 200 },
+    { sections: pages, place: 'bottom', drawing: 'reef', opacity: 0.44, height: 200 },
     { sections: ['session', ...pages], place: 'fill', drawing: 'ocean', opacity: 0.55 },
   ],
   terminal: {
