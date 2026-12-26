@@ -42,8 +42,8 @@ export function CloseNoticeDialog({
         </p>
       ) : (
         <p>
-          Open sessionhub again to see them. While it is closed, you get no notifications. If you
-          want them, minimize the window instead.
+          Open sessionhub again to see them. While it is closed, you get no notifications, unless
+          the floating panel is open. If you want them, minimize the window instead.
         </p>
       )}
     </ConfirmDialog>

@@ -57,9 +57,11 @@ describe('CloseNoticeDialog', () => {
     );
   });
 
-  it('says without a tray that notifications stop', () => {
+  it('says without a tray when notifications stop', () => {
     const text = show({ platform: 'linux', tray: false, working: 1 });
     expect(text).toContain('Your agent keeps working');
-    expect(text).toContain('While it is closed, you get no notifications.');
+    expect(text).toContain(
+      'While it is closed, you get no notifications, unless the floating panel is open.',
+    );
   });
 });
