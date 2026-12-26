@@ -266,7 +266,7 @@ export class Daemon {
       getsCiResults: (id) =>
         this.sessions.agentRunning(id) &&
         this.sessions.tracksTurns(id) &&
-        !this.sessions.gemini.ownsSession(id),
+        (!this.sessions.gemini.ownsSession(id) || !!this.sessions.geminiDeliveryStatus(id)),
       // Without turn reports, nothing tells when the agent takes a message, so the owner must
       // see what waits.
       getsAutoFix: (id) =>
@@ -601,6 +601,9 @@ export class Daemon {
     const shown = this.shown([publicSession(session)])[0]!;
     return {
       session: shown,
+      ...(session.agent === 'gemini' && {
+        pendingDelivery: this.sessions.geminiMessages.pending(sessionId),
+      }),
       canAnswerPermission:
         !session.outside &&
         !this.sessions.isCodexSession(session) &&
@@ -968,6 +971,10 @@ export class Daemon {
       ),
       'sessions.archiveEnded': ({ sessionIds }) => this.sessions.archiveEnded(sessionIds),
       'sessions.clearDone': ({ sessionIds }) => this.sessions.clearDone(sessionIds),
+      'sessions.retryDelivery': ({ sessionId, id }) => {
+        this.sessions.geminiMessages.retry(sessionId, id);
+        return null;
+      },
       'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),
       'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),
       'sessions.reopenAll': () => this.sessions.reopenAll(),
@@ -1259,7 +1266,12 @@ export class Daemon {
             removed.mcpError ?? `Remove sessionhub from ${removed.mcpLeftIn} manually.`;
         return status;
       },
-      'gemini.status': (params) => this.sessions.gemini.report(params, this.resetGeminiTurn),
+      'gemini.status': async (params) => {
+        await this.sessions.gemini.report(params, this.resetGeminiTurn);
+        if (this.sessions.geminiStatus(params.sessionId))
+          this.sessions.geminiMessages.wake(params.sessionId);
+        return null;
+      },
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': (params) => this.callMcp(params),
       'daemon.stop': () => {

@@ -28,6 +28,8 @@ import {
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
+import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
 import { geminiSettings } from '../agents/gemini-status.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
@@ -350,6 +352,7 @@ export class SessionService {
   private readonly messageCodes = new Map<string, string>();
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   readonly gemini: GeminiAdapter;
+  readonly geminiMessages: GeminiQueue;
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -431,6 +434,12 @@ export class SessionService {
     });
     this.config = options.config;
     this.env = options.env ?? process.env;
+    this.geminiMessages = new GeminiQueue(
+      this.store,
+      (id) => this.geminiDeliveryStatus(id),
+      (id) => this.statusChanged(id),
+      this.env,
+    );
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
     this.seeMainCheckout = options.seeMainCheckout ?? null;
@@ -1057,6 +1066,7 @@ export class SessionService {
   /** After beginStop, clean up once and leave live sessions eligible to resume even on failure. */
   async shutdownTerminals(): Promise<void> {
     await this.settleStops();
+    await this.geminiMessages.stop();
     await Promise.allSettled(this.inboxSubmissions);
     // Closing a terminal can discard the shell identity needed if the first scan fails.
     const remaining = Array.from(this.remainingPrograms, ([id, family]) => {
@@ -2053,6 +2063,11 @@ export class SessionService {
     return this.gemini.current(sessionId)?.status;
   }
 
+  geminiDeliveryStatus(sessionId: string) {
+    const status = this.geminiStatus(sessionId);
+    if (status?.transcriptPath && supportsGeminiMessages(status.searchPath)) return status;
+  }
+
   isCodexSession(session: Session): boolean {
     return session.usesCodex ?? this.isCodex(session.agent);
   }
@@ -2238,7 +2253,8 @@ export class SessionService {
       const id = this.agentTerminal(sessionId)?.id;
       if (!id || !this.agentRunning(sessionId)) continue;
       const launch = this.launches.get(id);
-      if (!launch || this.blocksMessages(id) || this.inboxes.has(id)) continue;
+      if (!launch || this.gemini.has(id) || this.blocksMessages(id) || this.inboxes.has(id))
+        continue;
       jobs.push({ launch, pid: this.host.pid(id) });
     }
     if (!jobs.length) return;
@@ -2253,6 +2269,7 @@ export class SessionService {
   canAutoFix(sessionId: string): boolean {
     if (!this.agentRunning(sessionId)) return false;
     const id = this.agentTerminal(sessionId)!.id;
+    if (this.gemini.has(id)) return !!this.geminiDeliveryStatus(sessionId);
     const launch = this.launches.get(id);
     return (
       !this.blocksMessages(id) &&
@@ -2272,7 +2289,7 @@ export class SessionService {
    */
   takesMessage(sessionId: string, purpose: string): boolean {
     const id = this.agentTerminal(sessionId)?.id;
-    if (id === undefined || this.inboxes.has(id)) return true;
+    if (id === undefined || this.inboxes.has(id) || this.gemini.has(id)) return true;
     // Keys that wait for the Enter of another message can become a draft.
     if (!this.drafts.has(id) && !this.heldKeys.get(id)?.length) return true;
     this.noteWait(sessionId, id, purpose);
@@ -2340,7 +2357,12 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
-    if (this.gemini.has(id)) return null;
+    if (this.gemini.has(id))
+      return this.stopping ||
+        !texts.length ||
+        (this.geminiStatus(sessionId) && !this.geminiDeliveryStatus(sessionId))
+        ? null
+        : this.geminiMessages.enqueue(sessionId, texts, options);
     if (this.blocksMessages(id)) return null;
     let sent = null;
     for (const text of texts)
@@ -2576,7 +2598,14 @@ export class SessionService {
     const text = session.attentionOptions?.[option];
     if (text === undefined) return false;
     if (this.gemini.ownsSession(sessionId)) {
-      const ready = () => this.geminiStatus(sessionId)?.conversationId === session.agentSessionId;
+      const launch = this.gemini.current(sessionId);
+      const revision = launch?.turnRevision;
+      const ready = () =>
+        !!launch &&
+        !launch.turn &&
+        launch.turnRevision === revision &&
+        this.gemini.current(sessionId) === launch &&
+        !!this.geminiDeliveryStatus(sessionId);
       if (
         !ready() ||
         !this.sendToAgent(sessionId, text, { label: { from: 'owner', purpose: 'answer' }, ready })

@@ -475,6 +475,14 @@ export interface ArtifactRequest {
 }
 
 export interface Overview {
+  pendingDelivery?:
+    | {
+        id: string;
+        count: number;
+        purpose: string;
+        state: 'sending' | 'waiting' | 'uncertain' | 'checking';
+      }
+    | undefined;
   canAnswerPermission?: boolean;
   session: Session;
   status: StatusReport | null;

@@ -45,6 +45,10 @@ beforeEach(async () => {
     `
 if [ "$1" = server ]; then printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n'; exit; fi
 if [ "$1" = --version ]; then echo 1.6.3; exit; fi
+if [ "$2" = "--conversation" ] && [ "$4" = "--prompt-interactive" ]; then
+  test -z "$SESSIONHUB_SESSION" || exit 1
+  exec node -e 'require("node:fs").appendFileSync(process.env.HOME+"/"+process.argv[1]+".jsonl",JSON.stringify({type:"USER_INPUT",source:"USER_EXPLICIT",status:"DONE",content:"<USER_REQUEST>\\n"+process.argv[2]+"\\n</USER_REQUEST>"})+"\\n")' "$3" "$5"
+fi
 exec ${fakeAgentCommand} "$@"`,
   );
   writeFileSync(
@@ -319,7 +323,7 @@ it('keeps end_turn until a final idle Stop, including a continuation', async () 
     state: 'needs_you',
     attention: 'Which branch?',
     attentionKind: 'question',
-    attentionOptions: null,
+    attentionOptions: process.platform === 'win32' ? null : ['A', 'B'],
   });
 });
 
@@ -425,38 +429,56 @@ it('rejects events from a shared process without conversation metadata', async (
   ).rejects.toMatchObject({ code: 'unknown_session' });
 });
 
-it('alerts the owner about a failed check after Gemini hooks start tracking turns', async () => {
-  const config = await rpc.request('config.get', {});
-  await rpc.request('config.set', {
-    config: {
-      ...config,
-      hosts: { github: { ...config.hosts.github, enabled: true } },
-      reviews: { ...config.reviews, ciResults: true },
-    },
-  });
-  const a = await start();
-  await a.status('a');
-  await hook('a', 'SessionStart');
-  expect(daemon.sessions.tracksTurns(a.id)).toBe(true);
-  daemon.store.addArtifact(a.id, {
-    kind: 'pr',
-    title: '#5',
-    url: 'https://github.com/acme/widgets/pull/5',
-  });
-  const initial = prRead({ body: '' });
-  initial.status.checks = { total: 1, passed: 1, running: 0, failed: 0, failing: [] };
-  initial.detail.checks = [{ name: 'test', state: 'passed', url: null }];
-  host.answer = () => initial;
-  await daemon.reviews.poll(true);
-  expect(a.session().state).toBe('idle');
-  host.answer = () => prRead({ body: '' });
-  await daemon.reviews.poll(true);
-  expect(a.session()).toMatchObject({
-    state: 'needs_you',
-    attentionKind: 'review',
-    attention: 'widgets #5: test failed',
-  });
-});
+it.each(process.platform === 'win32' ? [false] : [false, true])(
+  'routes failed checks to Gemini only with a bound conversation (bound %s)',
+  async (bound) => {
+    const config = await rpc.request('config.get', {});
+    await rpc.request('config.set', {
+      config: {
+        ...config,
+        hosts: { github: { ...config.hosts.github, enabled: true } },
+        reviews: { ...config.reviews, ciResults: true },
+      },
+    });
+    const a = await start();
+    await a.status('a');
+    await hook('a', 'SessionStart');
+    expect(daemon.sessions.tracksTurns(a.id)).toBe(true);
+    daemon.store.addArtifact(a.id, {
+      kind: 'pr',
+      title: '#5',
+      url: 'https://github.com/acme/widgets/pull/5',
+    });
+    const initial = prRead({ body: '' });
+    initial.status.checks = { total: 1, passed: 1, running: 0, failed: 0, failing: [] };
+    initial.detail.checks = [{ name: 'test', state: 'passed', url: null }];
+    host.answer = () => initial;
+    await daemon.reviews.poll(true);
+    await daemon['ciSender'].run();
+    expect(a.session().state).toBe('idle');
+    if (!bound) await a.status('fork');
+    const failed = prRead({ body: '' });
+    failed.detail.checks = [{ name: 'test', state: 'failed', url: null }];
+    host.answer = () => failed;
+    await daemon.reviews.poll(true);
+    if (!bound) {
+      expect(a.session()).toMatchObject({
+        state: 'needs_you',
+        attentionKind: 'review',
+        attention: 'widgets #5: test failed',
+      });
+      return;
+    }
+    await daemon.reviews.poll(true);
+    expect(daemon.reviews.ciDue()).toHaveLength(1);
+    await daemon['ciSender'].run();
+    await daemon.sessions.geminiMessages.settle();
+    expect(a.session().state).toBe('idle');
+    expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('widgets #5');
+    expect(daemon.host.buffer(a.terminal.id)).not.toContain('widgets #5');
+    expect(daemon.reviews.ciDue()).toEqual([]);
+  },
+);
 
 for (const [shell, rc, setup] of [
   ['bash', '.bashrc', 'PATH=/bin:/usr/bin\nagy() { "$HOME/agy" --account local "$@"; }'],
@@ -495,12 +517,35 @@ for (const [shell, rc, setup] of [
 it('leaves automatic messages out of the visible terminal', async () => {
   const a = await start();
   await a.status('a');
-  await daemon.sessions.deliverToAgent(a.id, 'CI feedback', {
+  const sent = daemon.sessions.sendToAgent(a.id, 'CI feedback', {
     label: { from: 'sessionhub', purpose: 'CI' },
   });
+  expect(sent).toBe(process.platform !== 'win32');
   const terminal = daemon.sessions.agentTerminal(a.id)!;
   expect(daemon.host.buffer(terminal.id)).not.toContain('CI feedback');
 });
+
+it.skipIf(process.platform === 'win32')(
+  'resumes pending Gemini messages only on the original conversation',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    expect(daemon.sessions.canAutoFix(a.id)).toBe(true);
+    await a.status('fork');
+    expect(daemon.sessions.canAutoFix(a.id)).toBe(false);
+    const sent = daemon.sessions.deliverToAgent(a.id, 'a folded note', {
+      label: { from: 'owner', purpose: 'comment' },
+    });
+    expect(daemon.overview(a.id).pendingDelivery?.purpose).toBe('comment');
+    await a.status('a');
+    expect(await sent).toBe(true);
+    expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('a folded note');
+    expect(daemon.overview(a.id).pendingDelivery).toBeUndefined();
+    expect(daemon.host.buffer(daemon.sessions.agentTerminal(a.id)!.id)).not.toContain(
+      'a folded note',
+    );
+  },
+);
 
 it('falls back to the first confirmed invocation after a missed startup hook', async () => {
   const a = await start();
@@ -538,27 +583,33 @@ it.each([true, false])(
   },
 );
 
-it('shows a native Gemini question without offering answer buttons', async () => {
-  const a = await start();
-  await a.status('a');
-  await invoke('a');
-  const { text } = await call('a', 'end_turn', {
-    waiting_for: 'answer',
-    question: 'Which branch?',
-    options: ['main', 'release'],
-  });
-  expect(text).toContain('Which branch?');
-  expect(text).not.toContain('button');
-  await stop('a');
-  expect(a.session()).toMatchObject({
-    state: 'needs_you',
-    attentionKind: 'question',
-    attention: 'Which branch?',
-    attentionOptions: null,
-  });
-  expect(await rpc.request('sessions.choose', { sessionId: a.id, option: 0 })).toBe(false);
-  expect(a.session().attention).toBe('Which branch?');
-});
+it.skipIf(process.platform === 'win32')(
+  'sends an answer once to the original Gemini conversation',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const { text } = await call('a', 'end_turn', {
+      waiting_for: 'answer',
+      question: 'Which branch?',
+      options: ['main', 'release'],
+    });
+    expect(text).toContain('Which branch?');
+    expect(text).toContain('button');
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions: ['main', 'release'],
+    });
+    expect(await rpc.request('sessions.choose', { sessionId: a.id, option: 0 })).toBe(true);
+    expect(await rpc.request('sessions.choose', { sessionId: a.id, option: 1 })).toBe(false);
+    await daemon.sessions.geminiMessages.settle();
+    expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('main');
+    expect(daemon.host.buffer(a.terminal.id)).not.toContain('Sent through sessionhub');
+  },
+);
 
 it('refuses to type a previously saved answer option in a fork', async () => {
   const a = await start();
@@ -794,7 +845,11 @@ it('keeps a permission request while a blank state makes the binding unavailable
 const finalReports = [
   {
     report: { waiting_for: 'answer', question: 'Where next?', options: ['A', 'B'] },
-    expected: { state: 'needs_you', attention: 'Where next?', attentionOptions: null },
+    expected: {
+      state: 'needs_you',
+      attention: 'Where next?',
+      attentionOptions: process.platform === 'win32' ? null : ['A', 'B'],
+    },
   },
   {
     report: { waiting_for: 'external', waiting_on: 'the build' },

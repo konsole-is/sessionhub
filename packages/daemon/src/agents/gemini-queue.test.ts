@@ -1,0 +1,299 @@
+import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { memoryStore, sessionRecord } from '../../test/helpers.ts';
+import { GeminiQueue } from './gemini-queue.ts';
+import type { GeminiDelivery } from './gemini-inbox.ts';
+
+const sessionId = 'gemini-session';
+const label = { from: 'sessionhub', purpose: 'review' } as const;
+
+function setup() {
+  const store = memoryStore();
+  const cwd = mkdtempSync(join(tmpdir(), 'queue-'));
+  store.insertSession(
+    sessionRecord({ id: sessionId, agent: 'gemini', agentSessionId: 'original', cwd }),
+  );
+  const status = {
+    conversationId: 'original',
+    transcriptPath: join(cwd, 'transcript.jsonl'),
+    searchPath: '/bin',
+  };
+  let visible: typeof status | undefined = status;
+  const send = vi.fn(async (_item: GeminiDelivery) => true);
+  const open = () =>
+    new GeminiQueue(
+      store,
+      () => visible,
+      () => {},
+      process.env,
+      send,
+    );
+  const queue = open();
+  return {
+    queue,
+    open,
+    send,
+    status,
+    switchTo: (id: string) => {
+      visible = { ...status, conversationId: id };
+      queue.wake(sessionId);
+    },
+  };
+}
+
+describe('Gemini message queue', () => {
+  it('accepts a follow-up queued as soon as the previous delivery resolves', async () => {
+    const { queue, send } = setup();
+    expect(await queue.enqueue(sessionId, 'one', { label })).toBe(true);
+    const second = queue.enqueue(sessionId, 'two', { label });
+    await queue.settle();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(await second).toBe(true);
+  });
+
+  it('keeps a failed retry uncertain if the transcript cannot be checked', async () => {
+    const { queue, send } = setup();
+    send.mockResolvedValueOnce(false);
+    const delivery = queue.enqueue(sessionId, 'first', { label });
+    await queue.settle();
+    expect(() => queue.retry(sessionId, queue.pending(sessionId)!.id)).toThrow(/transcript/);
+    await queue.stop();
+    expect(await delivery).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('does not strand new comments behind a stale CI check after restart', async () => {
+    const { queue, open, send } = setup();
+    send.mockResolvedValueOnce(false);
+    const first = queue.enqueue(sessionId, 'old head', { label, ready: () => true });
+    await queue.settle();
+    await queue.stop();
+    expect(await first).toBe(false);
+    const reopened = open();
+    const comment = reopened.enqueue(sessionId, 'new comment', {
+      label: { from: 'owner', purpose: 'comment' },
+    });
+    await reopened.settle();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(await comment).toBe(true);
+  });
+
+  it('submits identical prompts in order, waiting for each acceptance', async () => {
+    const { queue, send } = setup();
+    const first = Promise.withResolvers<boolean>();
+    send.mockImplementationOnce(() => first.promise);
+    const pending = ['one', 'one', 'three'].map((text) =>
+      queue.enqueue(sessionId, text, { label }),
+    );
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(queue.pending(sessionId)?.count).toBe(3);
+    first.resolve(true);
+    expect(await Promise.all(pending)).toEqual([true, true, true]);
+    const messages = send.mock.calls.map(([delivery]) => delivery);
+    expect(messages.map((m) => m.text.split('\n')[0])).toEqual(['one', 'one', 'three']);
+    expect(new Set(messages.map((m) => m.id)).size).toBe(3);
+    expect(queue.pending(sessionId)).toBeUndefined();
+  });
+
+  it('pauses on a fork and rechecks the head before sending', async () => {
+    const { queue, send, switchTo } = setup();
+    switchTo('fork');
+    let due = true;
+    const pending = queue.enqueue(sessionId, 'old head', { label, ready: () => due });
+    const next = queue.enqueue(sessionId, 'next', { label });
+    await queue.settle();
+    expect(send).not.toHaveBeenCalled();
+    due = false;
+    switchTo('original');
+    expect(await pending).toBe(false);
+    expect(await next).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].conversationId).toBe('original');
+  });
+
+  it('blocks later messages after an uncertain send and reconciles before retry', async () => {
+    const { queue, send, status } = setup();
+    send.mockResolvedValueOnce(false);
+    const onSubmitted = vi.fn();
+    const first = queue.enqueue(sessionId, 'one', { label, onSubmitted });
+    const next = queue.enqueue(sessionId, 'two', { label });
+    await queue.settle();
+    const pending = queue.pending(sessionId)!;
+    expect(pending.state).toBe('uncertain');
+    expect(onSubmitted).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    writeFileSync(
+      status.transcriptPath,
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+      }) + '\n',
+    );
+    queue.retry(sessionId, pending.id);
+    expect(await first).toBe(true);
+    expect(await next).toBe(true);
+    expect(onSubmitted).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not silently retry after restarting the daemon', async () => {
+    const { queue, send, open } = setup();
+    send.mockResolvedValueOnce(false);
+    const sent = queue.enqueue(sessionId, 'one', { label });
+    await queue.settle();
+    await queue.stop();
+    expect(await sent).toBe(false);
+    const reopened = open();
+    reopened.wake(sessionId);
+    await reopened.settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    const pending = reopened.pending(sessionId)!;
+    expect(pending.state).toBe('uncertain');
+    writeFileSync(send.mock.calls[0]![0].transcriptPath, '{}\n');
+    reopened.retry(sessionId, pending.id);
+    await reopened.settle();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(reopened.pending(sessionId)).toBeUndefined();
+  });
+
+  it('does not replay a guarded message without its original checks after restart', async () => {
+    const { queue, send, open } = setup();
+    send.mockResolvedValueOnce(false);
+    const sent = queue.enqueue(sessionId, 'old CI', { label, ready: () => true });
+    await queue.settle();
+    await queue.stop();
+    expect(await sent).toBe(false);
+    const reopened = open();
+    const old = reopened.pending(sessionId)!;
+    expect(() => reopened.retry(sessionId, old.id)).toThrow();
+    const current = reopened.enqueue(sessionId, 'new CI', { label, ready: () => true });
+    expect(await current).toBe(true);
+    expect(send.mock.calls.map(([d]) => d.text.split('\n')[0])).toEqual(['old CI', 'new CI']);
+  });
+});
+
+it('cancels a queued message before it can reach a reconnected conversation', async () => {
+  const { queue, switchTo, send } = setup();
+  switchTo('fork');
+  const controller = new AbortController();
+  const beforeSubmit = vi.fn();
+  const pending = queue.enqueue(sessionId, 'expired', {
+    label,
+    beforeSubmit,
+    signal: controller.signal,
+  });
+  await queue.settle();
+  controller.abort();
+  switchTo('original');
+  await queue.settle();
+  expect(send).not.toHaveBeenCalled();
+  expect(beforeSubmit).not.toHaveBeenCalled();
+  expect(await pending).toBe(false);
+  expect(queue.pending(sessionId)).toBeUndefined();
+});
+
+it('keeps the original reservation while a submission is unconfirmed', async () => {
+  const { queue, send, status } = setup();
+  const beforeSubmit = vi.fn();
+  const onInboxRejected = vi.fn();
+  const onSubmitted = vi.fn();
+  send.mockImplementationOnce(async () => {
+    expect(beforeSubmit).toHaveBeenCalledOnce();
+    return false;
+  });
+  const pending = queue.enqueue(sessionId, 'fix', {
+    label,
+    beforeSubmit,
+    onInboxRejected,
+    onSubmitted,
+  });
+  await queue.settle();
+  expect(beforeSubmit).toHaveBeenCalledOnce();
+  expect(onInboxRejected).not.toHaveBeenCalled();
+  expect(onSubmitted).not.toHaveBeenCalled();
+  writeFileSync(status.transcriptPath, '{}\n');
+  queue.retry(sessionId, queue.pending(sessionId)!.id);
+  expect(await pending).toBe(true);
+  expect(beforeSubmit).toHaveBeenCalledOnce();
+  expect(onSubmitted).toHaveBeenCalledOnce();
+});
+
+it('checks each batch part and discards the rest after a refusal', async () => {
+  const { queue, send } = setup();
+  const beforeSubmit = vi.fn();
+  const onSubmitted = vi.fn();
+  const pending = queue.enqueue(sessionId, ['first', 'stale', 'last'], {
+    label,
+    beforeSubmit,
+    onSubmitted,
+    ready: () => onSubmitted.mock.calls.length === 0,
+  });
+  expect(await pending).toBe(false);
+  expect(beforeSubmit).toHaveBeenCalledOnce();
+  expect(onSubmitted).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+  expect(queue.pending(sessionId)).toBeUndefined();
+});
+
+it('releases the queue if a reservation fails before the sender starts', async () => {
+  const { queue, send } = setup();
+  const first = queue.enqueue(sessionId, 'old', {
+    label,
+    beforeSubmit: () => {
+      throw new Error('conflicting reservation');
+    },
+  });
+  const next = queue.enqueue(sessionId, 'new', { label });
+  await queue.settle();
+  expect(queue.pending(sessionId)).toBeUndefined();
+  expect(await first).toBe(false);
+  expect(await next).toBe(true);
+  expect(send.mock.calls.map(([delivery]) => delivery.text.split('\n')[0])).toEqual(['new']);
+});
+
+it('does not reattach an identical private request to an old reservation', async () => {
+  const { queue, send, open } = setup();
+  send.mockResolvedValueOnce(false);
+  const old = queue.enqueue(sessionId, 'same', { label, beforeSubmit: vi.fn() });
+  await queue.settle();
+  await queue.stop();
+  expect(await old).toBe(false);
+  const restarted = open();
+  const beforeSubmit = vi.fn();
+  const current = restarted.enqueue(sessionId, 'same', { label, beforeSubmit });
+  await restarted.settle();
+  expect(beforeSubmit).toHaveBeenCalledOnce();
+  expect(await current).toBe(true);
+  expect(send.mock.calls[0]![0].id).not.toBe(send.mock.calls[1]![0].id);
+});
+
+it('reconciles an accepted CI result after its producer supplies fresh checks', async () => {
+  const { queue, send, status, open } = setup();
+  send.mockResolvedValueOnce(false);
+  const old = queue.enqueue(sessionId, 'same CI', { label, ready: () => true });
+  await queue.settle();
+  await queue.stop();
+  expect(await old).toBe(false);
+  writeFileSync(
+    status.transcriptPath,
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+    }) + '\n',
+  );
+  const restarted = open();
+  restarted.wake(sessionId);
+  await restarted.settle();
+  const onSubmitted = vi.fn();
+  expect(
+    await restarted.enqueue(sessionId, 'same CI', { label, ready: () => true, onSubmitted }),
+  ).toBe(true);
+  expect(onSubmitted).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+});
