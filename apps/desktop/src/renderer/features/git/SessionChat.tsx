@@ -61,7 +61,7 @@ export function AutoFixNote({
 }
 
 /**
- * Enter and Send keep replies private. Only Go ahead and Send to fix authorize a fix.
+ * Enter and Send keep replies private. Only Go ahead and Send to fix post the fix report.
  * The owner can collapse the chat or resolve the discussion independently of that work.
  */
 export function SessionChat({

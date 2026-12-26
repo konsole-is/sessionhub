@@ -1251,7 +1251,8 @@ describe('AutoFix', () => {
       await got('Yes, fine.');
       const message = typed().slice(typed().indexOf('Auto-fix: '));
       expect(message).toContain(`[sessionhub comment ${id} `);
-      expect(message).toContain('Private discussion only.');
+      expect(message).toContain('only the owner sees your answer');
+      expect(message).toContain('as if the owner typed it in the terminal');
       expect(message).not.toContain('make the change');
       expect(store.getThread(threadId)).toMatchObject({ fix: false });
       expect(waits()).toBe(true);
