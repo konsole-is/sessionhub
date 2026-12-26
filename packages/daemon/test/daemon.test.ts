@@ -1839,6 +1839,8 @@ describe('daemon over its socket', () => {
       'until true; do agy; done; codex',
       'for item in; do agy; done; codex',
       'true && false && agy --server; codex',
+      'if false; then :; elif true; then codex; else HOME=/unused agy; fi',
+      'if false; then :; elif false; then agy; else codex; fi',
     ]) {
       await setConfig({ agents: { codex: { command, resume: null } } });
       expect(await client.request('install.status', { profile: 'codex' }), command).toMatchObject([

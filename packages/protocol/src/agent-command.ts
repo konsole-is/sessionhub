@@ -418,7 +418,7 @@ function scanAgy(
     initial?: Aliases,
     loop: boolean | ShellGroup = false,
     inBranch = false,
-  ): number | 'exit' | 'return' | undefined => {
+  ): boolean | number | 'exit' | 'return' | undefined => {
     let aliases = initial ?? visibleAliases(scope);
     let status: boolean | undefined;
     const header = typeof loop === 'object' ? calls[0] : undefined;
@@ -499,6 +499,7 @@ function scanAgy(
         status = undefined;
       }
     }
+    return status;
   };
   const visit = (
     parsed: ShellCall,
@@ -533,25 +534,28 @@ function scanAgy(
       const guarded = conditionalCall || uncertainRedirect;
       let levels: ReturnType<typeof visitList>;
       if (group.arms) {
-        const first = group.arms[0]!.start;
-        const condition =
-          group.end === 'fi' && first === 1
-            ? literalCondition(group.calls[0]!, scope, aliases)
-            : undefined;
-        visitList(group.calls.slice(0, first), scope, guarded, aliases);
-        let stops = condition === true || group.arms.some((arm) => arm.kind === 'else');
+        const first = group.calls.slice(0, group.arms[0]!.start);
+        let condition = visitList(first, scope, guarded, aliases);
+        let matched = false;
+        let earlierPossible = false;
+        let stops = true;
         let exits = true;
         for (const [i, branch] of group.arms.entries()) {
-          if (i === 0 && condition === false) continue;
           const calls = group.calls.slice(branch.start, group.arms[i + 1]?.start);
+          if (branch.kind === 'elif') {
+            condition = visitList(calls, scope, guarded, aliases);
+            continue;
+          }
+          if (branch.kind === 'then' && condition === false) continue;
+          matched = branch.kind === 'else' || (branch.kind === 'then' && condition === true);
           const stop = visitList(calls, scope, guarded, aliases, directLoopStep, true);
-          if (branch.kind === 'elif') continue;
-          if (condition === true && !guarded && typeof stop === 'number') return stop;
+          if (matched && !earlierPossible && !guarded && typeof stop === 'number') return stop;
           stops &&= stop === 'exit' || stop === 'return';
           exits &&= stop === 'exit';
-          if (condition === true) break;
+          if (matched) break;
+          earlierPossible = true;
         }
-        if (stops && !guarded && !group.conditional) {
+        if (matched && stops && !guarded && !group.conditional) {
           if (exits) stopShell(scope);
           else scope.returned = 'always';
         }
@@ -563,7 +567,7 @@ function scanAgy(
         if (scope.returned) scope.returned = 'possibly';
         return;
       }
-      if (loopStep) return levels;
+      if (loopStep && typeof levels === 'number') return levels;
       if (
         directLoopStep &&
         loop &&

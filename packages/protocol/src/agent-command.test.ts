@@ -1282,6 +1282,30 @@ it('skips the branch that a literal Bash condition rules out', () => {
   expect(agyCommand('true </missing || agy')).toBeDefined();
 });
 
+it('checks each reachable elif before scanning its body or the fallback', () => {
+  for (const command of [
+    'if false; then :; elif true; then codex; else HOME=/unused agy; fi',
+    'if false; then :; elif false; then agy; else codex; fi',
+    'if false; then :; elif false; then agy; elif :; then codex; elif agy; then :; fi',
+    'if test -n "$RUN"; then codex; elif true; then codex; else agy; fi',
+    'if false; then :; elif true && false; then agy; else codex; fi',
+    'if false; then :; elif true; then exit; fi; agy',
+  ]) {
+    expect(agyCommand(command), command).toBeUndefined();
+  }
+  expect(
+    agyCommand('if false; then :; elif ! false; then HOME=/work agy; else agy; fi')?.home,
+  ).toBe('/work');
+  expect(agyCommand('if false; then :; elif HOME=/check agy; then :; fi')?.home).toBe('/check');
+  expect(
+    agyCommand('if false; then :; elif test -n "$RUN"; then codex; else agy; fi'),
+  ).toBeDefined();
+  expect(agyCommand('if test -n "$RUN"; then :; elif true; then exit; fi; agy')).toBeDefined();
+  expect(
+    agyCommand('true() { false; }; if false; then :; elif true; then codex; else agy; fi'),
+  ).toBeDefined();
+});
+
 it('ignores launches in the rest of a terminated branch', () => {
   expect(agyCommand('if test -n "$MODE"; then exit; agy; fi; codex')).toBeUndefined();
   expect(agyCommand('if true; then exit; fi; agy')).toBeUndefined();
