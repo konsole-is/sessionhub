@@ -428,6 +428,28 @@ describe('TerminalHost', () => {
     expect(host.runsJob('agent-1')).toBeNull();
   });
 
+  it('reads the foreground groups again after a failed read', async () => {
+    let failures = 1;
+    const host = new TerminalHost({
+      readForegroundGroups: async ([pid]) => (failures-- > 0 ? null : new Map([[pid!, pid! + 1]])),
+    });
+    host.spawn({ id: 'agent-1', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    await host.refreshForeground();
+    expect(host.runsJob('agent-1')).toBe(true);
+  });
+
+  it('forgets the foreground group when each read fails', async () => {
+    let fails = false;
+    const host = new TerminalHost({
+      readForegroundGroups: async ([pid]) => (fails ? null : new Map([[pid!, pid! + 1]])),
+    });
+    host.spawn({ id: 'agent-1', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    await host.refreshForeground();
+    fails = true;
+    await host.refreshForeground();
+    expect(host.runsJob('agent-1')).toBeNull();
+  });
+
   it('keeps the newer read when an older read ends later', async () => {
     const pending: Array<(groups: Map<number, number>) => void> = [];
     const host = new TerminalHost({
