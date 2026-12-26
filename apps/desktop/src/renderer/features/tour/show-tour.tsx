@@ -11,7 +11,8 @@ import { renderPage } from '../../render-page.tsx';
 
 /**
  * Renders a tour on demo data. Of `live`, the app gets only the window buttons, the sounds of
- * notifications and the theme of the user with its drawings.
+ * notifications, the zoom, and the theme of the user with its drawings. A change of the zoom is
+ * the only setting that reaches `live`.
  */
 export async function showTour(
   { tour: id, defaultAgent = 'claude' }: TourAddress,
@@ -22,10 +23,10 @@ export async function showTour(
     'theme.drawing': (params) => live.request('theme.drawing', params),
   });
   const { startTheme } = live;
-  if (startTheme) {
-    const config = await bridge.request('config.get', {});
-    await bridge.saveConfig({ ...config, theme: startTheme }, config);
-  }
+  const config = await bridge.request('config.get', {});
+  // Without an answer of the daemon, the tour still starts. The page has the right zoom already.
+  const { zoom } = await live.request('config.get', {}).catch(() => config);
+  await bridge.saveConfig({ ...config, zoom, ...(startTheme && { theme: startTheme }) }, config);
   setBridge({
     ...bridge,
     platform: live.platform,
@@ -42,6 +43,14 @@ export async function showTour(
         tried = theme;
         listener(theme ?? keptLook, false);
       });
+    },
+    saveConfig: async (next, base) => {
+      if (next.zoom !== base.zoom) {
+        const current = await live.request('config.get', {});
+        const result = await live.saveConfig({ ...current, zoom: next.zoom }, current);
+        if (!result.saved) return { ...result, config: null };
+      }
+      return bridge.saveConfig(next, base);
     },
     appWindow: live.appWindow,
     alerts: { ...bridge.alerts, onPlaySound: live.alerts.onPlaySound },

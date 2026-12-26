@@ -28,18 +28,23 @@ export function ZoomSetting({
   const zoom = clicked ?? value;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const saveNow = useRef<(() => void) | null>(null);
+  const saving = useRef<number | null>(null);
   useEffect(() => () => saveNow.current?.(), []);
 
   const change = (next: number, pause: number) => {
     clearTimeout(timer.current);
     saveNow.current = null;
-    if (next === value) return setClicked(null);
+    if (next === (saving.current ?? value)) return setClicked(saving.current);
     setClicked(next);
     const save = () => {
       clearTimeout(timer.current);
       saveNow.current = null;
-      // A click during the save shows its own number, so that one stays.
-      void onSave(next).then(() => setClicked((now) => (now === next ? null : now)));
+      saving.current = next;
+      void onSave(next).then(() => {
+        if (saving.current === next) saving.current = null;
+        // A click during the save shows its own number, so that one stays.
+        setClicked((now) => (now === next ? null : now));
+      });
     };
     if (pause === 0) return save();
     saveNow.current = save;

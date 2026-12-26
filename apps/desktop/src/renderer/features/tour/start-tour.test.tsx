@@ -1,5 +1,6 @@
+import { defaultConfig } from '@sessionhub/protocol';
 import { builtInThemes, themeSettingsSchema } from '@sessionhub/protocol/themes';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Bridge } from '../../../shared/bridge.ts';
@@ -58,7 +59,10 @@ function liveBridge() {
       },
     });
   const { bridge } = createFakeBridge({
-    handlers: { 'theme.drawing': ({ name }) => ({ svg: `<svg xmlns="${name}"/>` }) },
+    handlers: {
+      'config.get': () => ({ ...defaultConfig(), defaultAgent: 'codex', zoom: 150 }),
+      'theme.drawing': ({ name }) => ({ svg: `<svg xmlns="${name}"/>` }),
+    },
   });
   return { bridge: record(bridge, '') as Bridge, calls, listeners };
 }
@@ -139,6 +143,16 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
       'onThemeTrial',
       'request',
     ]),
+  );
+
+  // The zoom is the one of the live app, which also gets a change. Its other settings stay.
+  fireEvent.keyDown(document.body, { key: '=', code: 'Equal', ctrlKey: true });
+  await waitFor(async () =>
+    expect(await live.bridge.request('config.get', {})).toEqual({
+      ...defaultConfig(),
+      defaultAgent: 'codex',
+      zoom: 155,
+    }),
   );
 
   expect(loadPage).not.toHaveBeenCalled();

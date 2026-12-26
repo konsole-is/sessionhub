@@ -34,6 +34,18 @@ describe('ZoomSetting', () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it('saves the way back when it is clicked while a save runs', async () => {
+    const { onSave } = setup();
+    let end = (_outcome: SaveOutcome) => {};
+    onSave.mockImplementationOnce(() => new Promise((resolve) => (end = resolve)));
+    click('Zoom in');
+    act(() => vi.runAllTimers());
+    click('Zoom out');
+    act(() => vi.runAllTimers());
+    await act(async () => end('saved'));
+    expect(onSave.mock.calls).toEqual([[105], [100]]);
+  });
+
   it('saves a click also when Settings closes before the pause ends', () => {
     const { onSave, unmount } = setup();
     click('Zoom out');

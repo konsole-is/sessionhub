@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { startTestDaemon } from '../../../test/e2e/harness.ts';
@@ -21,6 +21,15 @@ const windows = ({ app }: TestApp) =>
 /** The factor that the page gets for the parts that keep their size. */
 const factor = (page: Page) =>
   page.evaluate(() => document.documentElement.style.getPropertyValue('--zoom'));
+
+/** Saves a picture of a window. A screenshot of Playwright cuts off a page that is zoomed. */
+async function takePicture({ app }: TestApp, page: Page, name: string): Promise<void> {
+  const window = await app.browserWindow(page);
+  const png = await window.evaluate(async ({ webContents }) =>
+    (await webContents.capturePage()).toPNG().toString('base64'),
+  );
+  writeFileSync(test.info().outputPath(name), Buffer.from(png, 'base64'));
+}
 
 test('the zoom changes every window at once and stays after a restart', async () => {
   const daemon = await startTestDaemon();
@@ -50,8 +59,8 @@ test('the zoom changes every window at once and stays after a restart', async ()
       });
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(Math.round(full / 1.25));
     expect(await factor(page)).toBe('1.25');
-    await page.screenshot({ path: test.info().outputPath('settings-125.png') });
-    await panel.screenshot({ path: test.info().outputPath('panel-125.png') });
+    await takePicture(app, page, 'settings-125.png');
+    await takePicture(app, panel, 'panel-125.png');
 
     await page.keyboard.press('Control+Equal');
     await expect.poll(() => windows(app!)).toMatchObject({ main: { zoom: 130 } });
