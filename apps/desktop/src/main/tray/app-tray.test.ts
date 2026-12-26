@@ -1,25 +1,62 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import type { MenuItemConstructorOptions } from 'electron';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Session, SessionState } from '@sessionhub/protocol';
 import { trayView } from '../../shared/tray-view.ts';
 import { AppTray } from './app-tray.ts';
+import calm from './icons/calm.png?inline';
+import calmOneColor from './icons/calm-one-color.png?inline';
+import needsYou from './icons/needs-you.png?inline';
+import needsYouOneColor from './icons/needs-you-one-color.png?inline';
 import { hasTray } from './tray-host.ts';
 
-const icons = vi.hoisted(() => new Set<object>());
+/** What the desktop shows of one icon. */
+interface Shown {
+  picture: string;
+  title: string;
+  toolTip: string;
+  menu: MenuItemConstructorOptions[];
+}
+const icons = vi.hoisted(() => new Set<Shown>());
 vi.mock('./tray-host.ts', () => ({ hasTray: vi.fn() }));
 vi.mock('electron', () => {
-  const image = {
-    resize: () => image,
-    toPNG: () => '',
-    addRepresentation: () => {},
-    setTemplateImage: () => {},
-  };
-  class Tray {
+  /** An image that knows the file that it was drawn from. */
+  class Image {
+    source: string;
+    constructor(source = '') {
+      this.source = source;
+    }
+    resize() {
+      return this;
+    }
+    toPNG() {
+      return this.source;
+    }
+    addRepresentation({ buffer }: { buffer: string }) {
+      this.source = buffer;
+    }
+    setTemplateImage() {}
+  }
+  class Tray implements Shown {
+    picture: string;
+    title = '';
+    toolTip = '';
+    menu: MenuItemConstructorOptions[] = [];
     on = vi.fn();
-    setImage = vi.fn();
-    setTitle = vi.fn();
-    setToolTip = vi.fn();
-    setContextMenu = vi.fn();
-    constructor() {
+    constructor(image: Image) {
+      this.picture = image.source;
       icons.add(this);
+    }
+    setImage(image: Image) {
+      this.picture = image.source;
+    }
+    setTitle(title: string) {
+      this.title = title;
+    }
+    setToolTip(toolTip: string) {
+      this.toolTip = toolTip;
+    }
+    setContextMenu(menu: MenuItemConstructorOptions[]) {
+      this.menu = menu;
     }
     destroy() {
       icons.delete(this);
@@ -27,8 +64,12 @@ vi.mock('electron', () => {
   }
   return {
     Tray,
-    Menu: { buildFromTemplate: vi.fn() },
-    nativeImage: { createEmpty: () => image, createFromDataURL: () => image },
+    Menu: { buildFromTemplate: (template: MenuItemConstructorOptions[]) => template },
+    nativeImage: {
+      createEmpty: () => new Image(),
+      createFromDataURL: (source: string) => new Image(source),
+      createFromBitmap: () => new Image('dot'),
+    },
   };
 });
 
@@ -64,4 +105,59 @@ it('removes the icon when the setting goes off, also while an earlier check runs
 it('makes one icon for two checks at the same time', async () => {
   await Promise.all([tray.sync(true), tray.sync(true)]);
   expect(icons.size).toBe(1);
+});
+
+describe.each([
+  { platform: 'linux', calmIcon: calm, needsIcon: needsYou, count: '' },
+  { platform: 'darwin', calmIcon: calmOneColor, needsIcon: needsYouOneColor, count: '1' },
+])('the icon on $platform', ({ platform, calmIcon, needsIcon, count }) => {
+  const real = process.platform;
+  beforeEach(async () => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    vi.resetModules();
+    const { hasTray } = await import('./tray-host.ts');
+    vi.mocked(hasTray).mockResolvedValue(true);
+    const { AppTray } = await import('./app-tray.ts');
+    tray = new AppTray(actions, trayView([]));
+  });
+  afterEach(() => void Object.defineProperty(process, 'platform', { value: real }));
+
+  const cart = (state: SessionState) =>
+    trayView([{ id: 'cart', title: 'Fix the cart', state, review: null, done: null } as Session]);
+
+  it('follows a session that needs the user and then works again', async () => {
+    await tray.sync(true);
+    const [icon] = icons;
+    expect(icon).toMatchObject({ picture: calmIcon, title: '' });
+
+    tray.update(cart('needs_you'));
+    expect(icon).toMatchObject({
+      picture: needsIcon,
+      title: count,
+      toolTip: 'sessionhub: 1 needs you',
+    });
+    const row = icon!.menu.find(({ label }) => label === 'Fix the cart');
+    row!.click!({} as never, undefined, {} as never);
+    expect(actions.openSession).toHaveBeenLastCalledWith('cart');
+
+    tray.update(cart('working'));
+    expect(icon).toMatchObject({ picture: calmIcon, title: '', toolTip: 'sessionhub: 1 working' });
+    expect(icon!.menu[0]!.label).toBe('1 working');
+  });
+
+  it('shows at once that a session already needs the user', async () => {
+    tray.update(cart('needs_you'));
+    await tray.sync(true);
+    const [icon] = icons;
+    expect(icon).toMatchObject({ picture: needsIcon, title: count });
+  });
+
+  it('leaves the menu alone when nothing changed', async () => {
+    await tray.sync(true);
+    tray.update(cart('working'));
+    const [icon] = icons;
+    const { menu } = icon!;
+    tray.update(cart('working'));
+    expect(icon!.menu).toBe(menu);
+  });
 });
