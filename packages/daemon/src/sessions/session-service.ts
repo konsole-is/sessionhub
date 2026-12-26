@@ -28,6 +28,7 @@ import {
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { geminiIdle, geminiServerRunning, stopGemini } from '../agents/gemini-stop.ts';
 import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
@@ -159,6 +160,7 @@ const SETTLE_STARTS_MS = 4000;
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
 const PROCESSES_FRESH_MS = 2000;
 
+const geminiKey = (id: string) => 'gemini-conversation:' + id;
 const pendingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
 /** The PATH that the hooks of the last Codex in the session gave. */
 const codexPathKey = (id: string) => `codexPath:${id}`;
@@ -337,6 +339,12 @@ const RESUME_CHECKS = 100;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
+interface Continuation {
+  conversation: string;
+  queued: boolean;
+  geminiReady?: () => boolean;
+}
+
 type StopScan = 'closing' | 'skipped' | 'failed';
 
 const isLive = ({ state }: { state: SessionState }) =>
@@ -362,7 +370,7 @@ export class SessionService {
   private readonly wakes = new Set<() => void>();
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
-  private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
+  private readonly continuations = new Map<string, Continuation>();
   readonly gemini: GeminiAdapter;
   readonly geminiMessages: GeminiQueue;
   /** How the agent of each agent terminal was started, by terminal id. */
@@ -457,7 +465,7 @@ export class SessionService {
         }
       },
       this.env,
-      undefined,
+      (delivery) => this.gemini.deliver(delivery),
       options.confirmComment,
       options.canRetryFeedback,
       options.hasReadItem,
@@ -1125,6 +1133,46 @@ export class SessionService {
     return family;
   }
 
+  private geminiConversation(session: SessionRecord) {
+    if (session.agent !== 'gemini') return null;
+    const state = this.store.value(geminiKey(session.id));
+    if (state === 'custom') return null;
+    if (state) return state;
+    if (this.gemini.ownsTranscript(session) || this.gemini.ownsSession(session.id)) return 'active';
+    const legacy =
+      session.agentSessionId && !session.transcriptPath && !session.outside && !session.usesCodex;
+    if (!legacy) return null;
+    const claudeTurn = this.store.value(`turnAt:${session.id}`);
+    return claudeTurn ? null : 'active';
+  }
+
+  private usesSessionWorktree(session: SessionRecord) {
+    return (
+      !!session.createdWorktree ||
+      this.store
+        .listSessions()
+        .some(
+          ({ createdWorktree }) =>
+            createdWorktree && sessionUsesFolder(session, realPathOrSame(createdWorktree.path)),
+        )
+    );
+  }
+
+  private detachGemini(id: string) {
+    const session = this.get(id);
+    if (session.needsReopen || session.state === 'archived' || session.state === 'ended') return;
+    this.store.updateSession(id, {
+      needsReopen: true,
+      ...(session.state === 'working' ||
+      session.state === 'starting' ||
+      session.attentionKind === 'permission'
+        ? { state: 'idle', attention: null }
+        : {}),
+    });
+    this.store.addActivity(id, 'Detached from Antigravity. Reconnect to check the conversation.');
+    this.notifier.changed('sessions');
+  }
+
   private async stopNow(
     sessionId: string,
     reason: 'Stopped' | 'Ended' = 'Stopped',
@@ -1132,6 +1180,14 @@ export class SessionService {
   ): Promise<boolean> {
     let session = this.get(sessionId);
     if (eligible && !eligible(session)) return false;
+    const native = this.geminiConversation(session);
+    if (native === 'active' && reason === 'Ended') {
+      this.detachGemini(sessionId);
+      return false;
+    }
+    const recheck =
+      native === 'stopped' && this.archiving.has(sessionId) && this.usesSessionWorktree(session);
+    const current = native === 'active' || recheck ? this.gemini.stopCheck(sessionId) : undefined;
     const terminals = this.store.terminalsOf(sessionId);
     const programs = this.family(sessionId);
     const scanned = Promise.withResolvers<StopScan>();
@@ -1147,14 +1203,30 @@ export class SessionService {
         scanned.resolve('skipped');
         return false;
       }
+      if (current) {
+        const { agentSessionId: conversationId, cwd } = session;
+        await this.geminiMessages.stopSession(sessionId);
+        await this.refreshAgents();
+        if (
+          !conversationId ||
+          !(await stopGemini({ cwd, env: this.env, conversationId }, current)) ||
+          !geminiIdle(current(), conversationId)
+        )
+          throw new RpcError(
+            'Could not confirm that Antigravity stopped. Reconnect to the original conversation and check its tasks. The worktree is safe.',
+            'unavailable',
+          );
+      }
+      if (current && eligible && !eligible(this.get(sessionId))) {
+        scanned.resolve('skipped');
+        return false;
+      }
       this.closing.set(sessionId, reason);
       scanned.resolve('closing');
-      const sender = this.geminiMessages.stopSession(sessionId);
       for (const terminal of terminals) this.host.kill(terminal.id);
-      await Promise.all([
-        sender,
-        ...terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
-      ]);
+      await Promise.all(
+        terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
+      );
       await stopPrograms();
       if (terminals.some((terminal) => this.host.isAlive(terminal.id)))
         throw new RpcError(
@@ -1170,12 +1242,22 @@ export class SessionService {
     } finally {
       this.closing.delete(sessionId);
     }
+    if (native === 'active') this.store.setValue(geminiKey(sessionId), 'stopped');
     this.markStopped(sessionId, reason);
     // A stop moves a done session from the Done group to Ended, and keeps its report.
     const { done, state } = this.get(sessionId);
     if (reason === 'Stopped' && done && done.clearedAt === null && state !== 'archived')
       this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
+    if (
+      native &&
+      this.archiving.has(sessionId) &&
+      !(await geminiServerRunning(this.env, session.cwd))
+    )
+      throw new RpcError(
+        'Could not verify the Antigravity server. Reopen the session before archiving. The worktree is safe.',
+        'unavailable',
+      );
     return true;
   }
 
@@ -1227,7 +1309,9 @@ export class SessionService {
         ids.map((id) =>
           this.inTurn(id, async () => {
             if (this.startsClosed) return;
-            const before = this.get(id).state;
+            const session = this.get(id);
+            const before = session.state;
+            if (before === 'archived' && this.geminiConversation(session)) return;
             if (running === 'keep' && id !== sessionId) {
               if (before !== 'ended') return;
               if (!this.archiving.has(id)) {
@@ -1474,7 +1558,7 @@ export class SessionService {
       .some(
         (other) =>
           !archived.includes(other.id) &&
-          other.state !== 'archived' &&
+          (other.state !== 'archived' || this.geminiConversation(other) !== null) &&
           sessionUsesFolder(other, folder),
       );
     const reservedUses = reservedBefore || reserved();
@@ -1674,6 +1758,17 @@ export class SessionService {
     verifyCheckout();
     const agentConfig = this.agentConfig(session.agent);
     const agentSessionId = session.agentSessionId;
+    const native = this.geminiConversation(session);
+    if (
+      native &&
+      (agentSessionId
+        ? agentConfig?.resume !== DEFAULT_AGENTS.gemini!.resume
+        : agentConfig?.command !== DEFAULT_AGENTS.gemini!.command)
+    )
+      throw new RpcError(
+        'Restore the original Antigravity profile before reconnecting.',
+        'invalid',
+      );
     const resume =
       agentSessionId && agentConfig?.resume
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
@@ -1692,8 +1787,18 @@ export class SessionService {
     const running = agentTerminal && this.agentProcessRunning(sessionId);
     const busyGeminiShell = () =>
       new RpcError('Finish the running command before retrying Gemini.', 'invalid');
-    if (running && this.geminiExits.get(agentTerminal.id)?.failed) throw busyGeminiShell();
+    if (
+      running &&
+      (this.geminiExits.get(agentTerminal.id)?.failed ||
+        (session.needsReopen && this.gemini.has(agentTerminal.id)))
+    )
+      throw busyGeminiShell();
     if (!running) {
+      if (native === 'active' && !agentSessionId)
+        throw new RpcError(
+          'Cannot retry without the original Antigravity conversation ID. Check Antigravity for work that may still be running.',
+          'unavailable',
+        );
       if (
         session.usesCodex !== undefined &&
         (session.usesCodex !== codex || (codex && !agentConfig && session.agent !== 'codex'))
@@ -1797,7 +1902,11 @@ export class SessionService {
     ) {
       const terminal = this.agentTerminal(sessionId);
       if (terminal && terminal.id !== agentTerminal?.id)
-        this.continuations.set(terminal.id, { conversation: interrupted, queued: false });
+        this.continuations.set(terminal.id, {
+          conversation: interrupted,
+          queued: false,
+          ...(this.gemini.has(terminal.id) && { geminiReady: this.gemini.restartCheck(session) }),
+        });
     }
     const resumed = this.agentTerminal(sessionId);
     if (
@@ -2088,6 +2197,15 @@ export class SessionService {
   }
 
   geminiDeliveryStatus(sessionId: string) {
+    if (this.closing.has(sessionId)) return;
+    return this.geminiMessageTarget(sessionId);
+  }
+
+  supportsGeminiAnswers(sessionId: string): boolean {
+    return !!this.geminiMessageTarget(sessionId);
+  }
+
+  private geminiMessageTarget(sessionId: string) {
     const status = this.geminiStatus(sessionId);
     if (
       status?.transcriptPath &&
@@ -2233,6 +2351,11 @@ export class SessionService {
     }
   }
 
+  private ownerSubmitted(terminalId: string) {
+    this.continuations.delete(terminalId);
+    this.gemini.ownerSubmitted(terminalId);
+  }
+
   /** Writes what the owner types in the app into a terminal. */
   ownerTypes(terminalId: string, data: string): void {
     const terminal = this.store.getTerminal(terminalId);
@@ -2244,7 +2367,7 @@ export class SessionService {
     }
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
-      if (this.drafts.typed(terminalId, data)) this.continuations.delete(terminalId);
+      if (this.drafts.typed(terminalId, data)) this.ownerSubmitted(terminalId);
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
     this.host.write(terminalId, data);
@@ -2387,6 +2510,7 @@ export class SessionService {
     const id = this.agentTerminal(sessionId)!.id;
     if (this.gemini.has(id))
       return this.stopping ||
+        this.closing.has(sessionId) ||
         !texts.length ||
         (this.geminiStatus(sessionId) && !this.geminiDeliveryStatus(sessionId))
         ? null
@@ -2572,6 +2696,7 @@ export class SessionService {
       }
       try {
         beforeSubmit?.();
+        if (this.gemini.has(id)) this.ownerSubmitted(id);
         this.host.write(id, SUBMIT);
       } catch (error) {
         this.drafts.typed(id, input);
@@ -2800,7 +2925,8 @@ export class SessionService {
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
         continue;
       }
-      if (session.done || this.projects?.discussions.of(session.id)) {
+      const native = this.geminiConversation(session);
+      if (!native && (session.done || this.projects?.discussions.of(session.id))) {
         this.store.updateSession(session.id, {
           state: 'ended',
           endedAt: session.done?.at ?? Date.now(),
@@ -2814,7 +2940,9 @@ export class SessionService {
       // Keep the wait or overdue reminder when the same conversation can resume.
       if (
         (session.state === 'waiting' ||
-          (session.state === 'needs_you' && session.attentionKind === 'overdue')) &&
+          (session.state === 'needs_you' &&
+            (session.attentionKind === 'overdue' ||
+              (native && session.attentionKind === 'question')))) &&
         session.agentSessionId &&
         this.agentConfig(session.agent)?.resume
       ) {
@@ -2826,22 +2954,24 @@ export class SessionService {
     return interrupted;
   }
 
-  /** Queues one message when a live hook confirms that the interrupted conversation resumed. */
-  async continueAfterRestart(session: SessionRecord, event: HookEventParams): Promise<void> {
+  /** Queues one message when the client confirms that the interrupted conversation resumed. */
+  async continueAfterRestart(session: SessionRecord, event?: HookEventParams): Promise<void> {
     if (!this.continuations.size || session.outside) return;
     const terminal = this.agentTerminal(session.id);
     if (!terminal) return;
     const pending = this.continuations.get(terminal.id);
     if (!pending) return;
     if (
-      event.event === 'Notification' &&
+      event?.event === 'Notification' &&
       (session.state === 'idle' || session.state === 'starting')
     )
       return;
     if (
       session.state !== 'idle' ||
-      event.event !== 'SessionStart' ||
-      event.payload.session_id !== pending.conversation
+      (event
+        ? event.event !== 'SessionStart' || event.payload.session_id !== pending.conversation
+        : !pending.geminiReady?.() ||
+          (!pending.queued && !!this.geminiMessages.pending(session.id)))
     ) {
       this.continuations.delete(terminal.id);
       return;
@@ -2852,7 +2982,7 @@ export class SessionService {
   private async sendContinuation(
     sessionId: string,
     terminalId: string,
-    pending: { conversation: string; queued: boolean },
+    pending: Continuation,
   ): Promise<void> {
     pending.queued = true;
     const ready = () => {
@@ -2860,13 +2990,14 @@ export class SessionService {
       return (
         !this.stopping &&
         this.continuations.get(terminalId) === pending &&
+        pending.geminiReady?.() !== false &&
         current?.state === 'idle' &&
         current.agentSessionId === pending.conversation &&
         this.agentTerminal(sessionId)?.id === terminalId
       );
     };
     try {
-      await this.refreshAgents();
+      if (!pending.geminiReady) await this.refreshAgents();
       if (ready())
         await this.deliverToAgent(
           sessionId,
@@ -3381,6 +3512,10 @@ export class SessionService {
     let launched: boolean;
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
+      if (launched && session.agent === 'gemini' && !launch.gemini) {
+        const agy = isAgyCommand(launch.command, this.shellName());
+        this.store.setValue(geminiKey(session.id), agy ? 'active' : 'custom');
+      }
       this.startDeadline.signal.throwIfAborted();
       if (
         !launched &&
@@ -3542,12 +3677,20 @@ export class SessionService {
           rejectControlCharacters(resolve(this.shellStateDir), 'runtime folder');
           const exit = watchGeminiExit(this.shellStateDir, record.id, () => {
             this.gemini.detach(record.id);
+            if (
+              this.agentTerminal(record.sessionId)?.id === record.id &&
+              !this.stopping &&
+              !this.isStopping(record.sessionId) &&
+              this.get(record.sessionId).agentSessionId
+            )
+              this.detachGemini(record.sessionId);
             this.notifier.changed('terminals', record.sessionId);
           });
           this.geminiExits.set(record.id, exit);
           input += csh ? exit.suffix.replaceAll('!', '\\!') : exit.suffix;
         }
         this.host.write(record.id, input + '\r');
+        if (gemini) this.store.setValue(geminiKey(record.sessionId), 'active');
       } catch (error) {
         undoClaim?.();
         throw error;
@@ -3601,7 +3744,8 @@ export class SessionService {
       const session = this.store.getSession(terminal.sessionId);
       const scan = this.closing.get(terminal.sessionId);
       if (failedStart && session) {
-        this.markStopped(session.id, 'Ended', session.needsReopen);
+        if (this.geminiConversation(session)) this.detachGemini(session.id);
+        else this.markStopped(session.id, 'Ended', session.needsReopen);
       } else if (
         !this.stopping &&
         session &&
