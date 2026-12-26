@@ -90,7 +90,10 @@ function groupReviewBlocks(
       : `Review by ${slot.author} with ${count}:`;
     // Each thread is a block of its own, so that splitBlocks can split a long group
     // between its threads.
-    return [{ ...slot.head, block: `${REVIEW_GUIDE}\n\n${head}` }, ...slot.threads];
+    const heading = `${REVIEW_GUIDE}\n\n${head}`;
+    if (slot.head) return [{ ...slot.head, block: heading }, ...slot.threads];
+    const [first, ...rest] = slot.threads;
+    return [{ ...first, block: `${heading}\n\n${first!.block}` }, ...rest];
   });
 }
 

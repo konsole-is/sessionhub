@@ -2106,7 +2106,7 @@ describe('AutoFix', () => {
   });
 });
 
-it.each(['disabled', 'new head', 'now busy', 'instructions', 'question', 'read', 'ignored'])(
+it.each(['disabled', 'new head', 'busy', 'instructions', 'question', 'read', 'ignored', 'gone'])(
   'rechecks a queued auto-fix when %s',
   async (change) => {
     const { autoFix, settings, add, sessions, store, code, reviews } = await setup();
@@ -2128,6 +2128,10 @@ it.each(['disabled', 'new head', 'now busy', 'instructions', 'question', 'read',
     });
     const first = autoFix.run();
     await waiting.promise;
+    if (change === 'gone') {
+      code.answer = () => 'missing';
+      await reviews.poll(true);
+    }
     if (change === 'read') reviews.markRead(KEY, [entry.id], entry.createdAt + 1);
     if (change === 'ignored') settings.reviews.waits.comments = false;
     if (change === 'disabled') settings.reviews.autoFix = false;
@@ -2138,7 +2142,7 @@ it.each(['disabled', 'new head', 'now busy', 'instructions', 'question', 'read',
         attentionKind: 'question',
         attention: 'Which file?',
       });
-    if (change === 'now busy') store.updateSession('A', { state: 'working' });
+    if (change === 'busy') store.updateSession('A', { state: 'working' });
     if (change === 'new head') {
       const read = prRead();
       code.answer = () => ({
@@ -2183,10 +2187,11 @@ it('drops a manual conflict fix that waited for a newer clean head', async () =>
 });
 
 it('allows a retry only while the same auto-fix reservation is still current', async () => {
-  const { autoFix, settings, add, sessions, store, reviews } = await setup();
+  const { autoFix, settings, add, sessions, store, reviews, code } = await setup();
   settings.reviews.autoFix = true;
   await autoFix.run();
-  await add(comment('IC_new', 'erin', 'Rename it.'));
+  const entry = comment('IC_new', 'erin', 'Rename it.');
+  await add(entry);
   sessions.setInbox('A', {
     open: async () => ({
       send: async () => {
@@ -2197,6 +2202,11 @@ it('allows a retry only while the same auto-fix reservation is still current', a
   });
   await autoFix.run();
   const pending = store.pendingComment(store.findHostThread('A', 'IC_new')!)!;
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+  code.answer = () => 'missing';
+  await reviews.poll(true);
+  expect(reviews.canRetryFeedback('A', [pending])).toBe('wait');
+  await add(entry);
   expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
   const original = settings.reviews.instructions;
   settings.reviews.instructions = 'Do not push.';
@@ -2410,3 +2420,14 @@ it.each(['comment', 'review'] as const)(
     expect(waiting()).toContainEqual(expect.objectContaining({ id, discussion: true }));
   },
 );
+
+it('keeps the review heading with its only oversized Gemini thread', async () => {
+  const { autoFix, settings, sessions, addReviews, typed, waiting } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  await addReviews({ threads: [reviewThread('T_big', 'R_empty', 'octocat', '界'.repeat(36000))] });
+  await autoFix.run();
+  expect(typed()).toBe('');
+  expect(waiting().map((entry) => entry.id)).toContain('T_big_C');
+});

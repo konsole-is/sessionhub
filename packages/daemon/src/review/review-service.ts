@@ -392,6 +392,7 @@ export class ReviewService {
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
     if (read === 'missing') {
+      this.readThisRun.delete(member.key);
       this.store.setHostItemMissing(member.key, Date.now());
       return previous?.missingAt == null;
     }
@@ -1022,7 +1023,8 @@ export class ReviewService {
     for (const member of members.values()) {
       const row = rows.get(member.key);
       const viewer = this.viewers.get(member.ref.host);
-      if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) continue;
+      if (member.linkedOnly || !viewer || !row?.detail || row.missingAt !== null || !row.baselined)
+        continue;
       const waiting = waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
         reopened: reopenedOf(this.store.hostFixes().get(member.key)),
         waits: this.config().reviews.waits,
