@@ -616,7 +616,7 @@ function Windows({ config, save, errors }: SectionProps) {
         ) : (
           <CheckSetting
             label={`Keep sessionhub in the ${trayName(bridge().platform)} when the window closes`}
-            hint="You then still get notifications. When it is off, closing the window ends sessionhub. Your agents keep working either way."
+            hint="You then still get notifications. When it is off, closing the window ends sessionhub, unless the floating panel is open. Your agents keep working either way."
             checked={config.closeToTray}
             error={errors.closeToTray}
             onSave={(closeToTray) =>

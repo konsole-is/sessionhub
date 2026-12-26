@@ -26,7 +26,7 @@ The owner wants people to know this, and wants a tray icon. They chose the look 
 
 ## Behavior
 
-Close, with the setting on and a tray on the desktop: the window hides, and the app keeps running. Close in any other case: the app ends, as before.
+Close, with the setting on and a tray on the desktop: the window hides, and the app keeps running. Close in any other case: the app ends, as before. If the floating panel is open, it stays, and the app ends when the user closes it too.
 
 The notice shows once for each user, at the first close that needs it. That is each close to the tray, and a close without a tray while an agent works. It counts as shown when the app sends it, so a page that does not answer blocks one close at most. A tour shows no notice, and the first close after it does.
 
