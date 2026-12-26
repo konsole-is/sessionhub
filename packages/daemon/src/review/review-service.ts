@@ -1,3 +1,4 @@
+import { takesInput, withOpenQuestion } from './takes-input.ts';
 import type {
   Config,
   GitView,
@@ -32,6 +33,7 @@ import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from '
 import {
   discussionEntry,
   entryIds,
+  entrySnapshot,
   hostAnswers,
   mergeStatus,
   waitingEntries,
@@ -40,7 +42,13 @@ import {
   type WaitingOptions,
 } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import type { CiResultRecord, HostFix, HostItemRecord, Store } from '../store/store.ts';
+import type {
+  CiResultRecord,
+  HostFix,
+  HostItemRecord,
+  PendingComment,
+  Store,
+} from '../store/store.ts';
 
 /** How many base branches the poll fetches at the same time. */
 const FETCH_CONCURRENCY = 3;
@@ -62,6 +70,7 @@ const waitingLook = (count: number) =>
 type HostReach = Omit<HostState, 'host' | 'hostName'>;
 
 export interface ManualRequest {
+  current(): boolean;
   beforeSubmit(): void;
   onInboxRejected(): void;
 }
@@ -383,6 +392,7 @@ export class ReviewService {
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
     if (read === 'missing') {
+      this.readThisRun.delete(member.key);
       this.store.setHostItemMissing(member.key, Date.now());
       return previous?.missingAt == null;
     }
@@ -393,25 +403,57 @@ export class ReviewService {
     }
     const viewer = this.viewers.get(host.id);
     const marks = this.store.hostItemMarks().get(member.key) ?? new Map<string, number>();
-    // Auto-fix sends from the stored read, so a comment that changed since that read is a
-    // revision that it neither sent nor skipped.
-    const editedBefore = new Map(previous?.detail?.comments.map((c) => [c.id, c.editedAt]));
-    for (const comment of read.detail.comments) {
-      const before = editedBefore.get(comment.id);
-      if (before !== undefined && comment.editedAt !== before) {
-        this.store.removeHostSend(member.key, comment.id);
-        // A fix answered the earlier text.
-        this.store.removeHostFix(member.key, comment.id);
-      }
-    }
     const options = this.waitingOptions(member.key);
     const waitingBefore =
       viewer && previous?.baselined && previous.detail
         ? waitingEntries(previous.detail, viewer, marks, options)
         : [];
+    // Auto-fix sent or skipped the stored text. The host can return an edit with
+    // the same timestamp.
+    const edited = (id: string) => {
+      this.store.removeHostSend(member.key, id);
+      // A fix answered the earlier text.
+      this.store.removeHostFix(member.key, id);
+      this.store.clearHostItemMark(member.key, id);
+      marks.delete(id);
+      options.sent.delete(id);
+    };
+    const checkComments = (before: HostComment[], after: HostComment[]) => {
+      const prior = new Map(before.map((comment) => [comment.id, comment]));
+      for (const comment of after) {
+        const old = prior.get(comment.id);
+        if (old && (old.editedAt !== comment.editedAt || old.body !== comment.body))
+          edited(comment.id);
+      }
+    };
+    const previousDetail = previous?.detail;
+    if (previousDetail) checkComments(previousDetail.comments, read.detail.comments);
+    if (read.kind === 'pr' && previousDetail && 'reviews' in previousDetail) {
+      checkComments(
+        previousDetail.threads.flatMap((t) => t.comments),
+        read.detail.threads.flatMap((t) => t.comments),
+      );
+      const prior = new Map(previousDetail.reviews.map((review) => [review.id, review.body]));
+      for (const review of read.detail.reviews) {
+        if (prior.has(review.id) && prior.get(review.id) !== review.body) edited(review.id);
+      }
+    }
+    if (viewer && previous?.detail && read.kind === 'pr') {
+      const questions = this.store.answerableQuestions().get(member.key);
+      if (questions?.size) {
+        const answers = (detail: PullRequestDetail | IssueDetail) =>
+          hostAnswers(detail, viewer, questions, (ref, c) => this.postedHere(ref, c));
+        const latest = answers(read.detail);
+        for (const old of answers(previous.detail)) {
+          const current = latest.find((entry) => entry.id === old.id);
+          if (current && current.answer?.text !== old.answer?.text)
+            this.store.removeHostSend(member.key, old.id);
+        }
+      }
+    }
     if (read.kind === 'pr' && read.detail.mergeable === 'clean') {
       // A future conflict is new, even if the owner is still discussing the previous one.
-      this.store.clearConflictMark(member.key);
+      this.store.clearHostItemMark(member.key, 'conflict');
       this.store.removeHostSend(member.key, 'conflict');
       if (!this.store.hasDiscussion(member.key, 'conflict'))
         this.store.clearHostQuestion(member.key, 'conflict');
@@ -612,12 +654,11 @@ export class ReviewService {
   }
 
   /**
-   * The due CI results whose pull request a session still owns, each with its owning session
-   * and the result as the last read gives it. A result that the last read no longer gives,
-   * such as during a rerun of a check, is left out and stays due. A result whose pull request
-   * no session owns any more, such as after an archive, is dropped.
+   * Returns confirmed results with their owning session. A missing PR blocks new sends
+   * but allows acknowledgments for the last known checks. Unconfirmed results stay
+   * due. Results without an owning session are dropped.
    */
-  ciDue(): DueCiResult[] {
+  ciDue(phase: 'send' | 'acknowledge' = 'send'): DueCiResult[] {
     const rows = this.store.hostItems();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
@@ -625,7 +666,8 @@ export class ReviewService {
     const due: DueCiResult[] = [];
     for (const record of this.store.dueCiResults()) {
       // A result from before a restart waits for a new read: the head can have moved meanwhile.
-      if (!record.confirmed || !this.readThisRun.has(record.key)) continue;
+      const missing = phase === 'acknowledge' && rows.get(record.key)?.missingAt != null;
+      if (!record.confirmed || (!missing && !this.readThisRun.has(record.key))) continue;
       const member = members.get(record.key);
       if (!member || member.linkedOnly) {
         this.store.setCiResultStatus(record.key, 'dropped');
@@ -692,6 +734,31 @@ export class ReviewService {
       if (detail && !isFinal(detail) && checksRun(detail)) return true;
     }
     return false;
+  }
+
+  ciTooLong({ sessionId, ref, record, key, result }: DueCiResult): void {
+    this.store.setCiResultStatus(key, 'dropped', record);
+    const text = `Checks on #${ref.number} ${result.outcome}. The result was too long for Gemini.`;
+    this.store.addActivity(sessionId, text, 'attention');
+    if (result.outcome === 'failed') this.askOwner(sessionId, text);
+    overviewChanged(this.notifier, this.store, sessionId);
+  }
+
+  currentEndNotices(notices: EndedPullRequest[]): EndedPullRequest[] {
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const latest = new Map(notices.map((notice) => [itemKey(notice.ref), notice]));
+    return [...latest.values()].filter(({ sessionId, ref, state }) => {
+      const key = itemKey(ref);
+      const member = members.get(key);
+      return (
+        member?.ownerSessionId === sessionId &&
+        !member.linkedOnly &&
+        rows.get(key)?.detail?.state === state
+      );
+    });
   }
 
   /**
@@ -762,16 +829,16 @@ export class ReviewService {
   }
 
   /** The reopens, sends and questions of the item `key`, and the kinds that wait. */
-  private waitingOptions(key: string): WaitingOptions {
+  private waitingOptions(key: string) {
     return {
       reopened: reopenedOf(this.store.hostFixes().get(key)),
       waits: this.config().reviews.waits,
       waitingBots: this.config().reviews.waitingBots,
       botReviewsFrom: Number(this.store.value('botReviewsFrom')),
-      sent: this.store.hostSends().get(key) ?? new Set(),
+      sent: this.store.hostSends().get(key) ?? new Set<string>(),
       discussions: this.store.discussions(key),
       questions: this.store.hostQuestions().get(key) ?? new Map(),
-    };
+    } satisfies WaitingOptions;
   }
 
   async withManualRequest<T>(
@@ -787,6 +854,7 @@ export class ReviewService {
     this.manualRequests.add(request);
     try {
       return await send({
+        current: () => !request.closed,
         beforeSubmit: () => {
           if (request.closed) return;
           if (!this.store.hasDiscussion(key, ref)) {
@@ -815,6 +883,77 @@ export class ReviewService {
     for (const request of this.manualRequests)
       if (request.key === key && request.ref === ref) return false;
     return !this.store.hasDiscussion(key, ref);
+  }
+
+  hasReadItem(key: string) {
+    return this.readThisRun.has(key);
+  }
+
+  currentHostAnswer(key: string, entry: DueEntry) {
+    const detail = this.store.hostItems().get(key)?.detail;
+    if (!detail || !entry.author || !entry.answer) return false;
+    return hostAnswers(
+      detail,
+      entry.author.login,
+      this.store.answerableQuestions().get(key) ?? new Map(),
+      (ref, c) => this.postedHere(ref, c),
+    ).some(
+      (latest) =>
+        latest.id === entry.id &&
+        latest.threadId === entry.threadId &&
+        latest.answer?.askedAt === entry.answer?.askedAt &&
+        latest.answer?.text === entry.answer?.text,
+    );
+  }
+
+  canRetryFeedback(sessionId: string, requests: PendingComment[]) {
+    const session = this.store.getSession(sessionId);
+    const settings = this.config().reviews;
+    if (!session) return false;
+    if (
+      !settings.autoFix ||
+      !takesInput(session, settings.sendWhen) ||
+      requests.some(
+        (request) =>
+          !('local' in request) &&
+          !this.readThisRun.has('key' in request ? request.key : request.privateAnswer.key),
+      )
+    )
+      return 'wait' as const;
+    const candidates = this.candidates();
+    return (
+      requests.length > 0 &&
+      requests.every((request) => {
+        if ('local' in request) return false;
+        const target = 'privateAnswer' in request ? request.privateAnswer : request;
+        const auto = 'privateAnswer' in request ? request.privateAnswer : request.auto;
+        if (!auto || !this.store.hasHostReservation(target.key, auto.id, auto.attempt))
+          return false;
+        const prompt = auto.instructions;
+        if (
+          !prompt ||
+          prompt.text !== withOpenQuestion(settings.instructions, session, prompt.answers)
+        )
+          return false;
+        return candidates.some(
+          ({ member, entries, detail }) =>
+            member.key === target.key &&
+            entries.some(
+              (entry) =>
+                entry.id === auto.id &&
+                entry.at === auto.at &&
+                (entry.answer ||
+                  entry.kind === 'conflict' ||
+                  ('quote' in auto &&
+                    entrySnapshot(detail, target.ref)?.body === auto.quote.text)) &&
+                entry.answer?.text === auto.answer &&
+                (entry.answer?.askedAt ?? null) === target.askedAt &&
+                (entry.answer?.sessionId ?? member.ownerSessionId) === sessionId &&
+                (!!entry.answer || this.canAutoFixEntry(target.key, target.ref)),
+            ),
+        );
+      })
+    );
   }
 
   /**
@@ -896,18 +1035,23 @@ export class ReviewService {
    * The entries of each owned item that would wait for the owner if auto-fix sent nothing, and
    * the owner's answers on the code host.
    */
-  private candidates(): Array<{ member: ItemMember; entries: DueEntry[] }> {
+  private candidates() {
     const rows = this.store.hostItems();
     const marks = this.store.hostItemMarks();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
     const questions = this.store.answerableQuestions();
-    const found: Array<{ member: ItemMember; entries: DueEntry[] }> = [];
+    const found: Array<{
+      member: ItemMember;
+      entries: DueEntry[];
+      detail: PullRequestDetail | IssueDetail;
+    }> = [];
     for (const member of members.values()) {
       const row = rows.get(member.key);
       const viewer = this.viewers.get(member.ref.host);
-      if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) continue;
+      if (member.linkedOnly || !viewer || !row?.detail || row.missingAt !== null || !row.baselined)
+        continue;
       const waiting = waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
         reopened: reopenedOf(this.store.hostFixes().get(member.key)),
         waits: this.config().reviews.waits,
@@ -921,7 +1065,7 @@ export class ReviewService {
         (threadId, comment) => this.postedHere(threadId, comment),
       );
       const entries: DueEntry[] = [...waiting, ...answers];
-      if (entries.length > 0) found.push({ member, entries });
+      if (entries.length > 0) found.push({ member, entries, detail: row.detail });
     }
     return found;
   }
@@ -1038,7 +1182,7 @@ export class ReviewService {
       const told = this.store.ciResult(member.key);
       if (told?.commit !== detail.headRefOid || told.status === 'due') return null;
       // Until a turn ends after the result, the agent still has to act on it.
-      if (since <= told.foundAt) return null;
+      if (told.status === 'sent' && since <= told.foundAt) return null;
     }
     const what = failed.length === 1 ? failed[0]!.name : `${failed.length} checks`;
     return `${member.ref.repo} #${member.ref.number}: ${what} failed`;
@@ -1224,21 +1368,18 @@ export class ReviewService {
     await this.reread(member, host);
   }
 
+  matchesFeedback(key: string, entryId: string, quote: Message): boolean {
+    const current = entrySnapshot(this.store.hostItems().get(key)?.detail, entryId);
+    return current?.body === quote.body && current.at === quote.at;
+  }
+
   /**
-   * Records that the session fixed the entry `entryId` of the item `key` on its own, so that
-   * it shows as Auto-fixed until the owner reviews it. When the session fixed the comment
-   * text of the time `answeredAt`, and the comment changed after that, it records nothing.
+   * Shows the entry as Auto-fixed until the owner reviews it. Pass the original
+   * quote for comments and reviews so a reply leaves any newer text waiting.
    */
-  recordFix(key: string, entryId: string, threadId: string | null, answeredAt?: number): void {
-    const comment = this.store
-      .hostItems()
-      .get(key)
-      ?.detail?.comments.find((c) => c.id === entryId);
-    const changed =
-      answeredAt !== undefined &&
-      comment !== undefined &&
-      (comment.editedAt ?? comment.createdAt) > answeredAt;
-    if (!changed) this.store.recordHostFix(key, entryId, threadId, Date.now());
+  recordFix(key: string, entryId: string, threadId: string | null, quote?: Message): void {
+    if (!quote || this.matchesFeedback(key, entryId, quote))
+      this.store.recordHostFix(key, entryId, threadId, Date.now());
     const member = this.memberOf(key);
     if (member) this.settle(member);
   }
@@ -1511,9 +1652,11 @@ export class ReviewService {
     const thread = this.store.getThread(threadId);
     const host = this.hostOf(thread);
     if (!thread?.host || thread.host.entry || !host) return;
-    const key = askedAt !== undefined && this.keyOf(thread.host.prUrl);
-    if (key) await this.resolveForOwner(key, thread.host.threadId, resolved, host, askedAt);
+    const key = this.keyOf(thread.host.prUrl);
+    if (key && askedAt !== undefined)
+      await this.resolveForOwner(key, thread.host.threadId, resolved, host, askedAt);
     else await host.setResolved(thread.host.threadId, resolved);
+    if (key) this.store.setHostThreadResolved(key, thread.host.threadId, resolved);
   }
 }
 
@@ -1553,7 +1696,9 @@ function retainDiscussions(
   if (!previous || !open?.size) return detail;
   const retain = <T extends { id: string }>(fresh: T[], old: T[], at: (entry: T) => number) => {
     const ids = new Set(fresh.map((entry) => entry.id));
-    const missing = old.filter((entry) => open.has(entry.id) && !ids.has(entry.id));
+    const missing = old
+      .filter((entry) => open.has(entry.id) && !ids.has(entry.id))
+      .map((entry) => ({ ...entry, retainedForDiscussion: true }));
     return missing.length ? [...missing, ...fresh].sort((a, b) => at(a) - at(b)) : fresh;
   };
   const comments = retain(detail.comments, previous.comments, (comment) => comment.createdAt);

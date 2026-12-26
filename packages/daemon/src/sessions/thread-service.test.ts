@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig } from '@sessionhub/protocol';
+import { defaultConfig, type HostItem } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { prNode } from '../../test/github-answers.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
@@ -199,6 +199,28 @@ function setup(
 }
 
 const KEY = 'github:acme/widgets#2';
+
+function latestFeedback(item: HostItem) {
+  const thread = item.pullRequest!.threads[0]!;
+  const comment = thread.comments.at(-1)!;
+  return {
+    kind: 'thread' as const,
+    threadId: thread.id,
+    id: comment.id,
+    author: comment.author,
+    at: comment.editedAt ?? comment.createdAt,
+  };
+}
+
+function saveFeedback(store: Store, item: HostItem) {
+  store.saveHostItem(KEY, {
+    kind: 'pr',
+    title: item.title,
+    detail: item.pullRequest!,
+    fetchedAt: Date.now(),
+    final: false,
+  });
+}
 
 /**
  * The setup above, with the pull request PR_URL listed for every session and read once: it
@@ -1481,6 +1503,15 @@ describe('ThreadService.ask from the Git tab', () => {
         });
         threads.askOwner('A', privateId, 'Proceed?');
         const { askedAt, question } = store.openHostQuestion(KEY, 'T1')!;
+        const item = reviews.gitView('A').items[0]!;
+        item.pullRequest!.threads[0]!.comments.push({
+          ...item.pullRequest!.threads[0]!.comments[0]!,
+          id: 'answer',
+          author: { login: 'owner', bot: false },
+          body: 'Yes.',
+          createdAt: askedAt + 1,
+        });
+        saveFeedback(store, item);
         const request = threads.sendAutoFix(
           'A',
           [
@@ -1545,7 +1576,7 @@ describe('ThreadService.ask from the Git tab', () => {
               [
                 {
                   item,
-                  entries: [{ kind: 'thread', threadId: 'T1', id: 'C1', author: null, at: 1 }],
+                  entries: [latestFeedback(item)],
                 },
               ],
               '',
@@ -1698,11 +1729,7 @@ describe('ThreadService.ask from the Git tab', () => {
     store.updateSession('A', { agent: 'codex' });
     reopen('A');
     const item = reviews.gitView('A').items[0]!;
-    await threads.sendAutoFix(
-      'A',
-      [{ item, entries: [{ kind: 'thread', threadId: 'T1', id: 'C1', author: null, at: 1 }] }],
-      '',
-    );
+    await threads.sendAutoFix('A', [{ item, entries: [latestFeedback(item)] }], '');
     const suggestion = '```suggestion\nreturn buffer;\n```';
     await threads.agentReply('A', copyOf['A']!, suggestion, true);
     expect(mutations[0]?.body).toBe('[Codex Autofix]\n\n' + suggestion);
@@ -1779,6 +1806,25 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
   });
 
+  it('quotes the review the agent received even after a rejected follow-up', async () => {
+    const { store, threads, copyOf } = setup([{ id: 'A' }], ['A']);
+    const threadId = copyOf['A']!;
+    const original = store.getThread(threadId)!.messages[0]!;
+    const sent = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Fix this.',
+    });
+    store.addMessage({ threadId, author: 'host', authorName: 'octocat', body: 'New feedback.' });
+    store.keepUnsentComment(threadId, 'Fix that too.');
+
+    expect(store.requestsAwaitingAgent('A').map((m) => m.id)).toEqual([sent]);
+    await threads.agentReply('A', threadId, 'Done.', false);
+    expect(store.getThread(threadId)!.messages.at(-1)?.quoteId).toBe(original.id);
+    expect(store.requestsAwaitingAgent('A')).toEqual([]);
+  });
+
   it('answers a comment sent to fix with a comment that quotes it, and keeps the discussion open', async () => {
     const { threads, reopen, reviews, mutations, store } = withItem([{ id: 'A' }], []);
     reopen('A');
@@ -1852,11 +1898,8 @@ describe('ThreadService.ask from the Git tab', () => {
     const item = reviews.gitView('A').items[0]!;
     const thread = item.pullRequest!.threads[0]!;
     thread.comments.push({ ...thread.comments[0]!, id: 'C2', body: 'Check the retry.' });
-    await threads.sendAutoFix(
-      'A',
-      [{ item, entries: [{ kind: 'thread', id: 'C2', threadId: 'T1', author: null, at: 2 }] }],
-      '',
-    );
+    saveFeedback(store, item);
+    await threads.sendAutoFix('A', [{ item, entries: [latestFeedback(item)] }], '');
     const messages = store.getThread(copyOf['A']!)!.messages;
     const note = messages.find((m) => m.authorName === 'Auto-fix');
     expect(messages.find((m) => m.id === note?.quoteId)).toMatchObject({
@@ -1873,13 +1916,8 @@ describe('ThreadService.ask from the Git tab', () => {
     reopen('A');
     const item = reviews.gitView('A').items[0]!;
     const threadId = copyOf['A']!;
-    const send = (id: string) =>
-      threads.sendAutoFix(
-        'A',
-        [{ item, entries: [{ kind: 'thread', id, threadId: 'T1', author: null, at: Date.now() }] }],
-        '',
-      );
-    await send('C1');
+    const send = () => threads.sendAutoFix('A', [{ item, entries: [latestFeedback(item)] }], '');
+    await send();
     const gate = Promise.withResolvers<void>();
     github.hold = gate.promise;
     const completion = threads.agentReply('A', threadId, 'Renamed.', true);
@@ -1888,7 +1926,8 @@ describe('ThreadService.ask from the Git tab', () => {
       id: 'C2',
       body: 'Also rename the test.',
     });
-    await send('C2');
+    saveFeedback(store, item);
+    await send();
     github.hold = null;
     gate.resolve();
     await completion;
@@ -2091,4 +2130,29 @@ describe('ThreadService.ask from the Git tab', () => {
       expect(reply).toMatchObject({ author: 'agent', postedToHost: false });
     },
   );
+});
+
+it('does not send a private follow-up closed before its first handoff', async () => {
+  const { threads, store, reviews, reopen, sessionService, copyOf } = withItem(
+    [{ id: 'A' }],
+    ['A'],
+  );
+  reopen('A');
+  store.openDiscussion(KEY, 'T1', 1);
+  const opening = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const send = vi.fn(async () => true);
+  sessionService.setInbox('A', {
+    open: async () => {
+      opening.resolve();
+      await resume.promise;
+      return { send, close: vi.fn() };
+    },
+  });
+  const request = threads.reply(copyOf['A']!, 'Why?');
+  await opening.promise;
+  reviews.resolveDiscussion(KEY, 'T1');
+  resume.resolve();
+  await expect(request).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
 });

@@ -81,8 +81,10 @@ export type PendingComment =
         ref: string;
         id: string;
         askedAt: number;
+        answer: string;
         at: number;
         attempt: number;
+        instructions?: { text: string; answers: boolean };
       };
     };
 
@@ -95,6 +97,8 @@ export interface PendingFix {
     id: string;
     attempt: number;
     at: number;
+    answer?: string;
+    instructions?: { text: string; answers: boolean };
     quote: { author: string; text: string; at: number; hostId?: string };
   };
 }
@@ -1094,6 +1098,16 @@ export class Store {
       .run(body, key);
   }
 
+  setHostThreadResolved(key: string, threadId: string, resolved: boolean): void {
+    const detail = this.hostItems().get(key)?.detail;
+    if (!detail || !('threads' in detail)) return;
+    const index = detail.threads.findIndex((thread) => thread.id === threadId);
+    if (index < 0) return;
+    this.db
+      .prepare('UPDATE host_items SET detail = json_set(detail, ?, json(?)) WHERE key = ?')
+      .run('$.threads[' + index + '].resolved', JSON.stringify(resolved), key);
+  }
+
   /** Marks that the host has no such item, at `at`. */
   setHostItemMissing(key: string, at: number): void {
     this.db
@@ -1151,9 +1165,25 @@ export class Store {
       .run(key, id, at);
   }
 
+  hasHostReservation(key: string, id: string, at: number): boolean {
+    return !!this.db
+      .prepare(
+        'SELECT 1 FROM host_sends WHERE key = ? AND entry_id = ? AND sent_at = ? AND skipped = 2',
+      )
+      .get(key, id, at);
+  }
+
   /** Forgets that auto-fix sent the entry `id`, so that it can send it again. */
   removeHostSend(key: string, id: string): void {
     this.db.prepare('DELETE FROM host_sends WHERE key = ? AND entry_id = ?').run(key, id);
+  }
+
+  skipHostSend(key: string, id: string, at: number): void {
+    this.db
+      .prepare(
+        'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 1)',
+      )
+      .run(key, id, at);
   }
 
   /**
@@ -1161,12 +1191,9 @@ export class Store {
    * ones recorded at an earlier turn-on, so that auto-fix sends only later entries.
    */
   replaceHostSkips(entries: Map<string, string[]>, at: number): void {
-    const insert = this.db.prepare(
-      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 1)',
-    );
     this.transaction(() => {
       this.db.prepare('DELETE FROM host_sends WHERE skipped = 1').run();
-      for (const [key, ids] of entries) for (const id of ids) insert.run(key, id, at);
+      for (const [key, ids] of entries) for (const id of ids) this.skipHostSend(key, id, at);
     });
   }
 
@@ -1204,8 +1231,8 @@ export class Store {
     return new Map(rows.map((row) => [row.ref as string, row.opened_at as number]));
   }
 
-  clearConflictMark(key: string): void {
-    this.db.prepare("DELETE FROM host_item_marks WHERE key = ? AND entry_id = 'conflict'").run(key);
+  clearHostItemMark(key: string, id: string): void {
+    this.db.prepare('DELETE FROM host_item_marks WHERE key = ? AND entry_id = ?').run(key, id);
   }
 
   closeDiscussion(key: string, ref: string): void {
@@ -1699,6 +1726,16 @@ export class Store {
     return (row?.id as number | undefined) ?? null;
   }
 
+  localComment(threadId: number, body: string): PendingComment {
+    const prior = this.pendingComment(threadId);
+    const at = Date.now();
+    const earlier =
+      prior && 'local' in prior
+        ? [...(prior.earlier ?? []), { body: prior.local, at: prior.at ?? at }]
+        : undefined;
+    return { local: body, at, ...(earlier && { earlier }) };
+  }
+
   pendingComment(id: number): PendingComment | null {
     const sql =
       id < 0
@@ -1784,6 +1821,16 @@ export class Store {
     return Number(result?.id ?? 0);
   }
 
+  keepUnsentComment(threadId: number, body: string): void {
+    this.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You (not sent)',
+      body,
+      privateReplyPending: false,
+    });
+  }
+
   discardUnsentComment(threadId: number, privateId: number | null, created: boolean): void {
     this.transaction(() => {
       if (privateId !== null)
@@ -1803,17 +1850,20 @@ export class Store {
     });
   }
 
+  endPrivateReplyWait(threadId: number, messageId: number): void {
+    this.db
+      .prepare(
+        'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
+      )
+      .run(threadId, messageId);
+  }
+
   addAgentReply(
     commentId: number,
     reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
   ): number {
     return this.transaction(() => {
-      if (commentId < 0)
-        this.db
-          .prepare(
-            'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
-          )
-          .run(reply.threadId, -commentId);
+      if (commentId < 0) this.endPrivateReplyWait(reply.threadId, -commentId);
       return this.addMessage({
         ...reply,
         author: 'agent',

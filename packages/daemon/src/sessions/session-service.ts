@@ -28,6 +28,8 @@ import {
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
+import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
 import { geminiSettings } from '../agents/gemini-status.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
@@ -51,6 +53,7 @@ import {
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
   changesChanged,
+  gitChanged,
   overviewChanged,
   terminalsChanged,
   worktreesChanged,
@@ -68,7 +71,7 @@ import { findGitBash } from '../pty/git-bash.ts';
 import { ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
 import { excludePrompt, readShellState, shellStateFiles } from '../pty/shell-state.ts';
 import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
-import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
+import type { PendingComment, SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SOFT_NEWLINE, SUBMIT, toInputText } from './terminal-input.ts';
@@ -103,6 +106,9 @@ import type { IgnoredFileSelection } from '../worktrees/copy-ignored-files.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
+  confirmComment?: (id: number, pending: PendingComment) => void;
+  hasReadItem?: (key: string) => boolean;
+  canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait';
   recordPermissionAnswer?: (
     session: SessionRecord,
     allow: boolean,
@@ -258,10 +264,17 @@ export interface InternalCreateOptions {
 export interface SendOptions {
   label: MessageLabel;
   signal?: AbortSignal;
+  commentId?: number;
+  localComment?: string;
+  autoFixRequests?: () => Array<{ id: number; pending: PendingComment }>;
+  discussion?: { key: string; ref: string };
+  expireOnRestart?: boolean;
+  ciResult?: { key: string; version: string; foundAt: number };
+  projectNote?: () => { projectId: string; changeId?: string } | undefined;
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
-  /** Runs after the final checks, immediately before sending to the inbox or writing Enter. */
+  /** Stages private Gemini replies at enqueue and other requests just before submission. */
   beforeSubmit?: () => void;
   onInboxRejected?: () => void;
   /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */
@@ -336,6 +349,7 @@ export class SessionService {
   private readonly typing = new Map<string, Promise<void>>();
   /** The last message that waits to go out to each agent terminal, by terminal id. */
   private readonly messages = new Map<string, Promise<boolean>>();
+  private readonly queuedAnswers = new Set<number>();
   /** Where the agent in each agent terminal takes messages, by terminal id. */
   private readonly inboxes = new Map<string, AgentInbox>();
   private readonly inboxSubmissions = new Set<Promise<boolean>>();
@@ -350,6 +364,7 @@ export class SessionService {
   private readonly messageCodes = new Map<string, string>();
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   readonly gemini: GeminiAdapter;
+  readonly geminiMessages: GeminiQueue;
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -431,6 +446,22 @@ export class SessionService {
     });
     this.config = options.config;
     this.env = options.env ?? process.env;
+    this.geminiMessages = new GeminiQueue(
+      this.store,
+      (id) => this.geminiDeliveryStatus(id),
+      (id, threadsChanged) => {
+        this.statusChanged(id);
+        if (threadsChanged) {
+          changesChanged(this.notifier, this.store, id);
+          gitChanged(this.notifier, this.store, id);
+        }
+      },
+      this.env,
+      undefined,
+      options.confirmComment,
+      options.canRetryFeedback,
+      options.hasReadItem,
+    );
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
     this.seeMainCheckout = options.seeMainCheckout ?? null;
@@ -1057,6 +1088,7 @@ export class SessionService {
   /** After beginStop, clean up once and leave live sessions eligible to resume even on failure. */
   async shutdownTerminals(): Promise<void> {
     await this.settleStops();
+    await this.geminiMessages.stop();
     await Promise.allSettled(this.inboxSubmissions);
     // Closing a terminal can discard the shell identity needed if the first scan fails.
     const remaining = Array.from(this.remainingPrograms, ([id, family]) => {
@@ -1117,10 +1149,12 @@ export class SessionService {
       }
       this.closing.set(sessionId, reason);
       scanned.resolve('closing');
+      const sender = this.geminiMessages.stopSession(sessionId);
       for (const terminal of terminals) this.host.kill(terminal.id);
-      await Promise.all(
-        terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
-      );
+      await Promise.all([
+        sender,
+        ...terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
+      ]);
       await stopPrograms();
       if (terminals.some((terminal) => this.host.isAlive(terminal.id)))
         throw new RpcError(
@@ -2053,6 +2087,15 @@ export class SessionService {
     return this.gemini.current(sessionId)?.status;
   }
 
+  geminiDeliveryStatus(sessionId: string) {
+    const status = this.geminiStatus(sessionId);
+    if (
+      status?.transcriptPath &&
+      supportsGeminiMessages(status.searchPath, this.env.PATH ?? this.env.Path ?? '')
+    )
+      return status;
+  }
+
   isCodexSession(session: Session): boolean {
     return session.usesCodex ?? this.isCodex(session.agent);
   }
@@ -2238,7 +2281,8 @@ export class SessionService {
       const id = this.agentTerminal(sessionId)?.id;
       if (!id || !this.agentRunning(sessionId)) continue;
       const launch = this.launches.get(id);
-      if (!launch || this.blocksMessages(id) || this.inboxes.has(id)) continue;
+      if (!launch || this.gemini.has(id) || this.blocksMessages(id) || this.inboxes.has(id))
+        continue;
       jobs.push({ launch, pid: this.host.pid(id) });
     }
     if (!jobs.length) return;
@@ -2253,6 +2297,7 @@ export class SessionService {
   canAutoFix(sessionId: string): boolean {
     if (!this.agentRunning(sessionId)) return false;
     const id = this.agentTerminal(sessionId)!.id;
+    if (this.gemini.has(id)) return !!this.geminiDeliveryStatus(sessionId);
     const launch = this.launches.get(id);
     return (
       !this.blocksMessages(id) &&
@@ -2272,7 +2317,7 @@ export class SessionService {
    */
   takesMessage(sessionId: string, purpose: string): boolean {
     const id = this.agentTerminal(sessionId)?.id;
-    if (id === undefined || this.inboxes.has(id)) return true;
+    if (id === undefined || this.inboxes.has(id) || this.gemini.has(id)) return true;
     // Keys that wait for the Enter of another message can become a draft.
     if (!this.drafts.has(id) && !this.heldKeys.get(id)?.length) return true;
     this.noteWait(sessionId, id, purpose);
@@ -2340,7 +2385,12 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
-    if (this.gemini.has(id)) return null;
+    if (this.gemini.has(id))
+      return this.stopping ||
+        !texts.length ||
+        (this.geminiStatus(sessionId) && !this.geminiDeliveryStatus(sessionId))
+        ? null
+        : this.geminiMessages.enqueue(sessionId, texts, options);
     if (this.blocksMessages(id)) return null;
     let sent = null;
     for (const text of texts)
@@ -2576,12 +2626,28 @@ export class SessionService {
     const text = session.attentionOptions?.[option];
     if (text === undefined) return false;
     if (this.gemini.ownsSession(sessionId)) {
-      const ready = () => this.geminiStatus(sessionId)?.conversationId === session.agentSessionId;
-      if (
-        !ready() ||
-        !this.sendToAgent(sessionId, text, { label: { from: 'owner', purpose: 'answer' }, ready })
-      )
-        return false;
+      const launch = this.gemini.current(sessionId);
+      if (!launch || this.queuedAnswers.has(launch.turnRevision)) return false;
+      const revision = launch.turnRevision;
+      const ready = () =>
+        !launch.turn &&
+        launch.turnRevision === revision &&
+        this.gemini.current(sessionId) === launch &&
+        !!this.geminiDeliveryStatus(sessionId);
+      if (!ready()) return false;
+      const delivery = this.sendBatchToAgent(sessionId, [text], {
+        label: { from: 'owner', purpose: 'answer' },
+        ready,
+        onSubmitted: () => {
+          if (!ready()) return;
+          this.store.updateSession(sessionId, { state: 'working', attention: null });
+          this.notifier.changed('sessions');
+        },
+      });
+      if (!delivery) return false;
+      this.queuedAnswers.add(revision);
+      void delivery.then(() => this.queuedAnswers.delete(revision));
+      return true;
     } else if (!this.queueTyping(sessionId, text, true)) return false;
     this.store.updateSession(sessionId, { state: 'working', attention: null });
     this.notifier.changed('sessions');
@@ -2807,6 +2873,7 @@ export class SessionService {
           '[sessionhub restart] Sessionhub restarted and interrupted your turn. Check what already finished, then continue where you left off. Ask the owner if you need approval.',
           {
             label: { from: 'sessionhub', purpose: 'resume interrupted work' },
+            expireOnRestart: true,
             ready,
             canSubmit: ready,
           },

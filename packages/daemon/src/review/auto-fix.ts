@@ -113,20 +113,30 @@ export class AutoFix {
         continue;
       if (!sessions.takesMessage(sessionId, AUTO_FIX_PURPOSE)) continue;
       const items = reviews.gitView(sessionId).items;
+      const gemini = sessions.gemini.ownsSession(sessionId);
       const withItems = groups.flatMap(({ key, entries }) => {
+        if (gemini && !reviews.hasReadItem(key)) return [];
         const item = items.find((other) => other.key === key);
         return item ? [{ item, entries }] : [];
       });
+      if (!withItems.length) continue;
       this.sending.add(sessionId);
-      const delivery = threads.sendAutoFix(
-        sessionId,
-        withItems,
-        withOpenQuestion(
-          settings.instructions,
-          session,
-          groups.some(({ entries }) => entries.some((entry) => entry.answer)),
-        ),
-      );
+      const answers = withItems.some(({ entries }) => entries.some((entry) => entry.answer));
+      const instructions = withOpenQuestion(settings.instructions, session, answers);
+      const delivery = threads.sendAutoFix(sessionId, withItems, instructions, () => {
+        const latest = store.getSession(sessionId);
+        const { autoFix, sendWhen, instructions: current } = config().reviews;
+        if (!autoFix || !latest || !takesInput(latest, sendWhen)) return false;
+        if (withOpenQuestion(current, latest, answers) !== instructions) return false;
+        const rows = store.hostItems();
+        return withItems.every(({ item }) => {
+          if (!item.pullRequest) return true;
+          const detail = rows.get(item.key)?.detail;
+          return (
+            !!detail && 'headRefOid' in detail && detail.headRefOid === item.pullRequest.headRefOid
+          );
+        });
+      });
       deliveries.push(
         delivery
           .then((sent) => {

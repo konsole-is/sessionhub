@@ -1,3 +1,4 @@
+import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import {
   AUTO_FIX_MESSAGE_LIMIT,
@@ -7,7 +8,7 @@ import {
   type AutoFixItem,
   type Config,
 } from '@sessionhub/protocol';
-import { slugOf, type PullRequestRef } from '../hosts/code-host.ts';
+import { itemKey, slugOf, type PullRequestRef } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
@@ -30,6 +31,11 @@ export function ciDelivery(
   return takesInput(session, sendWhen) ? 'send' : 'keep';
 }
 
+const resultId = ({ key, version, record }: DueCiResult) => ({
+  key,
+  version,
+  foundAt: record.foundAt,
+});
 const CI_PURPOSE = 'CI results';
 const ENDED_PURPOSE = 'the end of a pull request';
 
@@ -170,7 +176,7 @@ export class CiSender {
       if (this.held.has(sessionId)) continue;
       const session = store.getSession(sessionId);
       const action =
-        session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
+        session && this.expectsResults(session) && !isReviewSession(store, sessionId)
           ? ciDelivery(session, settings.sendWhen, sessions.queueOpen(sessionId))
           : 'drop';
       const send: DueCiResult[] = [];
@@ -199,19 +205,21 @@ export class CiSender {
 
   /** Tells the owning agent when its pull request merges or closes. */
   private async sendEnded(): Promise<void> {
-    const { store, sessions, notifier } = this.options;
+    const { store, sessions, notifier, reviews } = this.options;
     await sessions.refreshAgents();
+    this.ended = reviews.currentEndNotices(this.ended);
+    const available = (entry: EndedPullRequest) => reviews.hasReadItem(itemKey(entry.ref));
     const deliveryOf = (sessionId: string) => {
       if (this.stopped) return 'drop';
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
-      if (!expectsTurnHooks(sessions, session)) return 'drop';
+      if (!this.expectsResults(session)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';
       return ciDelivery(session, 'idle', sessions.queueOpen(sessionId));
     };
     for (const [sessionId, all] of Map.groupBy(
-      this.ended.filter((entry) => !this.telling.has(entry)),
+      this.ended.filter((entry) => !this.telling.has(entry) && available(entry)),
       (entry) => entry.sessionId,
     )) {
       const delivery = deliveryOf(sessionId);
@@ -225,13 +233,15 @@ export class CiSender {
       // The message can wait behind other typed text, during which a turn can start or a prompt
       // can open. One that does not reach the agent stays due.
       const ready = () =>
-        all.every((entry) => this.ended.includes(entry)) &&
+        all.every((entry) => this.ended.includes(entry) && available(entry)) &&
+        reviews.currentEndNotices(all).length === all.length &&
         deliveryOf(sessionId) === 'send' &&
         message() === text;
       for (const entry of all) this.telling.add(entry);
       sessions
         .deliverToAgent(sessionId, text, {
           label: { from: 'sessionhub', purpose: ENDED_PURPOSE },
+          expireOnRestart: true,
           ready,
         })
         .then((sent) => {
@@ -289,6 +299,15 @@ export class CiSender {
     });
   }
 
+  private expectsResults(session: SessionRecord) {
+    const { sessions } = this.options;
+    return (
+      expectsTurnHooks(sessions, session) ||
+      sessions.gemini.ownsSession(session.id) ||
+      (session.agent === 'gemini' && session.needsReopen)
+    );
+  }
+
   /** Whether the hooks of the working agent of `session` take its results, so none is typed. */
   private viaHook(session: SessionRecord): boolean {
     const { sessions } = this.options;
@@ -337,9 +356,21 @@ export class CiSender {
       for (const { ref } of results) this.removeLogs(session.id, ref, null);
       return;
     }
-    const due = this.stillDue(results);
+    let due = this.stillDue(results);
     if (due.length === 0 || !this.options.config().reviews.ciResults) return;
     for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
+    const gemini = sessions.gemini.ownsSession(session.id);
+    if (gemini) {
+      // Each PR refreshes independently after a restart.
+      const previous = sessions.geminiMessages.pendingCi(session.id);
+      const replay = due.find(
+        (entry) =>
+          entry.key === previous?.key &&
+          entry.version === previous.version &&
+          entry.record.foundAt === previous.foundAt,
+      );
+      due = replay ? [replay] : due.slice(0, 1);
+    }
     if (
       this.held.has(session.id) ||
       ciDelivery(now, settings.sendWhen, sessions.queueOpen(session.id)) !== 'send' ||
@@ -356,6 +387,14 @@ export class CiSender {
     const batch = due.slice(0, first.length);
     const instructions = withOpenQuestion(settings.ciInstructions, now);
     const [text] = ciMessages(first, instructions);
+    const label = { from: 'sessionhub', purpose: CI_PURPOSE } as const;
+    if (gemini && !fitsGeminiMessage(text!, label)) {
+      const entry = batch[0]!;
+      this.ready.delete(entry.key);
+      this.options.reviews.ciTooLong(entry);
+      this.again = true;
+      return;
+    }
     // A draft or a failed inbox can delay typing until after a new turn or push.
     const currentBatch = () => {
       if (this.stopped) return false;
@@ -377,7 +416,8 @@ export class CiSender {
     this.queued.add(session.id);
     void sessions
       .deliverToAgent(session.id, text!, {
-        label: { from: 'sessionhub', purpose: CI_PURPOSE },
+        label,
+        ciResult: resultId(batch[0]!),
         ready: () => {
           if (!currentBatch()) return false;
           for (const entry of batch) this.sending.add(entry.key);
@@ -385,7 +425,7 @@ export class CiSender {
         },
         onInboxRejected: release,
         canSubmit: () => !this.stopped,
-        onSubmitted: () => this.markSent(session.id, this.stillDue(batch)),
+        onSubmitted: () => this.markSent(session.id, this.stillDue(batch, 'acknowledge')),
       })
       .then((delivered) => {
         release();
@@ -398,8 +438,8 @@ export class CiSender {
       });
   }
 
-  private stillDue(results: DueCiResult[]): DueCiResult[] {
-    const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
+  private stillDue(results: DueCiResult[], phase: 'send' | 'acknowledge' = 'send'): DueCiResult[] {
+    const current = new Map(this.options.reviews.ciDue(phase).map((entry) => [entry.key, entry]));
     return results.filter((entry) => {
       const latest = current.get(entry.key);
       return (

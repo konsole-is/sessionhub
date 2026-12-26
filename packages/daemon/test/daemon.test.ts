@@ -4754,10 +4754,10 @@ describe('daemon over its socket', () => {
         await launchArgs(id);
         await daemon.sessions.refreshAgents();
         expect(daemon.sessions.agentRunning(id)).toBe(true);
-        const sent = await daemon.sessions.deliverToAgent(id, 'message from a parent', {
+        const sent = daemon.sessions.sendToAgent(id, 'message from a parent', {
           label: { from: 'session', purpose: 'a message between sessions' },
         });
-        expect(sent).toBe(false);
+        expect(sent).toBe(command === 'agy --server');
         const [agent] = daemon.sessions.terminals(id);
         expect(daemon.host.buffer(agent!.id)).not.toContain('message from a parent');
         expect(existsSync(join(home, 'starts'))).toBe(command === 'agy --server');

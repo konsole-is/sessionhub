@@ -194,6 +194,7 @@ export interface Methods {
    * returns how many it moved. It stops a done session that is still open.
    */
   'sessions.clearDone': { params: { sessionIds: string[] }; result: number };
+  'sessions.retryDelivery': { params: { sessionId: string; id: string }; result: null };
   /** Ends the session. A done session moves from the Done group to the Ended group. */
   'sessions.stop': { params: { sessionId: string }; result: null };
   'sessions.reopen': { params: { sessionId: string }; result: Session };

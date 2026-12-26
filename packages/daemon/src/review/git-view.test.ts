@@ -361,12 +361,14 @@ describe('ReviewService items', () => {
       host.answer = (ref) => (ref.number === number ? read : issueRead());
       await reviews.poll(true);
       await reviews.poll(true);
-      expect(comments()).toEqual([original, ...page]);
+      expect(comments()).toEqual([{ ...original, retainedForDiscussion: true }, ...page]);
       expect(item().waiting).toContainEqual(
         expect.objectContaining({ id: original.id, discussion: true }),
       );
       if (kind === 'pr') {
-        expect(item().pullRequest!.reviews).toMatchObject([{ id: 'R_2' }]);
+        expect(item().pullRequest!.reviews).toMatchObject([
+          { id: 'R_2', retainedForDiscussion: true },
+        ]);
         expect(item().waiting).toContainEqual(
           expect.objectContaining({ id: 'R_2', discussion: true }),
         );
@@ -378,7 +380,7 @@ describe('ReviewService items', () => {
       expect(comments()).toEqual([edited, ...page.slice(1)]);
       read.detail.comments = page;
       await reviews.poll(true);
-      expect(comments()).toEqual([edited, ...page]);
+      expect(comments()).toEqual([{ ...edited, retainedForDiscussion: true }, ...page]);
       reviews.resolveDiscussion(key, original.id);
       expect(item().waiting.some((e) => e.discussion)).toBe(false);
       await reviews.poll(true);

@@ -16,9 +16,15 @@ const SENDERS: Record<MessageLabel['from'], string> = {
  * every message from outside as one of another session. `code` is the one that
  * `messageRule` told the agent.
  */
-export function labelled(text: string, label: MessageLabel, code: string | null): string {
+export function labelled(
+  text: string,
+  label: MessageLabel,
+  code: string | null,
+  deliveryId?: string,
+): string {
   const mark = code === null ? '' : `, code ${code}`;
-  return `${text}\n\n[Sent through sessionhub${mark}. From: ${SENDERS[label.from]}. Purpose: ${label.purpose}.]`;
+  const delivery = deliveryId ? `, delivery ${deliveryId}` : '';
+  return `${text}\n\n[Sent through sessionhub${mark}${delivery}. From: ${SENDERS[label.from]}. Purpose: ${label.purpose}.]`;
 }
 
 /** The rule for the system prompt of an agent that gets messages with `labelled`. */

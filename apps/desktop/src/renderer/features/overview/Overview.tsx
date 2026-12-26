@@ -1,5 +1,9 @@
 import { useEffect, useRef } from 'react';
-import type { Session } from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
+import { Button } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import type { Session, Overview as OverviewData } from '@sessionhub/protocol';
 import { AgentRequest, useAgentRequests } from './AgentRequest.tsx';
 import type { OpenGit } from '../git/target.ts';
 import { useGit, useOverview } from '../../api/queries.ts';
@@ -44,6 +48,44 @@ function Waiting({ session, now }: { session: Session; now: number }) {
         Waiting on {session.attention ?? 'outside work'}
         {how}. The agent wakes up when it finishes.
       </p>
+    </section>
+  );
+}
+
+function Delivery({
+  sessionId,
+  message,
+}: {
+  sessionId: string;
+  message: NonNullable<OverviewData['pendingDelivery']>;
+}) {
+  const retry = useAction();
+  const status = {
+    sending: 'Sending to Gemini',
+    waiting: 'Waiting for the original Gemini conversation',
+    checking: 'Waiting for an updated delivery check',
+    uncertain: 'Gemini delivery unconfirmed',
+  };
+  return (
+    <section className={styles.waiting} aria-label="Gemini messages">
+      <p>
+        {status[message.state]} · {message.purpose}{' '}
+        {message.count > 1 && `(${message.count} pending)`}
+      </p>
+      {message.state === 'uncertain' && (
+        <>
+          <p>Sessionhub will check the transcript before sending again.</p>
+          <Button
+            disabled={retry.busy}
+            onClick={() =>
+              void retry.run(() => request('sessions.retryDelivery', { sessionId, id: message.id }))
+            }
+          >
+            Recheck and retry
+          </Button>
+          <ErrorText error={retry.error} />
+        </>
+      )}
     </section>
   );
 }
@@ -104,6 +146,13 @@ export function Overview({
         onOpenGit={onOpenGit}
         onOpenFile={onOpenFile}
       />
+      {overview.pendingDelivery && (
+        <Delivery
+          key={overview.pendingDelivery.id}
+          sessionId={sessionId}
+          message={overview.pendingDelivery}
+        />
+      )}
       <Waiting session={session} now={now} />
       <DoneCard session={session} links={links} />
       <section aria-label="Summary">

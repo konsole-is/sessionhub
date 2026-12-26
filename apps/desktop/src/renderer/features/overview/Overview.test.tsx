@@ -44,6 +44,26 @@ const show = (initial: SideChoice | null = null) =>
   renderWithQueries(<Workspace initial={initial} />);
 
 describe('Overview', () => {
+  it('lets the owner recheck an unconfirmed Gemini message before retrying', async () => {
+    const retry = vi.fn(() => null);
+    installBridge({
+      'overview.get': () =>
+        overview({
+          pendingDelivery: {
+            id: 'delivery',
+            count: 2,
+            state: 'uncertain',
+            purpose: 'review feedback',
+          },
+        }),
+      'sessions.retryDelivery': retry,
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} />);
+    const user = userEvent.setup();
+    expect(await screen.findByText(/review feedback/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Recheck and retry' }));
+    expect(retry).toHaveBeenCalledWith({ sessionId: 's1', id: 'delivery' });
+  });
   it('opens the exact Git entry and keeps older questions in this session available', async () => {
     const open = vi.fn();
     const entry = { kind: 'thread' as const, id: 'reply', threadId: 'scan' };

@@ -475,6 +475,14 @@ export interface ArtifactRequest {
 }
 
 export interface Overview {
+  pendingDelivery?:
+    | {
+        id: string;
+        count: number;
+        purpose: string;
+        state: 'sending' | 'waiting' | 'uncertain' | 'checking';
+      }
+    | undefined;
   canAnswerPermission?: boolean;
   session: Session;
   status: StatusReport | null;
@@ -497,6 +505,7 @@ export interface HostUser {
 
 /** A comment on a pull request, an issue or a review thread of a code host. */
 export interface HostComment {
+  retainedForDiscussion?: boolean;
   /** The host's id of the comment. */
   id: string;
   /** Direct link to the comment. Older snapshots omit it. */
@@ -517,6 +526,7 @@ export interface HostComment {
 
 /** A review of a pull request. `body` can be empty only in the reviews of the owner. */
 export interface HostReview {
+  retainedForDiscussion?: boolean;
   id: string;
   /** Direct link to the review. Older snapshots omit it. */
   url?: string;
