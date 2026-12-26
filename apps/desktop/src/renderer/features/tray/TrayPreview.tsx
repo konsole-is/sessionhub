@@ -1,30 +1,17 @@
 import { useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
+import { trayView, type TrayView } from '../../../shared/tray-view.ts';
+import calm from '../../../main/tray/icons/calm.png';
+import calmOneColor from '../../../main/tray/icons/calm-one-color.png';
+import needsYou from '../../../main/tray/icons/needs-you.png';
+import needsYouOneColor from '../../../main/tray/icons/needs-you-one-color.png';
 import { StateDot } from '../../components/StateDot.tsx';
-import { menuBarIcon, svgUrl, trayIcon, type TrayLook } from './tray-icon.ts';
 import styles from './TrayPreview.module.css';
 
 export type Desktop = 'ubuntu' | 'macos' | 'windows';
-type Row = Pick<Session, 'id' | 'title' | 'state'>;
 
-const count = (sessions: Row[], ...states: Row['state'][]) =>
-  sessions.filter(({ state }) => states.includes(state)).length;
-
-function summary(sessions: Row[]): string {
-  const waiting = count(sessions, 'needs_you');
-  const working = count(sessions, 'working', 'starting');
-  const parts = [
-    waiting > 0 && `${waiting} need${waiting === 1 ? 's' : ''} you`,
-    working > 0 && `${working} working`,
-  ].filter(Boolean);
-  return parts.join(', ') || 'No agent is working';
-}
-
-function TrayMenu({ sessions, onPick }: { sessions: Row[]; onPick: (what: string) => void }) {
-  const order: Row['state'][] = ['needs_you', 'working', 'starting', 'waiting', 'idle'];
-  const rows = [...sessions].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state));
-  const shown = rows.slice(0, 8);
-  const item = (label: string, picked = label) => (
+function TrayMenu({ view, onPick }: { view: TrayView; onPick: (what: string) => void }) {
+  const item = (label: string, picked: string) => (
     <li>
       <button type="button" onClick={() => onPick(picked)}>
         {label}
@@ -33,8 +20,8 @@ function TrayMenu({ sessions, onPick }: { sessions: Row[]; onPick: (what: string
   );
   return (
     <ul className={styles.menu}>
-      <li className={styles.info}>{summary(sessions)}</li>
-      {shown.map((session) => (
+      <li className={styles.info}>{view.summary}</li>
+      {view.rows.map((session) => (
         <li key={session.id}>
           <button type="button" onClick={() => onPick(`The window opens at “${session.title}”.`)}>
             <StateDot state={session.state} />
@@ -42,8 +29,7 @@ function TrayMenu({ sessions, onPick }: { sessions: Row[]; onPick: (what: string
           </button>
         </li>
       ))}
-      {rows.length > shown.length &&
-        item(`${rows.length - shown.length} more…`, 'The window opens.')}
+      {view.more > 0 && item(`${view.more} more…`, 'The window opens.')}
       <li className={styles.line} />
       {item('Open sessionhub', 'The window opens.')}
       {item('Show floating panel', 'The floating panel opens.')}
@@ -53,27 +39,24 @@ function TrayMenu({ sessions, onPick }: { sessions: Row[]; onPick: (what: string
   );
 }
 
-/** The bar of a desktop with the tray icon at its real size. A click opens the menu. */
+/**
+ * A drawing of the bar of a desktop, with the pictures and the content of the real tray icon. The
+ * system draws the real menu, so it looks different. A click opens the menu.
+ */
 export function TrayPreview({
   desktop,
   light = false,
-  look = 'eyes',
   sessions,
-  startOpen = true,
 }: {
   desktop: Desktop;
   light?: boolean;
-  look?: TrayLook;
-  sessions: Row[];
-  startOpen?: boolean;
+  sessions: Session[];
 }) {
-  const [open, setOpen] = useState(startOpen);
+  const [open, setOpen] = useState(true);
   const [said, setSaid] = useState('');
-  const waiting = count(sessions, 'needs_you');
-  const icon =
-    desktop === 'macos'
-      ? menuBarIcon(waiting, light ? '#1d1d1f' : '#ffffff')
-      : trayIcon(look, waiting);
+  const view = trayView(sessions);
+  const oneColor = view.waiting > 0 ? needsYouOneColor : calmOneColor;
+  const color = view.waiting > 0 ? needsYou : calm;
   return (
     <div className={`${styles.desktop} ${styles[desktop]} ${light ? styles.light : ''}`}>
       <div className={styles.bar}>
@@ -86,16 +69,16 @@ export function TrayPreview({
               type="button"
               className={styles.icon}
               aria-expanded={open}
-              aria-label={`sessionhub: ${summary(sessions)}`}
-              title={`sessionhub: ${summary(sessions)}`}
+              aria-label={`sessionhub: ${view.summary}`}
+              title={`sessionhub: ${view.summary}`}
               onClick={() => setOpen(!open)}
             >
-              <img src={svgUrl(icon)} alt="" />
-              {desktop === 'macos' && waiting > 0 && waiting}
+              <img src={desktop === 'macos' ? oneColor : color} alt="" />
+              {desktop === 'macos' && view.waiting > 0 && view.waiting}
             </button>
             {open && (
               <TrayMenu
-                sessions={sessions}
+                view={view}
                 onPick={(what) => {
                   setSaid(what);
                   setOpen(false);

@@ -1,0 +1,19 @@
+import type { Session } from '@sessionhub/protocol';
+
+/** True until a session ends or is archived. */
+export function isLive(session: Pick<Session, 'state'>): boolean {
+  return session.state !== 'ended' && session.state !== 'archived';
+}
+
+/**
+ * True for a session whose agent said with end_turn that the work is done, while the session
+ * is idle or ended. A session that works again, or that waits for the owner, shows its state.
+ */
+export function isDone(session: Pick<Session, 'state' | 'done'>): boolean {
+  return Boolean(session.done) && (session.state === 'idle' || session.state === 'ended');
+}
+
+/** True for a session that is done and that the owner did not stop or clear yet. */
+export function awaitsClear(session: Session): boolean {
+  return isDone(session) && session.done?.clearedAt === null;
+}

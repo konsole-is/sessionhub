@@ -88,6 +88,11 @@
   height: 18px;
 }
 
+/* The picture is black. macOS paints it to fit the menu bar. */
+.macos:not(.light) .icon img {
+  filter: invert(1);
+}
+
 .windows .icon img {
   width: 20px;
   height: 20px;
@@ -154,60 +159,4 @@
   margin: auto auto auto 0;
   padding: 24px;
   opacity: 0.8;
-}
-
-.compare {
-  display: grid;
-  gap: 20px;
-  max-width: 900px;
-  padding: 24px;
-}
-
-.compare h2,
-.compare p {
-  margin: 0;
-}
-
-.compare h2 {
-  font-size: 15px;
-}
-
-.compare p {
-  max-width: 640px;
-  color: var(--text-muted);
-}
-
-.row {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-  margin-top: 10px;
-}
-
-.sample {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 12px 16px;
-  border-radius: 8px;
-  background: #131313;
-  color: #fff;
-}
-
-.sample.onLight {
-  background: #eef0f5;
-  color: #1d1d1f;
-}
-
-.sample span {
-  margin-left: auto;
-  font-size: 12px;
-  opacity: 0.7;
-}
-
-.inline {
-  width: 18px;
-  height: 18px;
-  margin: 0 2px;
-  vertical-align: -4px;
 }

@@ -132,6 +132,8 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
       'alerts.setShownSession',
       'alerts.onPlaySound',
       'appWindow.onMaximized',
+      'appWindow.onCloseNotice',
+      'appWindow.onHide',
       'onShowSession',
       'onLeaveTour',
       'onThemeTrial',

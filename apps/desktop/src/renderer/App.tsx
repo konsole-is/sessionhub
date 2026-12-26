@@ -42,6 +42,7 @@ import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
 import { useSessionSwitcher } from './features/switcher/useSessionSwitcher.ts';
+import { CloseNotices } from './features/tray/CloseNotice.tsx';
 import { itemStep, nextZone, pageZone, shellZone, type Move, type Zone } from './keys/focus-map.ts';
 import {
   FocusZonesProvider,
@@ -1111,6 +1112,7 @@ export function App({
             />
           )}
           {restartOpen && <RestartDialog onClose={() => setRestartOpen(false)} />}
+          <CloseNotices />
         </div>
       </SpeechContext>
     </FocusZonesProvider>

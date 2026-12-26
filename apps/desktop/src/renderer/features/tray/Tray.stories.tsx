@@ -1,24 +1,23 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { Button } from '../../components/Button.tsx';
-import { CloseNotice } from './CloseNotice.tsx';
-import { menuBarIcon, svgUrl, trayIcon, type TrayLook } from './tray-icon.ts';
+import { session } from '../../stories/fixtures.ts';
+import { CloseNoticeDialog } from './CloseNotice.tsx';
 import { TrayPreview } from './TrayPreview.tsx';
-import styles from './TrayPreview.module.css';
 
 const sessions = [
-  { id: '1', title: 'Fix the cart total', state: 'needs_you' },
-  { id: '2', title: 'Add gift cards', state: 'working' },
-  { id: '3', title: 'Speed up search', state: 'working' },
-  { id: '4', title: 'Update the shipping rates', state: 'waiting' },
-  { id: '5', title: 'Clean up old coupons', state: 'idle' },
-] as const;
+  session({ id: '1', title: 'Fix the cart total', state: 'needs_you' }),
+  session({ id: '2', title: 'Add gift cards', state: 'working' }),
+  session({ id: '3', title: 'Speed up search', state: 'working' }),
+  session({ id: '4', title: 'Update the shipping rates', state: 'waiting' }),
+  session({ id: '5', title: 'Clean up old coupons', state: 'idle' }),
+];
 const calm = sessions.filter(({ state }) => state !== 'needs_you');
 
 const meta = {
   title: 'Tray',
   component: TrayPreview,
-  args: { desktop: 'ubuntu', sessions: [...sessions] },
+  args: { desktop: 'ubuntu', sessions },
   decorators: [
     (Story) => (
       <div style={{ height: '100vh' }}>
@@ -31,74 +30,21 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const looks: Array<{ look: TrayLook; name: string; text: string }> = [
-  {
-    look: 'eyes',
-    name: 'A. The sunglasses come off (recommended)',
-    text: 'All is well while the octopus wears its sunglasses. When an agent needs you, it looks at you and shows an amber dot.',
-  },
-  {
-    look: 'dot',
-    name: 'B. A dot only',
-    text: 'The octopus stays the same, and an amber dot shows that an agent needs you.',
-  },
-  {
-    look: 'count',
-    name: 'C. A number',
-    text: 'The number says how many agents need you. It hides a part of the octopus.',
-  },
-];
-
-function Sample({ svgs, light }: { svgs: string[]; light?: boolean }) {
-  return (
-    <div className={`${styles.sample} ${light ? styles.onLight : ''}`}>
-      {svgs.map((svg, index) => (
-        <img key={index} src={svgUrl(svg)} alt="" width={22} height={22} />
-      ))}
-      <img src={svgUrl(svgs.at(-1)!)} alt="" width={72} height={72} />
-      <span>all well, needs you, enlarged</span>
-    </div>
-  );
-}
-
-/** The three looks at their real size, and enlarged. */
-export const Looks: Story = {
-  render: () => (
-    <div className={styles.compare}>
-      {looks.map(({ look, name, text }) => (
-        <section key={look}>
-          <h2>{name}</h2>
-          <p>{text}</p>
-          <div className={styles.row}>
-            <Sample svgs={[trayIcon(look, 0), trayIcon(look, 2)]} />
-            <Sample light svgs={[trayIcon(look, 0), trayIcon(look, 2)]} />
-          </div>
-        </section>
-      ))}
-      <section>
-        <h2>macOS menu bar</h2>
-        <p>macOS shows icons in one color, so the number of agents that need you is next to it.</p>
-        <div className={styles.row}>
-          <Sample svgs={[menuBarIcon(0, '#ffffff'), menuBarIcon(2, '#ffffff')]} />
-          <Sample light svgs={[menuBarIcon(0, '#1d1d1f'), menuBarIcon(2, '#1d1d1f')]} />
-        </div>
-      </section>
-    </div>
-  ),
-};
-
 export const Ubuntu: Story = {};
 export const UbuntuAllWell: Story = { args: { sessions: calm } };
 export const MacOS: Story = { args: { desktop: 'macos', light: true } };
+export const MacOSDark: Story = { args: { desktop: 'macos' } };
 export const Windows: Story = { args: { desktop: 'windows' } };
 export const NoSessions: Story = { args: { sessions: [] } };
 
-function Notice(props: Omit<Parameters<typeof CloseNotice>[0], 'onClose' | 'onConfirm'>) {
+function Notice({ tray = true, working }: { tray?: boolean; working: number }) {
   const [said, setSaid] = useState<string | null>(null);
   if (said === null)
     return (
-      <CloseNotice
-        {...props}
+      <CloseNoticeDialog
+        tray={tray}
+        working={working}
+        platform="linux"
         onClose={() => setSaid('The window stays open.')}
         onConfirm={() => setSaid('The window closed. The next close asks nothing.')}
       />
@@ -113,6 +59,6 @@ function Notice(props: Omit<Parameters<typeof CloseNotice>[0], 'onClose' | 'onCo
   );
 }
 
-export const CloseWithAgents: Story = { render: () => <Notice working={3} tray="linux" /> };
-export const CloseWithoutAgents: Story = { render: () => <Notice working={0} tray="linux" /> };
-export const CloseWithoutTray: Story = { render: () => <Notice working={3} tray={null} /> };
+export const CloseWithAgents: Story = { render: () => <Notice working={3} /> };
+export const CloseWithoutAgents: Story = { render: () => <Notice working={0} /> };
+export const CloseWithoutTray: Story = { render: () => <Notice tray={false} working={3} /> };

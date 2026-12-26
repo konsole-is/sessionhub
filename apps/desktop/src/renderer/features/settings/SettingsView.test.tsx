@@ -303,6 +303,8 @@ describe('SettingsView', () => {
     await openSection(user, 'Windows');
     await user.click(screen.getByRole('switch', { name: /floating panel when the window/ }));
     expect(savedConfig(saveConfig).panelOnMinimize).toBe(false);
+    await user.click(screen.getByRole('switch', { name: /Keep sessionhub in the system tray/ }));
+    expect(savedConfig(saveConfig).closeToTray).toBe(false);
     await openSection(user, 'Git');
     await user.click(screen.getByRole('switch', { name: /Check GitHub/ }));
     expect(savedConfig(saveConfig).hosts.github.enabled).toBe(false);

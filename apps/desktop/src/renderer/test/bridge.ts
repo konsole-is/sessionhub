@@ -1,7 +1,13 @@
 import { vi } from 'vitest';
 import type { Config, MethodName, ParamsOf, ResultOf } from '@sessionhub/protocol';
 import { FEATURES } from '@sessionhub/protocol';
-import type { Bridge, Notice, NoticeSource, SaveConfigResult } from '../../shared/bridge.ts';
+import type {
+  CloseNotice,
+  Bridge,
+  Notice,
+  NoticeSource,
+  SaveConfigResult,
+} from '../../shared/bridge.ts';
 import { fakeSpeech } from './speech.ts';
 
 type Handlers = { [M in MethodName]?: (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>> };
@@ -25,6 +31,16 @@ export function installBridge(handlers: Handlers = {}) {
     maximized = value;
     for (const listener of maximizedListeners) listener(value);
   };
+  const closeNotices = new Set<(notice: CloseNotice) => void>();
+  const hides = new Set<() => void>();
+  /** Holds back the first close of the window, as the main process does. */
+  const noticeClose = (notice: CloseNotice) => {
+    for (const listener of closeNotices) listener(notice);
+  };
+  /** Closes the window to the tray. */
+  const hideWindow = () => {
+    for (const listener of hides) listener();
+  };
   const appWindow = {
     minimize: vi.fn(async () => {}),
     toggleMaximize: vi.fn(async () => {}),
@@ -33,6 +49,14 @@ export function installBridge(handlers: Handlers = {}) {
       maximizedListeners.add(listener);
       listener(maximized);
       return () => void maximizedListeners.delete(listener);
+    },
+    onCloseNotice: (listener: (notice: CloseNotice) => void) => {
+      closeNotices.add(listener);
+      return () => void closeNotices.delete(listener);
+    },
+    onHide: (listener: () => void) => {
+      hides.add(listener);
+      return () => void hides.delete(listener);
     },
   };
   const openMain = vi.fn(async () => {});
@@ -109,6 +133,8 @@ export function installBridge(handlers: Handlers = {}) {
     appWindow,
     openMain,
     setMaximized,
+    noticeClose,
+    hideWindow,
     saveConfig,
     speech,
     openUrl,

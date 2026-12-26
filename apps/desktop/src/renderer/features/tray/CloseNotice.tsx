@@ -1,30 +1,26 @@
-import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
+import { useEffect, useState } from 'react';
+import type { CloseNotice } from '../../../shared/bridge.ts';
+import { bridge } from '../../api/bridge.ts';
 import logoUrl from '../../assets/logo.svg';
-import styles from './TrayPreview.module.css';
-
-const trayName = { linux: 'system tray', darwin: 'menu bar', win32: 'taskbar' };
+import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
+import styles from './CloseNotice.module.css';
+import { trayName } from './tray-name.ts';
 
 /** Says at the first close of the window what goes on without it. */
-export function CloseNotice({
-  working,
+export function CloseNoticeDialog({
   tray,
+  working,
+  platform,
   onClose,
   onConfirm,
-}: {
-  /** The number of agents at work. */
-  working: number;
-  /** The platform whose tray holds the icon, or null when the desktop shows no tray. */
-  tray: keyof typeof trayName | null;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const icon = <img src={logoUrl} alt="the octopus" className={styles.inline} />;
+}: CloseNotice & { platform: string; onClose: () => void; onConfirm: () => void }) {
+  const place = trayName(platform);
   const title =
-    working > 0
-      ? working === 1
+    working > 1
+      ? `Your ${working} agents keep working`
+      : working === 1
         ? 'Your agent keeps working'
-        : `Your ${working} agents keep working`
-      : `sessionhub stays in the ${tray ? trayName[tray] : 'background'}`;
+        : `sessionhub stays in the ${place}`;
   return (
     <ConfirmDialog
       title={title}
@@ -38,7 +34,8 @@ export function CloseNotice({
     >
       {tray ? (
         <p>
-          Click {icon} in the {trayName[tray]} to open sessionhub again.{' '}
+          Click <img src={logoUrl} alt="the octopus" className={styles.octopus} /> in the {place} to
+          open sessionhub again.{' '}
           {working > 0
             ? 'You still get a notification when an agent needs you.'
             : 'To end sessionhub, choose Quit in the menu of the octopus.'}
@@ -50,5 +47,23 @@ export function CloseNotice({
         </p>
       )}
     </ConfirmDialog>
+  );
+}
+
+/** Shows the notice of the main process, which holds back the first close for it. */
+export function CloseNotices() {
+  const [notice, setNotice] = useState<CloseNotice | null>(null);
+  useEffect(() => bridge().appWindow.onCloseNotice(setNotice), []);
+  if (!notice) return null;
+  return (
+    <CloseNoticeDialog
+      {...notice}
+      platform={bridge().platform}
+      onClose={() => setNotice(null)}
+      onConfirm={() => {
+        setNotice(null);
+        void bridge().appWindow.close();
+      }}
+    />
   );
 }
