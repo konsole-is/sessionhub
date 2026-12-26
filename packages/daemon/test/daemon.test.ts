@@ -4801,6 +4801,29 @@ describe('daemon over its socket', () => {
         expect(existsSync(cwd)).toBe(false);
       });
 
+      it('protects the Gemini worktree while a new task report is pending', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        const pending = Promise.withResolvers<void>();
+        const refresh = vi
+          .spyOn(daemon.sessions, 'refreshAgents')
+          .mockReturnValueOnce(pending.promise);
+        const active = status(1);
+        try {
+          await waitFor(() => refresh.mock.calls.length > 0);
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        } finally {
+          refresh.mockRestore();
+          pending.resolve();
+          await active;
+        }
+        await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+        await status(0);
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
       it('keeps the Gemini worktree until its last task stops', async () => {
         const { id, cwd, status } = await geminiWorktree();
         await status(1);
@@ -4834,7 +4857,16 @@ describe('daemon over its socket', () => {
           prompt: 'Inspect the checkout.',
         });
         await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+        const shell = daemon.sessions.agentTerminal(id)!.id;
+        rmSync(join(home, 'attach-fail'));
+        await expect(daemon.sessions.reopen(id)).rejects.toThrow(/conversation ID/);
+        expect(daemon.sessions.agentTerminal(id)?.id).toBe(shell);
+        expect(daemon.host.isAlive(shell)).toBe(true);
         await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        await restartDaemon();
+        await expect(daemon.sessions.reopen(id)).rejects.toThrow(/conversation ID/);
         await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
         expect(existsSync(join(cwd, '.git'))).toBe(true);
       });
@@ -5154,34 +5186,45 @@ describe('daemon over its socket', () => {
         expect(daemon.sessions.terminals(id)[0]?.geminiFailed).toBeFalsy();
       });
 
-      it('offers Retry when attachment fails after preflight and never replays the prompt', async () => {
+      const failedGeminiReconnect = async () => {
         await useGemini('gemini-pro');
+        const { id } = await daemon.sessions.create({ cwd: repo, prompt: 'Check the import.' });
+        await launchArgs(id);
+        await reportIdle(id, 0, null);
+        await daemon.sessions.stop(id);
         const fail = join(home, 'attach-fail');
         writeFileSync(fail, '');
-        const { id } = await daemon.sessions.create({ cwd: repo, prompt: 'Check the import.' });
-        const [agent] = daemon.sessions.terminals(id);
-        await waitFor(() => daemon.host.buffer(agent!.id).includes('connection refused'));
+        await daemon.sessions.reopen(id);
+        const agent = daemon.sessions.agentTerminal(id)!;
+        await waitFor(() => daemon.host.buffer(agent.id).includes('connection refused'));
         await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
-        expect(daemon.host.isAlive(agent!.id)).toBe(true);
+        await waitFor(() => !daemon.sessions.agentProcessRunning(id));
+        expect(daemon.host.isAlive(agent.id)).toBe(true);
         rmSync(fail);
+        return { id, agent };
+      };
+
+      it('allows Retry with the saved Gemini ID without replaying the prompt', async () => {
+        const { id } = await failedGeminiReconnect();
         await client.request('sessions.reopen', { sessionId: id });
-        expect(await launchArgs(id)).toEqual(['--server', '--model', 'gemini-pro']);
+        expect(await launchArgs(id)).toEqual([
+          '--server',
+          '--conversation',
+          'original',
+          '--model',
+          'gemini-pro',
+        ]);
         expect(daemon.sessions.terminals(id)[0]?.geminiFailed).toBeFalsy();
       });
 
       it('keeps a job started in the shell during the Retry server check', async () => {
-        await useGemini();
-        writeFileSync(join(home, 'attach-fail'), '');
-        const { id } = await daemon.sessions.create({ cwd: repo });
-        const [agent] = daemon.sessions.terminals(id);
-        await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
-        await waitFor(() => !daemon.sessions.agentProcessRunning(id));
+        const { id, agent } = await failedGeminiReconnect();
         const hold = join(home, 'hold');
         writeFileSync(hold, '');
         const retry = daemon.sessions.reopen(id);
         try {
           await waitFor(() => existsSync(join(home, 'checking')));
-          daemon.host.write(agent!.id, fakeAgentCommand + '\r');
+          daemon.host.write(agent.id, fakeAgentCommand + '\r');
           await launchArgs(id);
         } finally {
           rmSync(hold);
@@ -5192,7 +5235,7 @@ describe('daemon over its socket', () => {
         };
         await expect(retry).rejects.toMatchObject(busy);
         await expect(daemon.sessions.reopen(id)).rejects.toMatchObject(busy);
-        expect(daemon.host.isAlive(agent!.id)).toBe(true);
+        expect(daemon.host.isAlive(agent.id)).toBe(true);
         expect(daemon.sessions.agentProcessRunning(id)).toBe(true);
       });
 

@@ -181,7 +181,8 @@ export class GeminiAdapter {
     const { sessionId: id, launchId } = identity.data;
     const launch = this.launches.get(launchId);
     if (!launch || launch.sessionId !== id) return null;
-    const generation = ++launch.generation;
+    invalidateIdle(launch);
+    const generation = launch.generation;
     const parsed = statusSchema.safeParse(params);
     if (!parsed.success) {
       delete launch.status;

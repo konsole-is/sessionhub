@@ -1758,8 +1758,9 @@ export class SessionService {
     verifyCheckout();
     const agentConfig = this.agentConfig(session.agent);
     const agentSessionId = session.agentSessionId;
+    const native = this.geminiConversation(session);
     if (
-      this.geminiConversation(session) &&
+      native &&
       (agentSessionId
         ? agentConfig?.resume !== DEFAULT_AGENTS.gemini!.resume
         : agentConfig?.command !== DEFAULT_AGENTS.gemini!.command)
@@ -1793,6 +1794,11 @@ export class SessionService {
     )
       throw busyGeminiShell();
     if (!running) {
+      if (native === 'active' && !agentSessionId)
+        throw new RpcError(
+          'Cannot retry without the original Antigravity conversation ID. Check Antigravity for work that may still be running.',
+          'unavailable',
+        );
       if (
         session.usesCodex !== undefined &&
         (session.usesCodex !== codex || (codex && !agentConfig && session.agent !== 'codex'))
