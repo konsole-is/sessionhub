@@ -9,7 +9,6 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  pathBelow,
   sessionPathKey,
   type ArtifactRequest,
   phaseLinks,
@@ -613,11 +612,8 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       const onOpen = context.onOpenFile;
       const { cwd } = context;
       const target = cwd ? sessionPathKey(cwd, path) : path;
-      const elsewhere =
-        menu && cwd && (path.startsWith('~/') || pathBelow(cwd, target) === null) ? menu : null;
       if (onOpen)
-        inApp = () =>
-          elsewhere ? void elsewhere.readOutside(path, () => onOpen(path)) : onOpen(path);
+        inApp = () => (menu ? void menu.readOutside(path, () => onOpen(path)) : onOpen(path));
       if (menu) choose = (at) => void menu.showPath({ path, line: null }, at);
       title = path;
       const matches =

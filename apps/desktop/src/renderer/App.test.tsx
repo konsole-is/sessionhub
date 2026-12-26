@@ -4293,6 +4293,18 @@ describe('App phase links', () => {
     await waitFor(() => expect(link).toHaveFocus());
   });
 
+  it('reads a phase link in the session folder that leads to a file outside it', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'file', path: 'reports/plan.md' }]),
+      'files.locate': () => [{ root: '/home/me', path: 'plan.md', outside: true }],
+      'files.readOutside': () => ({ content: '# Outside plan' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('link', { name: 'plan.md' }));
+    expect(await screen.findByRole('heading', { name: 'Outside plan' })).toBeVisible();
+  });
+
   it('reads a phase link to a file outside the folders of the session', async () => {
     const readOutside = vi.fn(() => ({ content: '# Outside plan' }));
     setup([session()], {

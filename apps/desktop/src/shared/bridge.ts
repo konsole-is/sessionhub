@@ -127,7 +127,7 @@ export interface Bridge {
   openPath(path: string): Promise<void>;
   /**
    * Opens a file in the place that the owner chose. `browser` takes only an HTML file, and
-   * `line` is for `editor`. An error box says why a file did not open.
+   * `line` is for `editor`. Rejects with the reason when the file did not open.
    */
   openPathIn(place: OpenPlace, path: string, line?: number): Promise<void>;
   openPanel(): Promise<void>;

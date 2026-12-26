@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { Element as MarkdownElement } from 'hast';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SectionId } from '@sessionhub/protocol/themes';
 import { bridge, request } from '../../api/bridge.ts';
@@ -59,10 +60,6 @@ async function readSharedFile(sessionId: string, file: ReadableFile) {
 
 function Source({ text, path, line }: { text: string; path: string; line?: number | null }) {
   const tokens = useTokens(text, path);
-  const target = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    target.current?.scrollIntoView?.({ block: 'center' });
-  }, [line, text]);
   const code = tokens
     ? tokens.map((parts) =>
         parts.map((token, j) => (
@@ -81,13 +78,7 @@ function Source({ text, path, line }: { text: string; path: string; line?: numbe
           ? code.map((content, i) => (
               <Fragment key={i}>
                 {i > 0 && '\n'}
-                {i + 1 === line ? (
-                  <span ref={target} className={styles.target}>
-                    {content}
-                  </span>
-                ) : (
-                  content
-                )}
+                {i + 1 === line ? <span data-line-target={line}>{content}</span> : content}
               </Fragment>
             ))
           : text}
@@ -96,13 +87,32 @@ function Source({ text, path, line }: { text: string; path: string; line?: numbe
   );
 }
 
-function CodeBlock({ children }: { children?: ReactNode }) {
+/** The line of a code block that holds a line of the document. A fence counts as the line next to it. */
+function lineInBlock(
+  line: number,
+  code: string,
+  { start, end }: NonNullable<MarkdownElement['position']>,
+) {
+  const lines = code.split('\n').length;
+  const fenced = end.line - start.line + 1 > lines;
+  return Math.min(lines, Math.max(1, line - start.line + (fenced ? 0 : 1)));
+}
+
+function CodeBlock({
+  children,
+  node,
+  'data-line-target': marked,
+}: {
+  children?: ReactNode;
+  node?: MarkdownElement | undefined;
+  'data-line-target'?: string;
+}) {
   if (
     !isValidElement<{ children?: ReactNode; className?: string }>(children) ||
     children.type !== 'code' ||
     typeof children.props.children !== 'string'
   )
-    return <pre>{children}</pre>;
+    return <pre data-line-target={marked}>{children}</pre>;
   const language = children.props.className?.match(/\blanguage-([\w+-]+)/)?.[1] ?? '';
   const extensions: Record<string, string> = {
     typescript: 'ts',
@@ -112,15 +122,20 @@ function CodeBlock({ children }: { children?: ReactNode }) {
     ruby: 'rb',
     shell: 'sh',
   };
+  const text = children.props.children.replace(/\n$/, '');
   return (
     <Source
-      text={children.props.children.replace(/\n$/, '')}
+      text={text}
+      line={marked && node?.position ? lineInBlock(Number(marked), text, node.position) : null}
       path={'example.' + (extensions[language] ?? language)}
     />
   );
 }
 
-class MarkdownPreview extends Component<{ text: string }, { failed: boolean }> {
+class MarkdownPreview extends Component<
+  { text: string; line: number | null },
+  { failed: boolean }
+> {
   override state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
@@ -129,18 +144,22 @@ class MarkdownPreview extends Component<{ text: string }, { failed: boolean }> {
     return this.state.failed ? (
       <pre>{this.props.text}</pre>
     ) : (
-      <Markdown text={this.props.text} pre={CodeBlock} />
+      <Markdown text={this.props.text} line={this.props.line} pre={CodeBlock} />
     );
   }
 }
 
-function goToSection(target: HTMLElement) {
+function unfold(target: Element) {
   for (
     let section = target.closest('details');
     section;
     section = section.parentElement?.closest('details') ?? null
   )
     section.open = true;
+}
+
+function goToSection(target: HTMLElement) {
+  unfold(target);
   if (target.tabIndex < 0 || target.matches('a:not([href])')) target.tabIndex = -1;
   target.focus({ preventScroll: true });
   target.scrollIntoView?.({ block: 'start' });
@@ -306,7 +325,7 @@ export function FileReader({
   onClose: () => void;
   children?: ReactNode;
   scrollRef?: RefObject<HTMLDivElement | null>;
-  /** The line of a source file to scroll to. */
+  /** The line of the file to scroll to. */
   line?: number | null;
   /** Shows the path under the name, for a file that can be anywhere on the computer. */
   showPath?: boolean;
@@ -323,6 +342,13 @@ export function FileReader({
   useLayoutEffect(() => {
     if (article.current) setSections(indexHeadings(article.current));
   }, [data]);
+  useLayoutEffect(() => {
+    const target = article.current?.querySelector('[data-line-target]');
+    if (!target) return;
+    unfold(target);
+    target.scrollIntoView?.({ block: 'center' });
+    // The list of sections can move the text down.
+  }, [data, line, sections]);
   return (
     <main data-section={section} className={styles.reader} aria-label="File reader">
       <header className={styles.bar}>
@@ -361,7 +387,7 @@ export function FileReader({
             ) : data === null ? null : !data ? (
               'This file is empty.'
             ) : isMarkdownFile(name) ? (
-              <MarkdownPreview text={data} />
+              <MarkdownPreview text={data} line={line ?? null} />
             ) : (
               <Source text={data} path={path ?? name} line={line ?? null} />
             )}

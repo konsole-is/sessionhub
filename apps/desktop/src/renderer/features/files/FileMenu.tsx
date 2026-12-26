@@ -22,6 +22,7 @@ import {
   fileChoices,
   findFile,
   fullPath,
+  locateFile,
   type FileChoice,
   type FileLink,
   type ReadableFile,
@@ -78,6 +79,7 @@ export function FileMenuProvider({
   useEffect(
     () => () => {
       asked.current++;
+      setMenu(null);
     },
     [sessionId],
   );
@@ -94,22 +96,24 @@ export function FileMenuProvider({
         onChosen,
       });
     };
-    const find = async (path: string, line: number | null) => {
+    const latest = async <T,>(answer: Promise<T>) => {
       const ask = ++asked.current;
-      const file = await findFile(client, sessionId, path, line);
+      const file = await answer;
       return ask === asked.current ? { file } : null;
     };
     return {
       show,
       async showPath(readable, at, onChosen) {
-        const found = await find(readable.path!, 'line' in readable ? readable.line : null);
+        const found = await latest(
+          findFile(client, sessionId, readable.path!, 'line' in readable ? readable.line : null),
+        );
         if (!found) return;
         if (found.file) return show(found.file, at, readable, onChosen);
         onChosen?.();
         openReader(readable);
       },
       async readOutside(path, inside) {
-        const found = await find(path, null);
+        const found = await latest(locateFile(sessionId, path));
         if (!found) return;
         if (found.file?.outside) openReader({ path: fullPath(found.file), line: null });
         else inside();
@@ -194,8 +198,10 @@ export function FileMenu({
     }
     if (!(await action.run(async () => choice.run()))) return;
     onChosen?.();
+    // The owner can close this menu while the app starts, and open the menu of another file.
+    if (!menu.current) return;
     // The owner can click elsewhere while the app starts, and keeps the focus there.
-    if (menu.current?.contains(document.activeElement)) close();
+    if (menu.current.contains(document.activeElement)) close();
     else onClose();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

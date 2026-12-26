@@ -119,6 +119,29 @@ describe('FileMenu', () => {
     expect(screen.getByRole('menu')).toBeVisible();
   });
 
+  it('stays open with the reason when the app cannot open an outside file', async () => {
+    const { place } = await setup();
+    place.mockRejectedValue(new Error('the editor command is empty'));
+    const onChosen = vi.fn();
+    const file = link({ root: '/', path: 'notes.md', outside: true });
+    act(() => menu.show(file, at, undefined, onChosen));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Open in editor' }));
+    expect(await screen.findByText('the editor command is empty')).toBeVisible();
+    expect(onChosen).not.toHaveBeenCalled();
+  });
+
+  it('leaves the menu of another file open when a slow place opens', async () => {
+    const { place } = await setup();
+    const started = Promise.withResolvers<void>();
+    place.mockReturnValue(started.promise);
+    act(() => menu.show(link(), at));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Show in folder' }));
+    await userEvent.keyboard('{Escape}');
+    act(() => menu.show(link({ path: 'docs/other.md' }), at));
+    await act(async () => started.resolve());
+    expect(screen.getByRole('menu', { name: 'Open other.md' })).toBeVisible();
+  });
+
   it('works with the keyboard, and gives the focus back on Escape', async () => {
     await setup();
     act(() => menu.show(link({ changed: true }), at));
@@ -171,6 +194,14 @@ describe('FileMenu', () => {
       answer([{ root, path: 'docs/plan.md' }]);
       await shown;
     });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('stays closed when the owner comes back to its session', async () => {
+    const view = await setup();
+    act(() => menu.show(link(), at));
+    view.rerender(<Harness sessionId="s2" />);
+    view.rerender(<Harness />);
     expect(screen.queryByRole('menu')).toBeNull();
   });
 

@@ -33,7 +33,7 @@
   align-items: center;
   gap: 8px;
 }
-.target {
+.layout [data-line-target] {
   background: var(--accent-tint);
 }
 .scroll {

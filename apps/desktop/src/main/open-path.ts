@@ -1,8 +1,9 @@
 import { closeSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, extname } from 'node:path';
+import { basename, dirname, extname, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ResultOf } from '@sessionhub/protocol';
 import { launchEditor } from '@sessionhub/daemon/editor';
+import type { OpenPlace } from '../shared/bridge.ts';
 import { isHtmlFile, usesDesktopViewer } from '../shared/viewer.ts';
 
 // Source files go only to the configured editor. A desktop association can run a script.
@@ -120,6 +121,20 @@ export function browserAddress(path: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Opens a file with the opener of `place`. Rejects when the file did not open. */
+export async function openInPlace(
+  place: OpenPlace,
+  path: string,
+  open: Record<OpenPlace, (target: string) => Promise<void> | void>,
+): Promise<void> {
+  if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('The path is not absolute.');
+  if (place === 'folder') return open.folder(path);
+  if (place === 'editor') return open.editor(path);
+  const address = browserAddress(path);
+  if (!address) throw new Error(`${path} is not an HTML file.`);
+  await open.browser(address);
 }
 
 export async function openInEditor(

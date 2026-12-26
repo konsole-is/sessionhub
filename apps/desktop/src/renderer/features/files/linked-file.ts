@@ -44,21 +44,26 @@ export async function changedFiles(
     );
 }
 
-/** The file at `path`, from the folder of the session. Null when there is none to open. */
+/** Where the file at `path` is, from the folder of the session. Null when there is none to open. */
+export async function locateFile(sessionId: string, path: string): Promise<FileLocation | null> {
+  try {
+    return (await request('files.locate', { sessionId, paths: [path], outside: true }))[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** As `locateFile`, with whether the Changes tab lists the file. */
 export async function findFile(
   client: QueryClient,
   sessionId: string,
   path: string,
   line: number | null = null,
 ): Promise<FileLink | null> {
-  try {
-    const [location] = await request('files.locate', { sessionId, paths: [path], outside: true });
-    if (!location) return null;
-    const changed = !location.outside && (await changedFiles(client, sessionId))(location);
-    return { ...location, line, changed };
-  } catch {
-    return null;
-  }
+  const location = await locateFile(sessionId, path);
+  if (!location) return null;
+  const changed = !location.outside && (await changedFiles(client, sessionId))(location);
+  return { ...location, line, changed };
 }
 
 export interface FileChoice {

@@ -11,7 +11,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { browserAddress, openInEditor, openTarget, projectReference } from './open-path.ts';
+import {
+  browserAddress,
+  openInEditor,
+  openInPlace,
+  openTarget,
+  projectReference,
+} from './open-path.ts';
 
 const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
@@ -132,6 +138,34 @@ describe('browserAddress', () => {
     symlinkSync(file('run.sh.txt'), link);
     for (const path of [file('notes-2.md'), folder('site.html'), join(dir, 'gone.html'), link])
       expect(browserAddress(path)).toBeNull();
+  });
+});
+
+describe('openInPlace', () => {
+  const openers = () => ({ folder: vi.fn(), editor: vi.fn(), browser: vi.fn() });
+
+  it('opens the file only in the place that the owner chose', async () => {
+    const page = file('place.html');
+    for (const place of ['folder', 'editor', 'browser'] as const) {
+      const open = openers();
+      await openInPlace(place, page, open);
+      expect(open[place]).toHaveBeenCalledExactlyOnceWith(
+        place === 'browser' ? browserAddress(page) : page,
+      );
+      for (const [other, opener] of Object.entries(open))
+        if (other !== place) expect(opener).not.toHaveBeenCalled();
+    }
+  });
+
+  it('rejects when the file does not open', async () => {
+    const open = openers();
+    open.editor.mockRejectedValue(new Error('the editor command is empty'));
+    const notes = file('place.md');
+    await expect(openInPlace('editor', notes, open)).rejects.toThrow('the editor command is empty');
+    await expect(openInPlace('browser', notes, open)).rejects.toThrow('is not an HTML file');
+    await expect(openInPlace('folder', 'place.md', open)).rejects.toThrow('not absolute');
+    expect(open.browser).not.toHaveBeenCalled();
+    expect(open.folder).not.toHaveBeenCalled();
   });
 });
 

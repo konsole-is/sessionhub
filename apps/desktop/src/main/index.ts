@@ -37,7 +37,7 @@ import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { browserAddress, openInEditor, openTarget, projectReference } from './open-path.ts';
+import { openInEditor, openInPlace, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { lookAgain } from './look-again.ts';
 import { restartDaemon } from './restart-daemon.ts';
@@ -349,8 +349,8 @@ function handle<A extends unknown[]>(
   });
 }
 
-/** Answers a speech call with its result, or with the message of its error. */
-async function speechReply(work: () => unknown): Promise<unknown> {
+/** Answers a call with its result, or with the message of its error. */
+async function messageReply(work: () => unknown): Promise<unknown> {
   try {
     return { ok: true, result: await work() };
   } catch (error) {
@@ -366,15 +366,17 @@ function speechModel(model: unknown): SpeechModelId {
 function registerSpeech(speech: SpeechService): void {
   const userData = app.getPath('userData');
   handle(channels.speechStart, (event, model: unknown, request: number) =>
-    speechReply(() => speech.start(event.sender, speechModel(model), request)),
+    messageReply(() => speech.start(event.sender, speechModel(model), request)),
   );
-  handle(channels.speechCancel, (event) => speechReply(() => speech.forgetSender(event.sender.id)));
-  handle(channels.speechListModels, () => speechReply(() => listModels(userData)));
+  handle(channels.speechCancel, (event) =>
+    messageReply(() => speech.forgetSender(event.sender.id)),
+  );
+  handle(channels.speechListModels, () => messageReply(() => listModels(userData)));
   handle(channels.speechDeleteModel, (_event, model: unknown) =>
-    speechReply(() => deleteModel(userData, speechModel(model))),
+    messageReply(() => deleteModel(userData, speechModel(model))),
   );
   handle(channels.speechRequestMicrophone, () =>
-    speechReply(() =>
+    messageReply(() =>
       process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : true,
     ),
   );
@@ -483,10 +485,13 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   handle(channels.openUrl, async (_event, url: string) => {
     if (/^https?:\/\//.test(url)) await shell.openExternal(url);
   });
-  const editFile = async (page: number, path: string, line?: number) => {
+  const startEditor = async (page: number, path: string, line?: number) => {
+    const { editor } = await connection.request('config.get', {}, page);
+    await openInEditor(editor, path, pathReady, line);
+  };
+  const editFile = async (page: number, path: string) => {
     try {
-      const { editor } = await connection.request('config.get', {}, page);
-      await openInEditor(editor, path, pathReady, line);
+      await startEditor(page, path);
     } catch (error) {
       dialog.showErrorBox('Could not open the editor', String(error));
     }
@@ -500,19 +505,14 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
     else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
     else if (target?.action === 'open') await shell.openPath(target.path);
   });
-  handle(
-    channels.openPathIn,
-    async (event, place: OpenPlace, path: string, line: number | undefined) => {
-      if (typeof path !== 'string' || !isAbsolute(path)) return;
-      if (place === 'folder') shell.showItemInFolder(path);
-      else if (place === 'editor')
-        await editFile(event.sender.id, path, Number.isInteger(line) ? line : 1);
-      else if (place === 'browser') {
-        const address = browserAddress(path);
-        if (address) await shell.openExternal(address);
-        else dialog.showErrorBox('Could not open the browser', `${path} is not an HTML file.`);
-      }
-    },
+  handle(channels.openPathIn, (event, place: OpenPlace, path: string, line: number | undefined) =>
+    messageReply(() =>
+      openInPlace(place, path, {
+        folder: (path) => shell.showItemInFolder(path),
+        editor: (path) => startEditor(event.sender.id, path, Number.isInteger(line) ? line : 1),
+        browser: (address) => shell.openExternal(address),
+      }),
+    ),
   );
   handle(channels.openPanel, () => showPanel());
   handle(channels.openMain, () => void showMain());
