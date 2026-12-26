@@ -1796,6 +1796,30 @@ async function delayRefresh<T>(send: () => Promise<T>, during: () => Promise<unk
 }
 
 it.skipIf(process.platform === 'win32')(
+  'reports refused Gemini messages and answers as unqueued',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    const invalid = 'bad\0input';
+    const label = { from: 'owner', purpose: 'answer' } as const;
+    expect(daemon.sessions.sendToAgent(a.id, invalid, { label })).toBe(false);
+    expect(await daemon.sessions.deliverToAgent(a.id, invalid, { label })).toBe(false);
+    expect(
+      daemon.sessions.sendToAgent(a.id, 'Canceled', { label, signal: AbortSignal.abort() }),
+    ).toBe(false);
+    daemon.store.updateSession(a.id, {
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions: [invalid, 'main'],
+    });
+    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
+    expect(a.session().attention).toBe('Which branch?');
+    expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
   'does not count a queued answer as a working turn before handoff',
   async () => {
     const a = await start();

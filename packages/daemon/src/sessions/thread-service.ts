@@ -553,8 +553,7 @@ export class ThreadService {
             });
             continue;
           }
-          // The agent still owes an answer to the text that it got, and that answer would
-          // count for this edit too. The edit waits until then.
+          // Replies name only the thread, so wait for the earlier answer before sending an edit.
           if ((entry.kind === 'comment' || entry.kind === 'review') && this.get(threadId).fix)
             continue;
           const quote = this.entryText(item, entry);
@@ -1208,8 +1207,12 @@ export class ThreadService {
       // markRead and touch settle the session, so the question goes first.
       if (!discussing) this.store.clearHostQuestion(key, ref!);
       // An edit after the text that the agent got still waits.
-      if (entry === 'comment' || entry === 'review')
-        this.reviews.markRead(key, [host!.threadId], quote?.at);
+      if (
+        (entry === 'comment' || entry === 'review') &&
+        quote &&
+        this.reviews.matchesFeedback(key, host!.threadId, quote)
+      )
+        this.reviews.markRead(key, [host!.threadId], quote.at);
       else this.reviews.touch(key);
     }
     if (thread.fix && host) {
@@ -1259,7 +1262,7 @@ export class ThreadService {
             key,
             entry === 'conflict' ? 'conflict' : host.threadId,
             entry ? null : host.threadId,
-            entry === 'comment' ? quote?.at : undefined,
+            entry === 'comment' || entry === 'review' ? quote : undefined,
           );
         }
         if (completed || posting.posted === 0) this.store.updateThread(threadId, { fix: false });

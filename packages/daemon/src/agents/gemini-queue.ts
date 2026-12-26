@@ -204,14 +204,17 @@ export class GeminiQueue {
     return { id, purpose: label.purpose, count: queue.length, state };
   }
 
-  enqueue(sessionId: string, input: string | string[], options: SendOptions): Promise<boolean> {
+  /** Null means the queue refused the message. A queued delivery settles later. */
+  enqueue(
+    sessionId: string,
+    input: string | string[],
+    options: SendOptions,
+  ): Promise<boolean> | null {
     const texts = typeof input === 'string' ? [input] : input;
     const { signal } = options;
-    if (!texts.length || this.abort.signal.aborted || signal?.aborted)
-      return Promise.resolve(false);
+    if (!texts.length || this.abort.signal.aborted || signal?.aborted) return null;
     const id = randomUUID();
-    if (!texts.every((text) => fitsGeminiMessage(text, options.label, id)))
-      return Promise.resolve(false);
+    if (!texts.every((text) => fitsGeminiMessage(text, options.label, id))) return null;
     const session = this.store.getSession(sessionId)!;
     const guarded = !!(options.ready || options.canSubmit || signal || options.beforeSubmit);
     let queue = this.read(sessionId);

@@ -1231,8 +1231,8 @@ export class Store {
     return new Map(rows.map((row) => [row.ref as string, row.opened_at as number]));
   }
 
-  clearConflictMark(key: string): void {
-    this.db.prepare("DELETE FROM host_item_marks WHERE key = ? AND entry_id = 'conflict'").run(key);
+  clearHostItemMark(key: string, id: string): void {
+    this.db.prepare('DELETE FROM host_item_marks WHERE key = ? AND entry_id = ?').run(key, id);
   }
 
   closeDiscussion(key: string, ref: string): void {

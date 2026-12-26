@@ -2424,6 +2424,54 @@ it('leaves oversized Gemini feedback for the owner and delivers smaller entries'
   expect(store.hostSends().get(KEY)).toContain('IC_small');
 });
 
+it.each(['review', 'comment'] as const)(
+  'keeps a same-time %s edit due when the earlier text is answered before or after the edit',
+  async (kind) => {
+    const { autoFix, settings, add, addReviews, store, threads, typed, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const id = 'feedback';
+    const original = review(id, 'erin', 'First version.');
+    const note = comment(id, 'erin', original.body);
+    const read = (body: string) =>
+      kind === 'review' ? addReviews({ reviews: [{ ...original, body }] }) : add({ ...note, body });
+    await read(original.body);
+    await autoFix.run();
+    const threadId = store.findHostThread('A', id)!;
+    await read('Second version.');
+    await threads.agentReply('A', threadId, 'Answered the first version.', true);
+    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
+    await autoFix.run();
+    expect(typed()).toContain('Second version.');
+    await threads.agentReply('A', threadId, 'Answered the second version.', true);
+    expect(reviews.gitView('A').items[0]!.autoFixed.map((fix) => fix.id)).toContain(id);
+    await read('Third version.');
+    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
+    await autoFix.run();
+    expect(typed()).toContain('Third version.');
+    await read('Third version.');
+    await autoFix.run();
+    expect(typed().match(/Third version\./g)).toHaveLength(1);
+  },
+);
+
+it('delivers an edit to a previously sent inline comment once', async () => {
+  const { autoFix, settings, addReviews, typed } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  const thread = reviewThread('T_edit', null, 'erin', 'First version.');
+  await addReviews({ threads: [thread] });
+  await autoFix.run();
+  expect(typed()).toContain('First version.');
+  const original = thread.comments[0]!;
+  const edited = { ...original, body: 'Second version.', editedAt: original.createdAt + 1000 };
+  for (let poll = 0; poll < 2; poll++) {
+    await addReviews({ threads: [{ ...thread, comments: [edited] }] });
+    await autoFix.run();
+  }
+  expect(typed().match(/Second version\./g)).toHaveLength(1);
+});
+
 it('drops an edited review summary before submission on the same head', async () => {
   const { autoFix, settings, addReviews, sessions, store } = await setup();
   settings.reviews.autoFix = true;

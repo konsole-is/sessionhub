@@ -403,24 +403,39 @@ export class ReviewService {
     }
     const viewer = this.viewers.get(host.id);
     const marks = this.store.hostItemMarks().get(member.key) ?? new Map<string, number>();
-    // Auto-fix sends from the stored read, so a comment that changed since that read is a
-    // revision that it neither sent nor skipped.
-    const editedBefore = new Map(previous?.detail?.comments.map((c) => [c.id, c.editedAt]));
-    for (const comment of read.detail.comments) {
-      const before = editedBefore.get(comment.id);
-      if (before !== undefined && comment.editedAt !== before) {
-        this.store.removeHostSend(member.key, comment.id);
-        // A fix answered the earlier text.
-        this.store.removeHostFix(member.key, comment.id);
+    const options = this.waitingOptions(member.key);
+    const waitingBefore =
+      viewer && previous?.baselined && previous.detail
+        ? waitingEntries(previous.detail, viewer, marks, options)
+        : [];
+    // Auto-fix sent or skipped the stored text. The host can return an edit with
+    // the same timestamp.
+    const edited = (id: string) => {
+      this.store.removeHostSend(member.key, id);
+      // A fix answered the earlier text.
+      this.store.removeHostFix(member.key, id);
+      this.store.clearHostItemMark(member.key, id);
+      marks.delete(id);
+      options.sent.delete(id);
+    };
+    const checkComments = (before: HostComment[], after: HostComment[]) => {
+      const prior = new Map(before.map((comment) => [comment.id, comment]));
+      for (const comment of after) {
+        const old = prior.get(comment.id);
+        if (old && (old.editedAt !== comment.editedAt || old.body !== comment.body))
+          edited(comment.id);
       }
-    }
-    if (read.kind === 'pr' && previous?.detail && 'reviews' in previous.detail) {
-      const prior = new Map(previous.detail.reviews.map((review) => [review.id, review.body]));
+    };
+    const previousDetail = previous?.detail;
+    if (previousDetail) checkComments(previousDetail.comments, read.detail.comments);
+    if (read.kind === 'pr' && previousDetail && 'reviews' in previousDetail) {
+      checkComments(
+        previousDetail.threads.flatMap((t) => t.comments),
+        read.detail.threads.flatMap((t) => t.comments),
+      );
+      const prior = new Map(previousDetail.reviews.map((review) => [review.id, review.body]));
       for (const review of read.detail.reviews) {
-        if (prior.has(review.id) && prior.get(review.id) !== review.body) {
-          this.store.removeHostSend(member.key, review.id);
-          this.store.removeHostFix(member.key, review.id);
-        }
+        if (prior.has(review.id) && prior.get(review.id) !== review.body) edited(review.id);
       }
     }
     if (viewer && previous?.detail && read.kind === 'pr') {
@@ -436,14 +451,9 @@ export class ReviewService {
         }
       }
     }
-    const options = this.waitingOptions(member.key);
-    const waitingBefore =
-      viewer && previous?.baselined && previous.detail
-        ? waitingEntries(previous.detail, viewer, marks, options)
-        : [];
     if (read.kind === 'pr' && read.detail.mergeable === 'clean') {
       // A future conflict is new, even if the owner is still discussing the previous one.
-      this.store.clearConflictMark(member.key);
+      this.store.clearHostItemMark(member.key, 'conflict');
       this.store.removeHostSend(member.key, 'conflict');
       if (!this.store.hasDiscussion(member.key, 'conflict'))
         this.store.clearHostQuestion(member.key, 'conflict');
@@ -819,16 +829,16 @@ export class ReviewService {
   }
 
   /** The reopens, sends and questions of the item `key`, and the kinds that wait. */
-  private waitingOptions(key: string): WaitingOptions {
+  private waitingOptions(key: string) {
     return {
       reopened: reopenedOf(this.store.hostFixes().get(key)),
       waits: this.config().reviews.waits,
       waitingBots: this.config().reviews.waitingBots,
       botReviewsFrom: Number(this.store.value('botReviewsFrom')),
-      sent: this.store.hostSends().get(key) ?? new Set(),
+      sent: this.store.hostSends().get(key) ?? new Set<string>(),
       discussions: this.store.discussions(key),
       questions: this.store.hostQuestions().get(key) ?? new Map(),
-    };
+    } satisfies WaitingOptions;
   }
 
   async withManualRequest<T>(
@@ -1358,21 +1368,18 @@ export class ReviewService {
     await this.reread(member, host);
   }
 
+  matchesFeedback(key: string, entryId: string, quote: Message): boolean {
+    const current = entrySnapshot(this.store.hostItems().get(key)?.detail, entryId);
+    return current?.body === quote.body && current.at === quote.at;
+  }
+
   /**
-   * Records that the session fixed the entry `entryId` of the item `key` on its own, so that
-   * it shows as Auto-fixed until the owner reviews it. When the session fixed the comment
-   * text of the time `answeredAt`, and the comment changed after that, it records nothing.
+   * Shows the entry as Auto-fixed until the owner reviews it. Pass the original
+   * quote for comments and reviews so a reply leaves any newer text waiting.
    */
-  recordFix(key: string, entryId: string, threadId: string | null, answeredAt?: number): void {
-    const comment = this.store
-      .hostItems()
-      .get(key)
-      ?.detail?.comments.find((c) => c.id === entryId);
-    const changed =
-      answeredAt !== undefined &&
-      comment !== undefined &&
-      (comment.editedAt ?? comment.createdAt) > answeredAt;
-    if (!changed) this.store.recordHostFix(key, entryId, threadId, Date.now());
+  recordFix(key: string, entryId: string, threadId: string | null, quote?: Message): void {
+    if (!quote || this.matchesFeedback(key, entryId, quote))
+      this.store.recordHostFix(key, entryId, threadId, Date.now());
     const member = this.memberOf(key);
     if (member) this.settle(member);
   }

@@ -1021,8 +1021,8 @@ it('refuses messages that cannot fit in a launch argument before staging the bat
   const rejected = queue.enqueue(sessionId, ['ok', 'é'.repeat(75 * 1024)], { label, beforeSubmit });
   await queue.settle();
   expect(beforeSubmit).not.toHaveBeenCalled();
-  expect(await rejected).toBe(false);
-  expect(await queue.enqueue(sessionId, 'bad\0input', { label })).toBe(false);
+  expect(rejected).toBeNull();
+  expect(queue.enqueue(sessionId, 'bad\0input', { label })).toBeNull();
   expect(await queue.enqueue(sessionId, 'normal', { label })).toBe(true);
   expect(send).toHaveBeenCalledOnce();
   expect(queue.pending(sessionId)).toBeUndefined();
