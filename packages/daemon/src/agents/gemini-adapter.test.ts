@@ -544,27 +544,34 @@ it.each(['idle', 'working', 'permission'])(
   },
 );
 
+async function startHiddenSender(sessionId: string) {
+  const program = join(home, 'agy');
+  const original = readFileSync(program);
+  const pidFile = join(home, 'sender.pid');
+  writeProgram(
+    home,
+    'agy',
+    'if [ "$1" = server ]; then printf "Status: running\\nMode: local\\nAuth: ok\\n"; exit; fi\necho $$ > "$HOME/sender.pid"\nexec sleep 60',
+  );
+  const onSubmitted = vi.fn();
+  expect(
+    daemon.sessions.sendToAgent(sessionId, 'Follow up', {
+      label: { from: 'owner', purpose: 'comment' },
+      onSubmitted,
+    }),
+  ).toBe(true);
+  await waitFor(() => existsSync(pidFile));
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  writeFileSync(program, original);
+  return { pid, onSubmitted };
+}
+
 it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
   'closes the hidden Gemini sender and requires fresh status before %s',
   async (action) => {
     const a = await start();
     await a.status('a');
-    const pidFile = join(home, 'sender.pid');
-    writeProgram(
-      home,
-      'agy',
-      'if [ "$1" = server ]; then printf "Status: running\\nMode: local\\nAuth: ok\\n"; exit; fi\necho $$ > "$HOME/sender.pid"\nexec sleep 60',
-    );
-    const onSubmitted = vi.fn();
-    expect(
-      daemon.sessions.sendToAgent(a.id, 'Follow up', {
-        label: { from: 'owner', purpose: 'comment' },
-        onSubmitted,
-      }),
-    ).toBe(true);
-    await waitFor(() => existsSync(pidFile));
-    const pid = Number(readFileSync(pidFile, 'utf8'));
-
+    const { pid, onSubmitted } = await startHiddenSender(a.id);
     const close = () =>
       action === 'stop' ? daemon.sessions.stop(a.id) : daemon.sessions.archive(a.id, 'archive');
     await expect(close()).rejects.toThrow(/Antigravity/);
@@ -575,6 +582,35 @@ it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
     await a.status('a');
     await close();
     expect(a.session().state).toBe(action === 'stop' ? 'ended' : 'archived');
+  },
+);
+
+it.skipIf(process.platform === 'win32').each(['received', 'pending'])(
+  'requires fresh status when Gemini reconnects during delivery (idle report %s)',
+  async (report) => {
+    const a = await start();
+    await a.status('a');
+    const { pid } = await startHiddenSender(a.id);
+    daemon.host.kill(a.terminal.id);
+    await waitFor(() => a.session().needsReopen);
+    await daemon.sessions.reopen(a.id);
+    const resumed = await waitForLaunch(a.id);
+    const archive = () => daemon.sessions.archive(a.id, 'archive');
+    expect(isAlive(pid)).toBe(true);
+    if (report === 'pending') {
+      await delayRefresh(
+        () => resumed.status('a'),
+        () => expect(archive()).rejects.toThrow(/Antigravity/),
+      );
+    } else await resumed.status('a');
+
+    await expect(archive()).rejects.toThrow(/Antigravity/);
+    expect(isAlive(pid)).toBe(false);
+    expect(daemon.host.isAlive(resumed.terminal.id)).toBe(true);
+    expect(daemon.sessions.geminiMessages.pending(a.id)?.state).toBe('uncertain');
+    await resumed.status('a');
+    await archive();
+    expect(a.session().state).toBe('archived');
   },
 );
 

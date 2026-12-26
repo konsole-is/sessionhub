@@ -286,7 +286,8 @@ export class GeminiAdapter {
     try {
       return await sendToGemini(delivery);
     } finally {
-      invalidateIdle(launch);
+      for (const client of this.launches.values())
+        if (client.sessionId === launch.sessionId) invalidateIdle(client);
     }
   }
 
