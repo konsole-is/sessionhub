@@ -514,16 +514,30 @@ for (const [shell, rc, setup] of [
   );
 }
 
-it('leaves automatic messages out of the visible terminal', async () => {
-  const a = await start();
-  await a.status('a');
-  const sent = daemon.sessions.sendToAgent(a.id, 'CI feedback', {
-    label: { from: 'sessionhub', purpose: 'CI' },
-  });
-  expect(sent).toBe(process.platform !== 'win32');
-  const terminal = daemon.sessions.agentTerminal(a.id)!;
-  expect(daemon.host.buffer(terminal.id)).not.toContain('CI feedback');
-});
+it.each(['idle', 'working', 'permission'])(
+  'leaves automatic messages out of the visible terminal while %s',
+  async (state) => {
+    const a = await start();
+    await a.status('a');
+    if (state !== 'idle') {
+      await invoke('a');
+      await a.status('a', {
+        agent_state: state === 'permission' ? 'tool_use' : 'working',
+        tool_confirmation_pending: state === 'permission',
+      });
+    }
+    if (state === 'working') daemon.host.write(a.terminal.id, 'unfinished draft');
+    if (state === 'permission') expect(a.session().attentionKind).toBe('permission');
+    const write = vi.spyOn(daemon.host, 'write');
+    const sent = await daemon.sessions.deliverToAgent(a.id, 'CI feedback', {
+      label: { from: 'sessionhub', purpose: 'CI' },
+    });
+    expect(sent).toBe(process.platform !== 'win32');
+    if (sent) expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('CI feedback');
+    expect(write).not.toHaveBeenCalled();
+    if (state === 'permission') expect(a.session().attentionKind).toBe('permission');
+  },
+);
 
 it.skipIf(process.platform === 'win32')(
   'resumes pending Gemini messages only on the original conversation',

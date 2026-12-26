@@ -46,7 +46,8 @@ export function entrySnapshot(
   if (!detail || ref === 'conflict') return;
   if ('reviews' in detail) {
     const review = detail.reviews.find((r) => r.id === ref);
-    if (review) return { at: review.submittedAt, body: review.body };
+    if (review && !review.retainedForDiscussion)
+      return { at: review.submittedAt, body: review.body };
     const thread = detail.threads.find((t) => t.id === ref);
     if (thread) {
       const last = thread.comments.at(-1);
@@ -59,7 +60,8 @@ export function entrySnapshot(
     }
   }
   const comment = detail.comments.find((c) => c.id === ref);
-  if (comment) return { at: comment.editedAt ?? comment.createdAt, body: comment.body };
+  if (comment && !comment.retainedForDiscussion)
+    return { at: comment.editedAt ?? comment.createdAt, body: comment.body };
 }
 
 /** What changes which entries wait for the owner, besides the read marks. */
@@ -166,7 +168,9 @@ export function waitingEntries(
 ): WaitingEntry[] {
   const own = (login: string) => login.toLowerCase() === viewer.toLowerCase();
   const waits = (comment: HostComment) =>
-    !own(comment.author.login) && !isRead(marks, comment.id, comment.editedAt);
+    !comment.retainedForDiscussion &&
+    !own(comment.author.login) &&
+    !isRead(marks, comment.id, comment.editedAt);
   const bots = new Set((options.waitingBots ?? []).map((login) => login.toLowerCase()));
   const entries: WaitingEntry[] = detail.comments
     .filter(
@@ -182,7 +186,12 @@ export function waitingEntries(
     }));
   if ('threads' in detail) {
     for (const review of detail.reviews) {
-      if (own(review.author.login) || isRead(marks, review.id, null)) continue;
+      if (
+        review.retainedForDiscussion ||
+        own(review.author.login) ||
+        isRead(marks, review.id, null)
+      )
+        continue;
       if (review.author.bot && review.submittedAt < (options.botReviewsFrom ?? 0)) continue;
       entries.push({
         kind: 'review',

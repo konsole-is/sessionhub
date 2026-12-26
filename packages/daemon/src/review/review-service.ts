@@ -1668,7 +1668,9 @@ function retainDiscussions(
   if (!previous || !open?.size) return detail;
   const retain = <T extends { id: string }>(fresh: T[], old: T[], at: (entry: T) => number) => {
     const ids = new Set(fresh.map((entry) => entry.id));
-    const missing = old.filter((entry) => open.has(entry.id) && !ids.has(entry.id));
+    const missing = old
+      .filter((entry) => open.has(entry.id) && !ids.has(entry.id))
+      .map((entry) => ({ ...entry, retainedForDiscussion: true }));
     return missing.length ? [...missing, ...fresh].sort((a, b) => at(a) - at(b)) : fresh;
   };
   const comments = retain(detail.comments, previous.comments, (comment) => comment.createdAt);

@@ -2376,3 +2376,37 @@ it.each(['thread', 'comment'])(
     expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
   },
 );
+
+it.each(['comment', 'review'] as const)(
+  'keeps a deleted %s visible for discussion but cancels its queued fix',
+  async (kind) => {
+    const { threads, sessions, add, addReviews, waiting, store } = await setup();
+    const id = 'withdrawn';
+    if (kind === 'comment') await add(comment(id, 'erin', 'Fix this.'));
+    else await addReviews({ reviews: [review(id, 'erin', 'Fix this.')] });
+    store.openDiscussion(KEY, id, Date.now());
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind, id },
+      body: '',
+      fix: true,
+    });
+    await opening.promise;
+    await add();
+    resume.resolve();
+    await expect(request).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    expect(waiting()).toContainEqual(expect.objectContaining({ id, discussion: true }));
+  },
+);

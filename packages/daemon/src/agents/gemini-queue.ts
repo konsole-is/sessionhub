@@ -345,7 +345,7 @@ export class GeminiQueue {
       id,
       ...(discussion && { discussion: this.discussion(discussion) }),
       pending: this.store.pendingComment(id),
-      wasResolved: id > 0 && !discussion && this.store.getThread(id)?.resolved === true,
+      wasResolved: id > 0 && this.store.getThread(id)?.resolved === true,
     };
   }
 

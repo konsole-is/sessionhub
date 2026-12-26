@@ -1101,3 +1101,35 @@ it.each([true, false])(
     expect(restarted.pending(sessionId)).toBeUndefined();
   },
 );
+
+it('retries a new fix on a previously resolved host comment after restart', async () => {
+  const { queue, send, status, store, open } = setup();
+  const id = store.createThread({
+    sessionId,
+    root: '/r',
+    path: 'x',
+    fromLine: 1,
+    toLine: 1,
+    resolved: true,
+  });
+  const detail = prRead().detail;
+  const ref = detail.comments[0]!.id;
+  store.saveHostItem('repo', { kind: 'pr', title: 'PR', fetchedAt: 1, final: false, detail });
+  store.openDiscussion('repo', ref, 5);
+  send.mockResolvedValueOnce(false);
+  void queue.enqueue(sessionId, 'Fix this again.', {
+    label,
+    commentId: id,
+    discussion: { key: 'repo', ref },
+    beforeSubmit: () =>
+      store.setPendingComment(id, { key: 'repo', ref, askedAt: null, body: 'Fix this again.' }),
+  });
+  await queue.settle();
+  await queue.stop();
+  writeFileSync(status.transcriptPath, '{}\n');
+  const restarted = open();
+  restarted.retry(sessionId, restarted.pending(sessionId)!.id);
+  await restarted.settle();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1]![0].id).toBe(send.mock.calls[0]![0].id);
+});
