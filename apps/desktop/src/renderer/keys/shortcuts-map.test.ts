@@ -396,8 +396,13 @@ describe('keyFromEvent', () => {
 describe('the zoom keys', () => {
   it('leave a key alone that the owner gave to another action', () => {
     const press = key({ key: '0', code: 'Digit0', ctrlKey: true });
-    for (const id of ['stop', 'letterStop'] as const)
-      expect(matchShortcut(buildShortcutMap({ [id]: 'Mod+0' }, 'other'), press)).toBe(id);
+    for (const id of ['stop', 'letterStop'] as const) {
+      const map = buildShortcutMap({ [id]: 'Mod+0' }, 'other');
+      expect(matchShortcut(map, press)).toBe(id);
+      // The app then shows no key for the reset of the zoom.
+      expect(map.has('zoomReset')).toBe(false);
+      expect(map.has('zoomIn')).toBe(true);
+    }
   });
 
   const linux = buildShortcutMap({}, 'other');

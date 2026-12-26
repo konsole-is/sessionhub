@@ -105,16 +105,15 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string 
     pushToTalk: platform === 'mac' ? 'Ctrl+Alt+V' : 'Alt+V',
     prompts: platform === 'mac' ? 'Ctrl+Alt+P' : 'Alt+P',
     resizePane: 'Mod+Shift+R',
+    zoomIn: 'Mod+Plus',
+    zoomOut: 'Mod+Minus',
+    zoomReset: 'Mod+0',
     letterTerminal: null,
     letterRename: null,
     letterStop: null,
     letterArchive: null,
     letterEditor: null,
     letterExternal: null,
-    // Last, because the first match wins: an owner can have one of these keys on another action.
-    zoomIn: 'Mod+Plus',
-    zoomOut: 'Mod+Minus',
-    zoomReset: 'Mod+0',
   };
 }
 
@@ -236,13 +235,17 @@ function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
   return key.ctrl || key.mod || key.alt ? null : 'modifier';
 }
 
+// These defaults came later than the others, so an owner can already have the key on another action.
+const yieldingDefaults: ShortcutId[] = ['switchPanel', 'zoomIn', 'zoomOut', 'zoomReset'];
+
 /**
  * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts`
  * entry given as overrides. An override of null turns that shortcut off. The map ignores an
  * unknown action name, a value that is neither a string nor null, a key that `parseKey` cannot
  * read, Escape, Enter, Tab or a plain arrow for a single key, a key without any modifier for a
  * move, and a key without Ctrl, Mod or Alt for an action other than a single key or a move.
- * Back also accepts Shift+Backspace. A rejected override leaves the default in place.
+ * Back also accepts Shift+Backspace. A rejected override leaves the default in place. The panel
+ * and the zoom keys are off when their default is the key of another action.
  */
 export function buildShortcutMap(
   overrides: Record<string, unknown>,
@@ -262,11 +265,11 @@ export function buildShortcutMap(
     const key = text === null ? null : parseKey(text);
     if (text !== null && key) map.set(id, { text, key: platformKey(key, platform) });
   }
-  const panel = map.get('switchPanel');
-  if (panel && !Object.hasOwn(overrides, 'switchPanel')) {
-    for (const [id, entry] of map) {
-      if (id !== 'switchPanel' && sameParsedKey(entry.key, panel.key)) map.delete('switchPanel');
-    }
+  for (const name of yieldingDefaults) {
+    const own = map.get(name);
+    if (!own || Object.hasOwn(overrides, name)) continue;
+    for (const [id, { key }] of map)
+      if (id !== name && sameParsedKey(key, own.key)) map.delete(name);
   }
   return map;
 }
