@@ -1010,7 +1010,7 @@ export class ThreadService {
       const detail = () => (key ? this.store.hostItems().get(key)?.detail : undefined);
       const head = detail();
       const current = () => {
-        if (ready && !ready()) return false;
+        if ((manual && !manual.current()) || (ready && !ready())) return false;
         if (!head || !('headRefOid' in head)) return true;
         const latest = detail();
         if (!latest || !('headRefOid' in latest) || latest.headRefOid !== head.headRefOid)

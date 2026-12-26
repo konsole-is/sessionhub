@@ -69,6 +69,7 @@ const waitingLook = (count: number) =>
 type HostReach = Omit<HostState, 'host' | 'hostName'>;
 
 export interface ManualRequest {
+  current(): boolean;
   beforeSubmit(): void;
   onInboxRejected(): void;
 }
@@ -794,6 +795,7 @@ export class ReviewService {
     this.manualRequests.add(request);
     try {
       return await send({
+        current: () => !request.closed,
         beforeSubmit: () => {
           if (request.closed) return;
           if (!this.store.hasDiscussion(key, ref)) {
@@ -827,7 +829,17 @@ export class ReviewService {
   canRetryFeedback(sessionId: string, requests: PendingComment[]) {
     const session = this.store.getSession(sessionId);
     const settings = this.config().reviews;
-    if (!session || !settings.autoFix || !takesInput(session, settings.sendWhen)) return false;
+    if (!session) return false;
+    if (
+      !settings.autoFix ||
+      !takesInput(session, settings.sendWhen) ||
+      requests.some(
+        (request) =>
+          !('local' in request) &&
+          !this.readThisRun.has('key' in request ? request.key : request.privateAnswer.key),
+      )
+    )
+      return 'wait' as const;
     const candidates = this.candidates();
     return (
       requests.length > 0 &&

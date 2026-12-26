@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { RpcError, type Overview } from '@sessionhub/protocol';
 import type { SendOptions } from '../sessions/session-service.ts';
 import type { PendingComment, Store } from '../store/store.ts';
+import { noteDelivery } from '../projects/change-notes.ts';
+import { ProjectUpdates } from '../projects/project-updates.ts';
 import { acceptedByGemini, sendToGemini } from './gemini-inbox.ts';
 import { labelled, type MessageLabel } from './message-label.ts';
 
@@ -13,7 +15,8 @@ interface Message {
   texts: string[];
   label: MessageLabel;
   guarded: boolean;
-  ciResults?: string[];
+  ciResult?: SendOptions['ciResult'];
+  projectNote?: ReturnType<NonNullable<SendOptions['projectNote']>>;
   autoFix?: Array<{ id: number; pending: PendingComment; head: string | null | undefined }>;
   comment?: {
     id: number;
@@ -57,7 +60,7 @@ export class GeminiQueue {
   private readonly env: NodeJS.ProcessEnv;
   private readonly confirmComment: ((id: number, pending: PendingComment) => void) | undefined;
   private readonly canRetryFeedback:
-    ((sessionId: string, requests: PendingComment[]) => boolean) | undefined;
+    ((sessionId: string, requests: PendingComment[]) => boolean | 'wait') | undefined;
   private readonly submit: typeof sendToGemini;
   private readonly listeners = new Map<string, Listener>();
   private readonly reschedule = new Set<string>();
@@ -71,7 +74,7 @@ export class GeminiQueue {
     env: NodeJS.ProcessEnv,
     submit = sendToGemini,
     confirmComment?: (id: number, pending: PendingComment) => void,
-    canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean,
+    canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait',
   ) {
     this.store = store;
     this.binding = binding;
@@ -83,13 +86,22 @@ export class GeminiQueue {
   }
 
   pendingCi(sessionId: string) {
-    return this.read(sessionId).find((m) => m.ciResults && m.attempted)?.ciResults;
+    return this.read(sessionId).find((m) => m.ciResult && m.attempted)?.ciResult;
+  }
+
+  private needsProducer(message: Message) {
+    return (
+      message.guarded &&
+      !message.comment &&
+      !message.autoFix &&
+      !message.projectNote &&
+      !this.listeners.has(message.id)
+    );
   }
 
   private read(sessionId: string): Message[] {
     const queue: Message[] = JSON.parse(this.store.value('gemini-messages:' + sessionId) ?? '[]');
-    const waiting = (m: Message) =>
-      Number(m.guarded && !m.comment && !m.autoFix && !this.listeners.has(m.id));
+    const waiting = (m: Message) => Number(this.needsProducer(m));
     return queue.sort((a, b) => waiting(a) - waiting(b));
   }
 
@@ -105,15 +117,14 @@ export class GeminiQueue {
     const queue = this.read(sessionId);
     const message = queue[0];
     if (!message) return;
-    const { id, label, attempted, guarded } = message;
-    const state =
-      guarded && !message.comment && !message.autoFix && !this.listeners.has(id)
-        ? 'checking'
-        : this.running.has(sessionId)
-          ? 'sending'
-          : attempted
-            ? 'uncertain'
-            : 'waiting';
+    const { id, label, attempted } = message;
+    const state = this.needsProducer(message)
+      ? 'checking'
+      : this.running.has(sessionId)
+        ? 'sending'
+        : attempted
+          ? 'uncertain'
+          : 'waiting';
     return { id, purpose: label.purpose, count: queue.length, state };
   }
 
@@ -130,22 +141,20 @@ export class GeminiQueue {
     const orphan = (m: Message) =>
       guarded &&
       !(m.attempted && options.beforeSubmit) &&
-      m.guarded &&
-      !this.listeners.has(m.id) &&
+      this.needsProducer(m) &&
+      (!m.ciResult || m.ciResult.key === options.ciResult?.key) &&
       m.label.purpose === label.purpose &&
       m.label.from === label.from;
     let message = queue.find(
       (m) =>
         orphan(m) &&
         m.conversationId === session.agentSessionId &&
-        (options.ciResults
-          ? options.ciResults.every((key) => m.ciResults?.includes(key))
+        (options.ciResult
+          ? m.ciResult?.version === options.ciResult.version &&
+            m.ciResult.foundAt === options.ciResult.foundAt
           : m.texts.length === texts.length && m.texts.every((t, i) => t === texts[i])),
     );
-    if (message && options.ciResults) {
-      message.texts = texts;
-      message.ciResults = options.ciResults;
-    }
+    if (message && options.ciResult) message.texts = texts;
     if (!message) {
       queue = queue.filter((m) => !orphan(m));
       message = {
@@ -153,7 +162,7 @@ export class GeminiQueue {
         texts,
         label,
         guarded,
-        ...(options.ciResults && { ciResults: options.ciResults }),
+        ciResult: options.ciResult,
         conversationId: session.agentSessionId,
         attempted: false,
       };
@@ -193,7 +202,7 @@ export class GeminiQueue {
       first.id !== id ||
       !first.attempted ||
       this.running.has(sessionId) ||
-      (first.guarded && !first.comment && !first.autoFix && !this.listeners.has(id))
+      this.needsProducer(first)
     )
       throw new RpcError('That message is no longer available for retry.', 'invalid');
     const status = this.binding(sessionId);
@@ -265,6 +274,11 @@ export class GeminiQueue {
     const { id, discussion } = comment;
     if (discussion) {
       const current = this.discussion(discussion);
+      const request = comment.pending;
+      if (request && 'key' in request && request.ref === 'conflict' && request.askedAt === null) {
+        const detail = this.store.hostItems().get(request.key)?.detail;
+        if (!detail || !('mergeable' in detail) || detail.mergeable !== 'conflicting') return false;
+      }
       if (
         current.openedAt === undefined ||
         current.head !== discussion.head ||
@@ -292,15 +306,16 @@ export class GeminiQueue {
         (message.conversationId && message.conversationId !== status.conversationId)
       )
         return;
+      const { transcriptPath } = status;
       const listener = this.listeners.get(id);
       const options = listener?.options;
       const comment = message.comment;
       const feedback = message.autoFix;
-      if (message.guarded && !listener && !comment && !feedback) return;
+      if (this.needsProducer(message)) return;
       const pending = () =>
         comment &&
         JSON.stringify(this.store.pendingComment(comment.id)) === JSON.stringify(comment.pending);
-      let sent = attempted && acceptedByGemini(status.transcriptPath, id, retryId === id);
+      let sent = attempted && acceptedByGemini(transcriptPath, id, retryId === id);
       if (!sent) {
         if (attempted && retryId !== id) return;
         const signal = options?.signal
@@ -308,36 +323,51 @@ export class GeminiQueue {
           : this.abort.signal;
         let ready: boolean;
         try {
-          ready =
-            !signal.aborted && (options?.ready?.() ?? true) && (options?.canSubmit?.() ?? true);
-          if (comment) ready = ready && !!pending() && this.canRetryComment(comment);
-          if (feedback)
-            ready =
-              ready &&
-              feedback.every(
-                (entry) => JSON.stringify(this.autoFixEntry(entry.id)) === JSON.stringify(entry),
-              ) &&
-              !!this.canRetryFeedback?.(
-                sessionId,
-                feedback.map((entry) => entry.pending),
-              );
-          if (ready && !attempted) {
+          const note = message.projectNote;
+          if (note && noteDelivery(session, true) === 'keep') return;
+          const eligible =
+            feedback &&
+            this.canRetryFeedback?.(
+              sessionId,
+              feedback.map((entry) => entry.pending),
+            );
+          if (eligible === 'wait') return;
+          ready = this.store.transaction(() => {
+            if (signal.aborted || options?.ready?.() === false || options?.canSubmit?.() === false)
+              return false;
+            if (comment && (!pending() || !this.canRetryComment(comment))) return false;
+            if (
+              note &&
+              (this.store.projectOfSession(sessionId) !== note.projectId ||
+                (note.changeId &&
+                  !new ProjectUpdates(this.store).unread(sessionId).includes(note.changeId)))
+            )
+              return false;
+            if (
+              feedback &&
+              (!eligible ||
+                !feedback.every(
+                  (entry) => JSON.stringify(this.autoFixEntry(entry.id)) === JSON.stringify(entry),
+                ))
+            )
+              return false;
+            if (attempted) return true;
             message.attempted = true;
             message.conversationId = status.conversationId;
-            message.transcript = transcriptIdentity(status.transcriptPath);
-            this.store.transaction(() => {
-              options?.beforeSubmit?.();
-              if (options?.autoFixIds)
-                message.autoFix = options.autoFixIds().map((id) => this.autoFixEntry(id));
-              if (options?.commentId)
-                message.comment = {
-                  id: options.commentId,
-                  ...(options.discussion && { discussion: this.discussion(options.discussion) }),
-                  pending: this.store.pendingComment(options.commentId),
-                };
-              this.write(sessionId, queue);
-            });
-          }
+            message.transcript = transcriptIdentity(transcriptPath);
+            options?.beforeSubmit?.();
+            message.projectNote = options?.projectNote?.();
+            if (options?.autoFixIds)
+              message.autoFix = options.autoFixIds().map((id) => this.autoFixEntry(id));
+            if (options?.commentId)
+              message.comment = {
+                id: options.commentId,
+                ...(options.discussion && { discussion: this.discussion(options.discussion) }),
+                pending: this.store.pendingComment(options.commentId),
+              };
+            this.write(sessionId, queue);
+            return true;
+          });
         } catch {
           ready = false;
         }
@@ -348,7 +378,7 @@ export class GeminiQueue {
             cwd: session.cwd,
             env: { ...this.env, PATH: status.searchPath },
             conversationId: status.conversationId,
-            transcriptPath: status.transcriptPath,
+            transcriptPath,
             text: labelled(texts[0]!, label, null, id),
             signal,
           });

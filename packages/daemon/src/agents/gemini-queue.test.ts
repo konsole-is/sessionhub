@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { GeminiQueue } from './gemini-queue.ts';
 import type { GeminiDelivery } from './gemini-inbox.ts';
@@ -305,7 +306,7 @@ it('reconciles an accepted result by check identity when its log text changes', 
   const old = queue.enqueue(sessionId, 'no logs', {
     label,
     ready: () => true,
-    ciResults: ['check1'],
+    ciResult: { key: 'check1', version: 'one', foundAt: 1 },
   });
   await queue.settle();
   await queue.stop();
@@ -325,7 +326,7 @@ it('reconciles an accepted result by check identity when its log text changes', 
     await restarted.enqueue(sessionId, 'logs now available', {
       label,
       ready: () => true,
-      ciResults: ['check1'],
+      ciResult: { key: 'check1', version: 'one', foundAt: 1 },
       onSubmitted,
     }),
   ).toBe(true);
@@ -510,4 +511,112 @@ it('confirms the reserved auto-fix entries on restart without replaying the rest
   expect(confirm).toHaveBeenCalledWith(id, pending);
   expect(send).toHaveBeenCalledOnce();
   expect(restarted.pending(sessionId)).toBeUndefined();
+});
+
+it('keeps auto-fix available for another retry when Gemini is busy', async () => {
+  const { store, send, status } = setup();
+  const id = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
+  const pending = {
+    key: 'repo',
+    ref: 'ref',
+    askedAt: null,
+    body: 'Fix',
+    auto: { id: 'ref', at: 1, attempt: 5, quote: { author: 'dev', text: 'change', at: 1 } },
+  };
+  let idle = true;
+  const queue = new GeminiQueue(
+    store,
+    () => status,
+    vi.fn(),
+    process.env,
+    send,
+    vi.fn(),
+    () => (idle ? true : 'wait'),
+  );
+  send.mockResolvedValueOnce(false);
+  const old = queue.enqueue(sessionId, 'Fix', {
+    label,
+    ready: () => idle,
+    autoFixIds: () => [id],
+    beforeSubmit: () => store.setPendingComment(id, pending),
+  });
+  await queue.settle();
+  const attempt = queue.pending(sessionId)!.id;
+  writeFileSync(status.transcriptPath, '{}\n');
+  idle = false;
+  queue.retry(sessionId, attempt);
+  await queue.settle();
+  expect(queue.pending(sessionId)?.id).toBe(attempt);
+  expect(send).toHaveBeenCalledOnce();
+  idle = true;
+  queue.retry(sessionId, attempt);
+  await queue.settle();
+  expect(await old).toBe(true);
+  expect(send.mock.calls[1]![0].id).toBe(attempt);
+});
+
+it('does not retry a conflict fix after a clean poll on the same head and a restart', async () => {
+  const { queue, store, send, open, status } = setup();
+  const id = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
+  const pending = { key: 'repo', ref: 'conflict', askedAt: null, body: 'Fix' };
+  const refresh = (clean: boolean) =>
+    store.saveHostItem('repo', {
+      kind: 'pr',
+      title: 'PR',
+      fetchedAt: 1,
+      final: false,
+      detail: prRead(clean ? { mergeable: 'MERGEABLE' as 'CONFLICTING' } : {}).detail,
+    });
+  refresh(false);
+  send.mockResolvedValueOnce(false);
+  store.openDiscussion('repo', 'conflict', 5);
+  const old = queue.enqueue(sessionId, 'Fix', {
+    label,
+    commentId: id,
+    discussion: { key: 'repo', ref: 'conflict' },
+    beforeSubmit: () => store.setPendingComment(id, pending),
+  });
+  await queue.settle();
+  await queue.stop();
+  expect(await old).toBe(false);
+  refresh(true);
+  writeFileSync(status.transcriptPath, '{}\n');
+  const restarted = open();
+  restarted.retry(sessionId, restarted.pending(sessionId)!.id);
+  await restarted.settle();
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it('preserves the attempt for a PR that refreshes after a different PR', async () => {
+  const { queue, store, send, open, status } = setup();
+  store.recordCiResult('first', 'one', 'passed', 'due', 1);
+  store.recordCiResult('second', 'two', 'passed', 'due', 2);
+  const first = {
+    label,
+    ready: () => true,
+    ciResult: { key: 'first', version: 'one', foundAt: 1 },
+  };
+  const second = {
+    label,
+    ready: () => true,
+    ciResult: { key: 'second', version: 'two', foundAt: 2 },
+  };
+  send.mockResolvedValueOnce(false);
+  const old = queue.enqueue(sessionId, 'second', second);
+  await queue.settle();
+  await queue.stop();
+  expect(await old).toBe(false);
+  writeFileSync(
+    status.transcriptPath,
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+    }) + '\n',
+  );
+  const restarted = open();
+  expect(await restarted.enqueue(sessionId, 'first', first)).toBe(true);
+  expect(await restarted.enqueue(sessionId, 'second', second)).toBe(true);
+  expect(send).toHaveBeenCalledTimes(2);
 });

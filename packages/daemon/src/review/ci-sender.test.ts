@@ -978,3 +978,13 @@ describe('CiSender hook notes', () => {
     expect(sender.take('A')).toBeNull();
   });
 });
+
+it('gives each Gemini CI result its own delivery ID for independent refreshes', async () => {
+  const { sessions, settle, sender } = await setup([5, 6]);
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(false);
+  await settle({ 5: ciRead(passing), 6: ciRead(passing) });
+  await sender.run();
+  expect(deliver.mock.calls[0]![2].ciResult?.key).toBe(key(5));
+  expect(deliver.mock.calls[0]![1]).toContain('1 result on');
+});

@@ -2092,3 +2092,28 @@ describe('ThreadService.ask from the Git tab', () => {
     },
   );
 });
+
+it('does not send a private follow-up closed before its first handoff', async () => {
+  const { threads, store, reviews, reopen, sessionService, copyOf } = withItem(
+    [{ id: 'A' }],
+    ['A'],
+  );
+  reopen('A');
+  store.openDiscussion(KEY, 'T1', 1);
+  const opening = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const send = vi.fn(async () => true);
+  sessionService.setInbox('A', {
+    open: async () => {
+      opening.resolve();
+      await resume.promise;
+      return { send, close: vi.fn() };
+    },
+  });
+  const request = threads.reply(copyOf['A']!, 'Why?');
+  await opening.promise;
+  reviews.resolveDiscussion(KEY, 'T1');
+  resume.resolve();
+  await expect(request).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
+});

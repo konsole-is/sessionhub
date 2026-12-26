@@ -2122,6 +2122,10 @@ it('allows a retry only while the same auto-fix reservation is still current', a
   await autoFix.run();
   const pending = store.pendingComment(store.findHostThread('A', 'IC_new')!)!;
   expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+  settings.reviews.sendWhen = 'idle';
+  store.updateSession('A', { state: 'working' });
+  expect(reviews.canRetryFeedback('A', [pending])).toBe('wait');
+  store.updateSession('A', { state: 'idle' });
   store.removeHostSend(KEY, 'IC_new');
   expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
 });
