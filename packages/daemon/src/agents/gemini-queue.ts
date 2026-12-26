@@ -14,12 +14,14 @@ interface Message {
   label: MessageLabel;
   guarded: boolean;
   ciResults?: string[];
+  autoFix?: Array<{ id: number; pending: PendingComment; head: string | null | undefined }>;
   comment?: {
     id: number;
     pending: PendingComment | null;
     discussion?: {
       key: string;
       ref: string;
+      head?: string | null | undefined;
       openedAt?: number | undefined;
       askedAt?: number | undefined;
     };
@@ -54,6 +56,8 @@ export class GeminiQueue {
   private readonly changed: (sessionId: string) => void;
   private readonly env: NodeJS.ProcessEnv;
   private readonly confirmComment: ((id: number, pending: PendingComment) => void) | undefined;
+  private readonly canRetryFeedback:
+    ((sessionId: string, requests: PendingComment[]) => boolean) | undefined;
   private readonly submit: typeof sendToGemini;
   private readonly listeners = new Map<string, Listener>();
   private readonly reschedule = new Set<string>();
@@ -67,6 +71,7 @@ export class GeminiQueue {
     env: NodeJS.ProcessEnv,
     submit = sendToGemini,
     confirmComment?: (id: number, pending: PendingComment) => void,
+    canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean,
   ) {
     this.store = store;
     this.binding = binding;
@@ -74,6 +79,7 @@ export class GeminiQueue {
     this.env = env;
     this.submit = submit;
     this.confirmComment = confirmComment;
+    this.canRetryFeedback = canRetryFeedback;
   }
 
   pendingCi(sessionId: string) {
@@ -82,7 +88,8 @@ export class GeminiQueue {
 
   private read(sessionId: string): Message[] {
     const queue: Message[] = JSON.parse(this.store.value('gemini-messages:' + sessionId) ?? '[]');
-    const waiting = (m: Message) => Number(m.guarded && !m.comment && !this.listeners.has(m.id));
+    const waiting = (m: Message) =>
+      Number(m.guarded && !m.comment && !m.autoFix && !this.listeners.has(m.id));
     return queue.sort((a, b) => waiting(a) - waiting(b));
   }
 
@@ -100,7 +107,7 @@ export class GeminiQueue {
     if (!message) return;
     const { id, label, attempted, guarded } = message;
     const state =
-      guarded && !message.comment && !this.listeners.has(id)
+      guarded && !message.comment && !message.autoFix && !this.listeners.has(id)
         ? 'checking'
         : this.running.has(sessionId)
           ? 'sending'
@@ -186,7 +193,7 @@ export class GeminiQueue {
       first.id !== id ||
       !first.attempted ||
       this.running.has(sessionId) ||
-      (first.guarded && !first.comment && !this.listeners.has(id))
+      (first.guarded && !first.comment && !first.autoFix && !this.listeners.has(id))
     )
       throw new RpcError('That message is no longer available for retry.', 'invalid');
     const status = this.binding(sessionId);
@@ -232,10 +239,23 @@ export class GeminiQueue {
     this.running.set(sessionId, run);
   }
 
+  private head(key: string) {
+    const detail = this.store.hostItems().get(key)?.detail;
+    return detail && 'headRefOid' in detail ? detail.headRefOid : undefined;
+  }
+
+  private autoFixEntry(id: number) {
+    const pending = this.store.pendingComment(id);
+    if (!pending || 'local' in pending) throw new Error('Missing auto-fix reservation.');
+    const key = 'key' in pending ? pending.key : pending.privateAnswer.key;
+    return { id, pending, head: this.head(key) };
+  }
+
   private discussion({ key, ref }: NonNullable<SendOptions['discussion']>) {
     return {
       key,
       ref,
+      head: this.head(key),
       openedAt: this.store.discussions(key).get(ref),
       askedAt: this.store.openHostQuestion(key, ref)?.askedAt,
     };
@@ -246,7 +266,8 @@ export class GeminiQueue {
     if (discussion) {
       const current = this.discussion(discussion);
       if (
-        !current.openedAt ||
+        current.openedAt === undefined ||
+        current.head !== discussion.head ||
         current.openedAt !== discussion.openedAt ||
         current.askedAt !== discussion.askedAt
       )
@@ -274,7 +295,8 @@ export class GeminiQueue {
       const listener = this.listeners.get(id);
       const options = listener?.options;
       const comment = message.comment;
-      if (message.guarded && !listener && !comment) return;
+      const feedback = message.autoFix;
+      if (message.guarded && !listener && !comment && !feedback) return;
       const pending = () =>
         comment &&
         JSON.stringify(this.store.pendingComment(comment.id)) === JSON.stringify(comment.pending);
@@ -288,13 +310,25 @@ export class GeminiQueue {
         try {
           ready =
             !signal.aborted && (options?.ready?.() ?? true) && (options?.canSubmit?.() ?? true);
-          if (!listener && comment) ready = !!pending() && this.canRetryComment(comment);
+          if (comment) ready = ready && !!pending() && this.canRetryComment(comment);
+          if (feedback)
+            ready =
+              ready &&
+              feedback.every(
+                (entry) => JSON.stringify(this.autoFixEntry(entry.id)) === JSON.stringify(entry),
+              ) &&
+              !!this.canRetryFeedback?.(
+                sessionId,
+                feedback.map((entry) => entry.pending),
+              );
           if (ready && !attempted) {
             message.attempted = true;
             message.conversationId = status.conversationId;
             message.transcript = transcriptIdentity(status.transcriptPath);
             this.store.transaction(() => {
               options?.beforeSubmit?.();
+              if (options?.autoFixIds)
+                message.autoFix = options.autoFixIds().map((id) => this.autoFixEntry(id));
               if (options?.commentId)
                 message.comment = {
                   id: options.commentId,
@@ -321,13 +355,22 @@ export class GeminiQueue {
           if (!sent) return;
         }
       }
+      delete message.autoFix;
       const next =
-        sent && texts.length > 1
+        sent && texts.length > 1 && (!message.guarded || listener)
           ? { ...message, id: randomUUID(), texts: texts.slice(1), attempted: false }
           : undefined;
       this.store.transaction(() => {
         if (sent) {
-          if (!listener && comment?.pending && pending())
+          if (!listener && feedback) {
+            for (const entry of feedback) {
+              if (
+                JSON.stringify(this.store.pendingComment(entry.id)) ===
+                JSON.stringify(entry.pending)
+              )
+                this.confirmComment?.(entry.id, entry.pending);
+            }
+          } else if (!listener && comment?.pending && pending())
             this.confirmComment?.(comment.id, comment.pending);
           else options?.onSubmitted?.();
         }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
@@ -414,32 +414,100 @@ it('refuses to retry when rotation removed the original transcript', async () =>
   expect(send).toHaveBeenCalledOnce();
 });
 
-it('does not retry a private message after the owner closed the discussion during restart', async () => {
-  const { queue, send, open, store, status } = setup();
-  const threadId = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
-  const id = store.addMessage({
-    threadId,
-    author: 'you',
-    authorName: 'You',
-    body: 'private',
-    privateReplyPending: true,
-  });
-  store.openDiscussion('repo', 'host', 5);
+it.each([true, false])(
+  'checks private discussion closure on retry (restart %s)',
+  async (restart) => {
+    const { queue, send, open, store, status } = setup();
+    const threadId = store.createThread({
+      sessionId,
+      root: '/r',
+      path: 'x',
+      fromLine: 1,
+      toLine: 1,
+    });
+    const id = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'private',
+      privateReplyPending: true,
+    });
+    store.openDiscussion('repo', 'host', 5);
+    send.mockResolvedValueOnce(false);
+    const old = queue.enqueue(sessionId, 'private', {
+      label,
+      commentId: -id,
+      discussion: { key: 'repo', ref: 'host' },
+      beforeSubmit: () => {},
+    });
+    await queue.settle();
+    if (restart) await queue.stop();
+    store.closeDiscussion('repo', 'host');
+    store.openDiscussion('repo', 'host', 7);
+    writeFileSync(status.transcriptPath, '{}\n');
+    const restarted = restart ? open() : queue;
+    restarted.retry(sessionId, restarted.pending(sessionId)!.id);
+    await restarted.settle();
+    expect(send).toHaveBeenCalledOnce();
+    expect(await old).toBe(false);
+  },
+);
+
+it('keeps a retry unconfirmed when the transcript disappears before scanning', async () => {
+  const { queue, send, status } = setup();
   send.mockResolvedValueOnce(false);
-  const old = queue.enqueue(sessionId, 'private', {
+  const old = queue.enqueue(sessionId, 'one', { label });
+  await queue.settle();
+  writeFileSync(status.transcriptPath, '{}\n');
+  queue.retry(sessionId, queue.pending(sessionId)!.id);
+  unlinkSync(status.transcriptPath);
+  await queue.settle();
+  expect(send).toHaveBeenCalledOnce();
+  expect(queue.pending(sessionId)?.state).toBe('uncertain');
+  await queue.stop();
+  expect(await old).toBe(false);
+});
+
+it('confirms the reserved auto-fix entries on restart without replaying the rest of the batch', async () => {
+  const { queue, send, status, store } = setup();
+  const id = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
+  const pending = {
+    key: 'repo',
+    ref: 'ref',
+    askedAt: null,
+    body: 'Auto-fix',
+    auto: { id: 'ref', attempt: 5, at: 1, quote: { author: 'dev', text: 'change', at: 1 } },
+  };
+  send.mockResolvedValueOnce(false);
+  const old = queue.enqueue(sessionId, ['test', 'more'], {
     label,
-    commentId: -id,
-    discussion: { key: 'repo', ref: 'host' },
-    beforeSubmit: () => {},
+    autoFixIds: () => [id],
+    beforeSubmit: () => store.setPendingComment(id, pending),
   });
   await queue.settle();
   await queue.stop();
   expect(await old).toBe(false);
-  store.closeDiscussion('repo', 'host');
-  store.openDiscussion('repo', 'host', 7);
-  writeFileSync(status.transcriptPath, '{}\n');
-  const restarted = open();
-  restarted.retry(sessionId, restarted.pending(sessionId)!.id);
+  writeFileSync(
+    status.transcriptPath,
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+    }) + '\n',
+  );
+  const confirm = vi.fn();
+  const restarted = new GeminiQueue(
+    store,
+    () => status,
+    () => {},
+    process.env,
+    send,
+    confirm,
+  );
+  restarted.wake(sessionId);
   await restarted.settle();
+  expect(confirm).toHaveBeenCalledWith(id, pending);
   expect(send).toHaveBeenCalledOnce();
+  expect(restarted.pending(sessionId)).toBeUndefined();
 });

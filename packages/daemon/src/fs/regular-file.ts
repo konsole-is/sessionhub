@@ -81,19 +81,27 @@ export function* matchingLinesFromEnd(
   path: string,
   maxBytes: number,
   token: string,
+  strict = false,
 ): Generator<Buffer> {
   if (!token || token.includes('\n') || maxBytes <= 0) return;
   const flags = openFlags(path, { followSymlinks: true });
-  if (flags === null) return;
+  if (flags === null) {
+    if (strict) throw new Error('Cannot read transcript.');
+    return;
+  }
   let fd: number;
   try {
     fd = openSync(path, flags);
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return;
   }
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile()) return;
+    if (!stat.isFile()) {
+      if (strict) throw new Error('Not a regular file.');
+      return;
+    }
     const start = Math.max(0, stat.size - maxBytes);
     let end = stat.size;
     const buffer = Buffer.allocUnsafe(Math.min(128 * 1024, end - start));
@@ -106,7 +114,10 @@ export function* matchingLinesFromEnd(
       let read = 0;
       while (read < length) {
         const n = readSync(fd, block, read, length - read, end + read);
-        if (n === 0) return;
+        if (n === 0) {
+          if (strict) throw new Error('Incomplete file read.');
+          return;
+        }
         read += n;
       }
       const first = block.indexOf(10);

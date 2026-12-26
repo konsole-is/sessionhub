@@ -106,6 +106,7 @@ import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
   confirmComment?: (id: number, pending: PendingComment) => void;
+  canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean;
   recordPermissionAnswer?: (
     session: SessionRecord,
     allow: boolean,
@@ -262,6 +263,7 @@ export interface SendOptions {
   label: MessageLabel;
   signal?: AbortSignal;
   commentId?: number;
+  autoFixIds?: () => number[];
   discussion?: { key: string; ref: string };
   ciResults?: string[];
   /** Tells, just before each try to send the message, if it still has to go out. */
@@ -445,6 +447,7 @@ export class SessionService {
       this.env,
       undefined,
       options.confirmComment,
+      options.canRetryFeedback,
     );
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;

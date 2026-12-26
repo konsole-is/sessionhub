@@ -1,3 +1,4 @@
+import { takesInput } from './takes-input.ts';
 import type {
   Config,
   GitView,
@@ -40,7 +41,13 @@ import {
   type WaitingOptions,
 } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import type { CiResultRecord, HostFix, HostItemRecord, Store } from '../store/store.ts';
+import type {
+  CiResultRecord,
+  HostFix,
+  HostItemRecord,
+  PendingComment,
+  Store,
+} from '../store/store.ts';
 
 /** How many base branches the poll fetches at the same time. */
 const FETCH_CONCURRENCY = 3;
@@ -815,6 +822,35 @@ export class ReviewService {
     for (const request of this.manualRequests)
       if (request.key === key && request.ref === ref) return false;
     return !this.store.hasDiscussion(key, ref);
+  }
+
+  canRetryFeedback(sessionId: string, requests: PendingComment[]) {
+    const session = this.store.getSession(sessionId);
+    const settings = this.config().reviews;
+    if (!session || !settings.autoFix || !takesInput(session, settings.sendWhen)) return false;
+    const candidates = this.candidates();
+    return (
+      requests.length > 0 &&
+      requests.every((request) => {
+        if ('local' in request) return false;
+        const target = 'privateAnswer' in request ? request.privateAnswer : request;
+        const auto = 'privateAnswer' in request ? request.privateAnswer : request.auto;
+        if (!auto || !this.store.hasHostReservation(target.key, auto.id, auto.attempt))
+          return false;
+        return candidates.some(
+          ({ member, entries }) =>
+            member.key === target.key &&
+            entries.some(
+              (entry) =>
+                entry.id === auto.id &&
+                entry.at === auto.at &&
+                (entry.answer?.askedAt ?? null) === target.askedAt &&
+                (entry.answer?.sessionId ?? member.ownerSessionId) === sessionId &&
+                (!!entry.answer || this.canAutoFixEntry(target.key, target.ref)),
+            ),
+        );
+      })
+    );
   }
 
   /**

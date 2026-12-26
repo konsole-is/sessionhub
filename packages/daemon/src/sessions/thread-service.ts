@@ -634,6 +634,8 @@ export class ThreadService {
       };
       const delivery = this.sessions.sendBatchToAgent(sessionId, texts, {
         label: { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE },
+        autoFixIds: () =>
+          parts[0]!.flatMap((part) => (part.commentId === undefined ? [] : [part.commentId])),
         ready: current,
         canSubmit: current,
         beforeSubmit: () => {
@@ -1005,11 +1007,23 @@ export class ThreadService {
       };
       const key = thread.host && this.reviews.keyOf(thread.host.prUrl);
       const ref = thread.host?.entry === 'conflict' ? 'conflict' : thread.host?.threadId;
+      const detail = () => (key ? this.store.hostItems().get(key)?.detail : undefined);
+      const head = detail();
+      const current = () => {
+        if (ready && !ready()) return false;
+        if (!head || !('headRefOid' in head)) return true;
+        const latest = detail();
+        if (!latest || !('headRefOid' in latest) || latest.headRefOid !== head.headRefOid)
+          return false;
+        return (
+          !fix || ref !== 'conflict' || fix.askedAt !== null || latest.mergeable === 'conflicting'
+        );
+      };
       const delivery = this.sessions.deliverToAgent(thread.sessionId, text, {
         ...(key && ref && { discussion: { key, ref } }),
         label,
         commentId,
-        ...(ready ? { ready, canSubmit: ready } : {}),
+        ...(key || ready ? { ready: current, canSubmit: current } : {}),
         beforeSubmit: () => {
           request = privateReply ? undefined : (fix ?? { local: message.body, at: Date.now() });
           staged = this.store.transaction(() => {

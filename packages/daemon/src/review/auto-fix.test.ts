@@ -2077,3 +2077,51 @@ it.each(['disabled', 'new head', 'now busy'])(
     expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain(entry.id);
   },
 );
+
+it('drops a manual conflict fix that waited for a newer clean head', async () => {
+  const { threads, sessions, code, reviews } = await setup();
+  const opening = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const send = vi.fn(async () => true);
+  sessions.setInbox('A', {
+    open: async () => {
+      opening.resolve();
+      await resume.promise;
+      return { send, close: vi.fn() };
+    },
+  });
+  const request = threads.ask({
+    key: KEY,
+    sessionId: 'A',
+    entry: { kind: 'conflict', id: 'conflict' },
+    body: 'Fix this',
+    fix: true,
+  });
+  await opening.promise;
+  const clean = prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' });
+  code.answer = () => ({ ...clean, detail: { ...clean.detail, headRefOid: 'new' } });
+  await reviews.poll(true);
+  resume.resolve();
+  await expect(request).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('allows a retry only while the same auto-fix reservation is still current', async () => {
+  const { autoFix, settings, add, sessions, store, reviews } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  await add(comment('IC_new', 'erin', 'Rename it.'));
+  sessions.setInbox('A', {
+    open: async () => ({
+      send: async () => {
+        throw new Error('lost acknowledgment');
+      },
+      close: () => {},
+    }),
+  });
+  await autoFix.run();
+  const pending = store.pendingComment(store.findHostThread('A', 'IC_new')!)!;
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+  store.removeHostSend(KEY, 'IC_new');
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
+});

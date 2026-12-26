@@ -55,6 +55,7 @@ export function acceptedByGemini(file: string, id: string, full = false): boolea
       file,
       full ? Number.MAX_SAFE_INTEGER : 16_000_000,
       id,
+      full,
     )) {
       try {
         const entry = JSON.parse(line.toString('utf8'));
@@ -75,7 +76,8 @@ export function acceptedByGemini(file: string, id: string, full = false): boolea
         // The CLI can still be writing the last line.
       }
     }
-  } catch {
+  } catch (error) {
+    if (full) throw error;
     return false;
   }
   return false;

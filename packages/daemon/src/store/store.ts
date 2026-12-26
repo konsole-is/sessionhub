@@ -1151,6 +1151,14 @@ export class Store {
       .run(key, id, at);
   }
 
+  hasHostReservation(key: string, id: string, at: number): boolean {
+    return !!this.db
+      .prepare(
+        'SELECT 1 FROM host_sends WHERE key = ? AND entry_id = ? AND sent_at = ? AND skipped = 2',
+      )
+      .get(key, id, at);
+  }
+
   /** Forgets that auto-fix sent the entry `id`, so that it can send it again. */
   removeHostSend(key: string, id: string): void {
     this.db.prepare('DELETE FROM host_sends WHERE key = ? AND entry_id = ?').run(key, id);

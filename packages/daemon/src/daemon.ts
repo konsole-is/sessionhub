@@ -223,6 +223,7 @@ export class Daemon {
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
       confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
+      canRetryFeedback: (id, requests) => this.reviews.canRetryFeedback(id, requests),
       mcpUrl: () => this.hostedMcp.url,
       recordPermissionAnswer: (session, allow) =>
         this.claude.recordPermissionAnswer(session, allow),
