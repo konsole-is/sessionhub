@@ -412,6 +412,15 @@ export class ReviewService {
         this.store.removeHostFix(member.key, comment.id);
       }
     }
+    if (read.kind === 'pr' && previous?.detail && 'reviews' in previous.detail) {
+      const prior = new Map(previous.detail.reviews.map((review) => [review.id, review.body]));
+      for (const review of read.detail.reviews) {
+        if (prior.has(review.id) && prior.get(review.id) !== review.body) {
+          this.store.removeHostSend(member.key, review.id);
+          this.store.removeHostFix(member.key, review.id);
+        }
+      }
+    }
     if (viewer && previous?.detail && read.kind === 'pr') {
       const questions = this.store.answerableQuestions().get(member.key);
       if (questions?.size) {
@@ -884,12 +893,16 @@ export class ReviewService {
         if (!auto || !this.store.hasHostReservation(target.key, auto.id, auto.attempt))
           return false;
         return candidates.some(
-          ({ member, entries }) =>
+          ({ member, entries, detail }) =>
             member.key === target.key &&
             entries.some(
               (entry) =>
                 entry.id === auto.id &&
                 entry.at === auto.at &&
+                (entry.kind !== 'review' ||
+                  ('quote' in auto &&
+                    'reviews' in detail &&
+                    detail.reviews.find((r) => r.id === entry.id)?.body === auto.quote.text)) &&
                 entry.answer?.text === auto.answer &&
                 (entry.answer?.askedAt ?? null) === target.askedAt &&
                 (entry.answer?.sessionId ?? member.ownerSessionId) === sessionId &&
@@ -979,14 +992,18 @@ export class ReviewService {
    * The entries of each owned item that would wait for the owner if auto-fix sent nothing, and
    * the owner's answers on the code host.
    */
-  private candidates(): Array<{ member: ItemMember; entries: DueEntry[] }> {
+  private candidates() {
     const rows = this.store.hostItems();
     const marks = this.store.hostItemMarks();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
     const questions = this.store.answerableQuestions();
-    const found: Array<{ member: ItemMember; entries: DueEntry[] }> = [];
+    const found: Array<{
+      member: ItemMember;
+      entries: DueEntry[];
+      detail: PullRequestDetail | IssueDetail;
+    }> = [];
     for (const member of members.values()) {
       const row = rows.get(member.key);
       const viewer = this.viewers.get(member.ref.host);
@@ -1004,7 +1021,7 @@ export class ReviewService {
         (threadId, comment) => this.postedHere(threadId, comment),
       );
       const entries: DueEntry[] = [...waiting, ...answers];
-      if (entries.length > 0) found.push({ member, entries });
+      if (entries.length > 0) found.push({ member, entries, detail: row.detail });
     }
     return found;
   }

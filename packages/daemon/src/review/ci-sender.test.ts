@@ -988,3 +988,25 @@ it('gives each Gemini CI result its own delivery ID for independent refreshes', 
   expect(deliver.mock.calls[0]![2].ciResult?.key).toBe(key(5));
   expect(deliver.mock.calls[0]![1]).toContain('1 result on');
 });
+
+it('keeps Gemini results due until the first hook after restart', async () => {
+  const { sessions, store, settle, sender } = await setup([5], {
+    agent: 'gemini',
+    hooksSeen: false,
+    agentSessionId: 'original',
+    needsReopen: true,
+  });
+  const owns = vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(false);
+  const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(false);
+  await settle({ 5: ciRead(passing) });
+  await sender.run();
+  expect(store.ciResult(key(5))?.status).toBe('due');
+  owns.mockReturnValue(true);
+  store.updateSession('A', { needsReopen: false });
+  await sender.run();
+  expect(store.ciResult(key(5))?.status).toBe('due');
+  expect(deliver).not.toHaveBeenCalled();
+  store.updateSession('A', { hooksSeen: true });
+  await sender.run();
+  expect(deliver).toHaveBeenCalledOnce();
+});

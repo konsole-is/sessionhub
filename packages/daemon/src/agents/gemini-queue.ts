@@ -42,7 +42,8 @@ interface Binding {
   searchPath: string;
 }
 
-function fitsArgument(text: string) {
+export function fitsGeminiMessage(input: string, label: MessageLabel, id = randomUUID()) {
+  const text = labelled(input, label, null, id);
   if (text.includes('\0')) return false;
   // Leave room for the rest of the Windows command line and for Linux's per-argument limit.
   if (process.platform === 'win32')
@@ -173,7 +174,7 @@ export class GeminiQueue {
     if (!texts.length || this.abort.signal.aborted || signal?.aborted)
       return Promise.resolve(false);
     const id = randomUUID();
-    if (!texts.every((text) => fitsArgument(labelled(text, options.label, null, id))))
+    if (!texts.every((text) => fitsGeminiMessage(text, options.label, id)))
       return Promise.resolve(false);
     const session = this.store.getSession(sessionId)!;
     const guarded = !!(options.ready || options.canSubmit || signal || options.beforeSubmit);

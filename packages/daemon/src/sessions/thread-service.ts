@@ -13,6 +13,7 @@ import {
   RpcError,
 } from '@sessionhub/protocol';
 
+import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
 import { lastHostText, type ManualRequest, type ReviewService } from '../review/review-service.ts';
 import type { DueEntry } from '../review/waiting.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
@@ -35,7 +36,7 @@ type ReviewBlock = {
   staged?: StagedComment;
   block: string;
   target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
-  comment?: { text: string; at: number; threadId?: string | null };
+  comment?: { text: string; at: number; review: boolean; threadId?: string | null };
   pending?: (attempt: number) => PendingComment;
 };
 
@@ -555,8 +556,13 @@ export class ThreadService {
             target,
             commentId: threadId,
             comment:
-              entry.kind === 'comment' || entry.kind === 'thread'
-                ? { text: quote.text, at: entry.at, threadId: entry.threadId }
+              entry.kind !== 'conflict'
+                ? {
+                    text: quote.text,
+                    at: entry.at,
+                    review: entry.kind === 'review',
+                    threadId: entry.threadId,
+                  }
                 : undefined,
             block: answer
               ? formatComment(
@@ -591,13 +597,33 @@ export class ThreadService {
       }
       if (!items.length) return { delivery: null };
       const batches = splitBlocks(items, AUTO_FIX_MESSAGE_LIMIT);
-      const texts = batches.map((part) => autoFixMessage(part, instructions));
+      const label = { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE } as const;
+      const gemini = this.sessions.gemini.ownsSession(sessionId);
+      const texts: string[] = [];
+      const parts: ReviewBlock[][] = [];
       let offset = 0;
-      const parts = batches.map((part) => {
+      for (const part of batches) {
         const start = offset;
         offset += partSummary(part).count;
-        return ordered.slice(start, offset);
-      });
+        const entries = ordered.slice(start, offset);
+        const text = autoFixMessage(part, instructions);
+        if (gemini && !fitsGeminiMessage(text, label)) {
+          for (const { target } of entries)
+            if (target) this.store.skipHostSend(target.key, target.id, Date.now());
+          continue;
+        }
+        texts.push(text);
+        parts.push(entries);
+      }
+      if (texts.length !== batches.length) {
+        this.store.addActivity(
+          sessionId,
+          'Some feedback was too long for Gemini. Review it in Git.',
+          'attention',
+        );
+        gitChanged(this.notifier, this.store, sessionId);
+      }
+      if (!texts.length) return { delivery: null };
       const current = () => {
         if (!enabled()) return false;
         const batch = parts[0]!;
@@ -617,6 +643,13 @@ export class ThreadService {
               (detail.state === 'open' || detail.state === 'draft')
             );
           if (!comment) return true;
+          if (comment.review) {
+            const review =
+              detail && 'reviews' in detail
+                ? detail.reviews.find((r) => r.id === target.id)
+                : undefined;
+            return review?.body === comment.text && review.submittedAt === comment.at;
+          }
           const latest = comment.threadId
             ? detail &&
               'threads' in detail &&
@@ -649,7 +682,7 @@ export class ThreadService {
         });
       };
       const delivery = this.sessions.sendBatchToAgent(sessionId, texts, {
-        label: { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE },
+        label,
         autoFixIds: () =>
           parts[0]!.flatMap((part) => (part.commentId === undefined ? [] : [part.commentId])),
         ready: current,

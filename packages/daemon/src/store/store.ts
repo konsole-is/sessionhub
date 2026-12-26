@@ -1166,17 +1166,22 @@ export class Store {
     this.db.prepare('DELETE FROM host_sends WHERE key = ? AND entry_id = ?').run(key, id);
   }
 
+  skipHostSend(key: string, id: string, at: number): void {
+    this.db
+      .prepare(
+        'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 1)',
+      )
+      .run(key, id, at);
+  }
+
   /**
    * Records the entries that wait when auto-fix is turned on, by item key, in place of the
    * ones recorded at an earlier turn-on, so that auto-fix sends only later entries.
    */
   replaceHostSkips(entries: Map<string, string[]>, at: number): void {
-    const insert = this.db.prepare(
-      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 1)',
-    );
     this.transaction(() => {
       this.db.prepare('DELETE FROM host_sends WHERE skipped = 1').run();
-      for (const [key, ids] of entries) for (const id of ids) insert.run(key, id, at);
+      for (const [key, ids] of entries) for (const id of ids) this.skipHostSend(key, id, at);
     });
   }
 

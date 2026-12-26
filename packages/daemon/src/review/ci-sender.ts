@@ -175,7 +175,7 @@ export class CiSender {
       if (this.held.has(sessionId)) continue;
       const session = store.getSession(sessionId);
       const action =
-        session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
+        session && this.expectsResults(session) && !isReviewSession(store, sessionId)
           ? ciDelivery(session, settings.sendWhen, sessions.queueOpen(sessionId))
           : 'drop';
       const send: DueCiResult[] = [];
@@ -210,7 +210,7 @@ export class CiSender {
       if (this.stopped) return 'drop';
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
-      if (!expectsTurnHooks(sessions, session)) return 'drop';
+      if (!this.expectsResults(session)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';
       return ciDelivery(session, 'idle', sessions.queueOpen(sessionId));
@@ -292,6 +292,15 @@ export class CiSender {
       result: entry.version,
       block,
     });
+  }
+
+  private expectsResults(session: SessionRecord) {
+    const { sessions } = this.options;
+    return (
+      expectsTurnHooks(sessions, session) ||
+      sessions.gemini.ownsSession(session.id) ||
+      (session.agent === 'gemini' && session.needsReopen)
+    );
   }
 
   /** Whether the hooks of the working agent of `session` take its results, so none is typed. */

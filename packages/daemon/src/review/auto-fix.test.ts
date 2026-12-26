@@ -2195,3 +2195,72 @@ it('allows a retry only while the same auto-fix reservation is still current', a
   store.removeHostSend(KEY, 'IC_new');
   expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
 });
+
+it('leaves oversized Gemini feedback for the owner and delivers smaller entries', async () => {
+  const { autoFix, settings, sessions, add, typed, waiting, store } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  await add(
+    comment('IC_big', 'erin', 'x'.repeat(150_000)),
+    comment('IC_small', 'erin', 'Rename it.'),
+  );
+  await autoFix.run();
+  expect(typed().includes('x'.repeat(100))).toBe(false);
+  expect(typed()).toContain('Rename it.');
+  expect(waiting().map((e) => e.id)).toContain('IC_big');
+  expect(store.hostSends().get(KEY)).not.toContain('IC_big');
+  expect(store.hostSends().get(KEY)).toContain('IC_small');
+});
+
+it('drops an edited review summary before submission on the same head', async () => {
+  const { autoFix, settings, addReviews, sessions, store } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  const original = review('R_edit', 'copilot', 'Old instructions.');
+  await addReviews({ reviews: [original] });
+  const opening = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const send = vi.fn(async () => true);
+  sessions.setInbox('A', {
+    open: async () => {
+      opening.resolve();
+      await resume.promise;
+      return { send, close: vi.fn() };
+    },
+  });
+  const batch = autoFix.run();
+  await opening.promise;
+  await addReviews({ reviews: [{ ...original, body: 'New instructions.' }] });
+  resume.resolve();
+  await batch;
+  expect(send).not.toHaveBeenCalled();
+  expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('R_edit');
+});
+
+it('rejects a retry of an edited review summary with the same submission time', async () => {
+  const { autoFix, settings, addReviews, sessions, store, reviews } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  const original = review('R_edit', 'copilot', 'Old instructions.');
+  await addReviews({ reviews: [original] });
+  sessions.setInbox('A', {
+    open: async () => ({
+      send: async () => {
+        throw new Error('lost acknowledgment');
+      },
+      close: () => {},
+    }),
+  });
+  await autoFix.run();
+  const pending = store.pendingComment(store.findHostThread('A', 'R_edit')!)!;
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+  await addReviews({ reviews: [{ ...original, body: 'New instructions.' }] });
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
+  expect(
+    reviews
+      .autoFixDue()
+      .get('A')?.[0]
+      ?.entries.map((entry) => entry.id),
+  ).toContain('R_edit');
+});
