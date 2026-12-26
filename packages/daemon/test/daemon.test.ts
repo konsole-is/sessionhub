@@ -4960,6 +4960,31 @@ describe('daemon over its socket', () => {
         },
       );
 
+      it.each([true, false])(
+        'stops and archives a custom Gemini profile without a transcript after restart (legacy = %s)',
+        async (legacy) => {
+          await setConfig({
+            agents: { gemini: { command: fakeAgentCommand, resume: null } },
+            defaultAgent: 'gemini',
+          });
+          const { id } = await daemon.sessions.create({ cwd: repo });
+          await launchArgs(id);
+          await client.request(
+            'hooks.event',
+            hookEvent('SessionStart', { session_id: 'custom' }, { sessionEnv: id }),
+          );
+          expect(daemon.store.getSession(id)).toMatchObject({
+            agentSessionId: 'custom',
+            transcriptPath: null,
+          });
+          if (legacy) daemon.store.setValue('gemini-conversation:' + id, null);
+          await daemon.sessions.stop(id);
+          await setConfig({ agents: { gemini: DEFAULT_AGENTS.gemini! } });
+          await restartDaemon();
+          expect(await daemon.sessions.archiveEnded([id])).toBe(1);
+        },
+      );
+
       it('delivers messages to a custom Gemini profile running another program', async () => {
         await useGemini();
         await setConfig({ agents: { gemini: { command: fakeAgentCommand, resume: null } } });

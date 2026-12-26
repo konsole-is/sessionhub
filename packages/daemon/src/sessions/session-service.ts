@@ -1136,11 +1136,14 @@ export class SessionService {
   private geminiConversation(session: SessionRecord) {
     if (session.agent !== 'gemini') return null;
     const state = this.store.value(geminiKey(session.id));
+    if (state === 'custom') return null;
     if (state) return state;
     if (this.gemini.ownsTranscript(session) || this.gemini.ownsSession(session.id)) return 'active';
     const legacy =
       session.agentSessionId && !session.transcriptPath && !session.outside && !session.usesCodex;
-    return legacy ? 'active' : null;
+    if (!legacy) return null;
+    const claudeTurn = this.store.value(`turnAt:${session.id}`);
+    return claudeTurn ? null : 'active';
   }
 
   private usesSessionWorktree(session: SessionRecord) {
@@ -3489,6 +3492,8 @@ export class SessionService {
     let launched: boolean;
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
+      if (launched && session.agent === 'gemini' && !launch.gemini)
+        this.store.setValue(geminiKey(session.id), 'custom');
       this.startDeadline.signal.throwIfAborted();
       if (
         !launched &&
