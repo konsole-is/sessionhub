@@ -120,7 +120,7 @@ export async function sendToGemini(delivery: GeminiDelivery): Promise<boolean> {
     const deadline = performance.now() + timeoutMs;
     let previous: number | undefined;
     while (terminal.isAlive(id) && !signal?.aborted && performance.now() < deadline) {
-      await sleep(Math.min(250, Math.max(1, deadline - performance.now())));
+      await sleep(Math.min(250, Math.max(1, deadline - performance.now())), undefined, { signal });
       const modified = statSync(transcriptPath, { throwIfNoEntry: false })?.mtimeMs;
       if (modified === previous) continue;
       previous = modified;

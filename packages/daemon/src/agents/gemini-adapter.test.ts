@@ -12,7 +12,7 @@ import { slashed } from '../../../../test/platform.ts';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
-import { fakeAgentCommand, testDaemonPaths } from '../../test/helpers.ts';
+import { fakeAgentCommand, isAlive, testDaemonPaths } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
 import { GeminiQueue } from './gemini-queue.ts';
 import { geminiSettings } from './gemini-status.ts';
@@ -537,6 +537,32 @@ it.each(['idle', 'working', 'permission'])(
     if (sent) expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('CI feedback');
     expect(write).not.toHaveBeenCalled();
     if (state === 'permission') expect(a.session().attentionKind).toBe('permission');
+  },
+);
+
+it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
+  'closes the hidden Gemini sender before %s finishes',
+  async (action) => {
+    const a = await start();
+    await a.status('a');
+    const pidFile = join(home, 'sender.pid');
+    writeProgram(home, 'agy', 'echo $$ > "$HOME/sender.pid"\nexec sleep 60');
+    const onSubmitted = vi.fn();
+    expect(
+      daemon.sessions.sendToAgent(a.id, 'Follow up', {
+        label: { from: 'owner', purpose: 'comment' },
+        onSubmitted,
+      }),
+    ).toBe(true);
+    await waitFor(() => existsSync(pidFile));
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+
+    if (action === 'stop') await daemon.sessions.stop(a.id);
+    else await daemon.sessions.archive(a.id, 'archive');
+
+    expect(isAlive(pid)).toBe(false);
+    expect(onSubmitted).not.toHaveBeenCalled();
+    expect(daemon.sessions.geminiMessages.pending(a.id)?.state).toBe('uncertain');
   },
 );
 

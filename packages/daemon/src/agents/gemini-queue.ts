@@ -83,7 +83,10 @@ export class GeminiQueue {
   private readonly submit: typeof sendToGemini;
   private readonly listeners = new Map<string, Listener>();
   private readonly reschedule = new Set<string>();
-  private readonly running = new Map<string, Promise<void>>();
+  private readonly running = new Map<
+    string,
+    { controller: AbortController; done: Promise<void> }
+  >();
   private readonly abort = new AbortController();
 
   constructor(
@@ -317,17 +320,19 @@ export class GeminiQueue {
       this.reschedule.add(sessionId);
       return;
     }
-    const run = Promise.resolve()
-      .then(() => this.drain(sessionId, retry))
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, this.abort.signal]);
+    const done = Promise.resolve()
+      .then(() => this.drain(sessionId, signal, retry))
       .catch(() => {
         this.store.addActivity(sessionId, 'Could not verify Gemini message delivery.', 'attention');
       })
       .finally(() => {
         this.running.delete(sessionId);
-        if (this.reschedule.delete(sessionId)) this.wake(sessionId);
+        if (this.reschedule.delete(sessionId) && !signal.aborted) this.wake(sessionId);
         this.changed(sessionId);
       });
-    this.running.set(sessionId, run);
+    this.running.set(sessionId, { controller, done });
     if (retry) this.changed(sessionId);
   }
 
@@ -422,8 +427,8 @@ export class GeminiQueue {
     this.store.keepUnsentComment(id, 'local' in request ? request.local : request.body);
   }
 
-  private async drain(sessionId: string, retry?: Retry) {
-    while (!this.abort.signal.aborted) {
+  private async drain(sessionId: string, runSignal: AbortSignal, retry?: Retry) {
+    while (!runSignal.aborted) {
       const queue = this.read(sessionId);
       const current = queue.filter((entry) => {
         if (!entry.attempted && this.missingChecks(entry)) return false;
@@ -463,9 +468,7 @@ export class GeminiQueue {
       if (!sent) {
         if (attempted && !expected) return;
         if (this.awaitingRefresh(message)) return;
-        const signal = options?.signal
-          ? AbortSignal.any([options.signal, this.abort.signal])
-          : this.abort.signal;
+        const signal = options?.signal ? AbortSignal.any([options.signal, runSignal]) : runSignal;
         let ready: boolean;
         try {
           const note = message.projectNote;
@@ -621,8 +624,15 @@ export class GeminiQueue {
     }
   }
 
+  stopSession(sessionId: string) {
+    const run = this.running.get(sessionId);
+    run?.controller.abort();
+    return run?.done;
+  }
+
   async settle() {
-    while (this.running.size) await Promise.all(this.running.values());
+    while (this.running.size)
+      await Promise.all(Array.from(this.running.values(), (run) => run.done));
   }
 
   async stop() {

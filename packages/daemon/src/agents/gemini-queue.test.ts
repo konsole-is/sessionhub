@@ -176,6 +176,46 @@ describe('Gemini message queue', () => {
   });
 });
 
+it('reconciles an accepted message at stop and pauses the rest of that session only', async () => {
+  const { send, store, status } = setup();
+  const other = 'other';
+  store.insertSession(sessionRecord({ id: other, agent: 'gemini', agentSessionId: 'second' }));
+  const queue = new GeminiQueue(
+    store,
+    (id) =>
+      id === sessionId
+        ? status
+        : { ...status, conversationId: 'second', transcriptPath: status.transcriptPath + '.other' },
+    vi.fn(),
+    process.env,
+    send,
+  );
+  const first = Promise.withResolvers<boolean>();
+  const second = Promise.withResolvers<boolean>();
+  send.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const onSubmitted = vi.fn();
+  const batch = queue.enqueue(sessionId, ['one', 'two'], { label, onSubmitted });
+  const unrelated = queue.enqueue(other, 'separate', { label });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  queue.wake(sessionId);
+
+  const stopping = queue.stopSession(sessionId);
+  expect(send.mock.calls[0]![0].signal?.aborted).toBe(true);
+  expect(send.mock.calls[1]![0].signal?.aborted).toBe(false);
+  first.resolve(true);
+  await stopping;
+  expect(onSubmitted).toHaveBeenCalledOnce();
+  expect(queue.pending(sessionId)?.state).toBe('waiting');
+  expect(send).toHaveBeenCalledTimes(2);
+
+  second.resolve(true);
+  expect(await unrelated).toBe(true);
+  queue.wake(sessionId);
+  expect(await batch).toBe(true);
+  expect(send.mock.calls[2]![0].text.split('\n')[0]).toBe('two');
+  expect(send.mock.calls[2]![0].signal?.aborted).toBe(false);
+});
+
 it('cancels a queued message before it can reach a reconnected conversation', async () => {
   const { queue, switchTo, send } = setup();
   switchTo('fork');

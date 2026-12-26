@@ -1149,10 +1149,12 @@ export class SessionService {
       }
       this.closing.set(sessionId, reason);
       scanned.resolve('closing');
+      const sender = this.geminiMessages.stopSession(sessionId);
       for (const terminal of terminals) this.host.kill(terminal.id);
-      await Promise.all(
-        terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
-      );
+      await Promise.all([
+        sender,
+        ...terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
+      ]);
       await stopPrograms();
       if (terminals.some((terminal) => this.host.isAlive(terminal.id)))
         throw new RpcError(
