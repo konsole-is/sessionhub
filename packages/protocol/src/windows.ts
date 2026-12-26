@@ -52,6 +52,7 @@ function load() {
     ),
     endJob: kernel32.func('int32 __stdcall TerminateJobObject(intptr, uint32)'),
     terminate: kernel32.func('int32 __stdcall TerminateProcess(intptr, uint32)'),
+    exitCode: kernel32.func('int32 __stdcall GetExitCodeProcess(intptr, _Out_ uint32*)'),
     times: kernel32.func(
       'int32 __stdcall GetProcessTimes(intptr, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*)',
     ),
@@ -402,13 +403,37 @@ export function windowsProgramsAtStop() {
   }
 }
 
-/** The current creation time in the units of windowsProgramsAtStop, if readable. */
+/**
+ * The creation time in the units of windowsProgramsAtStop, if readable. It stays readable after
+ * the process exits, until every handle to the process closes.
+ */
 export function windowsProcessStart(pid: number): string | undefined {
   const { open, close, times } = (api ??= load());
   const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
   if (!handle) return;
   try {
     return startTime(times, handle)?.toString();
+  } finally {
+    close(handle);
+  }
+}
+
+const STILL_ACTIVE = 259;
+
+/**
+ * Whether the program with this creation time still runs. False when Windows cannot open it. A
+ * program that exits with code 259 counts as running until every handle to it closes.
+ */
+export function windowsProgramRuns(pid: number, started: string): boolean {
+  const { open, close, times, exitCode } = (api ??= load());
+  const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
+  if (!handle) return false;
+  try {
+    if (startTime(times, handle)?.toString() !== started) return false;
+    // Windows sets the exit code before it signals the exit. A wait for the exit would miss a
+    // program that is closing down, which can no longer join a job.
+    const code = new Uint32Array(1);
+    return !exitCode(handle, code) || code[0] === STILL_ACTIVE;
   } finally {
     close(handle);
   }
