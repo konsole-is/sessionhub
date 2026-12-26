@@ -481,7 +481,7 @@ export class GeminiAdapter {
       patch.state = 'needs_you';
       patch.attention = said.question.slice(0, 160);
       patch.attentionKind = 'question';
-      patch.attentionOptions = this.sessions.geminiDeliveryStatus(id) ? said.options : null;
+      patch.attentionOptions = this.sessions.supportsGeminiAnswers(id) ? said.options : null;
       this.store.addActivity(id, patch.attention, 'attention', at);
     } else if (said?.waitingFor === 'external' && said.waitingOn) {
       patch.state = 'waiting';

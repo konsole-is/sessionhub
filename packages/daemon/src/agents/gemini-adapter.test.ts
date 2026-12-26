@@ -1016,6 +1016,40 @@ it('keeps a question visible when the client detaches and reconnects', async () 
   });
 });
 
+it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
+  'keeps Gemini answer choices when %s fails while a question arrives',
+  async (action) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const close = () =>
+      action === 'stop' ? daemon.sessions.stop(a.id) : daemon.sessions.archive(a.id, 'archive');
+    await expect(
+      delayRefresh(close, async () => {
+        const { text } = await call('a', 'end_turn', {
+          waiting_for: 'answer',
+          question: 'Which branch?',
+          options: ['main', 'release'],
+        });
+        expect.soft(text).toContain('button');
+        await stop('a');
+        await a.status('a', { task_count: 1 });
+        expect.soft(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
+      }),
+    ).rejects.toThrow(/Antigravity/);
+
+    await a.status('a');
+    expect(daemon.overview(a.id).session).toMatchObject({
+      state: 'needs_you',
+      attention: 'Which branch?',
+      attentionOptions: ['main', 'release'],
+    });
+    expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(true);
+    await daemon.sessions.geminiMessages.settle();
+    expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('release');
+  },
+);
+
 it('keeps the original conversation when the server disappears before archive', async () => {
   const a = await start();
   await a.status('a');

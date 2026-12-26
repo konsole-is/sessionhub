@@ -2198,6 +2198,14 @@ export class SessionService {
 
   geminiDeliveryStatus(sessionId: string) {
     if (this.closing.has(sessionId)) return;
+    return this.geminiMessageTarget(sessionId);
+  }
+
+  supportsGeminiAnswers(sessionId: string): boolean {
+    return !!this.geminiMessageTarget(sessionId);
+  }
+
+  private geminiMessageTarget(sessionId: string) {
     const status = this.geminiStatus(sessionId);
     if (
       status?.transcriptPath &&
