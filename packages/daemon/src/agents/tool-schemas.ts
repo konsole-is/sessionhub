@@ -444,7 +444,7 @@ export const toolSchemas = {
     changes: z
       .record(z.string(), z.unknown())
       .describe(
-        'The values to change, in the shape that read_theme gives under accepts, such as {"name": "Deep water", "base": {"accent": "#4cc9f0"}, "sections": {"sidebar": {"background": "#061826"}}}. The other values stay.',
+        'The values to change, in the shape that read_theme gives under accepts, such as {"name": "Deep water", "base": {"accent": "#4cc9f0"}, "sections": {"sidebar": {"background": "#061826"}}}. The other values stay. A scene takes the path of an SVG file, relative to the folder of this session or absolute.',
       ),
     start_from: z
       .string()
@@ -589,7 +589,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   read_theme:
     'Read how sessionhub looks now, the saved and built-in themes that you can start from, and every color and style that you can change in each section of the app, with what it accepts.',
   propose_theme:
-    'Change how sessionhub looks, only when the owner asks for it. Call read_theme first. The new look shows in the app at once, and the owner has 10 seconds to keep it. Without "Keep", the old look comes back. The call waits for that, and says what the owner did. It changes colors and styles, never the layout.',
+    'Change how sessionhub looks, only when the owner asks for it. Call read_theme first. The new look shows in the app at once, and the owner has 10 seconds to keep it. Without "Keep", the old look comes back. The call waits for that, and says what the owner did. It changes colors and styles, never the layout. It can also put your own animated SVG drawings behind a section.',
   end_turn: `Call it last in every turn. When the turn ends, "answer" shows "Needs you" with the question, "external" shows "Waiting" with the work, "nothing" shows "Idle" and "done" shows "Done" with your report. ${IDLE_RULE} Use "done" only after you have completed all the requested work. Give delivered, left_out and summary only with "done". sessionhub refuses "done" while a phase or step of your last report_status is not done, while a folder of the session has uncommitted files or committed changes that have not landed, or until every pull request of the session has merged. If sessionhub cannot identify a base for committed work, restore the base or confirm the merged head before retrying. Committed changes must land even if you list the folder under left_out. If the work stays local, use waiting_for "nothing" for Idle. For work with a key in the refusal, finish the work or list it under left_out with why and with refers_to as the refusal names it. A pull request must merge even if you list it under left_out. When the owner must merge it, use "answer" and ask. A new prompt ends the done state. If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends. When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.`,
 };
 

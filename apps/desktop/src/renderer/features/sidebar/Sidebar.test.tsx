@@ -21,7 +21,8 @@ const show = (
   {
     projects = [],
     onOpenProject = vi.fn(),
-  }: { projects?: Project[]; onOpenProject?: () => void } = {},
+    offerReviewsTour = false,
+  }: { projects?: Project[]; onOpenProject?: () => void; offerReviewsTour?: boolean } = {},
 ) => {
   const onOpenLauncher = vi.fn();
   const view = renderWithQueries(
@@ -33,6 +34,7 @@ const show = (
       onOpenLauncher={onOpenLauncher}
       onOpenRestart={vi.fn()}
       onOpenSettings={vi.fn()}
+      offerReviewsTour={offerReviewsTour}
       width={280}
     />,
   );
@@ -84,6 +86,25 @@ describe('Sidebar reviews', () => {
     const { onOpenLauncher } = show([]);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Start a review' }));
     expect(onOpenLauncher).toHaveBeenCalledWith('review');
+  });
+
+  it('offers the reviews tour only while it lists no review', () => {
+    localStorage.clear();
+    installBridge();
+    const offer = () => screen.queryByRole('button', { name: 'Take the reviews tour' });
+    const { unmount } = show([], vi.fn(), { offerReviewsTour: true });
+    expect(offer()).toBeVisible();
+    unmount();
+    show([review], vi.fn(), { offerReviewsTour: true });
+    expect(offer()).toBeNull();
+  });
+
+  it('moves the focus to the + of Reviews when the user dismisses the tour', async () => {
+    localStorage.clear();
+    installBridge();
+    show([], vi.fn(), { offerReviewsTour: true });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Dismiss the reviews tour' }));
+    expect(screen.getByRole('button', { name: 'Start a review' })).toHaveFocus();
   });
 });
 

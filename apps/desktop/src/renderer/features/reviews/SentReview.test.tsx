@@ -34,7 +34,7 @@ const file = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n';
 
 const show = (view: View, handlers: Handlers = {}) => {
   let now = view;
-  const { request } = installBridge({
+  const { request, openUrl } = installBridge({
     'reviews.get': () => now,
     'reviews.readCommitFile': () => ({ content: file, gone: false }),
     'reviews.reply': () => null,
@@ -49,7 +49,7 @@ const show = (view: View, handlers: Handlers = {}) => {
     now = next;
     await result.client.invalidateQueries();
   };
-  return { ...result, request, onOpenFile, change, user: userEvent.setup() };
+  return { ...result, request, openUrl, onOpenFile, change, user: userEvent.setup() };
 };
 const entry = (name: RegExp) => screen.findByRole('button', { name });
 const say = (id: number, author: 'you' | 'agent', body: string): Message => ({
@@ -137,6 +137,41 @@ describe('a sent review', () => {
     await user.click(await entry(/^Approved/));
     expect(screen.getByText('This review has no overall comment.')).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Line comments' })).not.toBeInTheDocument();
+  });
+
+  it('opens the shown review on GitHub, not another one', async () => {
+    const url = 'https://github.com/acme/widgets-api/pull/412#pullrequestreview-';
+    const { user, openUrl } = show(
+      reviewView({
+        host: host({
+          sentReviews: [
+            sentReview({ url: `${url}1` }),
+            sentReview({ id: 'PRR_2', state: 'approved', body: '', url: `${url}2` }),
+          ],
+        }),
+      }),
+    );
+    await user.click(await entry(/^Changes requested/));
+    await user.click(await entry(/^Approved/));
+    await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
+    expect(openUrl.mock.calls).toEqual([[`${url}2`]]);
+  });
+
+  it('says why GitHub did not open', async () => {
+    const { user, openUrl } = show(
+      reviewView({ host: host({ sentReviews: [sentReview({ url: 'https://github.com/r' })] }) }),
+    );
+    openUrl.mockRejectedValueOnce(new Error('Cannot start the browser.'));
+    await user.click(await entry(/^Changes requested/));
+    await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot start the browser.');
+  });
+
+  it('has no button for GitHub when older data has no link to the review', async () => {
+    const { user } = show(reviewView({ host: host() }));
+    await user.click(await entry(/^Changes requested/));
+    expect(screen.getByText('The loop has no limit.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Open on GitHub' })).not.toBeInTheDocument();
   });
 });
 

@@ -1,0 +1,280 @@
+.page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  color: var(--text-soft);
+}
+
+/* The three steps, with the one that shows now. */
+.progress {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-5);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+  list-style: none;
+}
+
+.progress li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.progress li[aria-current] {
+  color: var(--text);
+}
+
+.number {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: var(--text-xs);
+}
+
+.progress li[aria-current] .number {
+  border-color: var(--accent-line);
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+
+.passed .number {
+  border-color: transparent;
+  background: var(--done-tint);
+  color: var(--done-text);
+}
+
+.scroller {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 28px var(--space-5) 40px;
+}
+
+.title {
+  margin: 0;
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* The title takes the focus only so that a screen reader reads the new screen. */
+.title:focus {
+  outline: none;
+}
+
+.intro {
+  max-width: 560px;
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-wrap: pretty;
+}
+
+.footer {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--border-width) var(--border-style) var(--border);
+}
+
+.skip {
+  margin-left: auto;
+}
+
+/* The welcome screen and the last screen. The auto margins keep a tall one scrollable. */
+.center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 600px;
+  margin: auto;
+  padding: var(--space-5);
+  text-align: center;
+}
+
+.logo {
+  width: 84px;
+  margin-bottom: var(--space-4);
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-5) 0 var(--space-4);
+}
+
+.small {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.doneMark {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: var(--space-4);
+  border-radius: 50%;
+  background: var(--done-tint);
+  color: var(--done-text);
+}
+
+.offers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  margin: var(--space-5) 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.offer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 14px var(--space-4);
+  border: 1px solid var(--surface-hover);
+  border-radius: var(--radius-lg);
+  background: var(--surface-fill);
+  text-align: left;
+}
+
+.offerText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.offerText strong {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.note {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.attention {
+  padding: 10px var(--space-3);
+  border: 1px solid var(--attention-line);
+  border-radius: var(--radius-lg);
+  background: var(--attention-tint);
+  color: var(--text-soft);
+}
+
+.attention > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--attention-text);
+}
+
+.noteText {
+  min-width: 0;
+}
+
+.lookAgain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.folder,
+.folderFooter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 46px;
+  padding: 6px var(--space-4);
+}
+
+.folder > svg {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.folderPath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+
+.folderFooter {
+  justify-content: space-between;
+}
+
+.total {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 4px;
+}
+
+.command code {
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+}

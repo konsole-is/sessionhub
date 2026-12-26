@@ -81,8 +81,8 @@ const setup = (
     },
     ...handlers,
   });
-  const { client } = renderWithQueries(app);
-  return { ...bridge, client };
+  const { client, unmount } = renderWithQueries(app);
+  return { ...bridge, client, unmount };
 };
 
 const openShell = () => fireEvent.keyDown(window, { key: '`', code: 'Backquote', ctrlKey: true });
@@ -194,6 +194,258 @@ describe('App after a tour', () => {
       .setup()
       .click(await screen.findByRole('button', { name: 'Take the sessions tour' }));
     expect(loadPage).toHaveBeenCalledExactlyOnceWith({ page: 'tour', tour: 'sessions' });
+  });
+
+  it('offers the reviews tour once the sessions list shows no review', async () => {
+    let answer: (list: Session[]) => void = () => {};
+    setup([], { 'sessions.list': () => new Promise<Session[]>((done) => (answer = done)) });
+    const offer = { name: 'Take the reviews tour' };
+    await screen.findByRole('list', { name: 'Reviews' });
+    expect(screen.queryByRole('button', offer)).toBeNull();
+    act(() => answer([]));
+    expect(await screen.findByRole('button', offer)).toBeVisible();
+  });
+});
+
+describe('App setup', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.mocked(loadPage).mockClear();
+  });
+  const outside = session({ id: 's1', title: 'Terminal work', outside: true });
+  const firstLaunch = (
+    sessions: Session[] = [],
+    handlers: Parameters<typeof installBridge>[0] = {},
+    app = <App />,
+  ) => ({
+    ...setup(
+      sessions,
+      {
+        'projects.list': () => [],
+        'config.get': defaultConfig,
+        'setup.folders': () => [],
+        'setup.github': () => ({ state: 'ready', detail: 'octocat' }),
+        ...handlers,
+      },
+      app,
+    ),
+    user: userEvent.setup(),
+  });
+  const welcome = () => screen.findByRole('heading', { name: 'Welcome to sessionhub' });
+  const button = (name: string) => screen.findByRole('button', { name });
+
+  it('shows the welcome screen at the first launch, with the focus on its title', async () => {
+    firstLaunch();
+    expect(await welcome()).toHaveFocus();
+  });
+
+  it('decides only after the sessions and the projects loaded', async () => {
+    let answer = (_projects: never[]) => {};
+    firstLaunch([], {
+      'projects.list': () => new Promise((resolve) => void (answer = resolve)),
+    });
+    await button('Settings');
+    expect(screen.queryByRole('main', { name: 'Setup' })).toBeNull();
+    expect(screen.queryByText('No session is open.')).toBeNull();
+    act(() => answer([]));
+    expect(await welcome()).toBeVisible();
+  });
+
+  it('shows no welcome screen while the projects do not load', async () => {
+    firstLaunch([], {
+      'projects.list': () => {
+        throw new Error('disconnected');
+      },
+    });
+    expect(await screen.findByText('No session is open.')).toBeVisible();
+    expect(screen.queryByRole('main', { name: 'Setup' })).toBeNull();
+  });
+
+  it('shows the welcome screen over a session that started outside sessionhub, at each launch until setup ends', async () => {
+    const first = firstLaunch([outside]);
+    await welcome();
+    first.unmount();
+    firstLaunch([outside]);
+    expect(await welcome()).toBeVisible();
+  });
+
+  it('stays open when a session appears', async () => {
+    const list: Session[] = [];
+    const { client } = firstLaunch([], { 'sessions.list': () => [...list] });
+    await welcome();
+    list.push(session({ id: 's2', title: 'Fix login' }));
+    await act(() => client.invalidateQueries({ queryKey: keys.sessions }));
+    await screen.findByText('Fix login');
+    expect(screen.getByRole('heading', { name: 'Welcome to sessionhub' })).toBeVisible();
+  });
+
+  it('shows no session that the owner did not open while it decides', async () => {
+    let answer = (_projects: never[]) => {};
+    firstLaunch([outside], {
+      'projects.list': () => new Promise((resolve) => void (answer = resolve)),
+    });
+    await screen.findByText('Terminal work');
+    expect(screen.queryByRole('heading', { name: 'Terminal work' })).toBeNull();
+    act(() => answer([]));
+    expect(await welcome()).toBeVisible();
+  });
+
+  it('leaves a session open that the owner opened before the projects loaded', async () => {
+    let answer = (_projects: never[]) => {};
+    const { user } = firstLaunch([outside], {
+      'projects.list': () => new Promise((resolve) => void (answer = resolve)),
+    });
+    await user.click(await screen.findByText('Terminal work'));
+    await screen.findByRole('heading', { name: 'Terminal work' });
+    await act(async () => answer([]));
+    expect(screen.getByRole('heading', { name: 'Terminal work' })).toBeVisible();
+    expect(screen.queryByRole('main', { name: 'Setup' })).toBeNull();
+  });
+
+  it('returns from Settings to setup when a session that the owner did not open is behind it', async () => {
+    const { user } = firstLaunch([outside]);
+    await welcome();
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
+    await user.click(await button('Back to setup'));
+    expect(await welcome()).toBeVisible();
+    expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
+  });
+
+  it('stays unfinished after the back shortcut leaves Settings', async () => {
+    firstLaunch([outside]);
+    await welcome();
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
+    await button('Back to setup');
+    fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace', shiftKey: true });
+    expect(await welcome()).toBeVisible();
+    expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
+  });
+
+  it('stays unfinished after the back shortcut goes through the tabs of Settings', async () => {
+    const { user } = firstLaunch([outside]);
+    await welcome();
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
+    await user.click(await button('Git'));
+    fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace', shiftKey: true });
+    expect(await screen.findByRole('heading', { name: 'General', level: 2 })).toBeVisible();
+    fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace', shiftKey: true });
+    expect(await welcome()).toBeVisible();
+    expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
+  });
+
+  it('comes back from Settings that the owner opened before the projects loaded', async () => {
+    let answer = (_projects: never[]) => {};
+    firstLaunch([outside], {
+      'projects.list': () => new Promise((resolve) => void (answer = resolve)),
+    });
+    await screen.findByText('Terminal work');
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
+    await screen.findByRole('heading', { name: 'General', level: 2 });
+    await act(async () => answer([]));
+    await button('Back to setup');
+    fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace', shiftKey: true });
+    expect(await welcome()).toBeVisible();
+    expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
+  });
+
+  it('does not come back when the projects load after the owner skipped it', async () => {
+    let answer = (_projects: never[]) => {};
+    const { user } = firstLaunch(
+      [],
+      { 'projects.list': () => new Promise((resolve) => void (answer = resolve)) },
+      <App openAt={{ settings: 'general' }} />,
+    );
+    await user.click(await button('Run setup again'));
+    await user.click(await button('Skip setup'));
+    await act(async () => answer([]));
+    expect(await screen.findByText('No session is open.')).toBeVisible();
+    expect(screen.queryByRole('main', { name: 'Setup' })).toBeNull();
+  });
+
+  it('goes on at the same step after the owner opened Settings', async () => {
+    const { user } = firstLaunch();
+    await user.click(await button('Set up sessionhub'));
+    await user.click(await button('Continue'));
+    await screen.findByRole('heading', { name: 'Find your repositories' });
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
+    await user.click(await button('Back'));
+    await user.click(await button('Continue setup'));
+    expect(await screen.findByRole('heading', { name: 'Find your repositories' })).toBeVisible();
+  });
+
+  it('shows the same step again after the owner closes the launcher without a choice', async () => {
+    const { user } = firstLaunch();
+    await user.click(await button('Set up sessionhub'));
+    await user.click(await button('Continue'));
+    await user.click(screen.getByRole('button', { name: /^Open a repo/ }));
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('heading', { name: 'Find your repositories' })).toBeVisible();
+  });
+
+  it('opens a session from the sidebar, which ends the first launch', async () => {
+    const { user, unmount } = firstLaunch([outside]);
+    await welcome();
+    await user.click(screen.getByText('Terminal work'));
+    expect(await screen.findByRole('heading', { name: 'Terminal work' })).toBeVisible();
+    unmount();
+    firstLaunch([outside]);
+    expect(await screen.findByRole('heading', { name: 'Terminal work' })).toBeVisible();
+  });
+
+  it('does not come back after Skip setup', async () => {
+    const { user, unmount } = firstLaunch();
+    await user.click(await button('Skip setup'));
+    expect(await screen.findByText('No session is open.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Continue setup' })).toBeNull();
+    unmount();
+    firstLaunch();
+    expect(await screen.findByText('No session is open.')).toBeVisible();
+  });
+
+  it('ends on its last screen, which opens the launcher or the sessions tour', async () => {
+    const { user, unmount } = firstLaunch();
+    await user.click(await button('Set up sessionhub'));
+    for (let step = 0; step < 3; step++) await user.click(await button('Continue'));
+    await user.click(await button('Take the sessions tour'));
+    expect(loadPage).toHaveBeenCalledExactlyOnceWith({
+      page: 'tour',
+      tour: 'sessions',
+      defaultAgent: 'claude',
+    });
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Open a repo' }));
+    expect(await screen.findByRole('dialog')).toBeVisible();
+    unmount();
+    firstLaunch();
+    expect(await screen.findByText('No session is open.')).toBeVisible();
+  });
+
+  it('hides the cards that connect an agent and the offer of a tour while setup shows', async () => {
+    const { user } = firstLaunch([], {
+      'install.status': () => [
+        {
+          agent: 'codex',
+          available: true,
+          configDir: '/home/owner/.codex',
+          hooks: false,
+          mcp: false,
+        },
+      ],
+    });
+    await welcome();
+    expect(screen.queryByText(/Codex/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Take the reviews tour' })).toBeNull();
+    await user.click(await button('Skip setup'));
+    expect(await screen.findByText(/Codex/)).toBeVisible();
+    expect(await button('Take the reviews tour')).toBeVisible();
+  });
+
+  it('opens from Settings at the first step', async () => {
+    localStorage.setItem('walkthrough.setup', 'done');
+    const { user } = firstLaunch([], {}, <App openAt={{ settings: 'general' }} />);
+    await user.click(await button('Run setup again'));
+    expect(await screen.findByRole('heading', { name: 'Connect your agents' })).toBeVisible();
   });
 });
 
@@ -673,6 +925,10 @@ describe('App session actions', () => {
     );
     press({ code: 'ArrowDown', key: 'ArrowDown' });
     expect(screen.getByRole('button', { name: 'Start a review' })).toHaveFocus();
+    for (const name of ['Take the reviews tour', 'Dismiss the reviews tour']) {
+      press({ code: 'ArrowDown', key: 'ArrowDown' });
+      expect(screen.getByRole('button', { name })).toHaveFocus();
+    }
     press({ code: 'ArrowDown', key: 'ArrowDown' });
     press({ code: 'ArrowDown', key: 'ArrowDown' });
     const gear = screen.getByRole('button', { name: 'Settings' });
@@ -2067,7 +2323,7 @@ describe('App thread focus', () => {
     expect(await screen.findByText(/Shell: The first shell failed/)).toBeInTheDocument();
   });
 
-  it('moves between the review groups of the Changes tab with Shift and an arrow, and on to the tab row', async () => {
+  it('moves between the review groups of the Changes tab with Shift and an arrow, and on to the totals and the tab row', async () => {
     const two = changesView({
       workspaces: [
         workspace({
@@ -2089,7 +2345,32 @@ describe('App thread focus', () => {
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(screen.getByRole('button', { name: 'Backoff' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
+    const totals = within(screen.getByRole('list', { name: 'Total changes' })).getByRole('button');
+    expect(totals).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: /Changes/ })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(totals).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(screen.getByTitle('retry.go')).toHaveFocus();
+  });
+
+  it('goes from the tab row to the totals of a review session and back', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
+    setup([session({ id: 's1', title: 'Review Renew', review })], {
+      'reviews.get': ({ sessionId }) => reviewView({ sessionId }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    await screen.findByRole('heading', { name: 'Review Renew' });
+    const user = userEvent.setup();
+    const tab = screen.getByRole('tab', { name: /Changes/ });
+    await user.click(tab);
+    const totals = within(await screen.findByRole('list', { name: 'Total changes' }));
+    act(() => tab.focus());
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(totals.getByRole('button')).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(tab).toHaveFocus();
   });
 
   it('leaves Alt+Down to a comment field instead of moving to the next session', async () => {
@@ -4721,6 +5002,7 @@ describe('App: starting a session', () => {
     expect(request).toHaveBeenCalledWith('terminals.attach', {
       terminalId: 'new-agent',
       paged: true,
+      latest: true,
     });
   };
 

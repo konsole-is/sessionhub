@@ -145,7 +145,7 @@ A drawing is a layer of the background of its section, so text always stays in f
 - Terminals show no drawings, because a terminal paints its own solid background.
 - A switch on the Themes page turns all animations off. They also do not show when the system asks for less motion. (call)
 - The agent gives the paths of its SVG files to `propose_theme`. After "Keep", sessionhub holds its own copy, so a later change of the files does nothing. (call)
-- The scene of the Christmas theme uses about 28% of one processor core in a test, against 4% without drawings. The build must lower this.
+- The drawings of the Christmas theme move in steps, because each smooth animation makes the app draw the page 60 times a second. In a test, the theme uses about 16% of one processor core. It used about 30% with smooth motion, and the page without drawings uses about 6%.
 
 ## The Themes page in Settings
 

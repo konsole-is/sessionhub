@@ -29,6 +29,7 @@ import {
   headCommit,
   mergeBase,
   diffCommitsText,
+  diffAttributes,
   diffText,
   filesOnRef,
   generatedByAttributes,
@@ -107,7 +108,13 @@ export async function folderPullRequest(
   sessionId: string,
   root: string,
   current?: ReadonlyMap<string, PullRequestHead>,
-): Promise<{ url: string; number: number; slug: string; pr: PullRequestHead } | null> {
+): Promise<{
+  url: string;
+  number: number;
+  slug: string;
+  title: string;
+  pr: PullRequestHead;
+} | null> {
   const branch = await currentBranch(root);
   if (!branch) return null;
   const repo = matchRemote(await remoteUrl(root));
@@ -132,12 +139,15 @@ export async function folderPullRequest(
         ref &&
         ref.host === repo.host &&
         slugOf(ref) === slug
-        ? [{ id: tracked.id, url: tracked.url, number: ref.number, slug, pr }]
+        ? [{ id: tracked.id, url: tracked.url, number: ref.number, slug, title: tracked.title, pr }]
         : [];
     })
     .sort((a, b) => rank(a.pr.state) - rank(b.pr.state) || b.id - a.id);
   const match = matches[0];
-  return match ? { url: match.url, number: match.number, slug, pr: match.pr } : null;
+  if (!match) return null;
+  // Polling stores the title of the artifact as "#2 · Retry restores".
+  const title = match.title.replace(/^#\d+ · /, '');
+  return { url: match.url, number: match.number, slug, title, pr: match.pr };
 }
 
 /** The branch that the session's pull request for this folder merges into (folderPullRequest). */
@@ -174,10 +184,13 @@ async function workingFiles(root: string, base: Base): Promise<DiffFile[]> {
   if (base.commit) {
     const { text, tooLarge } = await diffText(root, base.commit);
     files.push(...parseDiff(text));
-    for (const index of tooLarge) files[index]!.tooLarge = true;
+    for (const { index, ...lines } of tooLarge)
+      Object.assign(files[index]!, lines, { tooLarge: true });
   }
-  for (const path of await untrackedFiles(root)) {
-    const content = untrackedContent(join(root, path));
+  const untracked = await untrackedFiles(root);
+  const attributes = await diffAttributes(root, untracked);
+  for (const path of untracked) {
+    const content = await untrackedContent(join(root, path), attributes.get(path)?.get('diff'));
     if (content !== undefined) files.push(untrackedFileDiff(path, content));
   }
   return files;
@@ -588,7 +601,12 @@ export class ChangesService {
       changes,
       coverageAt: coverage?.at ?? null,
       coverageStale: coverageIsStale(ref.root, coverage),
-      pullRequest: found && { number: found.number, url: found.url, state: found.pr.state },
+      pullRequest: found && {
+        number: found.number,
+        url: found.url,
+        state: found.pr.state,
+        title: found.title,
+      },
     };
   }
 }

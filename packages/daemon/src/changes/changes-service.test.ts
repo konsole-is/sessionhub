@@ -16,6 +16,7 @@ import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import { ChangesService, workspaceDiff } from './changes-service.ts';
+import { untrackedContent } from './file-summaries.ts';
 
 function repo() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-changes-')));
@@ -547,16 +548,89 @@ describe('loading a Changes list before opening a file', () => {
     git('rm', '-q', 'base.txt');
     writeFileSync(join(dir, 'binary'), Buffer.from([1, 0, 2]));
     writeFileSync(join(dir, 'new.txt'), 'new file\n');
+    writeFileSync(join(dir, '.gitkeep'), '');
     writeFileSync(join(dir, 'large.bin'), Buffer.alloc(1_000_001, 65));
     const { changes, session } = service(dir);
     const [full] = (await changes.view(session)).workspaces;
     const [summary] = (await changes.view(session, 'summary')).workspaces;
-    expect(summary!.diff).toHaveLength(5);
+    expect(summary!.diff).toHaveLength(6);
+    expect(summary!.diff).toContainEqual(
+      expect.objectContaining({ path: '.gitkeep', additions: 0 }),
+    );
     for (const file of summary!.diff) {
       const expected = full!.diff.find((other) => other.path === file.path);
       expect(file).toEqual({ ...expected, hunks: [], patchVersion: expect.any(String) });
       expect(await changes.patch(session, dir, file.path, file.patchVersion!)).toEqual(expected);
     }
+  });
+
+  it('counts the lines of a large untracked text file, up to 8 MiB', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'open.txt'), 'line of text\n'.repeat(100_000) + 'last');
+    writeFileSync(join(dir, 'huge.txt'), 'line of text\n'.repeat(700_000));
+    writeFileSync(join(dir, 'blob'), Buffer.alloc(2_000_000));
+    writeFileSync(join(dir, 'huge-blob'), Buffer.alloc(9 * 1024 * 1024));
+    const { changes, session } = service(dir);
+    for (const mode of [undefined, 'summary'] as const) {
+      const [workspace] = (await changes.view(session, mode)).workspaces;
+      const found = workspace!.diff.map(({ path, additions, binary, tooLarge }) => [
+        path,
+        additions,
+        binary,
+        tooLarge ?? false,
+      ]);
+      expect(found.sort()).toEqual([
+        ['blob', 0, true, false],
+        ['huge-blob', 0, true, false],
+        ['huge.txt', 0, false, true],
+        ['open.txt', 100_001, false, true],
+      ]);
+    }
+  });
+
+  it('takes the same files for binary before and after git add', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, '.gitattributes'), '*.dat -diff\n*.raw diff\n');
+    git('add', '.');
+    git('commit', '-qm', 'attributes');
+    writeFileSync(join(dir, 'small.dat'), 'a\nb\n');
+    writeFileSync(join(dir, 'large.dat'), 'line of text\n'.repeat(100_000));
+    writeFileSync(join(dir, 'small.raw'), 'a\0\nb\n');
+    writeFileSync(join(dir, 'large.raw'), 'line\0of text\n'.repeat(100_000));
+    writeFileSync(join(dir, 'early.txt'), 'x'.repeat(7_999) + '\0\n');
+    writeFileSync(join(dir, 'late.txt'), 'x'.repeat(8_000) + '\0\n');
+    const { changes, session } = service(dir);
+    const counts = async (mode?: 'summary') => {
+      const [workspace] = (await changes.view(session, mode)).workspaces;
+      return workspace!.diff.map((file) => [file.path, file.additions, file.binary]).sort();
+    };
+    const expected = [
+      ['early.txt', 0, true],
+      ['large.dat', 0, true],
+      ['large.raw', 100_000, false],
+      ['late.txt', 1, false],
+      ['small.dat', 0, true],
+      ['small.raw', 2, false],
+    ];
+    expect(await counts()).toEqual(expected);
+    expect(await counts('summary')).toEqual(expected);
+    git('add', '.');
+    expect(await counts()).toEqual(expected);
+    expect(await counts('summary')).toEqual(expected);
+  });
+
+  it('lets other work run while it counts the lines of a large untracked file', async () => {
+    const { dir } = repo();
+    const path = join(dir, 'large.txt');
+    writeFileSync(path, '\n'.repeat(8 * 1024 * 1024));
+    let turns = 0;
+    const other = setInterval(() => turns++, 0);
+    try {
+      expect(await untrackedContent(path)).toEqual({ additions: 8 * 1024 * 1024 });
+    } finally {
+      clearInterval(other);
+    }
+    expect(turns).toBeGreaterThan(0);
   });
 
   it('keeps review context while computing import folds, landed edits and coverage in the background', async () => {

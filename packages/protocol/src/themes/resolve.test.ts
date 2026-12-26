@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contrast, rgb } from './color.ts';
+import { blend, contrast, rgb } from './color.ts';
 import { midnight, resolveTheme, type Theme } from './index.ts';
 
 const withBase = (base: Partial<Theme['base']>): Theme => ({
@@ -59,6 +59,16 @@ describe('resolveTheme', () => {
     });
     expect(values.git).toMatchObject({ accent: '#ffcc00', danger: '#ff8888' });
     expect(values.overview!.danger).toBe(midnight.base.danger);
+  });
+
+  it('keeps the mark of tests visible on a selection with a dark accent', () => {
+    const { values } = resolveTheme(
+      withBase({ background: '#ffffff', panel: '#d8d8d8', accent: '#000000' }),
+    );
+    const { bg, 'accent-tint': tint, 'test-lines': tests } = values.base;
+    const amount = Number(/([\d.]+)\)$/.exec(tint!)![1]);
+    for (const under of [bg!, '#d8d8d8'])
+      expect(contrast(rgb(tests!), blend(rgb('#000000'), rgb(under), amount))).toBeGreaterThan(3);
   });
 
   it('keeps the grays of Midnight in a copy that changes only the accent', () => {

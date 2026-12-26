@@ -294,6 +294,18 @@ export function ThemeEditor({
             </>
           ) : (
             <>
+              {place === 'base' && Boolean(theme.scenes?.length) && (
+                <div className={styles.row}>
+                  <span className={styles.rowLabel}>Moving drawings</span>
+                  <Button
+                    size="sm"
+                    aria-label="Remove the moving drawings"
+                    onClick={() => onChange({ ...theme, scenes: [] })}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              )}
               {row(
                 'Background',
                 ['background'],

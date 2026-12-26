@@ -70,7 +70,7 @@ Each line has its test in the step that owns the code.
 
 - Tour code lives in `apps/desktop/src/renderer/features/tour/`, setup in `features/setup/`. A tour is one file: `sessions-tour.ts`, `reviews-tour.ts`, `projects-tour.ts`.
 - An element that a stop explains carries `data-tour="<area>-<part>"`, such as `data-tour="sidebar-sessions"`. A tour never selects by class or text.
-- Stored keys start with `walkthrough.`: `walkthrough.setup`, `walkthrough.taken.<tour>`, `walkthrough.dismissed.<tour>`.
+- Stored keys start with `walkthrough.`: `walkthrough.setup`, and `walkthrough.tour.<tour>` with the value `taken` or `dismissed`.
 - Demo data is built with the protocol types and no casts, so a change of a type breaks the type check.
 - In text for users: "setup", "tour", "demo data". Never "onboarding", "wizard" or "walkthrough mode". The Settings group is "Walkthrough".
 
@@ -232,38 +232,38 @@ lookAgain(): Promise<boolean>;
 
 **Files:** in `features/setup/`: `SetupPage.tsx`, `SetupPage.module.css`, `Welcome.tsx`, `AgentsStep.tsx`, `FoldersStep.tsx`, `RecommendedStep.tsx`, `SetupDone.tsx`, `SetupPage.stories.tsx`
 
-- [ ] Build the screens on story data with the types of step 4. `SetupPage({ onClose, onOpenLauncher, onStartTour })` owns the current step. Reuse `useInstallStatus`, `useIntegrationChanges` and `useSave`. Move `useSave` out of `SettingsView.tsx` to `settings/useSave.ts`.
-- [ ] Add stories of the welcome screen, and of the last screen with one tour and with two. For agents: none found, only Codex, both, and Codex as default. For folders: repositories found, none found, and a missing folder. For the settings: GitHub ready, GitHub signed out, and auto-fix on. Each text that the spec asks for shows in one of them, such as `/hooks` for Codex and the access question of macOS.
-- [ ] Give the owner the links and change the stories until the owner approves.
+- [x] Build the screens on story data with the types of step 4. `SetupPage({ onClose, onOpenLauncher, onStartTour })` owns the current step. Reuse `useInstallStatus`, `useIntegrationChanges` and `useSave`. Move `useSave` out of `SettingsView.tsx` to `settings/useSave.ts`.
+- [x] Add stories of the welcome screen, and of the last screen with one tour and with two. For agents: none found, only Codex, both, and Codex as default. For folders: repositories found, none found, and a missing folder. For the settings: GitHub ready, GitHub signed out, and auto-fix on. Each text that the spec asks for shows in one of them, such as `/hooks` for Codex and the access question of macOS.
+- [x] Give the owner the links and change the stories until the owner approves.
 
 ## Step 6. Ship setup
 
-- [ ] Test `isFirstLaunch({ sessions, projects, storage })` in `features/setup/first-launch.ts`. It is true for no sessions and for only `outside` sessions. It is false with a session of sessionhub (also an archived one), a project, `walkthrough.setup`, or `sessionhub.lastSession`.
-- [ ] Test in `App`: the decision waits for both reads, and a failed read of the projects does not show the welcome screen. A session that appears later does not close it. Opening a session, the launcher or Settings leaves it, and the empty main area then offers "Continue setup". The cards that connect an agent hide while it shows. `useProjects` hides its errors, so read the query state.
-- [ ] Add `'setup'` to the views of `App`, and open it for `{ page: 'main', setup: true }`.
-- [ ] Test the behavior of the steps: one found agent becomes `defaultAgent` with one save. Codex as default shows the note about reviews. A new folder is saved to `roots`, and its count shows. Auto-fix sends no save until the user turns it on. A daemon without `setup-checks` shows the folders without counts and hides the GitHub row.
-- [ ] Add "Run setup again" to the Walkthrough group.
-- [ ] Start the app with an empty profile and an empty configuration, and complete setup. Run all checks and open a PR.
+- [x] Test `isFirstLaunch({ sessions, projects, storage })` in `features/setup/first-launch.ts`. It is true for no sessions and for only `outside` sessions. It is false with a session of sessionhub (also an archived one), a project, `walkthrough.setup`, or `sessionhub.lastSession`.
+- [x] Test in `App`: the decision waits for both reads, and a failed read of the projects does not show the welcome screen. A session that appears later does not close it. Opening a session, a repository or Settings leaves it, and the empty main area then offers "Continue setup". If the user closes the launcher without a choice, setup shows again at the same step. The cards that connect an agent hide while it shows. `useProjects` hides its errors, so read the query state. If a session that the user did not open is behind Settings, its Back button returns to setup.
+- [x] Add `'setup'` to the views of `App`. No address opens it: Settings and the empty main area open it on the same page.
+- [x] Test the behavior of the steps: one found agent becomes `defaultAgent` with one save. Codex as default shows the note about reviews. A new folder is saved to `roots`, and its count shows. Auto-fix sends no save until the user turns it on. A daemon without `setup-checks` shows the folders without counts and hides the GitHub row.
+- [x] Add "Run setup again" to the Walkthrough group.
+- [x] Start the app with an empty profile and an empty configuration, and complete setup. Run all checks and open a PR.
 
 ## Step 7. Test and document the walkthrough
 
-- [ ] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. `sessions-tour.spec.ts` already takes the tour itself. A restart of the app shows no welcome screen.
-- [ ] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. The README and `docs/development.md` already describe the tour. Steps 9 and 11 extend them.
-- [ ] Run `make check` and `make e2e-app`. Open a PR.
+- [x] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. `sessions-tour.spec.ts` already takes the tour itself. A restart of the app shows no welcome screen. It came with step 6.
+- [x] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. The README and `docs/development.md` already describe the tour. Steps 9 and 11 extend them.
+- [x] Run `make check` and `make e2e-app`. Open a PR.
 
 ## Step 8. Agree on the reviews tour
 
 **Files:** `features/tour/reviews-tour.ts`, `features/tour/demo/reviews.ts`, `features/tour/ReviewsTour.stories.tsx`
 
-- [ ] Write the seven stops of the spec. The actions are: ask a question about a line, and accept, edit or reject a proposed comment. Submit changes only the demo.
-- [ ] If `defaultAgent` is not `claude`, the last stop adds that reviews need Claude Code as the default agent, with an action that opens Settings at Agents.
-- [ ] Add one story for each stop, and one of the last stop with `codex`. Give the owner the links and change the stories until the owner approves.
+- [x] Write the seven stops of the spec. The actions are: ask a question about a line, and accept, edit or reject a proposed comment. Submit changes only the demo.
+- [x] If `defaultAgent` is not `claude`, the last stop adds that reviews need Claude Code as the default agent, with an action that opens Settings at Agents.
+- [x] Add one story for each stop, and one of the last stop with `codex`. Give the owner the links and change the stories until the owner approves.
 
 ## Step 9. Ship the reviews tour
 
-- [ ] Register the tour, and move the test that goes through every stop to `features/tour/tours.test.tsx` for both tours. Add `features/tour/taken.ts` with `tourState(tour)` and `markTour(tour, state)`. A start of a tour marks it as taken in the real storage, before the storage in memory replaces it.
-- [ ] Add `features/tour/TourOffer.tsx`: "New to reviews? Take the tour", with a dismiss button. Show it in the empty Reviews section while `tourState('reviews')` is `new`. Test that a start asks first, that dismiss hides it for good, and that a review hides it.
-- [ ] Take the tour in the running app. Run all checks and open a PR.
+- [x] Register the tour, and move the test that goes through every stop to `features/tour/tours.test.tsx` for both tours. Add `features/tour/taken.ts` with `isNewTour(tour)` and `markTour(tour, state)`. A start of a tour marks it as taken in the real storage, before the storage in memory replaces it.
+- [x] Add `features/tour/TourOffer.tsx`: "New to reviews? Take the tour", with a dismiss button. Show it in the empty Reviews section while `isNewTour('reviews')` is true. Test that a start asks first, that dismiss hides it for good, and that a review hides it.
+- [x] Take the tour in the running app. Run all checks and open a PR.
 
 ## Step 10. Agree on the projects tour
 
