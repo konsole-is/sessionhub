@@ -345,6 +345,7 @@ export class SessionService {
   private readonly typing = new Map<string, Promise<void>>();
   /** The last message that waits to go out to each agent terminal, by terminal id. */
   private readonly messages = new Map<string, Promise<boolean>>();
+  private readonly queuedAnswers = new Set<number>();
   /** Where the agent in each agent terminal takes messages, by terminal id. */
   private readonly inboxes = new Map<string, AgentInbox>();
   private readonly inboxSubmissions = new Set<Promise<boolean>>();
@@ -2613,18 +2614,27 @@ export class SessionService {
     if (text === undefined) return false;
     if (this.gemini.ownsSession(sessionId)) {
       const launch = this.gemini.current(sessionId);
-      const revision = launch?.turnRevision;
+      if (!launch || this.queuedAnswers.has(launch.turnRevision)) return false;
+      const revision = launch.turnRevision;
       const ready = () =>
-        !!launch &&
         !launch.turn &&
         launch.turnRevision === revision &&
         this.gemini.current(sessionId) === launch &&
         !!this.geminiDeliveryStatus(sessionId);
-      if (
-        !ready() ||
-        !this.sendToAgent(sessionId, text, { label: { from: 'owner', purpose: 'answer' }, ready })
-      )
-        return false;
+      if (!ready()) return false;
+      const delivery = this.sendBatchToAgent(sessionId, [text], {
+        label: { from: 'owner', purpose: 'answer' },
+        ready,
+        onSubmitted: () => {
+          if (!ready()) return;
+          this.store.updateSession(sessionId, { state: 'working', attention: null });
+          this.notifier.changed('sessions');
+        },
+      });
+      if (!delivery) return false;
+      this.queuedAnswers.add(revision);
+      void delivery.then(() => this.queuedAnswers.delete(revision));
+      return true;
     } else if (!this.queueTyping(sessionId, text, true)) return false;
     this.store.updateSession(sessionId, { state: 'working', attention: null });
     this.notifier.changed('sessions');

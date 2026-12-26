@@ -72,8 +72,9 @@ export function acceptedByGemini(file: string, id: string, full = false): boolea
             ?.startsWith(marker)
         )
           return true;
-      } catch {
-        // The CLI can still be writing the last line.
+      } catch (error) {
+        // A partial record with this delivery ID makes a retry unsafe.
+        if (full) throw error;
       }
     }
   } catch (error) {

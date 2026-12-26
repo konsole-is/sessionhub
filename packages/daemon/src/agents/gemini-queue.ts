@@ -32,6 +32,7 @@ interface Message {
   transcript?: { file: string; size: number } | undefined;
 
   attempted: boolean;
+  deferred?: boolean;
 }
 
 interface Binding {
@@ -101,7 +102,7 @@ export class GeminiQueue {
 
   private read(sessionId: string): Message[] {
     const queue: Message[] = JSON.parse(this.store.value('gemini-messages:' + sessionId) ?? '[]');
-    const waiting = (m: Message) => Number(this.needsProducer(m));
+    const waiting = (m: Message) => (this.needsProducer(m) ? 2 : m.deferred ? 1 : 0);
     return queue.sort((a, b) => waiting(a) - waiting(b));
   }
 
@@ -147,6 +148,7 @@ export class GeminiQueue {
       m.label.from === label.from;
     let message = queue.find(
       (m) =>
+        label.from === 'sessionhub' &&
         orphan(m) &&
         m.conversationId === session.agentSessionId &&
         (options.ciResult
@@ -324,14 +326,22 @@ export class GeminiQueue {
         let ready: boolean;
         try {
           const note = message.projectNote;
-          if (note && noteDelivery(session, true) === 'keep') return;
           const eligible =
             feedback &&
             this.canRetryFeedback?.(
               sessionId,
               feedback.map((entry) => entry.pending),
             );
-          if (eligible === 'wait') return;
+          if (eligible === 'wait' || (note && noteDelivery(session, true) === 'keep')) {
+            message.deferred = true;
+            this.write(sessionId, queue);
+            retryId = undefined;
+            continue;
+          }
+          if (message.deferred) {
+            delete message.deferred;
+            this.write(sessionId, queue);
+          }
           ready = this.store.transaction(() => {
             if (signal.aborted || options?.ready?.() === false || options?.canSubmit?.() === false)
               return false;

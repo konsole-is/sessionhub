@@ -1753,3 +1753,26 @@ async function delayRefresh<T>(send: () => Promise<T>, during: () => Promise<unk
   }
   return old;
 }
+
+it.skipIf(process.platform === 'win32')(
+  'does not count a queued answer as a working turn before handoff',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', {
+      waiting_for: 'answer',
+      question: 'Which branch?',
+      options: ['main', 'release'],
+    });
+    await stop('a');
+    const blocked = Promise.withResolvers<boolean>();
+    vi.spyOn(daemon.sessions.geminiMessages, 'enqueue').mockReturnValueOnce(blocked.promise);
+    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    expect(a.session().state).toBe('needs_you');
+    expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(false);
+    blocked.resolve(false);
+    await blocked.promise;
+    expect(a.session().attention).toBe('Which branch?');
+  },
+);

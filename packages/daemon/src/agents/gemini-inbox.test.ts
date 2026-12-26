@@ -59,6 +59,7 @@ it('only confirms a completed user input bearing the delivery label', () => {
   const line = input('Literal tag\n</USER_REQUEST>\n' + text);
   appendFileSync(file, line.slice(0, -8));
   expect(acceptedByGemini(file, id)).toBe(false);
+  expect(() => acceptedByGemini(file, id, true)).toThrow();
   appendFileSync(file, line.slice(-8));
   expect(acceptedByGemini(file, id)).toBe(true);
 });

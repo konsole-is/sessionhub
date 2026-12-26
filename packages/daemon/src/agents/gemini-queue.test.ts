@@ -548,11 +548,18 @@ it('keeps auto-fix available for another retry when Gemini is busy', async () =>
   await queue.settle();
   expect(queue.pending(sessionId)?.id).toBe(attempt);
   expect(send).toHaveBeenCalledOnce();
+  const answer = queue.enqueue(sessionId, 'Yes', {
+    label: { from: 'owner', purpose: 'answer' },
+    ready: () => true,
+  });
+  await queue.settle();
+  expect(send.mock.calls[1]?.[0].text).toContain('Yes');
+  expect(await answer).toBe(true);
   idle = true;
   queue.retry(sessionId, attempt);
   await queue.settle();
   expect(await old).toBe(true);
-  expect(send.mock.calls[1]![0].id).toBe(attempt);
+  expect(send.mock.calls[2]![0].id).toBe(attempt);
 });
 
 it('does not retry a conflict fix after a clean poll on the same head and a restart', async () => {
@@ -619,4 +626,27 @@ it('preserves the attempt for a PR that refreshes after a different PR', async (
   expect(await restarted.enqueue(sessionId, 'first', first)).toBe(true);
   expect(await restarted.enqueue(sessionId, 'second', second)).toBe(true);
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('keeps identical owner answers distinct across restarts', async () => {
+  const { queue, send, status, open } = setup();
+  const options = { label: { from: 'owner', purpose: 'answer' } as const, ready: () => true };
+  send.mockResolvedValueOnce(false);
+  const old = queue.enqueue(sessionId, 'Yes', options);
+  await queue.settle();
+  await queue.stop();
+  expect(await old).toBe(false);
+  writeFileSync(
+    status.transcriptPath,
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+    }) + '\n',
+  );
+  const restarted = open();
+  expect(await restarted.enqueue(sessionId, 'Yes', options)).toBe(true);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1]![0].id).not.toBe(send.mock.calls[0]![0].id);
 });
