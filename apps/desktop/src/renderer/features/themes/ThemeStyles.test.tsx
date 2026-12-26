@@ -81,6 +81,7 @@ describe('themeCss', () => {
     expect(drawingsIn('title-bar')).toContain('matrix-pills');
     expect(drawingsIn('terminals')).toEqual([]);
     expect(drawingsIn('changes')).toEqual([]);
+    expect(drawingsIn('projects')).toEqual([]);
     const css = themeCss(theme);
     expect(css).toContain(encodeURIComponent('wake up'));
     expect(css).not.toContain('--list-backdrop');

@@ -62,7 +62,7 @@ export const inTheMatrix: Theme = {
     { sections: ['sidebar'], place: 'fill', drawing: 'matrix-messages', opacity: 0.2 },
     { sections: ['sidebar', 'session'], place: 'fill', drawing: 'matrix-rain', opacity: 0.2 },
     {
-      sections: ['overview', 'git', 'projects', 'settings', 'reviews'],
+      sections: ['overview', 'git', 'settings', 'reviews'],
       place: 'fill',
       drawing: 'matrix-rain',
       opacity: 0.1,
