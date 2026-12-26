@@ -420,21 +420,23 @@ export function windowsProcessStart(pid: number): string | undefined {
 
 const STILL_ACTIVE = 259;
 
-/**
- * Whether the program with this creation time still runs. False when Windows cannot open it. A
- * program that exits with code 259 counts as running until every handle to it closes.
- */
+/** Whether the program with this creation time still runs. False when Windows cannot open it. */
 export function windowsProgramRuns(pid: number, started: string): boolean {
-  const { open, close, times, exitCode } = (api ??= load());
+  const { open, close, times, exitCode, wait } = (api ??= load());
   const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
   if (!handle) return false;
+  let exit = 0;
   try {
     if (startTime(times, handle)?.toString() !== started) return false;
     // Windows sets the exit code before it signals the exit. A wait for the exit would miss a
     // program that is closing down, which can no longer join a job.
     const code = new Uint32Array(1);
-    return !exitCode(handle, code) || code[0] === STILL_ACTIVE;
+    if (exitCode(handle, code) && code[0] !== STILL_ACTIVE) return false;
+    // A program can also exit with this code. Only its signal tells the two apart.
+    exit = open(SYNCHRONIZE, pid);
+    return !exit || wait(exit, 0) !== WAIT_OBJECT_0;
   } finally {
+    if (exit) close(exit);
     close(handle);
   }
 }
