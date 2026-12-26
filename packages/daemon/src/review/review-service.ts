@@ -644,12 +644,11 @@ export class ReviewService {
   }
 
   /**
-   * The due CI results whose pull request a session still owns, each with its owning session
-   * and the result as the last read gives it. A result that the last read no longer gives,
-   * such as during a rerun of a check, is left out and stays due. A result whose pull request
-   * no session owns any more, such as after an archive, is dropped.
+   * Returns confirmed results with their owning session. A missing PR blocks new sends
+   * but allows acknowledgments for the last known checks. Unconfirmed results stay
+   * due. Results without an owning session are dropped.
    */
-  ciDue(): DueCiResult[] {
+  ciDue(phase: 'send' | 'acknowledge' = 'send'): DueCiResult[] {
     const rows = this.store.hostItems();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
@@ -657,7 +656,8 @@ export class ReviewService {
     const due: DueCiResult[] = [];
     for (const record of this.store.dueCiResults()) {
       // A result from before a restart waits for a new read: the head can have moved meanwhile.
-      if (!record.confirmed || !this.readThisRun.has(record.key)) continue;
+      const missing = phase === 'acknowledge' && rows.get(record.key)?.missingAt != null;
+      if (!record.confirmed || (!missing && !this.readThisRun.has(record.key))) continue;
       const member = members.get(record.key);
       if (!member || member.linkedOnly) {
         this.store.setCiResultStatus(record.key, 'dropped');

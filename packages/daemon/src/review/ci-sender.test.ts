@@ -1028,3 +1028,28 @@ it('alerts the owner about an oversized Gemini result and sends the next PR', as
   expect(store.getSession('A')?.state).toBe('needs_you');
   expect(deliver.mock.calls.map((call) => call[2].ciResult?.key)).toEqual([key(6)]);
 });
+
+it.each([false, true])(
+  'matches a Gemini acknowledgment when a poll reports the PR missing (rerun %s)',
+  async (rerun) => {
+    const { sessions, store, settle, sender, reviews, code } = await setup();
+    vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+    const ack = Promise.withResolvers<boolean>();
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockReturnValue(ack.promise);
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    const delivery = deliver.mock.calls[0]![2];
+    expect(delivery.ready?.()).toBe(true);
+    const checks = rerun ? [run('lint', 'SUCCESS', 'lint-2'), run('test', 'SUCCESS')] : passing;
+    if (rerun) await settle({ 5: ciRead(checks) });
+    code.answer = () => 'missing';
+    await reviews.poll(true);
+    expect(reviews.ciDue()).toEqual([]);
+    delivery.onSubmitted?.();
+    sender.stop();
+    ack.resolve(true);
+    await settle({ 5: ciRead(checks) });
+    expect(store.ciResult(key(5))?.status).toBe(rerun ? 'due' : 'sent');
+    expect(reviews.ciDue()).toHaveLength(rerun ? 1 : 0);
+  },
+);

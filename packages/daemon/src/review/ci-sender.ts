@@ -422,7 +422,7 @@ export class CiSender {
         },
         onInboxRejected: release,
         canSubmit: () => !this.stopped,
-        onSubmitted: () => this.markSent(session.id, this.stillDue(batch)),
+        onSubmitted: () => this.markSent(session.id, this.stillDue(batch, 'acknowledge')),
       })
       .then((delivered) => {
         release();
@@ -435,8 +435,8 @@ export class CiSender {
       });
   }
 
-  private stillDue(results: DueCiResult[]): DueCiResult[] {
-    const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
+  private stillDue(results: DueCiResult[], phase: 'send' | 'acknowledge' = 'send'): DueCiResult[] {
+    const current = new Map(this.options.reviews.ciDue(phase).map((entry) => [entry.key, entry]));
     return results.filter((entry) => {
       const latest = current.get(entry.key);
       return (
