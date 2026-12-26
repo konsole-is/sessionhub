@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { RpcError, type Overview } from '@sessionhub/protocol';
 import type { SendOptions } from '../sessions/session-service.ts';
 import type { PendingComment, Store } from '../store/store.ts';
+import { entryRevision } from '../review/waiting.ts';
 import { noteDelivery } from '../projects/change-notes.ts';
 import { ProjectUpdates } from '../projects/project-updates.ts';
 import { acceptedByGemini, sendToGemini } from './gemini-inbox.ts';
@@ -26,6 +27,7 @@ interface Message {
       key: string;
       ref: string;
       head?: string | null | undefined;
+      revision?: string | undefined;
       openedAt?: number | undefined;
       provisional?: boolean;
       askedAt?: number | undefined;
@@ -310,6 +312,7 @@ export class GeminiQueue {
         this.changed(sessionId);
       });
     this.running.set(sessionId, run);
+    if (retry) this.changed(sessionId);
   }
 
   private head(key: string) {
@@ -325,10 +328,12 @@ export class GeminiQueue {
   }
 
   private discussion({ key, ref }: NonNullable<SendOptions['discussion']>) {
+    const detail = this.store.hostItems().get(key)?.detail;
     return {
       key,
       ref,
-      head: this.head(key),
+      head: detail && 'headRefOid' in detail ? detail.headRefOid : undefined,
+      revision: entryRevision(detail, ref),
       openedAt: this.store.discussions(key).get(ref),
       askedAt: this.store.openHostQuestion(key, ref)?.askedAt,
     };
@@ -354,6 +359,7 @@ export class GeminiQueue {
       if (
         current.openedAt === undefined ||
         current.head !== discussion.head ||
+        current.revision !== discussion.revision ||
         current.openedAt !== discussion.openedAt ||
         current.askedAt !== discussion.askedAt
       )

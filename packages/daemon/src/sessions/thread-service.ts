@@ -15,7 +15,7 @@ import {
 
 import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
 import { lastHostText, type ManualRequest, type ReviewService } from '../review/review-service.ts';
-import type { DueEntry } from '../review/waiting.ts';
+import { entryRevision, type DueEntry } from '../review/waiting.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
 import type { PendingComment, PendingFix, Store } from '../store/store.ts';
@@ -1067,10 +1067,12 @@ export class ThreadService {
       const ref = thread.host?.entry === 'conflict' ? 'conflict' : thread.host?.threadId;
       const detail = () => (key ? this.store.hostItems().get(key)?.detail : undefined);
       const head = detail();
+      const revision = ref && entryRevision(head, ref);
       const current = () => {
         if ((manual && !manual.current()) || (ready && !ready())) return false;
-        if (!head || !('headRefOid' in head)) return true;
         const latest = detail();
+        if (ref && entryRevision(latest, ref) !== revision) return false;
+        if (!head || !('headRefOid' in head)) return true;
         if (!latest || !('headRefOid' in latest) || latest.headRefOid !== head.headRefOid)
           return false;
         return (

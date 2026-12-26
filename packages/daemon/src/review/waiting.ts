@@ -32,6 +32,24 @@ export function entryIds(detail: PullRequestDetail | IssueDetail): string[] {
   return ids;
 }
 
+export function entryRevision(
+  detail: PullRequestDetail | IssueDetail | null | undefined,
+  ref: string,
+) {
+  if (!detail || ref === 'conflict') return;
+  if ('reviews' in detail) {
+    const review = detail.reviews.find((r) => r.id === ref);
+    if (review) return JSON.stringify([review.submittedAt, review.body]);
+    const thread = detail.threads.find((t) => t.id === ref);
+    if (thread) {
+      const last = thread.comments.at(-1);
+      return JSON.stringify([thread.resolved, last?.id, last?.editedAt, last?.body]);
+    }
+  }
+  const comment = detail.comments.find((c) => c.id === ref);
+  if (comment) return JSON.stringify([comment.editedAt ?? comment.createdAt, comment.body]);
+}
+
 /** What changes which entries wait for the owner, besides the read marks. */
 export interface WaitingOptions {
   /**

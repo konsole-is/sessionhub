@@ -23,14 +23,8 @@ function setup() {
   };
   let visible: typeof status | undefined = status;
   const send = vi.fn(async (_item: GeminiDelivery) => true);
-  const open = () =>
-    new GeminiQueue(
-      store,
-      () => visible,
-      () => {},
-      process.env,
-      send,
-    );
+  const open = (notify = () => {}) =>
+    new GeminiQueue(store, () => visible, notify, process.env, send);
   const queue = open();
   return {
     store,
@@ -149,14 +143,18 @@ describe('Gemini message queue', () => {
     await queue.settle();
     await queue.stop();
     expect(await sent).toBe(false);
-    const reopened = open();
+    const changed = vi.fn();
+    const reopened = open(changed);
     reopened.wake(sessionId);
     await reopened.settle();
     expect(send).toHaveBeenCalledTimes(1);
     const pending = reopened.pending(sessionId)!;
     expect(pending.state).toBe('uncertain');
     writeFileSync(send.mock.calls[0]![0].transcriptPath, '{}\n');
+    changed.mockClear();
     reopened.retry(sessionId, pending.id);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(reopened.pending(sessionId)?.state).toBe('sending');
     await reopened.settle();
     expect(send).toHaveBeenCalledTimes(2);
     expect(reopened.pending(sessionId)).toBeUndefined();
@@ -1013,3 +1011,38 @@ it.each(['feedback', 'plan change'])(
     expect(send).not.toHaveBeenCalled();
   },
 );
+
+it('does not retry an edited manual request after restart', async () => {
+  const { queue, store, send, status, open } = setup();
+  const id = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
+  const detail = prRead().detail;
+  const ref = detail.comments[0]!.id;
+  const refresh = (body: string) =>
+    store.saveHostItem('repo', {
+      kind: 'pr',
+      title: 'PR',
+      fetchedAt: 1,
+      final: false,
+      detail: { ...detail, comments: [{ ...detail.comments[0]!, body }] },
+    });
+  refresh('Please change this.');
+  store.openDiscussion('repo', ref, 5);
+  send.mockResolvedValueOnce(false);
+  const old = queue.enqueue(sessionId, 'Fix this.', {
+    label,
+    commentId: id,
+    discussion: { key: 'repo', ref },
+    beforeSubmit: () =>
+      store.setPendingComment(id, { key: 'repo', ref, askedAt: null, body: 'Fix this.' }),
+  });
+  await queue.settle();
+  await queue.stop();
+  expect(await old).toBe(false);
+  writeFileSync(status.transcriptPath, '{}\n');
+  refresh('Withdrawn.');
+  const restored = open();
+  restored.retry(sessionId, restored.pending(sessionId)!.id);
+  await restored.settle();
+  expect(send).toHaveBeenCalledOnce();
+  expect(restored.pending(sessionId)).toBeUndefined();
+});

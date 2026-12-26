@@ -2281,3 +2281,45 @@ it('waits for a fresh read of each Gemini feedback item after a restart', async 
   expect(typed()).toContain('Fresh instructions.');
   expect(typed()).not.toContain('Old instructions.');
 });
+
+it.each(['comment', 'review', 'thread'] as const)(
+  'rejects a manual fix for an edited %s on the same head',
+  async (kind) => {
+    const { threads, sessions, add, addReviews } = await setup();
+    const id = 'host-entry';
+    const original = comment(id, 'erin', 'Please change this.');
+    const summary = review(id, 'erin', original.body);
+    const thread = reviewThread(id, null, 'erin', original.body);
+    const read = (body: string) => {
+      if (kind === 'comment') return add({ ...original, body });
+      if (kind === 'thread')
+        return addReviews({
+          threads: [{ ...thread, comments: [{ ...thread.comments[0]!, body }] }],
+        });
+      return addReviews({ reviews: [{ ...summary, body }] });
+    };
+    await read(original.body);
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind, id },
+      body: '',
+      fix: true,
+    });
+    await opening.promise;
+    await read('Withdrawn.');
+    resume.resolve();
+    await expect(request).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
