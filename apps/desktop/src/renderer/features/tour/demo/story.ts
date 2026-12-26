@@ -22,9 +22,9 @@ export const PULL_REQUEST = {
 /** The review comment that auto-fix sent to the agent. */
 export const FIXED_COMMENT = { kind: 'thread', id: 'demo-stock', threadId: 'demo-stock' } as const;
 
-const minute = 60_000;
+export const minute = 60_000;
 
-const session = (
+export const session = (
   now: number,
   { minutes, ...rest }: Partial<Session> & Pick<Session, 'id' | 'title'> & { minutes: number },
 ): Session => ({

@@ -30,13 +30,16 @@ interface View {
   card: Pick<Box, 'left' | 'top'>;
 }
 
-/** The part of `found` that shows in `area`, or null when none of it does. */
+/** The part of `found`, with its open popup, that shows in `area`, or null when none of it does. */
 function boxOf(found: HTMLElement, area: Box): Box | null {
-  const rect = found.getBoundingClientRect();
-  const left = Math.max(area.left, rect.left);
-  const top = Math.max(area.top, rect.top);
-  const width = Math.min(area.left + area.width, rect.right) - left;
-  const height = Math.min(area.top + area.height, rect.bottom) - top;
+  const popup = found.querySelector('[data-tour-popup]');
+  const rects = [found, ...(popup ? [popup] : [])].map((part) => part.getBoundingClientRect());
+  const left = Math.max(area.left, Math.min(...rects.map((rect) => rect.left)));
+  const top = Math.max(area.top, Math.min(...rects.map((rect) => rect.top)));
+  const right = Math.max(...rects.map((rect) => rect.right));
+  const bottom = Math.max(...rects.map((rect) => rect.bottom));
+  const width = Math.min(area.left + area.width, right) - left;
+  const height = Math.min(area.top + area.height, bottom) - top;
   return width > 0 && height > 0 ? { left, top, width, height } : null;
 }
 
@@ -135,7 +138,13 @@ export function TourLayer({
     const start = performance.now();
     let frame = 0;
     let before = '';
+    let height: number | undefined;
     const look = () => {
+      const found = element(stop.target);
+      const now = found?.getBoundingClientRect().height;
+      // A list grows when its data loads, so the element can leave the view again.
+      if (now !== height) found?.scrollIntoView?.({ block: 'nearest' });
+      height = now;
       const next = measure(stop, card.current!, performance.now() - start);
       const text = JSON.stringify(next);
       if (text !== before) setView(next);

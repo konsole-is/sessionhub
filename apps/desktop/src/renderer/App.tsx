@@ -191,6 +191,9 @@ export function App({
   const clearFocus = useCallback(() => setFocus(null), []);
   // The entry that the Git tab of a session opens, such as that of a clicked notification.
   const [gitTarget, setGitTarget] = useState<({ sessionId: string } & GitTarget) | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<(ReviewTarget & { sessionId: string }) | null>(
+    null,
+  );
   // The shell placement of each session, so a session that opens again keeps its tabs.
   const [placements, setPlacements] = useState<Record<string, Placement>>({});
   const placeShellsOf = useCallback(
@@ -330,14 +333,17 @@ export function App({
   // Until the sessions load, no session shows, and that drops a target in the Git tab.
   if (tourPlace && tourPlace !== shownPlace && sessions !== noSessions) {
     setShownPlace(tourPlace);
-    setLauncher(tourPlace.kind === 'launcher' ? 'session' : null);
+    setLauncher(tourPlace.kind === 'launcher' ? tourPlace.starts : null);
     if (tourPlace.kind === 'session') {
-      const { sessionId, tab, side, git } = tourPlace;
+      const { sessionId, tab, side, git, review } = tourPlace;
       setView('session');
       setSelectedId(sessionId);
       setTab(tab);
       setSides((all) => ({ ...all, [sessionId]: { request: null, ...all[sessionId], side } }));
       setGitTarget((last) => (git ? { sessionId, ...git, nonce: (last?.nonce ?? 0) + 1 } : null));
+      setReviewTarget(
+        review ? { sessionId, entry: review, onOpened: () => setReviewTarget(null) } : null,
+      );
     }
   }
   const switchTarget = useSessionSwitcher({
@@ -361,9 +367,6 @@ export function App({
     fromTab: Tab;
     nonce: number;
   } | null>(null);
-  const [reviewTarget, setReviewTarget] = useState<(ReviewTarget & { sessionId: string }) | null>(
-    null,
-  );
   if (reviewTarget && (shownTabOf(tab, true) !== 'reviews' || shownId !== reviewTarget.sessionId))
     setReviewTarget(null);
   const [openedNotice, setOpenedNotice] = useState<typeof pendingNotice>(null);
@@ -908,6 +911,7 @@ export function App({
                   : (currentId ?? selectedStart?.key ?? null)
               }
               settingUp={view === 'setup'}
+              offerReviewsTour={!touring && view !== 'setup' && sessionsRead.isSuccess}
               switchTargetId={switchTarget}
               onSelect={select}
               selectedProjectId={view === 'project' ? projectId : null}
@@ -946,7 +950,7 @@ export function App({
                   setView('session');
                   setLauncher('session');
                 }}
-                onStartTour={(tour) => loadPage({ page: 'tour', tour })}
+                onStartTour={(tour, defaultAgent) => loadPage({ page: 'tour', tour, defaultAgent })}
               />
             ) : view === 'project' && projectId ? (
               <ProjectView
@@ -1086,7 +1090,11 @@ export function App({
             />
           )}
           {launcher === 'review' && (
-            <StartReview onClose={() => setLauncher(null)} onStart={startSession} />
+            <StartReview
+              onClose={() => setLauncher(null)}
+              onStart={startSession}
+              modal={!touring}
+            />
           )}
           {launcher === 'session' && (
             <Launcher

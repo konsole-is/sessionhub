@@ -8,6 +8,7 @@ describe('the address of a page', () => {
     { page: 'main', settings: 'autofix' },
     { page: 'panel' },
     { page: 'tour', tour: 'sessions' },
+    { page: 'tour', tour: 'reviews', defaultAgent: 'codex' },
   ])('reads back %o', (address) => {
     expect(readAddress(addressHash(address))).toEqual(address);
     expect(readAddress(`#${addressHash(address)}`)).toEqual(address);

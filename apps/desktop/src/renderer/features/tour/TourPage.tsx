@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { App } from '../../App.tsx';
+import { InTour } from './in-tour.ts';
 import type { Tour, TourAction } from './tour.ts';
 import { TourLayer } from './TourLayer.tsx';
 
@@ -16,7 +17,9 @@ export function TourPage({
   const [index, setIndex] = useState(startAt);
   return (
     <>
-      <App tourPlace={tour.stops[index]!.place} />
+      <InTour value={true}>
+        <App tourPlace={tour.stops[index]!.place} />
+      </InTour>
       <TourLayer stops={tour.stops} index={index} onIndex={setIndex} onLeave={onLeave} />
     </>
   );

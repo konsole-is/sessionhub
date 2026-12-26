@@ -195,6 +195,16 @@ describe('App after a tour', () => {
       .click(await screen.findByRole('button', { name: 'Take the sessions tour' }));
     expect(loadPage).toHaveBeenCalledExactlyOnceWith({ page: 'tour', tour: 'sessions' });
   });
+
+  it('offers the reviews tour once the sessions list shows no review', async () => {
+    let answer: (list: Session[]) => void = () => {};
+    setup([], { 'sessions.list': () => new Promise<Session[]>((done) => (answer = done)) });
+    const offer = { name: 'Take the reviews tour' };
+    await screen.findByRole('list', { name: 'Reviews' });
+    expect(screen.queryByRole('button', offer)).toBeNull();
+    act(() => answer([]));
+    expect(await screen.findByRole('button', offer)).toBeVisible();
+  });
 });
 
 describe('App setup', () => {
@@ -399,7 +409,11 @@ describe('App setup', () => {
     await user.click(await button('Set up sessionhub'));
     for (let step = 0; step < 3; step++) await user.click(await button('Continue'));
     await user.click(await button('Take the sessions tour'));
-    expect(loadPage).toHaveBeenCalledExactlyOnceWith({ page: 'tour', tour: 'sessions' });
+    expect(loadPage).toHaveBeenCalledExactlyOnceWith({
+      page: 'tour',
+      tour: 'sessions',
+      defaultAgent: 'claude',
+    });
     await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Open a repo' }));
     expect(await screen.findByRole('dialog')).toBeVisible();
     unmount();
@@ -407,7 +421,7 @@ describe('App setup', () => {
     expect(await screen.findByText('No session is open.')).toBeVisible();
   });
 
-  it('hides the cards that connect an agent while setup shows', async () => {
+  it('hides the cards that connect an agent and the offer of a tour while setup shows', async () => {
     const { user } = firstLaunch([], {
       'install.status': () => [
         {
@@ -421,8 +435,10 @@ describe('App setup', () => {
     });
     await welcome();
     expect(screen.queryByText(/Codex/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Take the reviews tour' })).toBeNull();
     await user.click(await button('Skip setup'));
     expect(await screen.findByText(/Codex/)).toBeVisible();
+    expect(await button('Take the reviews tour')).toBeVisible();
   });
 
   it('opens from Settings at the first step', async () => {
@@ -909,6 +925,10 @@ describe('App session actions', () => {
     );
     press({ code: 'ArrowDown', key: 'ArrowDown' });
     expect(screen.getByRole('button', { name: 'Start a review' })).toHaveFocus();
+    for (const name of ['Take the reviews tour', 'Dismiss the reviews tour']) {
+      press({ code: 'ArrowDown', key: 'ArrowDown' });
+      expect(screen.getByRole('button', { name })).toHaveFocus();
+    }
     press({ code: 'ArrowDown', key: 'ArrowDown' });
     press({ code: 'ArrowDown', key: 'ArrowDown' });
     const gear = screen.getByRole('button', { name: 'Settings' });

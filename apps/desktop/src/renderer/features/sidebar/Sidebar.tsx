@@ -19,6 +19,7 @@ import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
 import { ClearEndedDialog } from './ClearEndedDialog.tsx';
+import { TourOffer } from '../tour/TourOffer.tsx';
 import type { Notice } from '../../../shared/bridge.ts';
 import { Notifications } from '../alerts/Notifications.tsx';
 import logoUrl from '../../assets/logo.svg';
@@ -45,6 +46,8 @@ interface SidebarProps {
   onOpenSettings: () => void;
   /** Whether setup shows. It connects the agents, so the sidebar then does not offer it too. */
   settingUp?: boolean;
+  /** Whether the Reviews section offers its tour to a new user while it has no review. */
+  offerReviewsTour?: boolean;
   width: number;
 }
 
@@ -308,6 +311,7 @@ export function Sidebar({
   onOpenRestart,
   onOpenSettings,
   settingUp = false,
+  offerReviewsTour = false,
   width,
 }: SidebarProps) {
   const folds = useProjectFolds();
@@ -324,6 +328,7 @@ export function Sidebar({
   // control of the list, else the first control of the sidebar.
   const nav = useRef<HTMLElement>(null);
   const zone = useRef<HTMLDivElement>(null);
+  const startReview = useRef<HTMLButtonElement>(null);
   useFocusZone({ kind: 'sessions' }, nav, () => {
     const selected = zone.current?.querySelector<HTMLElement>('[aria-current="true"]');
     if (selected) return void selected.focus();
@@ -637,28 +642,34 @@ export function Sidebar({
                 ))}
             </>
           )}
-          <div className={styles.sectionHeader}>
-            <div className={styles.section}>Reviews</div>
-            <button
-              type="button"
-              className={styles.add}
-              aria-label="Start a review"
-              title="Start a review"
-              onClick={() => onOpenLauncher('review')}
-            >
-              <Icon name="plus" size={12} />
-            </button>
+          <div data-tour="sidebar-reviews">
+            <div className={styles.sectionHeader}>
+              <div className={styles.section}>Reviews</div>
+              <button
+                ref={startReview}
+                type="button"
+                className={styles.add}
+                aria-label="Start a review"
+                title="Start a review"
+                onClick={() => onOpenLauncher('review')}
+              >
+                <Icon name="plus" size={12} />
+              </button>
+            </div>
+            {offerReviewsTour && reviewStarts.length === 0 && reviews.length === 0 && (
+              <TourOffer tour="reviews" onDismiss={() => startReview.current?.focus()} />
+            )}
+            <ul className={styles.reviews} aria-label="Reviews">
+              {reviewStarts.map((start) => (
+                <li key={start.key}>{startRow(start)}</li>
+              ))}
+              {reviews.map((session) => (
+                <li key={session.id}>
+                  <SessionLink {...row(session)} />
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul className={styles.reviews} aria-label="Reviews">
-            {reviewStarts.map((start) => (
-              <li key={start.key}>{startRow(start)}</li>
-            ))}
-            {reviews.map((session) => (
-              <li key={session.id}>
-                <SessionLink {...row(session)} />
-              </li>
-            ))}
-          </ul>
         </div>
         <div className={styles.footer}>
           {restart && (

@@ -6,7 +6,7 @@ import { Dialog } from '../../components/Dialog.tsx';
 import type { TourStop } from './tour.ts';
 import { TourLayer } from './TourLayer.tsx';
 
-const place = { kind: 'launcher' } as const;
+const place = { kind: 'launcher', starts: 'session' } as const;
 const stops: TourStop[] = [
   { id: 'list', place, target: 'list', title: 'The list', text: 'All of it.' },
   {
@@ -75,6 +75,29 @@ describe('TourLayer', () => {
     expect(screen.getByText('Demo data. Nothing here is real.')).toBeVisible();
     expect(card()).toHaveAccessibleDescription(/All of it\./);
     expect(within(card()).getByText('1 of 3')).toBeVisible();
+  });
+
+  it('scrolls to the element of a stop once, and again when it grows', async () => {
+    const scrolled: Array<string | undefined> = [];
+    Element.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.dataset.tour);
+    };
+    try {
+      const frames = () => act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      render(<Page />);
+      await frames();
+      expect(scrolled).toEqual(['list']);
+      vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(
+        new DOMRect(0, 0, 100, 200),
+      );
+      await frames();
+      expect(scrolled).toEqual(['list', 'list']);
+      await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+      await frames();
+      expect(scrolled).toEqual(['list', 'list', 'side']);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
   });
 
   it('explains each mark of the legend of a stop', () => {

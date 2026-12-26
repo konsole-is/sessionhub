@@ -1,4 +1,4 @@
-import type { DiffFile, DiffLine } from '@sessionhub/protocol';
+import type { Change, ChangeFile, DiffFile, DiffLine } from '@sessionhub/protocol';
 
 export interface DemoFile {
   diff: DiffFile;
@@ -43,4 +43,38 @@ export function demoFile(path: string, source: string): DemoFile {
       ],
     },
   };
+}
+
+export const file = (path: string, patch: Partial<ChangeFile> = {}): ChangeFile => ({
+  path,
+  role: 'core',
+  foldReason: null,
+  readOrder: null,
+  note: null,
+  noteBy: null,
+  tests: [],
+  uncovered: null,
+  reviewed: false,
+  ...patch,
+});
+
+export const change = (
+  id: string,
+  title: string,
+  summary: string,
+  files: ChangeFile[],
+): Change => ({
+  id,
+  title,
+  summary,
+  kind: 'explained',
+  tooBig: false,
+  files,
+});
+
+/** The number of the first line of `content` that holds `text`. */
+export function lineWith(content: string, text: string): number {
+  const index = content.split('\n').findIndex((line) => line.includes(text));
+  if (index < 0) throw new Error(`No line of the demo code holds "${text}".`);
+  return index + 1;
 }

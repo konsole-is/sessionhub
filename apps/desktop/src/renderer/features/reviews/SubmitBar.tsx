@@ -142,7 +142,13 @@ export function SubmitBar({
   };
 
   return (
-    <footer className={styles.bar} aria-label="Submit the review" role="group" data-part>
+    <footer
+      className={styles.bar}
+      aria-label="Submit the review"
+      role="group"
+      data-part
+      data-tour="review-submit"
+    >
       <div className={styles.words}>
         <p role="status">
           {submit.busy
@@ -204,7 +210,12 @@ export function SubmitBar({
           Submit review…
         </Button>
         {open && (
-          <div data-section="dialogs" className={styles.popup} onKeyDown={onKeyDown}>
+          <div
+            data-section="dialogs"
+            className={styles.popup}
+            data-tour-popup
+            onKeyDown={onKeyDown}
+          >
             <section className={styles.overall} aria-label="Overall comment to send" tabIndex={0}>
               {overall ? (
                 <>

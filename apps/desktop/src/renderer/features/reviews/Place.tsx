@@ -1,5 +1,7 @@
+import { use } from 'react';
 import type { HostReviewThread, ReviewComment } from '@sessionhub/protocol';
 import { Button } from '../../components/Button.tsx';
+import { InTour } from '../tour/in-tour.ts';
 import { lineLabel } from './ReviewComments.tsx';
 import { useReviewState } from './reviewState.ts';
 import styles from './ReviewsView.module.css';
@@ -23,6 +25,15 @@ export function Place({ at }: { at: Lines }) {
   );
 }
 
+export function OpenInChanges({ onOpen }: { onOpen: () => void }) {
+  if (use(InTour)) return null;
+  return (
+    <Button size="sm" variant="ghost" onClick={onOpen}>
+      Open in Changes
+    </Button>
+  );
+}
+
 /** Opens the code of a thread in Changes. It shows only for a file that is in the diff. */
 export function OpenThread({
   thread,
@@ -36,12 +47,8 @@ export function OpenThread({
   // Without a line on the new side, the file opens at its start.
   const line = thread.oldSide ? null : thread.line;
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      onClick={() => (line === null ? onOpenFile(thread.path) : onOpenFile(thread.path, line))}
-    >
-      Open in Changes
-    </Button>
+    <OpenInChanges
+      onOpen={() => (line === null ? onOpenFile(thread.path) : onOpenFile(thread.path, line))}
+    />
   );
 }

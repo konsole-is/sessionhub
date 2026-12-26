@@ -117,6 +117,15 @@ export const Sessions: Story = {};
 
 export const NoSessions: Story = { args: { grouped: groupSessions([]), selectedId: null } };
 
+export const ReviewsTourOffer: Story = {
+  args: {
+    grouped: groupSessions(sessions.filter((session) => !session.review)),
+    offerReviewsTour: true,
+  },
+  // The offer shows only to a user who did not take the tour and did not dismiss the line.
+  beforeEach: () => localStorage.removeItem('walkthrough.tour.reviews'),
+};
+
 export const Starting: Story = {
   args: {
     starts: [

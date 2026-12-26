@@ -1,6 +1,7 @@
 import type { Bridge } from '../../../shared/bridge.ts';
-import type { TourId } from '../../../shared/page-address.ts';
+import type { TourAddress } from '../../../shared/page-address.ts';
 import { loadPage } from '../../load-page.ts';
+import { markTour } from './taken.ts';
 
 /** A `localStorage` that ends with the page. */
 class MemoryStorage implements Storage {
@@ -26,10 +27,11 @@ class MemoryStorage implements Storage {
 }
 
 /**
- * Shows a tour in this window. Call it before any other part of the app loads: the page then
- * never reads or changes the storage of the user.
+ * Shows a tour in this window, and marks it as taken. Call it before any other part of the app
+ * loads: the page then never reads or changes anything else in the storage of the user.
  */
-export async function startTour(id: TourId, live: Bridge): Promise<void> {
+export async function startTour(address: TourAddress, live: Bridge): Promise<void> {
+  markTour(address.tour, 'taken');
   Object.defineProperty(window, 'localStorage', {
     configurable: true,
     value: new MemoryStorage(),
@@ -38,5 +40,5 @@ export async function startTour(id: TourId, live: Bridge): Promise<void> {
   live.onShowSession((session) => loadPage({ page: 'main', session }));
   live.onLeaveTour(() => loadPage({ page: 'main' }));
   const { showTour } = await import('./show-tour.tsx');
-  await showTour(id, live);
+  await showTour(address, live);
 }

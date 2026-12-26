@@ -1,13 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { connectQueries } from '../../api/queries.ts';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isDone, stateLabel } from '../../components/sessionState.ts';
-import { renderWithQueries } from '../../test/render.tsx';
 import { demoSessions } from './demo/story.ts';
 import { sessionsTour } from './sessions-tour.tsx';
-import { startDemo } from './start-demo.ts';
-import { TourPage } from './TourPage.tsx';
+import { found, layer, part, showTour, withTourLayout } from './tour-test.tsx';
 
 const printed = vi.hoisted((): string[] => []);
 // jsdom has no canvas, so xterm.js cannot draw. The fake keeps what the terminal prints.
@@ -42,84 +39,14 @@ vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
 const { stops } = sessionsTour;
 const at = (id: string) => stops.findIndex((stop) => stop.id === id);
 
-let refused: string[];
+const show = (startAt?: number) => showTour(sessionsTour, startAt);
 
-function show(startAt = 0) {
-  const fake = startDemo(sessionsTour);
-  const request = fake.bridge.request;
-  fake.bridge.request = async (method, params) => {
-    try {
-      return await request(method, params);
-    } catch (error) {
-      refused.push((error as Error).message);
-      throw error;
-    }
-  };
-  window.sessionhub = fake.bridge;
-  const onLeave = vi.fn();
-  const { client } = renderWithQueries(
-    <TourPage tour={sessionsTour} startAt={startAt} onLeave={onLeave} />,
-  );
-  connectQueries(client);
-  return { onLeave };
-}
-
-const layer = () => document.querySelector<HTMLElement>('[data-tour-layer]')!;
-const found = () => waitFor(() => expect(layer().dataset.tourLayer).toBe('shown'));
-/** The shown element of that name. A tab that does not show keeps its elements. */
-const part = (name: string) =>
-  [...document.querySelectorAll<HTMLElement>(`[data-tour="${name}"]`)].find(
-    (element) => !element.closest('[hidden]'),
-  )!;
-
+withTourLayout();
 beforeEach(() => {
-  refused = [];
   printed.length = 0;
-  localStorage.clear();
-  // jsdom has no layout, and a part without a size counts as missing.
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.hasAttribute('data-title-bar')
-      ? new DOMRect(0, 0, 1200, 32)
-      : new DOMRect(0, 32, 1200, 700);
-  });
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 describe('the sessions tour', () => {
-  it('keeps to seven stops and two sentences in each', () => {
-    expect(stops.length).toBeLessThanOrEqual(7);
-    for (const { text } of stops) expect(text.match(/[.!?](\s|$)/g)!.length).toBeLessThanOrEqual(2);
-  });
-
-  it('finds the element of each stop, and gets an answer to each request', async () => {
-    const user = userEvent.setup();
-    const errors = vi.spyOn(console, 'error');
-    const { onLeave } = show();
-    await screen.findByRole('heading', { name: 'Keep the cart after sign-in' });
-    for (const stop of stops) {
-      expect(screen.getByRole('heading', { name: stop.title })).toBeInTheDocument();
-      await found();
-      if (stop.live) await waitFor(() => expect(part(stop.live!)).toBeDefined());
-      await user.keyboard('{ArrowRight}');
-    }
-    expect(onLeave).toHaveBeenCalledExactlyOnceWith(null);
-    expect(refused).toEqual([]);
-    expect(errors).not.toHaveBeenCalled();
-  });
-
   it('explains the state of every session in the list', () => {
     show(at('sidebar'));
     const dots = screen
@@ -134,17 +61,6 @@ describe('the sessions tour', () => {
     expect(dots).toHaveLength(5);
   });
 
-  it('goes back to the first stop through each place', async () => {
-    const user = userEvent.setup();
-    show(stops.length - 1);
-    for (const stop of stops.toReversed()) {
-      expect(screen.getByRole('heading', { name: stop.title })).toBeInTheDocument();
-      await found();
-      await user.keyboard('{ArrowLeft}');
-    }
-    expect(screen.getByRole('dialog', { name: 'Open a repo' })).toBeInTheDocument();
-  });
-
   it('shows the Artifacts tab beside the terminal', async () => {
     show(at('answer'));
     await found();
@@ -155,7 +71,7 @@ describe('the sessions tour', () => {
 
   it('gives the answer of the user to the agent, which goes on', async () => {
     const user = userEvent.setup();
-    show(at('answer'));
+    const { refused } = show(at('answer'));
     await waitFor(() => expect(part('session-question')).toBeDefined());
     await user.click(within(part('session-question')).getByRole('button', { name: '30 days' }));
     await waitFor(() => expect(part('session-question')).toBeUndefined());
@@ -188,7 +104,7 @@ describe('the sessions tour', () => {
 
   it('answers a comment on a line', async () => {
     const user = userEvent.setup();
-    show(at('changes'));
+    const { refused } = show(at('changes'));
     const line = await screen.findByRole('button', { name: 'Select line 5' });
     fireEvent.click(line, { detail: 0 });
     await user.type(await screen.findByRole('textbox'), 'Why a map?');
@@ -202,7 +118,7 @@ describe('the sessions tour', () => {
 
   it('has an answer for the actions beside the comments', async () => {
     const user = userEvent.setup();
-    show(at('changes'));
+    const { refused } = show(at('changes'));
     await user.click(await screen.findByRole('checkbox', { name: 'Reviewed' }));
     await waitFor(() => expect(screen.getAllByText('1 of 3')).not.toHaveLength(0));
     await user.click(screen.getByRole('checkbox', { name: /Whole group reviewed/ }));
@@ -235,6 +151,13 @@ describe('the sessions tour', () => {
     show(at('autofix'));
     expect(await screen.findByText(/^You are right\./)).toBeInTheDocument();
     expect(screen.queryByText(/works on it/)).not.toBeInTheDocument();
+  });
+
+  it('does not offer the reviews tour in the empty Reviews section', async () => {
+    show(at('sidebar'));
+    await screen.findByRole('heading', { name: 'Keep the cart after sign-in' });
+    expect(screen.getByRole('list', { name: 'Reviews' })).toBeEmptyDOMElement();
+    expect(screen.queryByRole('button', { name: 'Take the reviews tour' })).toBeNull();
   });
 
   it('runs no shortcut of the app', async () => {

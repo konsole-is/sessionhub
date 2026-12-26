@@ -73,7 +73,7 @@ export function SetupPage({
   /** The user skips setup. */
   onClose: () => void;
   onOpenLauncher: () => void;
-  onStartTour: (tour: TourId) => void;
+  onStartTour: (tour: TourId, defaultAgent: string) => void;
 }) {
   const [screen, setScreen] = useState<SetupScreen>(startAt);
   const page = useRef<HTMLElement>(null);
@@ -118,12 +118,16 @@ export function SetupPage({
           <Welcome titleRef={title} onStart={() => go(1)} onSkip={onClose} />
         )}
         {screen === 'done' && (
-          <SetupDone
-            titleRef={title}
-            offers={offers}
-            onStartTour={onStartTour}
-            onOpenLauncher={onOpenLauncher}
-          />
+          <>
+            <ErrorText error={config.error?.message ?? null} />
+            <SetupDone
+              titleRef={title}
+              // A tour needs the default agent, which the configuration holds.
+              offers={config.data ? offers : []}
+              onStartTour={(tour) => onStartTour(tour, config.data!.defaultAgent)}
+              onOpenLauncher={onOpenLauncher}
+            />
+          </>
         )}
         {step && (
           <div className={styles.step}>

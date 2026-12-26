@@ -22,7 +22,11 @@ it('starts a tour only after the owner agrees to lose text that is not sent', as
   expect(dialog).toHaveTextContent('Text that you did not send is lost');
   expect(loadPage).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole('button', { name: 'Start' }));
-  expect(loadPage).toHaveBeenCalledExactlyOnceWith({ page: 'tour', tour: 'sessions' });
+  expect(loadPage).toHaveBeenCalledExactlyOnceWith({
+    page: 'tour',
+    tour: 'sessions',
+    defaultAgent: 'claude',
+  });
 });
 
 it('stays in Settings after Cancel', async () => {

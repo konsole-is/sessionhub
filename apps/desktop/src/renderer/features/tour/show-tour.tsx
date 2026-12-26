@@ -1,6 +1,6 @@
 import type { Theme } from '@sessionhub/protocol/themes';
 import type { Bridge } from '../../../shared/bridge.ts';
-import type { TourId } from '../../../shared/page-address.ts';
+import type { TourAddress } from '../../../shared/page-address.ts';
 import { setBridge } from '../../api/bridge.ts';
 import { loadPage } from '../../load-page.ts';
 import { startDemo } from './start-demo.ts';
@@ -13,8 +13,11 @@ import { renderPage } from '../../render-page.tsx';
  * Renders a tour on demo data. Of `live`, the app gets only the window buttons, the sounds of
  * notifications and the theme of the user with its drawings.
  */
-export async function showTour(id: TourId, live: Bridge): Promise<void> {
-  const tour = await tours[id].load();
+export async function showTour(
+  { tour: id, defaultAgent = 'claude' }: TourAddress,
+  live: Bridge,
+): Promise<void> {
+  const tour = await tours[id].load(defaultAgent);
   const { bridge } = startDemo(tour, {
     'theme.drawing': (params) => live.request('theme.drawing', params),
   });
