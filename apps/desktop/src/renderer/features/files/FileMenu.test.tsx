@@ -197,7 +197,14 @@ describe('FileMenu', () => {
 
   it('shows the menu of a file that is found later', async () => {
     await setup();
-    await act(() => menu.showFound(Promise.resolve(link()), at));
+    const found = Promise.withResolvers<FileLink>();
+    const shown = menu.showFound(found.promise, at);
+    // The owner still holds the link key of the click.
+    await userEvent.keyboard('{Control>}{Control>}');
+    await act(async () => {
+      found.resolve(link());
+      await shown;
+    });
     expect(screen.getByRole('menu', { name: 'Open plan.md' })).toBeVisible();
   });
 
@@ -206,6 +213,7 @@ describe('FileMenu', () => {
     ['went to another session', (rerender) => rerender(<Harness sessionId="s2" />)],
     ['opened another file', (rerender) => rerender(<Harness reading="/work/other.md" />)],
     ['clicked elsewhere', () => userEvent.click(document.body)],
+    ['pressed a key', () => userEvent.keyboard('{Control>}3{/Control}')],
   ])('opens no menu once the owner %s', async (_, move) => {
     const { rerender } = await setup();
     const found = Promise.withResolvers<FileLink>();

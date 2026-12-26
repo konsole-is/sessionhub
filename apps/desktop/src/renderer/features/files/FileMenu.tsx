@@ -63,6 +63,8 @@ interface OpenMenu {
   onChosen: (() => void) | undefined;
 }
 
+const modifierKeys = new Set(['Control', 'Meta', 'Shift', 'Alt']);
+
 export function FileMenuProvider({
   sessionId,
   onShowChanges,
@@ -88,9 +90,17 @@ export function FileMenuProvider({
     [sessionId, reading],
   );
   useEffect(() => {
-    const onPointerDown = () => void asked.current++;
-    window.addEventListener('pointerdown', onPointerDown, true);
-    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+    const moveOn = (event: Event) => {
+      // The link key repeats while the owner holds it after the click.
+      if (event instanceof window.KeyboardEvent && modifierKeys.has(event.key)) return;
+      asked.current++;
+    };
+    window.addEventListener('pointerdown', moveOn, true);
+    window.addEventListener('keydown', moveOn, true);
+    return () => {
+      window.removeEventListener('pointerdown', moveOn, true);
+      window.removeEventListener('keydown', moveOn, true);
+    };
   }, []);
 
   const actions = useMemo<FileMenuActions | null>(() => {
