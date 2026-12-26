@@ -1053,3 +1053,30 @@ it.each([false, true])(
     expect(reviews.ciDue()).toHaveLength(rerun ? 1 : 0);
   },
 );
+
+it.each(['reopens', 'changes owners'])(
+  'retires a queued Gemini closure notice when the PR %s',
+  async (change) => {
+    const { sessions, store, settle, sender } = await setup();
+    vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+    const ack = Promise.withResolvers<boolean>();
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockReturnValue(ack.promise);
+    await settle({ 5: ciRead([]) });
+    await settle({ 5: ciRead([], '3f2a9c1d0e', 'CLOSED') });
+    await sender.run();
+    const [notice] = deliver.mock.calls;
+    expect(notice?.[1]).toContain('#5 was closed');
+    expect(notice?.[2].ready?.()).toBe(true);
+    if (change === 'reopens') await settle({ 5: ciRead([]) });
+    else {
+      store.insertSession(sessionRecord({ id: 'B' }));
+      store.addArtifact('B', { kind: 'pr', title: '#5', url: url(5) });
+    }
+    expect(notice?.[2].ready?.()).toBe(false);
+    ack.resolve(false);
+    await Promise.resolve();
+    await sender.run();
+    expect(deliver).toHaveBeenCalledOnce();
+    sender.stop();
+  },
+);

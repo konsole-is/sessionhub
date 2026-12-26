@@ -14,6 +14,7 @@ import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, testDaemonPaths } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
+import { GeminiQueue } from './gemini-queue.ts';
 import { geminiSettings } from './gemini-status.ts';
 import { transcriptEntries } from './transcript.ts';
 import { Daemon } from '../daemon.ts';
@@ -1788,5 +1789,54 @@ it.skipIf(process.platform === 'win32')(
     blocked.resolve(false);
     await blocked.promise;
     expect(a.session().attention).toBe('Which branch?');
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'wakes a restored private message when the first PR read follows the idle status',
+  async () => {
+    const config = await rpc.request('config.get', {});
+    await rpc.request('config.set', {
+      config: { ...config, hosts: { github: { ...config.hosts.github, enabled: true } } },
+    });
+    const a = await start();
+    await a.status('a');
+    const { store } = daemon;
+    const url = 'https://github.com/acme/widgets/pull/5';
+    store.addArtifact(a.id, { kind: 'pr', title: '#5', url });
+    const key = daemon.reviews.keyOf(url)!;
+    const { detail } = prRead();
+    store.saveHostItem(key, { kind: 'pr', title: 'PR', fetchedAt: 1, final: false, detail });
+    const threadId = store.createThread({
+      sessionId: a.id,
+      root: cwd(),
+      path: 'a',
+      fromLine: 1,
+      toLine: 1,
+    });
+    const id = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'private note',
+      privateReplyPending: true,
+    });
+    const prior = new GeminiQueue(store, () => undefined, vi.fn(), shellEnv);
+    const queued = prior.enqueue(a.id, 'private note', {
+      label: { from: 'owner', purpose: 'comment' },
+      commentId: -id,
+      discussion: { key, ref: 'conflict' },
+      beforeSubmit: () => store.openDiscussion(key, 'conflict', 1),
+    });
+    await prior.stop();
+    expect(await queued).toBe(false);
+    await a.status('a');
+    await daemon.sessions.geminiMessages.settle();
+    expect(daemon.overview(a.id).pendingDelivery?.state).toBe('checking');
+    await daemon.reviews.poll(true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await daemon.sessions.geminiMessages.settle();
+    expect(daemon.overview(a.id).pendingDelivery).toBeUndefined();
+    expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('private note');
   },
 );

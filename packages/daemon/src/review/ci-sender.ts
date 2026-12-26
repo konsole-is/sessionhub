@@ -205,8 +205,9 @@ export class CiSender {
 
   /** Tells the owning agent when its pull request merges or closes. */
   private async sendEnded(): Promise<void> {
-    const { store, sessions, notifier } = this.options;
+    const { store, sessions, notifier, reviews } = this.options;
     await sessions.refreshAgents();
+    this.ended = reviews.currentEndNotices(this.ended);
     const deliveryOf = (sessionId: string) => {
       if (this.stopped) return 'drop';
       const session = store.getSession(sessionId);
@@ -232,6 +233,7 @@ export class CiSender {
       // can open. One that does not reach the agent stays due.
       const ready = () =>
         all.every((entry) => this.ended.includes(entry)) &&
+        reviews.currentEndNotices(all).length === all.length &&
         deliveryOf(sessionId) === 'send' &&
         message() === text;
       for (const entry of all) this.telling.add(entry);

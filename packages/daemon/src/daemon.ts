@@ -451,6 +451,12 @@ export class Daemon {
       this.server.broadcast('changed', event);
       if (this.stopping) return;
       if (event.topic === 'sessions' && this.prompts) this.alertPrompts();
+      if (
+        event.topic === 'git' &&
+        event.sessionId &&
+        this.sessions.gemini.ownsSession(event.sessionId)
+      )
+        this.sessions.geminiMessages.wake(event.sessionId);
       if (event.topic === 'reviews' && event.sessionId)
         this.reviewSessions.reviewChanged(event.sessionId);
     });

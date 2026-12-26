@@ -734,6 +734,23 @@ export class ReviewService {
     overviewChanged(this.notifier, this.store, sessionId);
   }
 
+  currentEndNotices(notices: EndedPullRequest[]): EndedPullRequest[] {
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const latest = new Map(notices.map((notice) => [itemKey(notice.ref), notice]));
+    return [...latest.values()].filter(({ sessionId, ref, state }) => {
+      const key = itemKey(ref);
+      const member = members.get(key);
+      return (
+        member?.ownerSessionId === sessionId &&
+        !member.linkedOnly &&
+        rows.get(key)?.detail?.state === state
+      );
+    });
+  }
+
   /**
    * The pull requests that reads found merged or closed since the last call, each once, with
    * the session that owned it then. Forgotten when the daemon stops.
