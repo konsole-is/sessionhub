@@ -1135,9 +1135,23 @@ export class SessionService {
 
   private geminiConversation(session: SessionRecord) {
     if (session.agent !== 'gemini') return null;
+    const state = this.store.value(geminiKey(session.id));
+    if (state) return state;
+    if (this.gemini.ownsTranscript(session) || this.gemini.ownsSession(session.id)) return 'active';
+    const legacy =
+      session.agentSessionId && !session.transcriptPath && !session.outside && !session.usesCodex;
+    return legacy ? 'active' : null;
+  }
+
+  private usesSessionWorktree(session: SessionRecord) {
     return (
-      this.store.value(geminiKey(session.id)) ??
-      (this.gemini.ownsTranscript(session) || this.gemini.ownsSession(session.id) ? 'active' : null)
+      !!session.createdWorktree ||
+      this.store
+        .listSessions()
+        .some(
+          ({ createdWorktree }) =>
+            createdWorktree && sessionUsesFolder(session, realPathOrSame(createdWorktree.path)),
+        )
     );
   }
 
@@ -1168,7 +1182,9 @@ export class SessionService {
       this.detachGemini(sessionId);
       return false;
     }
-    const current = native === 'active' ? this.gemini.stopCheck(sessionId) : undefined;
+    const recheck =
+      native === 'stopped' && this.archiving.has(sessionId) && this.usesSessionWorktree(session);
+    const current = native === 'active' || recheck ? this.gemini.stopCheck(sessionId) : undefined;
     const terminals = this.store.terminalsOf(sessionId);
     const programs = this.family(sessionId);
     const scanned = Promise.withResolvers<StopScan>();
@@ -1232,7 +1248,6 @@ export class SessionService {
     this.notifier.changed('sessions');
     if (
       native &&
-      session.createdWorktree &&
       this.archiving.has(sessionId) &&
       !(await geminiServerRunning(this.env, session.cwd))
     )
@@ -1291,7 +1306,9 @@ export class SessionService {
         ids.map((id) =>
           this.inTurn(id, async () => {
             if (this.startsClosed) return;
-            const before = this.get(id).state;
+            const session = this.get(id);
+            const before = session.state;
+            if (before === 'archived' && this.geminiConversation(session)) return;
             if (running === 'keep' && id !== sessionId) {
               if (before !== 'ended') return;
               if (!this.archiving.has(id)) {
@@ -1538,7 +1555,7 @@ export class SessionService {
       .some(
         (other) =>
           !archived.includes(other.id) &&
-          other.state !== 'archived' &&
+          (other.state !== 'archived' || this.geminiConversation(other) !== null) &&
           sessionUsesFolder(other, folder),
       );
     const reservedUses = reservedBefore || reserved();

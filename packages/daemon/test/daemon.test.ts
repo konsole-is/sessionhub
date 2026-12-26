@@ -4672,24 +4672,74 @@ describe('daemon over its socket', () => {
         });
       };
 
+      const reportIdle = (id: string, taskCount: number, transcriptPath: string | null) =>
+        client.request('gemini.status', {
+          sessionId: id,
+          launchId: daemon.sessions.agentTerminal(id)!.id,
+          conversationId: 'original',
+          agentState: 'idle',
+          taskCount,
+          toolConfirmationPending: false,
+          transcriptPath,
+          searchPath: home + delimiter + process.env.PATH,
+        });
+
       const geminiWorktree = async () => {
         await useGeminiWorktree();
         const { id, cwd } = await daemon.sessions.create({ cwd: repo });
         expect(cwd).not.toBe(repo);
         await launchArgs(id);
-        const status = (taskCount: number) =>
-          client.request('gemini.status', {
-            sessionId: id,
-            launchId: daemon.sessions.agentTerminal(id)!.id,
-            conversationId: 'original',
-            agentState: 'idle',
-            taskCount,
-            toolConfirmationPending: false,
-            transcriptPath: join(home, 'original.jsonl'),
-            searchPath: home + delimiter + process.env.PATH,
-          });
+        const status = (
+          taskCount: number,
+          transcriptPath: string | null = join(home, 'original.jsonl'),
+        ) => reportIdle(id, taskCount, transcriptPath);
         return { id, cwd, status };
       };
+
+      it.each(['offline', 'running', 'archived', 'idle'])(
+        'removes a shared Gemini worktree only with fresh confirmation from the child (%s)',
+        async (mode) => {
+          await useGeminiWorktree();
+          await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
+          const parent = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+          expect(parent.cwd).not.toBe(repo);
+          const child = await daemon.sessions.create({
+            cwd: '.',
+            agent: 'gemini',
+            parentId: parent.id,
+          });
+          expect(child.cwd).toBe(parent.cwd);
+          expect(daemon.store.getSession(child.id)?.createdWorktree).toBeNull();
+          await launchArgs(child.id);
+          await reportIdle(child.id, 0, null);
+          if (mode === 'idle') {
+            await daemon.sessions.archive(parent.id, 'archive');
+            expect(existsSync(parent.cwd)).toBe(false);
+            return;
+          }
+          if (mode === 'archived') {
+            await daemon.sessions.archive(child.id, 'archive');
+            await daemon.sessions.archive(parent.id, 'archive');
+          } else {
+            await daemon.sessions.stop(child.id);
+            if (mode === 'offline') rmSync(join(home, 'status'));
+            await expect(daemon.sessions.archive(parent.id, 'archive')).rejects.toThrow(
+              /Antigravity/,
+            );
+            expect(daemon.store.getSession(child.id)?.state).toBe('ended');
+          }
+          expect(existsSync(join(parent.cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(daemon.store.getSession(id)?.state).toBe('ended');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+      });
 
       it('keeps the Gemini worktree if the server disappears between Stop and Archive', async () => {
         const { id, cwd, status } = await geminiWorktree();
@@ -4716,16 +4766,20 @@ describe('daemon over its socket', () => {
         expect(existsSync(cwd)).toBe(false);
       });
 
-      it('protects a legacy Gemini worktree after an upgrade without a conversation marker', async () => {
-        const { id, cwd, status } = await geminiWorktree();
-        await status(1);
-        daemon.store.setValue('gemini-conversation:' + id, null);
-        daemon.store.updateSession(id, { state: 'ended', endedAt: Date.now() });
-        await restartDaemon();
-        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
-        expect(daemon.store.getSession(id)?.state).toBe('ended');
-        expect(existsSync(join(cwd, '.git'))).toBe(true);
-      });
+      it.each([true, false])(
+        'protects a legacy Gemini worktree after an upgrade with transcript = %s',
+        async (withTranscript) => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(1, withTranscript ? join(home, 'original.jsonl') : null);
+          daemon.store.setValue('gemini-conversation:' + id, null);
+          daemon.store.updateSession(id, { state: 'ended', endedAt: Date.now() });
+          await restartDaemon();
+          expect(daemon.store.getSession(id)?.agentSessionId).toBe('original');
+          await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+          expect(daemon.store.getSession(id)?.state).toBe('ended');
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
 
       it('protects the Gemini worktree when the client exits before reporting a prompt', async () => {
         await useGeminiWorktree();
