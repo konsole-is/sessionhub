@@ -121,30 +121,22 @@ export class AutoFix {
       });
       if (!withItems.length) continue;
       this.sending.add(sessionId);
-      const delivery = threads.sendAutoFix(
-        sessionId,
-        withItems,
-        withOpenQuestion(
-          settings.instructions,
-          session,
-          withItems.some(({ entries }) => entries.some((entry) => entry.answer)),
-        ),
-        () => {
-          const latest = store.getSession(sessionId);
-          const { autoFix, sendWhen } = config().reviews;
-          if (!autoFix || !latest || !takesInput(latest, sendWhen)) return false;
-          const rows = store.hostItems();
-          return withItems.every(({ item }) => {
-            if (!item.pullRequest) return true;
-            const detail = rows.get(item.key)?.detail;
-            return (
-              !!detail &&
-              'headRefOid' in detail &&
-              detail.headRefOid === item.pullRequest.headRefOid
-            );
-          });
-        },
-      );
+      const answers = withItems.some(({ entries }) => entries.some((entry) => entry.answer));
+      const instructions = withOpenQuestion(settings.instructions, session, answers);
+      const delivery = threads.sendAutoFix(sessionId, withItems, instructions, () => {
+        const latest = store.getSession(sessionId);
+        const { autoFix, sendWhen, instructions: current } = config().reviews;
+        if (!autoFix || !latest || !takesInput(latest, sendWhen)) return false;
+        if (withOpenQuestion(current, latest, answers) !== instructions) return false;
+        const rows = store.hostItems();
+        return withItems.every(({ item }) => {
+          if (!item.pullRequest) return true;
+          const detail = rows.get(item.key)?.detail;
+          return (
+            !!detail && 'headRefOid' in detail && detail.headRefOid === item.pullRequest.headRefOid
+          );
+        });
+      });
       deliveries.push(
         delivery
           .then((sent) => {

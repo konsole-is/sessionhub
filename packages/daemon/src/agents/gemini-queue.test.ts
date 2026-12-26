@@ -1046,3 +1046,28 @@ it('does not retry an edited manual request after restart', async () => {
   expect(send).toHaveBeenCalledOnce();
   expect(restored.pending(sessionId)).toBeUndefined();
 });
+
+it.each(['replacement', 'truncation'])(
+  'guards the latest retry against transcript %s after restart',
+  async (change) => {
+    const { queue, send, status, open } = setup();
+    const file = status.transcriptPath;
+    if (change === 'truncation') writeFileSync(file, '{}\n');
+    send.mockResolvedValue(false);
+    const old = queue.enqueue(sessionId, 'one', { label });
+    await queue.settle();
+    const id = queue.pending(sessionId)!.id;
+    writeFileSync(file, '{}\n'.repeat(10));
+    queue.retry(sessionId, id);
+    await queue.settle();
+    await queue.stop();
+    expect(await old).toBe(false);
+    expect(send).toHaveBeenCalledTimes(2);
+    if (change === 'replacement') renameSync(file, file + '.old');
+    writeFileSync(file, '{}\n'.repeat(change === 'replacement' ? 10 : 5));
+    const restarted = open();
+    expect(() => restarted.retry(sessionId, id)).toThrow(/transcript/);
+    expect(restarted.pending(sessionId)?.state).toBe('uncertain');
+    expect(send).toHaveBeenCalledTimes(2);
+  },
+);

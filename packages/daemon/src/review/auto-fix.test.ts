@@ -2106,7 +2106,7 @@ describe('AutoFix', () => {
   });
 });
 
-it.each(['disabled', 'new head', 'now busy'])(
+it.each(['disabled', 'new head', 'now busy', 'instructions', 'question'])(
   'rechecks a queued auto-fix when %s',
   async (change) => {
     const { autoFix, settings, add, sessions, store, code, reviews } = await setup();
@@ -2128,6 +2128,13 @@ it.each(['disabled', 'new head', 'now busy'])(
     const first = autoFix.run();
     await waiting.promise;
     if (change === 'disabled') settings.reviews.autoFix = false;
+    if (change === 'instructions') settings.reviews.instructions = 'Do not push.';
+    if (change === 'question')
+      store.updateSession('A', {
+        state: 'needs_you',
+        attentionKind: 'question',
+        attention: 'Which file?',
+      });
     if (change === 'now busy') store.updateSession('A', { state: 'working' });
     if (change === 'new head') {
       const read = prRead();
@@ -2188,6 +2195,17 @@ it('allows a retry only while the same auto-fix reservation is still current', a
   await autoFix.run();
   const pending = store.pendingComment(store.findHostThread('A', 'IC_new')!)!;
   expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+  const original = settings.reviews.instructions;
+  settings.reviews.instructions = 'Do not push.';
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
+  settings.reviews.instructions = original;
+  store.updateSession('A', {
+    state: 'needs_you',
+    attentionKind: 'question',
+    attention: 'Which file?',
+  });
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
+  store.updateSession('A', { state: 'idle', attentionKind: null, attention: null });
   settings.reviews.sendWhen = 'idle';
   store.updateSession('A', { state: 'working' });
   expect(reviews.canRetryFeedback('A', [pending])).toBe('wait');
@@ -2321,5 +2339,37 @@ it.each(['comment', 'review', 'thread'] as const)(
     resume.resolve();
     await expect(request).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['thread', 'comment'])(
+  'rejects a retry of an edited %s with the same timestamp',
+  async (kind) => {
+    const { autoFix, settings, addReviews, add, sessions, store, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const thread = reviewThread('T_edit', null, 'erin', 'Please change this.');
+    const original =
+      kind === 'thread' ? thread.comments[0]! : comment('IC_edit', 'erin', 'Please change this.');
+    const read = (body: string) =>
+      kind === 'thread'
+        ? addReviews({ threads: [{ ...thread, comments: [{ ...original, body }] }] })
+        : add({ ...original, body });
+    await read(original.body);
+    sessions.setInbox('A', {
+      open: async () => ({
+        send: async () => {
+          throw new Error('lost acknowledgment');
+        },
+        close: () => {},
+      }),
+    });
+    await autoFix.run();
+    const pending = store.pendingComment(
+      store.findHostThread('A', kind === 'thread' ? thread.id : original.id)!,
+    )!;
+    expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+    await read('Withdrawn.');
+    expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
   },
 );

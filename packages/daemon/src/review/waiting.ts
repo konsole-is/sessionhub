@@ -36,18 +36,30 @@ export function entryRevision(
   detail: PullRequestDetail | IssueDetail | null | undefined,
   ref: string,
 ) {
+  return JSON.stringify(entrySnapshot(detail, ref));
+}
+
+export function entrySnapshot(
+  detail: PullRequestDetail | IssueDetail | null | undefined,
+  ref: string,
+) {
   if (!detail || ref === 'conflict') return;
   if ('reviews' in detail) {
     const review = detail.reviews.find((r) => r.id === ref);
-    if (review) return JSON.stringify([review.submittedAt, review.body]);
+    if (review) return { at: review.submittedAt, body: review.body };
     const thread = detail.threads.find((t) => t.id === ref);
     if (thread) {
       const last = thread.comments.at(-1);
-      return JSON.stringify([thread.resolved, last?.id, last?.editedAt, last?.body]);
+      return {
+        resolved: thread.resolved,
+        id: last?.id,
+        at: last?.editedAt ?? last?.createdAt,
+        body: last?.body,
+      };
     }
   }
   const comment = detail.comments.find((c) => c.id === ref);
-  if (comment) return JSON.stringify([comment.editedAt ?? comment.createdAt, comment.body]);
+  if (comment) return { at: comment.editedAt ?? comment.createdAt, body: comment.body };
 }
 
 /** What changes which entries wait for the owner, besides the read marks. */

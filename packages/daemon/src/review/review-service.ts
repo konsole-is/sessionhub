@@ -1,4 +1,4 @@
-import { takesInput } from './takes-input.ts';
+import { takesInput, withOpenQuestion } from './takes-input.ts';
 import type {
   Config,
   GitView,
@@ -33,6 +33,7 @@ import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from '
 import {
   discussionEntry,
   entryIds,
+  entrySnapshot,
   hostAnswers,
   mergeStatus,
   waitingEntries,
@@ -900,6 +901,12 @@ export class ReviewService {
         const auto = 'privateAnswer' in request ? request.privateAnswer : request.auto;
         if (!auto || !this.store.hasHostReservation(target.key, auto.id, auto.attempt))
           return false;
+        const prompt = auto.instructions;
+        if (
+          !prompt ||
+          prompt.text !== withOpenQuestion(settings.instructions, session, prompt.answers)
+        )
+          return false;
         return candidates.some(
           ({ member, entries, detail }) =>
             member.key === target.key &&
@@ -907,10 +914,10 @@ export class ReviewService {
               (entry) =>
                 entry.id === auto.id &&
                 entry.at === auto.at &&
-                (entry.kind !== 'review' ||
+                (entry.answer ||
+                  entry.kind === 'conflict' ||
                   ('quote' in auto &&
-                    'reviews' in detail &&
-                    detail.reviews.find((r) => r.id === entry.id)?.body === auto.quote.text)) &&
+                    entrySnapshot(detail, target.ref)?.body === auto.quote.text)) &&
                 entry.answer?.text === auto.answer &&
                 (entry.answer?.askedAt ?? null) === target.askedAt &&
                 (entry.answer?.sessionId ?? member.ownerSessionId) === sessionId &&

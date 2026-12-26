@@ -84,6 +84,7 @@ export type PendingComment =
         answer: string;
         at: number;
         attempt: number;
+        instructions?: { text: string; answers: boolean };
       };
     };
 
@@ -97,6 +98,7 @@ export interface PendingFix {
     attempt: number;
     at: number;
     answer?: string;
+    instructions?: { text: string; answers: boolean };
     quote: { author: string; text: string; at: number; hostId?: string };
   };
 }

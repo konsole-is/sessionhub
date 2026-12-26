@@ -503,6 +503,10 @@ export class ThreadService {
     const { delivery } = this.store.transaction(() => {
       const items: AutoFixItem[] = [];
       const ordered: ReviewBlock[] = [];
+      const prompt = {
+        text: instructions,
+        answers: due.some(({ entries }) => entries.some((entry) => entry.answer)),
+      };
       for (const { item, entries } of due) {
         const parts: Array<ReviewBlock & { entry: DueEntry }> = [];
         for (const entry of entries) {
@@ -527,6 +531,7 @@ export class ThreadService {
               commentId: answer.privateId,
               pending: (attempt) => ({
                 privateAnswer: {
+                  instructions: prompt,
                   key: item.key,
                   ref: target.ref,
                   id: entry.id,
@@ -578,6 +583,7 @@ export class ThreadService {
               askedAt: answer?.askedAt ?? null,
               body: `Auto-fix sent this to ${agent}.`,
               auto: {
+                instructions: prompt,
                 id: entry.id,
                 attempt,
                 at: entry.at,

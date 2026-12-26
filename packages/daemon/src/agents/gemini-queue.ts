@@ -455,7 +455,14 @@ export class GeminiQueue {
                 ))
             )
               return false;
-            if (attempted) return true;
+            if (attempted) {
+              const latest = transcriptIdentity(transcriptPath);
+              if (!expected || latest?.file !== expected.file || latest.size !== expected.size)
+                throw new Error('The transcript changed during retry.');
+              message.transcript = latest;
+              this.write(sessionId, queue);
+              return true;
+            }
             message.attempted = true;
             message.conversationId = status.conversationId;
             message.transcript = transcriptIdentity(transcriptPath);
