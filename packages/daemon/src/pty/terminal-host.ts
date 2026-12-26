@@ -57,6 +57,8 @@ export interface TerminalHostEvents {
 }
 
 const GROUPS_REFRESH_MS = 1000;
+/** How many times a failed read of the foreground groups runs before the groups count as unreadable. */
+const GROUPS_READ_ATTEMPTS = 3;
 
 // A descendant can keep the PTY open or keep writing after the shell exits.
 async function drainOutput(entry: Running): Promise<void> {
@@ -343,24 +345,31 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return this.readGroups ? (this.groups.get(id) ?? null) : foregroundGroupFromProc(pid);
   }
 
-  /** Resolves once runsJob answers from a read that started after this call. */
+  /**
+   * Resolves once runsJob answers from a read that started after this call. A failed read runs
+   * again, because a caller that gets no answer drops its message to the agent.
+   */
   async refreshForeground(): Promise<void> {
     const read = this.readGroups;
     if (!read) return;
-    const number = ++this.groupsReads;
-    const shells = [...this.running].map(([id, entry]) => [id, entry.process.pid] as const);
+    let number = 0;
+    let shells: (readonly [string, number])[] = [];
+    let groups: Map<number, number> | null = null;
     this.groupsReading = true;
-    let groups: Map<number, number>;
     try {
-      groups = shells.length ? await read(shells.map(([, pid]) => pid)) : new Map();
+      for (let attempt = 0; !groups && attempt < GROUPS_READ_ATTEMPTS; attempt++) {
+        number = ++this.groupsReads;
+        shells = [...this.running].map(([id, entry]) => [id, entry.process.pid] as const);
+        groups = shells.length ? await read(shells.map(([, pid]) => pid)) : new Map();
+        // A read that started earlier can end later.
+        if (number < this.groupsApplied) return;
+      }
     } finally {
       if (number === this.groupsReads) this.groupsReading = false;
     }
-    // A read that started earlier can end later.
-    if (number < this.groupsApplied) return;
     this.groupsApplied = number;
     for (const [id, pid] of shells) {
-      const group = groups.get(pid);
+      const group = groups?.get(pid);
       if (group === undefined || this.pid(id) !== pid) this.groups.delete(id);
       else this.groups.set(id, group);
     }

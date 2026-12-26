@@ -1,8 +1,11 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-/** Reads the foreground process group of the terminal of each process in `pids`. */
-export type ForegroundGroupReader = (pids: number[]) => Promise<Map<number, number>>;
+/**
+ * Reads the foreground process group of the terminal of each process in `pids`. Gives null when
+ * the read failed, which tells nothing about the processes.
+ */
+export type ForegroundGroupReader = (pids: number[]) => Promise<Map<number, number> | null>;
 
 /** The foreground process group of the terminal of a process, or null when it cannot be read. Linux only. */
 export function foregroundGroupFromProc(pid: number): number | null {
@@ -23,7 +26,12 @@ export const foregroundGroupsFromPs: ForegroundGroupReader = (pids) =>
       'ps',
       ['-o', 'pid=,tpgid=', '-p', pids.join(',')],
       { timeout: 1000, killSignal: 'SIGKILL' },
-      (_error, stdout) => {
+      (error, stdout, stderr) => {
+        // ps also exits with an error code, but prints no error, when a process does not exist.
+        if (error && (error.killed || typeof error.code !== 'number' || String(stderr).trim())) {
+          resolve(null);
+          return;
+        }
         const groups = new Map<number, number>();
         for (const line of String(stdout ?? '').split('\n')) {
           const [pid, group] = line.trim().split(/\s+/).map(Number);
