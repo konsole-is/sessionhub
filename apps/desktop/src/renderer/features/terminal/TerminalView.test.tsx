@@ -344,6 +344,30 @@ describe('TerminalView header', () => {
     },
   );
 
+  it('retries the terminal list before offering to replace a live Gemini shell', async () => {
+    let offline = true;
+    const { request } = installBridge({
+      'config.get': () => defaultConfig(),
+      'terminals.list': () => {
+        if (offline) throw new Error('Daemon unavailable');
+        return [terminal({ title: 'gemini' })];
+      },
+      'terminals.attach': () => ({ buffer: '', end: 0 }),
+      'terminals.detach': () => null,
+      'terminals.resize': () => null,
+    });
+    renderWithQueries(<Harness profile="gemini" detached />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Daemon unavailable');
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+
+    offline = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const reconnect = await screen.findByRole('button', { name: 'Reconnect' });
+    expect(reconnect).toHaveAccessibleDescription(/background or suspended jobs/);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(request).not.toHaveBeenCalledWith('sessions.reopen', { sessionId: 's1' });
+  });
+
   it('retries a failed Gemini attachment by reopening the same session', async () => {
     const { request } = installBridge({
       'config.get': () => defaultConfig(),

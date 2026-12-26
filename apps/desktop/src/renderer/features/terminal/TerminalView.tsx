@@ -295,7 +295,7 @@ export function TerminalView({
   /** Opens the Prompts section of Settings. */
   onOpenPromptSettings?: () => void;
 }) {
-  const listed = useTerminals(session.id).data;
+  const { data: listed, error: listError, refetch: reloadTerminals } = useTerminals(session.id);
   const fileLinks = useFileLinks(session.id, onOpenFile);
   const terminals = listed ?? [];
   const config = useConfig().data;
@@ -742,7 +742,20 @@ export function TerminalView({
                   />
                 )}
               </div>
-            ) : reconnect && !listed ? null : (
+            ) : reconnect && !listed ? (
+              <div ref={notice} className={styles.notice}>
+                {listError ? (
+                  <>
+                    <ErrorText error={`Could not load terminals. ${listError.message}`} />
+                    <Button variant="primary" onClick={() => void reloadTerminals()}>
+                      Retry
+                    </Button>
+                  </>
+                ) : (
+                  <p role="status">Loading terminals…</p>
+                )}
+              </div>
+            ) : (
               <div ref={notice} className={styles.notice}>
                 <p>
                   {reconnect
