@@ -113,10 +113,13 @@ export class AutoFix {
         continue;
       if (!sessions.takesMessage(sessionId, AUTO_FIX_PURPOSE)) continue;
       const items = reviews.gitView(sessionId).items;
+      const gemini = sessions.gemini.ownsSession(sessionId);
       const withItems = groups.flatMap(({ key, entries }) => {
+        if (gemini && !reviews.hasReadItem(key)) return [];
         const item = items.find((other) => other.key === key);
         return item ? [{ item, entries }] : [];
       });
+      if (!withItems.length) continue;
       this.sending.add(sessionId);
       const delivery = threads.sendAutoFix(
         sessionId,
@@ -124,7 +127,7 @@ export class AutoFix {
         withOpenQuestion(
           settings.instructions,
           session,
-          groups.some(({ entries }) => entries.some((entry) => entry.answer)),
+          withItems.some(({ entries }) => entries.some((entry) => entry.answer)),
         ),
         () => {
           const latest = store.getSession(sessionId);

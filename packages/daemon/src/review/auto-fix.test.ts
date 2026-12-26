@@ -2264,3 +2264,20 @@ it('rejects a retry of an edited review summary with the same submission time', 
       ?.entries.map((entry) => entry.id),
   ).toContain('R_edit');
 });
+
+it('waits for a fresh read of each Gemini feedback item after a restart', async () => {
+  const { autoFix, settings, add, typed, sessions, reviews, store } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  await add(comment('IC_new', 'erin', 'Old instructions.'));
+  const read = vi.spyOn(reviews, 'hasReadItem').mockReturnValue(false);
+  await autoFix.run();
+  expect(typed()).toBe('');
+  expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('IC_new');
+  read.mockRestore();
+  await add(comment('IC_new', 'erin', 'Fresh instructions.'));
+  await autoFix.run();
+  expect(typed()).toContain('Fresh instructions.');
+  expect(typed()).not.toContain('Old instructions.');
+});

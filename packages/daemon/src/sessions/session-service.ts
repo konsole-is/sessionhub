@@ -53,6 +53,7 @@ import {
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
   changesChanged,
+  gitChanged,
   overviewChanged,
   terminalsChanged,
   worktreesChanged,
@@ -447,7 +448,13 @@ export class SessionService {
     this.geminiMessages = new GeminiQueue(
       this.store,
       (id) => this.geminiDeliveryStatus(id),
-      (id) => this.statusChanged(id),
+      (id, threadsChanged) => {
+        this.statusChanged(id);
+        if (threadsChanged) {
+          changesChanged(this.notifier, this.store, id);
+          gitChanged(this.notifier, this.store, id);
+        }
+      },
       this.env,
       undefined,
       options.confirmComment,

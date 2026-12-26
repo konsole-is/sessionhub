@@ -69,7 +69,7 @@ type Listener = { options: SendOptions; resolve: (sent: boolean) => void };
 export class GeminiQueue {
   private readonly store: Store;
   private readonly binding: (sessionId: string) => Binding | undefined;
-  private readonly changed: (sessionId: string) => void;
+  private readonly changed: (sessionId: string, threadsChanged?: boolean) => void;
   private readonly env: NodeJS.ProcessEnv;
   private readonly confirmComment: ((id: number, pending: PendingComment) => void) | undefined;
   private readonly canRetryFeedback:
@@ -84,7 +84,7 @@ export class GeminiQueue {
   constructor(
     store: Store,
     binding: (sessionId: string) => Binding | undefined,
-    changed: (sessionId: string) => void,
+    changed: (sessionId: string, threadsChanged?: boolean) => void,
     env: NodeJS.ProcessEnv,
     submit = sendToGemini,
     confirmComment?: (id: number, pending: PendingComment) => void,
@@ -150,12 +150,12 @@ export class GeminiQueue {
     return queue.sort((a, b) => waiting(a) - waiting(b));
   }
 
-  private write(sessionId: string, queue: Message[]) {
+  private write(sessionId: string, queue: Message[], threadsChanged = false) {
     this.store.setValue(
       'gemini-messages:' + sessionId,
       queue.length ? JSON.stringify(queue) : null,
     );
-    this.changed(sessionId);
+    this.changed(sessionId, threadsChanged);
   }
 
   pending(sessionId: string): Overview['pendingDelivery'] {
@@ -367,7 +367,9 @@ export class GeminiQueue {
   private async drain(sessionId: string, retry?: Retry) {
     while (!this.abort.signal.aborted) {
       const queue = this.read(sessionId);
-      const current = queue.filter(({ id, ciResult }) => {
+      const current = queue.filter((entry) => {
+        if (!entry.attempted && this.missingChecks(entry)) return false;
+        const { id, ciResult } = entry;
         if (!ciResult || this.listeners.has(id)) return true;
         const result = this.store.ciResult(ciResult.key);
         return result?.status === 'due' && result.foundAt === ciResult.foundAt;
@@ -528,7 +530,7 @@ export class GeminiQueue {
           )
             this.store.closeDiscussion(key, ref);
         }
-        this.write(sessionId, next ? [next, ...rest] : rest);
+        this.write(sessionId, next ? [next, ...rest] : rest, !listener && !!(comment || feedback));
       });
       this.listeners.delete(id);
       if (listener && next) this.listeners.set(next.id, listener);

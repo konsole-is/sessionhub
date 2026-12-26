@@ -384,19 +384,14 @@ it('can retry a local comment after restart and confirm the original request', a
   await queue.stop();
   expect(await old).toBe(false);
   const confirm = vi.fn();
-  const restarted = new GeminiQueue(
-    store,
-    () => status,
-    () => {},
-    process.env,
-    send,
-    confirm,
-  );
+  const changed = vi.fn();
+  const restarted = new GeminiQueue(store, () => status, changed, process.env, send, confirm);
   writeFileSync(status.transcriptPath, '{}\n');
   expect(restarted.pending(sessionId)?.state).toBe('uncertain');
   restarted.retry(sessionId, restarted.pending(sessionId)!.id);
   await restarted.settle();
   expect(confirm).toHaveBeenCalledWith(id, pending);
+  expect(changed).toHaveBeenCalledWith(sessionId, true);
   expect(send.mock.calls[1]![0].id).toBe(send.mock.calls[0]![0].id);
   expect(restarted.pending(sessionId)).toBeUndefined();
 });
@@ -505,17 +500,12 @@ it('confirms the reserved auto-fix entries on restart without replaying the rest
     }) + '\n',
   );
   const confirm = vi.fn();
-  const restarted = new GeminiQueue(
-    store,
-    () => status,
-    () => {},
-    process.env,
-    send,
-    confirm,
-  );
+  const changed = vi.fn();
+  const restarted = new GeminiQueue(store, () => status, changed, process.env, send, confirm);
   restarted.wake(sessionId);
   await restarted.settle();
   expect(confirm).toHaveBeenCalledWith(id, pending);
+  expect(changed).toHaveBeenCalledWith(sessionId, true);
   expect(send).toHaveBeenCalledOnce();
   expect(restarted.pending(sessionId)).toBeUndefined();
 });
@@ -999,3 +989,27 @@ it('retires a dropped CI result when the pull request merged during restart', as
   expect(store.ciResult('repo')?.status).toBe('dropped');
   expect(send).toHaveBeenCalledOnce();
 });
+
+it.each(['feedback', 'plan change'])(
+  'releases unsubmitted automatic %s after restart for a fresh scan',
+  async (kind) => {
+    const { queue, send, open, switchTo } = setup();
+    switchTo('fork');
+    const pending = queue.enqueue(sessionId, 'old feedback', {
+      label,
+      ready: () => true,
+      ...(kind === 'feedback'
+        ? { autoFixIds: () => [1] }
+        : { projectNote: () => ({ projectId: 'p' }) }),
+    });
+    await queue.settle();
+    await queue.stop();
+    expect(await pending).toBe(false);
+    switchTo('original');
+    const restored = open();
+    restored.wake(sessionId);
+    await restored.settle();
+    expect(restored.pending(sessionId)).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
