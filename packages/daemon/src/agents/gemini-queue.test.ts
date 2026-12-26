@@ -425,6 +425,7 @@ it.each([false, true])(
     expect(active.pending(sessionId)).toBeUndefined();
     expect(store.pendingComment(id)).toBeNull();
     expect(store.getThread(id)?.messages).toMatchObject([{ authorName: 'You (not sent)', body }]);
+    expect(store.requestsAwaitingAgent(sessionId)).toEqual([]);
   },
 );
 
@@ -1124,6 +1125,7 @@ it('does not retry an edited manual request after restart', async () => {
   expect(store.getThread(id)?.messages).toMatchObject([
     { authorName: 'You (not sent)', body: 'Fix this.' },
   ]);
+  expect(store.requestsAwaitingAgent(sessionId)).toEqual([]);
   expect(restored.pending(sessionId)).toBeUndefined();
 });
 
@@ -1305,7 +1307,7 @@ it('keeps a queued local message as unsent when the thread closes before recover
   expect(send).not.toHaveBeenCalled();
   expect(store.getThread(id)).toMatchObject({
     resolved: true,
-    messages: [{ authorName: 'You (not sent)', body: 'Please fix.' }],
+    messages: [{ authorName: 'You (not sent)', body: 'Please fix.', privateReplyPending: false }],
   });
   expect(restored.pending(sessionId)).toBeUndefined();
 });

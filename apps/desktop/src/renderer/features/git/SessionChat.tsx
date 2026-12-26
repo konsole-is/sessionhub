@@ -103,12 +103,10 @@ export function SessionChat({
     latestDraft.current = next;
     setDraft(next);
   };
-  const latest = messages.at(-1);
+  const lastPublic = messages.findLast((m) => m.privateReplyPending === undefined);
   const waiting =
     messages.some((m) => m.privateReplyPending) ||
-    (latest?.author === 'you' &&
-      latest.privateReplyPending === undefined &&
-      (discussion || !thread?.resolved));
+    (lastPublic?.author === 'you' && (discussion || !thread?.resolved));
   const canFix = entry.kind !== 'conflict' || item.pullRequest?.mergeable === 'conflicting';
   // The note of auto-fix shows on the entry, since the owner did not write it.
   const chat = messages.filter((message) => !isAutoFixNote(message));

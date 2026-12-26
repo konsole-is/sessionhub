@@ -419,12 +419,7 @@ export class GeminiQueue {
           : null,
       );
     }
-    this.store.addMessage({
-      threadId: id,
-      author: 'you',
-      authorName: 'You (not sent)',
-      body: 'local' in request ? request.local : request.body,
-    });
+    this.store.keepUnsentComment(id, 'local' in request ? request.local : request.body);
   }
 
   private async drain(sessionId: string, retry?: Retry) {
@@ -588,12 +583,7 @@ export class GeminiQueue {
             this.confirmComment?.(message.comment.id, message.comment.pending);
           else options?.onSubmitted?.();
         } else if (local && !listener && this.store.getThread(local.id)?.sessionId === sessionId) {
-          this.store.addMessage({
-            threadId: local.id,
-            author: 'you',
-            authorName: 'You (not sent)',
-            body: local.body,
-          });
+          this.store.keepUnsentComment(local.id, local.body);
         } else if (attempted && feedback) {
           options?.onInboxRejected?.();
         } else if (comment && comment.id > 0 && comment.pending && pending()) {

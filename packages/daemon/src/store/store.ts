@@ -1821,6 +1821,16 @@ export class Store {
     return Number(result?.id ?? 0);
   }
 
+  keepUnsentComment(threadId: number, body: string): void {
+    this.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You (not sent)',
+      body,
+      privateReplyPending: false,
+    });
+  }
+
   discardUnsentComment(threadId: number, privateId: number | null, created: boolean): void {
     this.transaction(() => {
       if (privateId !== null)

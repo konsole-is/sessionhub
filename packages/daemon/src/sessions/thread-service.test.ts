@@ -1806,6 +1806,25 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
   });
 
+  it('quotes the review the agent received even after a rejected follow-up', async () => {
+    const { store, threads, copyOf } = setup([{ id: 'A' }], ['A']);
+    const threadId = copyOf['A']!;
+    const original = store.getThread(threadId)!.messages[0]!;
+    const sent = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Fix this.',
+    });
+    store.addMessage({ threadId, author: 'host', authorName: 'octocat', body: 'New feedback.' });
+    store.keepUnsentComment(threadId, 'Fix that too.');
+
+    expect(store.requestsAwaitingAgent('A').map((m) => m.id)).toEqual([sent]);
+    await threads.agentReply('A', threadId, 'Done.', false);
+    expect(store.getThread(threadId)!.messages.at(-1)?.quoteId).toBe(original.id);
+    expect(store.requestsAwaitingAgent('A')).toEqual([]);
+  });
+
   it('answers a comment sent to fix with a comment that quotes it, and keeps the discussion open', async () => {
     const { threads, reopen, reviews, mutations, store } = withItem([{ id: 'A' }], []);
     reopen('A');
