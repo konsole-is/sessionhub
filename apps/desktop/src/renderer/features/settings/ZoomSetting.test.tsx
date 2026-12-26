@@ -1,88 +1,134 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { defaultConfig, type Config } from '@sessionhub/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SaveOutcome } from './fields.tsx';
+import type { SaveConfigResult } from '../../../shared/bridge.ts';
+import { useConfig } from '../../api/queries.ts';
+import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { ZoomKeys } from '../zoom/ZoomKeys.tsx';
+import { useSave } from './useSave.ts';
 import { ZoomSetting } from './ZoomSetting.tsx';
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
+const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+const afterPause = () => settle(1000);
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const press = (key: string, code: string) =>
+  fireEvent.keyDown(document.body, { key, code, ctrlKey: true });
+const shown = () => screen.getByRole('status').textContent;
 
-function setup(value = 100, outcome: SaveOutcome = 'saved') {
-  const onSave = vi.fn(async (_zoom: number) => outcome);
-  const view = render(<ZoomSetting value={value} hint="Bigger or smaller." onSave={onSave} />);
-  return { ...view, onSave };
+function Setting() {
+  const { data } = useConfig();
+  const { save } = useSave();
+  if (!data) return null;
+  const onSave = (zoom: number) => save('zoom', (current) => ({ ...current, zoom }));
+  return <ZoomSetting value={data.zoom} hint="Bigger or smaller." onSave={onSave} />;
+}
+
+async function setup(zoom = 100) {
+  const bridge = installBridge({ 'config.get': () => ({ ...defaultConfig(), zoom }) });
+  const page = (settings: boolean) => (
+    <>
+      <ZoomKeys />
+      {settings && <Setting />}
+    </>
+  );
+  const view = renderWithQueries(page(true));
+  await settle();
+  const saved = () => bridge.saveConfig.mock.calls.map(([config]) => (config as Config).zoom);
+  return { ...view, bridge, saved, closeSettings: () => view.rerender(page(false)) };
 }
 
 describe('ZoomSetting', () => {
-  it('shows each click at once and saves only the last value after a pause', () => {
-    const { onSave } = setup();
+  it('shows each click at once and saves only the last value after a pause', async () => {
+    const { saved } = await setup();
     click('Zoom in');
     click('Zoom in');
     click('Zoom in');
-    expect(screen.getByRole('status')).toHaveTextContent('115%');
-    expect(onSave).not.toHaveBeenCalled();
-    act(() => vi.runAllTimers());
-    expect(onSave.mock.calls).toEqual([[115]]);
+    expect(shown()).toBe('115%');
+    await settle(300);
+    expect(saved()).toEqual([]);
+    await afterPause();
+    expect(saved()).toEqual([115]);
+    expect(shown()).toBe('115%');
   });
 
-  it('saves nothing when the clicks end where they began', () => {
-    const { onSave } = setup();
+  it('saves nothing when the clicks end where they began', async () => {
+    const { saved } = await setup();
     click('Zoom in');
     click('Zoom out');
-    act(() => vi.runAllTimers());
-    expect(onSave).not.toHaveBeenCalled();
+    await afterPause();
+    expect(saved()).toEqual([]);
   });
 
   it('saves the way back when it is clicked while a save runs', async () => {
-    const { onSave } = setup();
-    let end = (_outcome: SaveOutcome) => {};
-    onSave.mockImplementationOnce(() => new Promise((resolve) => (end = resolve)));
+    const { bridge, saved } = await setup();
+    let end = () => {};
+    bridge.saveConfig.mockImplementationOnce(
+      (config) =>
+        new Promise<SaveConfigResult>(
+          (resolve) => (end = () => resolve({ saved: true, config: config as Config })),
+        ),
+    );
     click('Zoom in');
-    act(() => vi.runAllTimers());
+    await afterPause();
     click('Zoom out');
-    act(() => vi.runAllTimers());
-    await act(async () => end('saved'));
-    expect(onSave.mock.calls).toEqual([[105], [100]]);
+    await afterPause();
+    end();
+    await afterPause();
+    expect(saved()).toEqual([105, 100]);
+    expect(shown()).toBe('100%');
   });
 
-  it('saves a click also when Settings closes before the pause ends', () => {
-    const { onSave, unmount } = setup();
+  it('saves a click also when Settings closes before the pause ends', async () => {
+    const { closeSettings, saved } = await setup();
     click('Zoom out');
-    unmount();
-    expect(onSave.mock.calls).toEqual([[95]]);
+    closeSettings();
+    await afterPause();
+    expect(saved()).toEqual([95]);
   });
 
-  it('resets to 100% at once, and offers no reset there', () => {
-    const { onSave, rerender } = setup(150);
+  it('resets to 100% at once, and offers no reset there', async () => {
+    const { saved } = await setup(150);
     click('Reset zoom');
-    expect(onSave.mock.calls).toEqual([[100]]);
-    rerender(<ZoomSetting value={100} hint="" onSave={onSave} />);
+    await settle();
+    expect(saved()).toEqual([100]);
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toBeDisabled();
   });
 
   it.each([
     [200, 'Zoom in', '200%'],
     [75, 'Zoom out', '75%'],
-  ])('stops at %d%%', (value, name, text) => {
-    const { onSave } = setup(value);
+  ])('stops at %d%%', async (value, name, text) => {
+    const { saved } = await setup(value);
     expect(screen.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
     click(name);
-    act(() => vi.runAllTimers());
-    expect(screen.getByRole('status')).toHaveTextContent(text);
-    expect(onSave).not.toHaveBeenCalled();
+    await afterPause();
+    expect(shown()).toBe(text);
+    expect(saved()).toEqual([]);
   });
 
   it('shows the saved value again after a refused save', async () => {
-    setup(100, 'refused');
+    const { bridge } = await setup();
+    bridge.saveConfig.mockResolvedValueOnce({ saved: false, config: null, error: 'no daemon' });
     click('Zoom in');
-    await act(() => vi.runAllTimersAsync());
-    expect(screen.getByRole('status')).toHaveTextContent('100%');
+    await afterPause();
+    expect(shown()).toBe('100%');
   });
 
-  it('follows a zoom that the keys change', () => {
-    const { rerender, onSave } = setup();
-    rerender(<ZoomSetting value={130} hint="" onSave={onSave} />);
-    expect(screen.getByRole('status')).toHaveTextContent('130%');
+  it('gives the keys the zoom that waits for the pause', async () => {
+    const { saved } = await setup();
+    click('Zoom in');
+    press('0', 'Digit0');
+    await afterPause();
+    expect(shown()).toBe('100%');
+    expect(saved()).toEqual([]);
+    click('Zoom in');
+    press('=', 'Equal');
+    expect(shown()).toBe('110%');
+    await afterPause();
+    expect(saved()).toEqual([110]);
   });
 });

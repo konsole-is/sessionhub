@@ -58,13 +58,26 @@ function liveBridge() {
         return isGroup ? record(value, `${name}.`) : value;
       },
     });
-  const { bridge } = createFakeBridge({
+  const { bridge, emit } = createFakeBridge({
     handlers: {
-      'config.get': () => ({ ...defaultConfig(), defaultAgent: 'codex', zoom: 150 }),
+      'config.get': () => ({
+        ...defaultConfig(),
+        defaultAgent: 'codex',
+        zoom: 150,
+        shortcuts: { zoomIn: 'Alt+Z' },
+      }),
       'theme.drawing': ({ name }) => ({ svg: `<svg xmlns="${name}"/>` }),
     },
   });
-  return { bridge: record(bridge, '') as Bridge, calls, listeners };
+  // The live app refuses a setting that changed since the page read it.
+  const { saveConfig } = bridge;
+  bridge.saveConfig = async (config, base) => {
+    const current = await bridge.request('config.get', {});
+    return current.zoom === base.zoom
+      ? saveConfig(config, base)
+      : { saved: false, config: current, error: 'The zoom changed since you opened it.' };
+  };
+  return { bridge: record(bridge, '') as Bridge, calls, listeners, emit };
 }
 
 const theme = (id: string) => builtInThemes.find((known) => known.id === id)!;
@@ -141,19 +154,34 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
       'onShowSession',
       'onLeaveTour',
       'onThemeTrial',
+      'on',
       'request',
     ]),
   );
 
-  // The zoom is the one of the live app, which also gets a change. Its other settings stay.
+  // The zoom and its keys are the ones of the live app, which also gets a change. Its other
+  // settings stay.
+  const zoomIn = () => fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', altKey: true });
+  const liveConfig = () => live.bridge.request('config.get', {});
+  const before = await liveConfig();
   fireEvent.keyDown(document.body, { key: '=', code: 'Equal', ctrlKey: true });
-  await waitFor(async () =>
-    expect(await live.bridge.request('config.get', {})).toEqual({
-      ...defaultConfig(),
-      defaultAgent: 'codex',
-      zoom: 155,
-    }),
-  );
+  zoomIn();
+  await waitFor(async () => expect(await liveConfig()).toEqual({ ...before, zoom: 155 }));
+  // The floating panel changes the zoom while the tour runs.
+  await live.bridge.saveConfig({ ...before, zoom: 175 }, { ...before, zoom: 155 });
+  await act(async () => {
+    live.emit('changed', { topic: 'sessions', sessionId: null });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  zoomIn();
+  await waitFor(async () => expect((await liveConfig()).zoom).toBe(180));
+  // A step from a zoom that is no longer the live one does not replace it.
+  const now = await liveConfig();
+  await live.bridge.saveConfig({ ...now, zoom: 80 }, now);
+  await act(async () => zoomIn());
+  expect((await liveConfig()).zoom).toBe(80);
+  await act(async () => zoomIn());
+  await waitFor(async () => expect((await liveConfig()).zoom).toBe(85));
 
   expect(loadPage).not.toHaveBeenCalled();
   await user.click(within(last).getByRole('button', { name: 'Open this setting' }));

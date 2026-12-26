@@ -1,6 +1,6 @@
 import { screen, type BrowserWindow, type Rectangle, type WebContents } from 'electron';
 
-interface Size {
+export interface Size {
   width: number;
   height: number;
 }
@@ -16,15 +16,29 @@ export function zoomedSize({ width, height }: Size, factor: number, area: Size):
   };
 }
 
-/** The bounds of a window that grows by `ratio` and stays on the screen that `area` gives. */
-export function grownBounds(bounds: Rectangle, ratio: number, area: Rectangle): Rectangle {
-  const { width, height } = zoomedSize(bounds, ratio, area);
+/**
+ * The size at 100% of a window that is `now` large at `factor`. `last` holds the size at 100% that
+ * the window had, and the size that it got for that. The screen can have limited the second one, so
+ * the first one counts until the owner resizes the window.
+ */
+export function fullSize(now: Size, factor: number, last?: { full: Size; shown: Size }): Size {
+  if (last && now.width === last.shown.width && now.height === last.shown.height) return last.full;
+  return { width: Math.round(now.width / factor), height: Math.round(now.height / factor) };
+}
+
+/** Moves a window that hangs over an edge of the screen that `area` gives back onto it. */
+export function onScreen({ x, y, width, height }: Rectangle, area: Rectangle): Rectangle {
   return {
-    x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - width)),
-    y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - height)),
+    x: Math.max(area.x, Math.min(x, area.x + area.width - width)),
+    y: Math.max(area.y, Math.min(y, area.y + area.height - height)),
     width,
     height,
   };
+}
+
+/** The bounds of a window that grows by `ratio` and stays on the screen that `area` gives. */
+export function grownBounds(bounds: Rectangle, ratio: number, area: Rectangle): Rectangle {
+  return onScreen({ ...bounds, ...zoomedSize(bounds, ratio, area) }, area);
 }
 
 /** The part of the screen of `window` that windows can use. */

@@ -11,22 +11,41 @@ import { renderPage } from '../../render-page.tsx';
 
 /**
  * Renders a tour on demo data. Of `live`, the app gets only the window buttons, the sounds of
- * notifications, the zoom, and the theme of the user with its drawings. A change of the zoom is
- * the only setting that reaches `live`.
+ * notifications, the zoom with its keys, and the theme of the user with its drawings. The zoom is
+ * the only setting that a tour saves in `live`.
  */
 export async function showTour(
   { tour: id, defaultAgent = 'claude' }: TourAddress,
   live: Bridge,
 ): Promise<void> {
   const tour = await tours[id].load(defaultAgent);
-  const { bridge } = startDemo(tour, {
+  const { bridge, emit } = startDemo(tour, {
     'theme.drawing': (params) => live.request('theme.drawing', params),
   });
   const { startTheme } = live;
-  const config = await bridge.request('config.get', {});
+  if (startTheme) {
+    const config = await bridge.request('config.get', {});
+    await bridge.saveConfig({ ...config, theme: startTheme }, config);
+  }
+  /** Gives the demo the zoom and the keys of the user. */
+  const followLive = async () => {
+    const { zoom, shortcuts } = await live.request('config.get', {});
+    const config = await bridge.request('config.get', {});
+    const next = { ...config, zoom, shortcuts };
+    await bridge.saveConfig(next, config);
+    return next;
+  };
   // Without an answer of the daemon, the tour still starts. The page has the right zoom already.
-  const { zoom } = await live.request('config.get', {}).catch(() => config);
-  await bridge.saveConfig({ ...config, zoom, ...(startTheme && { theme: startTheme }) }, config);
+  await followLive().catch(() => {});
+  live.on('changed', ({ topic, sessionId }) => {
+    // The daemon reports a changed configuration as a change of all sessions.
+    if (topic !== 'sessions' || sessionId) return;
+    void followLive()
+      .then(() => emit('changed', { topic, sessionId: null }))
+      .catch(() => {
+        // The next change asks again.
+      });
+  });
   setBridge({
     ...bridge,
     platform: live.platform,
@@ -47,8 +66,11 @@ export async function showTour(
     saveConfig: async (next, base) => {
       if (next.zoom !== base.zoom) {
         const current = await live.request('config.get', {});
-        const result = await live.saveConfig({ ...current, zoom: next.zoom }, current);
-        if (!result.saved) return { ...result, config: null };
+        const result = await live.saveConfig(
+          { ...current, zoom: next.zoom },
+          { ...current, zoom: base.zoom },
+        );
+        if (!result.saved) return { ...result, config: await followLive() };
       }
       return bridge.saveConfig(next, base);
     },

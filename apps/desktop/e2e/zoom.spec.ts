@@ -62,10 +62,10 @@ test('the zoom changes every window at once and stays after a restart', async ()
     await takePicture(app, page, 'settings-125.png');
     await takePicture(app, panel, 'panel-125.png');
 
-    await page.keyboard.press('Control+Equal');
+    await page.keyboard.press('ControlOrMeta+Equal');
     await expect.poll(() => windows(app!)).toMatchObject({ main: { zoom: 130 } });
     await expect(page.getByRole('group', { name: 'Zoom' }).getByRole('status')).toHaveText('130%');
-    await panel.keyboard.press('Control+Minus');
+    await panel.keyboard.press('ControlOrMeta+Minus');
     await expect
       .poll(() => windows(app!))
       .toMatchObject({
@@ -80,7 +80,7 @@ test('the zoom changes every window at once and stays after a restart', async ()
     await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
     expect(await windows(app)).toMatchObject({ main: { zoom: 125 } });
     await expect.poll(() => factor(page)).toBe('1.25');
-    await page.keyboard.press('Control+0');
+    await page.keyboard.press('ControlOrMeta+0');
     await expect.poll(() => windows(app!)).toMatchObject({ main: { zoom: 100 } });
   } finally {
     await app?.close();

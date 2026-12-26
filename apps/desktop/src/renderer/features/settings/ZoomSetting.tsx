@@ -1,6 +1,7 @@
 import { DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM, stepZoom } from '@sessionhub/protocol';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId } from 'react';
 import { Button, IconButton } from '../../components/Button.tsx';
+import { usePendingZoom } from '../zoom/pending-zoom.ts';
 import { SettingRow, useDescription, type SaveOutcome } from './fields.tsx';
 import styles from './Settings.module.css';
 
@@ -24,35 +25,11 @@ export function ZoomSetting({
 }) {
   const labelId = useId();
   const description = useDescription(hint, error);
-  const [clicked, setClicked] = useState<number | null>(null);
-  const zoom = clicked ?? value;
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const saveNow = useRef<(() => void) | null>(null);
-  const saving = useRef<number | null>(null);
-  useEffect(() => () => saveNow.current?.(), []);
-
-  const change = (next: number, pause: number) => {
-    clearTimeout(timer.current);
-    saveNow.current = null;
-    if (next === (saving.current ?? value)) return setClicked(saving.current);
-    setClicked(next);
-    const save = () => {
-      clearTimeout(timer.current);
-      saveNow.current = null;
-      saving.current = next;
-      void onSave(next).then(() => {
-        if (saving.current === next) saving.current = null;
-        // A click during the save shows its own number, so that one stays.
-        setClicked((now) => (now === next ? null : now));
-      });
-    };
-    if (pause === 0) return save();
-    saveNow.current = save;
-    timer.current = setTimeout(save, pause);
-  };
+  const pending = usePendingZoom();
+  const zoom = pending.get() ?? value;
   const step = (by: 1 | -1) => {
     const next = stepZoom(zoom, by);
-    if (next !== zoom) change(next, PAUSE_MS);
+    if (next !== zoom) pending.ask(next, onSave, PAUSE_MS);
   };
 
   return (
@@ -90,7 +67,7 @@ export function ZoomSetting({
           variant="ghost"
           aria-label="Reset zoom"
           disabled={zoom === DEFAULT_ZOOM}
-          onClick={() => change(DEFAULT_ZOOM, 0)}
+          onClick={() => pending.ask(DEFAULT_ZOOM, onSave)}
         >
           Reset
         </Button>

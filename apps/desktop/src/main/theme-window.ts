@@ -3,7 +3,7 @@ import type { ThemeProposal } from '@sessionhub/protocol';
 import { BrowserWindow } from 'electron';
 import { escapeHtml } from './escape-html.ts';
 import type { TrialWindow } from './theme-trial.ts';
-import { workArea, zoomedSize } from './zoom.ts';
+import { onScreen, workArea, zoomedSize } from './zoom.ts';
 
 const size = { width: 440, height: 164 };
 
@@ -47,15 +47,21 @@ const page = ({ session, updates, seconds }: ThemeProposal) => `<!doctype html>
 export function openThemeWindow(parent: BrowserWindow, proposal: ThemeProposal): TrialWindow {
   const around = parent.getBounds();
   const zoomFactor = parent.webContents.getZoomFactor();
-  const { width, height } = zoomedSize(size, zoomFactor, workArea(parent));
+  const area = workArea(parent);
+  const { width, height } = zoomedSize(size, zoomFactor, area);
   const window = new BrowserWindow({
     parent,
     show: false,
     frame: false,
-    width,
-    height,
-    x: Math.round(around.x + (around.width - width) / 2),
-    y: Math.round(around.y + 56),
+    ...onScreen(
+      {
+        x: Math.round(around.x + (around.width - width) / 2),
+        y: Math.round(around.y + 56),
+        width,
+        height,
+      },
+      area,
+    ),
     minWidth: width,
     minHeight: height,
     minimizable: false,

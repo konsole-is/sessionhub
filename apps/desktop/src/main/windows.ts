@@ -4,7 +4,7 @@ import { channels } from '../shared/bridge.ts';
 import { addressHash, type PageAddress } from '../shared/page-address.ts';
 import { isPageUrl } from './page-url.ts';
 import { mainFrame, panelFrame } from './window-frame.ts';
-import { grownBounds, workArea, zoomedSize, zoomPage } from './zoom.ts';
+import { fullSize, grownBounds, workArea, zoomedSize, zoomPage, type Size } from './zoom.ts';
 
 const preload = join(import.meta.dirname, '../preload/index.cjs');
 const page = join(import.meta.dirname, '../renderer/index.html');
@@ -65,6 +65,8 @@ export function createMainWindow(backgroundColor: string, zoom: () => number): B
 
 const panelSize = { width: 320, height: 420 };
 const panelMinSize = { width: 260, height: 160 };
+/** The size of a panel at 100%, and the size that it got for the zoom. */
+const panelSizes = new WeakMap<BrowserWindow, { full: Size; shown: Size }>();
 
 /** A small window that stays above other windows and lists the sessions that need the owner. */
 export function createPanelWindow(
@@ -74,8 +76,9 @@ export function createPanelWindow(
   const factor = zoom() / 100;
   const area = screen.getDisplayNearestPoint(position).workArea;
   const min = zoomedSize(panelMinSize, factor, area);
+  const bounds = grownBounds({ ...position, ...panelSize }, factor, area);
   const window = new BrowserWindow({
-    ...grownBounds({ ...position, ...panelSize }, factor, area),
+    ...bounds,
     minWidth: min.width,
     minHeight: min.height,
     ...panelFrame,
@@ -89,6 +92,7 @@ export function createPanelWindow(
     webPreferences: { ...webPreferences, zoomFactor: factor },
   });
   keepZoom(window, zoom);
+  panelSizes.set(window, { full: panelSize, shown: bounds });
   window.setAlwaysOnTop(true, 'floating');
   if (process.platform === 'darwin') window.setVisibleOnAllWorkspaces(true);
   guard(window);
@@ -105,7 +109,10 @@ export function zoomPanel(panel: BrowserWindow, before: number, percent: number)
   const factor = percent / 100;
   const area = workArea(panel);
   const min = zoomedSize(panelMinSize, factor, area);
-  const bounds = grownBounds(panel.getBounds(), percent / before, area);
+  const now = panel.getBounds();
+  const full = fullSize(now, before / 100, panelSizes.get(panel));
+  const bounds = grownBounds({ ...now, ...full }, factor, area);
+  panelSizes.set(panel, { full, shown: bounds });
   panel.setMinimumSize(min.width, min.height);
   panel.setBounds(bounds);
   zoomPage(panel.webContents, percent);

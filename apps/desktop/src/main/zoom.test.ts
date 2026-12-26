@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { grownBounds, zoomedSize } from './zoom.ts';
+import { fullSize, grownBounds, onScreen, zoomedSize } from './zoom.ts';
 
 const screen = { x: 0, y: 0, width: 1366, height: 768 };
 
@@ -35,6 +35,35 @@ describe('a screen that is smaller than the window', () => {
       width: 240,
       height: 315,
     });
+  });
+});
+
+describe('fullSize', () => {
+  const full = { width: 320, height: 420 };
+
+  it('gives a window back what the screen took from it', () => {
+    const shown = zoomedSize(full, 2, screen);
+    expect(shown).toEqual({ width: 640, height: 768 });
+    expect(fullSize(shown, 2, { full, shown })).toEqual(full);
+  });
+
+  it('follows a window that the owner resized', () => {
+    const last = { full, shown: { width: 640, height: 768 } };
+    expect(fullSize({ width: 500, height: 600 }, 2, last)).toEqual({ width: 250, height: 300 });
+    expect(fullSize({ width: 500, height: 600 }, 2)).toEqual({ width: 250, height: 300 });
+  });
+});
+
+describe('onScreen', () => {
+  it('moves a window that would hang over an edge, and leaves the others', () => {
+    expect(onScreen({ x: 200, y: 506, width: 880, height: 328 }, screen)).toEqual({
+      x: 200,
+      y: 440,
+      width: 880,
+      height: 328,
+    });
+    const inside = { x: 200, y: 56, width: 880, height: 328 };
+    expect(onScreen(inside, screen)).toEqual(inside);
   });
 });
 
