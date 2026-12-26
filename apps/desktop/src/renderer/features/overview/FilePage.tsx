@@ -12,7 +12,7 @@ import {
 import type { Element as MarkdownElement } from 'hast';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SectionId } from '@sessionhub/protocol/themes';
-import { bridge, request } from '../../api/bridge.ts';
+import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -211,7 +211,7 @@ function indexHeadings(article: HTMLElement) {
   return headings;
 }
 
-/** Buttons for the other places where the file can open. */
+/** Buttons for the other places where the file can open. None for a file that the daemon refuses. */
 function FileActions({
   sessionId,
   path,
@@ -230,8 +230,7 @@ function FileActions({
     queryFn: () => findFile(client, sessionId, path, line),
     gcTime: 0,
   });
-  if (file === undefined) return null;
-  if (file === null) return <OpenExternally path={path} />;
+  if (!file) return null;
   return (
     <div className={styles.actions}>
       {fileChoices(file, { sessionId, showChanges: onShowChanges }).map((choice) => (
@@ -247,14 +246,6 @@ function FileActions({
       ))}
       <ErrorText error={action.error} />
     </div>
-  );
-}
-
-function OpenExternally({ path }: { path: string }) {
-  return (
-    <Button size="sm" onClick={() => void bridge().openPath(path)}>
-      Open externally
-    </Button>
   );
 }
 
@@ -330,7 +321,7 @@ export function FileReader({
   line?: number | null;
   /** Shows the path under the name, for a file that can be anywhere on the computer. */
   showPath?: boolean;
-  /** Replaces the button that opens the file outside the app. */
+  /** Buttons next to the one that closes the file. */
   actions?: ReactNode;
 }) {
   const localScroll = useRef<HTMLDivElement>(null);
@@ -357,7 +348,7 @@ export function FileReader({
           {name}
           {showPath && <div className={styles.path}>{path}</div>}
         </div>
-        {actions ?? (path && <OpenExternally path={path} />)}
+        {actions}
         <Button
           size="sm"
           shortcut="Esc"

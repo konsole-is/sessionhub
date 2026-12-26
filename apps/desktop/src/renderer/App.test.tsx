@@ -4056,22 +4056,27 @@ describe('App requests of the agent', () => {
     expect(external).not.toHaveBeenCalled();
   });
 
-  it.each(['/work/widgets-api-other/design.md', '/work/widgets-api/reports/external.md'])(
-    'offers external open for unavailable %s',
+  it.each(['/work/widgets-api/reports/gone.md', '//other-server/share/design.md'])(
+    'never offers to open %s when the daemon does not find it',
     async (path) => {
       localStorage.setItem('sessionhub.lastSession', 's1');
       const file: Artifact = { ...pr, kind: 'file', title: 'Design', path, url: null, pr: null };
+      const locate = vi.fn(() => [null]);
       setup([session({ id: 's1' })], {
-        'files.locate': () => [null],
+        'files.locate': locate,
         'overview.get': () => overviewOf({ artifacts: [file] }),
       });
-      const external = vi.spyOn(window.sessionhub!, 'openPath');
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Overview' }));
       await user.click(await screen.findByRole('link', { name: 'Design' }));
       expect(await screen.findByText(/unavailable/i)).toBeVisible();
-      await user.click(await screen.findByRole('button', { name: 'Open externally' }));
-      await waitFor(() => expect(external).toHaveBeenCalledWith(path));
+      // The text and the buttons of the reader each look for the file.
+      await waitFor(() => expect(locate).toHaveBeenCalledTimes(2));
+      await act(async () => {});
+      const reader = within(screen.getByRole('main', { name: 'File reader' }));
+      expect(reader.getAllByRole('button').map((button) => button.textContent)).toEqual([
+        expect.stringContaining('Close file'),
+      ]);
     },
   );
 
