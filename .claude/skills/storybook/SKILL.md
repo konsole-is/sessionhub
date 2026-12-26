@@ -28,4 +28,12 @@ Storybook reloads when a file changes, so a link stays valid while you work. You
 
 ## Stop it
 
-The server runs until someone stops it. Run `make storybook-stop` in the worktree before you remove the worktree.
+The server runs until someone stops it, and the links in the overview work only while it runs. Keep it running while the owner can still review the stories.
+
+Run `make storybook-stop` in the worktree when one of these is true:
+
+- The owner finished the review of the stories.
+- The pull request merged or closed.
+- You are about to remove the worktree.
+
+If the owner asks for a story after that, run `make storybook STORY=<id>` again. The port can change, so attach the new link if it differs from the old one.
