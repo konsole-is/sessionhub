@@ -3,6 +3,7 @@ import type { Artifact, ChangesView, FileLocation } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { changesQuery } from '../../api/queries.ts';
 import type { IconName } from '../../components/Icon.tsx';
+import type { OpenPlace } from '../../../shared/bridge.ts';
 import { isHtmlFile, usesDesktopViewer } from '../../../shared/viewer.ts';
 
 /** A file that a link of a session names, and that exists. */
@@ -17,6 +18,8 @@ export type ReadableFile = Artifact | { path: string; line: number | null };
 
 /** How long the Changes view stays good for a link. A file that changes shows as changed after it. */
 export const LINK_TTL_MS = 5000;
+
+export const FILE_UNAVAILABLE = 'File unavailable. It may have moved.';
 
 export const isMarkdownFile = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
 
@@ -89,14 +92,14 @@ export function fileChoices(
 ): FileChoice[] {
   const path = fullPath(file);
   const media = usesDesktopViewer(path);
+  const openIn = async (place: OpenPlace, ...line: [number?]) => {
+    // An agent can put a link to another share in place of the file while the menu is open.
+    if (!(await locateFile(sessionId, path))) throw new Error(FILE_UNAVAILABLE);
+    await bridge().openPathIn(place, path, ...line);
+  };
   const choices: Array<FileChoice | false | undefined> = [
     media
-      ? {
-          id: 'view',
-          label: 'Open',
-          icon: 'external',
-          run: () => bridge().openPathIn('viewer', path),
-        }
+      ? { id: 'view', label: 'Open', icon: 'external', run: () => openIn('viewer') }
       : read && { id: 'read', label: 'Read here', icon: 'document', run: read },
     file.changed && {
       id: 'changes',
@@ -108,7 +111,7 @@ export function fileChoices(
       id: 'browser',
       label: 'Open in browser',
       icon: 'browser',
-      run: () => bridge().openPathIn('browser', path),
+      run: () => openIn('browser'),
     },
     !media && {
       id: 'editor',
@@ -117,7 +120,7 @@ export function fileChoices(
       // The daemon starts the editor in the folder of the session, but knows no other folder.
       run: () =>
         file.outside
-          ? bridge().openPathIn('editor', path, file.line ?? 1)
+          ? openIn('editor', file.line ?? 1)
           : request('files.openInEditor', {
               sessionId,
               root: file.root,
@@ -129,7 +132,7 @@ export function fileChoices(
       id: 'folder',
       label: 'Show in folder',
       icon: 'folder',
-      run: () => bridge().openPathIn('folder', path),
+      run: () => openIn('folder'),
     },
   ];
   return choices.filter((choice): choice is FileChoice => Boolean(choice));

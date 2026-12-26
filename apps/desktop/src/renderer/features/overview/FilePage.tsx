@@ -20,6 +20,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { basename } from '../../components/format.ts';
 import { useTokens } from '../changes/highlight.ts';
 import {
+  FILE_UNAVAILABLE,
   fileChoices,
   findFile,
   fullPath,
@@ -45,7 +46,7 @@ async function loadContent(sessionId: string, file: ReadableFile) {
     paths: [file.path!],
     outside: true,
   });
-  if (!location) throw new Error('File unavailable. It may have moved.');
+  if (!location) throw new Error(FILE_UNAVAILABLE);
   const { root, path, outside } = location;
   const { content } = outside
     ? await request('files.readOutside', { sessionId, path: fullPath(location) })

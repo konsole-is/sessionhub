@@ -122,6 +122,20 @@ describe('FileMenu', () => {
     expect(openInEditor).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Open', link({ path: 'chart.png' })],
+    ['Open in browser', link({ path: 'report.html' })],
+    ['Open in editor', link({ root: '/', path: 'notes.md', outside: true })],
+    ['Show in folder', link()],
+  ])('does not %s once the daemon refuses the file', async (name, file) => {
+    const { place } = await setup();
+    act(() => menu.show(file, at));
+    locations = [null];
+    await userEvent.click(screen.getByRole('menuitem', { name }));
+    expect(await screen.findByText('File unavailable. It may have moved.')).toBeVisible();
+    expect(place).not.toHaveBeenCalled();
+  });
+
   it('stays open with the reason when a place fails', async () => {
     openInEditor = () => {
       throw new Error('the editor command is empty');
