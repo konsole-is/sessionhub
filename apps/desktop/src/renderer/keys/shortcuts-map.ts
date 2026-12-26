@@ -105,15 +105,16 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string 
     pushToTalk: platform === 'mac' ? 'Ctrl+Alt+V' : 'Alt+V',
     prompts: platform === 'mac' ? 'Ctrl+Alt+P' : 'Alt+P',
     resizePane: 'Mod+Shift+R',
-    zoomIn: 'Mod+Plus',
-    zoomOut: 'Mod+Minus',
-    zoomReset: 'Mod+0',
     letterTerminal: null,
     letterRename: null,
     letterStop: null,
     letterArchive: null,
     letterEditor: null,
     letterExternal: null,
+    // Last, because the first match wins: an owner can have one of these keys on another action.
+    zoomIn: 'Mod+Plus',
+    zoomOut: 'Mod+Minus',
+    zoomReset: 'Mod+0',
   };
 }
 

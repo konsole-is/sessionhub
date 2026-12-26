@@ -394,6 +394,12 @@ describe('keyFromEvent', () => {
 });
 
 describe('the zoom keys', () => {
+  it('leave a key alone that the owner gave to another action', () => {
+    const press = key({ key: '0', code: 'Digit0', ctrlKey: true });
+    for (const id of ['stop', 'letterStop'] as const)
+      expect(matchShortcut(buildShortcutMap({ [id]: 'Mod+0' }, 'other'), press)).toBe(id);
+  });
+
   const linux = buildShortcutMap({}, 'other');
   const mac = buildShortcutMap({}, 'mac');
 
