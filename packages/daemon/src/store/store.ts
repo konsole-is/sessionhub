@@ -1830,17 +1830,20 @@ export class Store {
     });
   }
 
+  endPrivateReplyWait(threadId: number, messageId: number): void {
+    this.db
+      .prepare(
+        'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
+      )
+      .run(threadId, messageId);
+  }
+
   addAgentReply(
     commentId: number,
     reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
   ): number {
     return this.transaction(() => {
-      if (commentId < 0)
-        this.db
-          .prepare(
-            'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
-          )
-          .run(reply.threadId, -commentId);
+      if (commentId < 0) this.endPrivateReplyWait(reply.threadId, -commentId);
       return this.addMessage({
         ...reply,
         author: 'agent',

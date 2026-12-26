@@ -438,12 +438,21 @@ it.each([true, false])(
     if (restart) await queue.stop();
     store.closeDiscussion('repo', 'host');
     store.openDiscussion('repo', 'host', 7);
+    const later = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'another question',
+      privateReplyPending: true,
+    });
     writeFileSync(status.transcriptPath, '{}\n');
     const restarted = restart ? open() : queue;
     restarted.retry(sessionId, restarted.pending(sessionId)!.id);
     await restarted.settle();
     expect(send).toHaveBeenCalledOnce();
     expect(await old).toBe(false);
+    expect(store.getMessage(id)).toMatchObject({ body: 'private', privateReplyPending: false });
+    expect(store.getMessage(later)?.privateReplyPending).toBe(true);
   },
 );
 

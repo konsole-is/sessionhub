@@ -524,12 +524,12 @@ export class GeminiQueue {
               if (JSON.stringify(this.store.pendingComment(id)) === JSON.stringify(pending))
                 this.store.setPendingComment(id, null);
             }
-        } else if (!attempted && comment && comment.id < 0) {
-          if (listener) listener.options.onInboxRejected?.();
-          else {
-            const owner = this.store.getMessage(-comment.id);
-            if (owner) this.store.discardUnsentComment(owner.threadId, owner.id, false);
-          }
+        } else if (comment && comment.id < 0) {
+          const owner = this.store.getMessage(-comment.id);
+          if (attempted) {
+            if (owner) this.store.endPrivateReplyWait(owner.threadId, owner.id);
+          } else if (listener) listener.options.onInboxRejected?.();
+          else if (owner) this.store.discardUnsentComment(owner.threadId, owner.id, false);
         }
         const rest = this.read(sessionId).filter((m) => m.id !== id);
         if (!sent && !attempted && comment?.discussion?.provisional) {

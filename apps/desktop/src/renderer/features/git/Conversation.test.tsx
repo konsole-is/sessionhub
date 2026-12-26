@@ -960,6 +960,19 @@ describe('The private chat with the session', () => {
     await waitFor(() => expect(posts).toEqual([{ messageId: 3 }]));
   });
 
+  it('keeps a stale private message visible without waiting for a reply', async () => {
+    const messages = asked('T1')
+      .messages.slice(0, 2)
+      .map((m) => (m.author === 'you' ? { ...m, privateReplyPending: false } : m));
+    show(item(), {}, vi.fn(), [asked('T1', { resolved: false, messages })]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    const chat = within(box).getByRole('region', { name: /only you see this/ });
+    expect(chat).toHaveTextContent(messages[1]!.body);
+    expect(chat).not.toHaveTextContent('Waiting for the session to answer.');
+  });
+
   it('keeps follow-ups private during a fix', async () => {
     const user = userEvent.setup();
     const asks: unknown[] = [];
