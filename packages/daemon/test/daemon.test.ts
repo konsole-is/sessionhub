@@ -5182,6 +5182,23 @@ describe('daemon over its socket', () => {
         },
       );
 
+      it.each(['agy  --server', 'NO_COLOR=1 agy --server'])(
+        'protects the Gemini worktree for %s without a confirmed conversation',
+        async (command) => {
+          await useGeminiWorktree();
+          await setConfig({ agents: { gemini: { command, resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+          expect(cwd).not.toBe(repo);
+          await launchArgs(id);
+          await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+          await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
       it('keeps the original shell available after a normal Gemini exit', async () => {
         await useGemini();
         const { id } = await daemon.sessions.create({ cwd: repo });

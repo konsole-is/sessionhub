@@ -3504,8 +3504,10 @@ export class SessionService {
     let launched: boolean;
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
-      if (launched && session.agent === 'gemini' && !launch.gemini)
-        this.store.setValue(geminiKey(session.id), 'custom');
+      if (launched && session.agent === 'gemini' && !launch.gemini) {
+        const agy = isAgyCommand(launch.command, this.shellName());
+        this.store.setValue(geminiKey(session.id), agy ? 'active' : 'custom');
+      }
       this.startDeadline.signal.throwIfAborted();
       if (
         !launched &&

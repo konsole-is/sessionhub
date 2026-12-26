@@ -632,6 +632,14 @@ export function TerminalView({
     fileLinks: fileLinks.source,
   };
 
+  const listFailure = reconnect && listError && (
+    <>
+      <ErrorText error={`Could not load terminals. ${listError.message}`} />
+      <Button variant="primary" onClick={() => void reloadTerminals()}>
+        Retry
+      </Button>
+    </>
+  );
   const outside = session.outside && (
     <div ref={notice} className={styles.notice}>
       <p>
@@ -688,7 +696,8 @@ export function TerminalView({
                   <SpeechControls sessionId={session.id} microphone={!!agent} />
                 </span>
               </div>
-              {agent && (agent.geminiFailed || reconnect) && (
+              {agent && listFailure && <div className={styles.retry}>{listFailure}</div>}
+              {agent && !listFailure && (agent.geminiFailed || reconnect) && (
                 <div className={styles.retry}>
                   <div>
                     {reconnect && <span>Disconnected from Antigravity.</span>}
@@ -742,18 +751,9 @@ export function TerminalView({
                   />
                 )}
               </div>
-            ) : reconnect && !listed ? (
+            ) : reconnect && (!listed || listError) ? (
               <div ref={notice} className={styles.notice}>
-                {listError ? (
-                  <>
-                    <ErrorText error={`Could not load terminals. ${listError.message}`} />
-                    <Button variant="primary" onClick={() => void reloadTerminals()}>
-                      Retry
-                    </Button>
-                  </>
-                ) : (
-                  <p role="status">Loading terminals…</p>
-                )}
+                {listFailure || <p role="status">Loading terminals…</p>}
               </div>
             ) : (
               <div ref={notice} className={styles.notice}>
