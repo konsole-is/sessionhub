@@ -908,6 +908,7 @@ it
     'working',
     'reviewing',
     'idle',
+    'overlapping idle',
     'canceled',
     'completed',
     'task',
@@ -957,7 +958,18 @@ it
   };
   if (mode === 'changed') writeFileSync(file, input + input.replace('hi', 'another prompt'));
   const before = readFileSync(file, 'utf8');
-  await rpc.request('gemini.status', status);
+  if (mode === 'overlapping idle') {
+    const foreground = Promise.withResolvers<void>();
+    const refresh = vi
+      .spyOn(daemon.sessions, 'refreshAgents')
+      .mockImplementationOnce(() => daemon.host.refreshForeground())
+      .mockReturnValue(foreground.promise);
+    await rpc.request('gemini.status', status);
+    const repeated = daemon.sessions.gemini.report(status, vi.fn());
+    refresh.mockRestore();
+    foreground.resolve();
+    await repeated;
+  } else await rpc.request('gemini.status', status);
   if (mode === 'working' || mode === 'reviewing') expect(a.session().state).toBe('working');
   await rpc.request('gemini.status', {
     ...status,
@@ -965,7 +977,7 @@ it
     taskCount: 0,
     toolConfirmationPending: false,
   });
-  if (mode === 'idle') {
+  if (mode === 'idle' || mode === 'overlapping idle') {
     await vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('[sessionhub restart]'), {
       timeout: 3000,
     });

@@ -2997,7 +2997,7 @@ export class SessionService {
       );
     };
     try {
-      await this.refreshAgents();
+      if (!pending.geminiReady) await this.refreshAgents();
       if (ready())
         await this.deliverToAgent(
           sessionId,
