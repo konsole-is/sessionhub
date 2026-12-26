@@ -2463,3 +2463,38 @@ it.each([true, false])(
     expect(send).not.toHaveBeenCalled();
   },
 );
+
+it.each([true, false])(
+  'accepts a poll confirming an intentional reopen unless resolved again (closed %s)',
+  async (resolved) => {
+    const { threads, sessions, addReviews, code, store } = await setup();
+    const thread = reviewThread('T_closed', null, 'erin', 'Fix this.');
+    await addReviews({ threads: [{ ...thread, resolved: true }] });
+    store.updateThread(store.findHostThread('A', thread.id)!, { resolved: true });
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: thread.id },
+      body: 'Fix again.',
+      fix: true,
+    });
+    await opening.promise;
+    expect(code.writes).toContain('unresolve T_closed');
+    await addReviews({ threads: [thread] });
+    if (resolved) await addReviews({ threads: [{ ...thread, resolved }] });
+    resume.resolve();
+    if (resolved) await expect(request).rejects.toThrow();
+    else await request;
+    expect(send).toHaveBeenCalledTimes(resolved ? 0 : 1);
+  },
+);

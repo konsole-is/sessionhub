@@ -1628,9 +1628,11 @@ export class ReviewService {
     const thread = this.store.getThread(threadId);
     const host = this.hostOf(thread);
     if (!thread?.host || thread.host.entry || !host) return;
-    const key = askedAt !== undefined && this.keyOf(thread.host.prUrl);
-    if (key) await this.resolveForOwner(key, thread.host.threadId, resolved, host, askedAt);
+    const key = this.keyOf(thread.host.prUrl);
+    if (key && askedAt !== undefined)
+      await this.resolveForOwner(key, thread.host.threadId, resolved, host, askedAt);
     else await host.setResolved(thread.host.threadId, resolved);
+    if (key) this.store.setHostThreadResolved(key, thread.host.threadId, resolved);
   }
 }
 

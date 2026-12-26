@@ -1133,3 +1133,41 @@ it('retries a new fix on a previously resolved host comment after restart', asyn
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]![0].id).toBe(send.mock.calls[0]![0].id);
 });
+
+it('lets an owner message pass an uncertain fix on a vanished PR', async () => {
+  const { store, send, status } = setup();
+  const id = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
+  const ref = 'review';
+  store.openDiscussion('repo', ref, 5);
+  let available = true;
+  const queue = new GeminiQueue(
+    store,
+    () => status,
+    vi.fn(),
+    process.env,
+    send,
+    undefined,
+    undefined,
+    () => available,
+  );
+  send.mockResolvedValueOnce(false);
+  void queue.enqueue(sessionId, 'Fix this.', {
+    label,
+    commentId: id,
+    discussion: { key: 'repo', ref },
+    beforeSubmit: () =>
+      store.setPendingComment(id, { key: 'repo', ref, askedAt: null, body: 'Fix this.' }),
+  });
+  await queue.settle();
+  available = false;
+  const other = queue.enqueue(sessionId, 'Hello', { label: { from: 'owner', purpose: 'answer' } });
+  await queue.settle();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(await other).toBe(true);
+  expect(queue.pending(sessionId)?.state).toBe('checking');
+  available = true;
+  writeFileSync(status.transcriptPath, '{}\n');
+  queue.retry(sessionId, queue.pending(sessionId)!.id);
+  await queue.settle();
+  expect(send.mock.calls[2]![0].id).toBe(send.mock.calls[0]![0].id);
+});

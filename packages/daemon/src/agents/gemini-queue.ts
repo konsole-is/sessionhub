@@ -137,7 +137,7 @@ export class GeminiQueue {
     const discussion = message.comment?.discussion;
     return (
       !!discussion &&
-      !this.listeners.has(message.id) &&
+      (message.attempted || !this.listeners.has(message.id)) &&
       this.hasReadItem?.(discussion.key) === false
     );
   }

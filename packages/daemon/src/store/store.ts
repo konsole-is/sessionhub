@@ -1098,6 +1098,16 @@ export class Store {
       .run(body, key);
   }
 
+  setHostThreadResolved(key: string, threadId: string, resolved: boolean): void {
+    const detail = this.hostItems().get(key)?.detail;
+    if (!detail || !('threads' in detail)) return;
+    const index = detail.threads.findIndex((thread) => thread.id === threadId);
+    if (index < 0) return;
+    this.db
+      .prepare('UPDATE host_items SET detail = json_set(detail, ?, json(?)) WHERE key = ?')
+      .run('$.threads[' + index + '].resolved', JSON.stringify(resolved), key);
+  }
+
   /** Marks that the host has no such item, at `at`. */
   setHostItemMissing(key: string, at: number): void {
     this.db
