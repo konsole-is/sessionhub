@@ -156,6 +156,8 @@ describe('daemon over its socket', () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
     await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    // Without this read, macOS answers agentRunning from a timer that ticks once a second.
+    await daemon.sessions.refreshAgents();
     await waitFor(() => daemon.sessions.agentRunning(session.id));
     return { session, terminal: terminal! };
   };
@@ -515,6 +517,19 @@ describe('daemon over its socket', () => {
     });
     await waitFor(() => daemon.host.buffer(terminalId).includes('done'));
     const legacy = await client.request('terminals.attach', { terminalId });
+    const latest = await client.request('terminals.attach', {
+      terminalId,
+      latest: true,
+      paged: true,
+    });
+    expect(latest.buffer).toContain('done');
+    expect(latest.end).toBe(legacy.end);
+    expect(latest.buffer.length).toBeLessThan(legacy.buffer.length / 2);
+    expect(latest.replayId).toBeUndefined();
+    expect(latest.older).toBeDefined();
+    const earlier = await client.request('terminals.older', { terminalId, before: latest.older! });
+    expect(earlier.buffer).toContain('abc12345');
+    expect(earlier.older).toBeDefined();
     const first = await client.request('terminals.attach', { terminalId, paged: true });
     expect(first.replayId).toBeDefined();
     expect(first.end).toBe(legacy.end);
@@ -622,6 +637,50 @@ describe('daemon over its socket', () => {
     expect(overview.session).toMatchObject(shown);
     // The restart check still sees the wait that a restart would cut off.
     expect((await client.request('restart.status', {})).midTurn).toMatchObject([wait]);
+  });
+
+  it('keeps the current question and latest message in the overview without sending activity', async () => {
+    const sessionId = 'parent';
+    const attention = 'Continue?';
+    daemon.store.insertSession(
+      sessionRecord({ id: sessionId, state: 'needs_you', attentionKind: 'question', attention }),
+    );
+    daemon.store.insertSession(sessionRecord({ id: 'child', parentId: sessionId }));
+    daemon.store.addActivity(sessionId, attention, 'attention', 3);
+    daemon.store.addActivity(sessionId, attention, 'attention', 4);
+    daemon.store.addOwnerMessage(sessionId, 'older message', 5);
+    const [message] = daemon.store.activityOf([sessionId]);
+    for (let i = 0; i < 50; i++) daemon.store.addActivity(sessionId, 'event', 'info', 6);
+    daemon.store.addOwnerMessage('child', 'to the child', 7);
+    daemon.store.addActivity('child', attention, 'attention', 8);
+
+    const overview = await client.request('overview.get', { sessionId, pagedActivity: true });
+    expect(overview).toMatchObject({
+      activity: [],
+      activitySummary: {
+        attentionAt: 4,
+        latestOwnerMessageId: message!.id,
+        ownerMessageMaxId: message!.id,
+      },
+    });
+    const all = await client.request('activity.list', { sessionId, filter: 'all' });
+    expect(all.entries).toHaveLength(50);
+    expect(all.entries[0]!.sessionId).toBe('child');
+    const { at, id } = all.entries.at(-1)!;
+    const older = await client.request('activity.list', {
+      sessionId,
+      filter: 'all',
+      before: { at, id },
+    });
+    expect(older.entries).toContainEqual(message);
+    expect(await client.request('activity.list', { sessionId, filter: 'mine' })).toEqual({
+      entries: [message],
+      hasOlder: false,
+      ownerMessageMaxId: message!.id,
+    });
+    const legacy = await client.request('overview.get', { sessionId });
+    expect(legacy.activity).toContainEqual(message);
+    expect(legacy.activitySummary).toBeUndefined();
   });
 
   it('locates files of the session from the folder of a terminal', async () => {
@@ -3142,24 +3201,50 @@ describe('daemon over its socket', () => {
     expect(text).toContain('backup.sh');
   });
 
-  it('answers the first hook of a session within its wait when the main checkout never reads', async () => {
+  it('answers the first hook of a session at its limit when the main checkout never reads', async () => {
     let release = () => {};
     const hold = new Promise<void>((done) => (release = done));
+    let markRead = () => {};
+    const read = new Promise<void>((done) => (markRead = done));
     await restartDaemon(() => {}, {
       readMainCheckout: async (main) => {
         const state = await readMainCheckout(main);
+        markRead();
         await hold;
         return state;
       },
     });
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
-    const started = Date.now();
-    await client.request(
-      'hooks.event',
-      hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, { sessionEnv: session.id }),
-    );
-    expect(Date.now() - started).toBeLessThan(FIRST_SNAPSHOT_WAIT_MS + 250);
-    release();
+    // Only the test moves this clock, so the speed of the computer does not count.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const handling = 700;
+    const handle = daemon.claude.handle.bind(daemon.claude);
+    vi.spyOn(daemon.claude, 'handle').mockImplementation((...args) => {
+      const handled = handle(...args);
+      vi.advanceTimersByTime(handling);
+      return handled;
+    });
+    let answered = false;
+    const first = client
+      .request(
+        'hooks.event',
+        hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, { sessionEnv: session.id }),
+      )
+      .then(() => (answered = true));
+    try {
+      await read;
+      vi.advanceTimersByTime(FIRST_SNAPSHOT_WAIT_MS - handling - 1);
+      // The answer to a later request comes after an answer that the daemon already sent.
+      await client.request('hello', { client: 'test' });
+      expect(answered).toBe(false);
+      vi.advanceTimersByTime(1);
+      await client.request('hello', { client: 'test' });
+      expect(answered).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      release();
+      await first;
+    }
   });
 
   it('gives no main checkout warning to a session whose folder is the main checkout', async () => {
@@ -8838,6 +8923,8 @@ describe('daemon over its socket', () => {
       const id = await start();
       await client.request('sessions.stop', { sessionId: id });
       await client.request('sessions.reopen', { sessionId: id });
+      // On Windows the session can turn idle before the process that agentChain looks for exists.
+      await waitFor(() => output(id).includes('fake agent ready'));
       await waitFor(() => daemon.sessions.get(id).state === 'idle');
       await checkIn(id, process.env.PATH);
       expect(daemon.sessions.get(id).hooksSeen).toBe(true);

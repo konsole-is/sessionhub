@@ -4,11 +4,11 @@
 @keyframes bob { from { transform: translateY(0) } to { transform: translateY(-1.8px) } }
 @keyframes step { from { transform: rotate(-24deg) } to { transform: rotate(24deg) } }
 @keyframes twinkle { from { opacity: .35 } to { opacity: 1 } }
-.walk { animation: walk 22s linear -8s infinite }
-.bob { animation: bob .35s ease-in-out infinite alternate }
-.leg { animation: step .7s ease-in-out infinite alternate }
-.back { animation-delay: -.7s }
-.star { animation: twinkle 1.6s ease-in-out infinite alternate }
+.walk { animation: walk 22s steps(264) -8s infinite }
+.bob { animation: bob 0.333s steps(4) infinite alternate }
+.leg { animation: step 0.667s steps(8) infinite alternate }
+.back { animation-delay: -0.667s }
+.star { animation: twinkle 1.583s steps(19) infinite alternate }
 </style>
 <path d="M0 84Q50 74 105 83T205 81T280 82V100H0Z" fill="#a9c9c4"/>
 <g transform="translate(34 86) scale(0.92)"><path d="M-2.5 0h5v6h-5z" fill="#5b3a24"/><path d="M0 -44L12 -24H6L16 -11H8L19 1H-19L-8 -11H-16L-6 -24H-12Z" fill="#1f6b45"/><path d="M0 -44L5 -35Q0 -32 -5 -35ZM-9 -20Q0 -15 9 -20L6 -24H-6ZM-12 -7Q0 -1 12 -7L8 -11H-8Z" fill="#eaf4f0"/><path d="M0 -51l1.8 4 4.2.4-3.2 2.8 1 4.2L0 -42l-3.8 2.4 1-4.2L-6 -46.600l4.200-.4z" fill="#ffd24a"/></g><g transform="translate(238 86) scale(1.05)"><path d="M-2.5 0h5v6h-5z" fill="#5b3a24"/><path d="M0 -44L12 -24H6L16 -11H8L19 1H-19L-8 -11H-16L-6 -24H-12Z" fill="#1f6b45"/><path d="M0 -44L5 -35Q0 -32 -5 -35ZM-9 -20Q0 -15 9 -20L6 -24H-6ZM-12 -7Q0 -1 12 -7L8 -11H-8Z" fill="#eaf4f0"/><path d="M0 -51l1.8 4 4.2.4-3.2 2.8 1 4.2L0 -42l-3.8 2.4 1-4.2L-6 -46.600l4.200-.4z" fill="#ffd24a"/></g><g transform="translate(212 86) scale(0.62)"><path d="M-2.5 0h5v6h-5z" fill="#5b3a24"/><path d="M0 -44L12 -24H6L16 -11H8L19 1H-19L-8 -11H-16L-6 -24H-12Z" fill="#1f6b45"/><path d="M0 -44L5 -35Q0 -32 -5 -35ZM-9 -20Q0 -15 9 -20L6 -24H-6ZM-12 -7Q0 -1 12 -7L8 -11H-8Z" fill="#eaf4f0"/><path d="M0 -51l1.8 4 4.2.4-3.2 2.8 1 4.2L0 -42l-3.8 2.4 1-4.2L-6 -46.600l4.200-.4z" fill="#ffd24a"/></g>
@@ -41,5 +41,5 @@
   </g>
 </g>
 <path d="M0 90Q70 84 140 90T280 89V100H0Z" fill="#eaf4f0"/>
-<g fill="#ffe9a8"><circle class="star" cx="80" cy="14" r="1.200"/><circle class="star" style="animation-delay:-.8s" cx="138" cy="24" r="1"/><circle class="star" style="animation-delay:-1.200s" cx="186" cy="10" r="1.300"/></g>
+<g fill="#ffe9a8"><circle class="star" cx="80" cy="14" r="1.200"/><circle class="star" style="animation-delay:-0.833s" cx="138" cy="24" r="1"/><circle class="star" style="animation-delay:-1.167s" cx="186" cy="10" r="1.300"/></g>
 </svg>

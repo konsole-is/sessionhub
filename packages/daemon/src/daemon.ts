@@ -2,7 +2,15 @@ import { reviewRequest } from './agents/design-tools.ts';
 import { isUtf8 } from 'node:buffer';
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
-import { accessSync, constants, existsSync, statSync, unwatchFile, watchFile } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readFileSync,
+  statSync,
+  unwatchFile,
+  watchFile,
+} from 'node:fs';
 import { readRegularFileAsync } from './fs/regular-file.ts';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type {
@@ -32,6 +40,7 @@ import {
   type InstallStatus,
 } from '@sessionhub/protocol';
 import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
+import { DrawingStore } from './themes/drawings.ts';
 import { ThemeProposals } from './themes/theme-proposals.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { geminiHome } from './agents/gemini-command.ts';
@@ -102,9 +111,9 @@ const HANDLED_HOOKS_KEPT = 1000;
 const REMINDER_TIMEOUT_MS = 1800;
 
 /**
- * How long the answer to the first hook event of a session waits for the first snapshot of
- * its main checkout. It must stay below HOOK_ANSWER_MS of the CLI hook, which gives up on
- * the answer of an event other than Stop.
+ * How long after its arrival the first hook event of a session can wait for the first snapshot
+ * of its main checkout. The start of a session in a new worktree waits as long. It must stay
+ * below HOOK_ANSWER_MS of the CLI hook, which gives up on the answer of an event other than Stop.
  */
 export const FIRST_SNAPSHOT_WAIT_MS = 1200;
 
@@ -308,7 +317,11 @@ export class Daemon {
       mirrors,
       (session, ownOnly) => this.worktrees.claim(session, ownOnly),
     );
+    const drawings = new DrawingStore(join(this.paths.stateDir, 'drawings'));
+    // The text also names the drawings of a theme that this version cannot read.
+    if (existsSync(this.paths.config)) drawings.keepOnly(readFileSync(this.paths.config, 'utf8'));
     this.themes = new ThemeProposals({
+      drawings,
       settings: () => this.config.theme,
       keep: (theme) => {
         const settings = this.config.theme;
@@ -569,7 +582,7 @@ export class Daemon {
     return this.stopping;
   }
 
-  overview(sessionId: string): Overview {
+  overview(sessionId: string, pagedActivity = false): Overview {
     const session = this.sessions.get(sessionId);
     const children = this.store.childrenOf(sessionId);
     const below = this.store.descendantsOf(sessionId).map((child) => child.id);
@@ -585,8 +598,9 @@ export class Daemon {
       artifacts,
       artifactRequest?.artifactIds ?? [],
     );
+    const shown = this.shown([publicSession(session)])[0]!;
     return {
-      session: this.shown([publicSession(session)])[0]!,
+      session: shown,
       canAnswerPermission:
         !session.outside &&
         !this.sessions.isCodexSession(session) &&
@@ -606,7 +620,9 @@ export class Daemon {
       children: this.shown(children.map(publicSession)),
       artifacts,
       artifactRequest,
-      activity: this.store.activityShown(sessionId, below),
+      ...(pagedActivity
+        ? { activity: [], activitySummary: this.store.activitySummary(sessionId, shown.attention) }
+        : { activity: this.store.activityShown(sessionId, below) }),
     };
   }
 
@@ -635,11 +651,13 @@ export class Daemon {
     }
   }
 
-  private readonly seeMainCheckout = (session: SessionRecord) => {
+  private readonly seeMainCheckout = (session: SessionRecord, arrivedAt = performance.now()) => {
+    // The hook's deadline includes the time spent handling the event before this wait.
+    const left = Math.max(0, arrivedAt + FIRST_SNAPSHOT_WAIT_MS - performance.now());
     // An edit that the agent makes before the first snapshot would not warn.
     return Promise.race([
       this.checkoutWatch.see(session),
-      new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
+      new Promise<void>((done) => setTimeout(done, left).unref()),
     ]);
   };
 
@@ -656,6 +674,7 @@ export class Daemon {
    * going with a reminder.
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
+    const arrivedAt = performance.now();
     const parsed = hookEventSchema.safeParse(params);
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
@@ -669,7 +688,7 @@ export class Daemon {
       if (!gemini) return null;
       const { session } = gemini;
       if (event.event !== 'Stop') {
-        await this.seeMainCheckout(session);
+        await this.seeMainCheckout(session, arrivedAt);
         if (!gemini.takeInstructions()) return null;
         return injectGeminiInstructions(
           this.sessions.launchInstructions(!!this.projects.projectOf(session.id), true),
@@ -711,7 +730,7 @@ export class Daemon {
         if (!current) return null;
       }
       const run = event.event === 'PostToolUse' ? agentRun() : undefined;
-      await this.seeMainCheckout(session);
+      await this.seeMainCheckout(session, arrivedAt);
       if (event.agent === 'codex' && event.event === 'SessionStart') {
         const additionalContext = this.sessions.launchInstructions(
           !!this.projects.projectOf(session.id),
@@ -975,11 +994,16 @@ export class Daemon {
       'terminals.list': ({ sessionId }) => this.sessions.terminals(sessionId),
       'terminals.openShell': ({ sessionId }) => this.sessions.openShell(sessionId),
       'terminals.close': ({ terminalId }) => (this.sessions.closeTerminal(terminalId), null),
-      'terminals.attach': ({ terminalId, paged }, connection) => {
-        const snapshot = this.host.snapshot(terminalId, paged ? connection.replays : undefined);
+      'terminals.attach': ({ terminalId, paged, latest }, connection) => {
+        const snapshot = this.host.snapshot(
+          terminalId,
+          paged ? connection.replays : undefined,
+          latest,
+        );
         connection.attached.add(terminalId);
         return snapshot;
       },
+      'terminals.older': ({ terminalId, before }) => this.host.older(terminalId, before),
       'terminals.replay': ({ terminalId, replayId, cancel }, connection) =>
         connection.replays.read(terminalId, replayId, cancel),
       'terminals.detach': ({ terminalId }, connection) => (
@@ -1004,7 +1028,13 @@ export class Daemon {
         await this.sessions.openInEditor(sessionId),
         null
       ),
-      'overview.get': ({ sessionId }) => this.overview(sessionId),
+      'overview.get': ({ sessionId, pagedActivity }) => this.overview(sessionId, pagedActivity),
+      'activity.list': ({ sessionId, filter, before }) => {
+        this.sessions.get(sessionId);
+        const below =
+          filter === 'mine' ? [] : this.store.descendantsOf(sessionId).map((child) => child.id);
+        return this.store.activityPage(sessionId, below, filter, before);
+      },
       'worktrees.list': ({ sessionId }) => this.worktrees.list(this.sessions.get(sessionId)),
       'worktrees.openInEditor': async ({ sessionId, path }) => (
         await this.sessions.withFolderInUse(path, () =>
@@ -1166,6 +1196,7 @@ export class Daemon {
             : config,
         ),
       'theme.answer': (params) => (this.themes.answer(params), null),
+      'theme.drawing': ({ name }) => ({ svg: this.themes.drawing(name) }),
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
         if (agent === 'gemini') return this.geminiStatuses(configDir);

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { FakeBridge, FakeHandlers } from '../../demo/fake-bridge.ts';
+import type { ReviewEntry } from '@sessionhub/protocol';
 import type { OpenGit } from '../git/target.ts';
 import type { Tab } from '../session/SessionView.tsx';
 import type { SectionId } from '../settings/tabs.ts';
@@ -7,7 +8,8 @@ import type { Side } from '../terminal/side.ts';
 
 /** A place in the app that a stop opens. */
 export type TourPlace =
-  | { kind: 'launcher' }
+  /** The dialog that starts a session in a repository, or a review of a pull request. */
+  | { kind: 'launcher'; starts: 'session' | 'review' }
   | {
       kind: 'session';
       sessionId: string;
@@ -16,6 +18,8 @@ export type TourPlace =
       side: Side;
       /** For the Git tab: the item and the entry that it opens. */
       git?: Parameters<OpenGit>[0];
+      /** For the Reviews tab of a review session: the entry that it opens. */
+      review?: ReviewEntry;
     };
 
 /** A button of a stop that leaves the tour for a place in the real app. */

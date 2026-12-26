@@ -18,23 +18,26 @@ status: in-progress
 
 ## PRs / worktrees
 
-| Issue | Plan steps | Branch                     | Worktree               | PR   | Status      |
-| ----- | ---------- | -------------------------- | ---------------------- | ---- | ----------- |
-| #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged      |
-| #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged      |
-| #438  | 4          | feat/setup-requests        | ../sessionhub-0c0ab331 |      | in progress |
-| #439  | 5, 6       |                            |                        |      | not-started |
-| #440  | 7          |                            |                        |      | not-started |
-| #441  | 8, 9       |                            |                        |      | not-started |
-| #442  | 10, 11     |                            |                        |      | on hold     |
+| Issue | Plan steps | Branch                     | Worktree               | PR   | Status    |
+| ----- | ---------- | -------------------------- | ---------------------- | ---- | --------- |
+| #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged    |
+| #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged    |
+| #438  | 4          | feat/setup-requests        | ../sessionhub-0c0ab331 | #462 | merged    |
+| #439  | 5, 6       | feat/setup-screens         | ../sessionhub-0c0ab331 | #470 | merged    |
+| #440  | 7          | docs/connect-agents        | ../sessionhub-0c0ab331 | #477 | merged    |
+| #441  | 8, 9       | feat/reviews-tour          | ../sessionhub-0c0ab331 | #481 | in review |
+| #442  | 10, 11     |                            |                        |      | on hold   |
 
 The PR of #436 and #437 also carries the design, the plan and this file.
 
 ## Pending snapshot
 
 1. The sessions tour (#436, #437) merged in #455 on 2026-12-24.
-2. The branch `feat/setup-requests` holds step 4 and ships #438.
-3. Next: the stories of setup (#439, step 5), which the owner approves in Storybook before step 6.
+2. The requests of setup (#438) merged in #462 on 2026-12-24.
+3. Setup and the first launch (#439) merged in #470 on 2026-12-24. The app test of #440 came with it, so the branch `docs/connect-agents` holds only the README, which merged in #477.
+4. The owner approved the reviews tour (#441) in Storybook on 2026-12-24.
+5. Setup shows Gemini when the daemon lists it, which starts with the work of #429 (branch `feat/gemini-antigravity`). When that work is in main, replace `AgentStatus` and `signInCommand` in `features/setup/agents.ts` with the fields and `geminiSignInHint` of the protocol.
+6. The owner approves each merge.
 
 ## Local review
 

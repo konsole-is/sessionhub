@@ -86,11 +86,11 @@ An agent that changes a component gives the owner a link to the story, in the se
 
 ## Tours
 
-A tour shows the real app on demo data, with a card for each stop. Its code is in `apps/desktop/src/renderer/features/tour`. The page of a tour has its own address, such as `#tour=sessions`. Before the app loads, `start-tour.ts` replaces `localStorage` with one in memory, and `show-tour.tsx` replaces the live bridge with a fake one. So a tour cannot reach the daemon or the stored choices of the user.
+A tour shows the real app on demo data, with a card for each stop. Its code is in `apps/desktop/src/renderer/features/tour`. The page of a tour has its own address, such as `#tour=sessions`. Before the app loads, `start-tour.ts` replaces `localStorage` with one in memory, and `show-tour.tsx` replaces the live bridge with a fake one. So a tour cannot reach the daemon or the stored choices of the user. Before that, `start-tour.ts` stores that the user took the tour, which ends the offer of that tour in the sidebar.
 
 - A stop finds the element that it explains by its `data-tour` attribute. If you move or replace such an element, keep the attribute on the element that takes its place.
-- The demo data is in the `demo` folder there, and it uses the types of the protocol. If the app sends a new request at a stop, add an answer to `demo/sessions-world.ts`. `sessions-tour.test.tsx` goes through every stop and fails on a request without an answer.
-- To add a tour, write its stops and its demo data as a `Tour`, as `sessions-tour.tsx` does, with a test that goes through every stop. Add its id to `apps/desktop/src/shared/page-address.ts`. Then add its name, its summary and its loader to `tours.ts`. Settings lists every tour of that file.
+- The demo data is in the `demo` folder there, and it uses the types of the protocol. If the app sends a new request at a stop, add an answer to the world of that tour, such as `demo/sessions-world.ts`. `tours.test.tsx` goes through every stop of every tour and fails on a request without an answer.
+- To add a tour, write its stops and its demo data as a `Tour`, as `sessions-tour.tsx` does, with a test for each action that a stop invites. Add its id to `apps/desktop/src/shared/page-address.ts`. Then add its name, its summary and its loader to `tours.ts`. Settings and the end of setup list every tour of that file.
 
 The stories under `Tour` in Storybook show each stop.
 

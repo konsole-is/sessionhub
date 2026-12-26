@@ -15,24 +15,26 @@ function homeWith(...folders: string[]): string {
 
 const folders = (home: string, roots: string[]) =>
   setupFolders({ ...defaultConfig(), roots }, home);
-const configured = (path: string, repositories: number): SetupFolder => ({
+const configured = (path: string, repositories: number, added = repositories): SetupFolder => ({
   path,
   configured: true,
   exists: true,
   repositories,
+  added,
 });
-const suggested = (path: string, repositories: number): SetupFolder => ({
+const suggested = (path: string, repositories: number, added = repositories): SetupFolder => ({
   path,
   configured: false,
   exists: true,
   repositories,
+  added,
 });
 
 describe('setupFolders', () => {
   it('lists the configured folders first, in their order, also a missing and an empty one', async () => {
     const home = homeWith('Documents/shop/.git', 'empty', 'src/api/.git');
     expect(await folders(home, ['~/gone', '~/empty', join(home, 'Documents')])).toEqual([
-      { path: '~/gone', configured: true, exists: false, repositories: 0 },
+      { path: '~/gone', configured: true, exists: false, repositories: 0, added: 0 },
       configured('~/empty', 0),
       configured(join(home, 'Documents'), 1),
       suggested('~/src', 1),
@@ -62,7 +64,7 @@ describe('setupFolders', () => {
     const home = homeWith('work/shop/api/.git', 'work/site/.git');
     expect(await folders(home, ['~/work/shop'])).toEqual([
       configured('~/work/shop', 1),
-      suggested('~/work', 2),
+      suggested('~/work', 2, 1),
     ]);
   });
 
@@ -79,6 +81,18 @@ describe('setupFolders', () => {
     expect(await folders(home, ['~/DEV'])).toEqual([configured('~/DEV', 1)]);
   });
 
+  it('adds a repository of two folders once, as the launcher lists it', async () => {
+    const home = homeWith('code/shop/.git', 'code/api/.git');
+    expect(await folders(home, ['~/code', '~/code/api'])).toEqual([
+      configured('~/code', 2),
+      configured('~/code/api', 1, 0),
+    ]);
+    expect(await folders(home, ['~/code/api'])).toEqual([
+      configured('~/code/api', 1),
+      suggested('~/code', 2, 1),
+    ]);
+  });
+
   it('counts what the launcher lists', async () => {
     const home = homeWith('all/a/.git', 'all/b/deep/c/.git', 'all/b/deep/too/deep/.git');
     symlinkSync(join(home, 'all/a'), join(home, 'all/again'), 'junction');
@@ -91,7 +105,7 @@ describe('setupFolders', () => {
   it('says that a file is no folder', async () => {
     const home = homeWith('a/.git');
     expect(await folders(home, [import.meta.filename])).toMatchObject([
-      { configured: true, exists: false, repositories: 0 },
+      { configured: true, exists: false, repositories: 0, added: 0 },
     ]);
   });
 });

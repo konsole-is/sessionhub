@@ -15,7 +15,7 @@ import { Discussion, DiscussButton, UpdatedNote } from './Discussion.tsx';
 import { Excerpt } from './Excerpt.tsx';
 import { CommentContent, EditField, lineLabel, useUpdateComment } from './ReviewComments.tsx';
 import { focusBlock, useReviewState } from './reviewState.ts';
-import { Place, type Lines, type OpenFile } from './Place.tsx';
+import { OpenInChanges, Place, type Lines, type OpenFile } from './Place.tsx';
 import { commentsInOrder, isCurrent, overallOf, sendable, toDecide } from './review.ts';
 import { holdingSubmit, useUnsavedField } from './unsaved.ts';
 import styles from './ReviewsView.module.css';
@@ -235,18 +235,14 @@ function CommentCard({ comment, onOpenFile }: { comment: ReviewComment; onOpenFi
           </>
         ) : (
           inDiff && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
+            <OpenInChanges
+              onOpen={() =>
                 // The line of an outdated comment names other code now.
                 comment.outdated || at.toLine === null
                   ? onOpenFile(at.path)
                   : onOpenFile(at.path, at.toLine)
               }
-            >
-              Open in Changes
-            </Button>
+            />
           )
         )}
       </header>

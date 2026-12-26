@@ -14,9 +14,11 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
 import { useParts } from '../../keys/useParts.ts';
-import { FileNav, type FileRef } from './FileNav.tsx';
+import { ChangeTotals } from './ChangeTotals.tsx';
+import { FileNav, nextInFolder, type FileRef } from './FileNav.tsx';
 import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
+import { inReviewOrder } from './review-order.ts';
 import { ReplyDrafts, ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
@@ -78,7 +80,7 @@ function fileAt(view: View, path: string): FileRef | null {
 }
 
 function firstFile(view: View): FileRef | null {
-  for (const workspace of view.workspaces) {
+  for (const workspace of inReviewOrder(view.workspaces)) {
     const file = workspace.changes[0]?.files[0];
     if (file) return { root: workspace.root, path: file.path };
   }
@@ -195,6 +197,7 @@ export function ChangesView({
   // Shift and an arrow move between the file list and the parts of the open file.
   const layout = useRef<HTMLDivElement>(null);
   useParts(layout);
+  const [reveal, setReveal] = useState(0);
   // One array per file, kept while the threads stay the same, so unchanged code lines skip a render.
   const threadsByFile = useMemo(() => {
     const byFile = new Map<string, Thread[]>();
@@ -322,6 +325,13 @@ export function ChangesView({
     setScrollTarget(null);
   };
 
+  const openFolder = (workspace: Workspace) => {
+    const next = nextInFolder(workspace);
+    if (!next) return;
+    select({ root: workspace.root, path: next.path });
+    setReveal((count) => count + 1);
+  };
+
   // A changed test, open on its own, with the agent's notes and a way back to its code file.
   const code = located
     ? codeOf(view, { root: located.workspace.root, path: located.file.path })
@@ -412,48 +422,55 @@ export function ChangesView({
   const resizable = view.workspaces.length > 0;
   return (
     <ViewerContext value={sessionId}>
-      <div
-        ref={layout}
-        className={styles.layout}
-        data-tour="session-changes"
-        style={{
-          gridTemplateColumns: resizable
-            ? `${fileListWidth}px auto minmax(0, 1fr)`
-            : `${fileListWidth}px minmax(0, 1fr)`,
-        }}
-      >
-        <FileNav
-          workspaces={view.workspaces}
-          threads={view.threads}
-          selected={located ? { root: located.workspace.root, path: located.file.path } : null}
-          onSelect={select}
-          onOpenThread={(thread) => {
-            remember?.();
-            openThread(view, thread);
-          }}
-          column
+      <div ref={layout} className={styles.view} data-tour="session-changes">
+        <ChangeTotals
+          workspaces={inReviewOrder(view.workspaces)}
+          current={ref?.root ?? null}
+          onOpen={openFolder}
         />
-        {resizable && (
-          <WidthResizer
-            label="File list width"
-            width={fileListWidth}
-            bounds={FILE_LIST_WIDTH}
-            onWidth={setFileListWidth}
-          />
-        )}
-        {/* A click in the file view focuses it, so the keys that scroll start there. */}
         <div
-          ref={mainScroller}
-          className={styles.main}
-          data-tour="changes-file"
-          tabIndex={-1}
-          data-main-scroller
-          data-part-column
-          data-part
-          data-part-self
+          className={styles.layout}
+          style={{
+            gridTemplateColumns: resizable
+              ? `${fileListWidth}px auto minmax(0, 1fr)`
+              : `${fileListWidth}px minmax(0, 1fr)`,
+          }}
         >
-          <ErrorText error={error?.message ?? null} />
-          <ReplyDrafts key={sessionId}>{main}</ReplyDrafts>
+          <FileNav
+            workspaces={view.workspaces}
+            threads={view.threads}
+            selected={located ? { root: located.workspace.root, path: located.file.path } : null}
+            onSelect={select}
+            onOpenThread={(thread) => {
+              remember?.();
+              openThread(view, thread);
+            }}
+            byPullRequest
+            column
+            reveal={reveal}
+          />
+          {resizable && (
+            <WidthResizer
+              label="File list width"
+              width={fileListWidth}
+              bounds={FILE_LIST_WIDTH}
+              onWidth={setFileListWidth}
+            />
+          )}
+          {/* A click in the file view focuses it, so the keys that scroll start there. */}
+          <div
+            ref={mainScroller}
+            className={styles.main}
+            data-tour="changes-file"
+            tabIndex={-1}
+            data-main-scroller
+            data-part-column
+            data-part
+            data-part-self
+          >
+            <ErrorText error={error?.message ?? null} />
+            <ReplyDrafts key={sessionId}>{main}</ReplyDrafts>
+          </div>
         </div>
       </div>
     </ViewerContext>

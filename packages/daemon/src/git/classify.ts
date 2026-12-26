@@ -75,7 +75,9 @@ export function classifyFile(
   if (
     file.status === 'renamed' &&
     file.hunks.length === 0 &&
-    (!file.patchVersion || (!file.additions && !file.deletions))
+    !file.tooLarge &&
+    !file.additions &&
+    !file.deletions
   ) {
     return {
       role: 'mechanical',

@@ -64,9 +64,12 @@ function useSettled(value: string, ms: number): boolean {
 export function StartReview({
   onClose,
   onStart,
+  modal = true,
 }: {
   onClose: () => void;
   onStart: (start: StartRequest) => void;
+  /** False when something outside the picker stays in use, as `Dialog` has it. */
+  modal?: boolean;
 }) {
   const listId = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -163,7 +166,14 @@ export function StartReview({
   };
 
   return (
-    <Dialog label="Start a review" onClose={onClose} top width={620}>
+    <Dialog
+      label="Start a review"
+      onClose={onClose}
+      top
+      width={620}
+      modal={modal}
+      data-tour="review-launcher"
+    >
       <div className={styles.field}>
         <input
           ref={field}

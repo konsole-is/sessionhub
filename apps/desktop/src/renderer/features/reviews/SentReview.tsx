@@ -1,6 +1,11 @@
 import type { HostReview, HostReviewThread } from '@sessionhub/protocol';
+import { bridge } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
+import { Button } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural, when } from '../../components/format.ts';
+import { Icon } from '../../components/Icon.tsx';
 import { Markdown } from '../overview/Markdown.tsx';
 import { Answer } from './Answer.tsx';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
@@ -108,6 +113,7 @@ function SentComment({
 /** A review that the owner sent, with what became of each comment. */
 export function SentReview({ id, onOpenFile }: { id: string; onOpenFile: OpenFile }) {
   const { view } = useReviewState();
+  const browser = useAction();
   const review = view.host?.sentReviews.find((each) => each.id === id);
   if (!review)
     return (
@@ -115,6 +121,7 @@ export function SentReview({ id, onOpenFile }: { id: string; onOpenFile: OpenFil
         Your review is on GitHub. It shows here after the next read of the pull request.
       </p>
     );
+  const { url } = review;
   const threads = sentThreads(view, id);
   const resolved = threads.filter((thread) => thread.resolved).length;
   return (
@@ -124,7 +131,20 @@ export function SentReview({ id, onOpenFile }: { id: string; onOpenFile: OpenFil
           <h3>Your review</h3>
           <Verdict state={review.state} />
           <span className={styles.dim}>{when(review.submittedAt)}</span>
+          {url && (
+            <Button
+              className={styles.end}
+              size="sm"
+              variant="ghost"
+              disabled={browser.busy}
+              onClick={() => void browser.run(() => bridge().openUrl(url))}
+            >
+              <Icon name="external" size={13} />
+              Open on GitHub
+            </Button>
+          )}
         </div>
+        <ErrorText error={browser.error} />
         {review.body.trim() ? (
           <>
             <Markdown breaks className={styles.prose!} text={review.body} />

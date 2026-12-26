@@ -53,7 +53,7 @@ test('the sessions tour shows demo data only, and gives the app back as it was',
     await expect(page.getByRole('heading', { name: 'Auto-fix', level: 2 })).toBeVisible();
     await page.getByRole('button', { name: 'Back to the session' }).click();
     await expect(own).toBeVisible();
-    expect(await storageOf(page)).toEqual(storage);
+    expect(await storageOf(page)).toEqual({ ...storage, 'walkthrough.tour.sessions': 'taken' });
 
     // The back button of a mouse finds no address of a tour.
     expect(await page.evaluate(() => history.length)).toBe(steps);
@@ -96,6 +96,7 @@ test('the empty window offers the sessions tour', async () => {
   try {
     app = await launchApp(daemon);
     const page = app.window;
+    await page.getByRole('button', { name: 'Skip setup' }).click();
     await page.getByRole('button', { name: 'Take the sessions tour' }).click();
     await expect(page.getByRole('dialog', { name: 'Open a repository' })).toBeVisible();
     await page.getByRole('button', { name: 'Leave tour' }).first().click();

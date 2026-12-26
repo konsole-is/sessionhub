@@ -85,8 +85,9 @@ export const settingsTabs: readonly SettingsTab[] = [
       {
         id: 'walkthrough',
         title: 'Walkthrough',
-        description: 'A tour shows the app with demo data. It changes nothing of yours.',
-        words: ['tour', 'demo', 'help', 'learn', 'introduction'],
+        description:
+          'Setup changes your settings. A tour shows the app with demo data and changes nothing of yours.',
+        words: ['setup', 'tour', 'demo', 'help', 'learn', 'introduction'],
       },
     ],
   },

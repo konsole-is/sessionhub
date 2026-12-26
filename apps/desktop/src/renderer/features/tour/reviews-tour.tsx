@@ -1,0 +1,106 @@
+import type { ReviewEntry } from '@sessionhub/protocol';
+import type { CommentKind } from '../changes/threads.ts';
+import { SENT_REVIEW } from './demo/delivery-review.ts';
+import { DELIVERY_REVIEW, GIFT_REVIEW } from './demo/reviews-story.ts';
+import { reviewsWorld } from './demo/reviews-world.ts';
+import type { Tour, TourPlace, TourStop } from './tour.ts';
+import styles from './TourLayer.module.css';
+
+const inReview = (
+  tab: Extract<TourPlace, { kind: 'session' }>['tab'],
+  review?: ReviewEntry,
+  sessionId = GIFT_REVIEW,
+): TourPlace => ({
+  kind: 'session',
+  sessionId,
+  tab,
+  side: 'activity',
+  ...(review && { review }),
+});
+
+/** The color that a kind of comment has beside its lines. */
+const Kind = ({ kind }: { kind: CommentKind }) => (
+  <span className={styles.kind} data-comment-kind={kind} />
+);
+
+const answers: Pick<TourStop, 'id' | 'place' | 'target' | 'corner' | 'title'> = {
+  id: 'answers',
+  place: inReview('reviews', { kind: 'sent', id: SENT_REVIEW }, DELIVERY_REVIEW),
+  target: 'session-reviews',
+  corner: 'left',
+  title: 'See what the author answers',
+};
+
+/** The tour for a user whose default agent is `defaultAgent`. Only Claude Code can review. */
+export const reviewsTour = (defaultAgent: string): Tour => ({
+  world: reviewsWorld,
+  stops: [
+    {
+      id: 'sidebar',
+      place: inReview('overview'),
+      target: 'sidebar-reviews',
+      title: 'Review pull requests of others',
+      text: 'A review is a session for one pull request. Your agent reads it in a copy of its own, so your work stays as it is.',
+    },
+    {
+      id: 'pick',
+      place: { kind: 'launcher', starts: 'review' },
+      target: 'review-launcher',
+      title: 'Pick a pull request',
+      text: '“Requested from you” lists every pull request that waits for your review. You can also pick a repository, or paste a link.',
+    },
+    {
+      id: 'briefing',
+      place: inReview('overview'),
+      target: 'session-overview',
+      title: 'Know the change before the code',
+      text: 'The agent reads the pull request, its issues and the code, and writes a briefing. It ends with the consequences and the open questions, which lead to the lines.',
+    },
+    {
+      id: 'changes',
+      place: inReview('review'),
+      target: 'review-changes',
+      corner: 'left',
+      live: 'review-file',
+      title: 'Ask about the code',
+      text: 'Click a line to ask the agent a question, or to write a comment for your review. The color beside a line shows what is there.',
+      legend: [
+        { mark: <Kind kind="private" />, label: 'Private', text: 'Only you and the agent see it.' },
+        { mark: <Kind kind="suggestion" />, label: 'Suggested', text: 'You decide on it.' },
+        { mark: <Kind kind="review" />, label: 'In your review', text: 'It goes out with Submit.' },
+        { mark: <Kind kind="host" />, label: 'On GitHub', text: 'Others can read it.' },
+      ],
+      tryIt: 'Try it: click a line number, and ask something.',
+    },
+    {
+      id: 'suggestions',
+      place: inReview('reviews', { kind: 'yours' }),
+      target: 'session-reviews',
+      corner: 'left',
+      live: 'reviews-entry',
+      title: 'Decide on each suggestion',
+      text: 'When you ask for it, the agent suggests comments. Accept, edit or reject each one, or discuss it with the agent first.',
+      tryIt: 'Try it: accept, edit or reject a comment.',
+    },
+    {
+      id: 'submit',
+      place: inReview('reviews', { kind: 'yours' }),
+      target: 'session-reviews',
+      corner: 'left',
+      live: 'review-submit',
+      title: 'Send your review',
+      text: 'Submit sends the overall comment and the accepted comments to GitHub together, with your verdict. Until then, only you see them.',
+      tryIt: 'Try it: submit this review. The demo sends nothing.',
+    },
+    defaultAgent === 'claude'
+      ? {
+          ...answers,
+          text: 'sessionhub notifies you when the author answers, and marks what is new. After new commits, Changes can show only the files that changed since your review.',
+        }
+      : {
+          ...answers,
+          text: 'sessionhub notifies you when the author answers, and marks what is new. To start a review of your own, first make Claude Code the default agent.',
+          action: { label: 'Open this setting', settings: 'agents' },
+        },
+  ],
+});

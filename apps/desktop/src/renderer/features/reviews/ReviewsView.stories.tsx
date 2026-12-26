@@ -158,7 +158,10 @@ const by = (login: string) => ({ login, bot: false });
 const answered: View = reviewView({
   host: {
     viewer: 'owner',
-    sentReviews: [sentReview(), sentReview({ id: 'PRR_2', state: 'approved', body: '' })],
+    sentReviews: [
+      sentReview({ url: `${reviewPullRequest().url}#pullrequestreview-1` }),
+      sentReview({ id: 'PRR_2', state: 'approved', body: '' }),
+    ],
     comments: [hostComment({ body: 'The limit is in the last push. I will **split** the rest.' })],
     reviews: [sentReview({ id: 'R_9', author: by('lee'), state: 'approved', body: 'Fine by me.' })],
   },

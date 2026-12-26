@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readlinkSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { RpcError, type ChangeFile, type DiffFile } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
-import { readRegularFile } from '../fs/regular-file.ts';
+import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import {
   classifyFile,
   fileMoves,
@@ -11,7 +12,12 @@ import {
   mayChangeImports,
   type Classification,
 } from '../git/classify.ts';
-import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
+import {
+  addedLines,
+  parseDiff,
+  untrackedFileDiff,
+  type UntrackedContent,
+} from '../git/diff-parser.ts';
 import {
   changedPaths,
   diffAttributes,
@@ -19,6 +25,7 @@ import {
   diffText,
   filesAt,
   filesOnRef,
+  MAX_FILE_DIFF,
   tryGit,
   untrackedFiles,
   withoutRepoFilters,
@@ -29,13 +36,30 @@ import {
 import type { CoverageRecord } from '../store/store.ts';
 
 const MAX_UNTRACKED_BYTES = 1_000_000;
+/** Git takes a file for binary when one of its first bytes, this many, is NUL. */
+const BINARY_CHECK_BYTES = 8000;
+
+const COUNT_STEP = 1024 * 1024;
+
+/** Lets the daemon handle other requests between two steps. */
+async function countLines(bytes: Buffer): Promise<number> {
+  let lines = bytes.at(-1) === 10 ? 0 : 1;
+  for (let start = 0; start < bytes.length; start += COUNT_STEP) {
+    for (const byte of bytes.subarray(start, start + COUNT_STEP)) if (byte === 10) lines++;
+    await setImmediate();
+  }
+  return lines;
+}
 
 /**
- * The text of an untracked file as `git add` would store it: the target path of a symlink,
- * or the content of a regular file. Null for a binary or too large file. Undefined for
- * anything else, such as a FIFO, which git cannot add.
+ * An untracked file as `git add` would store it: the target path of a symlink, or the content
+ * of a regular file. Undefined for anything else, such as a FIFO, which git cannot add. `diff` is
+ * the value of that git attribute, which can say whether a regular file is binary.
  */
-export function untrackedContent(full: string): string | null | undefined {
+export async function untrackedContent(
+  full: string,
+  diff?: string,
+): Promise<UntrackedContent | undefined> {
   let stat;
   try {
     stat = lstatSync(full);
@@ -50,10 +74,13 @@ export function untrackedContent(full: string): string | null | undefined {
     }
   }
   if (!stat.isFile()) return undefined;
-  if (stat.size > MAX_UNTRACKED_BYTES) return null;
-  const start = readRegularFile(full, MAX_UNTRACKED_BYTES);
+  if (diff === 'unset') return null;
+  const countable = stat.size > MAX_UNTRACKED_BYTES && stat.size <= MAX_FILE_DIFF;
+  const start = await readRegularFileAsync(full, countable ? MAX_FILE_DIFF : MAX_UNTRACKED_BYTES);
   if (!start) return undefined;
-  if (start.truncated || start.bytes.includes(0)) return null;
+  if (diff !== 'set' && start.bytes.subarray(0, BINARY_CHECK_BYTES).includes(0)) return null;
+  if (start.truncated) return { additions: 0 };
+  if (countable) return { additions: await countLines(start.bytes) };
   return start.bytes.toString('utf8');
 }
 
@@ -83,7 +110,7 @@ export type SummaryRequest =
   | { mode: 'details'; coverage: CoverageRecord | null };
 
 interface Cached {
-  counts: DiffCounts;
+  counts: DiffCounts & Pick<DiffFile, 'tooLarge'>;
   details?: FileDetails & {
     tip: string | null;
     coverage: number | null;
@@ -96,6 +123,8 @@ interface Entry extends ChangedPath {
   state: ReturnType<typeof stamp>;
   gitlinkHead: string | null;
   generated: boolean;
+  /** The value of the git attribute `diff`. */
+  diff: string | undefined;
   cached?: Cached;
 }
 
@@ -164,11 +193,13 @@ function* batches<
   if (batch.length) yield batch;
 }
 
-function countUntracked(full: string): DiffCounts | null {
-  const content = untrackedContent(full);
+async function countUntracked(full: string, diff?: string): Promise<Cached['counts'] | null> {
+  const content = await untrackedContent(full, diff);
   if (content === undefined) return null;
+  if (content !== null && typeof content === 'object')
+    return { binary: false, deletions: 0, tooLarge: true, ...content };
   let additions = 0;
-  if (content !== null) {
+  if (content) {
     additions = 1;
     for (let i = 0; i < content.length - 1; i++) if (content[i] === '\n') additions++;
   }
@@ -178,7 +209,8 @@ function countUntracked(full: string): DiffCounts | null {
 async function trackedPatches(root: string, commit: string, paths: string[]) {
   const { text, tooLarge } = await diffText(root, commit, paths);
   const files = parseDiff(text);
-  for (const index of tooLarge) files[index]!.tooLarge = true;
+  for (const { index, ...lines } of tooLarge)
+    Object.assign(files[index]!, lines, { tooLarge: true });
   const patches = new Map<string, DiffFile>();
   for (const file of files) {
     const removed = patches.get(file.path);
@@ -308,6 +340,7 @@ export class FileSummaries {
         state,
         gitlinkHead: head,
         generated: generated === 'true' || generated === 'set',
+        diff: attrs?.get('diff'),
         cached: this.cache.get(version),
       });
     }
@@ -325,7 +358,7 @@ export class FileSummaries {
       const patches = await trackedPatches(root, base.commit!, pathsFor([file]));
       result = patches.get(path);
     } else {
-      const content = untrackedContent(full);
+      const content = await untrackedContent(full, file.diff);
       if (content !== undefined) result = untrackedFileDiff(path, content);
     }
     if (!result || result.oldPath !== file.oldPath || stamp(full)?.id !== file.state?.id)
@@ -352,7 +385,7 @@ export class FileSummaries {
     const rows = new Map<string, SummaryRow>();
     for (const entry of entries) {
       if (!entry.cached && !entry.raw) {
-        const counts = countUntracked(join(root, entry.path));
+        const counts = await countUntracked(join(root, entry.path), entry.diff);
         if (counts) entry.cached = { counts };
       }
       if (!entry.cached) continue;

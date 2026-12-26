@@ -431,6 +431,212 @@ describe('FileNav', () => {
     });
   });
 
+  describe('the headings of the pull requests', () => {
+    const url = 'https://github.com/test/widgets-api/pull/7';
+    const retries = (patch: Partial<Workspace> = {}) =>
+      workspace(
+        [
+          group('c1', 'Retry restores', [reviewed('retry.go'), file('clock.go')]),
+          group('c2', 'Backoff', [file('jitter.go')]),
+          group('landed', 'On main already', [file('old.go')], 'landed'),
+        ],
+        {
+          pullRequest: { number: 7, url, state: 'open', title: 'Retry failed restores' },
+          ...patch,
+        },
+      );
+    const design = workspace([group('d1', 'Describe the retries', [file('design.md')])], {
+      root: '/design',
+      name: 'design',
+      branch: 'docs/retries',
+      pullRequest: null,
+    });
+    const merged = workspace([group('landed', 'On main already', [file('names.go')], 'landed')], {
+      root: '/names',
+      name: 'names',
+      pullRequest: { number: 3, url, state: 'merged', title: 'Name the parts' },
+    });
+    function List({ workspaces }: { workspaces: Workspace[] }) {
+      const [selected, setSelected] = useState<FileRef | null>(null);
+      return (
+        <FileNav
+          byPullRequest
+          workspaces={workspaces}
+          threads={[]}
+          selected={selected}
+          onSelect={setSelected}
+        />
+      );
+    }
+    const groupNames = () =>
+      [...document.querySelectorAll('[data-group-title]')].map((title) => title.textContent);
+
+    it('names the pull request once, with its state, branches and progress', async () => {
+      installBridge({});
+      const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
+      render(<List workspaces={[retries()]} />);
+      const heading = head('Retry failed restores');
+      expect(heading).toHaveTextContent('open · feat/retries → main');
+      expect(heading).toHaveTextContent('1 of 3');
+      expect(head('Retry restores')).not.toHaveTextContent('feat/retries');
+      await userEvent.setup().click(screen.getByRole('link', { name: '#7' }));
+      expect(openUrl).toHaveBeenCalledWith(url);
+    });
+
+    it('puts work without a pull request and merged work under the open pull requests', () => {
+      render(<List workspaces={[design, merged, retries()]} />);
+      expect(groupNames()).toEqual([
+        'Retry failed restores',
+        'Retry restores',
+        'Backoff',
+        'On main already',
+        'No pull request yet',
+        'Describe the retries',
+        'Name the parts',
+      ]);
+      expect(head('No pull request yet')).toHaveTextContent('design · docs/retries → main');
+    });
+
+    it('starts a merged pull request folded, and shows its files when it opens', async () => {
+      render(<List workspaces={[retries(), merged]} />);
+      expect(head('Name the parts')).toHaveTextContent('1 file');
+      expect(fileButton('names\\.go')).not.toBeInTheDocument();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Name the parts' }));
+      expect(fileButton('names\\.go')).toHaveAttribute('aria-current', 'true');
+    });
+
+    it('starts a fully reviewed pull request folded', () => {
+      const done = retries({ changes: [group('c1', 'Retry restores', [reviewed('retry.go')])] });
+      render(<List workspaces={[done]} />);
+      expect(head('Retry failed restores')).toHaveTextContent('reviewed');
+      expect(groupNames()).toEqual(['Retry failed restores']);
+    });
+
+    it('opens a folded pull request at its first file that is not reviewed', async () => {
+      render(<List workspaces={[retries()]} />);
+      const user = userEvent.setup();
+      const title = screen.getByRole('button', { name: 'Retry failed restores' });
+      await user.click(title);
+      expect(fileButton('clock\\.go')).not.toBeInTheDocument();
+      await user.click(title);
+      expect(fileButton('clock\\.go')).toHaveAttribute('aria-current', 'true');
+    });
+
+    describe('a fully reviewed pull request', () => {
+      const done = () =>
+        retries({ changes: [group('c1', 'Retry restores', [reviewed('retry.go')])] });
+
+      it('shows the file that a click on its heading opens', async () => {
+        render(<List workspaces={[done()]} />);
+        await userEvent
+          .setup()
+          .click(screen.getByRole('button', { name: 'Retry failed restores' }));
+        expect(fileButton('retry\\.go')).toHaveAttribute('aria-current', 'true');
+      });
+
+      it('moves the focus to that file with Enter', async () => {
+        render(<List workspaces={[done()]} />);
+        act(() => screen.getByRole('button', { name: 'Retry failed restores' }).focus());
+        await userEvent.setup().keyboard('{Enter}');
+        expect(fileButton('retry\\.go')).toHaveFocus();
+      });
+
+      it('shows a file that is opened from elsewhere', () => {
+        const list = (selected: FileRef | null) => (
+          <FileNav
+            byPullRequest
+            workspaces={[done()]}
+            threads={[]}
+            selected={selected}
+            onSelect={vi.fn()}
+          />
+        );
+        const { rerender } = render(list(null));
+        rerender(list({ root: '/repo', path: 'retry.go' }));
+        expect(fileButton('retry\\.go')).toHaveAttribute('aria-current', 'true');
+      });
+    });
+
+    it('unfolds when another file of the pull request opens from elsewhere', async () => {
+      const list = (path: string) => (
+        <FileNav
+          byPullRequest
+          workspaces={[retries()]}
+          threads={[]}
+          selected={{ root: '/repo', path }}
+          onSelect={vi.fn()}
+        />
+      );
+      const { rerender } = render(list('clock.go'));
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Retry failed restores' }));
+      expect(fileButton('clock\\.go')).not.toBeInTheDocument();
+      rerender(list('jitter.go'));
+      expect(fileButton('jitter\\.go')).toHaveAttribute('aria-current', 'true');
+    });
+
+    it('unfolds the group of the next file when Enter goes to it from an open heading', async () => {
+      render(<List workspaces={[retries()]} />);
+      const user = userEvent.setup();
+      await user.click(fileButton('clock\\.go')!);
+      await user.click(screen.getByRole('button', { name: 'Fold Retry restores' }));
+      expect(fileButton('clock\\.go')).not.toBeInTheDocument();
+      act(() => screen.getByRole('button', { name: 'Retry failed restores' }).focus());
+      await user.keyboard('{Enter}');
+      expect(fileButton('clock\\.go')).toHaveFocus();
+    });
+
+    it('moves with Shift and an arrow between the headings and the group names', () => {
+      render(<List workspaces={[retries()]} />);
+      const title = (name: string) => screen.getByRole('button', { name });
+      act(() => title('Retry failed restores').focus());
+      act(() => void claimMove(document.activeElement!, 'down'));
+      expect(title('Retry restores')).toHaveFocus();
+      act(() => void claimMove(document.activeElement!, 'up'));
+      expect(title('Retry failed restores')).toHaveFocus();
+    });
+
+    it('says that a folder has no changes', async () => {
+      render(<List workspaces={[retries(), { ...design, changes: [] }]} />);
+      expect(head('No pull request yet')).toHaveTextContent('no changes');
+      await userEvent.setup().click(screen.getByRole('button', { name: 'No pull request yet' }));
+      expect(screen.getByText('No changes against the base branch.')).toBeInTheDocument();
+    });
+
+    it('names a folder on its base branch, without a branch, or without git for what it is', () => {
+      const folder = (name: string, patch: Partial<Workspace>) => ({
+        ...design,
+        root: `/${name}`,
+        name,
+        ...patch,
+      });
+      render(
+        <List
+          workspaces={[
+            retries(),
+            folder('charts', { branch: 'main' }),
+            folder('detached', { branch: null }),
+            folder('notes', { isGit: false, branch: null, baseRef: null, changes: [] }),
+          ]}
+        />,
+      );
+      const lines = [...document.querySelectorAll('[data-group-head]')].map((el) => el.textContent);
+      expect(lines).toContain('No pull request yetcharts · main0 of 1');
+      expect(lines).toContain('No pull request yetdetached · against main0 of 1');
+      expect(lines).toContain('notesno git');
+    });
+
+    it('names a pull request by its number when an older daemon sends no title', () => {
+      render(<List workspaces={[retries({ pullRequest: { number: 7, url, state: 'open' } })]} />);
+      expect(head('Pull request')).toHaveTextContent('Pull request#7');
+    });
+
+    it('shows no headings when no folder has a pull request', () => {
+      render(<List workspaces={[design]} />);
+      expect(groupNames()).toEqual(['Describe the retries']);
+      expect(head('Describe the retries')).toHaveTextContent('docs/retries · against main');
+    });
+  });
+
   it('counts the open threads and shows the line counts of each file', () => {
     const threads = [
       thread({ id: 1 }),

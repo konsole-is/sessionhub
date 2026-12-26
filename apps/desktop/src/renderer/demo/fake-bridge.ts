@@ -7,7 +7,12 @@ import type {
   ResultOf,
 } from '@sessionhub/protocol';
 import { FEATURES } from '@sessionhub/protocol';
-import type { Bridge, SaveConfigResult, SpeechModelInfo } from '../../shared/bridge.ts';
+import type {
+  Bridge,
+  ConnectionState,
+  SaveConfigResult,
+  SpeechModelInfo,
+} from '../../shared/bridge.ts';
 
 export type FakeHandlers = {
   [M in MethodName]?: (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>>;
@@ -23,6 +28,10 @@ export interface FakeBridgeOptions {
   speechModels?: SpeechModelInfo[];
   /** The version that the daemon reports. The version of the app, 0.0.0, when left out. */
   daemonVersion?: string;
+  /** Whether Look again restarts the daemon. It refuses when left out. */
+  lookAgain?: () => boolean;
+  /** The folder that the user picks in the dialog of the system. Null cancels. */
+  pickFolder?: () => string | null;
 }
 
 export interface FakeBridge {
@@ -41,6 +50,8 @@ export function createFakeBridge({
   platform = 'linux',
   speechModels = [],
   daemonVersion = '0.0.0',
+  lookAgain = () => false,
+  pickFolder = () => null,
 }: FakeBridgeOptions = {}): FakeBridge {
   let models = speechModels;
   const answers: FakeHandlers = { ...handlers };
@@ -54,6 +65,7 @@ export function createFakeBridge({
     return { saved: true, config };
   };
   const none = () => () => {};
+  const connections = new Set<(state: ConnectionState) => void>();
   const listeners: { [N in NotificationName]?: Set<(params: Notifications[N]) => void> } = {};
   const listenersOf = <N extends NotificationName>(name: N) =>
     (listeners[name] ??= new Set() as NonNullable<(typeof listeners)[N]>);
@@ -67,12 +79,20 @@ export function createFakeBridge({
     },
     onConnection: (listener) => {
       listener('connected');
-      return () => {};
+      connections.add(listener);
+      return () => void connections.delete(listener);
     },
     daemonInfo: async () => ({ app: '0.0.0', daemon: daemonVersion, features: [...FEATURES] }),
     restartDaemon: async () => false,
-    lookAgain: async () => false,
-    pickFolder: async () => null,
+    lookAgain: async () => {
+      if (!lookAgain()) return false;
+      for (const listener of connections) listener('connecting');
+      setTimeout(() => {
+        for (const listener of connections) listener('connected');
+      }, 600);
+      return true;
+    },
+    pickFolder: async () => pickFolder(),
     clipboard: {
       readText: async () => '',
       writeText: async () => {},

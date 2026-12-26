@@ -1,0 +1,45 @@
+.offer {
+  display: flex;
+  align-items: center;
+  padding-left: var(--space-2);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.offer p {
+  flex: 1;
+  margin: 0;
+}
+
+.take {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.take:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.dismiss {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.dismiss:hover,
+.dismiss:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}

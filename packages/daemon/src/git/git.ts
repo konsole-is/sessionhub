@@ -528,19 +528,22 @@ export async function diffCounts(
 export const MAX_FILE_DIFF = 8 * 1024 * 1024;
 const MAX_DIFF = 64 * 1024 * 1024;
 
+/** A file whose hunks the text of a diff leaves out, by its position among the files. */
+export type TooLarge = Pick<DiffFile, 'additions' | 'deletions'> & { index: number };
+
 /**
  * The unified diff of the working tree against `commit`, with renames found. The options
  * keep the user's git settings (quoted paths, other prefixes, an external diff program,
  * text conversion) out of the output, so `parseDiff` can read it. When the hunks of a
  * file's diff are longer than `MAX_FILE_DIFF` characters, or would make the text longer
  * than 64 Mi characters in all, the text keeps only that file's header lines, and
- * `tooLarge` holds the file's position among the files of the diff.
+ * `tooLarge` has an entry for the file.
  */
 export function diffText(
   root: string,
   commit: string,
   paths?: string[],
-): Promise<{ text: string; tooLarge: number[] }> {
+): Promise<{ text: string; tooLarge: TooLarge[] }> {
   return diffRevisions(root, [commit], paths ? { paths } : {});
 }
 
@@ -555,7 +558,7 @@ export async function diffCommitsText(
   from: string,
   to: string,
   options: { attrSource?: boolean } = {},
-): Promise<{ text: string; tooLarge: number[] }> {
+): Promise<{ text: string; tooLarge: TooLarge[] }> {
   if (options.attrSource ?? (await gitTakesAttrSource()))
     return diffRevisions(root, [from, to], { args: [`--attr-source=${to}`] });
   const gitDir = await git(root, ['rev-parse', '--absolute-git-dir']);
@@ -591,7 +594,7 @@ async function diffRevisions(
   root: string,
   revisions: string[],
   context: { args?: string[]; env?: Record<string, string>; cwd?: string; paths?: string[] } = {},
-): Promise<{ text: string; tooLarge: number[] }> {
+): Promise<{ text: string; tooLarge: TooLarge[] }> {
   const args = [
     ...NO_REPO_COMMANDS,
     ...(context.args ?? []),
@@ -607,19 +610,21 @@ async function diffRevisions(
   ];
   const env = { ...(await withoutRepoFilters(root)), ...context.env };
   const parts: string[] = [];
-  const tooLarge: number[] = [];
+  const tooLarge: TooLarge[] = [];
   let total = 0;
   let index = -1;
   let header = '';
   let body: string[] = [];
   let bodyLength = 0;
+  let additions = 0;
+  let deletions = 0;
   let inBody = false;
   let over = false;
   const finishFile = () => {
     if (index < 0) return;
-    if (over || total + header.length + bodyLength > MAX_DIFF) {
+    if (over || (inBody && total + header.length + bodyLength > MAX_DIFF)) {
       parts.push(header);
-      tooLarge.push(index);
+      tooLarge.push({ index, additions, deletions });
       total += header.length;
     } else {
       parts.push(header, ...body);
@@ -633,6 +638,8 @@ async function diffRevisions(
       header = line;
       body = [];
       bodyLength = 0;
+      additions = 0;
+      deletions = 0;
       inBody = false;
       over = false;
       return;
@@ -643,6 +650,8 @@ async function diffRevisions(
       header += line;
       return;
     }
+    if (line.startsWith('+')) additions++;
+    else if (line.startsWith('-')) deletions++;
     if (over) return;
     bodyLength += line.length;
     if (bodyLength > MAX_FILE_DIFF) {
@@ -668,7 +677,7 @@ async function diffRevisions(
       }
       rest = rest.slice(start);
       if (rest.length > MAX_FILE_DIFF) {
-        addLine(rest);
+        if (!skipping) addLine(rest);
         rest = '';
         skipping = true;
       }

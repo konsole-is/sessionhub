@@ -25,7 +25,7 @@ import { usesDesktopViewer } from '../shared/viewer.ts';
 import { bridge } from './api/bridge.ts';
 
 type Route = {
-  view: 'session' | 'settings' | 'project';
+  view: 'session' | 'settings' | 'project' | 'setup';
   sessionId: string | null;
   projectId: string | null;
   tab: Tab;

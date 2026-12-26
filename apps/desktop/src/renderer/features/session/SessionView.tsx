@@ -20,6 +20,7 @@ import type { SideChoice } from '../terminal/side.ts';
 import { TerminalView, type SideActions } from '../terminal/TerminalView.tsx';
 import { SessionHeader, type SessionActions, type ShellControl } from './SessionHeader.tsx';
 import { focusFirstInOrder, focusMainScroller, useFocusZone } from '../../keys/FocusZones.tsx';
+import { focusHeader } from '../../keys/useParts.ts';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import type { ShortcutId } from '../../keys/shortcuts-map.ts';
 import styles from './Session.module.css';
@@ -185,7 +186,10 @@ export function SessionView({
   useFocusZone(
     { kind: 'panel' },
     openPanel,
-    () => focusFirstInOrder(openPanel.current) || focusMainScroller(openPanel.current),
+    () =>
+      focusHeader(openPanel.current) ||
+      focusFirstInOrder(openPanel.current) ||
+      focusMainScroller(openPanel.current),
   );
 
   const panel = (id: Tab) => ({
