@@ -157,6 +157,15 @@ describe('openInPlace', () => {
     }
   });
 
+  it('gives the folder and the editor a path in the form of the system', async () => {
+    const notes = file('form.md');
+    const open = openers();
+    await openInPlace('folder', `${dir}/form.md`, open);
+    await openInPlace('editor', `${dir}/form.md`, open);
+    expect(open.folder).toHaveBeenCalledWith(notes);
+    expect(open.editor).toHaveBeenCalledWith(notes);
+  });
+
   it('rejects when the file does not open', async () => {
     const open = openers();
     open.editor.mockRejectedValue(new Error('the editor command is empty'));
