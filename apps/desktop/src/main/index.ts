@@ -25,7 +25,6 @@ import {
   type Session,
   type SessionAlert,
   type SpeechModelId,
-  VERSION,
 } from '@sessionhub/protocol';
 import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
@@ -56,6 +55,7 @@ import { readSetting, readThemeSettings, windowBackground } from './settings.ts'
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
 import { allowCheck, allowRequest } from './speech/permissions.ts';
+import { replacement, thisCopy } from './second-start.ts';
 import { SpeechService } from './speech/speech-service.ts';
 import { AppTray } from './tray/app-tray.ts';
 
@@ -536,7 +536,7 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
 // XWayland when the floating panel needs that.
 if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting())) {
   restartUnderX11();
-} else if (!app.requestSingleInstanceLock({ version: VERSION })) {
+} else if (!app.requestSingleInstanceLock(thisCopy())) {
   app.quit();
 } else {
   // The login shell can take seconds. Windows open while daemon and editor launches wait.
@@ -556,10 +556,9 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     },
   });
   app.on('second-instance', (_event, _args, _folder, started) => {
-    // An app in the tray can be older than the version that the owner installed and opens now.
-    const version = (started as { version?: string } | null | undefined)?.version;
-    if (version !== VERSION && mainHidden()) {
-      app.relaunch();
+    const next = replacement(started, mainHidden());
+    if (next) {
+      app.relaunch(next);
       app.quit();
     } else showMain();
   });
