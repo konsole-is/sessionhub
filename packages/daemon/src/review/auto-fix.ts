@@ -126,6 +126,21 @@ export class AutoFix {
           session,
           groups.some(({ entries }) => entries.some((entry) => entry.answer)),
         ),
+        () => {
+          const latest = store.getSession(sessionId);
+          const { autoFix, sendWhen } = config().reviews;
+          if (!autoFix || !latest || !takesInput(latest, sendWhen)) return false;
+          const rows = store.hostItems();
+          return withItems.every(({ item }) => {
+            if (!item.pullRequest) return true;
+            const detail = rows.get(item.key)?.detail;
+            return (
+              !!detail &&
+              'headRefOid' in detail &&
+              detail.headRefOid === item.pullRequest.headRefOid
+            );
+          });
+        },
       );
       deliveries.push(
         delivery

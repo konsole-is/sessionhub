@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { acceptedByGemini, sendToGemini } from './gemini-inbox.ts';
+import { acceptedByGemini, sendToGemini, supportsGeminiMessages } from './gemini-inbox.ts';
 import { labelled } from './message-label.ts';
 
 const label = { from: 'sessionhub', purpose: 'checks' } as const;
@@ -112,3 +112,16 @@ require('node:fs').writeFileSync('transcript.jsonl',${JSON.stringify(input(optio
     expect(await sendToGemini({ ...options, timeoutMs: 100 })).toBe(false);
   });
 });
+
+it.skipIf(process.platform === 'win32')(
+  'declines delivery when the visible launcher has no matching program on PATH',
+  () => {
+    const { cwd, program } = example();
+    expect(supportsGeminiMessages(cwd, cwd)).toBe(false);
+    writeFileSync(program, '#!/bin/sh\\n', { mode: 0o700 });
+    expect(supportsGeminiMessages(cwd, cwd)).toBe(true);
+    const other = example();
+    writeFileSync(other.program, '#!/bin/sh\\n', { mode: 0o700 });
+    expect(supportsGeminiMessages(other.cwd, cwd)).toBe(false);
+  },
+);

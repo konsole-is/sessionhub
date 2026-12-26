@@ -2039,3 +2039,41 @@ describe('AutoFix', () => {
     expect(() => threads.askOwner('A', threadId, 'Why?')).toThrow('reply_to_comment');
   });
 });
+
+it.each(['disabled', 'new head', 'now busy'])(
+  'rechecks a queued auto-fix when %s',
+  async (change) => {
+    const { autoFix, settings, add, sessions, store, code, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.sendWhen = 'idle';
+    await autoFix.run();
+    const entry = comment('IC_new', 'erin', 'Old request.');
+    await add(entry);
+    const pause = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        waiting.resolve();
+        await pause.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const first = autoFix.run();
+    await waiting.promise;
+    if (change === 'disabled') settings.reviews.autoFix = false;
+    if (change === 'now busy') store.updateSession('A', { state: 'working' });
+    if (change === 'new head') {
+      const read = prRead();
+      code.answer = () => ({
+        ...read,
+        detail: { ...read.detail, headRefOid: 'new', comments: [...read.detail.comments, entry] },
+      });
+      await reviews.poll(true);
+    }
+    pause.resolve();
+    await first;
+    expect(send).not.toHaveBeenCalled();
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain(entry.id);
+  },
+);

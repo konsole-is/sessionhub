@@ -492,6 +492,7 @@ export class ThreadService {
     sessionId: string,
     due: Array<{ item: HostItem; entries: DueEntry[] }>,
     instructions: string,
+    enabled: () => boolean = () => true,
   ): Promise<Map<string, string[]>> {
     if (!this.sessions.agentRunning(sessionId))
       throw new RpcError('the session has no running terminal', 'invalid');
@@ -589,6 +590,7 @@ export class ThreadService {
         return ordered.slice(start, offset);
       });
       const current = () => {
+        if (!enabled()) return false;
         const batch = parts[0]!;
         const items = batch.some(({ comment, target }) => comment || target?.id === 'conflict')
           ? this.store.hostItems()
@@ -693,7 +695,7 @@ export class ThreadService {
     }
   }
 
-  private confirmComment(commentId: number, pending: PendingComment): void {
+  confirmComment(commentId: number, pending: PendingComment): void {
     this.store.setPendingComment(commentId, null);
     if ('local' in pending) {
       for (const { body, at } of pending.earlier ?? []) {
@@ -1001,8 +1003,12 @@ export class ThreadService {
         });
         this.changed(thread.sessionId);
       };
+      const key = thread.host && this.reviews.keyOf(thread.host.prUrl);
+      const ref = thread.host?.entry === 'conflict' ? 'conflict' : thread.host?.threadId;
       const delivery = this.sessions.deliverToAgent(thread.sessionId, text, {
+        ...(key && ref && { discussion: { key, ref } }),
         label,
+        commentId,
         ...(ready ? { ready, canSubmit: ready } : {}),
         beforeSubmit: () => {
           request = privateReply ? undefined : (fix ?? { local: message.body, at: Date.now() });

@@ -70,7 +70,7 @@ import { findGitBash } from '../pty/git-bash.ts';
 import { ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
 import { excludePrompt, readShellState, shellStateFiles } from '../pty/shell-state.ts';
 import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
-import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
+import type { PendingComment, SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SOFT_NEWLINE, SUBMIT, toInputText } from './terminal-input.ts';
@@ -105,6 +105,7 @@ import type { IgnoredFileSelection } from '../worktrees/copy-ignored-files.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
+  confirmComment?: (id: number, pending: PendingComment) => void;
   recordPermissionAnswer?: (
     session: SessionRecord,
     allow: boolean,
@@ -260,6 +261,9 @@ export interface InternalCreateOptions {
 export interface SendOptions {
   label: MessageLabel;
   signal?: AbortSignal;
+  commentId?: number;
+  discussion?: { key: string; ref: string };
+  ciResults?: string[];
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
@@ -439,6 +443,8 @@ export class SessionService {
       (id) => this.geminiDeliveryStatus(id),
       (id) => this.statusChanged(id),
       this.env,
+      undefined,
+      options.confirmComment,
     );
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
@@ -2065,7 +2071,11 @@ export class SessionService {
 
   geminiDeliveryStatus(sessionId: string) {
     const status = this.geminiStatus(sessionId);
-    if (status?.transcriptPath && supportsGeminiMessages(status.searchPath)) return status;
+    if (
+      status?.transcriptPath &&
+      supportsGeminiMessages(status.searchPath, this.env.PATH ?? this.env.Path ?? '')
+    )
+      return status;
   }
 
   isCodexSession(session: Session): boolean {

@@ -222,6 +222,7 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
+      confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
       mcpUrl: () => this.hostedMcp.url,
       recordPermissionAnswer: (session, allow) =>
         this.claude.recordPermissionAnswer(session, allow),

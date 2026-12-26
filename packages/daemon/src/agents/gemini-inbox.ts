@@ -1,15 +1,34 @@
-import { statSync } from 'node:fs';
+import { delimiter, isAbsolute, join } from 'node:path';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { matchingLinesFromEnd } from '../fs/regular-file.ts';
 import { commandFor } from '../processes/command.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { childEnv } from '../sessions/child-process.ts';
 
-export function supportsGeminiMessages(searchPath: string): boolean {
-  if (process.platform !== 'win32') return true;
-  try {
+function agyFile(searchPath: string) {
+  if (process.platform === 'win32') {
     const start = commandFor('agy', [], { env: { PATH: searchPath } });
-    return /\.(exe|com)$/i.test(start.command) && !start.options.windowsVerbatimArguments;
+    if (!start.options.windowsVerbatimArguments && /\.(exe|com)$/i.test(start.command))
+      return start.command;
+    return;
+  }
+  for (const directory of searchPath.split(delimiter)) {
+    if (!isAbsolute(directory)) return;
+    const file = join(directory, 'agy');
+    try {
+      accessSync(file, constants.X_OK);
+      if (statSync(file).isFile()) return realpathSync(file);
+    } catch {
+      continue;
+    }
+  }
+}
+
+export function supportsGeminiMessages(searchPath: string, serverPath: string) {
+  try {
+    const program = agyFile(searchPath);
+    return !!program && program === agyFile(serverPath);
   } catch {
     return false;
   }
@@ -29,10 +48,14 @@ export interface GeminiDelivery {
 }
 
 /** Only an explicit user input confirms delivery. A queued prompt can vanish when its terminal exits. */
-export function acceptedByGemini(file: string, id: string): boolean {
+export function acceptedByGemini(file: string, id: string, full = false): boolean {
   const marker = '[Sent through sessionhub, delivery ' + id + '.';
   try {
-    for (const line of matchingLinesFromEnd(file, 16_000_000, id)) {
+    for (const line of matchingLinesFromEnd(
+      file,
+      full ? Number.MAX_SAFE_INTEGER : 16_000_000,
+      id,
+    )) {
       try {
         const entry = JSON.parse(line.toString('utf8'));
         if (

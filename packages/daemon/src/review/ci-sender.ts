@@ -30,6 +30,8 @@ export function ciDelivery(
   return takesInput(session, sendWhen) ? 'send' : 'keep';
 }
 
+const resultId = ({ key, version, record }: DueCiResult) =>
+  JSON.stringify([key, version, record.foundAt]);
 const CI_PURPOSE = 'CI results';
 const ENDED_PURPOSE = 'the end of a pull request';
 
@@ -337,7 +339,12 @@ export class CiSender {
       for (const { ref } of results) this.removeLogs(session.id, ref, null);
       return;
     }
-    const due = this.stillDue(results);
+    let due = this.stillDue(results);
+    if (sessions.gemini.ownsSession(session.id)) {
+      const previous = sessions.geminiMessages.pendingCi(session.id);
+      const replay = due.filter((entry) => previous?.includes(resultId(entry)));
+      if (replay.length) due = replay;
+    }
     if (due.length === 0 || !this.options.config().reviews.ciResults) return;
     for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
     if (
@@ -378,6 +385,7 @@ export class CiSender {
     void sessions
       .deliverToAgent(session.id, text!, {
         label: { from: 'sessionhub', purpose: CI_PURPOSE },
+        ciResults: batch.map(resultId),
         ready: () => {
           if (!currentBatch()) return false;
           for (const entry of batch) this.sending.add(entry.key);
