@@ -14,6 +14,7 @@ import { makePrivateDir } from '../private-dir.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
+import { sendToGemini, type GeminiDelivery } from './gemini-inbox.ts';
 import type { TurnReports } from './turn-reports.ts';
 
 const transcriptKey = (id: string) => 'gemini-transcript:' + id;
@@ -40,6 +41,7 @@ interface Launch {
   generation: number;
   turnRevision: number;
   status?: GeminiStatus;
+  idleBeforeDelivery?: GeminiStatus;
   activitySinceIdle?: boolean;
   instructed?: boolean;
   turn?: {
@@ -56,6 +58,29 @@ export function injectGeminiInstructions(text: string) {
   return text
     ? { stdout: JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) }
     : null;
+}
+
+function unfinishedGeminiRequest(path: string | null) {
+  if (!path) return;
+  try {
+    const tail = readRegularFile(path, 256 * 1024, { fromEnd: true });
+    const text = tail?.bytes.toString('utf8');
+    if (!text?.endsWith('\n')) return;
+    const line = text.trimEnd().split('\n').at(-1);
+    if (!line) return;
+    const step = JSON.parse(line);
+    if (
+      step.type === 'USER_INPUT' &&
+      step.source === 'USER_EXPLICIT' &&
+      step.status === 'DONE' &&
+      typeof step.content === 'string' &&
+      step.content.trim() &&
+      !/^\s*(?:<USER_REQUEST>\s*)?\[sessionhub restart\]/.test(step.content)
+    )
+      return text;
+  } catch {
+    return;
+  }
 }
 
 export class GeminiAdapter {
@@ -183,7 +208,8 @@ export class GeminiAdapter {
       this.store.setValue(transcriptKey(id), transcriptPath);
       patch.transcriptPath = transcriptPath;
     }
-    const working = agentState === 'working' || agentState === 'tool_use';
+    const working =
+      agentState === 'working' || agentState === 'tool_use' || agentState === 'reviewing';
     const active = working || toolConfirmationPending;
     const firstStatus = launch.activitySinceIdle === undefined;
     const newWork = active && !launch.turn && !launch.activitySinceIdle;
@@ -210,6 +236,9 @@ export class GeminiAdapter {
       patch.attention = null;
     }
     if (Object.keys(patch).length) this.update(id, patch);
+    void this.sessions.continueAfterRestart(this.store.getSession(id)!).catch((error: Error) => {
+      process.stderr.write('Could not resume Gemini. ' + error.message + '\n');
+    });
     return null;
   }
 
@@ -238,6 +267,48 @@ export class GeminiAdapter {
   current(id: string) {
     const launch = this.find(this.store.getSession(id)?.agentSessionId);
     return launch?.sessionId === id ? launch : undefined;
+  }
+
+  async deliver(delivery: GeminiDelivery) {
+    const launch = this.find(delivery.conversationId);
+    if (!launch) return false;
+    const sent = await sendToGemini(delivery);
+    if (sent && launch.status?.agentState === 'idle') launch.idleBeforeDelivery = launch.status;
+    return sent;
+  }
+
+  restartCheck(session: SessionRecord) {
+    const { id, agentSessionId, transcriptPath } = session;
+    const input = unfinishedGeminiRequest(transcriptPath);
+    const revision = this.revision;
+    return () => {
+      const launch = this.current(id);
+      const status = launch?.status;
+      return (
+        !!input &&
+        !!launch &&
+        launch.turnRevision <= revision &&
+        !launch.turn &&
+        status?.conversationId === agentSessionId &&
+        status.agentState === 'idle' &&
+        status.taskCount === 0 &&
+        !status.toolConfirmationPending &&
+        status.transcriptPath === transcriptPath &&
+        unfinishedGeminiRequest(transcriptPath) === input
+      );
+    };
+  }
+
+  stopCheck(id: string) {
+    const original = this.current(id);
+    const turn = original?.turn;
+    return () => {
+      const launch = this.current(id);
+      if (!launch || launch !== original || (launch.turn && launch.turn !== turn)) return;
+      if (launch.status === launch.idleBeforeDelivery) return;
+      if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.sawIdle) return;
+      return launch.status;
+    };
   }
 
   get turnRevision() {

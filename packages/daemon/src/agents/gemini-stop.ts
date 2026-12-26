@@ -18,6 +18,37 @@ interface Conversation {
   toolConfirmationPending: boolean;
 }
 
+export function geminiIdle(state: Conversation | undefined, conversationId: string) {
+  return (
+    state?.conversationId === conversationId &&
+    state.agentState === 'idle' &&
+    state.taskCount === 0 &&
+    !state.toolConfirmationPending
+  );
+}
+
+export async function geminiServerRunning(
+  environment: NodeJS.ProcessEnv,
+  cwd: string,
+  timeoutMs = 5000,
+) {
+  try {
+    const { stdout } = await run('agy', ['server', 'status'], {
+      env: childEnv(environment),
+      cwd,
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+    });
+    return (
+      /^Status:\s*running$/m.test(stdout) &&
+      /^Mode:\s*local$/m.test(stdout) &&
+      /^Auth:\s*ok$/m.test(stdout)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Interrupt only the requested conversation. False means keep the checkout and ask
  * the owner to reconnect. A detached client can leave work running on the server.
@@ -27,14 +58,7 @@ export async function stopGemini(
   current: () => Conversation | undefined,
 ): Promise<boolean> {
   const env = childEnv(environment);
-  const local = async () => {
-    const { stdout } = await run('agy', ['server', 'status'], { env, cwd, timeout: timeoutMs });
-    return (
-      /^Status:\s*running$/m.test(stdout) &&
-      /^Mode:\s*local$/m.test(stdout) &&
-      /^Auth:\s*ok$/m.test(stdout)
-    );
-  };
+  const local = () => geminiServerRunning(environment, cwd, timeoutMs);
   const id = randomUUID();
   const client = new TerminalHost();
   const matching = () => {
@@ -43,10 +67,7 @@ export async function stopGemini(
       ? state
       : undefined;
   };
-  const idle = () => {
-    const state = matching();
-    return state?.agentState === 'idle' && state.taskCount === 0;
-  };
+  const idle = () => geminiIdle(current(), conversationId);
   try {
     if (!matching() || !(await local())) return false;
     if (idle()) return true;

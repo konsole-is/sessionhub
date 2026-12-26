@@ -4662,21 +4662,95 @@ describe('daemon over its socket', () => {
         ]);
       });
 
+      const geminiWorktree = async () => {
+        await useGemini();
+        await setConfig({
+          worktrees: {
+            ...(await client.request('config.get', {})).worktrees,
+            startSessionsInWorktree: true,
+          },
+        });
+        const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+        expect(cwd).not.toBe(repo);
+        await launchArgs(id);
+        const status = (taskCount: number) =>
+          client.request('gemini.status', {
+            sessionId: id,
+            launchId: daemon.sessions.agentTerminal(id)!.id,
+            conversationId: 'original',
+            agentState: 'idle',
+            taskCount,
+            toolConfirmationPending: false,
+            transcriptPath: null,
+            searchPath: home + delimiter + process.env.PATH,
+          });
+        return { id, cwd, status };
+      };
+
+      it('keeps the Gemini worktree if the server disappears between Stop and Archive', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        rmSync(join(home, 'status'));
+        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+        expect(daemon.store.getSession(id)?.state).toBe('ended');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        await daemon.sessions.reopen(id);
+        expect(await launchArgs(id)).toEqual(['--server', '--conversation', 'original']);
+        await status(0);
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
+      it('keeps the Gemini worktree until its last task stops', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(1);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        await status(0);
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
+      it('can archive after Gemini fails to attach before the first conversation', async () => {
+        await useGemini();
+        writeFileSync(join(home, 'attach-fail'), '');
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+        await daemon.sessions.archive(id, 'archive');
+        expect(daemon.store.getSession(id)?.state).toBe('archived');
+      });
+
       it('reuses the local server and restores the saved conversation after a server restart', async () => {
         await useGemini();
         writeFileSync(
           join(home, 'status'),
           'Status: running\nMode: local\nVersion: 1.6.3\nAuth: ok\n',
         );
-        const { id } = await daemon.sessions.create({ cwd: repo });
-        expect(await launchArgs(id)).toEqual(['--server']);
+        const { id } = await daemon.sessions.create({ cwd: repo, model: 'gemini-pro' });
+        expect(await launchArgs(id)).toEqual(['--server', '--model', 'gemini-pro']);
         expect(existsSync(join(home, 'starts'))).toBe(false);
+        await client.request('gemini.status', {
+          sessionId: id,
+          launchId: daemon.sessions.agentTerminal(id)!.id,
+          conversationId: 'original',
+          agentState: 'idle',
+          taskCount: 0,
+          toolConfirmationPending: false,
+          transcriptPath: null,
+          searchPath: home + delimiter + process.env.PATH,
+        });
         await daemon.sessions.stop(id);
-        daemon.store.updateSession(id, { agentSessionId: 'original' });
         rmSync(join(home, 'status'));
         writeFileSync(join(home, 'race'), '');
         await daemon.sessions.reopen(id);
-        expect(await launchArgs(id)).toEqual(['--server', '--conversation', 'original']);
+        expect(await launchArgs(id)).toEqual([
+          '--server',
+          '--conversation',
+          'original',
+          '--model',
+          'gemini-pro',
+        ]);
         expect(existsSync(join(home, 'starts'))).toBe(true);
         expect(existsSync(join(home, 'unexpected'))).toBe(false);
       });

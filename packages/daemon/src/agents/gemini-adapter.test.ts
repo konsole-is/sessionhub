@@ -71,6 +71,10 @@ exec ${fakeAgentCommand} "$@"`,
   host = new FakeCodeHost();
   host.login = null;
   shellEnv = { ...env(), SHELL: '/bin/sh' };
+  await boot();
+});
+
+async function boot() {
   daemon = new Daemon({
     hosts: new HostRegistry([host]),
     paths,
@@ -80,7 +84,7 @@ exec ${fakeAgentCommand} "$@"`,
   });
   await daemon.start();
   rpc = await connectToDaemon(paths, 2000);
-});
+}
 
 afterEach(async () => {
   rpc.close();
@@ -546,7 +550,11 @@ it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
     const a = await start();
     await a.status('a');
     const pidFile = join(home, 'sender.pid');
-    writeProgram(home, 'agy', 'echo $$ > "$HOME/sender.pid"\nexec sleep 60');
+    writeProgram(
+      home,
+      'agy',
+      'if [ "$1" = server ]; then printf "Status: running\\nMode: local\\nAuth: ok\\n"; exit; fi\necho $$ > "$HOME/sender.pid"\nexec sleep 60',
+    );
     const onSubmitted = vi.fn();
     expect(
       daemon.sessions.sendToAgent(a.id, 'Follow up', {
@@ -784,6 +792,201 @@ it('discards a canceled turn while another client shows the same conversation', 
   expect(b.session().done).toBeNull();
   expect(reminder?.stdout).toContain('end_turn');
   expect(a.session()).toMatchObject({ state: 'idle', agentSessionId: 'a' });
+});
+
+it('keeps the session and checkout when Gemini has a background task', async () => {
+  const a = await start();
+  await a.status('a', { task_count: 1 });
+  await expect(
+    rpc.request('sessions.archive', { sessionId: a.id, running: 'archive' }),
+  ).rejects.toThrow(/Antigravity/);
+  expect(a.session().state).not.toBe('archived');
+  expect(daemon.sessions.agentRunning(a.id)).toBe(true);
+});
+
+it('refuses to archive on an idle sample from before a new Gemini invocation', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await expect(daemon.sessions.archive(a.id, 'archive')).rejects.toThrow(/Antigravity/);
+  expect(a.session().state).toBe('working');
+  expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'waits for a fresh Gemini status after the sender delivers a follow-up',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    const sent = await daemon.sessions.deliverToAgent(a.id, 'Follow up', {
+      label: { from: 'owner', purpose: 'comment' },
+    });
+    expect(sent).toBe(true);
+    await expect(daemon.sessions.stop(a.id)).rejects.toThrow(/Antigravity/);
+    expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
+    await a.status('a');
+    await daemon.sessions.stop(a.id);
+    expect(a.session().state).toBe('ended');
+  },
+);
+
+it('stops only the confirmed idle Gemini conversation', async () => {
+  const a = await start();
+  const b = await start();
+  await a.status('a');
+  await b.status('b', { agent_state: 'working' });
+  await rpc.request('sessions.stop', { sessionId: a.id });
+  expect(a.session().state).toBe('ended');
+  expect(daemon.sessions.agentRunning(b.id)).toBe(true);
+  await rpc.request('sessions.archive', { sessionId: a.id, running: 'archive' });
+  expect(a.session().state).toBe('archived');
+});
+
+it('keeps a detached Gemini conversation available for reconnect', async () => {
+  const a = await start();
+  await a.status('a', { agent_state: 'working' });
+  const terminal = daemon.sessions.agentTerminal(a.id)!;
+  daemon.host.kill(terminal.id);
+  await daemon.host.waitForExit(terminal.id, 2000);
+  await vi.waitFor(() => expect(a.session().needsReopen).toBe(true));
+  expect(a.session().state).not.toBe('ended');
+  await expect(
+    rpc.request('sessions.archive', { sessionId: a.id, running: 'archive' }),
+  ).rejects.toThrow(/Antigravity/);
+  expect(a.session().agentSessionId).toBe('a');
+  await rpc.request('sessions.reopen', { sessionId: a.id });
+  const args = await waitForAgentArgs(() =>
+    daemon.host.buffer(daemon.sessions.agentTerminal(a.id)!.id),
+  );
+  expect(args[args.indexOf('--conversation') + 1]).toBe('a');
+  expect(args).not.toContain('--prompt-interactive');
+});
+
+it
+  .skipIf(process.platform === 'win32')
+  .each([
+    'working',
+    'reviewing',
+    'idle',
+    'canceled',
+    'completed',
+    'task',
+    'permission',
+    'resumed',
+    'changed',
+  ])('handles Gemini state %s after a daemon restart', async (mode) => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  const file = join(home, 'a.jsonl');
+  const input =
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content:
+        mode === 'resumed'
+          ? '<USER_REQUEST>\n[sessionhub restart] Check what already finished.\n</USER_REQUEST>'
+          : 'hi',
+    }) +
+    '\n' +
+    (mode === 'canceled' || mode === 'completed'
+      ? JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          status: mode === 'completed' ? 'DONE' : 'CANCELED',
+        }) + '\n'
+      : '');
+  writeFileSync(file, input);
+  const old = daemon.sessions.agentTerminal(a.id)!.id;
+  rpc.close();
+  await daemon.stop();
+  await boot();
+  await vi.waitFor(() => expect(daemon.sessions.agentTerminal(a.id)?.id).not.toBe(old));
+  const terminal = daemon.sessions.agentTerminal(a.id)!;
+  const args = await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
+  expect(args[args.indexOf('--conversation') + 1]).toBe('a');
+  const status = {
+    sessionId: a.id,
+    launchId: terminal.id,
+    conversationId: 'a',
+    transcriptPath: file,
+    agentState: mode === 'working' || mode === 'reviewing' ? mode : 'idle',
+    taskCount: mode === 'task' ? 1 : 0,
+    toolConfirmationPending: mode === 'permission',
+    searchPath: env().PATH,
+  };
+  if (mode === 'changed') writeFileSync(file, input + input.replace('hi', 'another prompt'));
+  const before = readFileSync(file, 'utf8');
+  await rpc.request('gemini.status', status);
+  if (mode === 'working' || mode === 'reviewing') expect(a.session().state).toBe('working');
+  await rpc.request('gemini.status', {
+    ...status,
+    agentState: 'idle',
+    taskCount: 0,
+    toolConfirmationPending: false,
+  });
+  if (mode === 'idle') {
+    await vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('[sessionhub restart]'), {
+      timeout: 3000,
+    });
+    await daemon.sessions.geminiMessages.settle();
+    expect(readFileSync(file, 'utf8').match(/\[sessionhub restart\]/g)).toHaveLength(1);
+  } else {
+    await daemon.sessions.geminiMessages.settle();
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  }
+});
+
+it('does not send an interrupt to a fork', async () => {
+  const a = await start();
+  await a.status('a');
+  await a.status('fork');
+  await expect(rpc.request('sessions.stop', { sessionId: a.id })).rejects.toThrow(/Antigravity/);
+  expect(a.session().state).not.toBe('ended');
+});
+
+it('clears a detached permission prompt without treating it as a stopped conversation', async () => {
+  const a = await start();
+  await a.status('a', { tool_confirmation_pending: true });
+  expect(a.session().attentionKind).toBe('permission');
+  daemon.host.write(a.terminal.id, 'quit\r');
+  await waitFor(() => a.session().needsReopen);
+  expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null, agentSessionId: 'a' });
+  await expect(daemon.sessions.archive(a.id, 'archive')).rejects.toThrow(/Antigravity/);
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a', { tool_confirmation_pending: true });
+  expect(a.session().attentionKind).toBe('permission');
+});
+
+it('keeps a question visible when the client detaches and reconnects', async () => {
+  const a = await start();
+  await a.status('a');
+  daemon.store.updateSession(a.id, {
+    state: 'needs_you',
+    attention: 'Which one?',
+    attentionKind: 'question',
+  });
+  daemon.host.write(a.terminal.id, 'quit\r');
+  await waitFor(() => a.session().needsReopen);
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a');
+  expect(a.session()).toMatchObject({
+    state: 'needs_you',
+    attention: 'Which one?',
+    needsReopen: false,
+  });
+});
+
+it('keeps the original conversation when the server disappears before archive', async () => {
+  const a = await start();
+  await a.status('a');
+  writeProgram(home, 'agy', 'echo "Status: inactive"');
+  await expect(daemon.sessions.archive(a.id, 'archive')).rejects.toThrow(/Antigravity/);
+  expect(a.session()).toMatchObject({ state: 'idle', agentSessionId: 'a' });
+  expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
 });
 
 it('keeps the last Claude message for a custom Gemini profile after the session ends', async () => {
