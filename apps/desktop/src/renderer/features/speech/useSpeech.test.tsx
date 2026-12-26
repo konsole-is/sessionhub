@@ -480,4 +480,13 @@ describe('useSpeechController', () => {
     expect(recorder!.close).toHaveBeenCalled();
     expect(s.speech.speech.cancel).toHaveBeenCalled();
   });
+
+  it('cancels the run and closes the recorder when the window closes to the tray', async () => {
+    const s = setup();
+    await listen(s);
+    act(() => s.hideWindow());
+    expect(recorder!.close).toHaveBeenCalled();
+    expect(s.speech.speech.cancel).toHaveBeenCalled();
+    expect(s.hook.result.current.view).toEqual({ phase: 'idle' });
+  });
 });

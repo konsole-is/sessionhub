@@ -33,6 +33,7 @@ import { SearchContext } from './search.ts';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
 import { ThemesSection } from '../themes/ThemesSection.tsx';
+import { trayName } from '../tray/tray-name.ts';
 import { settingsTabs, type SectionId } from './tabs.ts';
 import { useSave } from './useSave.ts';
 import { WalkthroughGroup } from './WalkthroughGroup.tsx';
@@ -608,6 +609,22 @@ function Terminal({ config, save, errors }: SectionProps) {
 function Windows({ config, save, errors }: SectionProps) {
   return (
     <>
+      <SettingsGroup id="tray">
+        {/* An older daemon sends no value, and it drops the setting from a save. */}
+        {config.closeToTray === undefined ? (
+          <p className={styles.hint}>Restart the daemon to change this setting.</p>
+        ) : (
+          <CheckSetting
+            label={`Keep sessionhub in the ${trayName(bridge().platform)} when the window closes`}
+            hint="You then still get notifications. When it is off, closing the window ends sessionhub, unless the floating panel is open. Your agents keep working either way."
+            checked={config.closeToTray}
+            error={errors.closeToTray}
+            onSave={(closeToTray) =>
+              save('closeToTray', (current) => ({ ...current, closeToTray }))
+            }
+          />
+        )}
+      </SettingsGroup>
       <SettingsGroup id="floating-panel">
         <CheckSetting
           label="Show the floating panel when the window is minimized"

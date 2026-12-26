@@ -271,6 +271,8 @@ export const configSchema = z.preprocess(
     sessionLoadingAnimations: z.boolean().default(true),
     /** Minimizing the main window shows the floating panel. */
     panelOnMinimize: z.boolean().default(true),
+    /** Closing the main window keeps the app in the tray, on a desktop that has one. */
+    closeToTray: z.boolean().default(true),
     /**
      * The keys of the app's shortcuts, by action name, such as `"rename": "Alt+R"`. `Mod` is Ctrl
      * on Linux and Command on macOS. `null` turns a shortcut off, and a missing action keeps its

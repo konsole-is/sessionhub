@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -15,6 +17,8 @@ export interface TestApp {
   window: Page;
   /** Closes the app. With `tracePath`, it first saves the Playwright trace of the run there. */
   close(tracePath?: string): Promise<void>;
+  /** Starts the app a second time, as a click on its launcher does. That process ends itself. */
+  startAgain(): Promise<void>;
 }
 
 /**
@@ -34,6 +38,8 @@ export async function launchApp(daemon: TestDaemon, savedProfile?: string): Prom
     env.DISPLAY = process.env.DISPLAY;
     if (process.env.XAUTHORITY) env.XAUTHORITY = process.env.XAUTHORITY;
   } else if (process.platform === 'linux') args.push('--ozone-platform=headless');
+  // The app must not put an icon into the tray of the user who runs the tests.
+  if (process.platform === 'linux') env.DBUS_SESSION_BUS_ADDRESS = 'disabled:';
   const removeProfile = () =>
     !savedProfile &&
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -56,6 +62,9 @@ export async function launchApp(daemon: TestDaemon, savedProfile?: string): Prom
   return {
     app,
     window,
+    async startAgain() {
+      await once(spawn(electronBinary, args, { cwd: desktop, env, stdio: 'ignore' }), 'exit');
+    },
     async close(tracePath) {
       try {
         await app.context().tracing.stop(tracePath ? { path: tracePath } : {});

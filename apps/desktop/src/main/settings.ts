@@ -22,7 +22,7 @@ function readConfigFile(): Record<string, unknown> {
  * the app needs some before the daemon answers. A setting that the file does not set
  * to false is true, also when the file is missing or broken.
  */
-export function readSetting(name: 'floatingPanelX11' | 'panelOnMinimize'): boolean {
+export function readSetting(name: 'floatingPanelX11' | 'panelOnMinimize' | 'closeToTray'): boolean {
   return readConfigFile()[name] !== false;
 }
 

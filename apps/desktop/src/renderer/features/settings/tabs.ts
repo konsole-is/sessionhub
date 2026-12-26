@@ -33,6 +33,7 @@ export type GroupId =
   | 'mouse'
   | 'shells'
   | 'speech-model'
+  | 'tray'
   | 'floating-panel'
   | 'desktop-notifications'
   | 'sound'
@@ -195,6 +196,7 @@ export const settingsTabs: readonly SettingsTab[] = [
     label: 'Windows',
     description: 'The windows of sessionhub on your desktop.',
     groups: [
+      { id: 'tray', title: 'Closing the window' },
       {
         id: 'floating-panel',
         title: 'Floating panel',

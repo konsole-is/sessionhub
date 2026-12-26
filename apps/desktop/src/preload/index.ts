@@ -105,6 +105,8 @@ const bridge: Bridge = {
       void (ipcRenderer.invoke(channels.windowIsMaximized) as Promise<boolean>).then(listener);
       return subscribe(channels.windowMaximized, listener);
     },
+    onCloseNotice: (listener) => subscribe(channels.windowCloseNotice, listener),
+    onHide: (listener) => subscribe(channels.windowHide, listener),
   },
   saveConfig: (config, base) => ipcRenderer.invoke(channels.saveConfig, config, base),
   startTheme: ipcRenderer.sendSync(channels.startTheme) as Bridge['startTheme'],

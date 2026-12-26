@@ -134,6 +134,10 @@ export interface Bridge {
     close(): Promise<void>;
     /** Calls the listener now with whether the window is maximized, and again on each change. */
     onMaximized(listener: (maximized: boolean) => void): () => void;
+    /** The first close of the main window waits for the owner. `close` then goes through. */
+    onCloseNotice(listener: (notice: CloseNotice) => void): () => void;
+    /** The window closed to the tray: nobody sees the page, which goes on. */
+    onHide(listener: () => void): () => void;
   };
   /**
    * Saves the settings of `config` that differ from `base`, the configuration that the page read.
@@ -169,6 +173,14 @@ export interface Bridge {
   };
 }
 
+/** What goes on after the main window closes. */
+export interface CloseNotice {
+  /** Whether the app stays in the tray. Otherwise it ends. */
+  tray: boolean;
+  /** The number of agents at work. */
+  working: number;
+}
+
 /** IPC channel names shared by the main process and the preload script. */
 export const channels = {
   request: 'sessionhub:request',
@@ -192,6 +204,10 @@ export const channels = {
   windowIsMaximized: 'sessionhub:window-is-maximized',
   /** The main process tells a window that it was maximized (true) or restored (false). */
   windowMaximized: 'sessionhub:window-maximized',
+  /** The main process holds back the first close, for a notice in the main window. */
+  windowCloseNotice: 'sessionhub:window-close-notice',
+  /** The main process tells the main window that it closed to the tray. */
+  windowHide: 'sessionhub:window-hide',
   saveConfig: 'sessionhub:save-config',
   /** The page asks for the theme settings before it draws. The answer is synchronous. */
   startTheme: 'sessionhub:start-theme',

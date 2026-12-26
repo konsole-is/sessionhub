@@ -111,6 +111,8 @@ export function createFakeBridge({
         listener(false);
         return () => {};
       },
+      onCloseNotice: none,
+      onHide: none,
     },
     saveConfig,
     startTheme: null,

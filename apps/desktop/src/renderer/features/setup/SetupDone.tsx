@@ -53,6 +53,9 @@ export function SetupDone<Id extends string>({
       <Button variant="ghost" onClick={onOpenLauncher}>
         Open a repo
       </Button>
+      <p className={`${styles.small} ${styles.closeHint}`}>
+        You can close sessionhub at any time. Your agents keep working.
+      </p>
     </div>
   );
 }

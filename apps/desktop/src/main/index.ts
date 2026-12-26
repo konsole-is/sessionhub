@@ -22,6 +22,7 @@ import {
   type GitAlert,
   type Notifications,
   type ParamsOf,
+  type Session,
   type SessionAlert,
   type SpeechModelId,
 } from '@sessionhub/protocol';
@@ -30,6 +31,8 @@ import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { themeSettingsSchema, type Theme, type ThemeSettings } from '@sessionhub/protocol/themes';
 import { channels } from '../shared/bridge.ts';
+import { trayView } from '../shared/tray-view.ts';
+import { CloseWindow, OnceNotice } from './close-window.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
@@ -47,11 +50,14 @@ import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 import { isTourUrl } from './page-url.ts';
 import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
+import { readLatest } from './read-latest.ts';
 import { readSetting, readThemeSettings, windowBackground } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
 import { allowCheck, allowRequest } from './speech/permissions.ts';
+import { replacement, thisCopy } from './second-start.ts';
 import { SpeechService } from './speech/speech-service.ts';
+import { AppTray } from './tray/app-tray.ts';
 
 /** Starts the app again with X11_SWITCH and ends this process once that one ends. */
 function restartUnderX11(): void {
@@ -102,6 +108,7 @@ async function takeLoginShellPath(): Promise<void> {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let mainClosing: CloseWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
 /**
  * The theme settings that the daemon answered last, or null before it did. The daemon keeps its
@@ -111,6 +118,23 @@ let daemonTheme: ThemeSettings | null = null;
 const themeSettings = () => daemonTheme ?? readThemeSettings();
 /** The look that the owner tries now. */
 let triedTheme: Theme | null = null;
+/** What the tray shows of the sessions. It is known also while the setting keeps the icon away. */
+let sessionsView = trayView(null);
+const tray = new AppTray(
+  {
+    open: () => showMain(),
+    openSession: showSession,
+    openPanel: showPanel,
+    quit: () => app.quit(),
+  },
+  sessionsView,
+);
+let quitting = false;
+
+function showSessions(sessions: Session[] | null): void {
+  sessionsView = trayView(sessions);
+  tray.update(sessionsView);
+}
 
 function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
@@ -119,8 +143,12 @@ function broadcast(channel: string, ...args: unknown[]): void {
 function openMain(): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = createMainWindow(windowBackground(themeSettings()));
+    const closing = closeWindow(mainWindow);
+    mainClosing = closing;
+    mainWindow.on('close', (event) => void closing.closing(event));
     mainWindow.on('closed', () => {
       mainWindow = null;
+      mainClosing = null;
       // A hidden panel would keep the app running with no window to see.
       if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.isVisible())
         panelWindow.close();
@@ -129,6 +157,38 @@ function openMain(): BrowserWindow {
     mainWindow.on('restore', () => minimizeToPanel.mainRestored());
   }
   return mainWindow;
+}
+
+function closeWindow(window: BrowserWindow): CloseWindow {
+  const notice = new OnceNotice(join(app.getPath('userData'), 'close-notice.json'));
+  return new CloseWindow({
+    quitting: () => quitting,
+    tray: () => tray.sync(readSetting('closeToTray')),
+    working: () => sessionsView.working,
+    noticeSeen: () => notice.seen,
+    showNotice: (params) => {
+      const page = window.webContents;
+      if (page.isCrashed() || page.isLoadingMainFrame() || isTourUrl(page.getURL())) return false;
+      // A minimized window can close from the taskbar.
+      showMain();
+      page.send(channels.windowCloseNotice, params);
+      notice.mark();
+      return true;
+    },
+    hide: () => {
+      const hide = () => {
+        // The owner can open the window again while it leaves the full screen.
+        if (!mainHidden()) return;
+        window.hide();
+        window.webContents.send(channels.windowHide);
+      };
+      if (process.platform !== 'darwin' || !window.isFullScreen()) return hide();
+      // macOS leaves a black screen behind a full-screen window that hides.
+      window.once('leave-full-screen', hide);
+      window.setFullScreen(false);
+    },
+    close: () => window.close(),
+  });
 }
 
 function openPanel(): BrowserWindow {
@@ -246,10 +306,31 @@ async function showAlert(
 
 function showMain(): BrowserWindow {
   const window = openMain();
+  mainClosing?.shown();
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
   return window;
+}
+
+/** Whether the main window closed to the tray. */
+function mainHidden(): boolean {
+  // On macOS, isVisible() also depends on the windows that cover this one.
+  return mainClosing?.inTray ?? false;
+}
+
+function showPanel(): void {
+  const panel = openPanel();
+  if (panel.isMinimized()) panel.restore();
+  panel.show();
+}
+
+function showSession(sessionId: string): void {
+  const target = showMain().webContents;
+  const send = () => target.send(channels.showSession, sessionId);
+  // A tour never reports that it is ready for an alert, and it opens the session itself.
+  if (isTourUrl(target.getURL())) send();
+  else alertNavigation.open(target.id, send);
 }
 
 /** Ends a tour in `page`. The normal page that loads next opens what AlertNavigation holds. */
@@ -417,11 +498,7 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
     } else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
     else if (target?.action === 'open') await shell.openPath(target.path);
   });
-  handle(channels.openPanel, () => {
-    const panel = openPanel();
-    if (panel.isMinimized()) panel.restore();
-    panel.show();
-  });
+  handle(channels.openPanel, () => showPanel());
   handle(channels.openMain, () => void showMain());
   // The minimize and the maximize of the title bar go through the window, so the
   // floating panel follows them as it follows the system buttons.
@@ -463,16 +540,14 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
     if (isAppPage(event.sender.getURL()) && mainWindow && event.sender === mainWindow.webContents)
       shownSession = sessionId;
   });
-  handle(channels.requestShowSession, (_event, sessionId: string) => {
-    showMain().webContents.send(channels.showSession, sessionId);
-  });
+  handle(channels.requestShowSession, (_event, sessionId: string) => showSession(sessionId));
 }
 
 // On Wayland no window can keep itself above the others, so the app runs under
 // XWayland when the floating panel needs that.
 if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting())) {
   restartUnderX11();
-} else if (!app.requestSingleInstanceLock()) {
+} else if (!app.requestSingleInstanceLock(thisCopy())) {
   app.quit();
 } else {
   // The login shell can take seconds. Windows open while daemon and editor launches wait.
@@ -491,7 +566,14 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       return { worker: port1, page: port2 };
     },
   });
-  app.on('second-instance', () => showMain());
+  app.on('second-instance', (_event, _args, _folder, started) => {
+    const next = replacement(started, mainHidden());
+    if (next) {
+      app.relaunch(next);
+      app.quit();
+    } else showMain();
+  });
+  app.on('before-quit', () => (quitting = true));
   app.on('window-all-closed', () => {
     connection.close();
     speech.dispose();
@@ -545,10 +627,16 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of a review retries unread notices.
         });
     };
-    const syncBackground = () => {
+    const syncSessions = readLatest(async () =>
+      showSessions(await connection.request('sessions.list', {}, 0)),
+    );
+    const syncConfig = () => {
       void connection
         .request('config.get', {}, 0)
-        .then(({ theme }) => {
+        .then(({ theme, closeToTray }) => {
+          void tray.sync(closeToTray !== false);
+          // Without the icon, nothing leads back to a window that closed to the tray.
+          if (closeToTray === false && mainHidden()) showMain();
           daemonTheme = themeSettingsSchema.parse(theme);
           // The color shows beside the page while the window grows.
           mainWindow?.setBackgroundColor(windowBackground(daemonTheme));
@@ -563,15 +651,19 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       look: (theme, kept) => {
         triedTheme = theme;
         broadcast(channels.themeTrial, theme, kept);
-        if (kept) syncBackground();
+        if (kept) syncConfig();
       },
       send: (proposalId, answer) => connection.request('theme.answer', { proposalId, answer }, 0),
     });
     connection.on('state', (state) => {
       broadcast(channels.connection, state);
-      if (state !== 'connected') trials.end();
+      if (state !== 'connected') {
+        trials.end();
+        showSessions(null);
+      }
       if (state === 'connected') {
-        syncBackground();
+        syncSessions();
+        syncConfig();
         syncGit();
         syncReviews();
       }
@@ -585,13 +677,19 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
         const { topic, sessionId } = params as Notifications['changed'];
         if (topic === 'git') syncGit();
         if (topic === 'reviews') syncReviews();
+        if (topic === 'sessions') syncSessions();
         // A changed configuration arrives as this notice.
-        if (topic === 'sessions' && !sessionId) syncBackground();
+        if (topic === 'sessions' && !sessionId) syncConfig();
       }
       if (name === 'git.alert' || name === 'session.alert')
         void showAlert(connection, params as GitAlert | SessionAlert, inbox);
     });
+    void tray.sync(readSetting('closeToTray'));
     connection.connect();
     showMain();
+    // A click on the Dock icon of macOS, where the app goes on after its window hides.
+    app.on('activate', () => {
+      if (!mainWindow || mainHidden()) showMain();
+    });
   });
 }

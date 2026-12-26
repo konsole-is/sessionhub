@@ -303,9 +303,20 @@ describe('SettingsView', () => {
     await openSection(user, 'Windows');
     await user.click(screen.getByRole('switch', { name: /floating panel when the window/ }));
     expect(savedConfig(saveConfig).panelOnMinimize).toBe(false);
+    await user.click(screen.getByRole('switch', { name: /Keep sessionhub in the system tray/ }));
+    expect(savedConfig(saveConfig).closeToTray).toBe(false);
     await openSection(user, 'Git');
     await user.click(screen.getByRole('switch', { name: /Check GitHub/ }));
     expect(savedConfig(saveConfig).hosts.github.enabled).toBe(false);
+  });
+
+  it('offers no tray switch for an older daemon, which cannot save it', async () => {
+    const older = config();
+    Reflect.deleteProperty(older, 'closeToTray');
+    const { user } = setup(older);
+    await openSection(user, 'Windows');
+    expect(screen.queryByRole('switch', { name: /Keep sessionhub in/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Restart the daemon to change this setting.')).toBeVisible();
   });
 
   it('says that XWayland applies when the app starts again', async () => {
