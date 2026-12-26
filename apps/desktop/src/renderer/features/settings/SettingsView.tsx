@@ -610,13 +610,20 @@ function Windows({ config, save, errors }: SectionProps) {
   return (
     <>
       <SettingsGroup id="tray">
-        <CheckSetting
-          label={`Keep sessionhub in the ${trayName(bridge().platform)} when the window closes`}
-          hint="You then still get notifications. When it is off, closing the window ends sessionhub. Your agents keep working either way."
-          checked={config.closeToTray}
-          error={errors.closeToTray}
-          onSave={(closeToTray) => save('closeToTray', (current) => ({ ...current, closeToTray }))}
-        />
+        {/* An older daemon sends no value, and it drops the setting from a save. */}
+        {config.closeToTray === undefined ? (
+          <p className={styles.hint}>Restart the daemon to change this setting.</p>
+        ) : (
+          <CheckSetting
+            label={`Keep sessionhub in the ${trayName(bridge().platform)} when the window closes`}
+            hint="You then still get notifications. When it is off, closing the window ends sessionhub. Your agents keep working either way."
+            checked={config.closeToTray}
+            error={errors.closeToTray}
+            onSave={(closeToTray) =>
+              save('closeToTray', (current) => ({ ...current, closeToTray }))
+            }
+          />
+        )}
       </SettingsGroup>
       <SettingsGroup id="floating-panel">
         <CheckSetting

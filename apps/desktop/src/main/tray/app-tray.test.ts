@@ -6,7 +6,12 @@ import { hasTray } from './tray-host.ts';
 const icons = vi.hoisted(() => new Set<object>());
 vi.mock('./tray-host.ts', () => ({ hasTray: vi.fn() }));
 vi.mock('electron', () => {
-  const image = { resize: () => image, toPNG: () => '', addRepresentation: () => {} };
+  const image = {
+    resize: () => image,
+    toPNG: () => '',
+    addRepresentation: () => {},
+    setTemplateImage: () => {},
+  };
   class Tray {
     on = vi.fn();
     setImage = vi.fn();

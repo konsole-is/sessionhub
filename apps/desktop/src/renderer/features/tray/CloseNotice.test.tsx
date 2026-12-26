@@ -30,6 +30,14 @@ describe('CloseNotices', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(appWindow.close).not.toHaveBeenCalled();
   });
+
+  it('goes away when a second close hides the window', () => {
+    const { noticeClose, hideWindow } = installBridge();
+    render(<CloseNotices />);
+    act(() => noticeClose({ tray: true, working: 1 }));
+    act(() => hideWindow());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });
 
 describe('CloseNoticeDialog', () => {

@@ -54,6 +54,8 @@ export function CloseNoticeDialog({
 export function CloseNotices() {
   const [notice, setNotice] = useState<CloseNotice | null>(null);
   useEffect(() => bridge().appWindow.onCloseNotice(setNotice), []);
+  // A second close of the window, past the notice, hides it.
+  useEffect(() => bridge().appWindow.onHide(() => setNotice(null)), []);
   if (!notice) return null;
   return (
     <CloseNoticeDialog
