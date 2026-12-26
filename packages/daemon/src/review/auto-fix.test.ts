@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
@@ -10,6 +13,7 @@ import {
 } from '@sessionhub/protocol';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { ClaudeAdapter } from '../agents/claude-adapter.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { SessionService } from '../sessions/session-service.ts';
@@ -1417,6 +1421,78 @@ describe('AutoFix', () => {
       await got('Log only.');
       expect(waits()).toBe(false);
     });
+
+    it.each(['confirmed', 'retried', 'withdrawn', 'withdrawn live'] as const)(
+      'reconciles an owner answer and newer feedback on one Gemini thread (%s)',
+      async (outcome) => {
+        const { reply, store, reviews, sessions, threads, threadId } = await asked();
+        const answer = own('C_answer', 'Log only.');
+        const later = {
+          ...comment('C_later', 'erin', 'Add a test.'),
+          createdAt: Date.now() + 6000,
+        };
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+        reviews.resolveDiscussion(KEY, 'T_a');
+        vi.restoreAllMocks();
+        const transcriptPath = join(mkdtempSync(join(tmpdir(), 'feedback-')), 'transcript.jsonl');
+        const status = { conversationId: 'original', transcriptPath, searchPath: '/bin' };
+        store.updateSession('A', { agentSessionId: status.conversationId });
+        const send = vi.fn(async (_item: { text: string }) => true).mockResolvedValueOnce(false);
+        const open = () =>
+          new GeminiQueue(
+            store,
+            () => status,
+            vi.fn(),
+            process.env,
+            send,
+            (id, request) => threads.confirmComment(id, request),
+            (sessionId, requests) => reviews.canRetryFeedback(sessionId, requests),
+          );
+        const queue = open();
+        vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+        vi.spyOn(sessions, 'sendBatchToAgent').mockImplementation((id, texts, options) =>
+          queue.enqueue(id, texts, options),
+        );
+        const sending = reply([answer, later]);
+        await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+        const text = send.mock.calls[0]![0].text;
+        expect(text).toContain(answer.body);
+        expect(text).toContain(later.body);
+        const live = outcome === 'withdrawn live';
+        if (!live) await queue.stop();
+        for (const { id } of [answer, later]) {
+          expect(store.hostSends(true).get(KEY)).toContain(id);
+          expect(store.hostSends().get(KEY)).not.toContain(id);
+        }
+        const active = live ? queue : open();
+        const withdrawn = outcome === 'withdrawn' || live;
+        if (outcome === 'confirmed') {
+          writeFileSync(
+            transcriptPath,
+            JSON.stringify({
+              type: 'USER_INPUT',
+              source: 'USER_EXPLICIT',
+              status: 'DONE',
+              content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+            }) + '\n',
+          );
+          active.wake('A');
+        } else {
+          if (withdrawn) store.markHostItemRead(KEY, [later.id], later.createdAt + 1);
+          writeFileSync(transcriptPath, '{}\n');
+          active.retry('A', active.pending('A')!.id);
+        }
+        await active.settle();
+        await sending;
+        expect(send).toHaveBeenCalledTimes(outcome === 'retried' ? 2 : 1);
+        expect(active.pending('A')).toBeUndefined();
+        expect(store.pendingComment(threadId)).toBeNull();
+        for (const { id } of [answer, later]) {
+          if (!withdrawn) expect(store.hostSends().get(KEY)).toContain(id);
+          else expect(store.hostSends(true).get(KEY)).not.toContain(id);
+        }
+      },
+    );
 
     it('is not a comment from after the owner closed the question', async () => {
       const { reply, waits, reviews, store } = await asked();

@@ -558,7 +558,7 @@ it('confirms the reserved auto-fix entries on restart without replaying the rest
   send.mockResolvedValueOnce(false);
   const old = queue.enqueue(sessionId, ['test', 'more'], {
     label,
-    autoFixIds: () => [id],
+    autoFixRequests: () => [{ id, pending }],
     beforeSubmit: () => store.setPendingComment(id, pending),
   });
   await queue.settle();
@@ -608,7 +608,7 @@ it('keeps auto-fix available for another retry when Gemini is busy', async () =>
   const old = queue.enqueue(sessionId, 'Fix', {
     label,
     ready: () => idle,
-    autoFixIds: () => [id],
+    autoFixRequests: () => [{ id, pending }],
     beforeSubmit: () => store.setPendingComment(id, pending),
   });
   await queue.settle();
@@ -939,7 +939,7 @@ it.each([true, false])(
     });
     const old = queue.enqueue(sessionId, 'A and B', {
       label,
-      autoFixIds: () => ids,
+      autoFixRequests: () => ids.map((id) => ({ id, pending: store.pendingComment(id)! })),
       beforeSubmit: () => {
         for (const id of ids) {
           store.reserveHostSend('repo', String(id), 5);
@@ -1073,7 +1073,7 @@ it.each(['feedback', 'plan change'])(
       label,
       ready: () => true,
       ...(kind === 'feedback'
-        ? { autoFixIds: () => [1] }
+        ? { autoFixRequests: () => [] }
         : { projectNote: () => ({ projectId: 'p' }) }),
     });
     await queue.settle();

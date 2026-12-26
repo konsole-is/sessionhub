@@ -687,9 +687,10 @@ export class ThreadService {
         return eligible;
       };
       let attempt: number;
+      let requests: Array<{ id: number; pending: PendingComment }> = [];
       const finish = (accepted: boolean) => {
         this.store.transaction(() => {
-          for (const { target, staged } of parts[0]!) {
+          for (const { target, staged } of accepted ? parts[0]! : parts[0]!.toReversed()) {
             if (!target) continue;
             const { key, id } = target;
             this.store.finishHostSend(key, id, attempt, accepted);
@@ -704,12 +705,12 @@ export class ThreadService {
       };
       const delivery = this.sessions.sendBatchToAgent(sessionId, texts, {
         label,
-        autoFixIds: () =>
-          parts[0]!.flatMap((part) => (part.commentId === undefined ? [] : [part.commentId])),
+        autoFixRequests: () => requests,
         ready: current,
         canSubmit: current,
         beforeSubmit: () => {
           attempt = Date.now();
+          requests = [];
           this.store.transaction(() => {
             for (const { target } of parts[0]!) {
               if (target) this.store.reserveHostSend(target.key, target.id, attempt);
@@ -718,6 +719,7 @@ export class ThreadService {
               const { commentId, pending } = part;
               if (commentId === undefined || !pending) continue;
               const request = pending(attempt);
+              requests.push({ id: commentId, pending: request });
               part.staged = this.stageComment(
                 commentId,
                 () => this.confirmComment(commentId, request),

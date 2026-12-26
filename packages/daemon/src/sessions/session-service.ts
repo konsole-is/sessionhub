@@ -266,7 +266,7 @@ export interface SendOptions {
   signal?: AbortSignal;
   commentId?: number;
   localComment?: string;
-  autoFixIds?: () => number[];
+  autoFixRequests?: () => Array<{ id: number; pending: PendingComment }>;
   discussion?: { key: string; ref: string };
   expireOnRestart?: boolean;
   ciResult?: { key: string; version: string; foundAt: number };

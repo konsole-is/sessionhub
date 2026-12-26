@@ -336,11 +336,25 @@ export class GeminiQueue {
     return detail && 'headRefOid' in detail ? detail.headRefOid : undefined;
   }
 
-  private autoFixEntry(id: number) {
-    const pending = this.store.pendingComment(id);
-    if (!pending || 'local' in pending) throw new Error('Missing auto-fix reservation.');
+  private autoFixEntry(id: number, pending: PendingComment) {
+    if ('local' in pending) throw new Error('Missing auto-fix reservation.');
     const key = 'key' in pending ? pending.key : pending.privateAnswer.key;
     return { id, pending, head: this.head(key) };
+  }
+
+  private currentFeedback(feedback: NonNullable<Message['autoFix']>) {
+    // An owner answer and a newer review comment can share the thread's one pending reply.
+    const latest = new Map(feedback.map((entry) => [entry.id, entry]));
+    for (const [id, entry] of latest) {
+      const current = this.store.pendingComment(id);
+      if (
+        !current ||
+        'local' in current ||
+        JSON.stringify(this.autoFixEntry(id, current)) !== JSON.stringify(entry)
+      )
+        return false;
+    }
+    return true;
   }
 
   private discussion({ key, ref }: NonNullable<SendOptions['discussion']>) {
@@ -503,14 +517,7 @@ export class GeminiQueue {
                   !new ProjectUpdates(this.store).unread(sessionId).includes(note.changeId)))
             )
               return false;
-            if (
-              feedback &&
-              (!eligible ||
-                !feedback.every(
-                  (entry) => JSON.stringify(this.autoFixEntry(entry.id)) === JSON.stringify(entry),
-                ))
-            )
-              return false;
+            if (feedback && (!eligible || !this.currentFeedback(feedback))) return false;
             if (attempted) {
               const latest = transcriptIdentity(transcriptPath);
               if (!expected || latest?.file !== expected.file || latest.size !== expected.size)
@@ -533,8 +540,10 @@ export class GeminiQueue {
               delete message.local;
             }
             message.projectNote = options?.projectNote?.();
-            if (options?.autoFixIds)
-              message.autoFix = options.autoFixIds().map((id) => this.autoFixEntry(id));
+            if (options?.autoFixRequests)
+              message.autoFix = options
+                .autoFixRequests()
+                .map(({ id, pending }) => this.autoFixEntry(id, pending));
             if (!message.comment && options?.commentId)
               message.comment = this.comment(options.commentId, options.discussion);
             this.write(sessionId, queue);
@@ -564,16 +573,18 @@ export class GeminiQueue {
           ? { ...message, id: randomUUID(), texts: texts.slice(1), attempted: false }
           : undefined;
       this.store.transaction(() => {
-        if (sent) {
-          if (!listener && feedback) {
-            for (const entry of feedback) {
-              if (
-                JSON.stringify(this.store.pendingComment(entry.id)) ===
-                JSON.stringify(entry.pending)
-              )
-                this.confirmComment?.(entry.id, entry.pending);
-            }
-          } else if (!listener && message.comment?.pending && pending())
+        if (!listener && feedback) {
+          for (const { id, pending } of feedback) {
+            if ('local' in pending) continue;
+            const key = 'privateAnswer' in pending ? pending.privateAnswer.key : pending.key;
+            const auto = 'privateAnswer' in pending ? pending.privateAnswer : pending.auto;
+            if (auto) this.store.finishHostSend(key, auto.id, auto.attempt, sent);
+            if (JSON.stringify(this.store.pendingComment(id)) !== JSON.stringify(pending)) continue;
+            if (sent) this.confirmComment?.(id, pending);
+            else this.store.setPendingComment(id, null);
+          }
+        } else if (sent) {
+          if (!listener && message.comment?.pending && pending())
             this.confirmComment?.(message.comment.id, message.comment.pending);
           else options?.onSubmitted?.();
         } else if (local && !listener && this.store.getThread(local.id)?.sessionId === sessionId) {
@@ -584,16 +595,7 @@ export class GeminiQueue {
             body: local.body,
           });
         } else if (attempted && feedback) {
-          if (listener) listener.options.onInboxRejected?.();
-          else
-            for (const { id, pending } of feedback) {
-              if ('local' in pending) continue;
-              const key = 'privateAnswer' in pending ? pending.privateAnswer.key : pending.key;
-              const auto = 'privateAnswer' in pending ? pending.privateAnswer : pending.auto;
-              if (auto) this.store.finishHostSend(key, auto.id, auto.attempt, false);
-              if (JSON.stringify(this.store.pendingComment(id)) === JSON.stringify(pending))
-                this.store.setPendingComment(id, null);
-            }
+          options?.onInboxRejected?.();
         } else if (comment && comment.id > 0 && comment.pending && pending()) {
           this.rejectComment(comment.id, comment.pending, options?.onInboxRejected);
         } else if (comment && comment.id < 0) {
