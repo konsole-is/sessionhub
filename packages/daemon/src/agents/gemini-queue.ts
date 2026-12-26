@@ -24,6 +24,7 @@ interface Message {
   comment?: {
     id: number;
     pending: PendingComment | null;
+    reviewHead?: string | undefined;
     wasResolved?: boolean;
     discussion?: {
       key: string;
@@ -363,11 +364,12 @@ export class GeminiQueue {
     };
   }
 
-  private canRetryComment(comment: NonNullable<Message['comment']>) {
-    const { id, discussion } = comment;
+  private canRetryComment(sessionId: string, comment: NonNullable<Message['comment']>) {
+    const { id, discussion, pending: request } = comment;
+    if (request && 'local' in request && this.store.review(sessionId)?.head !== comment.reviewHead)
+      return false;
     if (discussion) {
       const current = this.discussion(discussion);
-      const request = comment.pending;
       if (request && 'key' in request && request.ref === 'conflict' && request.askedAt === null) {
         const detail = this.store.hostItems().get(request.key)?.detail;
         if (!detail || !('mergeable' in detail) || detail.mergeable !== 'conflicting') return false;
@@ -384,6 +386,31 @@ export class GeminiQueue {
     if (id < 0) return !!this.store.getMessage(-id)?.privateReplyPending;
     const thread = this.store.getThread(id);
     return !!thread && (!thread.resolved || comment.wasResolved === true);
+  }
+
+  private rejectComment(id: number, request: PendingComment, reject?: () => void) {
+    if ('privateAnswer' in request) return;
+    if (reject) reject();
+    else {
+      const earlier = 'local' in request ? [...(request.earlier ?? [])] : [];
+      const previous = earlier.pop();
+      this.store.setPendingComment(
+        id,
+        previous
+          ? {
+              local: previous.body,
+              at: previous.at,
+              ...(earlier.length && { earlier }),
+            }
+          : null,
+      );
+    }
+    this.store.addMessage({
+      threadId: id,
+      author: 'you',
+      authorName: 'You (not sent)',
+      body: 'local' in request ? request.local : request.body,
+    });
   }
 
   private async drain(sessionId: string, retry?: Retry) {
@@ -457,7 +484,7 @@ export class GeminiQueue {
               options?.canSubmit?.() === false
             )
               return false;
-            if (comment && (!pending() || !this.canRetryComment(comment))) return false;
+            if (comment && (!pending() || !this.canRetryComment(sessionId, comment))) return false;
             if (local) {
               const thread = this.store.getThread(local.id);
               if (
@@ -502,7 +529,7 @@ export class GeminiQueue {
                   local.id,
                   this.store.localComment(local.id, local.body),
                 );
-              message.comment = this.comment(local.id, undefined);
+              message.comment = { ...this.comment(local.id, undefined), reviewHead: local.head };
               delete message.local;
             }
             message.projectNote = options?.projectNote?.();
@@ -567,6 +594,8 @@ export class GeminiQueue {
               if (JSON.stringify(this.store.pendingComment(id)) === JSON.stringify(pending))
                 this.store.setPendingComment(id, null);
             }
+        } else if (comment && comment.id > 0 && comment.pending && pending()) {
+          this.rejectComment(comment.id, comment.pending, options?.onInboxRejected);
         } else if (comment && comment.id < 0) {
           const owner = this.store.getMessage(-comment.id);
           if (attempted) {

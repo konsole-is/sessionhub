@@ -3,7 +3,7 @@ import { mkdtempSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prRead } from '../../test/fake-code-host.ts';
-import { memoryStore, sessionRecord } from '../../test/helpers.ts';
+import { memoryStore, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { GeminiQueue } from './gemini-queue.ts';
 import type { GeminiDelivery } from './gemini-inbox.ts';
 
@@ -368,14 +368,16 @@ it('reports expiry instead of silently consuming an expired retry', async () => 
   expect(queue.pending(sessionId)).toBeUndefined();
 });
 
-it('can retry a local comment after restart and confirm the original request', async () => {
+it('retries a local comment after restart when the review head is unchanged', async () => {
   const { queue, send, status, store } = setup();
+  store.insertReview(reviewRecord({ sessionId }));
   const id = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
   const pending = { local: 'test', at: 10 };
   send.mockResolvedValueOnce(false);
   const old = queue.enqueue(sessionId, 'test', {
     label,
     commentId: id,
+    localComment: pending.local,
     beforeSubmit: () => store.setPendingComment(id, pending),
   });
   await queue.settle();
@@ -392,6 +394,71 @@ it('can retry a local comment after restart and confirm the original request', a
   expect(changed).toHaveBeenCalledWith(sessionId, true);
   expect(send.mock.calls[1]![0].id).toBe(send.mock.calls[0]![0].id);
   expect(restarted.pending(sessionId)).toBeUndefined();
+});
+
+it.each([false, true])(
+  'rejects a line comment after the review moves to a new head (restart %s)',
+  async (restart) => {
+    const { queue, store, send, status, open } = setup();
+    store.insertReview(reviewRecord({ sessionId }));
+    const id = store.createThread({ sessionId, root: '/r', path: 'a', fromLine: 3, toLine: 3 });
+    const body = 'Check this line.';
+    const rejected = vi.fn(() => store.setPendingComment(id, null));
+    send.mockResolvedValueOnce(false);
+    const delivery = queue.enqueue(sessionId, 'a:3 ' + body, {
+      label,
+      commentId: id,
+      localComment: body,
+      beforeSubmit: () => store.setPendingComment(id, store.localComment(id, body)),
+      onInboxRejected: rejected,
+    });
+    await queue.settle();
+    if (restart) await queue.stop();
+    store.updateReview(sessionId, { head: 'c'.repeat(40) });
+    writeFileSync(status.transcriptPath, '{}\n');
+    const active = restart ? open() : queue;
+    active.retry(sessionId, active.pending(sessionId)!.id);
+    await active.settle();
+    expect(send).toHaveBeenCalledOnce();
+    expect(await delivery).toBe(false);
+    expect(rejected).toHaveBeenCalledTimes(restart ? 0 : 1);
+    expect(active.pending(sessionId)).toBeUndefined();
+    expect(store.pendingComment(id)).toBeNull();
+    expect(store.getThread(id)?.messages).toMatchObject([{ authorName: 'You (not sent)', body }]);
+  },
+);
+
+it('confirms an accepted line comment before checking the new review head', async () => {
+  const { queue, store, send, status } = setup();
+  store.insertReview(reviewRecord({ sessionId }));
+  const id = store.createThread({ sessionId, root: '/r', path: 'a', fromLine: 3, toLine: 3 });
+  const pending = { local: 'Check this line.', at: 10 };
+  send.mockResolvedValueOnce(false);
+  void queue.enqueue(sessionId, 'a:3 ' + pending.local, {
+    label,
+    commentId: id,
+    localComment: pending.local,
+    beforeSubmit: () => store.setPendingComment(id, pending),
+  });
+  await queue.settle();
+  await queue.stop();
+  store.updateReview(sessionId, { head: 'c'.repeat(40) });
+  writeFileSync(
+    status.transcriptPath,
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+    }) + '\n',
+  );
+  const confirm = vi.fn();
+  const restored = new GeminiQueue(store, () => status, vi.fn(), process.env, send, confirm);
+  restored.retry(sessionId, restored.pending(sessionId)!.id);
+  await restored.settle();
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(id, pending);
+  expect(send).toHaveBeenCalledOnce();
+  expect(restored.pending(sessionId)).toBeUndefined();
 });
 
 it('refuses to retry when rotation removed the original transcript', async () => {
@@ -1053,6 +1120,10 @@ it('does not retry an edited manual request after restart', async () => {
   restored.retry(sessionId, restored.pending(sessionId)!.id);
   await restored.settle();
   expect(send).toHaveBeenCalledOnce();
+  expect(store.pendingComment(id)).toBeNull();
+  expect(store.getThread(id)?.messages).toMatchObject([
+    { authorName: 'You (not sent)', body: 'Fix this.' },
+  ]);
   expect(restored.pending(sessionId)).toBeUndefined();
 });
 
@@ -1108,6 +1179,39 @@ it.each([true, false])(
     await restarted.settle();
     expect(send).toHaveBeenCalledTimes(resolved ? 2 : 1);
     expect(restarted.pending(sessionId)).toBeUndefined();
+  },
+);
+
+it.each([false, true])(
+  'rejects only the closed thread’s own pending request after restart (replaced %s)',
+  async (replaced) => {
+    const { queue, store, send, status, open } = setup();
+    const id = store.createThread({ sessionId, root: '/r', path: 'a', fromLine: 1, toLine: 1 });
+    const previous = { local: 'First.', at: 10 };
+    const newer = { local: 'Newer.', at: 30 };
+    store.setPendingComment(id, previous);
+    send.mockResolvedValueOnce(false);
+    void queue.enqueue(sessionId, 'Follow-up.', {
+      label,
+      commentId: id,
+      localComment: 'Follow-up.',
+      beforeSubmit: () => store.setPendingComment(id, store.localComment(id, 'Follow-up.')),
+    });
+    await queue.settle();
+    await queue.stop();
+    store.updateThread(id, { resolved: true });
+    if (replaced) store.setPendingComment(id, newer);
+    writeFileSync(status.transcriptPath, '{}\n');
+    const restored = open();
+    restored.retry(sessionId, restored.pending(sessionId)!.id);
+    await restored.settle();
+    expect(send).toHaveBeenCalledOnce();
+    expect(restored.pending(sessionId)).toBeUndefined();
+    expect(store.pendingComment(id)).toEqual(replaced ? newer : previous);
+    expect(store.getThread(id)).toMatchObject({
+      resolved: true,
+      messages: replaced ? [] : [{ authorName: 'You (not sent)', body: 'Follow-up.' }],
+    });
   },
 );
 
