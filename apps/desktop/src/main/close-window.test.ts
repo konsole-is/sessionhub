@@ -100,12 +100,24 @@ describe('CloseWindow', () => {
     await closing;
     expect(actions.hide).not.toHaveBeenCalled();
     expect(window.inTray).toBe(false);
+  });
 
-    // A newer close still counts.
-    const again = close();
+  it('decides a newer close by its own answer about the tray', async () => {
+    const answers: ((tray: boolean) => void)[] = [];
+    const { actions, window, close, skipNotice } = setup({
+      tray: () => new Promise((resolve) => answers.push(resolve)),
+    });
+    skipNotice();
+    const older = close();
     window.shown();
-    await Promise.all([again, close()]);
-    expect(actions.hide).toHaveBeenCalledOnce();
+    const newer = close();
+    answers[0]!(true);
+    await older;
+    expect(actions.hide).not.toHaveBeenCalled();
+    answers[1]!(false);
+    await newer;
+    expect(actions.hide).not.toHaveBeenCalled();
+    expect(actions.close).toHaveBeenCalledOnce();
   });
 
   it('handles two quick closes as one', async () => {
