@@ -1,8 +1,9 @@
 import { closeSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, extname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { ResultOf } from '@sessionhub/protocol';
 import { launchEditor } from '@sessionhub/daemon/editor';
-import { usesDesktopViewer } from '../shared/viewer.ts';
+import { isHtmlFile, usesDesktopViewer } from '../shared/viewer.ts';
 
 // Source files go only to the configured editor. A desktop association can run a script.
 const EDITOR_EXTENSIONS = new Set(
@@ -108,11 +109,25 @@ function actionFor(
   return usesDesktopViewer(path) ? 'open' : 'reveal';
 }
 
+/**
+ * The address of an HTML file for the browser, with every symlink resolved. Null for a path
+ * that does not name a regular HTML file: the desktop can run a file of another type.
+ */
+export function browserAddress(path: string): string | null {
+  try {
+    const real = realpathSync(path);
+    return isHtmlFile(real) && statSync(real).isFile() ? pathToFileURL(real).href : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function openInEditor(
   editor: string,
   path: string,
   pathReady: Promise<void>,
+  line = 1,
 ): Promise<void> {
   await pathReady;
-  await launchEditor(editor, path, 1, dirname(path), process.env);
+  await launchEditor(editor, path, line, dirname(path), process.env);
 }

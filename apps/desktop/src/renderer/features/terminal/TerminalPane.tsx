@@ -7,7 +7,7 @@ import { bridge, request } from '../../api/bridge.ts';
 import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
-import { platform } from '../../platform.ts';
+import { hasLinkKey, LINK_KEY, platform } from '../../platform.ts';
 import { isInOpenPopup, isTextField } from '../../shortcuts.ts';
 import { token } from '../../styles/tokens.ts';
 import { onThemeChange } from '../themes/ThemeStyles.tsx';
@@ -23,7 +23,7 @@ import {
 } from './history-jump.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
 import { openScrollback, restoreParserState, type HistoryNotice } from './scrollback.ts';
-import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
+import type { FileLinkSource } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
 
 export interface TerminalPaneProps {
@@ -44,13 +44,9 @@ export interface TerminalPaneProps {
   ref?: Ref<TerminalHandle>;
 }
 
-/** The key that a click on a link needs, so that a plain click still selects text. */
-const LINK_KEY = platform === 'mac' ? 'Cmd' : 'Ctrl';
-const opensLink = (event: MouseEvent) => (platform === 'mac' ? event.metaKey : event.ctrlKey);
-
-/** What the tooltip of a link says, by where the link goes. */
-export const linkTipText = (link: FileLink) =>
-  `${link.changed ? 'Show in Changes' : 'Open in editor'} (${LINK_KEY}+click)`;
+/** A link needs a key with the click, so that a plain click still selects text. */
+const FILE_TIP = `Choose where to open (${LINK_KEY}+click)`;
+const pointer = (event: MouseEvent) => ({ x: event.clientX, y: event.clientY });
 
 interface LinkTip {
   text: string;
@@ -340,11 +336,13 @@ export function TerminalPane({
     const linkHandler: ILinkHandler = {
       allowNonHttpProtocols: true,
       activate: (event, url) => {
-        if (!opensLink(event)) return;
+        if (!hasLinkKey(event)) return;
         if (/^https?:\/\//.test(url)) void bridge().openUrl(url);
         const source = links.current;
         if (url.startsWith('file:') && source)
-          void source.findUrl(terminalId, url).then((link) => link && source.open(link));
+          void source
+            .findUrl(terminalId, url)
+            .then((link) => link && source.open(link, pointer(event)));
       },
       hover: (event, url) => {
         if (/^https?:\/\//.test(url)) return showTip(event, `${url} (${LINK_KEY}+click)`);
@@ -352,7 +350,7 @@ export function TerminalPane({
         const hover = ++hovers;
         void links.current
           ?.findUrl(terminalId, url)
-          .then((link) => link && hover === hovers && showTip(event, linkTipText(link)));
+          .then((link) => link && hover === hovers && showTip(event, FILE_TIP));
       },
       leave: () => {
         hovers++;
@@ -388,8 +386,8 @@ export function TerminalPane({
             found.map(({ start, end, link }): ILink => ({
               range: { start: { x: cells[start]! + 1, y }, end: { x: cells[end]!, y } },
               text: text.slice(start, end),
-              activate: (event) => opensLink(event) && source.open(link),
-              hover: (event) => showTip(event, linkTipText(link)),
+              activate: (event) => hasLinkKey(event) && source.open(link, pointer(event)),
+              hover: (event) => showTip(event, FILE_TIP),
               leave: hideTip,
             })),
           );

@@ -1,0 +1,126 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { Artifact, ChangesView, FileLocation } from '@sessionhub/protocol';
+import { bridge, request } from '../../api/bridge.ts';
+import { changesQuery } from '../../api/queries.ts';
+import type { IconName } from '../../components/Icon.tsx';
+import { isHtmlFile, usesDesktopViewer } from '../../../shared/viewer.ts';
+
+/** A file that a link of a session names, and that exists. */
+export interface FileLink extends FileLocation {
+  line: number | null;
+  /** True when the Changes tab lists the file. */
+  changed: boolean;
+}
+
+/** What the reader can show: an artifact of the session, or a file by its path. */
+export type ReadableFile = Artifact | { path: string; line: number | null };
+
+/** How long the Changes view stays good for a link. A file that changes shows as changed after it. */
+export const LINK_TTL_MS = 5000;
+
+export const isMarkdownFile = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
+
+export const fullPath = ({ root, path }: FileLocation) => `${root.replace(/[\\/]$/, '')}/${path}`;
+
+/** Whether the Changes tab lists a file. Without an answer from the daemon, it lists none. */
+export async function changedFiles(
+  client: QueryClient,
+  sessionId: string,
+): Promise<(location: FileLocation) => boolean> {
+  let view: ChangesView;
+  try {
+    // Nothing else refetches a stale view while the Changes tab has not opened.
+    view = await client.fetchQuery({ ...changesQuery(sessionId), staleTime: LINK_TTL_MS });
+  } catch {
+    return () => false;
+  }
+  return (location) =>
+    view.workspaces.some(
+      (workspace) =>
+        workspace.root === location.root &&
+        workspace.changes.some((change) =>
+          change.files.some((file) => file.path === location.path),
+        ),
+    );
+}
+
+/** The file at `path`, from the folder of the session. Null when there is none to open. */
+export async function findFile(
+  client: QueryClient,
+  sessionId: string,
+  path: string,
+  line: number | null = null,
+): Promise<FileLink | null> {
+  try {
+    const [location] = await request('files.locate', { sessionId, paths: [path], outside: true });
+    if (!location) return null;
+    const changed = !location.outside && (await changedFiles(client, sessionId))(location);
+    return { ...location, line, changed };
+  } catch {
+    return null;
+  }
+}
+
+export interface FileChoice {
+  id: 'read' | 'view' | 'changes' | 'browser' | 'editor' | 'folder';
+  label: string;
+  icon: IconName;
+  run: () => Promise<unknown> | void;
+}
+
+/** The places where the owner can open a file, in the order that the app offers them. */
+export function fileChoices(
+  file: FileLink,
+  {
+    sessionId,
+    read,
+    showChanges,
+  }: {
+    sessionId: string;
+    /** Left out where the reader already shows the file. */
+    read?: () => void;
+    showChanges: (path: string, line?: number) => void;
+  },
+): FileChoice[] {
+  const path = fullPath(file);
+  const media = usesDesktopViewer(path);
+  const choices: Array<FileChoice | false | undefined> = [
+    media
+      ? { id: 'view', label: 'Open', icon: 'external', run: () => bridge().openPath(path) }
+      : read && { id: 'read', label: 'Read here', icon: 'document', run: read },
+    file.changed && {
+      id: 'changes',
+      label: 'See in Changes',
+      icon: 'list',
+      run: () => showChanges(path, file.line ?? undefined),
+    },
+    isHtmlFile(path) && {
+      id: 'browser',
+      label: 'Open in browser',
+      icon: 'browser',
+      run: () => bridge().openPathIn('browser', path),
+    },
+    !media && {
+      id: 'editor',
+      label: 'Open in editor',
+      icon: 'editor',
+      // The daemon starts the editor in the folder of the session, but knows no other folder.
+      run: () =>
+        file.outside
+          ? bridge().openPathIn('editor', path, file.line ?? 1)
+          : request('files.openInEditor', {
+              sessionId,
+              root: file.root,
+              path: file.path,
+              line: file.line ?? 1,
+            }),
+    },
+    {
+      id: 'folder',
+      label: 'Show in folder',
+      icon: 'folder',
+      run: () => bridge().openPathIn('folder', path),
+    },
+  ];
+  return choices.filter((choice): choice is FileChoice => Boolean(choice));
+}

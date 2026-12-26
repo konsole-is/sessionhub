@@ -1,0 +1,187 @@
+import { useContext, useMemo } from 'react';
+import { act, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { FileLocation } from '@sessionhub/protocol';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { installBridge } from '../../test/bridge.ts';
+import { changesView } from '../../test/changes.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { SharedFileContext } from '../overview/FilePage.tsx';
+import { FileMenuContext, FileMenuProvider, type FileMenuActions } from './FileMenu.tsx';
+import type { FileLink } from './linked-file.ts';
+
+const root = '/work/widgets-api';
+const at = { x: 10, y: 20 };
+const link = (patch: Partial<FileLink> = {}): FileLink => ({
+  root,
+  path: 'docs/plan.md',
+  line: null,
+  changed: false,
+  ...patch,
+});
+
+let menu: FileMenuActions;
+const read = vi.fn();
+const showChanges = vi.fn();
+let locations: Array<FileLocation | null>;
+let openInEditor: () => null;
+
+function Opener() {
+  const actions = useContext(FileMenuContext)!;
+  return <button onClick={() => (menu = actions)}>Link</button>;
+}
+
+function Harness({ sessionId = 's1' }: { sessionId?: string }) {
+  const reader = useMemo(() => ({ open: read, file: null, source: null }), []);
+  return (
+    <SharedFileContext value={reader}>
+      <FileMenuProvider sessionId={sessionId} onShowChanges={showChanges}>
+        <Opener />
+      </FileMenuProvider>
+    </SharedFileContext>
+  );
+}
+
+async function setup() {
+  const view = renderWithQueries(<Harness />);
+  await userEvent.click(screen.getByRole('button', { name: 'Link' }));
+  const place = vi.spyOn(window.sessionhub!, 'openPathIn');
+  return { ...view, place };
+}
+const labels = () => screen.getAllByRole('menuitem').map((item) => item.textContent.trim());
+
+describe('FileMenu', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    locations = [{ root, path: 'docs/plan.md' }];
+    openInEditor = vi.fn(() => null);
+    installBridge({
+      'files.locate': () => locations,
+      'files.openInEditor': () => openInEditor(),
+      'changes.get': () => changesView(),
+    });
+  });
+
+  it.each([
+    [link(), ['Read here', 'Open in editor', 'Show in folder']],
+    [link({ changed: true }), ['Read here', 'See in Changes', 'Open in editor', 'Show in folder']],
+    [
+      link({ path: 'out/report.html' }),
+      ['Read here', 'Open in browser', 'Open in editor', 'Show in folder'],
+    ],
+    [link({ path: 'chart.png' }), ['Open', 'Show in folder']],
+  ])('offers only the places that fit the file %#', async (file, expected) => {
+    await setup();
+    act(() => menu.show(file, at));
+    expect(labels()).toEqual(expected);
+  });
+
+  it('reads the file, or shows its changes at the line', async () => {
+    await setup();
+    const file = link({ changed: true, line: 12 });
+    act(() => menu.show(file, at));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Read here' }));
+    expect(read).toHaveBeenCalledWith({ path: `${root}/docs/plan.md`, line: 12 });
+    expect(screen.queryByRole('menu')).toBeNull();
+    act(() => menu.show(file, at));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'See in Changes' }));
+    expect(showChanges).toHaveBeenCalledWith(`${root}/docs/plan.md`, 12);
+  });
+
+  it('opens the browser and the folder at the full path', async () => {
+    const { place } = await setup();
+    const file = link({ path: 'out/report.html' });
+    act(() => menu.show(file, at));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Open in browser' }));
+    expect(place).toHaveBeenLastCalledWith('browser', `${root}/out/report.html`);
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    act(() => menu.show(file, at));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Show in folder' }));
+    expect(place).toHaveBeenLastCalledWith('folder', `${root}/out/report.html`);
+  });
+
+  it('opens a file outside the session in the editor through the app, at its line', async () => {
+    const { place } = await setup();
+    act(() => menu.show(link({ root: '/', path: 'notes.md', outside: true, line: 3 }), at));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Open in editor' }));
+    expect(place).toHaveBeenCalledWith('editor', '/notes.md', 3);
+    expect(openInEditor).not.toHaveBeenCalled();
+  });
+
+  it('stays open with the reason when a place fails', async () => {
+    openInEditor = () => {
+      throw new Error('the editor command is empty');
+    };
+    await setup();
+    act(() => menu.show(link(), at));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Open in editor' }));
+    expect(await screen.findByText('the editor command is empty')).toBeVisible();
+    expect(screen.getByRole('menu')).toBeVisible();
+  });
+
+  it('works with the keyboard, and gives the focus back on Escape', async () => {
+    await setup();
+    act(() => menu.show(link({ changed: true }), at));
+    expect(screen.getByRole('menuitem', { name: 'Read here' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'See in Changes' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Link' })).toHaveFocus();
+    act(() => menu.show(link({ changed: true }), at));
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(showChanges).toHaveBeenCalledOnce();
+  });
+
+  it('closes on a click outside', async () => {
+    await setup();
+    act(() => menu.show(link(), at));
+    await userEvent.click(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('counts a file as opened only once the owner chose a place', async () => {
+    await setup();
+    const onChosen = vi.fn();
+    await act(() => menu.showPath({ path: 'docs/plan.md', line: null }, at, onChosen));
+    expect(onChosen).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Read here' }));
+    expect(onChosen).toHaveBeenCalledOnce();
+  });
+
+  it('lets the reader say that a file is missing', async () => {
+    locations = [null];
+    await setup();
+    const file = { path: 'docs/gone.md', line: null };
+    await act(() => menu.showPath(file, at));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(read).toHaveBeenCalledWith(file);
+  });
+
+  it('opens no menu over a session that the owner went to in the meantime', async () => {
+    let answer!: (found: Array<FileLocation | null>) => void;
+    installBridge({
+      'files.locate': () => new Promise((resolve) => (answer = resolve)),
+      'changes.get': () => changesView(),
+    });
+    const view = await setup();
+    const shown = menu.showPath({ path: 'docs/plan.md', line: null }, at);
+    view.rerender(<Harness sessionId="s2" />);
+    await act(async () => {
+      answer([{ root, path: 'docs/plan.md' }]);
+      await shown;
+    });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('reads an outside file here, and leaves a file of the session to the caller', async () => {
+    await setup();
+    const inside = vi.fn();
+    await act(() => menu.readOutside('docs/plan.md', inside));
+    expect(inside).toHaveBeenCalledOnce();
+    locations = [{ root: '/home/me', path: 'notes.md', outside: true }];
+    await act(() => menu.readOutside('/home/me/notes.md', inside));
+    expect(read).toHaveBeenCalledWith({ path: '/home/me/notes.md', line: null });
+    expect(inside).toHaveBeenCalledOnce();
+  });
+});

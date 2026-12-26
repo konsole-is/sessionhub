@@ -742,6 +742,31 @@ describe('daemon over its socket', () => {
     ).toEqual([{ root: repo, path: 'restore.go' }, null]);
   });
 
+  it('locates and reads a text file outside the folders of the session when asked to', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    const notes = join(realpathSync(home), 'notes.md');
+    writeFileSync(notes, '# Notes');
+    expect(
+      await client.request('files.locate', {
+        sessionId,
+        paths: [notes, join(repo, 'restore.go'), home, join(home, 'gone.md')],
+        outside: true,
+      }),
+    ).toEqual([
+      { root: realpathSync(home), path: 'notes.md', outside: true },
+      { root: repo, path: 'restore.go' },
+      null,
+      null,
+    ]);
+    const read = (path: string) => client.request('files.readOutside', { sessionId, path });
+    expect(await read(notes)).toEqual({ content: '# Notes' });
+    await expect(read('notes.md')).rejects.toMatchObject({ code: 'invalid' });
+    await expect(read(join(home, 'gone.md'))).rejects.toMatchObject({ code: 'not_found' });
+    await expect(read(home)).rejects.toMatchObject({ code: 'not_found' });
+    writeFileSync(notes, Buffer.from([255]));
+    await expect(read(notes)).rejects.toThrow('UTF-8');
+  });
+
   it('types a comment into the agent with a reference it can answer', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });

@@ -95,6 +95,7 @@ const bridge: Bridge = {
   },
   openUrl: (url) => ipcRenderer.invoke(channels.openUrl, url),
   openPath: (path) => ipcRenderer.invoke(channels.openPath, path),
+  openPathIn: (place, path, line) => ipcRenderer.invoke(channels.openPathIn, place, path, line),
   openPanel: () => ipcRenderer.invoke(channels.openPanel),
   openMain: () => ipcRenderer.invoke(channels.openMain),
   appWindow: {

@@ -1008,13 +1008,17 @@ export class Daemon {
       'files.locate': async (params) => {
         if ('sessionId' in params) {
           const session = this.sessions.get(params.sessionId);
-          return this.changes.locate(session, session.cwd, params.paths);
+          return this.changes.locate(session, session.cwd, params.paths, params.outside);
         }
-        const { terminalId, paths } = params;
+        const { terminalId, paths, outside } = params;
         const terminal = this.store.getTerminal(terminalId);
         if (!terminal) throw new RpcError(`no terminal ${terminalId}`, 'not_found');
-        return this.changes.locate(this.sessions.get(terminal.sessionId), terminal.cwd, paths);
+        const session = this.sessions.get(terminal.sessionId);
+        return this.changes.locate(session, terminal.cwd, paths, outside);
       },
+      'files.readOutside': async ({ sessionId, path }) => ({
+        content: await this.changes.readOutside(this.sessions.get(sessionId), path),
+      }),
       'files.openInEditor': async ({ sessionId, root, path, line }) => (
         await this.openInEditor(sessionId, root, path, line),
         null

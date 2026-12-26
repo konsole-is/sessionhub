@@ -20,7 +20,7 @@ import type { FileRef } from './features/changes/FileNav.tsx';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import type { ViewMode } from './features/changes/FileView.tsx';
 
-import type { Artifact } from '@sessionhub/protocol';
+import type { ReadableFile } from './features/files/linked-file.ts';
 import { usesDesktopViewer } from '../shared/viewer.ts';
 import { bridge } from './api/bridge.ts';
 
@@ -256,12 +256,12 @@ export function useNavigation(route: Route) {
     (Entry['position'] & { source?: Element | null }) | null
   >(null);
   const [reading, setReading] = useState<{
-    file: Artifact;
+    file: ReadableFile;
     origin: Entry['position'];
     source: Element | null;
     sessionId: string | null;
   } | null>(null);
-  const open = useCallback((file: Artifact) => {
+  const open = useCallback((file: ReadableFile) => {
     if (!file.path) return;
     if (usesDesktopViewer(file.path)) {
       void bridge().openPath(file.path);

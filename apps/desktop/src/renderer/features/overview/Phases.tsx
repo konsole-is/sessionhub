@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  pathBelow,
   sessionPathKey,
   type ArtifactRequest,
   phaseLinks,
@@ -26,6 +27,8 @@ import { itemState, stateLabels } from '../git/git.ts';
 import git from '../git/Git.module.css';
 import { StepLinkRow } from './StepLinkRow.tsx';
 import { SharedFileContext } from './FilePage.tsx';
+import { clickPoint, FileMenuContext, type Point } from '../files/FileMenu.tsx';
+import { hasLinkKey, LINK_KEY } from '../../platform.ts';
 import styles from './Overview.module.css';
 import { basename } from '../../components/format.ts';
 
@@ -546,6 +549,7 @@ function repository(url: string) {
 
 export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLinkContext }) {
   const reader = useContext(SharedFileContext);
+  const menu = useContext(FileMenuContext);
   function openShared(file: Artifact, external = false) {
     markArtifactOpened(context.asked, file.id);
     if (external) return openArtifact(file);
@@ -559,6 +563,14 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
   let state: string | undefined;
   let inApp: (() => void) | undefined;
   let outside: (() => void) | undefined;
+  let choose: ((at: Point) => void) | undefined;
+  const chooseShared = (file: Artifact) =>
+    menu &&
+    ((at: Point) =>
+      void menu.showPath(file, at, () => {
+        markArtifactOpened(context.asked, file.id);
+        context.preservePhaseExpansion?.();
+      }));
   switch (link.kind) {
     case 'pr':
     case 'issue': {
@@ -590,6 +602,7 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       if (reader && artifact.path && artifact.kind === 'file') {
         inApp = () => openShared(artifact);
         outside = () => openShared(artifact, true);
+        choose = chooseShared(artifact) ?? undefined;
       }
       break;
     }
@@ -598,10 +611,15 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       icon = 'file';
       text = basename(path);
       const onOpen = context.onOpenFile;
-      inApp = onOpen ? () => onOpen(path) : undefined;
-      title = path;
       const { cwd } = context;
       const target = cwd ? sessionPathKey(cwd, path) : path;
+      const elsewhere =
+        menu && cwd && (path.startsWith('~/') || pathBelow(cwd, target) === null) ? menu : null;
+      if (onOpen)
+        inApp = () =>
+          elsewhere ? void elsewhere.readOutside(path, () => onOpen(path)) : onOpen(path);
+      if (menu) choose = (at) => void menu.showPath({ path, line: null }, at);
+      title = path;
       const matches =
         context.artifacts?.filter(
           (a) =>
@@ -611,6 +629,7 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       if (shared && reader) {
         inApp = () => openShared(shared);
         outside = () => openShared(shared, true);
+        choose = chooseShared(shared) ?? undefined;
       }
       break;
     }
@@ -626,6 +645,8 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
   }
   if (state && Object.hasOwn(stateLabels, state))
     title += ' · ' + stateLabels[state as keyof typeof stateLabels];
+  if (inApp && outside) title += '\nShift and a click open it outside the app.';
+  if (choose) title += `\n${LINK_KEY} and a click ask where to open it.`;
   const open = inApp ?? outside;
   return (
     <>
@@ -634,14 +655,15 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
         className={styles.phaseLink + ' ' + git.stateColor}
         data-phase-control
         href={href ?? '#'}
-        title={inApp && outside ? `${title}\nShift and a click open it outside the app.` : title}
+        title={title}
         data-kind={link.kind}
         data-pr-state={state}
         data-state={state}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (event.shiftKey && outside) outside();
+          if (choose && hasLinkKey(event)) choose(clickPoint(event));
+          else if (event.shiftKey && outside) outside();
           else open?.();
         }}
       >

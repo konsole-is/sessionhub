@@ -100,6 +100,7 @@ export function installBridge(handlers: Handlers = {}) {
     openUrl,
     revealProjectFile: async () => {},
     openPath: async () => {},
+    openPathIn: async () => {},
     openPanel: async () => {},
     openMain,
     appWindow,

@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { openInEditor, openTarget, projectReference } from './open-path.ts';
+import { browserAddress, openInEditor, openTarget, projectReference } from './open-path.ts';
 
 const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
@@ -118,6 +118,20 @@ describe('openAction', () => {
 
   it('reports a path that does not exist', () => {
     expect(openAction(join(dir, 'gone.txt'))).toBe('missing');
+  });
+});
+
+describe('browserAddress', () => {
+  it('gives a file URL for an HTML file, with each special character escaped', () => {
+    const address = browserAddress(file('my report #1.HTML'))!;
+    expect(address).toMatch(/^file:\/\/\/.*my%20report%20%231\.HTML$/);
+  });
+
+  it('refuses other files, folders, missing files and an HTML name that links elsewhere', () => {
+    const link = join(dir, 'link.html');
+    symlinkSync(file('run.sh.txt'), link);
+    for (const path of [file('notes-2.md'), folder('site.html'), join(dir, 'gone.html'), link])
+      expect(browserAddress(path)).toBeNull();
   });
 });
 

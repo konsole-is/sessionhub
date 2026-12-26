@@ -287,8 +287,8 @@ export function AgentRequest({
                   key={id}
                   size="sm"
                   title={artifact.path ?? artifact.url ?? artifact.title}
-                  onClick={() => {
-                    markArtifactOpened(asked, id);
+                  onClick={(event) => {
+                    const mark = () => markArtifactOpened(asked, id);
                     const url = artifact.url;
                     const tracked =
                       url &&
@@ -297,8 +297,10 @@ export function AgentRequest({
                       (artifact.kind === 'pr' || artifact.kind === 'issue')
                         ? gitItems?.find((item) => linkKey(item.url) === linkKey(url))
                         : undefined;
-                    if (tracked && onOpenGit) onOpenGit({ url: tracked.url });
-                    else void open(artifact);
+                    if (tracked && onOpenGit) {
+                      mark();
+                      onOpenGit({ url: tracked.url });
+                    } else void open(artifact, event, mark);
                   }}
                 >
                   {artifact.title}

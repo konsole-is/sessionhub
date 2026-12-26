@@ -30,14 +30,14 @@ import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { themeSettingsSchema, type Theme, type ThemeSettings } from '@sessionhub/protocol/themes';
-import { channels } from '../shared/bridge.ts';
+import { channels, type OpenPlace } from '../shared/bridge.ts';
 import { trayView } from '../shared/tray-view.ts';
 import { CloseWindow, OnceNotice } from './close-window.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { openInEditor, openTarget, projectReference } from './open-path.ts';
+import { browserAddress, openInEditor, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { lookAgain } from './look-again.ts';
 import { restartDaemon } from './restart-daemon.ts';
@@ -483,21 +483,37 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   handle(channels.openUrl, async (_event, url: string) => {
     if (/^https?:\/\//.test(url)) await shell.openExternal(url);
   });
+  const editFile = async (page: number, path: string, line?: number) => {
+    try {
+      const { editor } = await connection.request('config.get', {}, page);
+      await openInEditor(editor, path, pathReady, line);
+    } catch (error) {
+      dialog.showErrorBox('Could not open the editor', String(error));
+    }
+  };
   // A path comes from an agent, through the renderer. Showing a file that would run in
   // its folder keeps it one click away and runs nothing.
   handle(channels.openPath, async (event, path: string) => {
     if (typeof path !== 'string' || !isAbsolute(path)) return;
     const target = openTarget(path);
-    if (target?.action === 'edit') {
-      try {
-        const { editor } = await connection.request('config.get', {}, event.sender.id);
-        await openInEditor(editor, target.path, pathReady);
-      } catch (error) {
-        dialog.showErrorBox('Could not open the editor', String(error));
-      }
-    } else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
+    if (target?.action === 'edit') await editFile(event.sender.id, target.path);
+    else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
     else if (target?.action === 'open') await shell.openPath(target.path);
   });
+  handle(
+    channels.openPathIn,
+    async (event, place: OpenPlace, path: string, line: number | undefined) => {
+      if (typeof path !== 'string' || !isAbsolute(path)) return;
+      if (place === 'folder') shell.showItemInFolder(path);
+      else if (place === 'editor')
+        await editFile(event.sender.id, path, Number.isInteger(line) ? line : 1);
+      else if (place === 'browser') {
+        const address = browserAddress(path);
+        if (address) await shell.openExternal(address);
+        else dialog.showErrorBox('Could not open the browser', `${path} is not an HTML file.`);
+      }
+    },
+  );
   handle(channels.openPanel, () => showPanel());
   handle(channels.openMain, () => void showMain());
   // The minimize and the maximize of the title bar go through the window, so the

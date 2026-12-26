@@ -9,53 +9,85 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import type { Artifact } from '@sessionhub/protocol';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SectionId } from '@sessionhub/protocol/themes';
 import { bridge, request } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { basename } from '../../components/format.ts';
 import { useTokens } from '../changes/highlight.ts';
+import {
+  fileChoices,
+  findFile,
+  fullPath,
+  isMarkdownFile,
+  type ReadableFile,
+} from '../files/linked-file.ts';
 import { Markdown } from './Markdown.tsx';
 import styles from './FilePage.module.css';
 
 export const SharedFileContext = createContext<{
-  open: (file: Artifact) => void;
-  file: Artifact | null;
+  open: (file: ReadableFile) => void;
+  file: ReadableFile | null;
   source: Element | null;
 } | null>(null);
 
-async function loadContent(sessionId: string, file: Artifact) {
-  if (file.savedCopy)
+async function loadContent(sessionId: string, file: ReadableFile) {
+  if ('savedCopy' in file && file.savedCopy)
     return (await request('artifacts.readCopy', { sessionId: file.sessionId, id: file.id }))
       .content;
-  const [location] = await request('files.locate', { sessionId, paths: [file.path!] });
-  if (!location)
-    throw new Error('File unavailable. It may have moved or be outside the session folders.');
-  const { content } = await request('files.read', { sessionId, ...location, requireUtf8: true });
+  const [location] = await request('files.locate', {
+    sessionId,
+    paths: [file.path!],
+    outside: true,
+  });
+  if (!location) throw new Error('File unavailable. It may have moved.');
+  const { root, path, outside } = location;
+  const { content } = outside
+    ? await request('files.readOutside', { sessionId, path: fullPath(location) })
+    : await request('files.read', { sessionId, root, path, requireUtf8: true });
   return content;
 }
-async function readSharedFile(sessionId: string, file: Artifact) {
+async function readSharedFile(sessionId: string, file: ReadableFile) {
   const content = await loadContent(sessionId, file);
   if (content.length > 512000) throw new Error('This file is too large to preview.');
   if (content.includes('\0')) throw new Error('Preview requires a UTF-8 text file.');
   return content;
 }
 
-function Source({ text, path }: { text: string; path: string }) {
+function Source({ text, path, line }: { text: string; path: string; line?: number | null }) {
   const tokens = useTokens(text, path);
+  const target = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    target.current?.scrollIntoView?.({ block: 'center' });
+  }, [line, text]);
+  const code = tokens
+    ? tokens.map((parts) =>
+        parts.map((token, j) => (
+          <span key={j} style={{ color: token.color }}>
+            {token.content}
+          </span>
+        )),
+      )
+    : line
+      ? text.split('\n')
+      : null;
   return (
     <pre>
       <code>
-        {tokens
-          ? tokens.map((line, i) => (
+        {code
+          ? code.map((content, i) => (
               <Fragment key={i}>
                 {i > 0 && '\n'}
-                {line.map((token, j) => (
-                  <span key={j} style={{ color: token.color }}>
-                    {token.content}
+                {i + 1 === line ? (
+                  <span ref={target} className={styles.target}>
+                    {content}
                   </span>
-                ))}
+                ) : (
+                  content
+                )}
               </Fragment>
             ))
           : text}
@@ -159,19 +191,71 @@ function indexHeadings(article: HTMLElement) {
   return headings;
 }
 
+/** Buttons for the other places where the file can open. */
+function FileActions({
+  sessionId,
+  path,
+  line,
+  onShowChanges,
+}: {
+  sessionId: string;
+  path: string;
+  line: number | null;
+  onShowChanges: (path: string, line?: number) => void;
+}) {
+  const client = useQueryClient();
+  const action = useAction();
+  const { data: file } = useQuery({
+    queryKey: ['file-link', sessionId, path, line],
+    queryFn: () => findFile(client, sessionId, path, line),
+    gcTime: 0,
+  });
+  if (file === undefined) return null;
+  if (file === null) return <OpenExternally path={path} />;
+  return (
+    <div className={styles.actions}>
+      {fileChoices(file, { sessionId, showChanges: onShowChanges }).map((choice) => (
+        <Button
+          key={choice.id}
+          size="sm"
+          variant={choice.id === 'browser' ? 'primary' : 'default'}
+          aria-disabled={action.busy}
+          onClick={() => void action.run(async () => choice.run())}
+        >
+          <Icon name={choice.icon} size={13} /> {choice.label}
+        </Button>
+      ))}
+      <ErrorText error={action.error} />
+    </div>
+  );
+}
+
+function OpenExternally({ path }: { path: string }) {
+  return (
+    <Button size="sm" onClick={() => void bridge().openPath(path)}>
+      Open externally
+    </Button>
+  );
+}
+
 export function FilePage({
   file,
   sessionId,
+  onShowChanges,
   onClose,
 }: {
-  file: Artifact;
+  file: ReadableFile;
   sessionId: string;
+  /** Opens the Changes tab at the file, in place of the reader. */
+  onShowChanges: (path: string, line?: number) => void;
   onClose: () => void;
 }) {
   const path = file.path!;
-  const name = file.savedCopy ? file.title : basename(path);
+  const artifact = 'id' in file ? file : null;
+  const line = 'line' in file ? file.line : null;
+  const name = artifact?.savedCopy ? artifact.title : basename(path);
   const { data, error } = useQuery({
-    queryKey: ['shared-file', sessionId, file.id, path],
+    queryKey: ['shared-file', sessionId, artifact?.id ?? null, path],
     queryFn: () => readSharedFile(sessionId, file),
     retry: false,
     gcTime: 0,
@@ -182,9 +266,20 @@ export function FilePage({
       section="overview"
       name={name}
       path={path}
+      line={line}
+      showPath
       data={data}
       error={error}
       onClose={onClose}
+      actions={
+        <FileActions
+          key={path}
+          sessionId={sessionId}
+          path={path}
+          line={line}
+          onShowChanges={onShowChanges}
+        />
+      }
     />
   );
 }
@@ -199,6 +294,9 @@ export function FileReader({
   onClose,
   children,
   scrollRef,
+  line,
+  showPath = false,
+  actions,
 }: {
   section?: SectionId;
   name: string;
@@ -208,6 +306,12 @@ export function FileReader({
   onClose: () => void;
   children?: ReactNode;
   scrollRef?: RefObject<HTMLDivElement | null>;
+  /** The line of a source file to scroll to. */
+  line?: number | null;
+  /** Shows the path under the name, for a file that can be anywhere on the computer. */
+  showPath?: boolean;
+  /** Replaces the button that opens the file outside the app. */
+  actions?: ReactNode;
 }) {
   const localScroll = useRef<HTMLDivElement>(null);
   const scroll = scrollRef ?? localScroll;
@@ -222,12 +326,11 @@ export function FileReader({
   return (
     <main data-section={section} className={styles.reader} aria-label="File reader">
       <header className={styles.bar}>
-        <div title={path}>{name}</div>
-        {path && (
-          <Button size="sm" onClick={() => void bridge().openPath(path)}>
-            Open externally
-          </Button>
-        )}
+        <div title={path} className={styles.name}>
+          {name}
+          {showPath && <div className={styles.path}>{path}</div>}
+        </div>
+        {actions ?? (path && <OpenExternally path={path} />)}
         <Button
           size="sm"
           shortcut="Esc"
@@ -257,10 +360,10 @@ export function FileReader({
               'Loading…'
             ) : data === null ? null : !data ? (
               'This file is empty.'
-            ) : /\.(md|markdown|mdx)$/i.test(name) ? (
+            ) : isMarkdownFile(name) ? (
               <MarkdownPreview text={data} />
             ) : (
-              <Source text={data} path={path ?? name} />
+              <Source text={data} path={path ?? name} line={line ?? null} />
             )}
           </article>
           {sections.length > 1 && (
