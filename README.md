@@ -39,7 +39,7 @@ To keep an original sketch for reference, open the project's **Artifacts** tab a
 
 ## Themes
 
-Open **Settings** > **Themes** to change how sessionhub looks. Each theme shows a small picture of the app. Click **Apply** to change every window at once. Christmas has snow and other moving drawings. Turn off **Animate themes** to hide the drawings of every theme.
+Open **Settings** > **Themes** to change how sessionhub looks. Each theme shows a small picture of the app. Click **Apply** to change every window at once. Octopus's Garden and Christmas have moving drawings, such as fish and snow. Turn off **Animate themes** to hide the drawings of every theme.
 
 To make a theme of your own, click **Customize** on a theme. Pick a section of the app, such as the sidebar, and change its colors, borders, corners or fonts. The sample shows each change, and the app stays as it is until you click **Save and apply**. You can save up to five themes, and edit or delete them on the same page.
 

@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { token } from '../../styles/tokens.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { themeCss } from './css.ts';
+import { builtInDrawings } from './drawings.ts';
 import { ThemeSample } from './ThemeSample.tsx';
 import { onThemeChange, ThemeStyles } from './ThemeStyles.tsx';
 
@@ -46,6 +47,14 @@ describe('ThemeStyles', () => {
 });
 
 describe('themeCss', () => {
+  it.each(
+    builtInThemes.flatMap(({ name, scenes = [] }) =>
+      scenes.map(({ drawing }) => [drawing, name] as const),
+    ),
+  )('comes with the drawing %s of %s', (drawing) => {
+    expect(Object.keys(builtInDrawings)).toContain(drawing);
+  });
+
   it('shows drawings only to a person who did not ask for less motion', () => {
     const drawings = themeCss(christmas)
       .split('\n')
@@ -79,6 +88,15 @@ describe('themeCss', () => {
       { sections: sectionIds.filter((id) => !['git', 'sidebar'].includes(id)), titles: ['rain'] },
       { sections: ['sidebar', 'git'], titles: ['rain', 'fog'] },
     ]);
+  });
+
+  it('gives the session list a backdrop that covers the drawing at the bottom of the sidebar', () => {
+    const rule = themeCss(christmas)
+      .split('\n')
+      .find((line) => line.includes('--list-backdrop'));
+    const { height, offset } = christmas.scenes!.find(({ place }) => place === 'bottom')!;
+    expect(Number(rule!.match(/100% (\d+)px/)![1])).toBeGreaterThan(height! + offset!);
+    expect(themeCss(midnight)).not.toContain('--list-backdrop');
   });
 
   it('draws the arrow of a select in a text color of each place', () => {

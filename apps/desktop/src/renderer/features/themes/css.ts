@@ -1,4 +1,5 @@
 import {
+  lookOf,
   resolveTheme,
   sectionIds,
   type Place,
@@ -27,6 +28,27 @@ function layer({ place, height = 100, offset = 0 }: Scene, picture: string): str
   return `${picture} 0 calc(100% - ${offset}px)/100% ${height}px no-repeat`;
 }
 
+const FADE = 60;
+
+/**
+ * The backdrop of the session list. It covers the drawing at the bottom of the sidebar, because the
+ * text of a long list is hard to read on a bright one. It is fixed to the window, whose bottom edge
+ * is the one of the sidebar, so it stays over the drawing while the list scrolls.
+ */
+function listBackdropCss(theme: Theme, scope: string, scenes: Scene[]): string[] {
+  const tops = scenes
+    .filter(({ sections, place }) => place === 'bottom' && sections.includes('sidebar'))
+    .map(({ height = 100, offset = 0 }) => height + offset);
+  if (!tops.length) return [];
+  const { background } = lookOf(theme, 'sidebar');
+  const color = typeof background === 'string' ? background : background.stops.at(-1)!;
+  const fill = `linear-gradient(to top,${color} calc(100% - ${FADE}px),transparent)`;
+  const place = `0 100%/100% ${Math.max(...tops) + FADE}px no-repeat fixed`;
+  return [
+    `@media (prefers-reduced-motion: no-preference){${scope} [data-section='sidebar']{--list-backdrop:${fill} ${place}}}`,
+  ];
+}
+
 /** The drawings of a theme. Nothing shows for a person who asks the system for less motion. */
 function sceneCss(theme: Theme, scope: string, drawings: Record<string, string>): string[] {
   const known = { ...drawings, ...builtInDrawings };
@@ -41,11 +63,12 @@ function sceneCss(theme: Theme, scope: string, drawings: Record<string, string>)
     scenes.flatMap(({ sections }, index) => (sections.includes(id) ? [index] : [])).join(),
   );
   alike.delete('');
-  return [...alike].map(([shown, ids]) => {
+  const rules = [...alike].map(([shown, ids]) => {
     const selector = ids.map((id) => `${scope} [data-section='${id}']`).join(',');
     const background = [...shown.split(',').map((index) => layers[Number(index)]), 'var(--ground)'];
     return `@media (prefers-reduced-motion: no-preference){${selector}{background:${background.join(',')}}}`;
   });
+  return [...rules, ...listBackdropCss(theme, scope, scenes)];
 }
 
 /**
