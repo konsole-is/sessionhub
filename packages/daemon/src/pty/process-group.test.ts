@@ -20,6 +20,16 @@ describe.skipIf(process.platform === 'win32')('foregroundGroupsFromPs', () => {
     expect(await foregroundGroupsFromPs([10, 20, 30])).toEqual(new Map([[10, 12]]));
   });
 
+  it('gives no group and no failure when ps finds no process', async () => {
+    fakePs('exit 1');
+    expect(await foregroundGroupsFromPs([10])).toEqual(new Map());
+  });
+
+  it('gives null when ps reports an error', async () => {
+    fakePs("echo 'ps: cannot read the processes' >&2; exit 1");
+    expect(await foregroundGroupsFromPs([10])).toBeNull();
+  });
+
   it('gives null when ps does not answer in time', async () => {
     fakePs('exec sleep 10');
     expect(await foregroundGroupsFromPs([10])).toBeNull();

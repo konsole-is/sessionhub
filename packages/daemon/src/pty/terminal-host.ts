@@ -352,13 +352,15 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   async refreshForeground(): Promise<void> {
     const read = this.readGroups;
     if (!read) return;
-    const number = ++this.groupsReads;
-    const shells = [...this.running].map(([id, entry]) => [id, entry.process.pid] as const);
+    let number = 0;
+    let shells: (readonly [string, number])[] = [];
+    let groups: Map<number, number> | null = null;
     this.groupsReading = true;
-    let groups: Map<number, number> | null = shells.length ? null : new Map();
     try {
       for (let attempt = 0; !groups && attempt < GROUPS_READ_ATTEMPTS; attempt++) {
-        groups = await read(shells.map(([, pid]) => pid));
+        number = ++this.groupsReads;
+        shells = [...this.running].map(([id, entry]) => [id, entry.process.pid] as const);
+        groups = shells.length ? await read(shells.map(([, pid]) => pid)) : new Map();
         // A read that started earlier can end later.
         if (number < this.groupsApplied) return;
       }

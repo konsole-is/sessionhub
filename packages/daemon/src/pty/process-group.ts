@@ -26,9 +26,9 @@ export const foregroundGroupsFromPs: ForegroundGroupReader = (pids) =>
       'ps',
       ['-o', 'pid=,tpgid=', '-p', pids.join(',')],
       { timeout: 1000, killSignal: 'SIGKILL' },
-      (error, stdout) => {
-        // ps also exits with an error code when a process does not exist. That is an answer.
-        if (error && (error.killed || typeof error.code !== 'number')) {
+      (error, stdout, stderr) => {
+        // ps also exits with an error code, but prints no error, when a process does not exist.
+        if (error && (error.killed || typeof error.code !== 'number' || String(stderr).trim())) {
           resolve(null);
           return;
         }

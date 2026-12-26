@@ -450,6 +450,43 @@ describe('TerminalHost', () => {
     expect(host.runsJob('agent-1')).toBeNull();
   });
 
+  it('keeps a repeated read when a read that started before it ends later', async () => {
+    const pending: Array<(groups: Map<number, number> | null) => void> = [];
+    const asked: number[][] = [];
+    const host = new TerminalHost({
+      readForegroundGroups: (pids) => {
+        asked.push(pids);
+        return new Promise((resolve) => pending.push(resolve));
+      },
+    });
+    const options = { shell: '/bin/sh', args: [], cwd: '/', env: {} };
+    host.spawn({ ...options, id: 'agent-1' });
+    const first = host.pid('agent-1')!;
+    const repeated = host.refreshForeground();
+    host.spawn({ ...options, id: 'agent-2' });
+    const second = host.pid('agent-2')!;
+    const other = host.refreshForeground();
+    pending[0]!(null);
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
+    expect(asked[2]).toEqual([first, second]);
+    // Both agents exited before the repeated read.
+    pending[2]!(
+      new Map([
+        [first, first],
+        [second, second],
+      ]),
+    );
+    await repeated;
+    pending[1]!(
+      new Map([
+        [first, first + 1],
+        [second, second + 1],
+      ]),
+    );
+    await other;
+    expect([host.runsJob('agent-1'), host.runsJob('agent-2')]).toEqual([false, false]);
+  });
+
   it('keeps the newer read when an older read ends later', async () => {
     const pending: Array<(groups: Map<number, number>) => void> = [];
     const host = new TerminalHost({
