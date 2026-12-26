@@ -2,11 +2,23 @@ import { useQueries, type QueryClient } from '@tanstack/react-query';
 import type { Theme } from '@sessionhub/protocol/themes';
 import { request } from '../../api/bridge.ts';
 import lights from './drawings/lights.svg?raw';
+import ocean from './drawings/ocean.svg?raw';
+import octopus from './drawings/octopus.svg?raw';
+import reef from './drawings/reef.svg?raw';
 import santa from './drawings/santa.svg?raw';
 import snow from './drawings/snow.svg?raw';
+import waves from './drawings/waves.svg?raw';
 
 /** The SVG text of each drawing of the built-in themes, by its name in `Scene.drawing`. */
-export const builtInDrawings: Record<string, string> = { lights, santa, snow };
+export const builtInDrawings: Record<string, string> = {
+  lights,
+  ocean,
+  octopus,
+  reef,
+  santa,
+  snow,
+  waves,
+};
 
 const DRAWING = 'theme-drawing';
 

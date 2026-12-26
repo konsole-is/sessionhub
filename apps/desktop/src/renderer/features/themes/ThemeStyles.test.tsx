@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { token } from '../../styles/tokens.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { themeCss } from './css.ts';
+import { builtInDrawings } from './drawings.ts';
 import { ThemeSample } from './ThemeSample.tsx';
 import { onThemeChange, ThemeStyles } from './ThemeStyles.tsx';
 
@@ -46,6 +47,14 @@ describe('ThemeStyles', () => {
 });
 
 describe('themeCss', () => {
+  it.each(
+    builtInThemes.flatMap(({ name, scenes = [] }) =>
+      scenes.map(({ drawing }) => [drawing, name] as const),
+    ),
+  )('comes with the drawing %s of %s', (drawing) => {
+    expect(Object.keys(builtInDrawings)).toContain(drawing);
+  });
+
   it('shows drawings only to a person who did not ask for less motion', () => {
     const drawings = themeCss(christmas)
       .split('\n')

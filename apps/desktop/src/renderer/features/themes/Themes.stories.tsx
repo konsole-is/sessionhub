@@ -23,4 +23,5 @@ export const Daylight: Story = { parameters: { theme: 'daylight' } };
 export const Neon: Story = { parameters: { theme: 'neon' } };
 export const Phosphor: Story = { parameters: { theme: 'phosphor' } };
 export const Ember: Story = { parameters: { theme: 'ember' } };
+export const OctopusGarden: Story = { parameters: { theme: 'octopus-garden' } };
 export const Christmas: Story = { parameters: { theme: 'christmas' } };
