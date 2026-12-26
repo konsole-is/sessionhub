@@ -315,8 +315,8 @@ interface GroupProps {
   onEnter: (file: FileRef) => void;
   fileBadge?: (file: FileRef) => ReactNode;
   totals: boolean;
-  /** The section follows the heading that merged and closed pull requests share. */
-  finished: boolean;
+  /** The section shows nothing, and remembers whether it is open. */
+  hidden: boolean;
   /** A new number asks the groups to show the file on screen. */
   reveal: number;
 }
@@ -500,12 +500,10 @@ function PullRequestSection(props: GroupProps) {
   const held = heldPath(selected, workspace, files);
   // Kept, so that the section stays open when its files land on the base branch.
   const [startsOpen] = useState(held !== null && waits);
-  // The shared heading only opens to show its sections, so the file on screen shows with them.
-  const [shows] = useState(props.finished ? 1 : 0);
-  const asked = props.reveal + shows;
-  const [open, setOpen] = useGroupOpen(startsOpen, done, held, asked);
+  const [open, setOpen] = useGroupOpen(startsOpen, done, held, props.reveal);
   const [reveal, setReveal] = useState(open ? 0 : 1);
-  if (!open && reveal === 0) setReveal(1);
+  if ((!open || props.hidden) && reveal === 0) setReveal(1);
+  if (props.hidden) return null;
   const next = nextInFolder(workspace);
   const onTitle = () => {
     if (open) return setOpen(false);
@@ -545,7 +543,7 @@ function PullRequestSection(props: GroupProps) {
             change={change}
             {...props}
             underHeading
-            reveal={asked + reveal}
+            reveal={props.reveal + reveal}
           />
         ))}
       </ul>
@@ -847,7 +845,7 @@ export function FileNav({
       onSelect,
       onEnter,
       totals,
-      finished: grouped.includes(workspace),
+      hidden: !groupOpen && grouped.includes(workspace),
       reveal,
       ...(fileBadge ? { fileBadge } : {}),
     };
@@ -884,7 +882,7 @@ export function FileNav({
               onOpen={setGroupOpen}
             />
           ),
-          ...(groupOpen ? grouped.map(section) : []),
+          ...grouped.map(section),
         ]}
       </div>
     </nav>

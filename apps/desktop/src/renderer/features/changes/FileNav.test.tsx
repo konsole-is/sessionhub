@@ -601,23 +601,44 @@ describe('FileNav', () => {
       });
 
       it('keep the file on screen in view when the last open pull request merges', () => {
-        const list = (state: 'open' | 'merged') => {
+        const list = (state: 'open' | 'merged', selected: FileRef) => {
           const last = finished(9, 'merged', [file('last.go')]);
           return (
             <FileNav
               byPullRequest
               workspaces={[...both, { ...last, pullRequest: { ...last.pullRequest!, state } }]}
               threads={[]}
-              selected={{ root: '/pr-3', path: 'names.go' }}
+              selected={selected}
               onSelect={vi.fn()}
             />
           );
         };
-        const { rerender } = render(list('open'));
+        const { rerender } = render(list('open', { root: '/pr-9', path: 'last.go' }));
+        const names = { root: '/pr-3', path: 'names.go' };
+        rerender(list('open', names));
         expect(fileButton('names\\.go')).toHaveAttribute('aria-current', 'true');
-        rerender(list('merged'));
+        rerender(list('merged', names));
         expect(groupNames()).toEqual(['Finish 3', 'Finish 4', 'Finish 9']);
         expect(fileButton('names\\.go')).toHaveAttribute('aria-current', 'true');
+      });
+
+      it('keep what the owner opened in them while their heading is folded', async () => {
+        const list = (state: 'open' | 'merged') => {
+          const joins = finished(5, 'closed', [file('joins.go')]);
+          return [both[0]!, { ...joins, pullRequest: { ...joins.pullRequest!, state } }, retries()];
+        };
+        const { rerender } = render(<List workspaces={list('open')} />);
+        const user = userEvent.setup();
+        await user.click(name('Unfold Finish 3'));
+        expect(fileButton('names\\.go')).toBeInTheDocument();
+        rerender(<List workspaces={list('merged')} />);
+        expect(fileButton('names\\.go')).not.toBeInTheDocument();
+        await user.click(name('2 merged'));
+        expect(fileButton('names\\.go')).toBeInTheDocument();
+        expect(fileButton('joins\\.go')).not.toBeInTheDocument();
+        await user.click(name('2 merged'));
+        await user.click(name('2 merged'));
+        expect(fileButton('names\\.go')).toBeInTheDocument();
       });
 
       it('take the focus at the first of them with Enter, and give it back with Shift Up', async () => {
