@@ -1,3 +1,4 @@
+import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import {
   AUTO_FIX_MESSAGE_LIMIT,
@@ -237,6 +238,7 @@ export class CiSender {
       sessions
         .deliverToAgent(sessionId, text, {
           label: { from: 'sessionhub', purpose: ENDED_PURPOSE },
+          expireOnRestart: true,
           ready,
         })
         .then((sent) => {
@@ -352,7 +354,8 @@ export class CiSender {
       return;
     }
     let due = this.stillDue(results);
-    if (sessions.gemini.ownsSession(session.id)) {
+    const gemini = sessions.gemini.ownsSession(session.id);
+    if (gemini) {
       // Each PR refreshes independently after a restart.
       const previous = sessions.geminiMessages.pendingCi(session.id);
       const replay = due.find(
@@ -381,6 +384,14 @@ export class CiSender {
     const batch = due.slice(0, first.length);
     const instructions = withOpenQuestion(settings.ciInstructions, now);
     const [text] = ciMessages(first, instructions);
+    const label = { from: 'sessionhub', purpose: CI_PURPOSE } as const;
+    if (gemini && !fitsGeminiMessage(text!, label)) {
+      const entry = batch[0]!;
+      this.ready.delete(entry.key);
+      this.options.reviews.ciTooLong(entry);
+      this.again = true;
+      return;
+    }
     // A draft or a failed inbox can delay typing until after a new turn or push.
     const currentBatch = () => {
       if (this.stopped) return false;
@@ -402,7 +413,7 @@ export class CiSender {
     this.queued.add(session.id);
     void sessions
       .deliverToAgent(session.id, text!, {
-        label: { from: 'sessionhub', purpose: CI_PURPOSE },
+        label,
         ciResult: resultId(batch[0]!),
         ready: () => {
           if (!currentBatch()) return false;

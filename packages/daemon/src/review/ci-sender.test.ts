@@ -366,7 +366,8 @@ describe('CiSender', () => {
   });
 
   it('tells a session that waits when its pull request merges, once', async () => {
-    const { store, sender, settle, typed, activity } = await setup();
+    const { store, sender, settle, typed, activity, sessions } = await setup();
+    const deliver = vi.spyOn(sessions, 'deliverToAgent');
     await settle({ 5: ciRead(passing) });
     await sender.run();
     store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
@@ -375,6 +376,7 @@ describe('CiSender', () => {
     await sender.run();
     await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
     expect(typed().match(/acme\/widgets #5 was merged\./g)).toHaveLength(1);
+    expect(deliver.mock.calls.at(-1)?.[2].expireOnRestart).toBe(true);
   });
 
   it('keeps a merge until the working agent can take input', async () => {
@@ -1009,4 +1011,20 @@ it('keeps Gemini results due until the first hook after restart', async () => {
   store.updateSession('A', { hooksSeen: true });
   await sender.run();
   expect(deliver).toHaveBeenCalledOnce();
+});
+
+it('alerts the owner about an oversized Gemini result and sends the next PR', async () => {
+  const { sessions, store, settle, sender, activity, code } = await setup([5, 6]);
+  vi.spyOn(code, 'checkLog').mockResolvedValue('lint failed');
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(false);
+  const failed = Array.from({ length: 80 }, (_, i) =>
+    run('lint-' + i, 'FAILURE', 'job-' + i + 'a'.repeat(1400)),
+  );
+  await settle({ 5: ciRead(failed), 6: ciRead(passing) });
+  await sender.run();
+  expect(store.ciResult(key(5))?.status).toBe('dropped');
+  expect(activity().some((line) => line.includes('#5') && line.includes('too long'))).toBe(true);
+  expect(store.getSession('A')?.state).toBe('needs_you');
+  expect(deliver.mock.calls.map((call) => call[2].ciResult?.key)).toEqual([key(6)]);
 });

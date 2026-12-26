@@ -15,6 +15,7 @@ interface Message {
   texts: string[];
   label: MessageLabel;
   guarded: boolean;
+  expireOnRestart?: boolean | undefined;
   ciResult?: SendOptions['ciResult'];
   projectNote?: ReturnType<NonNullable<SendOptions['projectNote']>>;
   autoFix?: Array<{ id: number; pending: PendingComment; head: string | null | undefined }>;
@@ -107,11 +108,16 @@ export class GeminiQueue {
   private expired(message: Message) {
     const listener = this.listeners.get(message.id);
     if (listener) return !!listener.options.signal?.aborted;
-    return message.label.from !== 'sessionhub' && this.missingChecks(message);
+    return (
+      (message.expireOnRestart || message.label.from !== 'sessionhub') &&
+      this.missingChecks(message)
+    );
   }
 
   private needsProducer(message: Message) {
-    return message.label.from === 'sessionhub' && this.missingChecks(message);
+    return (
+      !message.expireOnRestart && message.label.from === 'sessionhub' && this.missingChecks(message)
+    );
   }
 
   private missingChecks(message: Message) {
@@ -206,6 +212,7 @@ export class GeminiQueue {
         texts,
         label,
         guarded,
+        expireOnRestart: options.expireOnRestart,
         ciResult: options.ciResult,
         conversationId: session.agentSessionId,
         attempted: false,

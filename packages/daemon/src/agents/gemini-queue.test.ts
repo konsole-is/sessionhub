@@ -703,7 +703,7 @@ it.each([true, false])(
   },
 );
 
-it.each(['session', 'owner'] as const)(
+it.each(['session', 'owner', 'sessionhub'] as const)(
   'rechecks an interrupted %s handoff after restart',
   async (from) => {
     for (const result of ['accepted', 'uncertain', 'waiting']) {
@@ -711,7 +711,16 @@ it.each(['session', 'owner'] as const)(
       if (result === 'waiting') switchTo('fork');
       send.mockResolvedValueOnce(false);
       const old = queue.enqueue(sessionId, 'from parent', {
-        label: { from, purpose: from === 'owner' ? 'answer' : 'a message between sessions' },
+        label: {
+          from,
+          purpose:
+            from === 'sessionhub'
+              ? 'the end of a pull request'
+              : from === 'owner'
+                ? 'answer'
+                : 'a message between sessions',
+        },
+        expireOnRestart: from === 'sessionhub',
         ...(from === 'session' && { signal: new AbortController().signal, beforeSubmit: vi.fn() }),
         ready: () => true,
       });

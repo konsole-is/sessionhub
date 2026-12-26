@@ -724,6 +724,14 @@ export class ReviewService {
     return false;
   }
 
+  ciTooLong({ sessionId, ref, record, key, result }: DueCiResult): void {
+    this.store.setCiResultStatus(key, 'dropped', record);
+    const text = `Checks on #${ref.number} ${result.outcome}. The result was too long for Gemini.`;
+    this.store.addActivity(sessionId, text, 'attention');
+    if (result.outcome === 'failed') this.askOwner(sessionId, text);
+    overviewChanged(this.notifier, this.store, sessionId);
+  }
+
   /**
    * The pull requests that reads found merged or closed since the last call, each once, with
    * the session that owned it then. Forgotten when the daemon stops.
@@ -1138,7 +1146,7 @@ export class ReviewService {
       const told = this.store.ciResult(member.key);
       if (told?.commit !== detail.headRefOid || told.status === 'due') return null;
       // Until a turn ends after the result, the agent still has to act on it.
-      if (since <= told.foundAt) return null;
+      if (told.status === 'sent' && since <= told.foundAt) return null;
     }
     const what = failed.length === 1 ? failed[0]!.name : `${failed.length} checks`;
     return `${member.ref.repo} #${member.ref.number}: ${what} failed`;

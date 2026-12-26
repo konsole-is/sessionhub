@@ -266,6 +266,7 @@ export interface SendOptions {
   commentId?: number;
   autoFixIds?: () => number[];
   discussion?: { key: string; ref: string };
+  expireOnRestart?: boolean;
   ciResult?: { key: string; version: string; foundAt: number };
   projectNote?: () => { projectId: string; changeId?: string } | undefined;
   /** Tells, just before each try to send the message, if it still has to go out. */
@@ -2862,6 +2863,7 @@ export class SessionService {
           '[sessionhub restart] Sessionhub restarted and interrupted your turn. Check what already finished, then continue where you left off. Ask the owner if you need approval.',
           {
             label: { from: 'sessionhub', purpose: 'resume interrupted work' },
+            expireOnRestart: true,
             ready,
             canSubmit: ready,
           },
