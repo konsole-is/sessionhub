@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fullSize, grownBounds, onScreen, zoomedSize } from './zoom.ts';
+import { fullSize, grownBounds, onScreen, zoomedSize, ZoomInForce } from './zoom.ts';
 
 const screen = { x: 0, y: 0, width: 1366, height: 768 };
 
@@ -84,5 +84,17 @@ describe('grownBounds', () => {
     const left = { x: -1366, y: 100, width: 1366, height: 768 };
     const bounds = { x: -400, y: 120, width: 320, height: 420 };
     expect(grownBounds(bounds, 2, left)).toEqual({ x: -640, y: 100, width: 640, height: 768 });
+  });
+});
+
+describe('ZoomInForce', () => {
+  it('knows the zoom of the open windows also when the file changed since', () => {
+    let file = 100;
+    const zoom = new ZoomInForce(() => file);
+    expect(zoom.get()).toBe(100);
+    file = 125;
+    expect(zoom.get()).toBe(100);
+    expect(zoom.change(125)).toBe(100);
+    expect(zoom.get()).toBe(125);
   });
 });

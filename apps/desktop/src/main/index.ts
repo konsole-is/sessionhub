@@ -48,7 +48,7 @@ import { ThemeTrials } from './theme-trial.ts';
 import { openThemeWindow } from './theme-window.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage, zoomPanel } from './windows.ts';
-import { zoomPage } from './zoom.ts';
+import { ZoomInForce, zoomPage } from './zoom.ts';
 import { isTourUrl } from './page-url.ts';
 import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
@@ -118,9 +118,8 @@ let panelWindow: BrowserWindow | null = null;
  */
 let daemonTheme: ThemeSettings | null = null;
 const themeSettings = () => daemonTheme ?? readThemeSettings();
-/** The zoom that the daemon answered last, in percent, or null before it did. */
-let daemonZoom: number | null = null;
-const zoom = () => daemonZoom ?? readZoom();
+const zoomInForce = new ZoomInForce(readZoom);
+const zoom = () => zoomInForce.get();
 /** The look that the owner tries now. */
 let triedTheme: Theme | null = null;
 /** What the tray shows of the sessions. It is known also while the setting keeps the icon away. */
@@ -147,8 +146,7 @@ function broadcast(channel: string, ...args: unknown[]): void {
 
 /** Changes the zoom of the open windows. A window that opens later asks for the zoom itself. */
 function setZoom(percent: number): void {
-  const before = zoom();
-  daemonZoom = percent;
+  const before = zoomInForce.change(percent);
   if (percent === before) return;
   if (mainWindow && !mainWindow.isDestroyed()) zoomPage(mainWindow.webContents, percent);
   if (panelWindow && !panelWindow.isDestroyed()) zoomPanel(panelWindow, before, percent);

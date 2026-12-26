@@ -47,6 +47,28 @@ export function workArea(window: BrowserWindow): Rectangle {
   return screen.getDisplayMatching(window.getBounds()).workArea;
 }
 
+/** The zoom of the windows of the app, in percent. `read` gives the one that the app starts with. */
+export class ZoomInForce {
+  private percent: number | null = null;
+  private readonly read: () => number;
+
+  constructor(read: () => number) {
+    this.read = read;
+  }
+
+  get(): number {
+    // Read once: the file can change before the daemon answers, and the open windows do not follow it.
+    return (this.percent ??= this.read());
+  }
+
+  /** Puts `percent` in force, and returns the zoom from before. */
+  change(percent: number): number {
+    const before = this.get();
+    this.percent = percent;
+    return before;
+  }
+}
+
 /**
  * Shows `page` at `percent`. The page reads the factor from the CSS variable `--zoom`, for a part
  * that must keep its size on the screen.
