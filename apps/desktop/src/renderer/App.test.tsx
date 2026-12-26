@@ -2323,7 +2323,7 @@ describe('App thread focus', () => {
     expect(await screen.findByText(/Shell: The first shell failed/)).toBeInTheDocument();
   });
 
-  it('moves between the review groups of the Changes tab with Shift and an arrow, and on to the totals and the tab row', async () => {
+  it('moves between the review groups of the Changes tab with Shift and an arrow, and to the tab row and back through the totals', async () => {
     const two = changesView({
       workspaces: [
         workspace({
@@ -2345,14 +2345,12 @@ describe('App thread focus', () => {
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(screen.getByRole('button', { name: 'Backoff' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
-    const totals = within(screen.getByRole('list', { name: 'Total changes' })).getByRole('button');
-    expect(totals).toHaveFocus();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: /Changes/ })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    const totals = within(screen.getByRole('group', { name: 'Total changes' })).getByRole('button');
     expect(totals).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
-    expect(screen.getByTitle('retry.go')).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Retry restores' })).toHaveFocus();
   });
 
   it('goes from the tab row to the totals of a review session and back', async () => {
@@ -2365,7 +2363,7 @@ describe('App thread focus', () => {
     const user = userEvent.setup();
     const tab = screen.getByRole('tab', { name: /Changes/ });
     await user.click(tab);
-    const totals = within(await screen.findByRole('list', { name: 'Total changes' }));
+    const totals = within(await screen.findByRole('group', { name: 'Total changes' }));
     act(() => tab.focus());
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(totals.getByRole('button')).toHaveFocus();

@@ -1,20 +1,13 @@
-.strip {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin: 0;
+.totals {
+  anchor-scope: --totals;
+}
+
+.totals[data-place='page'] {
   padding: var(--space-1) var(--space-2);
   border-bottom: var(--border-width) var(--border-style) var(--border);
-  list-style: none;
 }
 
-.entry {
-  min-width: 0;
-  anchor-scope: --folder;
-}
-
-.folder {
+.line {
   position: relative;
   display: flex;
   align-items: center;
@@ -29,16 +22,16 @@
   font-size: var(--text-sm);
   white-space: nowrap;
   cursor: pointer;
-  anchor-name: --folder;
+  anchor-name: --totals;
 }
 
-.folder:hover {
+[data-place='list'] > .line {
+  width: 100%;
+  padding-bottom: var(--space-1);
+}
+
+.line:hover {
   background: var(--surface-hover);
-}
-
-.folder[aria-current='true'] {
-  background: var(--accent-tint);
-  color: var(--text);
 }
 
 .name {
@@ -48,13 +41,20 @@
 }
 
 .mix {
+  display: flex;
+  gap: 2px;
+  height: 3px;
+}
+
+[data-place='page'] .mix {
   position: absolute;
   right: var(--space-2);
   bottom: 3px;
   left: var(--space-2);
-  display: flex;
-  gap: 2px;
-  height: 3px;
+}
+
+[data-place='list'] .mix {
+  flex: 1;
 }
 
 .mix > span {
@@ -62,25 +62,28 @@
   border-radius: 1px;
 }
 
-.strip [data-kind='production'] {
+.totals [data-kind='production'] {
   background: var(--text);
 }
 
-.strip [data-kind='tests'] {
+.totals [data-kind='tests'] {
   background: var(--test-lines);
 }
 
-.strip [data-kind='other'] {
+.totals [data-kind='other'] {
   background: color-mix(in srgb, var(--text) 25%, var(--bg));
 }
 
-/* Fixed, so that no scroller around the strip cuts it off. It touches the entry, so the pointer
+/* Fixed, so that no scroller around the totals cuts it off. It touches the line, so the pointer
    can go from one to the other. */
 .breakdown {
   position: fixed;
-  position-anchor: --folder;
+  position-anchor: --totals;
   position-area: bottom span-right;
-  position-try-fallbacks: bottom span-left;
+  position-try-fallbacks:
+    bottom span-left,
+    top span-right,
+    top span-left;
   z-index: 10;
   padding: var(--space-2) var(--space-3);
   border: var(--border-width) var(--border-style) var(--border-strong);

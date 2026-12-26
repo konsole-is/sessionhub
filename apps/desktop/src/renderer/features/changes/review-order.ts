@@ -4,9 +4,13 @@ import type { Workspace } from '@sessionhub/protocol';
 export const hasPullRequests = (workspaces: Workspace[]) =>
   workspaces.some((workspace) => workspace.pullRequest);
 
-function rank({ pullRequest }: Workspace): number {
-  if (!pullRequest) return 1;
-  return pullRequest.state === 'open' || pullRequest.state === 'draft' ? 0 : 2;
+/** Whether the pull request of a folder is merged or closed. */
+export const isFinished = ({ pullRequest }: Workspace) =>
+  pullRequest?.state === 'merged' || pullRequest?.state === 'closed';
+
+function rank(workspace: Workspace): number {
+  if (!workspace.pullRequest) return 1;
+  return isFinished(workspace) ? 2 : 0;
 }
 
 /**

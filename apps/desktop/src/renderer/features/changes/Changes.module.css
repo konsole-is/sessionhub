@@ -236,7 +236,9 @@
   scroll-padding-top: 56px;
 }
 
-.navSection + .navSection {
+.navSection + .navSection,
+.navSection + .navFinished,
+.navFinished + .navSection {
   margin-top: var(--space-3);
 }
 
@@ -251,7 +253,8 @@
   background: var(--surface);
 }
 
-.navSection + .navSection > .navGroupHead {
+.navSection + .navSection > .navGroupHead,
+.navFinished + .navSection > .navGroupHead {
   border-top: var(--border-width) var(--border-style) var(--border);
 }
 
@@ -270,6 +273,15 @@
 
 .navSection > .navGroupHead a {
   font-size: var(--text-sm);
+}
+
+/* It scrolls away, and the headings of the pull requests under it stay at the top. */
+.navFinished > .navGroupHead {
+  gap: 6px;
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+  border-block: var(--border-width) var(--border-style) var(--border);
+  background: var(--surface);
 }
 
 .navSectionIcon {

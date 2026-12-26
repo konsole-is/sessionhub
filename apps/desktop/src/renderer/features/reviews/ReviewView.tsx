@@ -601,11 +601,7 @@ export function ReviewView({
                 <div ref={page} className={styles.review} data-tour="review-changes">
                   <div>
                     <ReviewHeader view={view} />
-                    <ChangeTotals
-                      workspaces={[view.workspace]}
-                      current={shown.root}
-                      onOpen={openNext}
-                    />
+                    <ChangeTotals workspace={view.workspace} place="page" onOpen={openNext} />
                   </div>
                   <div
                     className={styles.body}
