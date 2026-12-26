@@ -1,6 +1,8 @@
 import { useOpenedArtifacts } from './opened.ts';
 import { SharedFileContext } from './FilePage.tsx';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { clickPoint, FileMenuContext } from '../files/FileMenu.tsx';
+import { hasLinkKey } from '../../platform.ts';
+import { useContext, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { pathBelow, type Artifact, type ArtifactRequest, type Session } from '@sessionhub/protocol';
 import { usesDesktopViewer } from '../../../shared/viewer.ts';
 import { bridge, request } from '../../api/bridge.ts';
@@ -132,12 +134,17 @@ export function RequestNote({
   );
 }
 
+/**
+ * Opens an artifact where it belongs. A click with the link key on a file asks the owner
+ * where, and `onOpen` runs only once they chose.
+ */
 export function useArtifactOpener(
   visible: boolean,
   session?: Session,
   onOpenFile?: (path: string) => void,
 ) {
   const reader = useContext(SharedFileContext);
+  const menu = useContext(FileMenuContext);
   const pending = useRef(0);
   useEffect(
     () => () => {
@@ -145,9 +152,12 @@ export function useArtifactOpener(
     },
     [visible, session?.id],
   );
-  async function open(artifact: Artifact) {
+  async function open(artifact: Artifact, event?: MouseEvent<HTMLElement>, onOpen?: () => void) {
     const click = ++pending.current;
     const { url, path, savedCopy } = artifact;
+    if (menu && event && hasLinkKey(event) && path && (artifact.kind === 'file' || !url))
+      return menu.showPath(artifact, clickPoint(event), onOpen);
+    onOpen?.();
     if (reader && artifact.kind === 'file' && path) return reader.open(artifact);
     if (url) return bridge().openUrl(url);
     if (!path) return;
@@ -285,8 +295,7 @@ export function Artifacts({
                     data-artifact-link
                     onClick={(event) => {
                       event.preventDefault();
-                      void open(artifact);
-                      markOpened(artifact.id);
+                      void open(artifact, event, () => markOpened(artifact.id));
                     }}
                     onAuxClick={(event) => {
                       if (event.button === 1 && artifact.url) markOpened(artifact.id);

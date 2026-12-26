@@ -353,13 +353,23 @@ export interface Methods {
     result: { content: string };
   };
   /**
-   * Resolves up to 64 paths from a terminal or session folder. Each result names a regular
-   * file inside the session's folders, or is null. Results follow the input order.
+   * Resolves up to 64 paths, from the folder of a terminal or from the repository root of a
+   * session. Each result names a regular file inside the session's folders, or is null. With
+   * `outside`, a result can also name a regular file elsewhere on the computer, and a path can
+   * start with `~/`. An older daemon ignores `outside`. Results follow the input order.
    */
   'files.locate': {
-    params: { terminalId: string; paths: string[] } | { sessionId: string; paths: string[] };
+    params: ({ terminalId: string } | { sessionId: string }) & {
+      paths: string[];
+      outside?: boolean;
+    };
     result: Array<FileLocation | null>;
   };
+  /**
+   * Reads a UTF-8 text file by its absolute path, for a location that `files.locate` gave with
+   * `outside`. Fails with `not_found`, `too_large`, or `invalid` for a file that is not text.
+   */
+  'files.readOutside': { params: { sessionId: string; path: string }; result: { content: string } };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
     params: {

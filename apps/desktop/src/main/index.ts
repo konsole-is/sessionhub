@@ -30,14 +30,14 @@ import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { themeSettingsSchema, type Theme, type ThemeSettings } from '@sessionhub/protocol/themes';
-import { channels } from '../shared/bridge.ts';
+import { channels, type OpenPlace } from '../shared/bridge.ts';
 import { trayView } from '../shared/tray-view.ts';
 import { CloseWindow, OnceNotice } from './close-window.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { openInEditor, openTarget, projectReference } from './open-path.ts';
+import { openInEditor, openInPlace, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { lookAgain } from './look-again.ts';
 import { restartDaemon } from './restart-daemon.ts';
@@ -349,8 +349,8 @@ function handle<A extends unknown[]>(
   });
 }
 
-/** Answers a speech call with its result, or with the message of its error. */
-async function speechReply(work: () => unknown): Promise<unknown> {
+/** Answers a call with its result, or with the message of its error. */
+async function messageReply(work: () => unknown): Promise<unknown> {
   try {
     return { ok: true, result: await work() };
   } catch (error) {
@@ -366,15 +366,17 @@ function speechModel(model: unknown): SpeechModelId {
 function registerSpeech(speech: SpeechService): void {
   const userData = app.getPath('userData');
   handle(channels.speechStart, (event, model: unknown, request: number) =>
-    speechReply(() => speech.start(event.sender, speechModel(model), request)),
+    messageReply(() => speech.start(event.sender, speechModel(model), request)),
   );
-  handle(channels.speechCancel, (event) => speechReply(() => speech.forgetSender(event.sender.id)));
-  handle(channels.speechListModels, () => speechReply(() => listModels(userData)));
+  handle(channels.speechCancel, (event) =>
+    messageReply(() => speech.forgetSender(event.sender.id)),
+  );
+  handle(channels.speechListModels, () => messageReply(() => listModels(userData)));
   handle(channels.speechDeleteModel, (_event, model: unknown) =>
-    speechReply(() => deleteModel(userData, speechModel(model))),
+    messageReply(() => deleteModel(userData, speechModel(model))),
   );
   handle(channels.speechRequestMicrophone, () =>
-    speechReply(() =>
+    messageReply(() =>
       process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : true,
     ),
   );
@@ -483,21 +485,39 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   handle(channels.openUrl, async (_event, url: string) => {
     if (/^https?:\/\//.test(url)) await shell.openExternal(url);
   });
+  const startEditor = async (page: number, path: string, line?: number) => {
+    const { editor } = await connection.request('config.get', {}, page);
+    await openInEditor(editor, path, pathReady, line);
+  };
+  const editFile = async (page: number, path: string) => {
+    try {
+      await startEditor(page, path);
+    } catch (error) {
+      dialog.showErrorBox('Could not open the editor', String(error));
+    }
+  };
   // A path comes from an agent, through the renderer. Showing a file that would run in
   // its folder keeps it one click away and runs nothing.
   handle(channels.openPath, async (event, path: string) => {
     if (typeof path !== 'string' || !isAbsolute(path)) return;
     const target = openTarget(path);
-    if (target?.action === 'edit') {
-      try {
-        const { editor } = await connection.request('config.get', {}, event.sender.id);
-        await openInEditor(editor, target.path, pathReady);
-      } catch (error) {
-        dialog.showErrorBox('Could not open the editor', String(error));
-      }
-    } else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
+    if (target?.action === 'edit') await editFile(event.sender.id, target.path);
+    else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
     else if (target?.action === 'open') await shell.openPath(target.path);
   });
+  handle(channels.openPathIn, (event, place: OpenPlace, path: string, line: number | undefined) =>
+    messageReply(() =>
+      openInPlace(place, path, {
+        folder: (path) => shell.showItemInFolder(path),
+        editor: (path) => startEditor(event.sender.id, path, Number.isInteger(line) ? line : 1),
+        browser: (address) => shell.openExternal(address),
+        viewer: async (path) => {
+          const failure = await shell.openPath(path);
+          if (failure) throw new Error(failure);
+        },
+      }),
+    ),
+  );
   handle(channels.openPanel, () => showPanel());
   handle(channels.openMain, () => void showMain());
   // The minimize and the maximize of the title bar go through the window, so the

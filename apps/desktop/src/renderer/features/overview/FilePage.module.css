@@ -18,6 +18,24 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+.name {
+  flex: 1 1 160px;
+  min-width: 80px;
+}
+.path {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.layout [data-line-target] {
+  background: var(--accent-tint);
+}
 .scroll {
   overflow: auto;
   flex: 1;
@@ -80,10 +98,6 @@
     flex: auto;
     order: -1;
   }
-}
-.bar div {
-  flex: 1;
-  min-width: 80px;
 }
 .layout nav {
   max-height: 65vh;

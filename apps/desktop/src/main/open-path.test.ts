@@ -11,7 +11,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { openInEditor, openTarget, projectReference } from './open-path.ts';
+import {
+  browserAddress,
+  openInEditor,
+  openInPlace,
+  openTarget,
+  projectReference,
+} from './open-path.ts';
 
 const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
@@ -118,6 +124,70 @@ describe('openAction', () => {
 
   it('reports a path that does not exist', () => {
     expect(openAction(join(dir, 'gone.txt'))).toBe('missing');
+  });
+});
+
+describe('browserAddress', () => {
+  it('gives a file URL for an HTML file, with each special character escaped', () => {
+    const address = browserAddress(file('my report #1.HTML'))!;
+    expect(address).toMatch(/^file:\/\/\/.*my%20report%20%231\.HTML$/);
+  });
+
+  it('refuses other files, folders, missing files and an HTML name that links elsewhere', () => {
+    const link = join(dir, 'link.html');
+    symlinkSync(file('run.sh.txt'), link);
+    for (const path of [file('notes-2.md'), folder('site.html'), join(dir, 'gone.html'), link])
+      expect(browserAddress(path)).toBeNull();
+  });
+});
+
+describe('openInPlace', () => {
+  const openers = () => ({ folder: vi.fn(), editor: vi.fn(), browser: vi.fn(), viewer: vi.fn() });
+
+  it('opens the file only in the place that the owner chose', async () => {
+    const page = file('place.html');
+    for (const place of ['folder', 'editor', 'browser'] as const) {
+      const open = openers();
+      await openInPlace(place, page, open);
+      expect(open[place]).toHaveBeenCalledExactlyOnceWith(
+        place === 'browser' ? browserAddress(page) : page,
+      );
+      for (const [other, opener] of Object.entries(open))
+        if (other !== place) expect(opener).not.toHaveBeenCalled();
+    }
+  });
+
+  it('gives the folder and the editor a path in the form of the system', async () => {
+    const notes = file('form.md');
+    const open = openers();
+    await openInPlace('folder', `${dir}/form.md`, open);
+    await openInPlace('editor', `${dir}/form.md`, open);
+    expect(open.folder).toHaveBeenCalledWith(notes);
+    expect(open.editor).toHaveBeenCalledWith(notes);
+  });
+
+  it('opens a picture in the desktop viewer, and shows one that can run in its folder', async () => {
+    const open = openers();
+    const chart = file('chart.png');
+    await openInPlace('viewer', chart, open);
+    expect(open.viewer).toHaveBeenCalledExactlyOnceWith(realpathSync(chart));
+    const page = file('page.png', 0o644, '<script>');
+    await openInPlace('viewer', page, open);
+    expect(open.folder).toHaveBeenCalledExactlyOnceWith(realpathSync(page));
+    expect(open.viewer).toHaveBeenCalledOnce();
+  });
+
+  it('rejects when the file does not open', async () => {
+    const open = openers();
+    open.editor.mockRejectedValue(new Error('the editor command is empty'));
+    const notes = file('place.md');
+    await expect(openInPlace('editor', notes, open)).rejects.toThrow('the editor command is empty');
+    await expect(openInPlace('browser', notes, open)).rejects.toThrow('is not an HTML file');
+    await expect(openInPlace('folder', 'place.md', open)).rejects.toThrow('not absolute');
+    for (const place of ['folder', 'editor', 'browser', 'viewer'] as const)
+      await expect(openInPlace(place, join(dir, 'gone.png'), open)).rejects.toThrow('not exist');
+    expect(open.browser).not.toHaveBeenCalled();
+    expect(open.folder).not.toHaveBeenCalled();
   });
 });
 

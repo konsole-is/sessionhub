@@ -11,8 +11,8 @@ function subscribe<A extends unknown[]>(
   return () => ipcRenderer.off(channel, handler);
 }
 
-/** Calls a speech handler of the main process, which replies with a result or a message. */
-async function speechCall<T>(channel: string, ...args: unknown[]): Promise<T> {
+/** Calls a handler of the main process that replies with a result or a message. */
+async function messageCall<T>(channel: string, ...args: unknown[]): Promise<T> {
   const reply = (await ipcRenderer.invoke(channel, ...args)) as
     { ok: true; result: T } | { ok: false; message: string };
   if (!reply.ok) throw new Error(reply.message);
@@ -95,6 +95,7 @@ const bridge: Bridge = {
   },
   openUrl: (url) => ipcRenderer.invoke(channels.openUrl, url),
   openPath: (path) => ipcRenderer.invoke(channels.openPath, path),
+  openPathIn: (place, path, line) => messageCall(channels.openPathIn, place, path, line),
   openPanel: () => ipcRenderer.invoke(channels.openPanel),
   openMain: () => ipcRenderer.invoke(channels.openMain),
   appWindow: {
@@ -134,7 +135,7 @@ const bridge: Bridge = {
       dropSpeechRun();
       const run: SpeechRun = { id: ++requests, ready: Promise.withResolvers<void>() };
       speechRun = run;
-      speechCall(channels.speechStart, model, run.id).catch((error: unknown) => {
+      messageCall(channels.speechStart, model, run.id).catch((error: unknown) => {
         if (speechRun !== run) return;
         dropSpeechRun(error);
         if (run.port)
@@ -149,15 +150,15 @@ const bridge: Bridge = {
     },
     cancel() {
       dropSpeechRun();
-      return speechCall(channels.speechCancel);
+      return messageCall(channels.speechCancel);
     },
     onEvent(listener) {
       speechListeners.add(listener);
       return () => speechListeners.delete(listener);
     },
-    listModels: () => speechCall(channels.speechListModels),
-    deleteModel: (model) => speechCall(channels.speechDeleteModel, model),
-    requestMicrophone: () => speechCall(channels.speechRequestMicrophone),
+    listModels: () => messageCall(channels.speechListModels),
+    deleteModel: (model) => messageCall(channels.speechDeleteModel, model),
+    requestMicrophone: () => messageCall(channels.speechRequestMicrophone),
   },
 };
 

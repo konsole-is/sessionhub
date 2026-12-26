@@ -4,7 +4,6 @@ import { ArchiveDialog } from '../features/session/SessionHeader.tsx';
 import { ClearEndedDialog } from '../features/sidebar/ClearEndedDialog.tsx';
 import { session } from '../stories/fixtures.ts';
 import { Button } from './Button.tsx';
-import { ConfirmDialog } from './ConfirmDialog.tsx';
 
 const meta = {
   title: 'Components/ConfirmDialog',
@@ -60,25 +59,6 @@ export const ClearEnded: Story = {
   render: () => (
     <Preview>
       {(close) => <ClearEndedDialog sessionIds={['s1', 's2', 's3']} onClose={close} />}
-    </Preview>
-  ),
-};
-
-export const OpenInEditor: Story = {
-  render: () => (
-    <Preview>
-      {(close) => (
-        <ConfirmDialog
-          title="Open src/renderer/components/Dialog.tsx in your editor?"
-          icon="external"
-          confirm="Open"
-          variant="primary"
-          busy={false}
-          error={null}
-          onClose={close}
-          onConfirm={close}
-        />
-      )}
     </Preview>
   ),
 };

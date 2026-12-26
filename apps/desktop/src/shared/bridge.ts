@@ -87,6 +87,9 @@ export interface SpeechBridge {
   requestMicrophone(): Promise<boolean>;
 }
 
+/** Where a file opens outside the app. `folder` is the file manager, `viewer` the desktop app. */
+export type OpenPlace = 'browser' | 'editor' | 'folder' | 'viewer';
+
 /** The API that the preload script gives the renderer as `window.sessionhub`. */
 export interface Bridge {
   revealProjectFile(params: ParamsOf<'projects.file'>): Promise<void>;
@@ -122,6 +125,11 @@ export interface Bridge {
   openUrl(url: string): Promise<void>;
   /** Opens text in the configured editor, uses the desktop viewer for media and reveals unknown files. */
   openPath(path: string): Promise<void>;
+  /**
+   * Opens a file in the place that the owner chose. `browser` takes only an HTML file, and
+   * `line` is for `editor`. Rejects with the reason when the file did not open.
+   */
+  openPathIn(place: OpenPlace, path: string, line?: number): Promise<void>;
   openPanel(): Promise<void>;
   /** Brings the main window forward, and opens it when it is closed. */
   openMain(): Promise<void>;
@@ -196,6 +204,7 @@ export const channels = {
   clipboardOnlyImage: 'sessionhub:clipboard-only-image',
   openUrl: 'sessionhub:open-url',
   openPath: 'sessionhub:open-path',
+  openPathIn: 'sessionhub:open-path-in',
   openPanel: 'sessionhub:open-panel',
   openMain: 'sessionhub:open-main',
   windowMinimize: 'sessionhub:window-minimize',

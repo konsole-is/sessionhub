@@ -909,6 +909,8 @@ export interface Workspace {
 export interface FileLocation {
   root: string;
   path: string;
+  /** Set when no folder of the session holds the file. `root` is then the folder of the file. */
+  outside?: true;
 }
 
 export interface ChangesView {

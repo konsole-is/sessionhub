@@ -32,6 +32,10 @@ const PLAIN_FILES = new Set([
   '.mkv',
 ]);
 
+export function isHtmlFile(path: string): boolean {
+  return /\.(html?|xhtml)$/i.test(path);
+}
+
 export function usesDesktopViewer(path: string): boolean {
   const name = path.split(/[\\/]/).pop() ?? '';
   const dot = name.lastIndexOf('.');

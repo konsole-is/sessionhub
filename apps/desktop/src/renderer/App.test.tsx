@@ -3915,7 +3915,8 @@ describe('App requests of the agent', () => {
   it.each([
     ['binary', 'a\0b', /UTF-8/],
     ['oversized', 'x'.repeat(512001), /too large/],
-  ] as const)('offers external open for a %s file', async (_, content, message) => {
+  ] as const)('offers the editor for a %s file', async (_, content, message) => {
+    const editor = vi.fn(() => null);
     const file: Artifact = {
       ...pr,
       kind: 'file',
@@ -3928,10 +3929,111 @@ describe('App requests of the agent', () => {
       'overview.get': () => overviewOf({ artifacts: [file] }),
       'files.locate': () => [{ root: '/work/widgets-api', path: 'report.txt' }],
       'files.read': () => ({ content }),
+      'files.openInEditor': editor,
     });
     await userEvent.click(await screen.findByRole('link', { name: 'Report' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
-    expect(screen.getByRole('button', { name: 'Open externally' })).toBeVisible();
+    await userEvent.click(await screen.findByRole('button', { name: 'Open in editor' }));
+    expect(editor).toHaveBeenCalledOnce();
+  });
+
+  it('reads a text file here through a link with the name of a picture', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      title: 'Latest',
+      path: '/work/widgets-api/latest.png',
+      url: null,
+      pr: null,
+    };
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'notes.txt' }],
+      'files.read': () => ({ content: 'The notes' }),
+    });
+    const viewer = vi.spyOn(window.sessionhub!, 'openPath');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Artifacts/ }));
+    const link = await screen.findByRole('link', { name: 'Latest' });
+    await user.keyboard('{Control>}');
+    await user.click(link);
+    await user.keyboard('{/Control}');
+    await user.click(await screen.findByRole('menuitem', { name: 'Read here' }));
+    expect(await screen.findByText('The notes')).toBeVisible();
+    expect(viewer).not.toHaveBeenCalled();
+  });
+
+  it('never hands a picture that the daemon does not find to the desktop on Ctrl and a click', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      title: 'Chart',
+      path: '//other-server/share/chart.png',
+      url: null,
+      pr: null,
+    };
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'files.locate': () => [null],
+    });
+    const viewer = vi.spyOn(window.sessionhub!, 'openPath');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Artifacts/ }));
+    const link = await screen.findByRole('link', { name: 'Chart' });
+    await user.keyboard('{Control>}');
+    await user.click(link);
+    await user.keyboard('{/Control}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('File unavailable');
+    expect(viewer).not.toHaveBeenCalled();
+  });
+
+  describe('with a changed Markdown file', () => {
+    beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      title: 'Notes',
+      path: '/work/widgets-api/docs/notes.md',
+      url: null,
+      pr: null,
+    };
+    const open = () =>
+      setup([session()], {
+        'overview.get': () => overviewOf({ artifacts: [file] }),
+        'files.locate': () => [{ root: '/work/widgets-api', path: 'docs/notes.md' }],
+        'files.read': () => ({ content: '# Rendered notes' }),
+        'changes.get': () =>
+          changesView({
+            workspaces: [workspace({ changes: [change([changeFile({ path: 'docs/notes.md' })])] })],
+          }),
+      });
+
+    it('goes from the reader to its changes, and back to the rendered file', async () => {
+      open();
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: /Artifacts/ }));
+      await user.click(await screen.findByRole('link', { name: 'Notes' }));
+      expect(await screen.findByRole('heading', { name: 'Rendered notes' })).toBeVisible();
+      await user.click(await screen.findByRole('button', { name: 'See in Changes' }));
+      expect(screen.queryByRole('main', { name: 'File reader' })).toBeNull();
+      expect(await screen.findByRole('tab', { name: /Changes/, selected: true })).toBeVisible();
+      await user.click(await screen.findByRole('button', { name: 'Read rendered' }));
+      expect(await screen.findByRole('heading', { name: 'Rendered notes' })).toBeVisible();
+    });
+
+    it('asks where to open it on Ctrl and a click', async () => {
+      open();
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: /Artifacts/ }));
+      const link = await screen.findByRole('link', { name: 'Notes' });
+      await user.keyboard('{Control>}');
+      await user.click(link);
+      await user.keyboard('{/Control}');
+      await user.click(await screen.findByRole('menuitem', { name: 'See in Changes' }));
+      expect(await screen.findByRole('tab', { name: /Changes/, selected: true })).toBeVisible();
+    });
   });
 
   it('keeps the session accessible when Markdown nesting exceeds the parser limit', async () => {
@@ -3979,22 +4081,27 @@ describe('App requests of the agent', () => {
     expect(external).not.toHaveBeenCalled();
   });
 
-  it.each(['/work/widgets-api-other/design.md', '/work/widgets-api/reports/external.md'])(
-    'offers external open for unavailable %s',
+  it.each(['/work/widgets-api/reports/gone.md', '//other-server/share/design.md'])(
+    'never offers to open %s when the daemon does not find it',
     async (path) => {
       localStorage.setItem('sessionhub.lastSession', 's1');
       const file: Artifact = { ...pr, kind: 'file', title: 'Design', path, url: null, pr: null };
+      const locate = vi.fn(() => [null]);
       setup([session({ id: 's1' })], {
-        'files.locate': () => [null],
+        'files.locate': locate,
         'overview.get': () => overviewOf({ artifacts: [file] }),
       });
-      const external = vi.spyOn(window.sessionhub!, 'openPath');
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Overview' }));
       await user.click(await screen.findByRole('link', { name: 'Design' }));
       expect(await screen.findByText(/unavailable/i)).toBeVisible();
-      await user.click(screen.getByRole('button', { name: 'Open externally' }));
-      await waitFor(() => expect(external).toHaveBeenCalledWith(path));
+      // The text and the buttons of the reader each look for the file.
+      await waitFor(() => expect(locate).toHaveBeenCalledTimes(2));
+      await act(async () => {});
+      const reader = within(screen.getByRole('main', { name: 'File reader' }));
+      expect(reader.getAllByRole('button').map((button) => button.textContent)).toEqual([
+        expect.stringContaining('Close file'),
+      ]);
     },
   );
 
@@ -4239,6 +4346,33 @@ describe('App phase links', () => {
     await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
     await user.keyboard('{Escape}');
     await waitFor(() => expect(link).toHaveFocus());
+  });
+
+  it('reads a phase link in the session folder that leads to a file outside it', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'file', path: 'reports/plan.md' }]),
+      'files.locate': () => [{ root: '/home/me', path: 'plan.md', outside: true }],
+      'files.readOutside': () => ({ content: '# Outside plan' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('link', { name: 'plan.md' }));
+    expect(await screen.findByRole('heading', { name: 'Outside plan' })).toBeVisible();
+  });
+
+  it('reads a phase link to a file outside the folders of the session', async () => {
+    const readOutside = vi.fn(() => ({ content: '# Outside plan' }));
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'file', path: '/home/me/plan.md' }]),
+      'files.locate': () => [{ root: '/home/me', path: 'plan.md', outside: true }],
+      'files.readOutside': readOutside,
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('link', { name: 'plan.md' }));
+    expect(await screen.findByRole('heading', { name: 'Outside plan' })).toBeVisible();
+    expect(screen.getByText('/home/me/plan.md')).toBeVisible();
+    expect(readOutside).toHaveBeenCalledWith({ sessionId: 's1', path: '/home/me/plan.md' });
   });
 
   it('marks a requested file opened from a phase with Shift-click', async () => {
@@ -6481,10 +6615,10 @@ describe('Back from a phase or review', () => {
       'files.read': () => ({ content: fileContent }),
     });
     const user = userEvent.setup();
-    await user.click(await screen.findByTitle('tests/index.ts'));
+    await user.click(await screen.findByTitle(/^tests\/index\.ts /));
     await screen.findByRole('tab', { name: 'Changes', selected: true });
     press(back);
-    await waitFor(() => expect(screen.getByTitle('tests/index.ts')).toHaveFocus());
+    await waitFor(() => expect(screen.getByTitle(/^tests\/index\.ts /)).toHaveFocus());
   });
   it('returns to an artifact link inside a manually expanded phase', async () => {
     setup([session()], {
@@ -6727,7 +6861,7 @@ it('skips display changes after returning from a linked test', async () => {
     'files.read': () => ({ content: fileContent }),
   });
   const user = userEvent.setup();
-  await user.click(await screen.findByTitle('retry.go'));
+  await user.click(await screen.findByTitle(/^retry\.go /));
   await user.click(await screen.findByRole('button', { name: /retry_test\.go/ }));
   await user.click(await screen.findByRole('button', { name: /Back to retry\.go/ }));
   await user.click(await screen.findByRole('button', { name: 'Whole file' }));

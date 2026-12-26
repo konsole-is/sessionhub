@@ -17,6 +17,8 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { basename, plural } from '../../components/format.ts';
+import { isMarkdownFile } from '../files/linked-file.ts';
+import { SharedFileContext } from '../overview/FilePage.tsx';
 import { CodeView, type LineRange } from './CodeView.tsx';
 import { DiffStat } from './DiffStat.tsx';
 import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
@@ -63,6 +65,8 @@ interface CommentableCodeProps {
   onExpandGap?: (from: number, to: number) => void;
   /** Switches to the whole file, for comments on lines that the diff hides. */
   onShowWholeFile?: () => void;
+  /** Reads the file as a rendered document. */
+  onRead?: (() => void) | undefined;
   selection: LineRange | null;
   onSelectionChange: (range: LineRange | null) => void;
   renderLineExtras?: FileViewProps['renderLineExtras'];
@@ -85,6 +89,7 @@ function CommentableCode({
   uncovered,
   onExpandGap,
   onShowWholeFile,
+  onRead,
   selection,
   onSelectionChange: setSelection,
   renderLineExtras,
@@ -106,6 +111,11 @@ function CommentableCode({
         <Button size="sm" onClick={() => setCommentOnFile(true)}>
           <Icon name="comment" size={13} /> Comment on file
         </Button>
+        {onRead && (
+          <Button size="sm" variant="ghost" onClick={onRead}>
+            <Icon name="document" size={13} /> Read rendered
+          </Button>
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -355,6 +365,7 @@ export function FileView({
 }: FileViewProps) {
   const summary = workspace.diff.find((candidate) => candidate.path === file.path);
   const viewer = use(ViewerContext);
+  const reader = use(SharedFileContext);
   const readBase = summary?.status === 'deleted';
   const source = use(FileSourceContext);
   // For a deleted file, `content` is the old content, which only the whole-file view shows.
@@ -536,6 +547,11 @@ export function FileView({
           {...(renderLineForm ? { renderLineForm } : {})}
           {...(testOf ? { notes: testOf.notes } : {})}
           onExpandGap={(from, to) => setExpanded(new Set([...expanded, gapKey(from, to)]))}
+          onRead={
+            local && reader && isMarkdownFile(file.path)
+              ? () => reader.open({ path: `${workspace.root}/${file.path}`, line: null })
+              : undefined
+          }
           {...(deleted && lines === null ? {} : { onShowWholeFile: () => onModeChange('file') })}
         />
       )}

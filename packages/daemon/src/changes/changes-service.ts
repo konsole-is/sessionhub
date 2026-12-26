@@ -1,6 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { existsSync, lstatSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type {
   Change,
   ChangeFile,
@@ -20,6 +20,7 @@ import {
   type FileDetails,
   type SummaryRequest,
 } from './file-summaries.ts';
+import { expandHome } from '../config.ts';
 import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
 import { mergeHostCopies, type AgentRunning } from './thread-copies.ts';
 import { worktreeMaker } from '../worktrees/git-worktrees.ts';
@@ -382,6 +383,8 @@ export class ChangesService {
     if (real === null || !roots.some((ref) => realPathOrNull(ref.root) === real))
       throw new RpcError(`${root} is not a folder of this session`, 'invalid');
     const full = join(real, path);
+    if (leadsToOtherShare(full, [root, real]))
+      throw new RpcError('the path leaves the folder', 'invalid');
     let existing = full;
     while (!entryExists(existing) && existing !== real) existing = dirname(existing);
     const target = realPathOrNull(existing);
@@ -392,13 +395,14 @@ export class ChangesService {
 
   /**
    * The regular files that `paths` name, each read from `cwd` and found in one of the
-   * session's folders, also through a symlink that stays inside that folder. Null for any
-   * other path.
+   * session's folders, also through a symlink that stays inside that folder. With `outside`,
+   * also a regular file elsewhere, and `~/` names the home folder. Null for any other path.
    */
   async locate(
     session: SessionRecord,
     cwd: string,
     paths: string[],
+    outside = false,
   ): Promise<Array<FileLocation | null>> {
     if (paths.length > MAX_LOCATE_PATHS)
       throw new RpcError(`at most ${MAX_LOCATE_PATHS} paths at once`, 'invalid');
@@ -409,15 +413,31 @@ export class ChangesService {
     // The deepest folder wins, so a file in a nested repository belongs to it.
     roots.sort((a, b) => b.real.length - a.real.length);
     return paths.map((path) => {
-      const named = resolve(cwd, path);
+      const named = resolve(cwd, outside ? expandHome(path) : path);
       // The path comes from terminal output, which any program can write.
       const folders = roots.flatMap(({ root, real }) => [root, real]);
       if (leadsToOtherShare(named, folders)) return null;
       const target = realPathOrNull(named);
       if (target === null || !isFile(target)) return null;
       const owner = roots.find((candidate) => isBelow(candidate.real, target));
-      return owner ? { root: owner.root, path: pathInRepository(owner.real, target) } : null;
+      if (owner) return { root: owner.root, path: pathInRepository(owner.real, target) };
+      return outside ? { root: dirname(target), path: basename(target), outside: true } : null;
     });
+  }
+
+  /**
+   * Reads a UTF-8 text file that no folder of the session holds. `path` is absolute. The
+   * owner asks for it by a click on a link, so nothing reads it before that.
+   */
+  async readOutside(session: SessionRecord, path: string): Promise<string> {
+    if (!isAbsolute(path)) throw new RpcError('the path is not absolute', 'invalid');
+    const folders = (await this.roots(session)).flatMap(({ root }) => [
+      root,
+      realPathOrNull(root) ?? root,
+    ]);
+    const target = leadsToOtherShare(path, folders) ? null : realPathOrNull(path);
+    if (target === null) throw new RpcError(`cannot read ${path}`, 'not_found');
+    return readText(target, path, true);
   }
 
   /** Reads a regular file in one of the session's folders, also through a symlink inside it. */
@@ -433,14 +453,11 @@ export class ChangesService {
     const folder = realPathOrNull(root);
     if (target === null || folder === null) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (!isBelow(folder, target)) throw new RpcError('the path leaves the folder', 'invalid');
-    if (version !== undefined) checkSourceVersion(root, path, version);
-    const start = await readRegularFileAsync(target, MAX_READ_BYTES);
-    if (version !== undefined) checkSourceVersion(root, path, version);
-    if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
-    if (start.truncated) throw new RpcError(`${path} is too large to show`, 'too_large');
-    if (requireUtf8 && !isUtf8(start.bytes))
-      throw new RpcError('Preview requires a UTF-8 text file.', 'invalid');
-    return start.bytes.toString('utf8');
+    const check = () => {
+      if (version !== undefined) checkSourceVersion(root, path, version);
+    };
+    check();
+    return readText(target, path, requireUtf8, check);
   }
 
   /** Ignores local edits. With no HEAD, check git status to rule out a broken checkout. */
@@ -757,6 +774,22 @@ function sortFiles(files: ChangeFile[]): ChangeFile[] {
       (a.readOrder ?? Number.MAX_SAFE_INTEGER) - (b.readOrder ?? Number.MAX_SAFE_INTEGER) ||
       a.path.localeCompare(b.path),
   );
+}
+
+/** The text of the regular file at `target`. Errors name it as `path`. `afterRead` can throw. */
+async function readText(
+  target: string,
+  path: string,
+  requireUtf8: boolean,
+  afterRead?: () => void,
+): Promise<string> {
+  const start = await readRegularFileAsync(target, MAX_READ_BYTES);
+  afterRead?.();
+  if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
+  if (start.truncated) throw new RpcError(`${path} is too large to show`, 'too_large');
+  if (requireUtf8 && !isUtf8(start.bytes))
+    throw new RpcError('Preview requires a UTF-8 text file.', 'invalid');
+  return start.bytes.toString('utf8');
 }
 
 function isFile(path: string): boolean {
