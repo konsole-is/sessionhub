@@ -92,6 +92,22 @@ describe('CloseWindow', () => {
     expect(window.inTray).toBe(false);
   });
 
+  it('drops a close when the owner opens the window before the tray answers', async () => {
+    const { actions, window, close, skipNotice } = setup();
+    skipNotice();
+    const closing = close();
+    window.shown();
+    await closing;
+    expect(actions.hide).not.toHaveBeenCalled();
+    expect(window.inTray).toBe(false);
+
+    // A newer close still counts.
+    const again = close();
+    window.shown();
+    await Promise.all([again, close()]);
+    expect(actions.hide).toHaveBeenCalledOnce();
+  });
+
   it('handles two quick closes as one', async () => {
     const { actions, close, skipNotice } = setup();
     skipNotice();

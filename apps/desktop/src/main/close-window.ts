@@ -38,8 +38,9 @@ export class CloseWindow {
     if (this.deciding) return;
     this.deciding = true;
     const tray = await this.actions.tray();
+    const dropped = !this.deciding;
     this.deciding = false;
-    if (this.actions.quitting()) return;
+    if (dropped || this.actions.quitting()) return;
     const working = this.actions.working();
     const worthTelling = tray || working > 0;
     if (worthTelling && !this.actions.noticeSeen() && this.actions.showNotice({ tray, working }))
@@ -52,8 +53,10 @@ export class CloseWindow {
     this.actions.close();
   }
 
+  /** The owner opened the window. A close that is not decided yet no longer counts. */
   shown(): void {
     this.inTray = false;
+    this.deciding = false;
   }
 }
 
