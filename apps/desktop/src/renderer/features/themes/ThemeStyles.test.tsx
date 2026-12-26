@@ -90,6 +90,15 @@ describe('themeCss', () => {
     ]);
   });
 
+  it('gives the session list a backdrop that covers the drawing at the bottom of the sidebar', () => {
+    const rule = themeCss(christmas)
+      .split('\n')
+      .find((line) => line.includes('--list-backdrop'));
+    const { height, offset } = christmas.scenes!.find(({ place }) => place === 'bottom')!;
+    expect(Number(rule!.match(/100% (\d+)px/)![1])).toBeGreaterThan(height! + offset!);
+    expect(themeCss(midnight)).not.toContain('--list-backdrop');
+  });
+
   it('draws the arrow of a select in a text color of each place', () => {
     const { values } = resolveTheme(daylight);
     const css = themeCss(daylight);
