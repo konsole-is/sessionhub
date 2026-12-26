@@ -22,6 +22,15 @@ describe('commandFor', () => {
     );
   });
 
+  it('keeps a quoted semicolon in the Windows program directory', () => {
+    const dir = join(newFolder(), 'tools; special');
+    mkdirSync(dir);
+    const file = join(dir, 'agy.exe');
+    writeFileSync(file, '');
+    const env = { path: '"' + dir + '";' + newFolder() };
+    expect(commandFor('agy', [], { env, platform: 'win32' }).command).toBe(file);
+  });
+
   it('finds a program that a later install put earlier on PATH', () => {
     const [first, second] = [newFolder(), newFolder()];
     const find = () =>

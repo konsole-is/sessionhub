@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { InstallStatus } from '@sessionhub/protocol';
+import { geminiSignInHint, type InstallStatus } from '@sessionhub/protocol';
 import { useInstallStatus } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -37,6 +37,7 @@ export function InstallNotice() {
   const card = (status: InstallStatus) => {
     const key = integrationKey(status);
     const label = agentLabel(status);
+    const hint = geminiSignInHint(status);
     const state = integrationState(status);
     const absent = state === 'absent';
     const oneFolder = data.filter((item) => agentLabel(item) === label).length === 1;
@@ -65,6 +66,7 @@ export function InstallNotice() {
                 : missingParts(status))}
           </p>
         )}
+        {hint && status.auth !== 'signed-in' && <p>{hint}</p>}
         <div className={styles.actions}>
           {result?.ok ? (
             <Button size="sm" onClick={() => clear(key)}>

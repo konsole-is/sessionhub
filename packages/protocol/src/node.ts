@@ -12,21 +12,28 @@ import {
 } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
 import { requireProof } from './server-proof.ts';
+import { windowsPathEntries, windowsSearchPath } from './windows.ts';
 
 export { applyConfigChanges } from './config-changes.ts';
 export { answerChallenge, requireProof } from './server-proof.ts';
 export { macProcessInfo, macProcessVariable, watchMacForks } from './macos.ts';
 
-export function availableAgents(env: NodeJS.ProcessEnv): ('claude' | 'codex')[] {
-  const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : [''];
-  const dirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
-  return (['claude', 'codex'] as const).filter((name) =>
+export function availableAgents(
+  env: NodeJS.ProcessEnv,
+  platform = process.platform,
+): ('claude' | 'codex' | 'gemini')[] {
+  const windows = platform === 'win32';
+  const extensions = windows ? ['.exe', '.cmd', '.bat', '.com'] : [''];
+  const dirs = windows
+    ? windowsPathEntries(windowsSearchPath(env)).filter(isAbsolute)
+    : (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
+  return (['claude', 'codex', 'gemini'] as const).filter((name) =>
     dirs.some((dir) =>
       extensions.some((extension) => {
-        const file = join(dir, name + extension);
+        const file = join(dir, (name === 'gemini' ? 'agy' : name) + extension);
         try {
           accessSync(file, constants.X_OK);
           return statSync(file).isFile();

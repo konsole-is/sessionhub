@@ -1059,14 +1059,35 @@ export interface RestartStatus {
 
 export function integrationConfigured(status: InstallStatus): boolean {
   return (
-    !status.problem && status.hooks && status.mcp && (status.skills ?? status.agent !== 'codex')
+    !status.problem &&
+    status.hooks &&
+    status.mcp &&
+    (status.skills ?? (status.agent === undefined || status.agent === 'claude'))
   );
+}
+
+export function geminiSignInHint(status: InstallStatus): string | undefined {
+  if (status.agent !== 'gemini') return;
+  const command = status.loginCommand ?? 'agy';
+  if (status.available === false)
+    return status.loginCommand
+      ? `Antigravity CLI is unavailable at ${command}.`
+      : 'Antigravity CLI (agy) is not on your PATH.';
+  const home = status.loginHome;
+  const where = home ? ` in a shell with ${home.variable} set to “${home.path}”` : '';
+  if (status.auth === 'signed-out') return `Run ${command} login${where} to sign in to Google.`;
+  if (status.auth === 'unknown')
+    return `Google sign-in status is unknown. Run ${command} login --status${where} to check.`;
+  if (status.auth === 'signed-in') return 'Signed in to Google.';
 }
 
 export interface InstallStatus {
   managed?: boolean;
   available?: boolean;
-  agent?: 'claude' | 'codex';
+  agent?: 'claude' | 'codex' | 'gemini';
+  auth?: 'signed-in' | 'signed-out' | 'unknown';
+  loginCommand?: string;
+  loginHome?: { variable: 'HOME' | 'USERPROFILE'; path: string };
   skills?: boolean;
   problem?: string;
   configDir: string;

@@ -338,7 +338,14 @@ export const useRestartStatus = () =>
 export const useInstallStatus = () =>
   useQuery({
     queryKey: keys.install,
-    queryFn: () => request('install.status', { agent: 'both' }),
+    queryFn: async () => {
+      const [both, gemini] = await Promise.all([
+        request('install.status', { agent: 'both' }),
+        request('install.status', { agent: 'gemini' }),
+      ]);
+      // Older daemons return Claude folders for an unknown agent.
+      return [...both, ...gemini.filter((status) => status.agent === 'gemini')];
+    },
     // The CLI and the agents change these files too, so a page that opens reads them again.
     staleTime: 0,
   });

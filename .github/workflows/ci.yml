@@ -19,8 +19,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # The daemon tests alone can take 27 minutes on Windows.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 30 }}
+    # The daemon tests alone can take 40 minutes on Windows.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

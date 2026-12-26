@@ -655,11 +655,11 @@ export interface Methods {
    */
   'config.set': { params: { config: Config; base?: Config }; result: Config };
   'install.status': {
-    params: { profile?: string; configDir?: string; agent?: 'claude' | 'codex' | 'both' };
+    params: { profile?: string; configDir?: string; agent?: InstallStatus['agent'] | 'both' };
     result: InstallStatus[];
   };
   'install.run': {
-    params: { configDir: string; agent?: 'claude' | 'codex' };
+    params: { configDir: string; agent?: InstallStatus['agent'] };
     result: InstallStatus;
   };
   'install.remove': Methods['install.run'];

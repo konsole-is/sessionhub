@@ -2,9 +2,17 @@ import { reviewRequest } from './agents/design-tools.ts';
 import { isUtf8 } from 'node:buffer';
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
-import { existsSync, readFileSync, unwatchFile, watchFile } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readFileSync,
+  statSync,
+  unwatchFile,
+  watchFile,
+} from 'node:fs';
 import { readRegularFileAsync } from './fs/regular-file.ts';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type {
   Config,
   HookAnswer,
@@ -19,8 +27,11 @@ import {
   type CliCommand,
   type Paths,
 } from '@sessionhub/protocol/node';
+import { windowsPathEntries, windowsSearchPath } from '@sessionhub/protocol/windows';
 import { closeOwnFolders } from './private-dir.ts';
 import {
+  agyCommand,
+  isAgyExecutableName,
   claudeCommand,
   configSchema,
   FEATURES,
@@ -32,6 +43,7 @@ import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
 import { DrawingStore } from './themes/drawings.ts';
 import { ThemeProposals } from './themes/theme-proposals.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import { geminiHome } from './agents/gemini-command.ts';
 import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
 import { listAgentModels } from './agents/agent-models.ts';
@@ -41,7 +53,7 @@ import { resolveOverviewLinks } from './agents/phase-links.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
-import { expandHome, literalFolder, loadConfig, saveConfig } from './config.ts';
+import { expandHome, literalFolder, loadConfig, nativeShellPath, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { githubReady } from './hosts/github/github-ready.ts';
@@ -61,6 +73,7 @@ import {
   managedCodexHomes,
   uninstallCodex,
 } from './install/codex-install.ts';
+import { geminiAvailability, geminiSearchPath, geminiSetup } from './install/gemini-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
@@ -123,6 +136,15 @@ export interface DaemonOptions {
   reminderTimeoutMs?: number;
 }
 
+function isExecutable(file: string) {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Builds every service of the daemon and serves them on the socket. */
 export class Daemon {
   readonly store: Store;
@@ -155,6 +177,7 @@ export class Daemon {
   private readonly paths: Paths;
   private readonly env: NodeJS.ProcessEnv;
   private readonly cliCommand: CliCommand;
+  private readonly geminiCallback: CliCommand;
   private readonly pollHosts: boolean;
   private readonly spoolDrainMs: number;
   private readonly reminderTimeoutMs: number;
@@ -180,6 +203,15 @@ export class Daemon {
     this.paths = options.paths;
     this.env = options.env ?? process.env;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
+    this.geminiCallback = {
+      ...this.cliCommand,
+      env: {
+        ...this.cliCommand.env,
+        SESSIONHUB_RUNTIME_DIR: this.paths.runtimeDir,
+        SESSIONHUB_CONFIG_DIR: this.paths.configDir,
+        SESSIONHUB_STATE_DIR: this.paths.stateDir,
+      },
+    };
     this.pollHosts = options.pollHosts ?? true;
     this.spoolDrainMs = options.spoolDrainMs ?? SPOOL_DRAIN_MS;
     this.reminderTimeoutMs = options.reminderTimeoutMs ?? REMINDER_TIMEOUT_MS;
@@ -1167,6 +1199,7 @@ export class Daemon {
       'theme.drawing': ({ name }) => ({ svg: this.themes.drawing(name) }),
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
+        if (agent === 'gemini') return this.geminiStatuses(configDir);
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
         const statuses =
           agent === 'codex' ? [] : dirs.map((dir) => installStatus(dir, this.cliCommand));
@@ -1203,11 +1236,16 @@ export class Daemon {
           available: found.includes(status.agent ?? 'claude'),
         }));
       },
-      'install.run': ({ configDir, agent }) =>
-        agent === 'codex'
+      'install.run': ({ configDir, agent }) => {
+        if (agent === 'gemini')
+          return geminiSetup(configDir, this.geminiCallback, 'install', { env: this.env });
+        return agent === 'codex'
           ? installCodex(expandHome(configDir, this.env.HOME), this.cliCommand, this.env.HOME)
-          : install(configDir, this.cliCommand),
+          : install(configDir, this.cliCommand);
+      },
       'install.remove': async ({ configDir, agent }) => {
+        if (agent === 'gemini')
+          return geminiSetup(configDir, this.geminiCallback, 'remove', { env: this.env });
         if (agent === 'codex')
           return uninstallCodex(
             expandHome(configDir, this.env.HOME),
@@ -1275,27 +1313,130 @@ export class Daemon {
     return literalFolder(home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
   }
 
-  private profileStatus(profile: string): InstallStatus[] {
+  private geminiProfile(command: string) {
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const agy = agyCommand(command, this.sessions.shellName(), variable, (target, path) => {
+      const windows = process.platform === 'win32';
+      const extensions =
+        windows && !/\.(exe|cmd|bat|com)$/i.test(target)
+          ? ['', '.exe', '.cmd', '.bat', '.com']
+          : [''];
+      const runnable = (file: string) => extensions.some((ext) => isExecutable(file + ext));
+      const file = nativeShellPath(target);
+      if (isAbsolute(file)) return runnable(file);
+      if (path === null || /[\\/]/.test(target)) return undefined;
+      const search =
+        path === undefined
+          ? windows
+            ? windowsSearchPath(this.env)
+            : this.env.PATH
+          : geminiSearchPath(path);
+      if (!search) return undefined;
+      const dirs = windows ? windowsPathEntries(search) : search.split(delimiter);
+      for (const dir of dirs) {
+        if (!isAbsolute(dir)) return undefined;
+        if (runnable(join(dir, target))) return true;
+      }
+      return false;
+    });
+    if (!agy) return undefined;
+    const home =
+      agy.home === undefined
+        ? geminiHome(this.env)
+        : agy.home && literalFolder(agy.home, this.env.HOME);
+    if (!home) return null;
+    let executable = agy.executable;
+    if (executable && !isAgyExecutableName(executable)) {
+      executable = nativeShellPath(executable);
+      if (!isAbsolute(executable) || /[$`]/.test(executable)) executable = null;
+    }
+    return {
+      configDir: resolve(home, '.gemini', 'config'),
+      executable,
+      searchPath: agy.searchPath,
+    };
+  }
+
+  private async geminiStatuses(dir?: string): Promise<InstallStatus[]> {
+    const profiles = Object.values(this.config.agents)
+      .map(({ command }) => this.geminiProfile(command))
+      .filter((profile) => profile !== undefined);
+    const base = resolve(expandHome(dir ?? '~/.gemini/config', geminiHome(this.env)));
+    const folderKey = (folder: string) =>
+      process.platform === 'win32' ? folder.toLowerCase() : folder;
+    const byFolder = Map.groupBy(
+      profiles.filter((profile) => profile !== null),
+      (profile) => folderKey(realPathOrSame(profile.configDir)),
+    );
+    const folders = new Map([[folderKey(realPathOrSame(base)), base]]);
+    if (dir === undefined)
+      for (const [key, matches] of byFolder) folders.set(key, matches[0]!.configDir);
+    const statuses = [];
+    for (const [key, configDir] of folders) {
+      const status = geminiSetup(configDir, this.geminiCallback, 'status', { env: this.env });
+      const matches = byFolder.get(key);
+      if (dir === undefined && profiles.length && !matches && !status.managed && !status.problem)
+        continue;
+      const first = matches?.[0];
+      const ambiguous =
+        first &&
+        matches?.some(
+          (profile) =>
+            folderKey(profile.configDir) !== folderKey(first.configDir) ||
+            profile.executable !== first.executable ||
+            profile.searchPath !== first.searchPath,
+        );
+      statuses.push(this.geminiStatus(status, ambiguous ? null : first));
+    }
+    return Promise.all(statuses);
+  }
+
+  private async geminiStatus(
+    status: InstallStatus,
+    profile?: ReturnType<Daemon['geminiProfile']>,
+  ): Promise<InstallStatus> {
+    if (profile === null) return status;
+    const availability = await geminiAvailability(
+      this.env,
+      profile?.configDir ?? status.configDir,
+      profile?.executable,
+      profile?.searchPath,
+    );
+    return { ...status, ...availability };
+  }
+
+  private unknownConfigDir(agent: NonNullable<InstallStatus['agent']>): InstallStatus[] {
+    return [
+      {
+        agent,
+        configDir: '',
+        hooks: false,
+        mcp: false,
+        problem:
+          'This profile chooses its configuration folder at launch. Run sessionhub install --agent ' +
+          agent +
+          ' --config-dir <folder> in a terminal.',
+      },
+    ];
+  }
+
+  private async profileStatus(profile: string): Promise<InstallStatus[]> {
     const agents = this.config.agents;
     if (!Object.hasOwn(agents, profile)) return [];
+    const gemini = this.geminiProfile(agents[profile]!.command);
+    if (gemini === null) return this.unknownConfigDir('gemini');
+    if (gemini) {
+      const status = geminiSetup(gemini.configDir, this.geminiCallback, 'status', {
+        env: this.env,
+      });
+      return [await this.geminiStatus(status, gemini)];
+    }
     const codex = this.sessions.isCodex(profile);
     const claude = claudeCommand(agents[profile]!.command, this.sessions.shellName());
     if (!codex && !claude.matches && profile !== 'claude') return [];
     const agent = codex ? 'codex' : 'claude';
     const dir = codex ? this.sessions.codexHome(profile) : this.claudeHome(claude.home);
-    if (!dir)
-      return [
-        {
-          agent,
-          configDir: '',
-          hooks: false,
-          mcp: false,
-          problem:
-            'This profile chooses its configuration folder at launch. Run sessionhub install --agent ' +
-            agent +
-            ' --config-dir <folder> in a terminal.',
-        },
-      ];
+    if (!dir) return this.unknownConfigDir(agent);
     return [
       codex
         ? codexStatus(dir, this.cliCommand, this.env.HOME)

@@ -1,9 +1,15 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { integrationConfigured, type RpcClient } from '@sessionhub/protocol';
+import { geminiSignInHint, integrationConfigured, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { windowsProcessExit } from '@sessionhub/protocol/windows';
-import { chooseInstall, codexReminder, interactive, prepareSession } from './commands/setup.ts';
+import {
+  agentNames,
+  chooseInstall,
+  codexReminder,
+  interactive,
+  prepareSession,
+} from './commands/setup.ts';
 import { cliCommand, ensureDaemon, startDaemon } from './daemon-control.ts';
 
 // The hook and MCP commands load their modules on demand: an agent runs the hook on
@@ -14,14 +20,15 @@ const usage = `sessionhub: one window for every agent session
 Usage:
   sessionhub open [folder] [--agent <name>] [--prompt <text>] [--title <text>]
   sessionhub status
-  sessionhub install [--agent claude|codex|both] [--config-dir <folder>] [--status]
-  sessionhub uninstall [--agent claude|codex|both] [--config-dir <folder>]
+  sessionhub install [--agent claude|codex|gemini|both] [--config-dir <folder>] [--status]
+  sessionhub uninstall [--agent claude|codex|gemini|both] [--config-dir <folder>]
   sessionhub daemon start|stop|status|run
   sessionhub theme reset              (back to the default look)
   sessionhub hook <agent> <event>     (run by agent hooks)
   sessionhub mcp                      (run by agents as an MCP server)
 
 In a terminal, sessionhub install offers setup for detected agents.
+Use --agent both for Claude and Codex.
 For scripts, use --agent to avoid a prompt. Noninteractive installs default to Claude.
 `;
 
@@ -69,18 +76,22 @@ async function setup(command: 'install' | 'uninstall', args: string[]): Promise<
       ? await chooseInstall()
       : (values.agent ?? 'claude');
   if (selected === undefined) return 1;
-  if (selected !== 'claude' && selected !== 'codex' && selected !== 'both')
-    throw new Error('--agent must be claude, codex or both');
+  if (selected !== 'claude' && selected !== 'codex' && selected !== 'gemini' && selected !== 'both')
+    throw new Error('--agent must be claude, codex, gemini or both');
   if (selected === 'both' && values['config-dir'] !== undefined)
     throw new Error('Use CLAUDE_CONFIG_DIR and CODEX_HOME with --agent both');
   if (command === 'uninstall' && values.status)
     throw new Error('Use install --status to check the installation');
 
   let failed = false;
-  for (const agent of ['claude', 'codex'] as const) {
-    if (selected !== 'both' && selected !== agent) continue;
-    const home = agent === 'codex' ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR;
-    const given = values['config-dir'] || home || `~/.${agent}`;
+  const agents = selected === 'both' ? (['claude', 'codex'] as const) : ([selected] as const);
+  const homes = {
+    claude: process.env.CLAUDE_CONFIG_DIR || '~/.claude',
+    codex: process.env.CODEX_HOME || '~/.codex',
+    gemini: '~/.gemini/config',
+  };
+  for (const agent of agents) {
+    const given = values['config-dir'] || homes[agent];
     const configDir = given.startsWith('~') ? given : resolve(given);
     try {
       if (command === 'uninstall' && agent === 'claude') {
@@ -89,20 +100,30 @@ async function setup(command: 'install' | 'uninstall', args: string[]): Promise<
       }
       const params = agent === 'claude' ? { configDir } : { agent, configDir };
       const status = await withDaemon(async (client) => {
-        if (values.status || agent === 'codex') {
-          // Older daemons ignore the agent and would write Claude files into the Codex home.
+        if (values.status || agent !== 'claude') {
+          // Older daemons ignore the agent and would write Claude files into another agent’s folder.
           const [current] = await client.request('install.status', params);
-          if (!current || (agent === 'codex' && current.agent !== 'codex'))
+          if (!current || (agent !== 'claude' && current.agent !== agent))
             throw new Error('Restart the daemon to use this integration.');
           if (values.status) return current;
+          if (agent === 'gemini' && command === 'install') {
+            const result = await client.request('install.run', params);
+            return {
+              ...result,
+              auth: current.auth,
+              available: current.available,
+              loginHome: current.loginHome,
+              loginCommand: current.loginCommand,
+            };
+          }
         }
         return client.request(command === 'install' ? 'install.run' : 'install.remove', params);
       }, 120_000);
-      const label = agent === 'codex' ? 'Codex' : 'Claude';
+      const label = agentNames[agent];
       const action =
         agent === 'claude' && selected !== 'both' && !values.status ? 'Installed into' : label;
       const skills =
-        status.skills !== undefined || agent === 'codex'
+        status.skills !== undefined || agent !== 'claude'
           ? `, skills ${status.skills ? 'yes' : 'no'}`
           : '';
       process.stdout.write(
@@ -113,6 +134,8 @@ async function setup(command: 'install' | 'uninstall', args: string[]): Promise<
         failed = true;
       }
       if (command === 'install') {
+        const hint = geminiSignInHint(status);
+        if (hint) process.stdout.write(hint + '\n');
         if (!integrationConfigured(status)) failed = true;
         if (agent === 'codex' && status.hooks) process.stdout.write(codexReminder);
       }
