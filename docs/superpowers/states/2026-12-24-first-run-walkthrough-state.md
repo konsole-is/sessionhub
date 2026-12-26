@@ -18,16 +18,16 @@ status: in-progress
 
 ## PRs / worktrees
 
-| Issue | Plan steps | Branch                     | Worktree               | PR   | Status   |
-| ----- | ---------- | -------------------------- | ---------------------- | ---- | -------- |
-| #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged   |
-| #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged   |
-| #438  | 4          | feat/setup-requests        | ../sessionhub-0c0ab331 | #462 | merged   |
-| #439  | 5, 6       | feat/setup-screens         | ../sessionhub-0c0ab331 | #470 | merged   |
-| #440  | 7          | docs/connect-agents        | ../sessionhub-0c0ab331 | #477 | merged   |
-| #441  | 8, 9       | feat/reviews-tour          | ../sessionhub-0c0ab331 | #481 | merged   |
-| #484  | tray icon  | feat/tray-and-close-notice | ../sessionhub-0c0ab331 |      | building |
-| #442  | 10, 11     |                            |                        |      | on hold  |
+| Issue | Plan steps | Branch                     | Worktree               | PR   | Status  |
+| ----- | ---------- | -------------------------- | ---------------------- | ---- | ------- |
+| #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged  |
+| #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged  |
+| #438  | 4          | feat/setup-requests        | ../sessionhub-0c0ab331 | #462 | merged  |
+| #439  | 5, 6       | feat/setup-screens         | ../sessionhub-0c0ab331 | #470 | merged  |
+| #440  | 7          | docs/connect-agents        | ../sessionhub-0c0ab331 | #477 | merged  |
+| #441  | 8, 9       | feat/reviews-tour          | ../sessionhub-0c0ab331 | #481 | merged  |
+| #484  | tray icon  | feat/tray-and-close-notice | ../sessionhub-0c0ab331 | open | review  |
+| #442  | 10, 11     |                            |                        |      | on hold |
 
 The PR of #436 and #437 also carries the design, the plan and this file.
 
