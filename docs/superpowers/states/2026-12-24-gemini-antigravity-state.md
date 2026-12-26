@@ -9,7 +9,7 @@ sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: feature-branch
 integration_pr: null
-status: foundational-wave
+status: delivery-and-recovery
 ---
 
 # Gemini in Antigravity
@@ -26,7 +26,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | Issue | Branch                                       | Worktree path                              | PR to feat/gemini-antigravity | Status      |
 | ----- | -------------------------------------------- | ------------------------------------------ | ----------------------------- | ----------- |
 | #430  | feat/gemini-antigravity--launch-models       | ../gemini-antigravity--launch-models       | #445                          | self-merged |
-| #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       | #446                          | in-progress |
+| #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       | #446                          | self-merged |
 | #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations | #475                          | self-merged |
 | #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    |                               | in-progress |
 | #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    |                               | in-progress |
@@ -35,9 +35,9 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 
 | Name            | Realization | Realized in | Status |
 | --------------- | ----------- | ----------- | ------ |
-| Native launch   | data-only   | plan        | locked |
-| Registration    | data-only   | plan        | locked |
-| Visible binding | data-only   | plan        | locked |
+| Native launch   | data-only   | #445        | locked |
+| Registration    | data-only   | #446        | locked |
+| Visible binding | data-only   | #475        | locked |
 | Acceptance      | data-only   | plan        | locked |
 
 ## Bubble-up log
@@ -51,7 +51,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 
 The launch PR merged at d668c32b after Copilot reported no open issues and all 12 checks passed on f501a0c5. On Linux, Antigravity 1.6.4 restored a conversation from its saved ID. Bash, Zsh, Fish and tcsh returned to their original shells after exit. Retry refused to interrupt a foreground command and replaced the idle shell, stopping its background job.
 
-On the setup branch, signed-in and signed-out profiles selected the expected configuration folders. Native hooks ran under Bash, Zsh, Fish and Dash on Linux. Native Antigravity validation on Windows and macOS remains open. After merging the launch changes into setup, 767 selected tests passed. A preliminary check such as `agy models` no longer determines which home a later interactive session uses.
+The setup PR merged at 214cf438 after all 12 checks passed on 95b4c3e2. Both commits have the same file tree. The Windows check now has 90 minutes to finish. Native hooks ran under Bash, Zsh, Fish and Dash on Linux. The daemon matched 534 Bash and 7 Dash runs with a recording executable. It left the folder unspecified in 24 cases where the home depended on runtime input. Native Antigravity validation on Windows and macOS remains open.
 
 The routing PR merged at ecba1861 after all 12 checks passed on 601ab180. On Linux, two Antigravity 1.6.4 sessions in one folder received separate prompts, transcripts and reports. Reopening one restored its conversation and left the other attached. Windows and macOS tests used a stand-in CLI for routing, approval waits and stale clients. Live Windows and macOS checks remain open.
 
@@ -61,9 +61,9 @@ The answer buttons need the sender from #433. Verify delivery to the original co
 
 ## Pending snapshot
 
-1. Bring #446 up to date with the routing merge and share command quoting and home selection in gemini-command.ts. Merge #446 into the feature branch only after the latest review is clean and all checks pass. Close #431 when it merges.
+1. Start #433 and #434 from the feature branch with all three foundation PRs merged. Setup and routing now share command quoting and home selection in gemini-command.ts.
 2. Keep the delivery callbacks and cancellation behavior from #445 when wiring the separate sender.
-3. Review progress, then bring the verified delivery and recovery changes onto their branches. The local verification checkout combines these with the foundation branches. Recheck the combined tests, including the onboarding queue and server restart. Apply the same gates to the integration PR to main.
+3. Bring the delivery and recovery changes from the local verification checkout onto their branches. Recheck the combined tests, including the onboarding queue and server restart. Apply the same gates to the integration PR to main.
 
 ## Resume checklist
 
