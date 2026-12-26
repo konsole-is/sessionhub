@@ -4756,6 +4756,51 @@ describe('daemon over its socket', () => {
         expect(existsSync(cwd)).toBe(false);
       });
 
+      it.each(['Enter', 'kitty Enter'])(
+        'keeps the Gemini worktree after visible input until fresh status arrives (%s)',
+        async (key) => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(0);
+          const terminalId = daemon.sessions.agentTerminal(id)!.id;
+          const write = (data: string) => client.request('terminals.write', { terminalId, data });
+          if (key === 'Enter') {
+            await write('Run the tests\r');
+          } else {
+            await write('Run the tests');
+            const pending = Promise.withResolvers<void>();
+            const refresh = vi
+              .spyOn(daemon.sessions, 'refreshAgents')
+              .mockReturnValueOnce(pending.promise);
+            const old = status(0);
+            try {
+              await waitFor(() => refresh.mock.calls.length > 0);
+              await write('\x1b[13u');
+            } finally {
+              refresh.mockRestore();
+              pending.resolve();
+              await old;
+            }
+          }
+          await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+          await status(0);
+          await daemon.sessions.archive(id, 'archive');
+          expect(existsSync(cwd)).toBe(false);
+        },
+      );
+
+      it('can archive a Gemini worktree with an unsubmitted multiline draft', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await client.request('terminals.write', {
+          terminalId: daemon.sessions.agentTerminal(id)!.id,
+          data: '\x1b[200~one\rtwo\x1b[201~',
+        });
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
       it('keeps the Gemini worktree until its last task stops', async () => {
         const { id, cwd, status } = await geminiWorktree();
         await status(1);
