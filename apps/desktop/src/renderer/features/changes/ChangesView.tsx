@@ -196,6 +196,8 @@ export function ChangesView({
   // Shift and an arrow move between the file list and the parts of the open file.
   const layout = useRef<HTMLDivElement>(null);
   useParts(layout);
+  // A comment or a link can lead to the file that is open already, while its groups are folded.
+  const [reveal, setReveal] = useState(0);
   // One array per file, kept while the threads stay the same, so unchanged code lines skip a render.
   const threadsByFile = useMemo(() => {
     const byFile = new Map<string, Thread[]>();
@@ -217,6 +219,7 @@ export function ChangesView({
     setTestPath(owner ? thread.path : null);
     setFocusedThread(thread.id);
     setScrollTarget({ threadId: thread.id });
+    setReveal((count) => count + 1);
   };
 
   // Only a new request moves and scrolls the view. Later data updates keep the owner's place.
@@ -232,6 +235,7 @@ export function ChangesView({
       setTestPath(null);
       setFocusedThread(null);
       setScrollTarget(focus.line !== undefined ? { line: focus.line, preview: !changed } : null);
+      setReveal((count) => count + 1);
     } else if (thread) {
       openThread(view, thread);
     }
@@ -434,6 +438,7 @@ export function ChangesView({
             byPullRequest
             totals
             column
+            reveal={reveal}
           />
           {resizable && (
             <WidthResizer

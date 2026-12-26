@@ -80,7 +80,10 @@
   position: fixed;
   position-anchor: --totals;
   position-area: bottom span-right;
-  position-try-fallbacks: bottom span-left;
+  position-try-fallbacks:
+    bottom span-left,
+    top span-right,
+    top span-left;
   z-index: 10;
   padding: var(--space-2) var(--space-3);
   border: var(--border-width) var(--border-style) var(--border-strong);

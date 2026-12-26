@@ -578,7 +578,7 @@ describe('FileNav', () => {
 
       it('keep the file on screen in view when its pull request joins them', () => {
         const list = (state: 'open' | 'merged') => {
-          const own = finished(3, 'merged', [file('names.go')]);
+          const own = finished(3, state === 'open' ? 'closed' : 'merged', [file('names.go')]);
           return (
             <FileNav
               byPullRequest
@@ -594,8 +594,29 @@ describe('FileNav', () => {
           );
         };
         const { rerender } = render(list('open'));
+        expect(fileButton('names\\.go')).toHaveAttribute('aria-current', 'true');
         rerender(list('merged'));
         expect(name('1 merged, 1 closed')).toBeInTheDocument();
+        expect(fileButton('names\\.go')).toHaveAttribute('aria-current', 'true');
+      });
+
+      it('keep the file on screen in view when the last open pull request merges', () => {
+        const list = (state: 'open' | 'merged') => {
+          const last = finished(9, 'merged', [file('last.go')]);
+          return (
+            <FileNav
+              byPullRequest
+              workspaces={[...both, { ...last, pullRequest: { ...last.pullRequest!, state } }]}
+              threads={[]}
+              selected={{ root: '/pr-3', path: 'names.go' }}
+              onSelect={vi.fn()}
+            />
+          );
+        };
+        const { rerender } = render(list('open'));
+        expect(fileButton('names\\.go')).toHaveAttribute('aria-current', 'true');
+        rerender(list('merged'));
+        expect(groupNames()).toEqual(['Finish 3', 'Finish 4', 'Finish 9']);
         expect(fileButton('names\\.go')).toHaveAttribute('aria-current', 'true');
       });
 

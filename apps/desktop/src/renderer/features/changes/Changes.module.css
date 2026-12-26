@@ -238,7 +238,7 @@
 
 .navSection + .navSection,
 .navSection + .navFinished,
-.navFinished > .navGroupHead + .navSection {
+.navFinished + .navSection {
   margin-top: var(--space-3);
 }
 
@@ -254,7 +254,7 @@
 }
 
 .navSection + .navSection > .navGroupHead,
-.navGroupHead + .navSection > .navGroupHead {
+.navFinished + .navSection > .navGroupHead {
   border-top: var(--border-width) var(--border-style) var(--border);
 }
 
@@ -275,7 +275,7 @@
   font-size: var(--text-sm);
 }
 
-/* It scrolls away, so that the heading of an open pull request in it can take its place. */
+/* It scrolls away, and the headings of the pull requests under it stay at the top. */
 .navFinished > .navGroupHead {
   gap: 6px;
   margin: 0 calc(-1 * var(--space-2));

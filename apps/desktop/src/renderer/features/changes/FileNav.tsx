@@ -315,6 +315,8 @@ interface GroupProps {
   onEnter: (file: FileRef) => void;
   fileBadge?: (file: FileRef) => ReactNode;
   totals: boolean;
+  /** The section follows the heading that merged and closed pull requests share. */
+  finished: boolean;
   /** A new number asks the groups to show the file on screen. */
   reveal: number;
 }
@@ -496,8 +498,12 @@ function PullRequestSection(props: GroupProps) {
   const pr = workspace.pullRequest;
   const { files, waits, done, label } = reviewProgress([workspace]);
   const held = heldPath(selected, workspace, files);
-  const [startsOpen] = useState(held !== null);
-  const [open, setOpen] = useGroupOpen(startsOpen && waits, done, held, props.reveal);
+  // Kept, so that the section stays open when its files land on the base branch.
+  const [startsOpen] = useState(held !== null && waits);
+  // The shared heading only opens to show its sections, so the file on screen shows with them.
+  const [shows] = useState(props.finished ? 1 : 0);
+  const asked = props.reveal + shows;
+  const [open, setOpen] = useGroupOpen(startsOpen, done, held, asked);
   const [reveal, setReveal] = useState(open ? 0 : 1);
   if (!open && reveal === 0) setReveal(1);
   const next = nextInFolder(workspace);
@@ -539,7 +545,7 @@ function PullRequestSection(props: GroupProps) {
             change={change}
             {...props}
             underHeading
-            reveal={props.reveal + reveal}
+            reveal={asked + reveal}
           />
         ))}
       </ul>
@@ -577,43 +583,37 @@ function PullRequestSection(props: GroupProps) {
   );
 }
 
-/** The merged and closed pull requests under one heading, which starts folded. */
-function FinishedSection({
+/** The heading that the merged and closed pull requests share. Their sections follow it. */
+function FinishedHeading({
   workspaces,
-  selected,
-  reveal,
-  children,
+  open,
+  current,
+  onOpen,
 }: {
   workspaces: Workspace[];
-  selected: FileRef | null;
-  reveal: number;
-  children: ReactNode;
+  open: boolean;
+  /** One of the pull requests holds the file on screen. */
+  current: boolean;
+  onOpen: (open: boolean) => void;
 }) {
   const section = useRef<HTMLElement>(null);
-  const holds = workspaces.some(
-    (workspace) => heldPath(selected, workspace, reviewProgress([workspace]).files) !== null,
-  );
-  const held = holds && selected ? fileKey(selected.root, selected.path) : null;
-  // A pull request can merge while the owner reads a file of it, and that file stays in view.
-  const [startsOpen] = useState(held !== null);
-  const [open, setOpen] = useGroupOpen(startsOpen, false, held, reveal);
   const merged = workspaces.filter(({ pullRequest }) => pullRequest?.state === 'merged').length;
   const closed = workspaces.length - merged;
   const title = [merged > 0 && `${merged} merged`, closed > 0 && `${closed} closed`]
     .filter(Boolean)
     .join(', ');
   const onEnter = () => {
-    flushSync(() => setOpen(true));
-    section.current?.querySelector<HTMLElement>(':scope [data-group] [data-group-title]')?.focus();
+    flushSync(() => onOpen(true));
+    section.current?.nextElementSibling?.querySelector<HTMLElement>('[data-group-title]')?.focus();
   };
   return (
     <section ref={section} className={styles.navFinished} data-group>
       <GroupHead
         title={title}
         open={open}
-        current={held !== null}
-        onToggle={() => setOpen(!open)}
-        onTitle={() => setOpen(!open)}
+        current={current}
+        onToggle={() => onOpen(!open)}
+        onTitle={() => onOpen(!open)}
         onEnter={onEnter}
         icon={
           <span className={styles.navSectionIcon}>
@@ -622,7 +622,6 @@ function FinishedSection({
         }
         count={reviewProgress(workspaces).label}
       />
-      {open && children}
     </section>
   );
 }
@@ -830,7 +829,14 @@ export function FileNav({
   const finished = headings ? ordered.filter(isFinished) : [];
   // One heading for a single pull request, or for the whole list, would only add a click.
   const grouped = finished.length > 1 && finished.length < ordered.length ? finished : [];
-  const section = (workspace: Workspace, revealed = reveal) => {
+  const holder = grouped.find((workspace) => workspace.root === selected?.root);
+  const held =
+    holder && selected && heldPath(selected, holder, reviewProgress([holder]).files) !== null
+      ? fileKey(selected.root, selected.path)
+      : null;
+  const [startsOpen] = useState(held !== null);
+  const [groupOpen, setGroupOpen] = useGroupOpen(startsOpen, false, held, reveal);
+  const section = (workspace: Workspace) => {
     const props: GroupProps = {
       workspace,
       showName,
@@ -841,7 +847,8 @@ export function FileNav({
       onSelect,
       onEnter,
       totals,
-      reveal: revealed,
+      finished: grouped.includes(workspace),
+      reveal,
       ...(fileBadge ? { fileBadge } : {}),
     };
     return headings ? (
@@ -865,12 +872,20 @@ export function FileNav({
         <OpenComments threads={open} showRoot={showName} onOpen={onOpenThread} />
       )}
       <div className={styles.navFiles} data-headings={headings || undefined} data-list-scroller>
-        {ordered.filter((workspace) => !grouped.includes(workspace)).map((item) => section(item))}
-        {grouped.length > 0 && (
-          <FinishedSection workspaces={grouped} selected={selected} reveal={reveal}>
-            {grouped.map((item) => section(item, reveal + 1))}
-          </FinishedSection>
-        )}
+        {/* One array, so that a section keeps its state when the shared heading comes or goes. */}
+        {[
+          ...ordered.filter((workspace) => !grouped.includes(workspace)).map(section),
+          grouped.length > 0 && (
+            <FinishedHeading
+              key="finished"
+              workspaces={grouped}
+              open={groupOpen}
+              current={held !== null}
+              onOpen={setGroupOpen}
+            />
+          ),
+          ...(groupOpen ? grouped.map(section) : []),
+        ]}
       </div>
     </nav>
   );
