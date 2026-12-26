@@ -3939,6 +3939,33 @@ describe('App requests of the agent', () => {
     expect(editor).toHaveBeenCalledOnce();
   });
 
+  it('reads a text file here through a link with the name of a picture', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      title: 'Latest',
+      path: '/work/widgets-api/latest.png',
+      url: null,
+      pr: null,
+    };
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'notes.txt' }],
+      'files.read': () => ({ content: 'The notes' }),
+    });
+    const viewer = vi.spyOn(window.sessionhub!, 'openPath');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Artifacts/ }));
+    const link = await screen.findByRole('link', { name: 'Latest' });
+    await user.keyboard('{Control>}');
+    await user.click(link);
+    await user.keyboard('{/Control}');
+    await user.click(await screen.findByRole('menuitem', { name: 'Read here' }));
+    expect(await screen.findByText('The notes')).toBeVisible();
+    expect(viewer).not.toHaveBeenCalled();
+  });
+
   it('never hands a picture that the daemon does not find to the desktop on Ctrl and a click', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');
     const file: Artifact = {

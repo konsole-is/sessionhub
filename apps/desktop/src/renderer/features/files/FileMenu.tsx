@@ -156,7 +156,7 @@ export function FileMenuProvider({
           at={menu.at}
           choices={fileChoices(menu.file, {
             sessionId,
-            read: () => openReader(menu.readable),
+            read: () => openReader(menu.readable, true),
             showChanges: onShowChanges,
           })}
           onChosen={menu.onChosen}

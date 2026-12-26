@@ -84,7 +84,7 @@ describe('FileMenu', () => {
     const file = link({ changed: true, line: 12 });
     act(() => menu.show(file, at));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Read here' }));
-    expect(read).toHaveBeenCalledWith({ path: `${root}/docs/plan.md`, line: 12 });
+    expect(read).toHaveBeenCalledWith({ path: `${root}/docs/plan.md`, line: 12 }, true);
     expect(screen.queryByRole('menu')).toBeNull();
     act(() => menu.show(file, at));
     await userEvent.click(screen.getByRole('menuitem', { name: 'See in Changes' }));
