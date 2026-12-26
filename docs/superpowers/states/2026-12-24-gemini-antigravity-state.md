@@ -9,7 +9,7 @@ sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: feature-branch
 integration_pr: null
-status: delivery-and-recovery
+status: recovery-in-review
 ---
 
 # Gemini in Antigravity
@@ -28,8 +28,8 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #430  | feat/gemini-antigravity--launch-models       | ../gemini-antigravity--launch-models       | #445                          | self-merged |
 | #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       | #446                          | self-merged |
 | #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations | #475                          | self-merged |
-| #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    | #492                          | in-review   |
-| #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    |                               | in-progress |
+| #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    | #492                          | self-merged |
+| #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    | #493                          | in-review   |
 
 ## Contracts
 
@@ -59,13 +59,14 @@ On detach during an approval, the shared server may still be waiting for the own
 
 Delivery #492 passed local review in round 23 at ddb16623. No findings were declined. The earlier Linux suite passed 8,291 tests with 46 skipped. After the last changes, 816 focused tests passed, including 73 daemon integration cases. Lint, formatting and type checks passed. The queue confirms each delivery against the original transcript. Feedback waits for a fresh read of its own pull request after restart. Native Windows and macOS checks remain open.
 
-The stop helper for #434 is in local commit 188d13f0. Its six tests passed. Keep the helper when bringing delivery into the recovery worktree.
+The delivery PR merged at 28e2633d after all 12 checks passed on e35b23cd. The last review had no open issues. Native macOS and Windows checks remain open for delivery through a second terminal and for shutdown during a send. The Windows test launcher is a batch file, so it only covers refusal.
+
+Recovery #493 opened at 88c38680. The local run passed 506 tests with four skipped. Type checks, lint and formatting passed. The tests cover restarting without replay, losing a client during approval, and stopping one of two sessions. A real Git worktree survived a background task and loss of the server between Stop and Archive. The tests used a stand-in CLI.
 
 ## Pending snapshot
 
-1. Wait for the checks and review of #492. Address feedback and merge into the feature branch when clean and green.
-2. Update the recovery worktree from the feature branch. Adapt the remaining recovery changes from bbfddd35..d4b51312 in the verification checkout. Test detach during approval, server restart and safe archive.
-3. Recheck the combined feature, including the onboarding queue, before the integration PR to main.
+1. Wait for the checks and review of #493. Address feedback and merge into the feature branch when clean and green. Close #434 after the merge.
+2. Review the documentation changes in d4b51312..a3797141 from the verification checkout. Recheck the combined feature, including the onboarding queue, before the integration PR to main.
 
 ## Resume checklist
 
