@@ -42,6 +42,14 @@ interface Binding {
   searchPath: string;
 }
 
+function fitsArgument(text: string) {
+  if (text.includes('\0')) return false;
+  // Leave room for the rest of the Windows command line and for Linux's per-argument limit.
+  if (process.platform === 'win32')
+    return text.length + (text.match(/[\\"]/g)?.length ?? 0) <= 30_000;
+  return Buffer.byteLength(text) <= 100 * 1024;
+}
+
 function transcriptIdentity(path: string) {
   try {
     const stat = statSync(path, { bigint: true });
@@ -115,10 +123,23 @@ export class GeminiQueue {
     );
   }
 
+  private awaitingRefresh(message: Message) {
+    const discussion = message.comment?.discussion;
+    return (
+      !!discussion &&
+      !this.listeners.has(message.id) &&
+      this.hasReadItem?.(discussion.key) === false
+    );
+  }
+
   private read(sessionId: string): Message[] {
     const queue: Message[] = JSON.parse(this.store.value('gemini-messages:' + sessionId) ?? '[]');
     const waiting = (m: Message) =>
-      this.needsProducer(m) ? 2 : m.deferred || (m.attempted && this.expired(m)) ? 1 : 0;
+      this.needsProducer(m) || this.awaitingRefresh(m)
+        ? 2
+        : m.deferred || (m.attempted && this.expired(m))
+          ? 1
+          : 0;
     return queue.sort((a, b) => waiting(a) - waiting(b));
   }
 
@@ -135,13 +156,14 @@ export class GeminiQueue {
     const message = queue[0];
     if (!message) return;
     const { id, label, attempted } = message;
-    const state = this.needsProducer(message)
-      ? 'checking'
-      : this.running.has(sessionId)
-        ? 'sending'
-        : attempted
-          ? 'uncertain'
-          : 'waiting';
+    const state =
+      this.needsProducer(message) || this.awaitingRefresh(message)
+        ? 'checking'
+        : this.running.has(sessionId)
+          ? 'sending'
+          : attempted
+            ? 'uncertain'
+            : 'waiting';
     return { id, purpose: label.purpose, count: queue.length, state };
   }
 
@@ -149,6 +171,9 @@ export class GeminiQueue {
     const texts = typeof input === 'string' ? [input] : input;
     const { signal } = options;
     if (!texts.length || this.abort.signal.aborted || signal?.aborted)
+      return Promise.resolve(false);
+    const id = randomUUID();
+    if (!texts.every((text) => fitsArgument(labelled(text, options.label, null, id))))
       return Promise.resolve(false);
     const session = this.store.getSession(sessionId)!;
     const guarded = !!(options.ready || options.canSubmit || signal || options.beforeSubmit);
@@ -176,7 +201,7 @@ export class GeminiQueue {
     if (!message) {
       queue = queue.filter((m) => !orphan(m));
       message = {
-        id: randomUUID(),
+        id,
         texts,
         label,
         guarded,
@@ -334,6 +359,15 @@ export class GeminiQueue {
   private async drain(sessionId: string, retry?: Retry) {
     while (!this.abort.signal.aborted) {
       const queue = this.read(sessionId);
+      const current = queue.filter(({ id, ciResult }) => {
+        if (!ciResult || this.listeners.has(id)) return true;
+        const result = this.store.ciResult(ciResult.key);
+        return result?.status === 'due' && result.foundAt === ciResult.foundAt;
+      });
+      if (current.length !== queue.length) {
+        this.write(sessionId, current);
+        continue;
+      }
       const message = queue[0];
       if (!message) return;
       const { id, label, texts, attempted } = message;
@@ -358,12 +392,7 @@ export class GeminiQueue {
       let sent = attempted && acceptedByGemini(transcriptPath, id, !!expected, expected);
       if (!sent) {
         if (attempted && !expected) return;
-        if (
-          !listener &&
-          comment?.discussion &&
-          this.hasReadItem?.(comment.discussion.key) === false
-        )
-          return;
+        if (this.awaitingRefresh(message)) return;
         const signal = options?.signal
           ? AbortSignal.any([options.signal, this.abort.signal])
           : this.abort.signal;

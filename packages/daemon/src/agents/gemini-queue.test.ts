@@ -900,3 +900,93 @@ it.each([true, false])(
     expect(release).toHaveBeenCalledTimes(restart ? 0 : 1);
   },
 );
+
+it('refuses messages that cannot fit in a launch argument before staging the batch', async () => {
+  const { queue, send } = setup();
+  const beforeSubmit = vi.fn();
+  const rejected = queue.enqueue(sessionId, ['ok', 'é'.repeat(75 * 1024)], { label, beforeSubmit });
+  await queue.settle();
+  expect(beforeSubmit).not.toHaveBeenCalled();
+  expect(await rejected).toBe(false);
+  expect(await queue.enqueue(sessionId, 'bad\0input', { label })).toBe(false);
+  expect(await queue.enqueue(sessionId, 'normal', { label })).toBe(true);
+  expect(send).toHaveBeenCalledOnce();
+  expect(queue.pending(sessionId)).toBeUndefined();
+});
+
+it('delivers an answer while a private request awaits its first host read', async () => {
+  const { queue, store, send, status, switchTo } = setup();
+  const threadId = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
+  const id = store.addMessage({
+    threadId,
+    author: 'you',
+    authorName: 'You',
+    body: 'private',
+    privateReplyPending: true,
+  });
+  switchTo('fork');
+  const sent = queue.enqueue(sessionId, 'private', {
+    label: { from: 'owner', purpose: 'comment' },
+    commentId: -id,
+    discussion: { key: 'repo', ref: 'x' },
+    beforeSubmit: () => store.openDiscussion('repo', 'x', 1),
+  });
+  await queue.stop();
+  expect(await sent).toBe(false);
+  let fresh = false;
+  const restarted = new GeminiQueue(
+    store,
+    () => status,
+    vi.fn(),
+    process.env,
+    send,
+    undefined,
+    undefined,
+    () => fresh,
+  );
+  const answer = restarted.enqueue(sessionId, 'answer', {
+    label: { from: 'owner', purpose: 'answer' },
+    ready: () => true,
+  });
+  await restarted.settle();
+  expect(send).toHaveBeenCalledOnce();
+  expect(await answer).toBe(true);
+  expect(restarted.pending(sessionId)?.state).toBe('checking');
+  fresh = true;
+  restarted.wake(sessionId);
+  await restarted.settle();
+  expect(send.mock.calls.map(([delivery]) => delivery.text.split('\n')[0])).toEqual([
+    'answer',
+    'private',
+  ]);
+});
+
+it('retires a dropped CI result when the pull request merged during restart', async () => {
+  const { queue, open, store, send, status } = setup();
+  store.recordCiResult('repo', 'one', 'passed', 'due', 1);
+  send.mockResolvedValueOnce(false);
+  const old = queue.enqueue(sessionId, 'CI result', {
+    label,
+    ready: () => true,
+    ciResult: { key: 'repo', version: 'one', foundAt: 1 },
+  });
+  await queue.settle();
+  await queue.stop();
+  expect(await old).toBe(false);
+  writeFileSync(
+    status.transcriptPath,
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+    }),
+  );
+  const restarted = open();
+  store.setCiResultStatus('repo', 'dropped');
+  restarted.wake(sessionId);
+  await restarted.settle();
+  expect(restarted.pending(sessionId)).toBeUndefined();
+  expect(store.ciResult('repo')?.status).toBe('dropped');
+  expect(send).toHaveBeenCalledOnce();
+});
