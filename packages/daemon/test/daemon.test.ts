@@ -7544,6 +7544,8 @@ describe('daemon over its socket', () => {
       const id = await start();
       await client.request('sessions.stop', { sessionId: id });
       await client.request('sessions.reopen', { sessionId: id });
+      // On Windows the session can turn idle before the process that agentChain looks for exists.
+      await waitFor(() => output(id).includes('fake agent ready'));
       await waitFor(() => daemon.sessions.get(id).state === 'idle');
       await checkIn(id, process.env.PATH);
       expect(daemon.sessions.get(id).hooksSeen).toBe(true);
