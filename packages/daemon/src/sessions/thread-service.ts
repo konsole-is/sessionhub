@@ -871,11 +871,14 @@ export class ThreadService {
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${thread.id} belongs to another session`, 'invalid');
     const record = this.stagedComments.get(commentId);
-    const pending = record ? null : this.store.pendingComment(commentId);
-    if (record || pending) {
+    const pending = this.store.pendingComment(commentId);
+    if (
+      (record || pending) &&
+      this.sessions.geminiMessages.canConfirmComment(sessionId, commentId, pending)
+    ) {
       this.store.transaction(() => {
-        if (pending) this.confirmComment(commentId, pending);
-        else record!();
+        if (record) record();
+        else this.confirmComment(commentId, pending!);
       });
       this.stagedComments.delete(commentId);
       thread = this.get(thread.id);

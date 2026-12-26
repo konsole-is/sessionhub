@@ -1422,10 +1422,139 @@ describe('AutoFix', () => {
       expect(waits()).toBe(false);
     });
 
+    function geminiFeedback({
+      store,
+      sessions,
+      reviews,
+      threads,
+    }: Awaited<ReturnType<typeof setup>>) {
+      const transcriptPath = join(mkdtempSync(join(tmpdir(), 'feedback-')), 'transcript.jsonl');
+      const status = {
+        conversationId: 'original',
+        transcriptPath,
+        searchPath: '/bin',
+        agentState: 'idle',
+        taskCount: 0,
+        toolConfirmationPending: false,
+      };
+      vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue(status);
+      store.updateSession('A', { agentSessionId: status.conversationId });
+      const send = vi.fn(async (_item: { text: string }) => true);
+      const open = () =>
+        new GeminiQueue(
+          store,
+          () => status,
+          vi.fn(),
+          process.env,
+          send,
+          (id, request) => threads.confirmComment(id, request),
+          (sessionId, requests) => reviews.canRetryFeedback(sessionId, requests),
+        );
+      const queue = open();
+      vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+      vi.spyOn(sessions, 'sendBatchToAgent').mockImplementation((id, texts, options) =>
+        queue.enqueue(id, texts, options),
+      );
+      const accept = (text: string) => {
+        writeFileSync(
+          transcriptPath,
+          JSON.stringify({
+            type: 'USER_INPUT',
+            source: 'USER_EXPLICIT',
+            status: 'DONE',
+            content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+          }) + '\n',
+        );
+      };
+      return { transcriptPath, send, open, queue, accept };
+    }
+
+    it('keeps a manual Gemini fix available for retry after a reply to earlier work', async () => {
+      const context = await asked();
+      const { threads, store, threadId, code } = context;
+      const { transcriptPath, send, queue } = geminiFeedback(context);
+      send.mockResolvedValueOnce(false);
+      const sending = threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T_a' },
+        body: 'Log only.',
+        fix: true,
+      });
+      await vi.waitFor(() => expect(queue.pending('A')?.state).toBe('uncertain'));
+      await threads.agentReply('A', threadId, 'Still checking.', false);
+      expect(code.writes).toEqual([]);
+      expect(store.openHostQuestion(KEY, 'T_a')).not.toBeNull();
+      writeFileSync(transcriptPath, '{}\n');
+      queue.retry('A', queue.pending('A')!.id);
+      const delivered = await sending;
+      expect(send).toHaveBeenCalledTimes(2);
+      const conversation = delivered.messages.filter((m) => m.author !== 'host');
+      expect(conversation.slice(-2).map((m) => m.body)).toEqual(['Still checking.', 'Log only.']);
+      expect(store.openHostQuestion(KEY, 'T_a')).toBeNull();
+    });
+
+    it.each([
+      { accepted: false, restarted: false },
+      { accepted: false, restarted: true },
+      { accepted: true, restarted: false },
+      { accepted: true, restarted: true },
+    ])(
+      'confirms an owner answer on reply only when Gemini recorded it (accepted $accepted, restarted $restarted)',
+      async ({ accepted, restarted }) => {
+        const context = await asked();
+        const { reply, store, threadId, threads, sessions, reviews, notifier, code } = context;
+        const { send, queue, open, accept } = geminiFeedback(context);
+        const sender = Promise.withResolvers<boolean>();
+        send.mockReturnValueOnce(sender.promise);
+        const answer = own('C_answer', 'Log only.');
+        const sending = reply([answer]);
+        await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+        const id = queue.pending('A')!.id;
+        const text = send.mock.calls[0]![0].text;
+        accept(accepted ? text : text.replace(id, 'previous-delivery'));
+        if (restarted) {
+          sender.resolve(false);
+          await queue.stop();
+          await sending;
+        }
+        const active = restarted ? open() : queue;
+        const service = restarted
+          ? new ThreadService({ store, sessions, reviews, notifier })
+          : threads;
+        await service.agentReply('A', threadId, 'Following up.', false);
+        if (accepted) {
+          expect(code.writes.at(-1)).toContain('Following up.');
+          expect(store.hostSends().get(KEY)).toContain(answer.id);
+        } else {
+          expect(code.writes).toEqual([]);
+          expect(store.hostSends().get(KEY) ?? new Set()).not.toContain(answer.id);
+          expect(store.hostSends(true).get(KEY)).toContain(answer.id);
+          expect(store.openHostQuestion(KEY, 'T_a')).not.toBeNull();
+        }
+        if (!restarted) {
+          sender.resolve(accepted);
+          await active.settle();
+        }
+        if (accepted) active.wake('A');
+        else active.retry('A', id);
+        await active.settle();
+        await sending;
+        expect(send).toHaveBeenCalledTimes(accepted ? 1 : 2);
+        expect(active.pending('A')).toBeUndefined();
+        expect(store.hostSends().get(KEY)).toContain(answer.id);
+        expect(store.openHostQuestion(KEY, 'T_a')).toBeNull();
+        expect(
+          store.getThread(threadId)?.messages.filter((m) => m.authorName === 'Auto-fix'),
+        ).toHaveLength(2);
+      },
+    );
+
     it.each(['confirmed', 'retried', 'withdrawn', 'withdrawn live'] as const)(
       'reconciles an owner answer and newer feedback on one Gemini thread (%s)',
       async (outcome) => {
-        const { reply, store, reviews, sessions, threads, threadId } = await asked();
+        const context = await asked();
+        const { reply, store, reviews, threadId } = context;
         const answer = own('C_answer', 'Log only.');
         const later = {
           ...comment('C_later', 'erin', 'Add a test.'),
@@ -1434,25 +1563,8 @@ describe('AutoFix', () => {
         vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
         reviews.resolveDiscussion(KEY, 'T_a');
         vi.restoreAllMocks();
-        const transcriptPath = join(mkdtempSync(join(tmpdir(), 'feedback-')), 'transcript.jsonl');
-        const status = { conversationId: 'original', transcriptPath, searchPath: '/bin' };
-        store.updateSession('A', { agentSessionId: status.conversationId });
-        const send = vi.fn(async (_item: { text: string }) => true).mockResolvedValueOnce(false);
-        const open = () =>
-          new GeminiQueue(
-            store,
-            () => status,
-            vi.fn(),
-            process.env,
-            send,
-            (id, request) => threads.confirmComment(id, request),
-            (sessionId, requests) => reviews.canRetryFeedback(sessionId, requests),
-          );
-        const queue = open();
-        vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
-        vi.spyOn(sessions, 'sendBatchToAgent').mockImplementation((id, texts, options) =>
-          queue.enqueue(id, texts, options),
-        );
+        const { transcriptPath, send, open, queue, accept } = geminiFeedback(context);
+        send.mockResolvedValueOnce(false);
         const sending = reply([answer, later]);
         await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
         const text = send.mock.calls[0]![0].text;
@@ -1467,15 +1579,7 @@ describe('AutoFix', () => {
         const active = live ? queue : open();
         const withdrawn = outcome === 'withdrawn' || live;
         if (outcome === 'confirmed') {
-          writeFileSync(
-            transcriptPath,
-            JSON.stringify({
-              type: 'USER_INPUT',
-              source: 'USER_EXPLICIT',
-              status: 'DONE',
-              content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
-            }) + '\n',
-          );
+          accept(text);
           active.wake('A');
         } else {
           if (withdrawn) store.markHostItemRead(KEY, [later.id], later.createdAt + 1);

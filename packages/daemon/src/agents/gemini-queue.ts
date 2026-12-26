@@ -113,6 +113,23 @@ export class GeminiQueue {
     return this.read(sessionId).some((message) => message.local?.id === threadId);
   }
 
+  /** A reply can confirm a queued request only after Gemini records that delivery. */
+  canConfirmComment(sessionId: string, commentId: number, pending: PendingComment | null) {
+    const matches = (entry: { id: number; pending: PendingComment | null }) =>
+      entry.id === commentId && JSON.stringify(entry.pending) === JSON.stringify(pending);
+    const message = this.read(sessionId).find(
+      (m) => (m.comment && matches(m.comment)) || m.autoFix?.some(matches),
+    );
+    if (!message) return true;
+    const status = this.binding(sessionId);
+    return (
+      message.attempted &&
+      !!status?.transcriptPath &&
+      status.conversationId === message.conversationId &&
+      acceptedByGemini(status.transcriptPath, message.id)
+    );
+  }
+
   pendingCi(sessionId: string) {
     return this.read(sessionId).find((m) => m.ciResult && m.attempted)?.ciResult;
   }
