@@ -272,9 +272,12 @@ export class GeminiAdapter {
   async deliver(delivery: GeminiDelivery) {
     const launch = this.find(delivery.conversationId);
     if (!launch) return false;
-    const sent = await sendToGemini(delivery);
-    if (sent && launch.status?.agentState === 'idle') launch.idleBeforeDelivery = launch.status;
-    return sent;
+    try {
+      return await sendToGemini(delivery);
+    } finally {
+      launch.generation++;
+      if (launch.status?.agentState === 'idle') launch.idleBeforeDelivery = launch.status;
+    }
   }
 
   restartCheck(session: SessionRecord) {

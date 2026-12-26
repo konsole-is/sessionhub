@@ -545,7 +545,7 @@ it.each(['idle', 'working', 'permission'])(
 );
 
 it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
-  'closes the hidden Gemini sender before %s finishes',
+  'closes the hidden Gemini sender and requires fresh status before %s',
   async (action) => {
     const a = await start();
     await a.status('a');
@@ -565,12 +565,16 @@ it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
     await waitFor(() => existsSync(pidFile));
     const pid = Number(readFileSync(pidFile, 'utf8'));
 
-    if (action === 'stop') await daemon.sessions.stop(a.id);
-    else await daemon.sessions.archive(a.id, 'archive');
-
+    const close = () =>
+      action === 'stop' ? daemon.sessions.stop(a.id) : daemon.sessions.archive(a.id, 'archive');
+    await expect(close()).rejects.toThrow(/Antigravity/);
+    expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
     expect(isAlive(pid)).toBe(false);
     expect(onSubmitted).not.toHaveBeenCalled();
     expect(daemon.sessions.geminiMessages.pending(a.id)?.state).toBe('uncertain');
+    await a.status('a');
+    await close();
+    expect(a.session().state).toBe(action === 'stop' ? 'ended' : 'archived');
   },
 );
 

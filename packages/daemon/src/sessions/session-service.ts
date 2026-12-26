@@ -1133,6 +1133,14 @@ export class SessionService {
     return family;
   }
 
+  private geminiConversation(session: SessionRecord) {
+    if (session.agent !== 'gemini') return null;
+    return (
+      this.store.value(geminiKey(session.id)) ??
+      (this.gemini.ownsTranscript(session) || this.gemini.ownsSession(session.id) ? 'active' : null)
+    );
+  }
+
   private detachGemini(id: string) {
     const session = this.get(id);
     if (session.needsReopen || session.state === 'archived' || session.state === 'ended') return;
@@ -1155,7 +1163,7 @@ export class SessionService {
   ): Promise<boolean> {
     let session = this.get(sessionId);
     if (eligible && !eligible(session)) return false;
-    const native = this.store.value(geminiKey(sessionId));
+    const native = this.geminiConversation(session);
     if (native === 'active' && reason === 'Ended') {
       this.detachGemini(sessionId);
       return false;
@@ -1215,8 +1223,7 @@ export class SessionService {
     } finally {
       this.closing.delete(sessionId);
     }
-    if (native === 'active')
-      this.store.setValue(geminiKey(sessionId), session.createdWorktree ? 'stopped' : null);
+    if (native === 'active') this.store.setValue(geminiKey(sessionId), 'stopped');
     this.markStopped(sessionId, reason);
     // A stop moves a done session from the Done group to Ended, and keeps its report.
     const { done, state } = this.get(sessionId);
@@ -1732,7 +1739,7 @@ export class SessionService {
     const agentConfig = this.agentConfig(session.agent);
     const agentSessionId = session.agentSessionId;
     if (
-      this.store.value(geminiKey(sessionId)) &&
+      this.geminiConversation(session) &&
       (agentSessionId
         ? agentConfig?.resume !== DEFAULT_AGENTS.gemini!.resume
         : agentConfig?.command !== DEFAULT_AGENTS.gemini!.command)
@@ -2878,7 +2885,7 @@ export class SessionService {
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
         continue;
       }
-      const native = this.store.value(geminiKey(session.id));
+      const native = this.geminiConversation(session);
       if (!native && (session.done || this.projects?.discussions.of(session.id))) {
         this.store.updateSession(session.id, {
           state: 'ended',
@@ -3629,11 +3636,10 @@ export class SessionService {
             if (
               this.agentTerminal(record.sessionId)?.id === record.id &&
               !this.stopping &&
-              !this.isStopping(record.sessionId)
-            ) {
-              if (this.get(record.sessionId).agentSessionId) this.detachGemini(record.sessionId);
-              else if (exit.failed) this.store.setValue(geminiKey(record.sessionId), null);
-            }
+              !this.isStopping(record.sessionId) &&
+              this.get(record.sessionId).agentSessionId
+            )
+              this.detachGemini(record.sessionId);
             this.notifier.changed('terminals', record.sessionId);
           });
           this.geminiExits.set(record.id, exit);
@@ -3694,7 +3700,7 @@ export class SessionService {
       const session = this.store.getSession(terminal.sessionId);
       const scan = this.closing.get(terminal.sessionId);
       if (failedStart && session) {
-        if (this.store.value(geminiKey(session.id))) this.detachGemini(session.id);
+        if (this.geminiConversation(session)) this.detachGemini(session.id);
         else this.markStopped(session.id, 'Ended', session.needsReopen);
       } else if (
         !this.stopping &&

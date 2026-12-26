@@ -4662,7 +4662,7 @@ describe('daemon over its socket', () => {
         ]);
       });
 
-      const geminiWorktree = async () => {
+      const useGeminiWorktree = async () => {
         await useGemini();
         await setConfig({
           worktrees: {
@@ -4670,6 +4670,10 @@ describe('daemon over its socket', () => {
             startSessionsInWorktree: true,
           },
         });
+      };
+
+      const geminiWorktree = async () => {
+        await useGeminiWorktree();
         const { id, cwd } = await daemon.sessions.create({ cwd: repo });
         expect(cwd).not.toBe(repo);
         await launchArgs(id);
@@ -4681,7 +4685,7 @@ describe('daemon over its socket', () => {
             agentState: 'idle',
             taskCount,
             toolConfirmationPending: false,
-            transcriptPath: null,
+            transcriptPath: join(home, 'original.jsonl'),
             searchPath: home + delimiter + process.env.PATH,
           });
         return { id, cwd, status };
@@ -4712,13 +4716,28 @@ describe('daemon over its socket', () => {
         expect(existsSync(cwd)).toBe(false);
       });
 
-      it('can archive after Gemini fails to attach before the first conversation', async () => {
-        await useGemini();
+      it('protects a legacy Gemini worktree after an upgrade without a conversation marker', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(1);
+        daemon.store.setValue('gemini-conversation:' + id, null);
+        daemon.store.updateSession(id, { state: 'ended', endedAt: Date.now() });
+        await restartDaemon();
+        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+        expect(daemon.store.getSession(id)?.state).toBe('ended');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+      });
+
+      it('protects the Gemini worktree when the client exits before reporting a prompt', async () => {
+        await useGeminiWorktree();
         writeFileSync(join(home, 'attach-fail'), '');
-        const { id } = await daemon.sessions.create({ cwd: repo });
+        const { id, cwd } = await daemon.sessions.create({
+          cwd: repo,
+          prompt: 'Inspect the checkout.',
+        });
         await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
-        await daemon.sessions.archive(id, 'archive');
-        expect(daemon.store.getSession(id)?.state).toBe('archived');
+        await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
       });
 
       it('reuses the local server and restores the saved conversation after a server restart', async () => {
