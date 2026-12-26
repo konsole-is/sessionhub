@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { token } from '../../styles/tokens.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { themeCss } from './css.ts';
+import { builtInDrawings } from './drawings.ts';
 import { ThemeSample } from './ThemeSample.tsx';
 import { onThemeChange, ThemeStyles } from './ThemeStyles.tsx';
 
@@ -48,20 +49,23 @@ describe('ThemeStyles', () => {
 });
 
 describe('themeCss', () => {
-  it.each(['christmas', 'in-the-matrix'])(
-    '%s shows all its drawings only when the system allows motion',
-    (use) => {
-      const theme = themeInUse(themeSettingsSchema.parse({ use }));
-      const scenes = theme.scenes ?? [];
-      expect(scenes.length).toBeGreaterThan(0);
-      for (const scene of scenes) {
-        const drawings = themeCss({ ...theme, scenes: [scene] })
-          .split('\n')
-          .filter((line) => line.includes('background:url("data:image/svg+xml'));
-        expect(drawings.length, scene.drawing).toBeGreaterThan(0);
-        for (const line of drawings)
-          expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
-      }
+  it.each(
+    builtInThemes.flatMap(({ name, scenes = [] }) =>
+      scenes.map(({ drawing }) => [drawing, name] as const),
+    ),
+  )('comes with the drawing %s of %s', (drawing) => {
+    expect(Object.keys(builtInDrawings)).toContain(drawing);
+  });
+
+  it.each(builtInThemes.filter(({ scenes }) => scenes?.length))(
+    '$name shows drawings only when the system allows motion',
+    (theme) => {
+      const drawings = themeCss(theme)
+        .split('\n')
+        .filter((line) => line.includes('background:url("data:image/svg+xml'));
+      expect(drawings.length).toBeGreaterThan(0);
+      for (const line of drawings)
+        expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
     },
   );
 
@@ -104,6 +108,15 @@ describe('themeCss', () => {
       { sections: sectionIds.filter((id) => !['git', 'sidebar'].includes(id)), titles: ['rain'] },
       { sections: ['sidebar', 'git'], titles: ['rain', 'fog'] },
     ]);
+  });
+
+  it('gives the session list a backdrop that covers the drawing at the bottom of the sidebar', () => {
+    const rule = themeCss(christmas)
+      .split('\n')
+      .find((line) => line.includes('--list-backdrop'));
+    const { height, offset } = christmas.scenes!.find(({ place }) => place === 'bottom')!;
+    expect(Number(rule!.match(/100% (\d+)px/)![1])).toBeGreaterThan(height! + offset!);
+    expect(themeCss(midnight)).not.toContain('--list-backdrop');
   });
 
   it('draws the arrow of a select in a text color of each place', () => {
