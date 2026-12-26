@@ -2431,3 +2431,35 @@ it('keeps the review heading with its only oversized Gemini thread', async () =>
   expect(typed()).toBe('');
   expect(waiting().map((entry) => entry.id)).toContain('T_big_C');
 });
+
+it.each([true, false])(
+  'withholds queued manual feedback on a missing pull request (fix %s)',
+  async (fix) => {
+    const { threads, sessions, add, code, reviews } = await setup();
+    const id = 'missing';
+    await add(comment(id, 'erin', 'Fix this.'));
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment', id },
+      body: 'Check this.',
+      fix,
+    });
+    await opening.promise;
+    code.answer = () => 'missing';
+    await reviews.poll(true);
+    resume.resolve();
+    await expect(request).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  },
+);

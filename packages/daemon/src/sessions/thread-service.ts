@@ -1086,12 +1086,14 @@ export class ThreadService {
       };
       const key = thread.host && this.reviews.keyOf(thread.host.prUrl);
       const ref = thread.host?.entry === 'conflict' ? 'conflict' : thread.host?.threadId;
-      const detail = () => (key ? this.store.hostItems().get(key)?.detail : undefined);
-      const head = detail();
+      const hostItem = () => (key ? this.store.hostItems().get(key) : undefined);
+      const head = hostItem()?.detail;
       const revision = ref && entryRevision(head, ref);
       const current = () => {
         if ((manual && !manual.current()) || (ready && !ready())) return false;
-        const latest = detail();
+        const item = hostItem();
+        if (item?.missingAt != null) return false;
+        const latest = item?.detail;
         if (ref && entryRevision(latest, ref) !== revision) return false;
         if (!head || !('headRefOid' in head)) return true;
         if (!latest || !('headRefOid' in latest) || latest.headRefOid !== head.headRefOid)
