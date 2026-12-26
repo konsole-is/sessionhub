@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
@@ -87,6 +87,46 @@ test('the first close explains the tray, and the app goes on there', async () =>
     await expect(notice).toBeHidden();
   } finally {
     await app?.close();
+    await daemon.stop();
+  }
+});
+
+test('the floating panel and the Dock open a main window that closed', async () => {
+  const daemon = await startTestDaemon();
+  let app: TestApp | undefined;
+  try {
+    const config = await daemon.client.request('config.get', {});
+    await daemon.client.request('config.set', { config: { ...config, closeToTray: false } });
+    const cwd = gitRepo(daemon, 'shop');
+    await startScriptSession(daemon, { cwd, title: 'Fix cart' });
+    await startScriptSession(daemon, { cwd, title: 'Add search' });
+    const profile = mkdtempSync(join(daemon.home, 'profile-'));
+    writeFileSync(join(profile, 'close-notice.json'), '{}');
+    app = await launchApp(daemon, profile);
+    const opened = app.app.waitForEvent('window');
+    await app.window.getByRole('button', { name: 'Open the floating panel' }).click();
+    const panel = await opened;
+
+    let main = app.window;
+    for (const title of ['Fix cart', 'Add search']) {
+      const closed = main.waitForEvent('close');
+      await main.getByRole('button', { name: 'Close', exact: true }).click();
+      await closed;
+      const next = app.app.waitForEvent('window');
+      await panel.getByRole('button', { name: title }).click();
+      main = await next;
+      await expect(main.getByRole('heading', { name: title })).toBeVisible();
+    }
+
+    const closed = main.waitForEvent('close');
+    await main.getByRole('button', { name: 'Close', exact: true }).click();
+    await closed;
+    const next = app.app.waitForEvent('window');
+    // Only macOS sends this event, for a click on the Dock icon.
+    await app.app.evaluate(({ app }) => void app.emit('activate'));
+    await next;
+  } finally {
+    await app?.close().catch(() => {});
     await daemon.stop();
   }
 });

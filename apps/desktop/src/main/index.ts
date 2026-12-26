@@ -108,6 +108,7 @@ async function takeLoginShellPath(): Promise<void> {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let mainClosing: CloseWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
 /**
  * The theme settings that the daemon answered last, or null before it did. The daemon keeps its
@@ -143,9 +144,11 @@ function openMain(): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = createMainWindow(windowBackground(themeSettings()));
     const closing = closeWindow(mainWindow);
+    mainClosing = closing;
     mainWindow.on('close', (event) => void closing.closing(event));
     mainWindow.on('closed', () => {
       mainWindow = null;
+      mainClosing = null;
       // A hidden panel would keep the app running with no window to see.
       if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.isVisible())
         panelWindow.close();
@@ -174,6 +177,8 @@ function closeWindow(window: BrowserWindow): CloseWindow {
     },
     hide: () => {
       const hide = () => {
+        // The owner can open the window again while it leaves the full screen.
+        if (!mainHidden()) return;
         window.hide();
         window.webContents.send(channels.windowHide);
       };
@@ -301,6 +306,7 @@ async function showAlert(
 
 function showMain(): BrowserWindow {
   const window = openMain();
+  mainClosing?.shown();
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
@@ -309,7 +315,8 @@ function showMain(): BrowserWindow {
 
 /** Whether the main window closed to the tray. */
 function mainHidden(): boolean {
-  return Boolean(mainWindow && !mainWindow.isVisible() && !mainWindow.isMinimized());
+  // On macOS, isVisible() also depends on the windows that cover this one.
+  return mainClosing?.inTray ?? false;
 }
 
 function showPanel(): void {
@@ -319,7 +326,11 @@ function showPanel(): void {
 }
 
 function showSession(sessionId: string): void {
-  showMain().webContents.send(channels.showSession, sessionId);
+  const target = showMain().webContents;
+  const send = () => target.send(channels.showSession, sessionId);
+  // A tour never reports that it is ready for an alert, and it opens the session itself.
+  if (isTourUrl(target.getURL())) send();
+  else alertNavigation.open(target.id, send);
 }
 
 /** Ends a tour in `page`. The normal page that loads next opens what AlertNavigation holds. */
@@ -678,7 +689,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     showMain();
     // A click on the Dock icon of macOS, where the app goes on after its window hides.
     app.on('activate', () => {
-      if (mainHidden()) showMain();
+      if (!mainWindow || mainHidden()) showMain();
     });
   });
 }

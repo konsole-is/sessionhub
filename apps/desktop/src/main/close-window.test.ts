@@ -23,7 +23,7 @@ function setup(over: Partial<CloseActions> = {}) {
     await window.closing(event);
     return event.preventDefault.mock.calls.length === 0;
   };
-  return { actions, close, skipNotice: () => (seen = true) };
+  return { actions, window, close, skipNotice: () => (seen = true) };
 }
 
 describe('CloseWindow', () => {
@@ -80,6 +80,16 @@ describe('CloseWindow', () => {
     late.skipNotice();
     await late.close();
     expect(late.actions.hide).not.toHaveBeenCalled();
+  });
+
+  it('knows that the window is in the tray until it shows again', async () => {
+    const { window, close } = setup();
+    await close();
+    expect(window.inTray).toBe(false);
+    await close();
+    expect(window.inTray).toBe(true);
+    window.shown();
+    expect(window.inTray).toBe(false);
   });
 
   it('handles two quick closes as one', async () => {

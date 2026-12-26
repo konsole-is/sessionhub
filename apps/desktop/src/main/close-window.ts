@@ -23,6 +23,8 @@ export interface CloseActions {
 export class CloseWindow {
   private deciding = false;
   private allowed = false;
+  /** Whether the window closed to the tray and did not show since. */
+  inTray = false;
 
   private readonly actions: CloseActions;
 
@@ -42,9 +44,16 @@ export class CloseWindow {
     const worthTelling = tray || working > 0;
     if (worthTelling && !this.actions.noticeSeen() && this.actions.showNotice({ tray, working }))
       return;
-    if (tray) return this.actions.hide();
+    if (tray) {
+      this.inTray = true;
+      return this.actions.hide();
+    }
     this.allowed = true;
     this.actions.close();
+  }
+
+  shown(): void {
+    this.inTray = false;
   }
 }
 
