@@ -65,6 +65,21 @@ describe('themeCss', () => {
     },
   );
 
+  it('keeps the Matrix messages in the sidebar and the artwork off terminals and diffs', () => {
+    const theme = themeInUse(themeSettingsSchema.parse({ use: 'in-the-matrix' }));
+    const drawingsIn = (section: SectionId) =>
+      (theme.scenes ?? []).flatMap(({ sections, drawing }) =>
+        sections.includes(section) ? [drawing] : [],
+      );
+    expect(drawingsIn('sidebar')).toContain('matrix-rain');
+    expect(drawingsIn('sidebar')).toContain('matrix-messages');
+    expect(drawingsIn('session')).toContain('matrix-rain');
+    expect(drawingsIn('title-bar')).toContain('matrix-pills');
+    expect(drawingsIn('terminals')).toEqual([]);
+    expect(drawingsIn('changes')).toEqual([]);
+    expect(themeCss(theme)).toContain(encodeURIComponent('wake up'));
+  });
+
   it('holds a drawing one time for all sections that show the same drawings', () => {
     const drawn = (title: string) =>
       `<svg xmlns="http://www.w3.org/2000/svg"><title>${title}</title></svg>`;
