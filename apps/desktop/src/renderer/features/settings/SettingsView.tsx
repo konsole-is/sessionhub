@@ -148,11 +148,12 @@ export function SettingsView({
   };
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const index = sections.findIndex((item) => item.id === section);
     const target =
-      event.key === 'ArrowDown'
+      event.key === 'ArrowDown' || event.key === 'ArrowRight'
         ? Math.min(index + 1, sections.length - 1)
-        : event.key === 'ArrowUp'
+        : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
           ? Math.max(index - 1, 0)
           : event.key === 'Home'
             ? 0

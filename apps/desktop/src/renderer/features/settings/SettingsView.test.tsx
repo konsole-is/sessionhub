@@ -116,6 +116,20 @@ describe('SettingsView', () => {
     expect(tabButton('Themes')).toHaveAttribute('aria-current', 'page');
   });
 
+  it('moves between the sections with Left and Right, for the row of a narrow page', async () => {
+    const { user } = setup();
+    await screen.findByRole('spinbutton', { name: 'Search depth' });
+    tabButton('General').focus();
+    await user.keyboard('{ArrowRight}');
+    expect(tabButton('Themes')).toHaveFocus();
+    expect(tabButton('Themes')).toHaveAttribute('aria-current', 'page');
+    await user.keyboard('{ArrowLeft}');
+    expect(tabButton('General')).toHaveFocus();
+    // Alt and an arrow is a shortcut of the app, such as the one for the next session.
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(tabButton('General')).toHaveFocus();
+  });
+
   it('saves a folder added to the folders that the launcher searches', async () => {
     const { user, saveConfig } = setup();
     const roots = await screen.findByRole('group', { name: 'Folders that the launcher searches' });
