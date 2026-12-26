@@ -132,12 +132,13 @@ export class ChangeNotes {
       const note = projects.peekNote(sessionId);
       if (!note) continue;
       const projectId = projects.projectOf(sessionId);
+      const sameNote = () =>
+        projects.projectOf(sessionId) === projectId && projects.peekNote(sessionId) === note;
       let delivery: ReturnType<ProjectService['claimNote']> = null;
       const current = () => !this.stopped && !!delivery?.current();
       const take = () => {
         if (delivery) return current();
-        if (projects.projectOf(sessionId) !== projectId || projects.peekNote(sessionId) !== note)
-          return false;
+        if (!sameNote()) return false;
         delivery = projects.claimNote(sessionId, Date.now());
         if (delivery) this.unsubmitted.add(delivery.retry);
         return current();
@@ -158,7 +159,7 @@ export class ChangeNotes {
           },
         })
         .then((sent) => {
-          if ((sent && delivery) || projects.peekNote(sessionId) !== note) this.schedule();
+          if ((delivery && (sent || !current())) || !sameNote()) this.schedule();
           if (!delivery) return;
           this.unsubmitted.delete(delivery.retry);
           if (!sent && !this.stopped) delivery.retry();
