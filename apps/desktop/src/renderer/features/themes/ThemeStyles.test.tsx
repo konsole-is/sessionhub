@@ -4,6 +4,8 @@ import {
   midnight,
   resolveTheme,
   sectionIds,
+  themeInUse,
+  themeSettingsSchema,
   type SectionId,
   type Theme,
 } from '@sessionhub/protocol/themes';
@@ -55,13 +57,34 @@ describe('themeCss', () => {
     expect(Object.keys(builtInDrawings)).toContain(drawing);
   });
 
-  it('shows drawings only to a person who did not ask for less motion', () => {
-    const drawings = themeCss(christmas)
-      .split('\n')
-      .filter((line) => line.includes('background:url("data:image/svg+xml'));
-    expect(drawings.length).toBeGreaterThan(0);
-    for (const line of drawings)
-      expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
+  it.each(builtInThemes.filter(({ scenes }) => scenes?.length))(
+    '$name shows drawings only when the system allows motion',
+    (theme) => {
+      const drawings = themeCss(theme)
+        .split('\n')
+        .filter((line) => line.includes('background:url("data:image/svg+xml'));
+      expect(drawings.length).toBeGreaterThan(0);
+      for (const line of drawings)
+        expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
+    },
+  );
+
+  it('keeps the Matrix messages in the sidebar and the artwork off terminals and diffs', () => {
+    const theme = themeInUse(themeSettingsSchema.parse({ use: 'in-the-matrix' }));
+    const drawingsIn = (section: SectionId) =>
+      (theme.scenes ?? []).flatMap(({ sections, drawing }) =>
+        sections.includes(section) ? [drawing] : [],
+      );
+    expect(drawingsIn('sidebar')).toContain('matrix-rain');
+    expect(drawingsIn('sidebar')).toContain('matrix-messages');
+    expect(drawingsIn('session')).toContain('matrix-rain');
+    expect(drawingsIn('title-bar')).toContain('matrix-pills');
+    expect(drawingsIn('terminals')).toEqual([]);
+    expect(drawingsIn('changes')).toEqual([]);
+    expect(drawingsIn('projects')).toEqual([]);
+    const css = themeCss(theme);
+    expect(css).toContain(encodeURIComponent('wake up'));
+    expect(css).not.toContain('--list-backdrop');
   });
 
   it('holds a drawing one time for all sections that show the same drawings', () => {

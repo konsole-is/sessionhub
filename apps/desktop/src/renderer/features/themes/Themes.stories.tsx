@@ -24,6 +24,7 @@ export const Daylight: Story = { parameters: { theme: 'daylight' } };
 export const Neon: Story = { parameters: { theme: 'neon' } };
 export const Phosphor: Story = { parameters: { theme: 'phosphor' } };
 export const Ember: Story = { parameters: { theme: 'ember' } };
+export const InTheMatrix: Story = { name: 'In the Matrix', parameters: { theme: 'in-the-matrix' } };
 export const OctopusGarden: Story = { parameters: { theme: 'octopus-garden' } };
 /** The session list is long enough to run over the octopus. */
 export const OctopusGardenLongList: Story = {

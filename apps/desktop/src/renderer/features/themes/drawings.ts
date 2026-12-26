@@ -2,6 +2,9 @@ import { useQueries, type QueryClient } from '@tanstack/react-query';
 import type { Theme } from '@sessionhub/protocol/themes';
 import { request } from '../../api/bridge.ts';
 import lights from './drawings/lights.svg?raw';
+import matrixMessages from './drawings/matrix-messages.svg?raw';
+import matrixPills from './drawings/matrix-pills.svg?raw';
+import matrixRain from './drawings/matrix-rain.svg?raw';
 import ocean from './drawings/ocean.svg?raw';
 import octopus from './drawings/octopus.svg?raw';
 import reef from './drawings/reef.svg?raw';
@@ -12,6 +15,9 @@ import waves from './drawings/waves.svg?raw';
 /** The SVG text of each drawing of the built-in themes, by its name in `Scene.drawing`. */
 export const builtInDrawings: Record<string, string> = {
   lights,
+  'matrix-messages': matrixMessages,
+  'matrix-pills': matrixPills,
+  'matrix-rain': matrixRain,
   ocean,
   octopus,
   reef,

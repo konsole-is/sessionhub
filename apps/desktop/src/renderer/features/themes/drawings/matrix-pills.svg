@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 32">
+  <defs>
+    <linearGradient id="red" x2="0" y2="1">
+      <stop stop-color="#ffabb0"/>
+      <stop offset=".2" stop-color="#ff4351"/>
+      <stop offset=".5" stop-color="#f51130"/>
+      <stop offset=".86" stop-color="#820019"/>
+      <stop offset="1" stop-color="#ff3d50"/>
+    </linearGradient>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#b8eeff"/>
+      <stop offset=".2" stop-color="#4fbaff"/>
+      <stop offset=".5" stop-color="#1166ff"/>
+      <stop offset=".86" stop-color="#072184"/>
+      <stop offset="1" stop-color="#4c98ff"/>
+    </linearGradient>
+    <radialGradient id="redLight">
+      <stop stop-color="#ff153e" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ff153e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blueLight">
+      <stop stop-color="#196eff" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#196eff" stop-opacity="0"/>
+    </radialGradient>
+    <g id="capsule">
+      <rect x="-15" y="-6" width="30" height="12" rx="6"/>
+      <path d="M0-6a4 7 0 0 1 0 12h9a6 6 0 0 0 0-12Z" fill="#030010" opacity=".23"/>
+      <path d="M0-6c2 2 2 10 0 12" fill="none" stroke="#1b0527" stroke-opacity=".6"/>
+      <path d="M-12-2.5Q-11-4-8-4h5m7 0h5" fill="none" stroke="#fff" stroke-opacity=".78" stroke-width="1.4" stroke-linecap="round"/>
+    </g>
+    <path id="trace" d="M5 16.5h68l4-4h15l4 4h9m-19 4h15m-38-8h5" fill="none"/>
+  </defs>
+  <use href="#trace" stroke="#ff3a52" opacity=".42"/>
+  <use href="#trace" transform="translate(320) scale(-1 1)" stroke="#459fff" opacity=".54"/>
+  <ellipse cx="126" cy="16" rx="43" ry="16" fill="url(#redLight)"/>
+  <ellipse cx="194" cy="16" rx="43" ry="16" fill="url(#blueLight)"/>
+  <use href="#capsule" transform="translate(126 16) rotate(-24)" fill="url(#red)"/>
+  <use href="#capsule" transform="translate(194 16) rotate(24)" fill="url(#blue)"/>
+  <path d="M164 10l-8 12" stroke="#6fff9a" stroke-opacity=".6" stroke-width="1.5"/>
+</svg>
