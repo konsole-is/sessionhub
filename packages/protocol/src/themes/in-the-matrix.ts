@@ -59,15 +59,8 @@ export const inTheMatrix: Theme = {
   added: '#45ff78',
   removed: '#ff586b',
   scenes: [
+    { sections: ['sidebar'], place: 'fill', drawing: 'matrix-messages', opacity: 0.2 },
     { sections: ['sidebar', 'session'], place: 'fill', drawing: 'matrix-rain', opacity: 0.2 },
-    {
-      sections: ['sidebar'],
-      place: 'bottom',
-      drawing: 'matrix-messages',
-      opacity: 0.2,
-      height: 322,
-      offset: 52,
-    },
     {
       sections: ['overview', 'git', 'projects', 'settings', 'reviews'],
       place: 'fill',
