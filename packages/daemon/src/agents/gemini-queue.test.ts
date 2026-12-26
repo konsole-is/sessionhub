@@ -454,20 +454,27 @@ it.each([true, false])(
   },
 );
 
-it('keeps a retry unconfirmed when the transcript disappears before scanning', async () => {
-  const { queue, send, status } = setup();
-  send.mockResolvedValueOnce(false);
-  const old = queue.enqueue(sessionId, 'one', { label });
-  await queue.settle();
-  writeFileSync(status.transcriptPath, '{}\n');
-  queue.retry(sessionId, queue.pending(sessionId)!.id);
-  unlinkSync(status.transcriptPath);
-  await queue.settle();
-  expect(send).toHaveBeenCalledOnce();
-  expect(queue.pending(sessionId)?.state).toBe('uncertain');
-  await queue.stop();
-  expect(await old).toBe(false);
-});
+it.each(['disappears', 'rotates'])(
+  'keeps a retry unconfirmed when the transcript %s before scanning',
+  async (change) => {
+    const { queue, send, status } = setup();
+    send.mockResolvedValueOnce(false);
+    const old = queue.enqueue(sessionId, 'one', { label });
+    await queue.settle();
+    writeFileSync(status.transcriptPath, '{}\n');
+    queue.retry(sessionId, queue.pending(sessionId)!.id);
+    if (change === 'disappears') unlinkSync(status.transcriptPath);
+    else {
+      renameSync(status.transcriptPath, status.transcriptPath + '.old');
+      writeFileSync(status.transcriptPath, '{}\n');
+    }
+    await queue.settle();
+    expect(send).toHaveBeenCalledOnce();
+    expect(queue.pending(sessionId)?.state).toBe('uncertain');
+    await queue.stop();
+    expect(await old).toBe(false);
+  },
+);
 
 it('confirms the reserved auto-fix entries on restart without replaying the rest of the batch', async () => {
   const { queue, send, status, store } = setup();
@@ -650,3 +657,48 @@ it('keeps identical owner answers distinct across restarts', async () => {
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]![0].id).not.toBe(send.mock.calls[0]![0].id);
 });
+
+it.each([true, false])(
+  'recovers a queued private comment before another owner message (closed %s)',
+  async (closed) => {
+    const { queue, send, open, store, switchTo } = setup();
+    const threadId = store.createThread({
+      sessionId,
+      root: '/r',
+      path: 'x',
+      fromLine: 1,
+      toLine: 1,
+    });
+    const id = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'private',
+      privateReplyPending: true,
+    });
+    switchTo('fork');
+    const owner = { from: 'owner', purpose: 'comment' } as const;
+    const old = queue.enqueue(sessionId, 'private', {
+      label: owner,
+      commentId: -id,
+      discussion: { key: 'repo', ref: 'host' },
+      beforeSubmit: () => store.openDiscussion('repo', 'host', 5),
+    });
+    await queue.stop();
+    expect(await old).toBe(false);
+    if (closed) store.closeDiscussion('repo', 'host');
+    switchTo('original');
+    const restarted = open();
+    const next = restarted.enqueue(sessionId, 'follow-up', {
+      label: owner,
+      beforeSubmit: () => {},
+    });
+    await restarted.settle();
+    expect(await next).toBe(true);
+    expect(send.mock.calls.map(([delivery]) => delivery.text.split('\n')[0])).toEqual(
+      closed ? ['follow-up'] : ['private', 'follow-up'],
+    );
+    if (closed) expect(store.getMessage(id)).toBeNull();
+    expect(restarted.pending(sessionId)).toBeUndefined();
+  },
+);

@@ -523,6 +523,31 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
   });
 
+  it('drops a queued review thread resolved on the same head', async () => {
+    const { autoFix, settings, addReviews, sessions, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const thread = reviewThread('T_new', null, 'erin', 'Rename it.');
+    await addReviews({ threads: [thread] });
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const batch = autoFix.run();
+    await opening.promise;
+    await addReviews({ threads: [{ ...thread, resolved: true }] });
+    resume.resolve();
+    await batch;
+    expect(send).not.toHaveBeenCalled();
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('T_new_C');
+  });
+
   it('drops a queued conflict after a clean poll and sends the next conflict once', async () => {
     const { autoFix, settings, code, reviews, sessions, store } = await setup();
     settings.reviews.autoFix = true;

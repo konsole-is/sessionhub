@@ -270,7 +270,7 @@ export interface SendOptions {
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
-  /** Runs after the final checks, immediately before sending to the inbox or writing Enter. */
+  /** Stages private Gemini replies at enqueue and other requests just before submission. */
   beforeSubmit?: () => void;
   onInboxRejected?: () => void;
   /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */

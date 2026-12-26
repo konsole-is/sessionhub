@@ -2,6 +2,11 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSyn
 import type { Stats } from 'node:fs';
 import { open } from 'node:fs/promises';
 
+export interface FileIdentity {
+  file: string;
+  size: number;
+}
+
 export interface FileStart {
   bytes: Buffer;
   /** True when the file is longer than the bytes read. */
@@ -75,13 +80,14 @@ export function readRegularFile(
 /**
  * Yields lines containing a token newest first, including an unterminated last line. Discards
  * the first fragment if the byte limit cuts into the file. Follows symlinks like
- * the transcript reader and yields nothing for missing or nonregular files.
+ * the transcript reader. Strict reads throw if the file changed identity or cannot be read.
  */
 export function* matchingLinesFromEnd(
   path: string,
   maxBytes: number,
   token: string,
   strict = false,
+  expected?: FileIdentity,
 ): Generator<Buffer> {
   if (!token || token.includes('\n') || maxBytes <= 0) return;
   const flags = openFlags(path, { followSymlinks: true });
@@ -97,13 +103,19 @@ export function* matchingLinesFromEnd(
     return;
   }
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync(fd, { bigint: true });
+    const size = Number(stat.size);
+    if (
+      expected &&
+      (expected.file !== String(stat.dev) + '/' + String(stat.ino) || size < expected.size)
+    )
+      throw new Error('Transcript replaced or truncated.');
     if (!stat.isFile()) {
       if (strict) throw new Error('Not a regular file.');
       return;
     }
-    const start = Math.max(0, stat.size - maxBytes);
-    let end = stat.size;
+    const start = Math.max(0, size - maxBytes);
+    let end = size;
     const buffer = Buffer.allocUnsafe(Math.min(128 * 1024, end - start));
     // Keep split lines as bytes until complete. A block can start inside a UTF-8 character.
     const parts: Buffer[] = [];

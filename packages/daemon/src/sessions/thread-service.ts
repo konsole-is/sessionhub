@@ -35,7 +35,7 @@ type ReviewBlock = {
   staged?: StagedComment;
   block: string;
   target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
-  comment?: { text: string; at: number };
+  comment?: { text: string; at: number; threadId?: string | null };
   pending?: (attempt: number) => PendingComment;
 };
 
@@ -554,7 +554,10 @@ export class ThreadService {
             entry,
             target,
             commentId: threadId,
-            comment: entry.kind === 'comment' ? quote : undefined,
+            comment:
+              entry.kind === 'comment' || entry.kind === 'thread'
+                ? { text: quote.text, at: entry.at, threadId: entry.threadId }
+                : undefined,
             block: answer
               ? formatComment(
                   thread,
@@ -608,9 +611,16 @@ export class ThreadService {
               (detail.state === 'open' || detail.state === 'draft')
             );
           if (!comment) return true;
-          const latest = detail?.comments.find((c) => c.id === target.id);
+          const latest = comment.threadId
+            ? detail &&
+              'threads' in detail &&
+              detail.threads.find((t) => t.id === comment.threadId && !t.resolved)?.comments.at(-1)
+            : detail?.comments.find((c) => c.id === target.id);
           return (
-            latest?.body === comment.text && (latest.editedAt ?? latest.createdAt) === comment.at
+            !!latest &&
+            latest.id === target.id &&
+            latest.body === comment.text &&
+            (latest.editedAt ?? latest.createdAt) === comment.at
           );
         });
         if (!eligible) gitChanged(this.notifier, this.store, sessionId);

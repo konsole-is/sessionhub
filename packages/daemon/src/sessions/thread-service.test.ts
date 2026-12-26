@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig } from '@sessionhub/protocol';
+import { defaultConfig, type HostItem } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { prNode } from '../../test/github-answers.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
@@ -199,6 +199,28 @@ function setup(
 }
 
 const KEY = 'github:acme/widgets#2';
+
+function latestFeedback(item: HostItem) {
+  const thread = item.pullRequest!.threads[0]!;
+  const comment = thread.comments.at(-1)!;
+  return {
+    kind: 'thread' as const,
+    threadId: thread.id,
+    id: comment.id,
+    author: comment.author,
+    at: comment.editedAt ?? comment.createdAt,
+  };
+}
+
+function saveFeedback(store: Store, item: HostItem) {
+  store.saveHostItem(KEY, {
+    kind: 'pr',
+    title: item.title,
+    detail: item.pullRequest!,
+    fetchedAt: Date.now(),
+    final: false,
+  });
+}
 
 /**
  * The setup above, with the pull request PR_URL listed for every session and read once: it
@@ -1545,7 +1567,7 @@ describe('ThreadService.ask from the Git tab', () => {
               [
                 {
                   item,
-                  entries: [{ kind: 'thread', threadId: 'T1', id: 'C1', author: null, at: 1 }],
+                  entries: [latestFeedback(item)],
                 },
               ],
               '',
@@ -1698,11 +1720,7 @@ describe('ThreadService.ask from the Git tab', () => {
     store.updateSession('A', { agent: 'codex' });
     reopen('A');
     const item = reviews.gitView('A').items[0]!;
-    await threads.sendAutoFix(
-      'A',
-      [{ item, entries: [{ kind: 'thread', threadId: 'T1', id: 'C1', author: null, at: 1 }] }],
-      '',
-    );
+    await threads.sendAutoFix('A', [{ item, entries: [latestFeedback(item)] }], '');
     const suggestion = '```suggestion\nreturn buffer;\n```';
     await threads.agentReply('A', copyOf['A']!, suggestion, true);
     expect(mutations[0]?.body).toBe('[Codex Autofix]\n\n' + suggestion);
@@ -1852,11 +1870,8 @@ describe('ThreadService.ask from the Git tab', () => {
     const item = reviews.gitView('A').items[0]!;
     const thread = item.pullRequest!.threads[0]!;
     thread.comments.push({ ...thread.comments[0]!, id: 'C2', body: 'Check the retry.' });
-    await threads.sendAutoFix(
-      'A',
-      [{ item, entries: [{ kind: 'thread', id: 'C2', threadId: 'T1', author: null, at: 2 }] }],
-      '',
-    );
+    saveFeedback(store, item);
+    await threads.sendAutoFix('A', [{ item, entries: [latestFeedback(item)] }], '');
     const messages = store.getThread(copyOf['A']!)!.messages;
     const note = messages.find((m) => m.authorName === 'Auto-fix');
     expect(messages.find((m) => m.id === note?.quoteId)).toMatchObject({
@@ -1873,13 +1888,8 @@ describe('ThreadService.ask from the Git tab', () => {
     reopen('A');
     const item = reviews.gitView('A').items[0]!;
     const threadId = copyOf['A']!;
-    const send = (id: string) =>
-      threads.sendAutoFix(
-        'A',
-        [{ item, entries: [{ kind: 'thread', id, threadId: 'T1', author: null, at: Date.now() }] }],
-        '',
-      );
-    await send('C1');
+    const send = () => threads.sendAutoFix('A', [{ item, entries: [latestFeedback(item)] }], '');
+    await send();
     const gate = Promise.withResolvers<void>();
     github.hold = gate.promise;
     const completion = threads.agentReply('A', threadId, 'Renamed.', true);
@@ -1888,7 +1898,8 @@ describe('ThreadService.ask from the Git tab', () => {
       id: 'C2',
       body: 'Also rename the test.',
     });
-    await send('C2');
+    saveFeedback(store, item);
+    await send();
     github.hold = null;
     gate.resolve();
     await completion;
