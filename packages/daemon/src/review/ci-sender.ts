@@ -357,6 +357,8 @@ export class CiSender {
       return;
     }
     let due = this.stillDue(results);
+    if (due.length === 0 || !this.options.config().reviews.ciResults) return;
+    for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
     const gemini = sessions.gemini.ownsSession(session.id);
     if (gemini) {
       // Each PR refreshes independently after a restart.
@@ -369,8 +371,6 @@ export class CiSender {
       );
       due = replay ? [replay] : due.slice(0, 1);
     }
-    if (due.length === 0 || !this.options.config().reviews.ciResults) return;
-    for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
     if (
       this.held.has(session.id) ||
       ciDelivery(now, settings.sendWhen, sessions.queueOpen(session.id)) !== 'send' ||

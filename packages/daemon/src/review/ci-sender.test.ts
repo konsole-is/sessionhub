@@ -991,6 +991,34 @@ it('gives each Gemini CI result its own delivery ID for independent refreshes', 
   expect(deliver.mock.calls[0]![1]).toContain('1 result on');
 });
 
+it('downloads each failed check log once across separate Gemini deliveries', async () => {
+  const { code, sessions, sender, settle } = await setup([5, 6, 7]);
+  code.logs.set('5', 'build failed');
+  code.logs.set('6', 'format failed');
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  const deliver = vi
+    .spyOn(sessions, 'deliverToAgent')
+    .mockImplementation(async (_, _text, options) => {
+      if (!options.ready?.()) return false;
+      options.onSubmitted?.();
+      return true;
+    });
+  await settle({
+    5: ciRead(failing),
+    6: ciRead([run('build', 'FAILURE')]),
+    7: ciRead([run('format', 'FAILURE')]),
+  });
+  await sender.run();
+  await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(3));
+  sender.stop();
+  expect(deliver.mock.calls.map((call) => call[2].ciResult?.key).sort()).toEqual([
+    key(5),
+    key(6),
+    key(7),
+  ]);
+  expect(code.logReads.sort()).toEqual(['4', '5', '6']);
+});
+
 it('keeps Gemini results due until the first hook after restart', async () => {
   const { sessions, store, settle, sender } = await setup([5], {
     agent: 'gemini',
