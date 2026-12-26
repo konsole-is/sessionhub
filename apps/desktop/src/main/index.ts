@@ -18,6 +18,7 @@ import {
 import {
   RpcError,
   type ThemeProposal,
+  DEFAULT_ZOOM,
   speechModelIds,
   type GitAlert,
   type Notifications,
@@ -46,12 +47,13 @@ import { saveConfig } from './save-config.ts';
 import { ThemeTrials } from './theme-trial.ts';
 import { openThemeWindow } from './theme-window.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
-import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
+import { createMainWindow, createPanelWindow, isAppPage, zoomPanel } from './windows.ts';
+import { zoomPage } from './zoom.ts';
 import { isTourUrl } from './page-url.ts';
 import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
 import { readLatest } from './read-latest.ts';
-import { readSetting, readThemeSettings, windowBackground } from './settings.ts';
+import { readSetting, readThemeSettings, readZoom, windowBackground } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
 import { allowCheck, allowRequest } from './speech/permissions.ts';
@@ -116,6 +118,9 @@ let panelWindow: BrowserWindow | null = null;
  */
 let daemonTheme: ThemeSettings | null = null;
 const themeSettings = () => daemonTheme ?? readThemeSettings();
+/** The zoom that the daemon answered last, in percent, or null before it did. */
+let daemonZoom: number | null = null;
+const zoom = () => daemonZoom ?? readZoom();
 /** The look that the owner tries now. */
 let triedTheme: Theme | null = null;
 /** What the tray shows of the sessions. It is known also while the setting keeps the icon away. */
@@ -140,9 +145,18 @@ function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
 }
 
+/** Changes the zoom of the open windows. A window that opens later asks for the zoom itself. */
+function setZoom(percent: number): void {
+  const before = zoom();
+  daemonZoom = percent;
+  if (percent === before) return;
+  if (mainWindow && !mainWindow.isDestroyed()) zoomPage(mainWindow.webContents, percent);
+  if (panelWindow && !panelWindow.isDestroyed()) zoomPanel(panelWindow, before, percent);
+}
+
 function openMain(): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    mainWindow = createMainWindow(windowBackground(themeSettings()));
+    mainWindow = createMainWindow(windowBackground(themeSettings()), zoom);
     const closing = closeWindow(mainWindow);
     mainClosing = closing;
     mainWindow.on('close', (event) => void closing.closing(event));
@@ -199,7 +213,7 @@ function openPanel(): BrowserWindow {
       screen.getPrimaryDisplay().workArea,
       screen.getAllDisplays().map((display) => display.workArea),
     );
-    const panel = createPanelWindow(position);
+    const panel = createPanelWindow(position, zoom);
     panelWindow = panel;
     // Linux reports each step of a move, so the position is saved once the panel rests.
     let saving: NodeJS.Timeout | undefined;
@@ -633,10 +647,12 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     const syncConfig = () => {
       void connection
         .request('config.get', {}, 0)
-        .then(({ theme, closeToTray }) => {
+        .then(({ theme, closeToTray, zoom }) => {
           void tray.sync(closeToTray !== false);
           // Without the icon, nothing leads back to a window that closed to the tray.
           if (closeToTray === false && mainHidden()) showMain();
+          // An older daemon sends no zoom.
+          setZoom(zoom ?? DEFAULT_ZOOM);
           daemonTheme = themeSettingsSchema.parse(theme);
           // The color shows beside the page while the window grows.
           mainWindow?.setBackgroundColor(windowBackground(daemonTheme));

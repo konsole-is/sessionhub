@@ -25,6 +25,24 @@ export const modelNameSchema = z
   .min(1, 'the model must not be empty')
   .refine((name) => !name.startsWith('-'), 'the model must not start with "-"');
 
+export const MIN_ZOOM = 75;
+export const MAX_ZOOM = 200;
+export const ZOOM_STEP = 5;
+export const DEFAULT_ZOOM = 100;
+
+/** The size of everything in the desktop app, in percent. */
+export const zoomSchema = z
+  .number()
+  .min(MIN_ZOOM)
+  .max(MAX_ZOOM)
+  .multipleOf(ZOOM_STEP)
+  .default(DEFAULT_ZOOM);
+
+/** The zoom one step above (1) or below (-1) `zoom`, or `zoom` itself at the end of the range. */
+export function stepZoom(zoom: number, step: 1 | -1): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom + step * ZOOM_STEP));
+}
+
 export const agentConfigSchema = z.object({
   /** The command typed into the shell to start the agent. */
   command: z.string().min(1),
@@ -287,6 +305,7 @@ export const configSchema = z.preprocess(
      * the owner types it. The daemon does not read it.
      */
     prompts: z.array(z.object({ name: z.string(), text: z.string() })).default([]),
+    zoom: zoomSchema,
     /** How the app looks. */
     theme: themeSettingsSchema,
     /** Where new sessions in a git repository start. */

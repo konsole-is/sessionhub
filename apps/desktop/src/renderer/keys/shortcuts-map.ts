@@ -28,7 +28,10 @@ export type ActionId =
   | 'prevShellTab'
   | 'pushToTalk'
   | 'prompts'
-  | 'resizePane';
+  | 'resizePane'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'zoomReset';
 
 /** An action that a single key runs, outside the terminal and outside a text field. */
 export type LetterId =
@@ -43,7 +46,8 @@ export type ShortcutId = ActionId | LetterId;
 
 /**
  * A key with its modifiers. `mod` is the platform modifier, and `ctrl` is the Control key on
- * every platform. `code` is a `KeyboardEvent.code`, so it names the physical key.
+ * every platform. `code` is a `KeyboardEvent.code`, so it names the physical key, or one of
+ * `characterCodes`, which names the character that the key types.
  */
 export interface ParsedKey {
   mod: boolean;
@@ -101,6 +105,9 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string 
     pushToTalk: platform === 'mac' ? 'Ctrl+Alt+V' : 'Alt+V',
     prompts: platform === 'mac' ? 'Ctrl+Alt+P' : 'Alt+P',
     resizePane: 'Mod+Shift+R',
+    zoomIn: 'Mod+Plus',
+    zoomOut: 'Mod+Minus',
+    zoomReset: 'Mod+0',
     letterTerminal: null,
     letterRename: null,
     letterStop: null,
@@ -127,6 +134,10 @@ const symbolCodes: Record<string, string> = {
   '`': 'Backquote',
 };
 
+// Plus and minus sit on other keys on most layouts outside the US. The code of the key that types
+// them there would name the wrong action, such as Equal, which types a minus in Iceland.
+const characterCodes: Record<string, string> = { Plus: 'char:+', Minus: 'char:-' };
+
 const namedKeys = [
   'Space',
   'Enter',
@@ -145,9 +156,17 @@ const namedKeys = [
   'ArrowRight',
   ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`),
 ];
-const namedCodes = new Map(namedKeys.map((name) => [name.toLowerCase(), name]));
+const namedCodes = new Map([
+  ...namedKeys.map((name): [string, string] => [name.toLowerCase(), name]),
+  ...Object.entries(characterCodes).map(([name, code]): [string, string] => [
+    name.toLowerCase(),
+    code,
+  ]),
+]);
 
 const keyNames: Record<string, string> = {
+  'char:+': '+',
+  'char:-': '-',
   ArrowUp: '↑',
   ArrowDown: '↓',
   ArrowLeft: '←',
@@ -167,8 +186,9 @@ function codeOf(token: string): string | null {
 /**
  * Reads a key in its text form: modifiers, then one key, joined by `+`, such as `Mod+Shift+E`.
  * The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. The key is a letter, a digit, a symbol
- * such as `,` or `` ` ``, or a key name such as `Space`, `ArrowUp` or `PageDown`. Case does not
- * matter. Returns null for text that is not exactly that.
+ * such as `,` or `` ` ``, or a key name such as `Space`, `ArrowUp` or `PageDown`. A key goes by
+ * its position on a US keyboard, except `Plus` and `Minus`, which go by the character. Case does
+ * not matter. Returns null for text that is not exactly that.
  */
 export function parseKey(text: string): ParsedKey | null {
   const parts = text.split('+');
@@ -321,17 +341,22 @@ function platformKey(key: ParsedKey, platform: Platform): ParsedKey {
 
 /**
  * The action whose key the event is, or null. The modifiers must match exactly, and the key
- * matches by its physical position, so a shortcut works on every keyboard layout.
+ * matches by its physical position, so a shortcut works on every keyboard layout. `Plus` and
+ * `Minus` match by the character, with or without Shift for a plus, when no other action has the
+ * physical key.
  */
 export function matchShortcut(map: ShortcutMap, input: KeyInput): ShortcutId | null {
   for (const [id, { key }] of map) if (sameKey(key, input)) return id;
+  for (const [id, { key }] of map) if (sameCharacter(key, input)) return id;
   return null;
 }
 
 /** Whether a key event is the key given in its text form, matched like `matchShortcut`. */
 export function matchesKey(text: string, input: KeyInput, platform: Platform): boolean {
   const key = parseKey(text);
-  return !!key && sameKey(platformKey(key, platform), input);
+  if (!key) return false;
+  const pressed = platformKey(key, platform);
+  return sameKey(pressed, input) || sameCharacter(pressed, input);
 }
 
 // The key comes from platformKey, so its mod is the Command key.
@@ -343,6 +368,18 @@ function sameKey(key: ParsedKey, input: KeyInput): boolean {
     input.altKey === key.alt &&
     input.shiftKey === key.shift
   );
+}
+
+// Like sameKey, for a key that `characterCodes` names.
+function sameCharacter(key: ParsedKey, input: KeyInput): boolean {
+  if (input.ctrlKey !== key.ctrl || input.metaKey !== key.mod || input.altKey !== key.alt)
+    return false;
+  if (key.shift && !input.shiftKey) return false;
+  if (key.code === characterCodes.Minus) return input.key === '-';
+  if (key.code !== characterCodes.Plus) return false;
+  // The key that types = on a US keyboard has the plus sign on it. macOS reports = for it also with
+  // Shift while Command is down. Elsewhere, Shift and = can be another key, such as 0 in Germany.
+  return input.key === '+' || (input.key === '=' && (!input.shiftKey || input.code === 'Equal'));
 }
 
 /**

@@ -895,6 +895,22 @@
   font-family: var(--font-mono);
 }
 
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  border: var(--border-width) var(--border-style) var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.stepperValue {
+  min-width: 52px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  text-align: center;
+}
+
 .select {
   height: 32px;
   padding: 0 28px 0 12px;

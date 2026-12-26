@@ -52,6 +52,9 @@ describe('defaultShortcuts', () => {
       pushToTalk: 'Alt+V',
       prompts: 'Alt+P',
       resizePane: 'Mod+Shift+R',
+      zoomIn: 'Mod+Plus',
+      zoomOut: 'Mod+Minus',
+      zoomReset: 'Mod+0',
       letterTerminal: null,
       letterRename: null,
       letterStop: null,
@@ -385,5 +388,50 @@ describe('keyFromEvent', () => {
     expect(keyFromEvent(key({ code: 'AltRight', altKey: true }), 'other')).toBeNull();
     expect(keyFromEvent(key({ code: 'Numpad5', altKey: true }), 'other')).toBeNull();
     expect(keyFromEvent(key({ code: 'KeyN', metaKey: true }), 'other')).toBeNull();
+  });
+});
+
+describe('the zoom keys', () => {
+  const linux = buildShortcutMap({}, 'other');
+  const mac = buildShortcutMap({}, 'mac');
+
+  it.each([
+    ['a US keyboard without Shift', { key: '=', code: 'Equal' }, 'zoomIn'],
+    ['a US keyboard with Shift', { key: '+', code: 'Equal', shiftKey: true }, 'zoomIn'],
+    ['an Icelandic keyboard', { key: '+', code: 'BracketRight', shiftKey: true }, 'zoomIn'],
+    ['a German keyboard', { key: '+', code: 'BracketRight' }, 'zoomIn'],
+    ['the number pad', { key: '+', code: 'NumpadAdd' }, 'zoomIn'],
+    ['a US keyboard', { key: '-', code: 'Minus' }, 'zoomOut'],
+    ['an Icelandic keyboard', { key: '-', code: 'Equal' }, 'zoomOut'],
+    ['a German keyboard', { key: '-', code: 'Slash' }, 'zoomOut'],
+    ['a US keyboard', { key: '0', code: 'Digit0' }, 'zoomReset'],
+  ])('match the character on %s: %o', (_keyboard, input, action) => {
+    expect(matchShortcut(linux, key({ ...input, ctrlKey: true }))).toBe(action);
+    expect(matchShortcut(mac, key({ ...input, metaKey: true }))).toBe(action);
+  });
+
+  it('take Shift and = on macOS, which reports no + while Command is down', () => {
+    const input = { key: '=', code: 'Equal', shiftKey: true, metaKey: true };
+    expect(matchShortcut(mac, key(input))).toBe('zoomIn');
+  });
+
+  it('leave the undo key of the terminal, the plain characters and other keys alone', () => {
+    const undo = { key: '_', code: 'Minus', shiftKey: true, ctrlKey: true };
+    expect(matchShortcut(linux, key(undo))).toBeNull();
+    expect(matchShortcut(linux, key({ key: '+', code: 'Equal', shiftKey: true }))).toBeNull();
+    expect(matchShortcut(linux, key({ key: '-', code: 'Minus' }))).toBeNull();
+    // Shift and 0 types = on a German keyboard.
+    const equals = { key: '=', code: 'Digit0', shiftKey: true, ctrlKey: true };
+    expect(matchShortcut(linux, key(equals))).toBeNull();
+  });
+
+  it('give way to an action that the owner put on the same physical key', () => {
+    const map = buildShortcutMap({ editor: 'Mod+=' }, 'other');
+    expect(matchShortcut(map, key({ key: '=', code: 'Equal', ctrlKey: true }))).toBe('editor');
+  });
+
+  it('show as the characters that they match', () => {
+    expect(keyParts('Mod+Plus', 'other')).toEqual(['Ctrl', '+']);
+    expect(keyParts('Mod+Minus', 'mac')).toEqual(['⌘', '-']);
   });
 });

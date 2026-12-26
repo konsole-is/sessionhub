@@ -1,9 +1,10 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, screen, shell } from 'electron';
 import { channels } from '../shared/bridge.ts';
 import { addressHash, type PageAddress } from '../shared/page-address.ts';
 import { isPageUrl } from './page-url.ts';
 import { mainFrame, panelFrame } from './window-frame.ts';
+import { grownBounds, workArea, zoomedSize, zoomPage } from './zoom.ts';
 
 const preload = join(import.meta.dirname, '../preload/index.cjs');
 const page = join(import.meta.dirname, '../renderer/index.html');
@@ -35,7 +36,12 @@ function guard(window: BrowserWindow): void {
 
 const webPreferences = { preload, contextIsolation: true, sandbox: true, nodeIntegration: false };
 
-export function createMainWindow(backgroundColor: string): BrowserWindow {
+/** Shows each page that `window` loads at the zoom of that moment, in percent. */
+function keepZoom(window: BrowserWindow, zoom: () => number): void {
+  window.webContents.on('dom-ready', () => zoomPage(window.webContents, zoom()));
+}
+
+export function createMainWindow(backgroundColor: string, zoom: () => number): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -45,8 +51,10 @@ export function createMainWindow(backgroundColor: string): BrowserWindow {
     title: 'sessionhub',
     autoHideMenuBar: true,
     ...mainFrame(process.platform),
-    webPreferences,
+    // The first paint has the zoom too, before the page is ready.
+    webPreferences: { ...webPreferences, zoomFactor: zoom() / 100 },
   });
+  keepZoom(window, zoom);
   // The title bar of the page shows a maximize or a restore button.
   window.on('maximize', () => window.webContents.send(channels.windowMaximized, true));
   window.on('unmaximize', () => window.webContents.send(channels.windowMaximized, false));
@@ -55,14 +63,21 @@ export function createMainWindow(backgroundColor: string): BrowserWindow {
   return window;
 }
 
+const panelSize = { width: 320, height: 420 };
+const panelMinSize = { width: 260, height: 160 };
+
 /** A small window that stays above other windows and lists the sessions that need the owner. */
-export function createPanelWindow(position: { x: number; y: number }): BrowserWindow {
+export function createPanelWindow(
+  position: { x: number; y: number },
+  zoom: () => number,
+): BrowserWindow {
+  const factor = zoom() / 100;
+  const area = screen.getDisplayNearestPoint(position).workArea;
+  const min = zoomedSize(panelMinSize, factor, area);
   const window = new BrowserWindow({
-    ...position,
-    width: 320,
-    height: 420,
-    minWidth: 260,
-    minHeight: 160,
+    ...grownBounds({ ...position, ...panelSize }, factor, area),
+    minWidth: min.width,
+    minHeight: min.height,
     ...panelFrame,
     title: 'sessionhub panel',
     alwaysOnTop: true,
@@ -71,11 +86,27 @@ export function createPanelWindow(position: { x: number; y: number }): BrowserWi
     // On macOS a zoom from the Window menu then opens the main window, and does not move
     // the panel into a full-screen space of its own.
     fullscreenable: false,
-    webPreferences,
+    webPreferences: { ...webPreferences, zoomFactor: factor },
   });
+  keepZoom(window, zoom);
   window.setAlwaysOnTop(true, 'floating');
   if (process.platform === 'darwin') window.setVisibleOnAllWorkspaces(true);
   guard(window);
   load(window, { page: 'panel' });
   return window;
+}
+
+/**
+ * Changes the zoom of the panel from `before` to `percent`. The window grows or shrinks with its
+ * page. The caller gives `before`, because Chromium can share a new zoom of the main window with
+ * the panel, which then no longer knows its old one.
+ */
+export function zoomPanel(panel: BrowserWindow, before: number, percent: number): void {
+  const factor = percent / 100;
+  const area = workArea(panel);
+  const min = zoomedSize(panelMinSize, factor, area);
+  const bounds = grownBounds(panel.getBounds(), percent / before, area);
+  panel.setMinimumSize(min.width, min.height);
+  panel.setBounds(bounds);
+  zoomPage(panel.webContents, percent);
 }

@@ -3,9 +3,9 @@ import type { ThemeProposal } from '@sessionhub/protocol';
 import { BrowserWindow } from 'electron';
 import { escapeHtml } from './escape-html.ts';
 import type { TrialWindow } from './theme-trial.ts';
+import { workArea, zoomedSize } from './zoom.ts';
 
-const width = 440;
-const height = 164;
+const size = { width: 440, height: 164 };
 
 /** The page has fixed colors, so that it stays readable whatever the look does to the app. */
 const page = ({ session, updates, seconds }: ThemeProposal) => `<!doctype html>
@@ -46,6 +46,8 @@ const page = ({ session, updates, seconds }: ThemeProposal) => `<!doctype html>
  */
 export function openThemeWindow(parent: BrowserWindow, proposal: ThemeProposal): TrialWindow {
   const around = parent.getBounds();
+  const zoomFactor = parent.webContents.getZoomFactor();
+  const { width, height } = zoomedSize(size, zoomFactor, workArea(parent));
   const window = new BrowserWindow({
     parent,
     show: false,
@@ -65,6 +67,7 @@ export function openThemeWindow(parent: BrowserWindow, proposal: ThemeProposal):
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      zoomFactor,
       preload: join(import.meta.dirname, '../preload/theme.cjs'),
     },
   });

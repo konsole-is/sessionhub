@@ -319,6 +319,32 @@ describe('SettingsView', () => {
     expect(screen.getByText('Restart the daemon to change this setting.')).toBeVisible();
   });
 
+  it('saves the zoom, and names the keys that change it', async () => {
+    const { user, saveConfig } = setup();
+    const zoomIn = await screen.findByRole('button', { name: 'Zoom in' });
+    expect(screen.getByRole('group', { name: 'Zoom' })).toHaveTextContent(
+      'Ctrl + and Ctrl - change it from anywhere, and Ctrl 0 resets it.',
+    );
+    await user.click(zoomIn);
+    await waitFor(() => expect(saveConfig).toHaveBeenCalled(), { timeout: 2000 });
+    expect(savedConfig(saveConfig).zoom).toBe(105);
+  });
+
+  it('names no zoom key that is off', async () => {
+    setup({ ...config(), shortcuts: { zoomIn: null, zoomReset: null } });
+    const zoom = await screen.findByRole('group', { name: 'Zoom' });
+    expect(zoom).toHaveTextContent('Ctrl - changes it from anywhere.');
+    expect(zoom).not.toHaveTextContent('resets');
+  });
+
+  it('offers no zoom for an older daemon, which cannot save it', async () => {
+    const older = config();
+    Reflect.deleteProperty(older, 'zoom');
+    setup(older);
+    expect(await screen.findByText('Restart the daemon to change this setting.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Zoom in' })).not.toBeInTheDocument();
+  });
+
   it('says that XWayland applies when the app starts again', async () => {
     const { user } = setup();
     await openSection(user, 'Windows');

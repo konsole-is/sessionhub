@@ -45,6 +45,9 @@ const actionLabels: Record<ActionId, string> = {
   pushToTalk: 'Push to talk (hold)',
   prompts: 'Open the saved prompts',
   resizePane: 'Focus the handle next to the focused pane',
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  zoomReset: 'Reset the zoom',
 };
 
 const letterLabels: Record<LetterId, string> = {

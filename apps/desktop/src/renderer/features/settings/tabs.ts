@@ -17,6 +17,7 @@ export type SectionId =
   | 'shortcuts';
 
 export type GroupId =
+  | 'accessibility'
   | 'launcher'
   | 'walkthrough'
   | 'apps'
@@ -70,8 +71,10 @@ export const settingsTabs: readonly SettingsTab[] = [
   {
     id: 'general',
     label: 'General',
-    description: 'How you find repositories, start sessions and open them in other apps.',
+    description:
+      'The size of the app, and how you find repositories, start sessions and open them in other apps.',
     groups: [
+      { id: 'accessibility', title: 'Accessibility' },
       {
         id: 'launcher',
         title: 'Launcher',
