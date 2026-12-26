@@ -1081,7 +1081,20 @@ describe('TerminalPane links', () => {
       handler.activate(mouse({ ctrlKey: true }), 'file:///work/src/a.ts', range),
     );
     expect(source.findUrl).toHaveBeenCalledWith('t1', 'file:///work/src/a.ts');
-    expect(source.open).toHaveBeenCalledWith(link, { x: 0, y: 0 });
+    expect(source.open).toHaveBeenCalledWith(expect.any(Promise), { x: 0, y: 0 });
+    expect(await vi.mocked(source.open).mock.lastCall![0]).toBe(link);
+  });
+
+  it('opens nothing when the terminal closed before the file of an OSC 8 link was found', async () => {
+    const found = Promise.withResolvers<typeof link>();
+    vi.mocked(source.findUrl).mockReturnValue(found.promise);
+    const { unmount } = renderPane(source);
+    const range = { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } };
+    const handler = terminals.at(-1)!.options.linkHandler!;
+    handler.activate(mouse({ ctrlKey: true }), 'file:///work/src/a.ts', range);
+    unmount();
+    found.resolve(link);
+    expect(await vi.mocked(source.open).mock.lastCall![0]).toBeNull();
   });
 
   it('shows no links without a source, and drops its provider when it closes', async () => {

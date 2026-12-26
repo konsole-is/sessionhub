@@ -19,8 +19,8 @@ export interface FileLinkSource {
   find(terminalId: string, text: string): Promise<FoundLink[]>;
   /** The file of an OSC 8 `file://` link. */
   findUrl(terminalId: string, url: string): Promise<FileLink | null>;
-  /** Asks the owner where to open the file, with a menu at `at`. */
-  open(link: FileLink, at: Point): void;
+  /** Asks the owner where to open the file, with a menu at `at`. Null opens nothing. */
+  open(link: FileLink | Promise<FileLink | null>, at: Point): void;
 }
 
 /** The size at which the cache drops its expired answers, so a long session does not grow it. */
@@ -99,7 +99,7 @@ export function useFileLinks(sessionId: string): FileLinkSource {
         return { ...location, line: file.line, changed: isChanged(location) };
       },
       open(link, at) {
-        menu.current?.show(link, at);
+        void menu.current?.showFound(Promise.resolve(link), at);
       },
     };
   }, [queryClient, sessionId]);

@@ -91,7 +91,12 @@ export function fileChoices(
   const media = usesDesktopViewer(path);
   const choices: Array<FileChoice | false | undefined> = [
     media
-      ? { id: 'view', label: 'Open', icon: 'external', run: () => bridge().openPath(path) }
+      ? {
+          id: 'view',
+          label: 'Open',
+          icon: 'external',
+          run: () => bridge().openPathIn('viewer', path),
+        }
       : read && { id: 'read', label: 'Read here', icon: 'document', run: read },
     file.changed && {
       id: 'changes',

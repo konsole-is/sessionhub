@@ -511,6 +511,10 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
         folder: (path) => shell.showItemInFolder(path),
         editor: (path) => startEditor(event.sender.id, path, Number.isInteger(line) ? line : 1),
         browser: (address) => shell.openExternal(address),
+        viewer: async (path) => {
+          const failure = await shell.openPath(path);
+          if (failure) throw new Error(failure);
+        },
       }),
     ),
   );

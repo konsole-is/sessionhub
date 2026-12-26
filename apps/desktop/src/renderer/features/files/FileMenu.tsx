@@ -38,6 +38,8 @@ export interface Point {
 export interface FileMenuActions {
   /** Asks where to open a file. `readable` is what the reader opens, when that is not the path. */
   show: (file: FileLink, at: Point, readable?: ReadableFile, onChosen?: () => void) => void;
+  /** As `show`, for a file that is still being looked up. Null shows no menu. */
+  showFound: (file: Promise<FileLink | null>, at: Point) => Promise<void>;
   /** As `show`, for a path that can be missing. The reader then says that the file is missing. */
   showPath: (file: ReadableFile, at: Point, onChosen?: () => void) => Promise<void>;
   /** Reads a file that no folder of the session holds, and calls `inside` for any other path. */
@@ -72,17 +74,24 @@ export function FileMenuProvider({
   children: ReactNode;
 }) {
   const client = useQueryClient();
-  const openReader = useContext(SharedFileContext)?.open;
+  const reader = useContext(SharedFileContext);
+  const openReader = reader?.open;
+  const reading = reader?.file;
   const [menu, setMenu] = useState<(OpenMenu & { sessionId: string }) | null>(null);
-  // An answer about a path must not open a menu over a session that the owner went to since.
+  // An answer about a path must not open a menu over what the owner went to since.
   const asked = useRef(0);
   useEffect(
     () => () => {
       asked.current++;
       setMenu(null);
     },
-    [sessionId],
+    [sessionId, reading],
   );
+  useEffect(() => {
+    const onPointerDown = () => void asked.current++;
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, []);
 
   const actions = useMemo<FileMenuActions | null>(() => {
     if (!sessionId || !openReader) return null;
@@ -103,6 +112,10 @@ export function FileMenuProvider({
     };
     return {
       show,
+      async showFound(file, at) {
+        const found = await latest(file);
+        if (found?.file) show(found.file, at);
+      },
       async showPath(readable, at, onChosen) {
         const found = await latest(
           findFile(client, sessionId, readable.path!, 'line' in readable ? readable.line : null),

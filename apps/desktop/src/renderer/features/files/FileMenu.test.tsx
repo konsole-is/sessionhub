@@ -31,8 +31,11 @@ function Opener() {
   return <button onClick={() => (menu = actions)}>Link</button>;
 }
 
-function Harness({ sessionId = 's1' }: { sessionId?: string }) {
-  const reader = useMemo(() => ({ open: read, file: null, source: null }), []);
+function Harness({ sessionId = 's1', reading }: { sessionId?: string; reading?: string }) {
+  const reader = useMemo(
+    () => ({ open: read, file: reading ? { path: reading, line: null } : null, source: null }),
+    [reading],
+  );
   return (
     <SharedFileContext value={reader}>
       <FileMenuProvider sessionId={sessionId} onShowChanges={showChanges}>
@@ -98,6 +101,17 @@ describe('FileMenu', () => {
     act(() => menu.show(file, at));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Show in folder' }));
     expect(place).toHaveBeenLastCalledWith('folder', `${root}/out/report.html`);
+  });
+
+  it('stays open with the reason when the desktop cannot open a picture', async () => {
+    const { place } = await setup();
+    place.mockRejectedValue(new Error('no app for this file'));
+    const onChosen = vi.fn();
+    act(() => menu.show(link({ path: 'chart.png' }), at, undefined, onChosen));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Open' }));
+    expect(place).toHaveBeenCalledWith('viewer', `${root}/chart.png`);
+    expect(await screen.findByText('no app for this file')).toBeVisible();
+    expect(onChosen).not.toHaveBeenCalled();
   });
 
   it('opens a file outside the session in the editor through the app, at its line', async () => {
@@ -181,17 +195,24 @@ describe('FileMenu', () => {
     expect(read).toHaveBeenCalledWith(file);
   });
 
-  it('opens no menu over a session that the owner went to in the meantime', async () => {
-    let answer!: (found: Array<FileLocation | null>) => void;
-    installBridge({
-      'files.locate': () => new Promise((resolve) => (answer = resolve)),
-      'changes.get': () => changesView(),
-    });
-    const view = await setup();
-    const shown = menu.showPath({ path: 'docs/plan.md', line: null }, at);
-    view.rerender(<Harness sessionId="s2" />);
+  it('shows the menu of a file that is found later', async () => {
+    await setup();
+    await act(() => menu.showFound(Promise.resolve(link()), at));
+    expect(screen.getByRole('menu', { name: 'Open plan.md' })).toBeVisible();
+  });
+
+  type Rerender = Awaited<ReturnType<typeof setup>>['rerender'];
+  it.each<[string, (rerender: Rerender) => unknown]>([
+    ['went to another session', (rerender) => rerender(<Harness sessionId="s2" />)],
+    ['opened another file', (rerender) => rerender(<Harness reading="/work/other.md" />)],
+    ['clicked elsewhere', () => userEvent.click(document.body)],
+  ])('opens no menu once the owner %s', async (_, move) => {
+    const { rerender } = await setup();
+    const found = Promise.withResolvers<FileLink>();
+    const shown = menu.showFound(found.promise, at);
+    await act(async () => move(rerender));
     await act(async () => {
-      answer([{ root, path: 'docs/plan.md' }]);
+      found.resolve(link());
       await shown;
     });
     expect(screen.queryByRole('menu')).toBeNull();

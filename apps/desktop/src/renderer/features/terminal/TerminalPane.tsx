@@ -340,9 +340,10 @@ export function TerminalPane({
         if (/^https?:\/\//.test(url)) void bridge().openUrl(url);
         const source = links.current;
         if (url.startsWith('file:') && source)
-          void source
-            .findUrl(terminalId, url)
-            .then((link) => link && source.open(link, pointer(event)));
+          source.open(
+            source.findUrl(terminalId, url).then((link) => (disposed ? null : link)),
+            pointer(event),
+          );
       },
       hover: (event, url) => {
         if (/^https?:\/\//.test(url)) return showTip(event, `${url} (${LINK_KEY}+click)`);

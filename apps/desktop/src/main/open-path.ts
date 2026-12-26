@@ -1,4 +1,12 @@
-import { closeSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import { basename, dirname, extname, isAbsolute, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ResultOf } from '@sessionhub/protocol';
@@ -130,9 +138,15 @@ export async function openInPlace(
   open: Record<OpenPlace, (target: string) => Promise<void> | void>,
 ): Promise<void> {
   if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('The path is not absolute.');
+  if (!existsSync(path)) throw new Error(`${path} does not exist.`);
   // The window joins paths with `/`, also on Windows.
   if (place === 'folder') return open.folder(normalize(path));
   if (place === 'editor') return open.editor(normalize(path));
+  if (place === 'viewer') {
+    const target = openTarget(path);
+    if (target?.action === 'open') return open.viewer(target.path);
+    return open.folder(target?.path ?? normalize(path));
+  }
   const address = browserAddress(path);
   if (!address) throw new Error(`${path} is not an HTML file.`);
   await open.browser(address);

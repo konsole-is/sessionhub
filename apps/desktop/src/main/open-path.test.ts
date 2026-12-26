@@ -142,7 +142,7 @@ describe('browserAddress', () => {
 });
 
 describe('openInPlace', () => {
-  const openers = () => ({ folder: vi.fn(), editor: vi.fn(), browser: vi.fn() });
+  const openers = () => ({ folder: vi.fn(), editor: vi.fn(), browser: vi.fn(), viewer: vi.fn() });
 
   it('opens the file only in the place that the owner chose', async () => {
     const page = file('place.html');
@@ -166,6 +166,17 @@ describe('openInPlace', () => {
     expect(open.editor).toHaveBeenCalledWith(notes);
   });
 
+  it('opens a picture in the desktop viewer, and shows one that can run in its folder', async () => {
+    const open = openers();
+    const chart = file('chart.png');
+    await openInPlace('viewer', chart, open);
+    expect(open.viewer).toHaveBeenCalledExactlyOnceWith(realpathSync(chart));
+    const page = file('page.png', 0o644, '<script>');
+    await openInPlace('viewer', page, open);
+    expect(open.folder).toHaveBeenCalledExactlyOnceWith(realpathSync(page));
+    expect(open.viewer).toHaveBeenCalledOnce();
+  });
+
   it('rejects when the file does not open', async () => {
     const open = openers();
     open.editor.mockRejectedValue(new Error('the editor command is empty'));
@@ -173,6 +184,8 @@ describe('openInPlace', () => {
     await expect(openInPlace('editor', notes, open)).rejects.toThrow('the editor command is empty');
     await expect(openInPlace('browser', notes, open)).rejects.toThrow('is not an HTML file');
     await expect(openInPlace('folder', 'place.md', open)).rejects.toThrow('not absolute');
+    for (const place of ['folder', 'editor', 'browser', 'viewer'] as const)
+      await expect(openInPlace(place, join(dir, 'gone.png'), open)).rejects.toThrow('not exist');
     expect(open.browser).not.toHaveBeenCalled();
     expect(open.folder).not.toHaveBeenCalled();
   });

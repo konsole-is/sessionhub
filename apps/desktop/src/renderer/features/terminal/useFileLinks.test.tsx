@@ -6,7 +6,7 @@ import { installBridge } from '../../test/bridge.ts';
 import { keys } from '../../api/queries.ts';
 import { change, changeFile, changesView, workspace } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { FileMenuContext } from '../files/FileMenu.tsx';
+import { FileMenuContext, type FileMenuActions } from '../files/FileMenu.tsx';
 import { useFileLinks, type FileLinkSource } from './useFileLinks.tsx';
 
 const root = '/work/widgets-api';
@@ -129,15 +129,18 @@ describe('useFileLinks', () => {
     });
   });
 
-  it('asks where to open a file, at the place of the click', () => {
-    const show = vi.fn();
+  it('asks where to open a file, at the place of the click', async () => {
+    const showFound = vi.fn<FileMenuActions['showFound']>();
     renderWithQueries(
-      <FileMenuContext value={{ show, showPath: vi.fn(), readOutside: vi.fn() }}>
+      <FileMenuContext
+        value={{ show: vi.fn(), showFound, showPath: vi.fn(), readOutside: vi.fn() }}
+      >
         <Harness />
       </FileMenuContext>,
     );
     const link = { root, path: 'retry.go', line: 12, changed: true };
     source.open(link, { x: 4, y: 8 });
-    expect(show).toHaveBeenCalledWith(link, { x: 4, y: 8 });
+    expect(showFound).toHaveBeenCalledWith(expect.any(Promise), { x: 4, y: 8 });
+    expect(await showFound.mock.lastCall![0]).toBe(link);
   });
 });

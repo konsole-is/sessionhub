@@ -87,8 +87,8 @@ export interface SpeechBridge {
   requestMicrophone(): Promise<boolean>;
 }
 
-/** Where the owner can open a file outside the app. `folder` shows it in the file manager. */
-export type OpenPlace = 'browser' | 'editor' | 'folder';
+/** Where a file opens outside the app. `folder` is the file manager, `viewer` the desktop app. */
+export type OpenPlace = 'browser' | 'editor' | 'folder' | 'viewer';
 
 /** The API that the preload script gives the renderer as `window.sessionhub`. */
 export interface Bridge {
