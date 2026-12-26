@@ -2343,6 +2343,11 @@ export class SessionService {
     }
   }
 
+  private ownerSubmitted(terminalId: string) {
+    this.continuations.delete(terminalId);
+    this.gemini.ownerSubmitted(terminalId);
+  }
+
   /** Writes what the owner types in the app into a terminal. */
   ownerTypes(terminalId: string, data: string): void {
     const terminal = this.store.getTerminal(terminalId);
@@ -2354,10 +2359,7 @@ export class SessionService {
     }
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
-      if (this.drafts.typed(terminalId, data)) {
-        this.continuations.delete(terminalId);
-        this.gemini.ownerSubmitted(terminalId);
-      }
+      if (this.drafts.typed(terminalId, data)) this.ownerSubmitted(terminalId);
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
     this.host.write(terminalId, data);
@@ -2686,6 +2688,7 @@ export class SessionService {
       }
       try {
         beforeSubmit?.();
+        if (this.gemini.has(id)) this.ownerSubmitted(id);
         this.host.write(id, SUBMIT);
       } catch (error) {
         this.drafts.typed(id, input);

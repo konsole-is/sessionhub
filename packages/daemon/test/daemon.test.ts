@@ -4756,14 +4756,22 @@ describe('daemon over its socket', () => {
         expect(existsSync(cwd)).toBe(false);
       });
 
-      it.each(['Enter', 'kitty Enter'])(
+      it.each(['Enter', 'kitty Enter', 'saved prompt'])(
         'keeps the Gemini worktree after visible input until fresh status arrives (%s)',
         async (key) => {
           const { id, cwd, status } = await geminiWorktree();
           await status(0);
           const terminalId = daemon.sessions.agentTerminal(id)!.id;
           const write = (data: string) => client.request('terminals.write', { terminalId, data });
-          if (key === 'Enter') {
+          if (key === 'saved prompt') {
+            expect(
+              await client.request('sessions.sendPrompt', {
+                sessionId: id,
+                text: 'Run the tests',
+                submit: true,
+              }),
+            ).toBe(true);
+          } else if (key === 'Enter') {
             await write('Run the tests\r');
           } else {
             await write('Run the tests');

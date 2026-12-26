@@ -941,6 +941,38 @@ it
   }
 });
 
+it.each([{ agentState: 'working' }, { taskCount: 1 }, { toolConfirmationPending: true }])(
+  'blocks a restart reminder while a new Gemini report is pending (%j)',
+  async (change) => {
+    const a = await start();
+    await a.status('a');
+    writeFileSync(
+      join(home, 'a.jsonl'),
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        content: 'hi',
+      }) + '\n',
+    );
+    const ready = daemon.sessions.gemini.restartCheck(a.session());
+    expect(ready()).toBe(true);
+    await delayRefresh(
+      () =>
+        rpc.request('gemini.status', {
+          ...daemon.sessions.geminiStatus(a.id)!,
+          sessionId: a.id,
+          launchId: a.terminal.id,
+          ...change,
+        }),
+      async () => {
+        expect.soft(ready()).toBe(false);
+      },
+    );
+    expect(ready()).toBe(false);
+  },
+);
+
 it('does not send an interrupt to a fork', async () => {
   const a = await start();
   await a.status('a');

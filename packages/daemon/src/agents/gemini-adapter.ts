@@ -302,6 +302,7 @@ export class GeminiAdapter {
         !!launch &&
         launch.turnRevision <= revision &&
         !launch.turn &&
+        status !== launch.staleIdle &&
         status?.conversationId === agentSessionId &&
         status.agentState === 'idle' &&
         status.taskCount === 0 &&
