@@ -4,7 +4,7 @@ spec: docs/superpowers/specs/2026-12-24-first-run-walkthrough-design.md
 plan: docs/superpowers/plans/2026-12-24-first-run-walkthrough-plan.md
 tracking_issue: 435
 sub_pr_target: main
-sub_pr_approval: manual
+sub_pr_approval: autonomous
 status: in-progress
 ---
 
