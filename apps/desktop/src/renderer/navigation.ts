@@ -261,9 +261,9 @@ export function useNavigation(route: Route) {
     source: Element | null;
     sessionId: string | null;
   } | null>(null);
-  const open = useCallback((file: ReadableFile) => {
+  const open = useCallback((file: ReadableFile, inReader = false) => {
     if (!file.path) return;
-    if (usesDesktopViewer(file.path)) {
+    if (!inReader && usesDesktopViewer(file.path)) {
       void bridge().openPath(file.path);
       return;
     }

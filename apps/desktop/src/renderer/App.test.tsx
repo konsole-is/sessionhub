@@ -3939,6 +3939,31 @@ describe('App requests of the agent', () => {
     expect(editor).toHaveBeenCalledOnce();
   });
 
+  it('never hands a picture that the daemon does not find to the desktop on Ctrl and a click', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      title: 'Chart',
+      path: '//other-server/share/chart.png',
+      url: null,
+      pr: null,
+    };
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'files.locate': () => [null],
+    });
+    const viewer = vi.spyOn(window.sessionhub!, 'openPath');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Artifacts/ }));
+    const link = await screen.findByRole('link', { name: 'Chart' });
+    await user.keyboard('{Control>}');
+    await user.click(link);
+    await user.keyboard('{/Control}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('File unavailable');
+    expect(viewer).not.toHaveBeenCalled();
+  });
+
   describe('with a changed Markdown file', () => {
     beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
     const file: Artifact = {

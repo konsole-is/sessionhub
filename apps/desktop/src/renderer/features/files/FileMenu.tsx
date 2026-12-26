@@ -123,7 +123,8 @@ export function FileMenuProvider({
         if (!found) return;
         if (found.file) return show(found.file, at, readable, onChosen);
         onChosen?.();
-        openReader(readable);
+        // The daemon can refuse a path on another share, which the desktop must not open either.
+        openReader(readable, true);
       },
       async readOutside(path, inside) {
         const found = await latest(locateFile(sessionId, path));

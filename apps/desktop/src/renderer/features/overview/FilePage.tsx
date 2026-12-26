@@ -30,7 +30,8 @@ import { Markdown } from './Markdown.tsx';
 import styles from './FilePage.module.css';
 
 export const SharedFileContext = createContext<{
-  open: (file: ReadableFile) => void;
+  /** Pictures and documents go to the desktop viewer, except with `inReader`. */
+  open: (file: ReadableFile, inReader?: boolean) => void;
   file: ReadableFile | null;
   source: Element | null;
 } | null>(null);

@@ -192,7 +192,7 @@ describe('FileMenu', () => {
     const file = { path: 'docs/gone.md', line: null };
     await act(() => menu.showPath(file, at));
     expect(screen.queryByRole('menu')).toBeNull();
-    expect(read).toHaveBeenCalledWith(file);
+    expect(read).toHaveBeenCalledWith(file, true);
   });
 
   it('shows the menu of a file that is found later', async () => {
