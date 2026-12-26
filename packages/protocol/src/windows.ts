@@ -52,6 +52,7 @@ function load() {
     ),
     endJob: kernel32.func('int32 __stdcall TerminateJobObject(intptr, uint32)'),
     terminate: kernel32.func('int32 __stdcall TerminateProcess(intptr, uint32)'),
+    exitCode: kernel32.func('int32 __stdcall GetExitCodeProcess(intptr, _Out_ uint32*)'),
     times: kernel32.func(
       'int32 __stdcall GetProcessTimes(intptr, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*)',
     ),
@@ -402,7 +403,10 @@ export function windowsProgramsAtStop() {
   }
 }
 
-/** The current creation time in the units of windowsProgramsAtStop, if readable. */
+/**
+ * The creation time in the units of windowsProgramsAtStop, if readable. It stays readable after
+ * the process exits, until every handle to the process closes.
+ */
 export function windowsProcessStart(pid: number): string | undefined {
   const { open, close, times } = (api ??= load());
   const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
@@ -410,6 +414,29 @@ export function windowsProcessStart(pid: number): string | undefined {
   try {
     return startTime(times, handle)?.toString();
   } finally {
+    close(handle);
+  }
+}
+
+const STILL_ACTIVE = 259;
+
+/** Whether the program with this creation time still runs. False when Windows cannot open it. */
+export function windowsProgramRuns(pid: number, started: string): boolean {
+  const { open, close, times, exitCode, wait } = (api ??= load());
+  const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
+  if (!handle) return false;
+  let exit = 0;
+  try {
+    if (startTime(times, handle)?.toString() !== started) return false;
+    // Windows sets the exit code before it signals the exit. A wait for the exit would miss a
+    // program that is closing down, which can no longer join a job.
+    const code = new Uint32Array(1);
+    if (exitCode(handle, code) && code[0] !== STILL_ACTIVE) return false;
+    // A program can also exit with this code. Only its signal tells the two apart.
+    exit = open(SYNCHRONIZE, pid);
+    return !exit || wait(exit, 0) !== WAIT_OBJECT_0;
+  } finally {
+    if (exit) close(exit);
     close(handle);
   }
 }

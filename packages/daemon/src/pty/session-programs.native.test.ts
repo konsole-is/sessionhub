@@ -5,7 +5,9 @@ import { assert, expect, it } from 'vitest';
 import { macProcessInfo } from '@sessionhub/protocol/node';
 import {
   endWindowsProgram,
+  windowsProcessExit,
   windowsProcessStart,
+  windowsProgramRuns,
   windowsProgramsAtStop,
   windowsSessionJob,
 } from '@sessionhub/protocol/windows';
@@ -18,8 +20,9 @@ async function identity(pid: number) {
   return rows.find((row) => row.pid === pid);
 }
 
-function start(owner?: string, ignoreTerm = false) {
+function start(owner?: string, ignoreTerm = false, exitCode = 0) {
   const script = `
+    process.exitCode = ${exitCode};
     if (${ignoreTerm}) process.on('SIGTERM', () => {});
     process.stdout.write('!');
     process.stdin.pipe(process.stdout);
@@ -58,6 +61,32 @@ it.runIf(process.platform === 'win32')(
       child.stdin.end();
       await exited;
       await expect.poll(() => job.remain()).toBe(false);
+    } finally {
+      child.kill();
+      job.close();
+    }
+  },
+);
+
+it.runIf(process.platform === 'win32').each([0, 259])(
+  'tells a Windows program that exited with code %i from a running one while a handle keeps its start time',
+  async (exitCode) => {
+    const job = windowsSessionJob();
+    const child = start(undefined, false, exitCode);
+    try {
+      await once(child.stdout, 'data');
+      const pid = child.pid!;
+      const started = windowsProcessStart(pid);
+      assert(started);
+      expect(windowsProgramRuns(pid, started)).toBe(true);
+      expect(windowsProgramRuns(pid, String(BigInt(started) - 1n))).toBe(false);
+      using exit = windowsProcessExit(pid);
+      child.stdin.end();
+      expect(await once(child, 'exit')).toEqual([exitCode, null]);
+      expect(exit.wait(5000)).toBe(true);
+      expect(windowsProcessStart(pid)).toBe(started);
+      expect(job.add(pid, started)).toBe(false);
+      expect(windowsProgramRuns(pid, started)).toBe(false);
     } finally {
       child.kill();
       job.close();
