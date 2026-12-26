@@ -1071,3 +1071,33 @@ it.each(['replacement', 'truncation'])(
     expect(send).toHaveBeenCalledTimes(2);
   },
 );
+
+it.each([true, false])(
+  'retries a local follow-up only if the thread was already resolved (resolved %s)',
+  async (resolved) => {
+    const { queue, send, status, store, open } = setup();
+    const id = store.createThread({
+      sessionId,
+      root: '/r',
+      path: 'x',
+      fromLine: 1,
+      toLine: 1,
+      resolved,
+    });
+    send.mockResolvedValueOnce(false);
+    void queue.enqueue(sessionId, 'More changes', {
+      label,
+      commentId: id,
+      beforeSubmit: () => store.setPendingComment(id, { local: 'More changes', at: 10 }),
+    });
+    await queue.settle();
+    await queue.stop();
+    if (!resolved) store.updateThread(id, { resolved: true });
+    const restarted = open();
+    writeFileSync(status.transcriptPath, '{}\n');
+    restarted.retry(sessionId, restarted.pending(sessionId)!.id);
+    await restarted.settle();
+    expect(send).toHaveBeenCalledTimes(resolved ? 2 : 1);
+    expect(restarted.pending(sessionId)).toBeUndefined();
+  },
+);

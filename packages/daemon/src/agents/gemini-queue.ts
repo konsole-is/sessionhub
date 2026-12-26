@@ -23,6 +23,7 @@ interface Message {
   comment?: {
     id: number;
     pending: PendingComment | null;
+    wasResolved?: boolean;
     discussion?: {
       key: string;
       ref: string;
@@ -344,6 +345,7 @@ export class GeminiQueue {
       id,
       ...(discussion && { discussion: this.discussion(discussion) }),
       pending: this.store.pendingComment(id),
+      wasResolved: id > 0 && !discussion && this.store.getThread(id)?.resolved === true,
     };
   }
 
@@ -367,7 +369,7 @@ export class GeminiQueue {
     }
     if (id < 0) return !!this.store.getMessage(-id)?.privateReplyPending;
     const thread = this.store.getThread(id);
-    return !!thread && !thread.resolved;
+    return !!thread && (!thread.resolved || comment.wasResolved === true);
   }
 
   private async drain(sessionId: string, retry?: Retry) {

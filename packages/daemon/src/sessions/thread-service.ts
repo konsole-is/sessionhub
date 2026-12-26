@@ -633,11 +633,23 @@ export class ThreadService {
       const current = () => {
         if (!enabled()) return false;
         const batch = parts[0]!;
+        const dueNow =
+          gemini && !batch.some((part) => part.staged)
+            ? (this.reviews.autoFixDue().get(sessionId) ?? [])
+            : undefined;
         const items = batch.some(({ comment, target }) => comment || target?.id === 'conflict')
           ? this.store.hostItems()
           : undefined;
         const eligible = batch.every(({ target, comment }) => {
           if (!target) return true;
+          if (
+            dueNow &&
+            !dueNow.some(
+              ({ key, entries }) =>
+                key === target.key && entries.some((entry) => entry.id === target.id),
+            )
+          )
+            return false;
           if (target.acceptsAnswer) return target.acceptsAnswer();
           if (!this.reviews.canAutoFixEntry(target.key, target.ref)) return false;
           const detail = items?.get(target.key)?.detail;

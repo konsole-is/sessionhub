@@ -2106,13 +2106,14 @@ describe('AutoFix', () => {
   });
 });
 
-it.each(['disabled', 'new head', 'now busy', 'instructions', 'question'])(
+it.each(['disabled', 'new head', 'now busy', 'instructions', 'question', 'read', 'ignored'])(
   'rechecks a queued auto-fix when %s',
   async (change) => {
     const { autoFix, settings, add, sessions, store, code, reviews } = await setup();
     settings.reviews.autoFix = true;
     settings.reviews.sendWhen = 'idle';
     await autoFix.run();
+    vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
     const entry = comment('IC_new', 'erin', 'Old request.');
     await add(entry);
     const pause = Promise.withResolvers<void>();
@@ -2127,6 +2128,8 @@ it.each(['disabled', 'new head', 'now busy', 'instructions', 'question'])(
     });
     const first = autoFix.run();
     await waiting.promise;
+    if (change === 'read') reviews.markRead(KEY, [entry.id], entry.createdAt + 1);
+    if (change === 'ignored') settings.reviews.waits.comments = false;
     if (change === 'disabled') settings.reviews.autoFix = false;
     if (change === 'instructions') settings.reviews.instructions = 'Do not push.';
     if (change === 'question')
