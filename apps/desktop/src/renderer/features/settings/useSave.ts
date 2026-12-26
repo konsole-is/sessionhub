@@ -10,21 +10,24 @@ import type { SaveOutcome } from './fields.tsx';
 /**
  * Saves a change to the configuration through the main process, which asks the owner before a
  * changed command is saved. A change applies to the configuration that the last save left, and
- * the saves run one at a time, so a quick second change does not undo the first. `field` names
- * the control that the error of a refused save belongs to.
+ * the saves run one at a time, so a quick second change does not undo the first. A change that
+ * gives null saves nothing, and one that throws is refused with that error. `field` names the
+ * control that the error of a refused save belongs to.
  */
 export function useSave() {
   const client = useQueryClient();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const save = useCallback(
-    (field: string, change: (config: Config) => Config): Promise<SaveOutcome> => {
+    (field: string, change: (config: Config) => Config | null): Promise<SaveOutcome> => {
       const run = async (): Promise<SaveOutcome> => {
         const current = client.getQueryData<Config>(keys.config);
         if (!current) return 'refused';
         let result: SaveConfigResult;
         try {
-          result = await bridge().saveConfig(change(current), current);
+          const next = change(current);
+          if (!next) return 'cancelled';
+          result = await bridge().saveConfig(next, current);
         } catch (error) {
           result = { saved: false, config: null, error: (error as Error).message };
         }

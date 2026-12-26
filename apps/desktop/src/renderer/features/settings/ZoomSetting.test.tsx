@@ -5,6 +5,7 @@ import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { configQuery, keys, useConfig } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import { changeZoom } from '../zoom/pending-zoom.ts';
 import { ZoomKeys } from '../zoom/ZoomKeys.tsx';
 import { useSave } from './useSave.ts';
 import { ZoomSetting } from './ZoomSetting.tsx';
@@ -23,8 +24,20 @@ function Setting() {
   const { data } = useConfig();
   const { save } = useSave();
   if (!data) return null;
-  const onSave = (zoom: number) => save('zoom', (current) => ({ ...current, zoom }));
-  return <ZoomSetting value={data.zoom} hint="Bigger or smaller." onSave={onSave} />;
+  return (
+    <>
+      <ZoomSetting
+        value={data.zoom}
+        hint="Bigger or smaller."
+        onSave={(zoom, from) => save('zoom', changeZoom(zoom, from))}
+      />
+      <button
+        onClick={() => void save('panel', (current) => ({ ...current, floatingPanelX11: false }))}
+      >
+        Another setting
+      </button>
+    </>
+  );
 }
 
 async function setup(zoom = 100) {
@@ -124,6 +137,45 @@ describe('ZoomSetting', () => {
     act(() => void client.setQueryData(keys.config, { ...defaultConfig(), zoom: 95 }));
     await afterPause();
     expect(saved()).toEqual([]);
+    expect(shown()).toBe('95%');
+  });
+
+  it('drops the clicks behind a save that is refused for a newer zoom', async () => {
+    const { bridge, saved } = await setup();
+    let refuse = () => {};
+    bridge.saveConfig.mockImplementationOnce(
+      () =>
+        new Promise<SaveConfigResult>(
+          (resolve) =>
+            (refuse = () =>
+              resolve({ saved: false, config: { ...defaultConfig(), zoom: 95 }, error: 'newer' })),
+        ),
+    );
+    click('Zoom in');
+    await afterPause();
+    click('Zoom in');
+    refuse();
+    await afterPause();
+    expect(saved()).toEqual([105]);
+    expect(shown()).toBe('95%');
+  });
+
+  it('drops a click when a newer zoom arrives while the save of another setting runs', async () => {
+    const { bridge, saved } = await setup();
+    let end = () => {};
+    bridge.saveConfig.mockImplementationOnce(
+      (config) =>
+        new Promise<SaveConfigResult>(
+          (resolve) =>
+            (end = () => resolve({ saved: true, config: { ...(config as Config), zoom: 95 } })),
+        ),
+    );
+    click('Another setting');
+    click('Zoom in');
+    await afterPause();
+    end();
+    await afterPause();
+    expect(saved()).toEqual([100]);
     expect(shown()).toBe('95%');
   });
 

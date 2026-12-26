@@ -6,7 +6,7 @@ import { matchShortcut } from '../../keys/shortcuts-map.ts';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField } from '../../shortcuts.ts';
 import { useSave } from '../settings/useSave.ts';
-import { usePendingZoom } from './pending-zoom.ts';
+import { changeZoom, usePendingZoom } from './pending-zoom.ts';
 
 /**
  * The keys that change the zoom, in each window of the app. They also work in a dialog, a text
@@ -33,7 +33,7 @@ export function ZoomKeys() {
       const from = pending.get() ?? saved;
       const to =
         action === 'zoomReset' ? DEFAULT_ZOOM : stepZoom(from, action === 'zoomIn' ? 1 : -1);
-      if (to !== from) pending.ask(to, (zoom) => save('zoom', (current) => ({ ...current, zoom })));
+      if (to !== from) pending.ask(to, (zoom, start) => save('zoom', changeZoom(zoom, start)));
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);

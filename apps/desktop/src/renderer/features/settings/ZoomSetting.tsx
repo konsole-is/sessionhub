@@ -1,8 +1,8 @@
 import { DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM, stepZoom } from '@sessionhub/protocol';
 import { useId } from 'react';
 import { Button, IconButton } from '../../components/Button.tsx';
-import { usePendingZoom } from '../zoom/pending-zoom.ts';
-import { SettingRow, useDescription, type SaveOutcome } from './fields.tsx';
+import { usePendingZoom, type SaveZoom } from '../zoom/pending-zoom.ts';
+import { SettingRow, useDescription } from './fields.tsx';
 import styles from './Settings.module.css';
 
 const PAUSE_MS = 600;
@@ -21,7 +21,7 @@ export function ZoomSetting({
   value: number;
   hint: string;
   error?: string;
-  onSave: (zoom: number) => Promise<SaveOutcome>;
+  onSave: SaveZoom;
 }) {
   const labelId = useId();
   const description = useDescription(hint, error);

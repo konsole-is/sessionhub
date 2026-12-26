@@ -38,6 +38,7 @@ import { trayName } from '../tray/tray-name.ts';
 import { settingsTabs, type SectionId } from './tabs.ts';
 import { useSave } from './useSave.ts';
 import { WalkthroughGroup } from './WalkthroughGroup.tsx';
+import { changeZoom } from '../zoom/pending-zoom.ts';
 import { ZoomSetting } from './ZoomSetting.tsx';
 import styles from './Settings.module.css';
 
@@ -441,7 +442,7 @@ function General({
             value={config.zoom}
             hint={zoomHint}
             error={errors.zoom}
-            onSave={(zoom) => save('zoom', (current) => ({ ...current, zoom }))}
+            onSave={(zoom, from) => save('zoom', changeZoom(zoom, from))}
           />
         )}
       </SettingsGroup>
