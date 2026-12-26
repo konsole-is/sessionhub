@@ -993,6 +993,39 @@ it('keeps the original conversation when the server disappears before archive', 
   expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
 });
 
+it('requires fresh Gemini status after completion even if idle was sampled during the turn', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await a.status('a');
+  await stop('a', { continuationActive: true });
+  expect(a.session().state).toBe('idle');
+  await expect(daemon.sessions.archive(a.id, 'archive')).rejects.toThrow(/Antigravity/);
+  await a.status('a');
+  await daemon.sessions.archive(a.id, 'archive');
+  expect(a.session().state).toBe('archived');
+});
+
+it.each(['NO_TOOL_CALL', 'USER_CANCELED', 'ERROR'])(
+  'requires fresh Gemini status after a turn ends with %s',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+    await stop('a', { terminationReason });
+    expect(a.session().state).toBe(terminationReason === 'NO_TOOL_CALL' ? 'needs_you' : 'idle');
+
+    await expect(daemon.sessions.stop(a.id)).rejects.toThrow(/Antigravity/);
+    await a.status('a', { task_count: 1 });
+    await expect(daemon.sessions.archive(a.id, 'archive')).rejects.toThrow(/Antigravity/);
+    expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
+    await a.status('a');
+    await daemon.sessions.archive(a.id, 'archive');
+    expect(a.session().state).toBe('archived');
+  },
+);
+
 it('keeps the last Claude message for a custom Gemini profile after the session ends', async () => {
   const config = JSON.parse(readFileSync(paths.config, 'utf8'));
   config.agents.gemini = { command: fakeAgentCommand };

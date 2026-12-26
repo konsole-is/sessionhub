@@ -41,7 +41,7 @@ interface Launch {
   generation: number;
   turnRevision: number;
   status?: GeminiStatus;
-  idleBeforeInput?: GeminiStatus;
+  staleIdle?: GeminiStatus;
   activitySinceIdle?: boolean;
   instructed?: boolean;
   turn?: {
@@ -56,7 +56,7 @@ interface Launch {
 
 function invalidateIdle(launch: Launch) {
   launch.generation++;
-  if (launch.status?.agentState === 'idle') launch.idleBeforeInput = launch.status;
+  if (launch.status?.agentState === 'idle') launch.staleIdle = launch.status;
 }
 
 export function injectGeminiInstructions(text: string) {
@@ -317,7 +317,7 @@ export class GeminiAdapter {
     return () => {
       const launch = this.current(id);
       if (!launch || launch !== original || (launch.turn && launch.turn !== turn)) return;
-      if (launch.status === launch.idleBeforeInput) return;
+      if (launch.status === launch.staleIdle) return;
       if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.sawIdle) return;
       return launch.status;
     };
@@ -361,7 +361,7 @@ export class GeminiAdapter {
 
   private advanceTurn(launch: Launch) {
     launch.turnRevision = ++this.revision;
-    launch.generation++;
+    invalidateIdle(launch);
   }
 
   async handle(event: HookEventParams, turns: TurnReports, resetTurn: ResetTurn) {
