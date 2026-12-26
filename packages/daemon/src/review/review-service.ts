@@ -412,6 +412,19 @@ export class ReviewService {
         this.store.removeHostFix(member.key, comment.id);
       }
     }
+    if (viewer && previous?.detail && read.kind === 'pr') {
+      const questions = this.store.answerableQuestions().get(member.key);
+      if (questions?.size) {
+        const answers = (detail: PullRequestDetail | IssueDetail) =>
+          hostAnswers(detail, viewer, questions, (ref, c) => this.postedHere(ref, c));
+        const latest = answers(read.detail);
+        for (const old of answers(previous.detail)) {
+          const current = latest.find((entry) => entry.id === old.id);
+          if (current && current.answer?.text !== old.answer?.text)
+            this.store.removeHostSend(member.key, old.id);
+        }
+      }
+    }
     const options = this.waitingOptions(member.key);
     const waitingBefore =
       viewer && previous?.baselined && previous.detail
@@ -826,6 +839,23 @@ export class ReviewService {
     return !this.store.hasDiscussion(key, ref);
   }
 
+  currentHostAnswer(key: string, entry: DueEntry) {
+    const detail = this.store.hostItems().get(key)?.detail;
+    if (!detail || !entry.author || !entry.answer) return false;
+    return hostAnswers(
+      detail,
+      entry.author.login,
+      this.store.answerableQuestions().get(key) ?? new Map(),
+      (ref, c) => this.postedHere(ref, c),
+    ).some(
+      (latest) =>
+        latest.id === entry.id &&
+        latest.threadId === entry.threadId &&
+        latest.answer?.askedAt === entry.answer?.askedAt &&
+        latest.answer?.text === entry.answer?.text,
+    );
+  }
+
   canRetryFeedback(sessionId: string, requests: PendingComment[]) {
     const session = this.store.getSession(sessionId);
     const settings = this.config().reviews;
@@ -856,6 +886,7 @@ export class ReviewService {
               (entry) =>
                 entry.id === auto.id &&
                 entry.at === auto.at &&
+                entry.answer?.text === auto.answer &&
                 (entry.answer?.askedAt ?? null) === target.askedAt &&
                 (entry.answer?.sessionId ?? member.ownerSessionId) === sessionId &&
                 (!!entry.answer || this.canAutoFixEntry(target.key, target.ref)),

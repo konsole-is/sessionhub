@@ -702,3 +702,90 @@ it.each([true, false])(
     expect(restarted.pending(sessionId)).toBeUndefined();
   },
 );
+
+it.each(['accepted', 'uncertain', 'waiting'])(
+  'rechecks an interrupted MCP handoff after restart (%s)',
+  async (result) => {
+    const { queue, send, status, open, switchTo } = setup();
+    if (result === 'waiting') switchTo('fork');
+    send.mockResolvedValueOnce(false);
+    const old = queue.enqueue(sessionId, 'from parent', {
+      label: { from: 'session', purpose: 'a message between sessions' },
+      signal: new AbortController().signal,
+      beforeSubmit: vi.fn(),
+      ready: () => true,
+    });
+    await queue.settle();
+    await queue.stop();
+    expect(await old).toBe(false);
+    switchTo('original');
+    writeFileSync(
+      status.transcriptPath,
+      result === 'accepted'
+        ? JSON.stringify({
+            type: 'USER_INPUT',
+            source: 'USER_EXPLICIT',
+            status: 'DONE',
+            content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+          })
+        : '{}\n',
+    );
+    const restarted = open();
+    restarted.wake(sessionId);
+    await restarted.settle();
+    if (result === 'uncertain') {
+      const pending = restarted.pending(sessionId)!;
+      expect(pending.state).toBe('uncertain');
+      expect(() => restarted.retry(sessionId, pending.id)).toThrow(/expired/i);
+      await restarted.settle();
+    }
+    expect(restarted.pending(sessionId)).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(result === 'waiting' ? 0 : 1);
+  },
+);
+
+it.each([false, true])(
+  'releases only the provisional discussion after restart and a head change (existing %s)',
+  async (existing) => {
+    const { queue, send, open, store, switchTo } = setup();
+    const threadId = store.createThread({
+      sessionId,
+      root: '/r',
+      path: 'x',
+      fromLine: 1,
+      toLine: 1,
+    });
+    if (existing) store.openDiscussion('repo', 'host', 2);
+    switchTo('fork');
+    for (const body of ['one', 'two']) {
+      const id = store.addMessage({
+        threadId,
+        author: 'you',
+        authorName: 'You',
+        body,
+        privateReplyPending: true,
+      });
+      void queue.enqueue(sessionId, body, {
+        label,
+        commentId: -id,
+        discussion: { key: 'repo', ref: 'host' },
+        beforeSubmit: () => store.openDiscussion('repo', 'host', 5),
+      });
+    }
+    await queue.stop();
+    store.saveHostItem('repo', {
+      kind: 'pr',
+      title: 'PR',
+      fetchedAt: 1,
+      final: false,
+      detail: prRead().detail,
+    });
+    switchTo('original');
+    const restarted = open();
+    restarted.wake(sessionId);
+    await restarted.settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(store.getThread(threadId)?.messages).toEqual([]);
+    expect(store.hasDiscussion('repo', 'host')).toBe(existing);
+  },
+);

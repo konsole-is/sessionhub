@@ -81,6 +81,7 @@ export type PendingComment =
         ref: string;
         id: string;
         askedAt: number;
+        answer: string;
         at: number;
         attempt: number;
       };
@@ -95,6 +96,7 @@ export interface PendingFix {
     id: string;
     attempt: number;
     at: number;
+    answer?: string;
     quote: { author: string; text: string; at: number; hostId?: string };
   };
 }

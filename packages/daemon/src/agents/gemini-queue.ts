@@ -26,6 +26,7 @@ interface Message {
       ref: string;
       head?: string | null | undefined;
       openedAt?: number | undefined;
+      provisional?: boolean;
       askedAt?: number | undefined;
     };
   };
@@ -91,9 +92,15 @@ export class GeminiQueue {
     return this.read(sessionId).find((m) => m.ciResult && m.attempted)?.ciResult;
   }
 
+  private expired(message: Message) {
+    const listener = this.listeners.get(message.id);
+    return listener ? !!listener.options.signal?.aborted : message.label.from === 'session';
+  }
+
   private needsProducer(message: Message) {
     return (
       message.guarded &&
+      message.label.from !== 'session' &&
       !message.comment &&
       !message.autoFix &&
       !message.projectNote &&
@@ -103,7 +110,8 @@ export class GeminiQueue {
 
   private read(sessionId: string): Message[] {
     const queue: Message[] = JSON.parse(this.store.value('gemini-messages:' + sessionId) ?? '[]');
-    const waiting = (m: Message) => (this.needsProducer(m) ? 2 : m.deferred ? 1 : 0);
+    const waiting = (m: Message) =>
+      this.needsProducer(m) ? 2 : m.deferred || (m.attempted && this.expired(m)) ? 1 : 0;
     return queue.sort((a, b) => waiting(a) - waiting(b));
   }
 
@@ -170,8 +178,11 @@ export class GeminiQueue {
         attempted: false,
       };
       if (options.commentId && options.commentId < 0) {
+        const discussion = options.discussion;
+        const existing = discussion && this.store.hasDiscussion(discussion.key, discussion.ref);
         options.beforeSubmit?.();
-        message.comment = this.comment(options.commentId, options.discussion);
+        message.comment = this.comment(options.commentId, discussion);
+        if (!existing && message.comment.discussion) message.comment.discussion.provisional = true;
       }
       queue.push(message);
     }
@@ -226,7 +237,7 @@ export class GeminiQueue {
         'Cannot verify the Gemini transcript. Reconnect and try again.',
         'unavailable',
       );
-    const expired = this.listeners.get(id)?.options.signal?.aborted;
+    const expired = this.expired(first);
     this.wake(sessionId, { id, transcript });
     if (expired)
       throw new RpcError(
@@ -357,7 +368,12 @@ export class GeminiQueue {
             this.write(sessionId, queue);
           }
           ready = this.store.transaction(() => {
-            if (signal.aborted || options?.ready?.() === false || options?.canSubmit?.() === false)
+            if (
+              this.expired(message) ||
+              signal.aborted ||
+              options?.ready?.() === false ||
+              options?.canSubmit?.() === false
+            )
               return false;
             if (comment && (!pending() || !this.canRetryComment(comment))) return false;
             if (
@@ -431,6 +447,19 @@ export class GeminiQueue {
           }
         }
         const rest = this.read(sessionId).filter((m) => m.id !== id);
+        if (!sent && !attempted && comment?.discussion?.provisional) {
+          const { key, ref, openedAt } = comment.discussion;
+          const other = rest.find((m) => {
+            const d = m.comment?.discussion;
+            return d && d.key === key && d.ref === ref && d.openedAt === openedAt;
+          });
+          if (other?.comment?.discussion) other.comment.discussion.provisional = true;
+          else if (
+            this.store.discussions(key).get(ref) === openedAt &&
+            !this.store.openHostQuestion(key, ref)
+          )
+            this.store.closeDiscussion(key, ref);
+        }
         this.write(sessionId, next ? [next, ...rest] : rest);
       });
       this.listeners.delete(id);

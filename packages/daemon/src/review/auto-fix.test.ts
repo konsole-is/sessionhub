@@ -1207,6 +1207,47 @@ describe('AutoFix', () => {
       return { ...context, threadId, reply, got, waits };
     };
 
+    it.each(['queued', 'uncertain', 'private'])(
+      'rejects an edited owner answer while %s',
+      async (stage) => {
+        const { reply, sessions, store, threadId, threads, reviews } = await asked();
+        let id = threadId;
+        if (stage === 'private') {
+          const { messages } = await threads.reply(threadId, 'Explain the cost.');
+          id = -messages.findLast((m) => m.privateReplyPending)!.id;
+          threads.askOwner('A', id, 'Proceed?');
+        }
+        const first = own('C_old', 'Push it.');
+        const last = own('C_new', 'Thanks.');
+        const opened = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const send = vi.fn(async () => {
+          throw new Error('lost acknowledgment');
+        });
+        sessions.setInbox('A', {
+          open: async () => {
+            opened.resolve();
+            await resume.promise;
+            return { send, close: vi.fn() };
+          },
+        });
+        const sending = reply([first, last]);
+        await opened.promise;
+        if (stage !== 'queued') {
+          resume.resolve();
+          await sending;
+          expect(reviews.canRetryFeedback('A', [store.pendingComment(id)!])).toBe(true);
+        }
+        const old = store.pendingComment(id);
+        await reply([{ ...first, body: 'Do not push.', editedAt: first.createdAt + 100 }, last]);
+        resume.resolve();
+        await sending;
+        if (stage === 'queued') expect(send).not.toHaveBeenCalled();
+        else expect(reviews.canRetryFeedback('A', [old!])).toBe(false);
+        expect(store.openHostQuestion(KEY, 'T_a')).not.toBeNull();
+      },
+    );
+
     it.each(['before submission', 'during submission', 'during private submission'])(
       'preserves a replacement question when an answer waits %s',
       async (stage) => {

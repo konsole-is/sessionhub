@@ -516,8 +516,7 @@ export class ThreadService {
             id: entry.id,
             ref: entry.threadId ?? entry.id,
             ...(answer && {
-              acceptsAnswer: () =>
-                this.store.acceptsHostAnswer(item.key, entry.threadId!, answer.askedAt, entry.at),
+              acceptsAnswer: () => this.reviews.currentHostAnswer(item.key, entry),
             }),
           };
           if (answer?.privateId) {
@@ -531,6 +530,7 @@ export class ThreadService {
                   ref: target.ref,
                   id: entry.id,
                   askedAt: answer.askedAt,
+                  answer: answer.text,
                   at: entry.at,
                   attempt,
                 },
@@ -571,7 +571,13 @@ export class ThreadService {
               ref: target.ref,
               askedAt: answer?.askedAt ?? null,
               body: `Auto-fix sent this to ${agent}.`,
-              auto: { id: entry.id, attempt, at: entry.at, quote },
+              auto: {
+                id: entry.id,
+                attempt,
+                at: entry.at,
+                quote,
+                ...(answer && { answer: answer.text }),
+              },
             }),
           });
         }
@@ -723,7 +729,11 @@ export class ThreadService {
     } else if ('privateAnswer' in pending) {
       const { key, ref, id, askedAt, at, attempt } = pending.privateAnswer;
       this.store.finishHostSend(key, id, attempt, true);
-      if (!this.store.acceptsHostAnswer(key, ref, askedAt, at)) return;
+      if (
+        !this.store.hostSends().get(key)?.has(id) ||
+        !this.store.acceptsHostAnswer(key, ref, askedAt, at)
+      )
+        return;
       this.store.clearHostQuestion(key, ref);
       this.reviews.touch(key);
     } else {
@@ -735,7 +745,12 @@ export class ThreadService {
     const { key, ref, askedAt, auto, body } = fix;
     if (auto) {
       this.store.finishHostSend(key, auto.id, auto.attempt, true);
-      if (askedAt !== null && !this.store.acceptsHostAnswer(key, ref, askedAt, auto.at)) return;
+      if (
+        askedAt !== null &&
+        (!this.store.hostSends().get(key)?.has(auto.id) ||
+          !this.store.acceptsHostAnswer(key, ref, askedAt, auto.at))
+      )
+        return;
     } else {
       this.recordOwnerMessage(threadId, body);
       if ((this.store.openHostQuestion(key, ref)?.askedAt ?? null) !== askedAt) return;

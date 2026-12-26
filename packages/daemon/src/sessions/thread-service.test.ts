@@ -1503,6 +1503,15 @@ describe('ThreadService.ask from the Git tab', () => {
         });
         threads.askOwner('A', privateId, 'Proceed?');
         const { askedAt, question } = store.openHostQuestion(KEY, 'T1')!;
+        const item = reviews.gitView('A').items[0]!;
+        item.pullRequest!.threads[0]!.comments.push({
+          ...item.pullRequest!.threads[0]!.comments[0]!,
+          id: 'answer',
+          author: { login: 'owner', bot: false },
+          body: 'Yes.',
+          createdAt: askedAt + 1,
+        });
+        saveFeedback(store, item);
         const request = threads.sendAutoFix(
           'A',
           [
