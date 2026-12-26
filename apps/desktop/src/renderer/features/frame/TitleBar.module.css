@@ -10,10 +10,11 @@
   -webkit-app-region: drag;
 }
 
-/* The traffic lights of a hiddenInset window sit over the left end of a bar this high. */
+/* The traffic lights of a hiddenInset window sit over the left end of a bar this high. They do not
+   grow with the page, so the bar keeps its size on the screen. */
 .mac {
-  height: 38px;
-  padding-left: 80px;
+  height: calc(38px / var(--zoom, 1));
+  padding-left: calc(80px / var(--zoom, 1));
 }
 
 .name {

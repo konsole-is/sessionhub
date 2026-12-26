@@ -38,6 +38,10 @@ Choose **Accept** or **Reject** for the entire proposal, with an optional commen
 
 To keep an original sketch for reference, open the project's **Artifacts** tab and choose **Share file**. Sessionhub saves a copy that survives edits to the original. Choose **Share new version** to add another copy while keeping earlier versions. Files you share only in a session stay in that session.
 
+## Zoom
+
+To make everything in sessionhub bigger or smaller, open **Settings** > **General** > **Accessibility** and change **Zoom**. It goes from 75% to 200% in steps of 5%. You can also press Ctrl + and Ctrl - from anywhere, and Ctrl 0 to go back to 100%. On macOS, use Command. The terminals follow the zoom, and their font size stays a setting of its own.
+
 ## Themes
 
 Open **Settings** > **Themes** to change how sessionhub looks. Each theme shows a small picture of the app. Click **Apply** to change every window at once. Choose **In the Matrix** for falling green code, **Octopus's Garden** for swimming fish or **Christmas** for snow. Turn off **Animate themes** to hide the drawings of every theme.

@@ -1,4 +1,5 @@
 .page {
+  container: settings / inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -895,6 +896,22 @@
   font-family: var(--font-mono);
 }
 
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  border: var(--border-width) var(--border-style) var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.stepperValue {
+  min-width: 52px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  text-align: center;
+}
+
 .select {
   height: 32px;
   padding: 0 28px 0 12px;
@@ -1050,4 +1067,45 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* A high zoom in a small window leaves no room for the sections beside the settings. */
+@container settings (max-width: 480px) {
+  .body {
+    flex-direction: column;
+  }
+
+  .sections {
+    flex-direction: row;
+    align-items: center;
+    width: auto;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: var(--border-width) var(--border-style) var(--border);
+  }
+
+  .searchBox {
+    flex: 0 1 35%;
+    min-width: 0;
+  }
+
+  .tabList {
+    flex: 1;
+    flex-direction: row;
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .groupLinks {
+    display: none;
+  }
+
+  .controlRow {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .panel {
+    padding: var(--space-4) var(--space-3) var(--space-5);
+  }
 }

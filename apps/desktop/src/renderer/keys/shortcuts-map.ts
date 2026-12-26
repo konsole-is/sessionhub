@@ -28,7 +28,10 @@ export type ActionId =
   | 'prevShellTab'
   | 'pushToTalk'
   | 'prompts'
-  | 'resizePane';
+  | 'resizePane'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'zoomReset';
 
 /** An action that a single key runs, outside the terminal and outside a text field. */
 export type LetterId =
@@ -43,7 +46,8 @@ export type ShortcutId = ActionId | LetterId;
 
 /**
  * A key with its modifiers. `mod` is the platform modifier, and `ctrl` is the Control key on
- * every platform. `code` is a `KeyboardEvent.code`, so it names the physical key.
+ * every platform. `code` is a `KeyboardEvent.code`, so it names the physical key, or one of
+ * `characterCodes`, which names the character that the key types.
  */
 export interface ParsedKey {
   mod: boolean;
@@ -101,6 +105,9 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string 
     pushToTalk: platform === 'mac' ? 'Ctrl+Alt+V' : 'Alt+V',
     prompts: platform === 'mac' ? 'Ctrl+Alt+P' : 'Alt+P',
     resizePane: 'Mod+Shift+R',
+    zoomIn: 'Mod+Plus',
+    zoomOut: 'Mod+Minus',
+    zoomReset: 'Mod+0',
     letterTerminal: null,
     letterRename: null,
     letterStop: null,
@@ -127,6 +134,10 @@ const symbolCodes: Record<string, string> = {
   '`': 'Backquote',
 };
 
+// Plus and minus sit on other keys on most layouts outside the US. The code of the key that types
+// them there would name the wrong action, such as Equal, which types a minus in Iceland.
+const characterCodes: Record<string, string> = { Plus: 'char:+', Minus: 'char:-' };
+
 const namedKeys = [
   'Space',
   'Enter',
@@ -145,9 +156,17 @@ const namedKeys = [
   'ArrowRight',
   ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`),
 ];
-const namedCodes = new Map(namedKeys.map((name) => [name.toLowerCase(), name]));
+const namedCodes = new Map([
+  ...namedKeys.map((name): [string, string] => [name.toLowerCase(), name]),
+  ...Object.entries(characterCodes).map(([name, code]): [string, string] => [
+    name.toLowerCase(),
+    code,
+  ]),
+]);
 
 const keyNames: Record<string, string> = {
+  'char:+': '+',
+  'char:-': '-',
   ArrowUp: '↑',
   ArrowDown: '↓',
   ArrowLeft: '←',
@@ -167,8 +186,9 @@ function codeOf(token: string): string | null {
 /**
  * Reads a key in its text form: modifiers, then one key, joined by `+`, such as `Mod+Shift+E`.
  * The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. The key is a letter, a digit, a symbol
- * such as `,` or `` ` ``, or a key name such as `Space`, `ArrowUp` or `PageDown`. Case does not
- * matter. Returns null for text that is not exactly that.
+ * such as `,` or `` ` ``, or a key name such as `Space`, `ArrowUp` or `PageDown`. A key goes by
+ * its position on a US keyboard, except `Plus` and `Minus`, which go by the character. Case does
+ * not matter. Returns null for text that is not exactly that.
  */
 export function parseKey(text: string): ParsedKey | null {
   const parts = text.split('+');
@@ -197,11 +217,19 @@ export type KeyRefusal =
 
 const reservedCodes = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
+const zoomIds: ShortcutId[] = ['zoomIn', 'zoomOut', 'zoomReset'];
+
+// These actions have a key listener of their own, which competes with the one of the switcher.
+const besideSwitcher = new Set<ShortcutId>(['switchPanel', ...zoomIds]);
+
 // The terminal keeps Escape and Shift+Backspace. Outside the terminal, Enter, Tab
 // and the plain arrows act on the focused item, so no single key can take them.
 function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
   if (key.code === 'Escape') return 'escape';
-  if (id === 'switchPanel' && key.code === 'Tab' && key.ctrl && !key.mod && !key.alt)
+  // An action that is held, such as push to talk, finds the release of its key by the code.
+  if (Object.values(characterCodes).includes(key.code) && !zoomIds.includes(id))
+    return 'unreadable';
+  if (besideSwitcher.has(id) && key.code === 'Tab' && key.ctrl && !key.mod && !key.alt)
     return 'sessionSwitcher';
   if (id === 'back' && key.shift && key.code === 'Backspace') return null;
   if (id.startsWith('letter')) {
@@ -212,13 +240,18 @@ function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
   return key.ctrl || key.mod || key.alt ? null : 'modifier';
 }
 
+// These defaults came later than the others, so an owner can already have the key on another action.
+const yieldingDefaults: ShortcutId[] = ['switchPanel', ...zoomIds];
+
 /**
- * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts`
- * entry given as overrides. An override of null turns that shortcut off. The map ignores an
- * unknown action name, a value that is neither a string nor null, a key that `parseKey` cannot
- * read, Escape, Enter, Tab or a plain arrow for a single key, a key without any modifier for a
- * move, and a key without Ctrl, Mod or Alt for an action other than a single key or a move.
- * Back also accepts Shift+Backspace. A rejected override leaves the default in place.
+ * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts` entry
+ * given as overrides. An override of null turns that shortcut off. The map ignores an unknown
+ * action name, a value that is neither a string nor null, a key that `parseKey` cannot read, `Plus`
+ * or `Minus` for an action other than the zoom, Escape, Enter, Tab or a plain arrow for a single
+ * key, a key without any modifier for a move, and a key without Ctrl, Mod or Alt for an action
+ * other than a single key or a move. Back also accepts Shift+Backspace. A rejected override leaves
+ * the default in place. The panel and the zoom keys are off when their default is the key of
+ * another action.
  */
 export function buildShortcutMap(
   overrides: Record<string, unknown>,
@@ -238,22 +271,23 @@ export function buildShortcutMap(
     const key = text === null ? null : parseKey(text);
     if (text !== null && key) map.set(id, { text, key: platformKey(key, platform) });
   }
-  const panel = map.get('switchPanel');
-  if (panel && !Object.hasOwn(overrides, 'switchPanel')) {
-    for (const [id, entry] of map) {
-      if (id !== 'switchPanel' && sameParsedKey(entry.key, panel.key)) map.delete('switchPanel');
-    }
+  for (const name of yieldingDefaults) {
+    const own = map.get(name);
+    if (!own || Object.hasOwn(overrides, name)) continue;
+    for (const [id, { key }] of map)
+      if (id !== name && sameParsedKey(key, own.key)) map.delete(name);
   }
   return map;
 }
 
 /**
- * Whether the action called id can take the key given in its text form, with the shortcuts
- * that the overrides give for the other actions. Null when it can. A refusal names a key that
- * buildShortcutMap would ignore: `unreadable` for text that parseKey cannot read, `escape`,
- * `reserved` for Enter, Tab or a plain arrow as a single key, `moveModifier` for a move without any modifier, and `modifier` for an action other than a
- * single key or a move without Ctrl, Mod or Alt. `taken` names the action that already has the
- * key, matched as matchShortcut matches, so `Mod` is Ctrl outside macOS.
+ * Whether the action called id can take the key given in its text form, with the shortcuts that the
+ * overrides give for the other actions. Null when it can. A refusal names a key that
+ * buildShortcutMap would ignore: `unreadable` for text that parseKey cannot read and for `Plus` or
+ * `Minus` outside the zoom, `escape`, `reserved` for Enter, Tab or a plain arrow as a single key,
+ * `moveModifier` for a move without any modifier, and `modifier` for an action other than a single
+ * key or a move without Ctrl, Mod or Alt. `taken` names the action that already has the key,
+ * matched as matchShortcut matches, so `Mod` is Ctrl outside macOS.
  */
 export function checkShortcut(
   overrides: Record<string, unknown>,
@@ -321,17 +355,22 @@ function platformKey(key: ParsedKey, platform: Platform): ParsedKey {
 
 /**
  * The action whose key the event is, or null. The modifiers must match exactly, and the key
- * matches by its physical position, so a shortcut works on every keyboard layout.
+ * matches by its physical position, so a shortcut works on every keyboard layout. `Plus` and
+ * `Minus` match by the character, with or without Shift for a plus, when no other action has the
+ * physical key.
  */
 export function matchShortcut(map: ShortcutMap, input: KeyInput): ShortcutId | null {
   for (const [id, { key }] of map) if (sameKey(key, input)) return id;
+  for (const [id, { key }] of map) if (sameCharacter(key, input)) return id;
   return null;
 }
 
 /** Whether a key event is the key given in its text form, matched like `matchShortcut`. */
 export function matchesKey(text: string, input: KeyInput, platform: Platform): boolean {
   const key = parseKey(text);
-  return !!key && sameKey(platformKey(key, platform), input);
+  if (!key) return false;
+  const pressed = platformKey(key, platform);
+  return sameKey(pressed, input) || sameCharacter(pressed, input);
 }
 
 // The key comes from platformKey, so its mod is the Command key.
@@ -343,6 +382,18 @@ function sameKey(key: ParsedKey, input: KeyInput): boolean {
     input.altKey === key.alt &&
     input.shiftKey === key.shift
   );
+}
+
+// Like sameKey, for a key that `characterCodes` names.
+function sameCharacter(key: ParsedKey, input: KeyInput): boolean {
+  if (input.ctrlKey !== key.ctrl || input.metaKey !== key.mod || input.altKey !== key.alt)
+    return false;
+  if (key.shift && !input.shiftKey) return false;
+  if (key.code === characterCodes.Minus) return input.key === '-';
+  if (key.code !== characterCodes.Plus) return false;
+  // The key that types = on a US keyboard has the plus sign on it. macOS reports = for it also with
+  // Shift while Command is down. Elsewhere, Shift and = can be another key, such as 0 in Germany.
+  return input.key === '+' || (input.key === '=' && (!input.shiftKey || input.code === 'Equal'));
 }
 
 /**

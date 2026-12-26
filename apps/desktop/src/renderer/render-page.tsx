@@ -3,6 +3,7 @@ import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { connectQueries } from './api/queries.ts';
 import { AppTheme } from './features/themes/AppTheme.tsx';
+import { ZoomKeys } from './features/zoom/ZoomKeys.tsx';
 import './styles/global.css';
 
 /** Renders `page` in the window, with the queries that the notifications of `bridge()` refresh. */
@@ -17,6 +18,7 @@ export function renderPage(page: ReactNode): void {
     <StrictMode>
       <QueryClientProvider client={client}>
         <AppTheme />
+        <ZoomKeys />
         {page}
       </QueryClientProvider>
     </StrictMode>,

@@ -116,6 +116,20 @@ describe('SettingsView', () => {
     expect(tabButton('Themes')).toHaveAttribute('aria-current', 'page');
   });
 
+  it('moves between the sections with Left and Right, for the row of a narrow page', async () => {
+    const { user } = setup();
+    await screen.findByRole('spinbutton', { name: 'Search depth' });
+    tabButton('General').focus();
+    await user.keyboard('{ArrowRight}');
+    expect(tabButton('Themes')).toHaveFocus();
+    expect(tabButton('Themes')).toHaveAttribute('aria-current', 'page');
+    await user.keyboard('{ArrowLeft}');
+    expect(tabButton('General')).toHaveFocus();
+    // Alt and an arrow is a shortcut of the app, such as the one for the next session.
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(tabButton('General')).toHaveFocus();
+  });
+
   it('saves a folder added to the folders that the launcher searches', async () => {
     const { user, saveConfig } = setup();
     const roots = await screen.findByRole('group', { name: 'Folders that the launcher searches' });
@@ -317,6 +331,32 @@ describe('SettingsView', () => {
     await openSection(user, 'Windows');
     expect(screen.queryByRole('switch', { name: /Keep sessionhub in/ })).not.toBeInTheDocument();
     expect(screen.getByText('Restart the daemon to change this setting.')).toBeVisible();
+  });
+
+  it('saves the zoom, and names the keys that change it', async () => {
+    const { user, saveConfig } = setup();
+    const zoomIn = await screen.findByRole('button', { name: 'Zoom in' });
+    expect(screen.getByRole('group', { name: 'Zoom' })).toHaveTextContent(
+      'Ctrl + and Ctrl - change it from anywhere, and Ctrl 0 resets it.',
+    );
+    await user.click(zoomIn);
+    await waitFor(() => expect(saveConfig).toHaveBeenCalled(), { timeout: 2000 });
+    expect(savedConfig(saveConfig).zoom).toBe(105);
+  });
+
+  it('names no zoom key that is off', async () => {
+    setup({ ...config(), shortcuts: { zoomIn: null, zoomReset: null } });
+    const zoom = await screen.findByRole('group', { name: 'Zoom' });
+    expect(zoom).toHaveTextContent('Ctrl - changes it from anywhere.');
+    expect(zoom).not.toHaveTextContent('resets');
+  });
+
+  it('offers no zoom for an older daemon, which cannot save it', async () => {
+    const older = config();
+    Reflect.deleteProperty(older, 'zoom');
+    setup(older);
+    expect(await screen.findByText('Restart the daemon to change this setting.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Zoom in' })).not.toBeInTheDocument();
   });
 
   it('says that XWayland applies when the app starts again', async () => {

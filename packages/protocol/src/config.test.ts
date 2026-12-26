@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CI_INSTRUCTIONS, DEFAULT_CI_RULE } from './agent-instructions.ts';
-import { configSchema } from './config.ts';
+import { configSchema, stepZoom } from './config.ts';
 
 describe('agent default models', () => {
   it('keeps separate model choices and leaves the arguments alone', () => {
@@ -180,5 +180,28 @@ describe('configSchema hosts.github', () => {
     });
     expect(parsed.hosts.github.liveIntervalMinutes).toBe(3);
     expect(parsed.hosts.github.enabled).toBe(true);
+  });
+});
+
+describe('zoom', () => {
+  it('is 100 percent for a file from before the setting', () => {
+    expect(configSchema.parse({}).zoom).toBe(100);
+  });
+
+  it.each([75, 105, 200])('takes %d', (zoom) => {
+    expect(configSchema.parse({ zoom }).zoom).toBe(zoom);
+  });
+
+  it.each([70, 103, 205, '100'])('refuses %j', (zoom) => {
+    expect(configSchema.safeParse({ zoom }).success).toBe(false);
+  });
+});
+
+describe('stepZoom', () => {
+  it('moves one step and stops at both ends', () => {
+    expect(stepZoom(100, 1)).toBe(105);
+    expect(stepZoom(100, -1)).toBe(95);
+    expect(stepZoom(200, 1)).toBe(200);
+    expect(stepZoom(75, -1)).toBe(75);
   });
 });

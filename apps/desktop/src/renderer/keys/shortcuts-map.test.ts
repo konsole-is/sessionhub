@@ -52,6 +52,9 @@ describe('defaultShortcuts', () => {
       pushToTalk: 'Alt+V',
       prompts: 'Alt+P',
       resizePane: 'Mod+Shift+R',
+      zoomIn: 'Mod+Plus',
+      zoomOut: 'Mod+Minus',
+      zoomReset: 'Mod+0',
       letterTerminal: null,
       letterRename: null,
       letterStop: null,
@@ -128,6 +131,8 @@ describe('buildShortcutMap and matchShortcut', () => {
       expect(buildShortcutMap({ switchPanel: text }, 'other').get('switchPanel')?.text).toBe(
         'Ctrl+P',
       );
+      for (const id of ['zoomIn', 'zoomOut', 'zoomReset'] as const)
+        expect(checkShortcut({}, id, text, 'other')).toEqual({ refused: 'sessionSwitcher' });
     }
   });
 
@@ -385,5 +390,69 @@ describe('keyFromEvent', () => {
     expect(keyFromEvent(key({ code: 'AltRight', altKey: true }), 'other')).toBeNull();
     expect(keyFromEvent(key({ code: 'Numpad5', altKey: true }), 'other')).toBeNull();
     expect(keyFromEvent(key({ code: 'KeyN', metaKey: true }), 'other')).toBeNull();
+  });
+});
+
+describe('the zoom keys', () => {
+  it('leave a key alone that the owner gave to another action', () => {
+    const press = key({ key: '0', code: 'Digit0', ctrlKey: true });
+    for (const id of ['stop', 'letterStop'] as const) {
+      const map = buildShortcutMap({ [id]: 'Mod+0' }, 'other');
+      expect(matchShortcut(map, press)).toBe(id);
+      // The app then shows no key for the reset of the zoom.
+      expect(map.has('zoomReset')).toBe(false);
+      expect(map.has('zoomIn')).toBe(true);
+    }
+  });
+
+  const linux = buildShortcutMap({}, 'other');
+  const mac = buildShortcutMap({}, 'mac');
+
+  it.each([
+    ['a US keyboard without Shift', { key: '=', code: 'Equal' }, 'zoomIn'],
+    ['a US keyboard with Shift', { key: '+', code: 'Equal', shiftKey: true }, 'zoomIn'],
+    ['an Icelandic keyboard', { key: '+', code: 'BracketRight', shiftKey: true }, 'zoomIn'],
+    ['a German keyboard', { key: '+', code: 'BracketRight' }, 'zoomIn'],
+    ['the number pad', { key: '+', code: 'NumpadAdd' }, 'zoomIn'],
+    ['a US keyboard', { key: '-', code: 'Minus' }, 'zoomOut'],
+    ['an Icelandic keyboard', { key: '-', code: 'Equal' }, 'zoomOut'],
+    ['a German keyboard', { key: '-', code: 'Slash' }, 'zoomOut'],
+    ['a US keyboard', { key: '0', code: 'Digit0' }, 'zoomReset'],
+  ])('match the character on %s: %o', (_keyboard, input, action) => {
+    expect(matchShortcut(linux, key({ ...input, ctrlKey: true }))).toBe(action);
+    expect(matchShortcut(mac, key({ ...input, metaKey: true }))).toBe(action);
+  });
+
+  it('take Shift and = on macOS, which reports no + while Command is down', () => {
+    const input = { key: '=', code: 'Equal', shiftKey: true, metaKey: true };
+    expect(matchShortcut(mac, key(input))).toBe('zoomIn');
+  });
+
+  it('leave the undo key of the terminal, the plain characters and other keys alone', () => {
+    const undo = { key: '_', code: 'Minus', shiftKey: true, ctrlKey: true };
+    expect(matchShortcut(linux, key(undo))).toBeNull();
+    expect(matchShortcut(linux, key({ key: '+', code: 'Equal', shiftKey: true }))).toBeNull();
+    expect(matchShortcut(linux, key({ key: '-', code: 'Minus' }))).toBeNull();
+    // Shift and 0 types = on a German keyboard.
+    const equals = { key: '=', code: 'Digit0', shiftKey: true, ctrlKey: true };
+    expect(matchShortcut(linux, key(equals))).toBeNull();
+  });
+
+  it('are the only actions that take Plus and Minus, because push to talk misses the release', () => {
+    for (const text of ['Mod+Plus', 'Mod+Minus']) {
+      expect(buildShortcutMap({ pushToTalk: text }, 'other').get('pushToTalk')?.text).toBe('Alt+V');
+      expect(checkShortcut({}, 'pushToTalk', text, 'other')).toEqual({ refused: 'unreadable' });
+      expect(checkShortcut({ zoomIn: null }, 'zoomIn', 'Alt+Plus', 'other')).toBeNull();
+    }
+  });
+
+  it('give way to an action that the owner put on the same physical key', () => {
+    const map = buildShortcutMap({ editor: 'Mod+=' }, 'other');
+    expect(matchShortcut(map, key({ key: '=', code: 'Equal', ctrlKey: true }))).toBe('editor');
+  });
+
+  it('show as the characters that they match', () => {
+    expect(keyParts('Mod+Plus', 'other')).toEqual(['Ctrl', '+']);
+    expect(keyParts('Mod+Minus', 'mac')).toEqual(['⌘', '-']);
   });
 });

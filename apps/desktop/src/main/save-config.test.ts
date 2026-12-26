@@ -66,6 +66,16 @@ describe('changedCommands', () => {
 });
 
 describe('saveConfig', () => {
+  it('gives the configuration as the daemon sent it when the owner declines a command', async () => {
+    // An older daemon does not know every setting, and the page looks for the ones that it left out.
+    const older = base();
+    Reflect.deleteProperty(older, 'zoom');
+    const next = { ...base(), editor: 'zed {file}' };
+    const result = await saveConfig(daemon(older), next, older, async () => false);
+    expect(result).toEqual({ saved: false, config: older });
+    expect(result.config).not.toHaveProperty('zoom');
+  });
+
   it('saves a change to other settings without asking', async () => {
     const fake = daemon(base());
     const confirm = vi.fn(async () => true);
