@@ -438,6 +438,14 @@ describe('the zoom keys', () => {
     expect(matchShortcut(linux, key(equals))).toBeNull();
   });
 
+  it('are the only actions that take Plus and Minus, because push to talk misses the release', () => {
+    for (const text of ['Mod+Plus', 'Mod+Minus']) {
+      expect(buildShortcutMap({ pushToTalk: text }, 'other').get('pushToTalk')?.text).toBe('Alt+V');
+      expect(checkShortcut({}, 'pushToTalk', text, 'other')).toEqual({ refused: 'unreadable' });
+      expect(checkShortcut({ zoomIn: null }, 'zoomIn', 'Alt+Plus', 'other')).toBeNull();
+    }
+  });
+
   it('give way to an action that the owner put on the same physical key', () => {
     const map = buildShortcutMap({ editor: 'Mod+=' }, 'other');
     expect(matchShortcut(map, key({ key: '=', code: 'Equal', ctrlKey: true }))).toBe('editor');

@@ -217,13 +217,18 @@ export type KeyRefusal =
 
 const reservedCodes = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
+const zoomIds: ShortcutId[] = ['zoomIn', 'zoomOut', 'zoomReset'];
+
 // These actions have a key listener of their own, which competes with the one of the switcher.
-const besideSwitcher = new Set<ShortcutId>(['switchPanel', 'zoomIn', 'zoomOut', 'zoomReset']);
+const besideSwitcher = new Set<ShortcutId>(['switchPanel', ...zoomIds]);
 
 // The terminal keeps Escape and Shift+Backspace. Outside the terminal, Enter, Tab
 // and the plain arrows act on the focused item, so no single key can take them.
 function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
   if (key.code === 'Escape') return 'escape';
+  // An action that is held, such as push to talk, finds the release of its key by the code.
+  if (Object.values(characterCodes).includes(key.code) && !zoomIds.includes(id))
+    return 'unreadable';
   if (besideSwitcher.has(id) && key.code === 'Tab' && key.ctrl && !key.mod && !key.alt)
     return 'sessionSwitcher';
   if (id === 'back' && key.shift && key.code === 'Backspace') return null;
@@ -236,16 +241,17 @@ function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
 }
 
 // These defaults came later than the others, so an owner can already have the key on another action.
-const yieldingDefaults: ShortcutId[] = ['switchPanel', 'zoomIn', 'zoomOut', 'zoomReset'];
+const yieldingDefaults: ShortcutId[] = ['switchPanel', ...zoomIds];
 
 /**
- * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts`
- * entry given as overrides. An override of null turns that shortcut off. The map ignores an
- * unknown action name, a value that is neither a string nor null, a key that `parseKey` cannot
- * read, Escape, Enter, Tab or a plain arrow for a single key, a key without any modifier for a
- * move, and a key without Ctrl, Mod or Alt for an action other than a single key or a move.
- * Back also accepts Shift+Backspace. A rejected override leaves the default in place. The panel
- * and the zoom keys are off when their default is the key of another action.
+ * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts` entry
+ * given as overrides. An override of null turns that shortcut off. The map ignores an unknown
+ * action name, a value that is neither a string nor null, a key that `parseKey` cannot read, `Plus`
+ * or `Minus` for an action other than the zoom, Escape, Enter, Tab or a plain arrow for a single
+ * key, a key without any modifier for a move, and a key without Ctrl, Mod or Alt for an action
+ * other than a single key or a move. Back also accepts Shift+Backspace. A rejected override leaves
+ * the default in place. The panel and the zoom keys are off when their default is the key of
+ * another action.
  */
 export function buildShortcutMap(
   overrides: Record<string, unknown>,
@@ -275,12 +281,13 @@ export function buildShortcutMap(
 }
 
 /**
- * Whether the action called id can take the key given in its text form, with the shortcuts
- * that the overrides give for the other actions. Null when it can. A refusal names a key that
- * buildShortcutMap would ignore: `unreadable` for text that parseKey cannot read, `escape`,
- * `reserved` for Enter, Tab or a plain arrow as a single key, `moveModifier` for a move without any modifier, and `modifier` for an action other than a
- * single key or a move without Ctrl, Mod or Alt. `taken` names the action that already has the
- * key, matched as matchShortcut matches, so `Mod` is Ctrl outside macOS.
+ * Whether the action called id can take the key given in its text form, with the shortcuts that the
+ * overrides give for the other actions. Null when it can. A refusal names a key that
+ * buildShortcutMap would ignore: `unreadable` for text that parseKey cannot read and for `Plus` or
+ * `Minus` outside the zoom, `escape`, `reserved` for Enter, Tab or a plain arrow as a single key,
+ * `moveModifier` for a move without any modifier, and `modifier` for an action other than a single
+ * key or a move without Ctrl, Mod or Alt. `taken` names the action that already has the key,
+ * matched as matchShortcut matches, so `Mod` is Ctrl outside macOS.
  */
 export function checkShortcut(
   overrides: Record<string, unknown>,
