@@ -3,6 +3,7 @@ import type { Config } from '@sessionhub/protocol';
 import { useCallback, useRef, useState } from 'react';
 import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { bridge } from '../../api/bridge.ts';
+import { configFromOlderDaemon } from '../../api/older-daemon.ts';
 import { keys } from '../../api/queries.ts';
 import type { SaveOutcome } from './fields.tsx';
 
@@ -27,7 +28,7 @@ export function useSave() {
         } catch (error) {
           result = { saved: false, config: null, error: (error as Error).message };
         }
-        if (result.config) client.setQueryData(keys.config, result.config);
+        if (result.config) client.setQueryData(keys.config, configFromOlderDaemon(result.config));
         setErrors((all) => {
           const next = { ...all };
           delete next[field];

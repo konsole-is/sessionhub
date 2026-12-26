@@ -1,4 +1,4 @@
-import { defaultConfig } from '@sessionhub/protocol';
+import { defaultConfig, type Config } from '@sessionhub/protocol';
 import { builtInThemes, themeSettingsSchema } from '@sessionhub/protocol/themes';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -58,14 +58,18 @@ function liveBridge() {
         return isGroup ? record(value, `${name}.`) : value;
       },
     });
+  const saved = {
+    ...defaultConfig(),
+    defaultAgent: 'codex',
+    zoom: 150,
+    shortcuts: { zoomIn: 'Alt+Z' },
+  };
+  let asked = 0;
   const { bridge, emit } = createFakeBridge({
+    lookAgain: () => true,
     handlers: {
-      'config.get': () => ({
-        ...defaultConfig(),
-        defaultAgent: 'codex',
-        zoom: 150,
-        shortcuts: { zoomIn: 'Alt+Z' },
-      }),
+      // The first answer never comes, as from a daemon that hangs.
+      'config.get': () => (asked++ === 0 ? new Promise<Config>(() => {}) : saved),
       'theme.drawing': ({ name }) => ({ svg: `<svg xmlns="${name}"/>` }),
     },
   });
@@ -155,6 +159,7 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
       'onLeaveTour',
       'onThemeTrial',
       'on',
+      'onConnection',
       'request',
     ]),
   );
@@ -164,6 +169,14 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   const zoomIn = () => fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', altKey: true });
   const liveConfig = () => live.bridge.request('config.get', {});
   const before = await liveConfig();
+  // The tour does not know the zoom yet, so the keys do nothing.
+  zoomIn();
+  await act(async () => {});
+  expect(await liveConfig()).toEqual(before);
+  await act(async () => {
+    await live.bridge.lookAgain();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  });
   fireEvent.keyDown(document.body, { key: '=', code: 'Equal', ctrlKey: true });
   zoomIn();
   await waitFor(async () => expect(await liveConfig()).toEqual({ ...before, zoom: 155 }));

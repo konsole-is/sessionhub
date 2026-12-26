@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SaveConfigResult } from '../../../shared/bridge.ts';
-import { useConfig } from '../../api/queries.ts';
+import { configQuery, keys, useConfig } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { ZoomKeys } from '../zoom/ZoomKeys.tsx';
@@ -116,6 +116,25 @@ describe('ZoomSetting', () => {
     click('Zoom in');
     await afterPause();
     expect(shown()).toBe('100%');
+  });
+
+  it('drops a click when another window changes the zoom before the pause ends', async () => {
+    const { client, saved } = await setup();
+    click('Zoom in');
+    act(() => void client.setQueryData(keys.config, { ...defaultConfig(), zoom: 95 }));
+    await afterPause();
+    expect(saved()).toEqual([]);
+    expect(shown()).toBe('95%');
+  });
+
+  it('keeps the settings that an older daemon leaves out of the answer to a save', async () => {
+    const { bridge, client } = await setup();
+    const older = { ...defaultConfig(), zoom: 105 };
+    Reflect.deleteProperty(older, 'reviews');
+    bridge.saveConfig.mockResolvedValueOnce({ saved: false, config: older });
+    click('Zoom in');
+    await afterPause();
+    expect(client.getQueryData(configQuery.queryKey)).toEqual({ ...defaultConfig(), zoom: 105 });
   });
 
   it('gives the keys the zoom that waits for the pause', async () => {

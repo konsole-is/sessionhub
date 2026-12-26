@@ -114,7 +114,8 @@ describe('ZoomKeys', () => {
       </>,
     );
     await screen.findByText('zoom undefined');
-    fireEvent.keyDown(document.body, plus);
+    // The key goes on to the terminal, because the app does nothing with it.
+    expect(fireEvent.keyDown(document.body, plus)).toBe(true);
     await Promise.resolve();
     expect(bridge.saveConfig).not.toHaveBeenCalled();
   });

@@ -82,6 +82,17 @@ test('the zoom changes every window at once and stays after a restart', async ()
     await expect.poll(() => factor(page)).toBe('1.25');
     await page.keyboard.press('ControlOrMeta+0');
     await expect.poll(() => windows(app!)).toMatchObject({ main: { zoom: 100 } });
+
+    // The way back stays in reach at the largest zoom in the smallest window.
+    const config = await daemon.client.request('config.get', {});
+    await daemon.client.request('config.set', { config: { ...config, zoom: 200 } });
+    await expect.poll(() => windows(app!)).toMatchObject({ main: { zoom: 200 } });
+    await (await app.app.browserWindow(page)).evaluate((window) => window.setSize(960, 600));
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Zoom out' }).hover();
+    await takePicture(app, page, 'settings-200-small.png');
+    await page.getByRole('button', { name: 'Reset zoom' }).click();
+    await expect.poll(() => windows(app!)).toMatchObject({ main: { zoom: 100 } });
   } finally {
     await app?.close();
     await daemon.stop();

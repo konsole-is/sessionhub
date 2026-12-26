@@ -1,3 +1,4 @@
+import type { Config } from '@sessionhub/protocol';
 import type { Theme } from '@sessionhub/protocol/themes';
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TourAddress } from '../../../shared/page-address.ts';
@@ -23,10 +24,10 @@ export async function showTour(
     'theme.drawing': (params) => live.request('theme.drawing', params),
   });
   const { startTheme } = live;
-  if (startTheme) {
-    const config = await bridge.request('config.get', {});
-    await bridge.saveConfig({ ...config, theme: startTheme }, config);
-  }
+  // Without a zoom, the zoom keys do nothing. The tour starts before the daemon gives the live one.
+  const { zoom: _, ...demo } = await bridge.request('config.get', {});
+  const started = { ...demo, ...(startTheme && { theme: startTheme }) } as Config;
+  await bridge.saveConfig(started, started);
   /** Gives the demo the zoom and the keys of the user. */
   const followLive = async () => {
     const { zoom, shortcuts } = await live.request('config.get', {});
@@ -35,16 +36,18 @@ export async function showTour(
     await bridge.saveConfig(next, config);
     return next;
   };
-  // Without an answer of the daemon, the tour still starts. The page has the right zoom already.
-  await followLive().catch(() => {});
+  const refresh = () =>
+    void followLive()
+      .then(() => emit('changed', { topic: 'sessions', sessionId: null }))
+      .catch(() => {
+        // The next change or connection asks again.
+      });
+  live.onConnection((state) => {
+    if (state === 'connected') refresh();
+  });
   live.on('changed', ({ topic, sessionId }) => {
     // The daemon reports a changed configuration as a change of all sessions.
-    if (topic !== 'sessions' || sessionId) return;
-    void followLive()
-      .then(() => emit('changed', { topic, sessionId: null }))
-      .catch(() => {
-        // The next change asks again.
-      });
+    if (topic === 'sessions' && !sessionId) refresh();
   });
   setBridge({
     ...bridge,

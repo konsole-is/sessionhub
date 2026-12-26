@@ -131,6 +131,8 @@ describe('buildShortcutMap and matchShortcut', () => {
       expect(buildShortcutMap({ switchPanel: text }, 'other').get('switchPanel')?.text).toBe(
         'Ctrl+P',
       );
+      for (const id of ['zoomIn', 'zoomOut', 'zoomReset'] as const)
+        expect(checkShortcut({}, id, text, 'other')).toEqual({ refused: 'sessionSwitcher' });
     }
   });
 

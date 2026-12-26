@@ -19,11 +19,12 @@ export function zoomedSize({ width, height }: Size, factor: number, area: Size):
 /**
  * The size at 100% of a window that is `now` large at `factor`. `last` holds the size at 100% that
  * the window had, and the size that it got for that. The screen can have limited the second one, so
- * the first one counts until the owner resizes the window.
+ * the first one counts for each side that the owner did not resize.
  */
 export function fullSize(now: Size, factor: number, last?: { full: Size; shown: Size }): Size {
-  if (last && now.width === last.shown.width && now.height === last.shown.height) return last.full;
-  return { width: Math.round(now.width / factor), height: Math.round(now.height / factor) };
+  const side = (name: keyof Size) =>
+    last && now[name] === last.shown[name] ? last.full[name] : Math.round(now[name] / factor);
+  return { width: side('width'), height: side('height') };
 }
 
 /** Moves a window that hangs over an edge of the screen that `area` gives back onto it. */

@@ -217,11 +217,14 @@ export type KeyRefusal =
 
 const reservedCodes = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
+// These actions have a key listener of their own, which competes with the one of the switcher.
+const besideSwitcher = new Set<ShortcutId>(['switchPanel', 'zoomIn', 'zoomOut', 'zoomReset']);
+
 // The terminal keeps Escape and Shift+Backspace. Outside the terminal, Enter, Tab
 // and the plain arrows act on the focused item, so no single key can take them.
 function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
   if (key.code === 'Escape') return 'escape';
-  if (id === 'switchPanel' && key.code === 'Tab' && key.ctrl && !key.mod && !key.alt)
+  if (besideSwitcher.has(id) && key.code === 'Tab' && key.ctrl && !key.mod && !key.alt)
     return 'sessionSwitcher';
   if (id === 'back' && key.shift && key.code === 'Backspace') return null;
   if (id.startsWith('letter')) {

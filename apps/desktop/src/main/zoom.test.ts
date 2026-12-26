@@ -51,6 +51,8 @@ describe('fullSize', () => {
     const last = { full, shown: { width: 640, height: 768 } };
     expect(fullSize({ width: 500, height: 600 }, 2, last)).toEqual({ width: 250, height: 300 });
     expect(fullSize({ width: 500, height: 600 }, 2)).toEqual({ width: 250, height: 300 });
+    // The owner dragged a side edge only.
+    expect(fullSize({ width: 500, height: 768 }, 2, last)).toEqual({ width: 250, height: 420 });
   });
 });
 

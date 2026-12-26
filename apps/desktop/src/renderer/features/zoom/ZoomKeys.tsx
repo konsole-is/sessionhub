@@ -25,11 +25,11 @@ export function ZoomKeys() {
       if (event.altKey && !event.metaKey && isTextField(event.target)) return;
       const action = matchShortcut(map, event);
       if (action !== 'zoomIn' && action !== 'zoomOut' && action !== 'zoomReset') return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
       // An older daemon sends no zoom, and it drops the setting from a save.
       const saved: number | undefined = client.getQueryData<Config>(keys.config)?.zoom;
       if (saved === undefined) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
       const from = pending.get() ?? saved;
       const to =
         action === 'zoomReset' ? DEFAULT_ZOOM : stepZoom(from, action === 'zoomIn' ? 1 : -1);
