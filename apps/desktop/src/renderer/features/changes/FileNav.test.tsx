@@ -456,8 +456,16 @@ describe('FileNav', () => {
       name: 'names',
       pullRequest: { number: 3, url, state: 'merged', title: 'Name the parts' },
     });
-    function List({ workspaces }: { workspaces: Workspace[] }) {
-      const [selected, setSelected] = useState<FileRef | null>(null);
+    const idle = { threads: [], selected: null, onSelect: vi.fn() };
+    const onScreen: FileRef = { root: '/repo', path: 'retry.go' };
+    function List({
+      workspaces,
+      first = onScreen,
+    }: {
+      workspaces: Workspace[];
+      first?: FileRef | null;
+    }) {
+      const [selected, setSelected] = useState<FileRef | null>(first);
       return (
         <FileNav
           byPullRequest
@@ -491,10 +499,123 @@ describe('FileNav', () => {
         'Backoff',
         'On main already',
         'No pull request yet',
-        'Describe the retries',
         'Name the parts',
       ]);
       expect(head('No pull request yet')).toHaveTextContent('design · docs/retries → main');
+    });
+
+    it('starts with only the section of the file on screen open', () => {
+      const other = retries({ root: '/other', name: 'other' });
+      render(
+        <List workspaces={[retries(), other, design]} first={{ ...onScreen, root: '/other' }} />,
+      );
+      const folds = screen.getAllByRole('button', { name: /(Fold|Unfold) (Retry failed|No pull)/ });
+      expect(folds.map((fold) => fold.getAttribute('aria-expanded'))).toEqual([
+        'false',
+        'true',
+        'false',
+      ]);
+    });
+
+    it('keeps a section open when the file on screen moves to another one', async () => {
+      render(<List workspaces={[retries(), design]} />);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'No pull request yet' }));
+      expect(fileButton('design\\.md')).toHaveAttribute('aria-current', 'true');
+      expect(fileButton('retry\\.go')).toBeInTheDocument();
+    });
+
+    describe('several merged and closed pull requests', () => {
+      const finished = (number: number, state: 'merged' | 'closed', files: ChangeFile[]) =>
+        workspace(
+          [group(`c${number}`, `Part ${number}`, files, state === 'merged' ? 'landed' : undefined)],
+          {
+            root: `/pr-${number}`,
+            name: `pr-${number}`,
+            pullRequest: { number, url, state, title: `Finish ${number}` },
+          },
+        );
+      const both = [
+        finished(3, 'merged', [file('names.go')]),
+        finished(4, 'closed', [reviewed('queue.go'), file('worker.go')]),
+      ];
+      const name = (title: string) => screen.getByRole('button', { name: title });
+
+      it('share one folded heading that counts them and their files to review', async () => {
+        render(<List workspaces={[...both, retries()]} />);
+        expect(groupNames().at(-1)).toBe('1 merged, 1 closed');
+        expect(head('1 merged, 1 closed')).toHaveTextContent('1 of 2');
+        await userEvent.setup().click(name('1 merged, 1 closed'));
+        expect(groupNames().slice(-3)).toEqual(['1 merged, 1 closed', 'Finish 3', 'Finish 4']);
+        expect(fileButton('retry\\.go')).toHaveAttribute('aria-current', 'true');
+      });
+
+      it('leave out the state that none of them has', () => {
+        const merged = [3, 5].map((number) => finished(number, 'merged', [file('names.go')]));
+        render(<List workspaces={[...merged, retries()]} />);
+        expect(head('2 merged')).toHaveTextContent('2 files');
+      });
+
+      it('have no shared heading when the list holds nothing else', () => {
+        render(<List workspaces={both} first={null} />);
+        expect(groupNames()).toEqual(['Finish 3', 'Finish 4']);
+      });
+
+      it('open down to a file that is opened from elsewhere', () => {
+        const list = (selected: FileRef) => (
+          <FileNav
+            byPullRequest
+            workspaces={[...both, retries()]}
+            threads={[]}
+            selected={selected}
+            onSelect={vi.fn()}
+          />
+        );
+        const { rerender } = render(list(onScreen));
+        rerender(list({ root: '/pr-3', path: 'names.go' }));
+        expect(fileButton('names\\.go')).toHaveAttribute('aria-current', 'true');
+        expect(fileButton('worker\\.go')).not.toBeInTheDocument();
+      });
+
+      it('keep the file on screen in view when its pull request joins them', () => {
+        const list = (state: 'open' | 'merged') => {
+          const own = finished(3, 'merged', [file('names.go')]);
+          return (
+            <FileNav
+              byPullRequest
+              workspaces={[
+                { ...own, pullRequest: { ...own.pullRequest!, state } },
+                both[1]!,
+                retries(),
+              ]}
+              threads={[]}
+              selected={{ root: '/pr-3', path: 'names.go' }}
+              onSelect={vi.fn()}
+            />
+          );
+        };
+        const { rerender } = render(list('open'));
+        rerender(list('merged'));
+        expect(name('1 merged, 1 closed')).toBeInTheDocument();
+        expect(fileButton('names\\.go')).toHaveAttribute('aria-current', 'true');
+      });
+
+      it('take the focus at the first of them with Enter, and give it back with Shift Up', async () => {
+        render(<List workspaces={[...both, retries()]} />);
+        act(() => name('1 merged, 1 closed').focus());
+        await userEvent.setup().keyboard('{Enter}');
+        expect(name('Finish 3')).toHaveFocus();
+        act(() => void claimMove(document.activeElement!, 'up'));
+        expect(name('1 merged, 1 closed')).toHaveFocus();
+      });
+    });
+
+    it('moves from the totals of a folder without a heading to its groups', () => {
+      render(
+        <FileNav byPullRequest totals workspaces={[{ ...design, diff: [diffFile()] }]} {...idle} />,
+      );
+      act(() => screen.getByRole('button', { name: '+2 -2' }).focus());
+      act(() => void claimMove(document.activeElement!, 'down'));
+      expect(screen.getByRole('button', { name: 'Describe the retries' })).toHaveFocus();
     });
 
     it('starts a merged pull request folded, and shows its files when it opens', async () => {

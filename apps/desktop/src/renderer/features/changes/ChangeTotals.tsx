@@ -26,20 +26,22 @@ function Mix({ kinds }: { kinds: KindTotal[] }) {
   );
 }
 
-/** How long the pointer rests on an entry before its table opens, so crossing the strip opens none. */
+/** How long the pointer rests on the totals before their table opens, so crossing them opens none. */
 const REST_MS = 300;
 
 /**
- * One folder of the strip. Its table opens when the pointer stops on the entry or the keyboard
- * focuses it, and stays open while the pointer is on the table.
+ * The lines that a folder adds and deletes, with a line for the mix of their kinds. The table with
+ * the lines of each kind opens when the pointer stops on it or the keyboard focuses it, and stays
+ * open while the pointer is on the table. It shows nothing for a folder without changes.
  */
-function Entry({
+export function ChangeTotals({
   workspace,
-  current,
+  place,
   onOpen,
 }: {
   workspace: Workspace;
-  current: boolean;
+  /** Above the whole page, where it names the folder, or in the file list, under a heading. */
+  place: 'page' | 'list';
   onOpen: () => void;
 }) {
   const id = useId();
@@ -73,16 +75,21 @@ function Entry({
     () => lineTotals(workspace),
     [workspace],
   );
+  if (workspace.diff.length === 0) return null;
   return (
-    <li
-      className={styles.entry}
+    <div
+      className={styles.totals}
+      role="group"
+      aria-label="Total changes"
+      data-place={place}
+      data-part={place === 'page' || undefined}
+      data-part-header={place === 'page' || undefined}
       onPointerEnter={() => setPointer('waits')}
       onPointerLeave={() => setPointer(null)}
     >
       <button
         type="button"
-        className={styles.folder}
-        aria-current={current ? 'true' : undefined}
+        className={styles.line}
         aria-describedby={id}
         onFocus={(event) => {
           if (event.target.matches(':focus-visible')) setFocused(true);
@@ -93,8 +100,12 @@ function Entry({
           onOpen();
         }}
       >
-        {workspace.pullRequest && <span>#{workspace.pullRequest.number}</span>}{' '}
-        <span className={styles.name}>{workspace.name}</span>{' '}
+        {place === 'page' && (
+          <>
+            {workspace.pullRequest && <span>#{workspace.pullRequest.number}</span>}{' '}
+            <span className={styles.name}>{workspace.name}</span>{' '}
+          </>
+        )}
         <DiffStat additions={additions} deletions={deletions} />{' '}
         {uncounted > 0 && <span>incomplete</span>}
         <Mix kinds={kinds} />
@@ -118,37 +129,6 @@ function Entry({
         </table>
         {uncounted > 0 && <p>{plural(uncounted, 'file is', 'files are')} too large to count</p>}
       </div>
-    </li>
-  );
-}
-
-/**
- * A strip with one entry for each folder that has changes: its pull request and the lines that it
- * adds and deletes, with the lines of each kind in a table. It shows nothing when no folder has
- * changes.
- */
-export function ChangeTotals({
-  workspaces,
-  current,
-  onOpen,
-}: {
-  workspaces: Workspace[];
-  /** The root of the folder that holds the open file. */
-  current: string | null;
-  onOpen: (workspace: Workspace) => void;
-}) {
-  const changed = workspaces.filter((workspace) => workspace.diff.length > 0);
-  if (changed.length === 0) return null;
-  return (
-    <ul className={styles.strip} aria-label="Total changes" data-part data-part-header>
-      {changed.map((workspace) => (
-        <Entry
-          key={workspace.root}
-          workspace={workspace}
-          current={changed.length > 1 && workspace.root === current}
-          onOpen={() => onOpen(workspace)}
-        />
-      ))}
-    </ul>
+    </div>
   );
 }

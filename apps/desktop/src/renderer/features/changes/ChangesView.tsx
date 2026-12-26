@@ -14,8 +14,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
 import { useParts } from '../../keys/useParts.ts';
-import { ChangeTotals } from './ChangeTotals.tsx';
-import { FileNav, nextInFolder, type FileRef } from './FileNav.tsx';
+import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { inReviewOrder } from './review-order.ts';
@@ -197,7 +196,6 @@ export function ChangesView({
   // Shift and an arrow move between the file list and the parts of the open file.
   const layout = useRef<HTMLDivElement>(null);
   useParts(layout);
-  const [reveal, setReveal] = useState(0);
   // One array per file, kept while the threads stay the same, so unchanged code lines skip a render.
   const threadsByFile = useMemo(() => {
     const byFile = new Map<string, Thread[]>();
@@ -325,13 +323,6 @@ export function ChangesView({
     setScrollTarget(null);
   };
 
-  const openFolder = (workspace: Workspace) => {
-    const next = nextInFolder(workspace);
-    if (!next) return;
-    select({ root: workspace.root, path: next.path });
-    setReveal((count) => count + 1);
-  };
-
   // A changed test, open on its own, with the agent's notes and a way back to its code file.
   const code = located
     ? codeOf(view, { root: located.workspace.root, path: located.file.path })
@@ -423,11 +414,6 @@ export function ChangesView({
   return (
     <ViewerContext value={sessionId}>
       <div ref={layout} className={styles.view} data-tour="session-changes">
-        <ChangeTotals
-          workspaces={inReviewOrder(view.workspaces)}
-          current={ref?.root ?? null}
-          onOpen={openFolder}
-        />
         <div
           className={styles.layout}
           style={{
@@ -446,8 +432,8 @@ export function ChangesView({
               openThread(view, thread);
             }}
             byPullRequest
+            totals
             column
-            reveal={reveal}
           />
           {resizable && (
             <WidthResizer
