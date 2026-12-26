@@ -1180,3 +1180,28 @@ it('lets an owner message pass an uncertain fix on a vanished PR', async () => {
   await queue.settle();
   expect(send.mock.calls[2]![0].id).toBe(send.mock.calls[0]![0].id);
 });
+
+it('keeps a queued local message as unsent when the thread closes before recovery', async () => {
+  const { queue, switchTo, store, open, send } = setup();
+  const id = store.createThread({ sessionId, root: '/r', path: 'a', fromLine: 1, toLine: 1 });
+  switchTo('fork');
+  const pending = queue.enqueue(sessionId, 'Formatted comment', {
+    label: { from: 'owner', purpose: 'comment' },
+    commentId: id,
+    localComment: 'Please fix.',
+    beforeSubmit: vi.fn(),
+  });
+  await queue.stop();
+  expect(await pending).toBe(false);
+  store.updateThread(id, { resolved: true });
+  switchTo('original');
+  const restored = open();
+  restored.wake(sessionId);
+  await restored.settle();
+  expect(send).not.toHaveBeenCalled();
+  expect(store.getThread(id)).toMatchObject({
+    resolved: true,
+    messages: [{ authorName: 'You (not sent)', body: 'Please fix.' }],
+  });
+  expect(restored.pending(sessionId)).toBeUndefined();
+});

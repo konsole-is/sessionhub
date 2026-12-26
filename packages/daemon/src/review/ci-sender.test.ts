@@ -1080,3 +1080,33 @@ it.each(['reopens', 'changes owners'])(
     sender.stop();
   },
 );
+
+it('holds a queued Gemini closure notice until the missing PR is readable again', async () => {
+  const { sessions, settle, sender, reviews, code } = await setup();
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  const ack = Promise.withResolvers<boolean>();
+  const next = Promise.withResolvers<boolean>();
+  const deliver = vi
+    .spyOn(sessions, 'deliverToAgent')
+    .mockReturnValueOnce(ack.promise)
+    .mockReturnValue(next.promise);
+  const closed = ciRead([], '3f2a9c1d0e', 'CLOSED');
+  await settle({ 5: ciRead([]) });
+  await settle({ 5: closed });
+  await sender.run();
+  const notice = deliver.mock.calls[0]![2];
+  expect(notice.ready?.()).toBe(true);
+  code.answer = () => 'missing';
+  await reviews.poll(true);
+  expect(notice.ready?.()).toBe(false);
+  ack.resolve(false);
+  await Promise.resolve();
+  await sender.run();
+  expect(deliver).toHaveBeenCalledOnce();
+  await settle({ 5: closed });
+  await sender.run();
+  expect(deliver).toHaveBeenCalledTimes(2);
+  expect(deliver.mock.calls[1]![2].ready?.()).toBe(true);
+  next.resolve(true);
+  sender.stop();
+});

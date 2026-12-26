@@ -265,6 +265,7 @@ export interface SendOptions {
   label: MessageLabel;
   signal?: AbortSignal;
   commentId?: number;
+  localComment?: string;
   autoFixIds?: () => number[];
   discussion?: { key: string; ref: string };
   expireOnRestart?: boolean;

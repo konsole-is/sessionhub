@@ -16,6 +16,7 @@ interface Message {
   texts: string[];
   label: MessageLabel;
   guarded: boolean;
+  local?: { id: number; body: string; head?: string | undefined; wasResolved: boolean };
   expireOnRestart?: boolean | undefined;
   ciResult?: SendOptions['ciResult'];
   projectNote?: ReturnType<NonNullable<SendOptions['projectNote']>>;
@@ -104,6 +105,10 @@ export class GeminiQueue {
     this.hasReadItem = hasReadItem;
   }
 
+  hasQueuedLocal(sessionId: string, threadId: number) {
+    return this.read(sessionId).some((message) => message.local?.id === threadId);
+  }
+
   pendingCi(sessionId: string) {
     return this.read(sessionId).find((m) => m.ciResult && m.attempted)?.ciResult;
   }
@@ -126,6 +131,7 @@ export class GeminiQueue {
   private missingChecks(message: Message) {
     return (
       message.guarded &&
+      !message.local &&
       !message.comment &&
       !message.autoFix &&
       !message.projectNote &&
@@ -220,6 +226,14 @@ export class GeminiQueue {
         conversationId: session.agentSessionId,
         attempted: false,
       };
+      if (options.commentId && options.localComment) {
+        message.local = {
+          id: options.commentId,
+          body: options.localComment,
+          head: this.store.review(sessionId)?.head,
+          wasResolved: this.store.getThread(options.commentId)?.resolved === true,
+        };
+      }
       if (options.commentId && options.commentId < 0) {
         const discussion = options.discussion;
         const existing = discussion && this.store.hasDiscussion(discussion.key, discussion.ref);
@@ -401,11 +415,13 @@ export class GeminiQueue {
       const listener = this.listeners.get(id);
       const options = listener?.options;
       const comment = message.comment;
+      const local = message.local;
       const feedback = message.autoFix;
       if (this.needsProducer(message)) return;
       const pending = () =>
-        comment &&
-        JSON.stringify(this.store.pendingComment(comment.id)) === JSON.stringify(comment.pending);
+        message.comment &&
+        JSON.stringify(this.store.pendingComment(message.comment.id)) ===
+          JSON.stringify(message.comment.pending);
       const expected = retry?.id === id ? retry.transcript : undefined;
       let sent = attempted && acceptedByGemini(transcriptPath, id, !!expected, expected);
       if (!sent) {
@@ -442,6 +458,17 @@ export class GeminiQueue {
             )
               return false;
             if (comment && (!pending() || !this.canRetryComment(comment))) return false;
+            if (local) {
+              const thread = this.store.getThread(local.id);
+              if (
+                !thread ||
+                thread.sessionId !== sessionId ||
+                thread.host ||
+                (thread.resolved && !local.wasResolved) ||
+                this.store.review(sessionId)?.head !== local.head
+              )
+                return false;
+            }
             if (
               note &&
               (this.store.projectOfSession(sessionId) !== note.projectId ||
@@ -469,10 +496,19 @@ export class GeminiQueue {
             message.conversationId = status.conversationId;
             message.transcript = transcriptIdentity(transcriptPath);
             if (!comment) options?.beforeSubmit?.();
+            if (local) {
+              if (!listener)
+                this.store.setPendingComment(
+                  local.id,
+                  this.store.localComment(local.id, local.body),
+                );
+              message.comment = this.comment(local.id, undefined);
+              delete message.local;
+            }
             message.projectNote = options?.projectNote?.();
             if (options?.autoFixIds)
               message.autoFix = options.autoFixIds().map((id) => this.autoFixEntry(id));
-            if (!comment && options?.commentId)
+            if (!message.comment && options?.commentId)
               message.comment = this.comment(options.commentId, options.discussion);
             this.write(sessionId, queue);
             return true;
@@ -510,9 +546,16 @@ export class GeminiQueue {
               )
                 this.confirmComment?.(entry.id, entry.pending);
             }
-          } else if (!listener && comment?.pending && pending())
-            this.confirmComment?.(comment.id, comment.pending);
+          } else if (!listener && message.comment?.pending && pending())
+            this.confirmComment?.(message.comment.id, message.comment.pending);
           else options?.onSubmitted?.();
+        } else if (local && !listener && this.store.getThread(local.id)?.sessionId === sessionId) {
+          this.store.addMessage({
+            threadId: local.id,
+            author: 'you',
+            authorName: 'You (not sent)',
+            body: local.body,
+          });
         } else if (attempted && feedback) {
           if (listener) listener.options.onInboxRejected?.();
           else
@@ -545,7 +588,11 @@ export class GeminiQueue {
           )
             this.store.closeDiscussion(key, ref);
         }
-        this.write(sessionId, next ? [next, ...rest] : rest, !listener && !!(comment || feedback));
+        this.write(
+          sessionId,
+          next ? [next, ...rest] : rest,
+          !listener && !!(local || comment || feedback),
+        );
       });
       this.listeners.delete(id);
       if (listener && next) this.listeners.set(next.id, listener);

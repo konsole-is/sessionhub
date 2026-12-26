@@ -1840,3 +1840,51 @@ it.skipIf(process.platform === 'win32')(
     expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('private note');
   },
 );
+
+it.skipIf(process.platform === 'win32')(
+  'recovers a queued local comment after restart without sending it to the fork',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await a.status('fork');
+    const { geminiMessages } = daemon.sessions;
+    const pending = daemon.threads.create({
+      sessionId: a.id,
+      root: cwd(),
+      path: 'example.ts',
+      fromLine: 1,
+      toLine: 1,
+      body: 'Fix this line.',
+    });
+    await waitFor(() => !!geminiMessages.pending(a.id));
+    const thread = daemon.store.threadsOf(a.id)[0]!;
+    const rejected = expect(pending).rejects.toThrow(/queued for the original/);
+    await geminiMessages.stop();
+    await rejected;
+    const send = vi.fn(async () => true);
+    const restarted = new GeminiQueue(
+      daemon.store,
+      (id) => daemon.sessions.geminiDeliveryStatus(id),
+      vi.fn(),
+      shellEnv,
+      send,
+      (id, comment) => daemon.threads.confirmComment(id, comment),
+    );
+    restarted.wake(a.id);
+    await restarted.settle();
+    expect(send).not.toHaveBeenCalled();
+    await a.status('a');
+    restarted.wake(a.id);
+    await restarted.settle();
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        conversationId: 'a',
+        text: expect.stringContaining('Fix this line.'),
+      }),
+    );
+    expect(daemon.store.getThread(thread.id)?.messages.map((m) => m.body)).toEqual([
+      'Fix this line.',
+    ]);
+    expect(restarted.pending(a.id)).toBeUndefined();
+  },
+);

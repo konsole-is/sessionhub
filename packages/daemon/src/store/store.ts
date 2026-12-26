@@ -1726,6 +1726,16 @@ export class Store {
     return (row?.id as number | undefined) ?? null;
   }
 
+  localComment(threadId: number, body: string): PendingComment {
+    const prior = this.pendingComment(threadId);
+    const at = Date.now();
+    const earlier =
+      prior && 'local' in prior
+        ? [...(prior.earlier ?? []), { body: prior.local, at: prior.at ?? at }]
+        : undefined;
+    return { local: body, at, ...(earlier && { earlier }) };
+  }
+
   pendingComment(id: number): PendingComment | null {
     const sql =
       id < 0

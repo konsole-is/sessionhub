@@ -8,7 +8,7 @@ import {
   type AutoFixItem,
   type Config,
 } from '@sessionhub/protocol';
-import { slugOf, type PullRequestRef } from '../hosts/code-host.ts';
+import { itemKey, slugOf, type PullRequestRef } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
@@ -208,6 +208,7 @@ export class CiSender {
     const { store, sessions, notifier, reviews } = this.options;
     await sessions.refreshAgents();
     this.ended = reviews.currentEndNotices(this.ended);
+    const available = (entry: EndedPullRequest) => reviews.hasReadItem(itemKey(entry.ref));
     const deliveryOf = (sessionId: string) => {
       if (this.stopped) return 'drop';
       const session = store.getSession(sessionId);
@@ -218,7 +219,7 @@ export class CiSender {
       return ciDelivery(session, 'idle', sessions.queueOpen(sessionId));
     };
     for (const [sessionId, all] of Map.groupBy(
-      this.ended.filter((entry) => !this.telling.has(entry)),
+      this.ended.filter((entry) => !this.telling.has(entry) && available(entry)),
       (entry) => entry.sessionId,
     )) {
       const delivery = deliveryOf(sessionId);
@@ -232,7 +233,7 @@ export class CiSender {
       // The message can wait behind other typed text, during which a turn can start or a prompt
       // can open. One that does not reach the agent stays due.
       const ready = () =>
-        all.every((entry) => this.ended.includes(entry)) &&
+        all.every((entry) => this.ended.includes(entry) && available(entry)) &&
         reviews.currentEndNotices(all).length === all.length &&
         deliveryOf(sessionId) === 'send' &&
         message() === text;

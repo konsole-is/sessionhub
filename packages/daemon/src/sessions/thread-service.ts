@@ -843,12 +843,6 @@ export class ThreadService {
   ): StagedComment {
     const previous = this.stagedComments.get(commentId);
     const prior = pending ? this.store.pendingComment(commentId) : null;
-    if (pending && 'local' in pending && prior && 'local' in prior) {
-      pending.earlier = [
-        ...(prior.earlier ?? []),
-        { body: prior.local, at: prior.at ?? Date.now() },
-      ];
-    }
     if (pending) this.store.setPendingComment(commentId, pending);
     this.stagedComments.set(commentId, record);
     return {
@@ -1106,9 +1100,12 @@ export class ThreadService {
         ...(key && ref && { discussion: { key, ref } }),
         label,
         commentId,
+        ...(!thread.host && { localComment: message.body }),
         ...(key || ready ? { ready: current, canSubmit: current } : {}),
         beforeSubmit: () => {
-          request = privateReply ? undefined : (fix ?? { local: message.body, at: Date.now() });
+          request = privateReply
+            ? undefined
+            : (fix ?? this.store.localComment(threadId, message.body));
           staged = this.store.transaction(() => {
             manual?.beforeSubmit();
             return this.stageComment(commentId, record, request);
@@ -1147,6 +1144,11 @@ export class ThreadService {
           'invalid',
         );
       }
+      if (this.sessions.geminiMessages.hasQueuedLocal(pending.sessionId, threadId))
+        throw new RpcError(
+          'The comment is queued for the original Gemini conversation.',
+          'unavailable',
+        );
       this.store.discardUnsentComment(
         threadId,
         pending.privateId,
