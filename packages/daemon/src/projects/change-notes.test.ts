@@ -1,3 +1,7 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROJECT_CHANGED_NOTE } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
@@ -171,6 +175,135 @@ describe('change notes', () => {
   });
 
   describe('typed notes', () => {
+    function geminiQueue(conversationId: string) {
+      setState('b', {
+        state: 'idle',
+        agent: 'gemini',
+        agentSessionId: 'original',
+        hooksSeen: true,
+      });
+      const status = {
+        conversationId,
+        transcriptPath: join(mkdtempSync(join(tmpdir(), 'note-')), 'log'),
+        searchPath: '/bin',
+      };
+      const send = vi.fn(async (_item: { id: string; text: string }) => true);
+      const open = () => new GeminiQueue(store, () => status, vi.fn(), process.env, send);
+      const queue = open();
+      const sessions = {
+        tracksTurns: () => true,
+        refreshAgents: async () => {},
+        agentRunning: () => true,
+        queueOpen: () => true,
+        takesMessage: () => true,
+        deliverToAgent: queue.enqueue.bind(queue),
+      } as unknown as SessionService;
+      notes = new ChangeNotes({ store, projects, sessions, notifier });
+      return { queue, status, send, open };
+    }
+
+    it('queues only one project note while Gemini shows a fork', async () => {
+      const { queue, status, send } = geminiQueue('fork');
+      changeByA();
+      for (let i = 0; i < 4; i++) await notes.run();
+      await queue.settle();
+      expect(queue.pending('b')?.count).toBe(1);
+      status.conversationId = 'original';
+      queue.wake('b');
+      await queue.settle();
+      expect(send).toHaveBeenCalledOnce();
+      expect(queue.pending('b')).toBeUndefined();
+    });
+
+    it.each([
+      { stage: 'queued', rejoin: false },
+      { stage: 'unconfirmed', rejoin: false },
+      { stage: 'unconfirmed', rejoin: true },
+    ])(
+      'sends an identical note after a project switch ($stage, rejoin $rejoin)',
+      async ({ stage, rejoin }) => {
+        const { queue, status, send } = geminiQueue(stage === 'queued' ? 'fork' : 'original');
+        if (stage === 'unconfirmed') send.mockResolvedValueOnce(false);
+        notes.start();
+        changeByA();
+        await flush();
+        await queue.settle();
+        const old = queue.pending('b')!;
+        expect(old.state).toBe(stage === 'queued' ? 'waiting' : 'uncertain');
+
+        const next = rejoin ? projectId : projects.create({ name: 'Import' }).id;
+        projects.request(projectId, { kind: 'leaveSession', sessionId: 'b' }, app);
+        projects.request(next, { kind: 'joinSession', sessionId: 'b' }, app);
+        projects.changePlan({
+          projectId: next,
+          changes: [{ kind: 'add', title: 'Import command', after: null, sessionId: null }],
+        });
+        await flush();
+        expect(projects.peekNote('b')).toBe(PROJECT_CHANGED_NOTE);
+        send.mockClear();
+        status.conversationId = 'original';
+        if (stage === 'queued') queue.wake('b');
+        else {
+          writeFileSync(status.transcriptPath, '{}\n');
+          queue.retry('b', old.id);
+        }
+        await queue.settle();
+        await flush();
+        await queue.settle();
+
+        expect(send).toHaveBeenCalledOnce();
+        expect(send.mock.calls[0]![0].id).not.toBe(old.id);
+        expect(projects.peekNote('b')).toBeNull();
+        expect(queue.pending('b')).toBeUndefined();
+      },
+    );
+
+    it.each(['retry', 'read', 'confirmed'])(
+      'rechecks a project update after restart (%s)',
+      async (action) => {
+        const { queue, status, send, open } = geminiQueue('original');
+        send.mockResolvedValueOnce(false);
+        projects.review(projectId, {
+          kind: 'publish',
+          requestId: 'first',
+          summary: 'Export',
+          sections: [{ id: 'api', title: 'API', notes: '', body: 'Export to CSV', global: true }],
+          links: [],
+          steps: [],
+          phases: [],
+        });
+        const update = projects.updates.next('b')!;
+        await notes.run();
+        await queue.settle();
+        expect(send).toHaveBeenCalledOnce();
+        notes.stop();
+        await queue.stop();
+        if (action === 'read') projects.updates.read(projectId, 'b', update.changeId);
+        writeFileSync(
+          status.transcriptPath,
+          action === 'confirmed'
+            ? JSON.stringify({
+                type: 'USER_INPUT',
+                source: 'USER_EXPLICIT',
+                status: 'DONE',
+                content: '<USER_REQUEST>\n' + send.mock.calls[0]![0].text + '\n</USER_REQUEST>',
+              }) + '\n'
+            : '{}\n',
+        );
+        const reopened = open();
+        reopened.wake('b');
+        await reopened.settle();
+        if (action !== 'confirmed') {
+          expect(reopened.pending('b')?.state).toBe('uncertain');
+          reopened.retry('b', reopened.pending('b')!.id);
+          await reopened.settle();
+        }
+        expect(reopened.pending('b')).toBeUndefined();
+        expect(send).toHaveBeenCalledTimes(action === 'retry' ? 2 : 1);
+        expect(projects.updates.next('b')).toBeUndefined();
+      },
+    );
+
     it('releases an unsubmitted pointer before the daemon closes the store', async () => {
       setState('b', { state: 'idle' });
       projects.review(projectId, {

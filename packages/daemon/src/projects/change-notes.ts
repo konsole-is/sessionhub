@@ -33,6 +33,7 @@ export class ChangeNotes {
   private readonly options: ChangeNotesOptions;
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly held = new Set<string>();
+  private readonly sending = new Set<string>();
   private readonly unsubmitted = new Set<() => void>();
   private stopped = false;
   private scheduled = false;
@@ -107,7 +108,12 @@ export class ChangeNotes {
     const { projects, sessions } = this.options;
     const due = projects
       .changedSessions()
-      .filter((sessionId) => this.mayType(sessionId) && sessions.tracksTurns(sessionId));
+      .filter(
+        (sessionId) =>
+          !this.sending.has(sessionId) &&
+          this.mayType(sessionId) &&
+          sessions.tracksTurns(sessionId),
+      );
     if (due.length === 0) return;
     await sessions.refreshAgents();
     for (const sessionId of due) {
@@ -125,18 +131,26 @@ export class ChangeNotes {
       // taken only when it goes out, and a note that does not reach the agent is due again.
       const note = projects.peekNote(sessionId);
       if (!note) continue;
+      const projectId = projects.projectOf(sessionId);
+      const sameNote = () =>
+        projects.projectOf(sessionId) === projectId && projects.peekNote(sessionId) === note;
       let delivery: ReturnType<ProjectService['claimNote']> = null;
       const current = () => !this.stopped && !!delivery?.current();
       const take = () => {
         if (delivery) return current();
-        if (projects.peekNote(sessionId) !== note) return false;
+        if (!sameNote()) return false;
         delivery = projects.claimNote(sessionId, Date.now());
         if (delivery) this.unsubmitted.add(delivery.retry);
         return current();
       };
+      this.sending.add(sessionId);
       void sessions
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
+          projectNote: () =>
+            projectId
+              ? { projectId, ...(delivery?.changeId && { changeId: delivery.changeId }) }
+              : undefined,
           ready: () => !this.stopped && this.mayType(sessionId) && take(),
           canSubmit: () => {
             if (!delivery || !current()) return false;
@@ -145,9 +159,13 @@ export class ChangeNotes {
           },
         })
         .then((sent) => {
+          if ((delivery && (sent || !current())) || !sameNote()) this.schedule();
           if (!delivery) return;
           this.unsubmitted.delete(delivery.retry);
           if (!sent && !this.stopped) delivery.retry();
+        })
+        .finally(() => {
+          this.sending.delete(sessionId);
         });
     }
   }

@@ -28,7 +28,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #430  | feat/gemini-antigravity--launch-models       | ../gemini-antigravity--launch-models       | #445                          | self-merged |
 | #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       | #446                          | self-merged |
 | #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations | #475                          | self-merged |
-| #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    |                               | in-progress |
+| #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    | #492                          | in-review   |
 | #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    |                               | in-progress |
 
 ## Contracts
@@ -38,7 +38,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | Native launch   | data-only   | #445        | locked |
 | Registration    | data-only   | #446        | locked |
 | Visible binding | data-only   | #475        | locked |
-| Acceptance      | data-only   | plan        | locked |
+| Acceptance      | data-only   | #492        | locked |
 
 ## Bubble-up log
 
@@ -57,13 +57,15 @@ The routing PR merged at ecba1861 after all 12 checks passed on 601ab180. On Lin
 
 On detach during an approval, the shared server may still be waiting for the owner. In #434 show Reconnect for the detached client, clear the stale permission alert and keep the worktree protected. Test the exit marker while the shell stays open. Preserve settled questions, waits and completion reports.
 
-The answer buttons need the sender from #433. Verify delivery to the original conversation and refusal on a fork before integration.
+Delivery #492 passed local review in round 23 at ddb16623. No findings were declined. The earlier Linux suite passed 8,291 tests with 46 skipped. After the last changes, 816 focused tests passed, including 73 daemon integration cases. Lint, formatting and type checks passed. The queue confirms each delivery against the original transcript. Feedback waits for a fresh read of its own pull request after restart. Native Windows and macOS checks remain open.
+
+The stop helper for #434 is in local commit 188d13f0. Its six tests passed. Keep the helper when bringing delivery into the recovery worktree.
 
 ## Pending snapshot
 
-1. Start #433 and #434 from the feature branch with all three foundation PRs merged. Setup and routing now share command quoting and home selection in gemini-command.ts.
-2. Keep the delivery callbacks and cancellation behavior from #445 when wiring the separate sender.
-3. Bring the delivery and recovery changes from the local verification checkout onto their branches. Recheck the combined tests, including the onboarding queue and server restart. Apply the same gates to the integration PR to main.
+1. Wait for the checks and review of #492. Address feedback and merge into the feature branch when clean and green.
+2. Update the recovery worktree from the feature branch. Adapt the remaining recovery changes from bbfddd35..d4b51312 in the verification checkout. Test detach during approval, server restart and safe archive.
+3. Recheck the combined feature, including the onboarding queue, before the integration PR to main.
 
 ## Resume checklist
 

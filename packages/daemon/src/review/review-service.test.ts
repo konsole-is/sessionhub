@@ -1139,6 +1139,16 @@ describe('ReviewService CI results', () => {
     expect(shownWaiting(context, start + 1_000).state).toBe('needs_you');
   });
 
+  it('alerts a waiting owner when a failed result could not reach Gemini', async () => {
+    const context = ciSetup();
+    context.agents.add('own');
+    await context.poll(ciRead(failing));
+    await context.poll(ciRead(failing));
+    expect(shownWaiting(context, 1).state).toBe('waiting');
+    context.store.setCiResultStatus(KEY, 'dropped');
+    expect(shownWaiting(context, 1).state).toBe('needs_you');
+  });
+
   it('shows a failed check that the agent was told of only when a later wait leaves it failed', async () => {
     const context = ciSetup();
     const { agents, store, poll } = context;

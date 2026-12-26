@@ -366,7 +366,8 @@ describe('CiSender', () => {
   });
 
   it('tells a session that waits when its pull request merges, once', async () => {
-    const { store, sender, settle, typed, activity } = await setup();
+    const { store, sender, settle, typed, activity, sessions } = await setup();
+    const deliver = vi.spyOn(sessions, 'deliverToAgent');
     await settle({ 5: ciRead(passing) });
     await sender.run();
     store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
@@ -375,6 +376,7 @@ describe('CiSender', () => {
     await sender.run();
     await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
     expect(typed().match(/acme\/widgets #5 was merged\./g)).toHaveLength(1);
+    expect(deliver.mock.calls.at(-1)?.[2].expireOnRestart).toBe(true);
   });
 
   it('keeps a merge until the working agent can take input', async () => {
@@ -977,4 +979,162 @@ describe('CiSender hook notes', () => {
     settings.reviews.ciResults = false;
     expect(sender.take('A')).toBeNull();
   });
+});
+
+it('gives each Gemini CI result its own delivery ID for independent refreshes', async () => {
+  const { sessions, settle, sender } = await setup([5, 6]);
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(false);
+  await settle({ 5: ciRead(passing), 6: ciRead(passing) });
+  await sender.run();
+  expect(deliver.mock.calls[0]![2].ciResult?.key).toBe(key(5));
+  expect(deliver.mock.calls[0]![1]).toContain('1 result on');
+});
+
+it('downloads each failed check log once across separate Gemini deliveries', async () => {
+  const { code, sessions, sender, settle } = await setup([5, 6, 7]);
+  code.logs.set('5', 'build failed');
+  code.logs.set('6', 'format failed');
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  const deliver = vi
+    .spyOn(sessions, 'deliverToAgent')
+    .mockImplementation(async (_, _text, options) => {
+      if (!options.ready?.()) return false;
+      options.onSubmitted?.();
+      return true;
+    });
+  await settle({
+    5: ciRead(failing),
+    6: ciRead([run('build', 'FAILURE')]),
+    7: ciRead([run('format', 'FAILURE')]),
+  });
+  await sender.run();
+  await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(3));
+  sender.stop();
+  expect(deliver.mock.calls.map((call) => call[2].ciResult?.key).sort()).toEqual([
+    key(5),
+    key(6),
+    key(7),
+  ]);
+  expect(code.logReads.sort()).toEqual(['4', '5', '6']);
+});
+
+it('keeps Gemini results due until the first hook after restart', async () => {
+  const { sessions, store, settle, sender } = await setup([5], {
+    agent: 'gemini',
+    hooksSeen: false,
+    agentSessionId: 'original',
+    needsReopen: true,
+  });
+  const owns = vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(false);
+  const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(false);
+  await settle({ 5: ciRead(passing) });
+  await sender.run();
+  expect(store.ciResult(key(5))?.status).toBe('due');
+  owns.mockReturnValue(true);
+  store.updateSession('A', { needsReopen: false });
+  await sender.run();
+  expect(store.ciResult(key(5))?.status).toBe('due');
+  expect(deliver).not.toHaveBeenCalled();
+  store.updateSession('A', { hooksSeen: true });
+  await sender.run();
+  expect(deliver).toHaveBeenCalledOnce();
+});
+
+it('alerts the owner about an oversized Gemini result and sends the next PR', async () => {
+  const { sessions, store, settle, sender, activity, code } = await setup([5, 6]);
+  vi.spyOn(code, 'checkLog').mockResolvedValue('lint failed');
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(false);
+  const failed = Array.from({ length: 80 }, (_, i) =>
+    run('lint-' + i, 'FAILURE', 'job-' + i + 'a'.repeat(1400)),
+  );
+  await settle({ 5: ciRead(failed), 6: ciRead(passing) });
+  await sender.run();
+  expect(store.ciResult(key(5))?.status).toBe('dropped');
+  expect(activity().some((line) => line.includes('#5') && line.includes('too long'))).toBe(true);
+  expect(store.getSession('A')?.state).toBe('needs_you');
+  expect(deliver.mock.calls.map((call) => call[2].ciResult?.key)).toEqual([key(6)]);
+});
+
+it.each([false, true])(
+  'matches a Gemini acknowledgment when a poll reports the PR missing (rerun %s)',
+  async (rerun) => {
+    const { sessions, store, settle, sender, reviews, code } = await setup();
+    vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+    const ack = Promise.withResolvers<boolean>();
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockReturnValue(ack.promise);
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    const delivery = deliver.mock.calls[0]![2];
+    expect(delivery.ready?.()).toBe(true);
+    const checks = rerun ? [run('lint', 'SUCCESS', 'lint-2'), run('test', 'SUCCESS')] : passing;
+    if (rerun) await settle({ 5: ciRead(checks) });
+    code.answer = () => 'missing';
+    await reviews.poll(true);
+    expect(reviews.ciDue()).toEqual([]);
+    delivery.onSubmitted?.();
+    sender.stop();
+    ack.resolve(true);
+    await settle({ 5: ciRead(checks) });
+    expect(store.ciResult(key(5))?.status).toBe(rerun ? 'due' : 'sent');
+    expect(reviews.ciDue()).toHaveLength(rerun ? 1 : 0);
+  },
+);
+
+it.each(['reopens', 'changes owners'])(
+  'retires a queued Gemini closure notice when the PR %s',
+  async (change) => {
+    const { sessions, store, settle, sender } = await setup();
+    vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+    const ack = Promise.withResolvers<boolean>();
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockReturnValue(ack.promise);
+    await settle({ 5: ciRead([]) });
+    await settle({ 5: ciRead([], '3f2a9c1d0e', 'CLOSED') });
+    await sender.run();
+    const [notice] = deliver.mock.calls;
+    expect(notice?.[1]).toContain('#5 was closed');
+    expect(notice?.[2].ready?.()).toBe(true);
+    if (change === 'reopens') await settle({ 5: ciRead([]) });
+    else {
+      store.insertSession(sessionRecord({ id: 'B' }));
+      store.addArtifact('B', { kind: 'pr', title: '#5', url: url(5) });
+    }
+    expect(notice?.[2].ready?.()).toBe(false);
+    ack.resolve(false);
+    await Promise.resolve();
+    await sender.run();
+    expect(deliver).toHaveBeenCalledOnce();
+    sender.stop();
+  },
+);
+
+it('holds a queued Gemini closure notice until the missing PR is readable again', async () => {
+  const { sessions, settle, sender, reviews, code } = await setup();
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  const ack = Promise.withResolvers<boolean>();
+  const next = Promise.withResolvers<boolean>();
+  const deliver = vi
+    .spyOn(sessions, 'deliverToAgent')
+    .mockReturnValueOnce(ack.promise)
+    .mockReturnValue(next.promise);
+  const closed = ciRead([], '3f2a9c1d0e', 'CLOSED');
+  await settle({ 5: ciRead([]) });
+  await settle({ 5: closed });
+  await sender.run();
+  const notice = deliver.mock.calls[0]![2];
+  expect(notice.ready?.()).toBe(true);
+  code.answer = () => 'missing';
+  await reviews.poll(true);
+  expect(notice.ready?.()).toBe(false);
+  ack.resolve(false);
+  await Promise.resolve();
+  await sender.run();
+  expect(deliver).toHaveBeenCalledOnce();
+  await settle({ 5: closed });
+  await sender.run();
+  expect(deliver).toHaveBeenCalledTimes(2);
+  expect(deliver.mock.calls[1]![2].ready?.()).toBe(true);
+  next.resolve(true);
+  sender.stop();
 });
