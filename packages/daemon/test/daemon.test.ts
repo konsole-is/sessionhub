@@ -742,6 +742,22 @@ describe('daemon over its socket', () => {
     ).toEqual([{ root: repo, path: 'restore.go' }, null]);
   });
 
+  it('locates a relative path from the repository root of a session in a subfolder', async () => {
+    const cwd = join(repo, 'nested');
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, 'restore.go'), 'package nested');
+    const { id: sessionId } = await client.request('sessions.create', { cwd });
+    expect(
+      await client.request('files.locate', {
+        sessionId,
+        paths: ['restore.go', 'nested/restore.go'],
+      }),
+    ).toEqual([
+      { root: repo, path: 'restore.go' },
+      { root: repo, path: 'nested/restore.go' },
+    ]);
+  });
+
   it('locates and reads a text file outside the folders of the session when asked to', async () => {
     const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
     const notes = join(realpathSync(home), 'notes.md');

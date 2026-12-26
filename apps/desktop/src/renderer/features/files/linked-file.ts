@@ -47,7 +47,7 @@ export async function changedFiles(
     );
 }
 
-/** Where the file at `path` is, from the folder of the session. Null when there is none to open. */
+/** Where the file at `path` is, from the repository root of the session. Null when there is none to open. */
 export async function locateFile(sessionId: string, path: string): Promise<FileLocation | null> {
   try {
     return (await request('files.locate', { sessionId, paths: [path], outside: true }))[0] ?? null;

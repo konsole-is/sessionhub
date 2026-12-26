@@ -1008,7 +1008,8 @@ export class Daemon {
       'files.locate': async (params) => {
         if ('sessionId' in params) {
           const session = this.sessions.get(params.sessionId);
-          return this.changes.locate(session, session.cwd, params.paths, params.outside);
+          const root = await this.changes.rootOf(session);
+          return this.changes.locate(session, root, params.paths, params.outside);
         }
         const { terminalId, paths, outside } = params;
         const terminal = this.store.getTerminal(terminalId);

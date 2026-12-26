@@ -353,10 +353,10 @@ export interface Methods {
     result: { content: string };
   };
   /**
-   * Resolves up to 64 paths from a terminal or session folder. Each result names a regular
-   * file inside the session's folders, or is null. With `outside`, a result can also name a
-   * regular file elsewhere on the computer, and a path can start with `~/`. An older daemon
-   * ignores `outside`. Results follow the input order.
+   * Resolves up to 64 paths, from the folder of a terminal or from the repository root of a
+   * session. Each result names a regular file inside the session's folders, or is null. With
+   * `outside`, a result can also name a regular file elsewhere on the computer, and a path can
+   * start with `~/`. An older daemon ignores `outside`. Results follow the input order.
    */
   'files.locate': {
     params: ({ terminalId: string } | { sessionId: string }) & {
