@@ -383,6 +383,8 @@ export class ChangesService {
     if (real === null || !roots.some((ref) => realPathOrNull(ref.root) === real))
       throw new RpcError(`${root} is not a folder of this session`, 'invalid');
     const full = join(real, path);
+    if (leadsToOtherShare(full, [root, real]))
+      throw new RpcError('the path leaves the folder', 'invalid');
     let existing = full;
     while (!entryExists(existing) && existing !== real) existing = dirname(existing);
     const target = realPathOrNull(existing);
