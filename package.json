@@ -2,7 +2,7 @@
   "name": "sessionhub",
   "private": true,
   "license": "MIT",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.24.0",
   "scripts": {
     "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
