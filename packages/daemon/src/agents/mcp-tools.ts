@@ -264,7 +264,7 @@ export class McpTools {
         else if (previous !== key) this.clearArtifactFollowUp(session.id);
       }
       return `When the turn ends, the session waits for the owner: ${question}${
-        options.length > 0 && (!nativeGemini || this.sessions.geminiDeliveryStatus(session.id))
+        options.length > 0 && (!nativeGemini || this.sessions.supportsGeminiAnswers(session.id))
           ? ` The owner can answer with a button: ${options.join(' / ')}.`
           : ''
       }`;

@@ -52,7 +52,7 @@ export interface Session {
    * stays done. Null when the last turn did not end with "done". An older daemon leaves it out.
    */
   done?: DoneReport | null;
-  /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
+  /** True while the session needs to reopen after a daemon restart or a Gemini client disconnect. */
   needsReopen: boolean;
   hooksSeen: boolean;
   /** The provider at launch, even if the owner later changes or deletes the profile. */
