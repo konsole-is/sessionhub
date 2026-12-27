@@ -10,6 +10,7 @@ function load() {
     kqueue: libc.func('int kqueue(void)'),
     close: libc.func('int close(int)'),
     events: libc.func('int kevent64(int, void*, int, void*, int, unsigned int, void*)'),
+    pids: libproc.func('int proc_listallpids(void*, int)'),
     children: libproc.func('int proc_listchildpids(int, void*, int)'),
     pidinfo: libproc.func('int proc_pidinfo(int, int, uint64_t, void*, int)'),
   };
@@ -19,12 +20,26 @@ let api: ReturnType<typeof load> | undefined;
 const CTL_KERN = 1;
 const KERN_PROCARGS2 = 49;
 const PROC_PIDT_BSDINFOWITHUNIQID = 18;
+const SZOMB = 5;
+
+/** The id of every macOS process, or an empty list if the system did not list them. */
+export function macProcessIds(): number[] {
+  api ??= load();
+  let ids = new Int32Array(2048);
+  for (;;) {
+    const count = api.pids(ids, ids.byteLength) as number;
+    // A full buffer can mean that macOS left out the processes that did not fit.
+    if (count < ids.length) return [...ids.subarray(0, Math.max(0, count))];
+    ids = new Int32Array(ids.length * 2);
+  }
+}
 
 /** The macOS parent and start time in microseconds, or undefined if unreadable. */
 export function macProcessInfo(pid: number):
   | {
       ppid: number;
       started: string;
+      zombie?: boolean;
       uniqueId?: bigint;
       parentId?: bigint;
     }
@@ -39,6 +54,7 @@ export function macProcessInfo(pid: number):
   return {
     ppid: info.readUInt32LE(16),
     started: String(seconds * 1_000_000n + micros),
+    zombie: info.readUInt32LE(4) === SZOMB,
     uniqueId: info.readBigUInt64LE(152),
     parentId: info.readBigUInt64LE(160),
   };
