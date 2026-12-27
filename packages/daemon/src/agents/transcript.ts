@@ -120,7 +120,7 @@ export function* geminiTurnsFromEnd(
           turnStop,
           answer: incomplete ? undefined : answer,
           latest,
-          interruptedAt: incomplete || answer ? undefined : interruptedAt,
+          interruptedAt: answer ? undefined : interruptedAt,
         };
         nextPromptAt = message.at;
         latest = false;

@@ -4820,3 +4820,50 @@ it('updates progress across a large tool result for the current prompt', async (
   await a.status('a');
   expect(messages()).toEqual(['Explain.', 'Final answer.']);
 });
+
+it('stops reading at the last pending prompt after withdrawing canceled progress', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  const tool = { type: 'TOOL_RESULT', source: 'TOOL', content: 'x'.repeat(2_000_000), at: 900 };
+  writeGeminiTurns(file, [tool, prompt, progress]);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Investigating.']);
+  await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1150);
+  expect(messages()).toEqual(['Explain.']);
+  writeGeminiTurns(file, [tool, prompt, progress, finalAnswer]);
+  const parse = vi.spyOn(JSON, 'parse');
+  try {
+    await a.status('a');
+    expect(parse.mock.calls.some(([line]) => line.includes('"type":"USER_INPUT"'))).toBe(true);
+    expect(parse.mock.calls.some(([line]) => line.includes('"type":"TOOL_RESULT"'))).toBe(false);
+  } finally {
+    parse.mockRestore();
+  }
+  expect(messages()).toEqual(['Explain.']);
+  expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+});
+
+it.each(['RUNNING', 'CANCELED'])(
+  'withdraws progress when a partial last line follows a complete %s step',
+  async (status) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status }]);
+    writeFileSync(file, '{"ty', { flag: 'a' });
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  },
+);

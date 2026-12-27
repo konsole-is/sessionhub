@@ -1533,8 +1533,7 @@ export function recoverGeminiReplies(
     if (pendingDeliveries.size && pendingDeliveries.has(geminiDeliveryId(prompt.text) ?? ''))
       continue;
     pending.delete(id);
-    if (tracked.has(prompt.at + ':' + id)) continue;
-    if (!canceled(prompt.at, nextPromptAt, turnStop)) {
+    if (!tracked.has(prompt.at + ':' + id) && !canceled(prompt.at, nextPromptAt, turnStop)) {
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       if ((!latest || stopped || idle) && answer && answer.at >= request.at) {
         store.transaction(() => {
