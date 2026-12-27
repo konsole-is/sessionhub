@@ -1970,8 +1970,12 @@ export class Store {
       }
       const post = this.geminiPosts.get(messageId);
       if (post) {
-        if (post.answered || (answer && answer.at < (post.revision?.at ?? current.at)))
-          return false;
+        const repliedToFollowUp =
+          reply.nextPromptAt !== undefined &&
+          reply.possibleReplyAt !== undefined &&
+          reply.nextPromptAt <= reply.possibleReplyAt;
+        if (post.answered && !repliedToFollowUp) return false;
+        if (answer && answer.at < (post.revision?.at ?? current.at)) return false;
         post.answered = answered;
         post.reply = reply;
         post.revision = answer;

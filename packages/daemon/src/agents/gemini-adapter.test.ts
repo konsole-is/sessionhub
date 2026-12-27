@@ -4323,3 +4323,45 @@ it.each([false, true])(
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
+
+it.each(['same prompt', 'follow-up'])(
+  'matches a direct reply during a refused post when the next prompt arrives late (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id, false, true);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, finalAnswer]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    const id = daemon.store.getThread(threadId)!.messages[1]!.id;
+    const post = Promise.withResolvers<string>();
+    vi.spyOn(host, 'reply').mockReturnValueOnce(post.promise);
+    const refused = expect(daemon.threads.postToHost(id)).rejects.toThrow('slow down');
+    await call('a', 'reply_to_comment', {
+      comment_id: threadId,
+      text: 'Sent directly.',
+      resolved: false,
+    });
+    writeGeminiTurns(file, [
+      prompt,
+      finalAnswer,
+      {
+        ...prompt,
+        content: '<USER_REQUEST>Next</USER_REQUEST>',
+        at: source === 'follow-up' ? 1200 : Date.now() + 1,
+      },
+    ]);
+    await a.status('a');
+    post.reject(new RateLimitError('slow down', Date.now() + 1000));
+    await refused;
+    await a.status('a');
+    expect(messages()).toEqual(
+      source === 'follow-up'
+        ? ['Explain.', 'Final answer.', 'Sent directly.']
+        : ['Explain.', 'Sent directly.'],
+    );
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);
