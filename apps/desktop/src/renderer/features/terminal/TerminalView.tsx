@@ -632,6 +632,11 @@ export function TerminalView({
     fileLinks,
   };
 
+  const retry = agent?.geminiFailed && !!session.agentSessionId;
+  const missingConversation = !session.agentSessionId &&
+    (agent?.geminiFailed || session.geminiUnconfirmed) && (
+      <ErrorText error="Antigravity did not report a conversation ID. Check for work still running in Antigravity before starting another session." />
+    );
   const listFailure = reconnect && listError && (
     <>
       <ErrorText error={`Could not load terminals. ${listError.message}`} />
@@ -696,8 +701,10 @@ export function TerminalView({
                   <SpeechControls sessionId={session.id} microphone={!!agent} />
                 </span>
               </div>
-              {agent && listFailure && <div className={styles.retry}>{listFailure}</div>}
-              {agent && !listFailure && (agent.geminiFailed || reconnect) && (
+              {agent && (listFailure || missingConversation) && (
+                <div className={styles.retry}>{listFailure || missingConversation}</div>
+              )}
+              {agent && !listFailure && (retry || reconnect) && (
                 <div className={styles.retry}>
                   <div>
                     {reconnect && <span>Disconnected from Antigravity.</span>}
@@ -751,9 +758,9 @@ export function TerminalView({
                   />
                 )}
               </div>
-            ) : reconnect && (!listed || listError) ? (
+            ) : missingConversation || (reconnect && (!listed || listError)) ? (
               <div ref={notice} className={styles.notice}>
-                {listFailure || <p role="status">Loading terminals…</p>}
+                {missingConversation || listFailure || <p role="status">Loading terminals…</p>}
               </div>
             ) : (
               <div ref={notice} className={styles.notice}>

@@ -16,6 +16,7 @@ interface Message {
   texts: string[];
   label: MessageLabel;
   guarded: boolean;
+  questionId?: string | undefined;
   local?: { id: number; body: string; head?: string | undefined; wasResolved: boolean };
   manualFix?: { id: number; body: string };
   expireOnRestart?: boolean | undefined;
@@ -81,6 +82,7 @@ export class GeminiQueue {
   private readonly canRetryFeedback:
     ((sessionId: string, requests: PendingComment[]) => boolean | 'wait') | undefined;
   private readonly hasReadItem: ((key: string) => boolean) | undefined;
+  private readonly questionAnswered: (() => void) | undefined;
   private readonly submit: typeof sendToGemini;
   private readonly listeners = new Map<string, Listener>();
   private readonly reschedule = new Set<string>();
@@ -99,6 +101,7 @@ export class GeminiQueue {
     confirmComment?: (id: number, pending: PendingComment) => void,
     canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait',
     hasReadItem?: (key: string) => boolean,
+    questionAnswered?: () => void,
   ) {
     this.store = store;
     this.binding = binding;
@@ -108,6 +111,32 @@ export class GeminiQueue {
     this.confirmComment = confirmComment;
     this.canRetryFeedback = canRetryFeedback;
     this.hasReadItem = hasReadItem;
+    this.questionAnswered = questionAnswered;
+  }
+
+  newQuestion(sessionId: string) {
+    this.store.setValue('gemini-question:' + sessionId, randomUUID());
+  }
+
+  questionId(sessionId: string) {
+    // A question saved by an older daemon has no ID.
+    return this.store.value('gemini-question:' + sessionId) ?? sessionId;
+  }
+
+  private confirmAnswer(sessionId: string, message: Message) {
+    const session = this.store.getSession(sessionId);
+    if (
+      session?.state !== 'needs_you' ||
+      session.attentionKind !== 'question' ||
+      session.agentSessionId !== message.conversationId ||
+      this.questionId(sessionId) !== message.questionId
+    )
+      return;
+    this.store.updateSession(sessionId, {
+      state: session.needsReopen ? 'idle' : 'working',
+      attention: null,
+    });
+    this.questionAnswered?.();
   }
 
   hasQueuedLocal(sessionId: string, threadId: number) {
@@ -236,7 +265,8 @@ export class GeminiQueue {
     const session = this.store.getSession(sessionId)!;
     const guarded = !!(options.ready || options.canSubmit || signal || options.beforeSubmit);
     let queue = this.recoverManualFixes(sessionId);
-    const { label } = options;
+    const { label, questionId } = options;
+    if (questionId && queue.some((m) => m.questionId === questionId)) return null;
     // A restarted producer must supply fresh checks. Its new notification supersedes stale work.
     const orphan = (m: Message) =>
       guarded &&
@@ -263,6 +293,7 @@ export class GeminiQueue {
         texts,
         label,
         guarded,
+        questionId,
         expireOnRestart: options.expireOnRestart,
         ciResult: options.ciResult,
         conversationId: session.agentSessionId,
@@ -624,6 +655,7 @@ export class GeminiQueue {
             else this.store.setPendingComment(id, null);
           }
         } else if (sent) {
+          if (message.questionId) this.confirmAnswer(sessionId, message);
           if (!listener && message.comment?.pending && pending())
             this.confirmComment?.(message.comment.id, message.comment.pending);
           else options?.onSubmitted?.();

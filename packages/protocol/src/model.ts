@@ -54,6 +54,7 @@ export interface Session {
   done?: DoneReport | null;
   /** True while the session needs to reopen after a daemon restart or a Gemini client disconnect. */
   needsReopen: boolean;
+  geminiUnconfirmed?: boolean;
   hooksSeen: boolean;
   /** The provider at launch, even if the owner later changes or deletes the profile. */
   usesCodex?: boolean;
