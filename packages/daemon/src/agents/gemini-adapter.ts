@@ -452,7 +452,8 @@ export class GeminiAdapter {
           resetTurn(id, at);
           patch.done = null;
         } else launch.turn.hooksSeen = true;
-        if (invocation) launch.turn.sawIdle = false;
+        if (launch.turn.sawIdle) invalidateIdle(launch);
+        launch.turn.sawIdle = false;
         if (!launch.turn.recordedInput && input) {
           launch.turn.recordedInput = { text: input, revision };
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);

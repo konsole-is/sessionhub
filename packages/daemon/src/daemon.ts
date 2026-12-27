@@ -42,7 +42,11 @@ import {
 import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
 import { DrawingStore } from './themes/drawings.ts';
 import { ThemeProposals } from './themes/theme-proposals.ts';
-import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import {
+  ClaudeAdapter,
+  collectTranscriptReplies,
+  recoverGeminiReplies,
+} from './agents/claude-adapter.ts';
 import { geminiHome } from './agents/gemini-command.ts';
 import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
@@ -487,7 +491,7 @@ export class Daemon {
       if (this.sessions.isCodexSession(session))
         collectTranscriptReplies(this.store, session, null, 'codex');
       else if (this.sessions.gemini.ownsTranscript(session))
-        collectTranscriptReplies(this.store, session, null, 'gemini');
+        recoverGeminiReplies(this.store, session);
     }
     this.alertPrompts();
     this.resuming = this.sessions.resumeAfterStart(interrupted);

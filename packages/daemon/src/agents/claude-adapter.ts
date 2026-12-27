@@ -6,14 +6,19 @@ import { chmodSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, isAbsolute, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
-import { isFromOwner, type HookEventParams } from '@sessionhub/protocol';
+import { isFromOwner, type HookEventParams, type Message } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { createdItems } from './artifact-links.ts';
-import { codexReviewsItself, transcriptEntries } from './transcript.ts';
+import {
+  codexReviewsItself,
+  geminiTurnsFromEnd,
+  transcriptEntries,
+  type TranscriptMessage,
+} from './transcript.ts';
 import type { AgentInbox } from './agent-inbox.ts';
 import type { InboxFields } from './inbox-of.ts';
 import type { TurnReports } from './turn-reports.ts';
@@ -1333,6 +1338,43 @@ export class ClaudeAdapter {
   }
 }
 
+function saveTranscriptReply(
+  store: Store,
+  request: Message,
+  commentId: number,
+  agent: string,
+  answer: TranscriptMessage,
+) {
+  store.addAgentReply(commentId, {
+    threadId: request.threadId,
+    authorName: agent === 'codex' ? 'Codex' : agent === 'gemini' ? 'Gemini' : 'Claude',
+    body: answer.text,
+    at: answer.at,
+    fromTranscript: true,
+    quoteId:
+      request.quoteId ?? lastHostText(store.getThread(request.threadId)!.messages, request.id)?.id,
+  });
+}
+
+/** Recovers replies to pending comments from this session's verified Gemini transcript. */
+export function recoverGeminiReplies(store: Store, session: SessionRecord) {
+  if (!session.transcriptPath) return;
+  const pending = new Map<number, Message>();
+  for (const request of store.requestsAwaitingAgent(session.id))
+    pending.set(request.privateReplyPending ? -request.id : request.threadId, request);
+  if (!pending.size) return;
+  for (const { prompt, answer } of geminiTurnsFromEnd(session.transcriptPath)) {
+    const id = commentIdOf(prompt.text);
+    if (id === null) continue;
+    const request = pending.get(id);
+    if (!request) continue;
+    pending.delete(id);
+    if (answer && prompt.at >= request.at && answer.at > request.at)
+      saveTranscriptReply(store, request, id, 'gemini', answer);
+    if (!pending.size) break;
+  }
+}
+
 /** The start of a turn: its time, and the comment that its prompt holds, if any. */
 interface TurnStart {
   commentId: number | null;
@@ -1382,16 +1424,7 @@ export function collectTranscriptReplies(
           (!comment.during || names.test(entry.text)),
       );
     if (!answer) continue;
-    store.addAgentReply(commentId, {
-      threadId: request.threadId,
-      authorName: agent === 'codex' ? 'Codex' : agent === 'gemini' ? 'Gemini' : 'Claude',
-      body: answer.text,
-      at: answer.at,
-      fromTranscript: true,
-      quoteId:
-        request.quoteId ??
-        lastHostText(store.getThread(request.threadId)!.messages, request.id)?.id,
-    });
+    saveTranscriptReply(store, request, commentId, agent, answer);
     answers += 1;
   }
   return answers;

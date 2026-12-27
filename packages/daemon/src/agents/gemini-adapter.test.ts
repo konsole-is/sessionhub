@@ -397,6 +397,103 @@ it.each([true, false])(
   },
 );
 
+it.each([
+  {
+    event: 'PreToolUse',
+    state: 'working',
+    report: { waiting_for: 'answer', question: 'Where next?' },
+    attention: 'Where next?',
+  },
+  {
+    event: 'PostToolUse',
+    state: 'tool_use',
+    report: { waiting_for: 'external', waiting_on: 'the build' },
+    attention: 'the build',
+  },
+])(
+  'keeps the current report when $event resumes work after idle',
+  async ({ event, state, report, attention }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await a.status('a');
+    await hook('a', event);
+    await call('a', 'end_turn', report);
+    await a.status('a', { agent_state: state });
+    await stop('a', { continuationActive: true });
+    expect(a.session().attention).toBe(attention);
+  },
+);
+
+it('recovers completed Gemini replies once without borrowing answers from later prompts', async () => {
+  const a = await start();
+  await a.status('a');
+  const ask = (path: string) => {
+    const threadId = daemon.store.createThread({
+      sessionId: a.id,
+      root: cwd(),
+      path,
+      fromLine: 1,
+      toLine: 1,
+    });
+    daemon.store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Explain.',
+      at: 1000,
+    });
+    return threadId;
+  };
+  const first = ask('first.ts');
+  const second = ask('second.ts');
+  const waiting = ask('waiting.ts');
+  rpc.close();
+  await daemon.stop();
+  const prompt = (text: string) => ({
+    type: 'USER_INPUT',
+    source: 'USER_EXPLICIT',
+    content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+  });
+  const reply = (content: string) => ({ type: 'PLANNER_RESPONSE', source: 'MODEL', content });
+  const entries = [
+    prompt(`[sessionhub comment ${first} · first.ts line 1]\nExplain.`),
+    reply('Investigating.'),
+    reply('First answer.'),
+    { type: 'TOOL_RESULT', source: 'MODEL', content: 'x'.repeat(520_000) },
+    prompt(`[sessionhub comment ${second} · second.ts line 1]\nExplain.`),
+    reply('Second answer.'),
+    prompt(`[sessionhub comment ${waiting} · waiting.ts line 1]\nExplain.`),
+    prompt('Unrelated question'),
+    reply('Unrelated answer.'),
+  ];
+  writeFileSync(
+    join(home, 'a.jsonl'),
+    entries
+      .map((row, i) =>
+        JSON.stringify({ ...row, status: 'DONE', created_at: new Date(1100 + i).toISOString() }),
+      )
+      .join('\n') + '\n',
+  );
+  const replies = (id: number) =>
+    daemon.store
+      .getThread(id)!
+      .messages.filter((m) => m.author === 'agent')
+      .map((m) => m.body);
+  await boot();
+  await waitFor(() => !a.session().needsReopen);
+  expect(replies(first)).toEqual(['First answer.']);
+  expect(replies(second)).toEqual(['Second answer.']);
+  expect(replies(waiting)).toEqual([]);
+  rpc.close();
+  await daemon.stop();
+  await boot();
+  await waitFor(() => !a.session().needsReopen);
+  expect(replies(first)).toEqual(['First answer.']);
+  expect(replies(second)).toEqual(['Second answer.']);
+  expect(replies(waiting)).toEqual([]);
+});
+
 it('shows pending approvals without offering terminal shortcuts and returns to work', async () => {
   const a = await start();
   await a.status('a');
