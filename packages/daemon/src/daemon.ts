@@ -87,6 +87,8 @@ async function processesByPid(): Promise<Map<number, ProcessRow>> {
 const SPOOL_DRAIN_MS = 30_000;
 /** How often the daemon looks for waits on outside work that ran out. */
 const WAIT_CHECK_MS = 60_000;
+/** How often the daemon looks for agents that did not report after their start. */
+const START_CHECK_MS = 10_000;
 /** How often to look for permission requests that the owner answered in the terminal. */
 const ANSWER_CHECK_MS = 1000;
 /** The number of hook event ids that the daemon remembers. */
@@ -168,6 +170,7 @@ export class Daemon {
   private drainingSpool = false;
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
+  private startTimer: NodeJS.Timeout | null = null;
   private answerTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
   private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
@@ -462,6 +465,11 @@ export class Daemon {
       WAIT_CHECK_MS,
     );
     this.waitTimer.unref();
+    this.startTimer = setInterval(
+      () => void this.sessions.expireStarts(Date.now()),
+      START_CHECK_MS,
+    );
+    this.startTimer.unref();
     this.answerTimer = setInterval(() => this.claude.checkAnsweredPermissions(), ANSWER_CHECK_MS);
     this.answerTimer.unref();
     this.projects.start();
@@ -480,15 +488,20 @@ export class Daemon {
   private alertPrompts(): void {
     const previous = this.prompts;
     this.prompts = new Map();
-    for (const session of this.store.sessionPrompts()) {
+    for (const session of [...this.store.sessionPrompts(), ...this.sessions.overdueStarts()]) {
       const { id, title, attention, attentionKind, attentionOptions } = session;
       if (this.pendingStops.has(id)) continue;
-      const prompts = this.claude.pendingToolPrompts(id);
+      // The tool prompts of a session whose new agent did not report are from its last agent.
+      const prompts =
+        attentionKind === 'startup'
+          ? new Map<string, string | null>()
+          : this.claude.pendingToolPrompts(id);
       if (!prompts.size) {
         const key = JSON.stringify([attentionKind, attention, attentionOptions]);
         prompts.set(key, attentionKind === 'permission' ? null : (attention ?? ''));
       }
-      this.prompts.set(id, new Set(prompts.keys()));
+      // A session whose wait is overdue can also have an agent that did not report.
+      this.prompts.set(id, new Set([...(this.prompts.get(id) ?? []), ...prompts.keys()]));
       if (!previous || !this.config.reviews.notifications.enabled) continue;
       const before = previous.get(id);
       for (const [key, preview] of prompts) {
@@ -533,6 +546,7 @@ export class Daemon {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
+        if (this.startTimer) clearInterval(this.startTimer);
         if (this.answerTimer) clearInterval(this.answerTimer);
         this.themes.stop();
         this.changeNotes.stop();
@@ -762,7 +776,7 @@ export class Daemon {
 
   /** The sessions as the apps show them, whatever their stored state says. */
   private shown<T extends Session>(sessions: T[]): T[] {
-    return this.reviewSessions.asShown(this.reviews.asShown(sessions));
+    return this.sessions.asShown(this.reviewSessions.asShown(this.reviews.asShown(sessions)));
   }
 
   private missingShell(event: HookEventParams): number | null {

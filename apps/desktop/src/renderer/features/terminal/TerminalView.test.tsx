@@ -920,7 +920,7 @@ describe('TerminalView side column', () => {
     expect(within(await sideTab(/Activity/)).getByRole('img')).toBeVisible();
   });
 
-  it.each(['checkout', 'overdue'] as const)(
+  it.each(['checkout', 'overdue', 'startup'] as const)(
     'shows the %s alert without leaving Phases',
     async (attentionKind) => {
       const { client } = setup(0, undefined, twoPhases);
