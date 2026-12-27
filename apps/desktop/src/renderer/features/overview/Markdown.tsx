@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Element, Root } from 'hast';
+import type { Element, ElementContent, Root } from 'hast';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
@@ -70,14 +70,18 @@ const markLine = (line: number) => (tree: Root) => {
   if (found) found.block.properties.dataLineTarget = String(line);
 };
 
+function textOf(node: ElementContent): string {
+  if (node.type === 'text') return node.value;
+  return node.type === 'element' ? node.children.map(textOf).join('') : '';
+}
+
 /** The Mermaid source in a `pre` element, or null when it holds other code. */
 function mermaidSource(block: Element): string | null {
   const code = block.children[0];
   if (block.tagName !== 'pre' || code?.type !== 'element') return null;
   const names = code.properties.className;
   if (!Array.isArray(names) || !names.includes('language-mermaid')) return null;
-  const text = code.children[0];
-  return text?.type === 'text' ? text.value : null;
+  return textOf(code);
 }
 
 /** Puts each Mermaid block in a `mermaid-diagram` element, which `components` draws. */

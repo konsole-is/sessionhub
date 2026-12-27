@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { builtInThemes } from '@sessionhub/protocol/themes';
 import mermaid from 'mermaid';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
 import { ThemeStyles } from '../themes/ThemeStyles.tsx';
 import { Markdown } from './Markdown.tsx';
@@ -128,6 +128,38 @@ describe('Markdown', () => {
       expect(container.querySelector('pre')).toHaveTextContent('Plan[ --> Term');
       expect(document.querySelector('svg')).toBeNull();
     });
+
+    it('draws the whole source of a block that holds HTML', async () => {
+      const html =
+        '<pre><code class="language-mermaid">pie title <b>All</b> bookings\n"A" : 1</code></pre>';
+      const { container } = render(inTheme(<Markdown text={html} />));
+      await waitFor(() => expect(container.querySelector('svg')).toHaveTextContent('All bookings'));
+    });
+
+    it.each([
+      ['a click handler', 'click Plan call alert(1)'],
+      ['a script link', 'click Plan href "javascript:alert(1)"'],
+      ['an event handler in a label', 'Plan --> Term["<b onclick=alert(1)>Term</b>"]'],
+      ['a script in a label', 'Plan --> Term["<script>alert(1)</script>Term"]'],
+    ])(
+      'keeps %s out of the page, also when the diagram asks for a loose security level',
+      async (_, line) => {
+        // jsdom does not measure text, which Mermaid needs to place a node.
+        const size = vi.fn(() => new DOMRect(0, 0, 80, 20));
+        Object.defineProperty(SVGElement.prototype, 'getBBox', { configurable: true, value: size });
+        onTestFinished(() => void Reflect.deleteProperty(SVGElement.prototype, 'getBBox'));
+        const loose = '%%{init: {"securityLevel": "loose"}}%%';
+        const text = block(loose, 'flowchart LR', '  Plan --> Rule', `  ${line}`);
+        const { container } = render(inTheme(<Markdown text={text} />));
+        await waitFor(() => expect(container.querySelector('svg')).toHaveTextContent('Plan'));
+        const drawn = [...container.querySelectorAll('svg, svg *')];
+        const attributes = drawn.flatMap((element) => [...element.attributes]);
+        expect(attributes.filter(({ name }) => name.startsWith('on'))).toEqual([]);
+        expect(attributes.filter(({ value }) => /javascript:/i.test(value))).toEqual([]);
+        expect(container.querySelector('svg script')).toBeNull();
+        expect(mermaid.mermaidAPI.getConfig().securityLevel).toBe('strict');
+      },
+    );
 
     it('keeps the source while a line of it is marked', () => {
       const { container } = render(inTheme(<Markdown text={pie} line={5} />));
