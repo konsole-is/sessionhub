@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Element, Root } from 'hast';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
@@ -7,6 +8,7 @@ import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { bridge } from '../../api/bridge.ts';
+import { Diagram } from './Diagram.tsx';
 import styles from './Markdown.module.css';
 
 const parser = unified()
@@ -68,7 +70,37 @@ const markLine = (line: number) => (tree: Root) => {
   if (found) found.block.properties.dataLineTarget = String(line);
 };
 
-const components: Components = {
+/** The Mermaid source in a `pre` element, or null when it holds other code. */
+function mermaidSource(block: Element): string | null {
+  const code = block.children[0];
+  if (block.tagName !== 'pre' || code?.type !== 'element') return null;
+  const names = code.properties.className;
+  if (!Array.isArray(names) || !names.includes('language-mermaid')) return null;
+  const text = code.children[0];
+  return text?.type === 'text' ? text.value : null;
+}
+
+/** Puts each Mermaid block in a `mermaid-diagram` element, which `components` draws. */
+const wrapDiagrams = () => (tree: Root) => {
+  const visit = (node: Root | Element) => {
+    node.children.forEach((child, index) => {
+      if (child.type !== 'element') return;
+      const source = mermaidSource(child);
+      if (source === null) visit(child);
+      // A marked line exists only in the source, so the drawing would hide it.
+      else if (!child.properties.dataLineTarget)
+        node.children[index] = {
+          type: 'element',
+          tagName: 'mermaid-diagram',
+          properties: { source },
+          children: [child],
+        };
+    });
+  };
+  visit(tree);
+};
+
+const components = {
   // A link opens in the browser, never in the app's window.
   a: ({ href, id, node, children }) => (
     <a
@@ -84,14 +116,20 @@ const components: Components = {
     </a>
   ),
   img: ({ alt }) => <span>{alt}</span>,
-};
+  'mermaid-diagram': ({ source, children }: { source: string; children?: ReactNode }) => (
+    <div className={styles.drawing}>
+      <Diagram source={source}>{children}</Diagram>
+    </div>
+  ),
+} satisfies Components & Record<'mermaid-diagram', unknown>;
 
 /**
  * Text that an agent or a GitHub user wrote, as GitHub-flavored Markdown: headings, lists,
- * tables, code and links. HTML in the text renders after the same clean-up GitHub does, so
- * a `<details>` block folds and no script, style or event handler runs. Images show their
- * alt text, so the text never loads anything into the app. `breaks` keeps the single line breaks
- * of a comment. `line` puts `data-line-target` on the block of that line.
+ * tables, code, links and Mermaid diagrams. HTML in the text renders after the same clean-up
+ * GitHub does, so a `<details>` block folds and no script, style or event handler runs. Images
+ * show their alt text, so the text never loads anything into the app. `breaks` keeps the single
+ * line breaks of a comment. `line` puts `data-line-target` on the block of that line, and shows a
+ * Mermaid diagram with that line as code.
  */
 export function Markdown({
   text,
@@ -124,6 +162,7 @@ export function Markdown({
                 },
               ]
             : []),
+          wrapDiagrams,
         ]}
         components={pre ? { ...components, pre } : components}
       >
