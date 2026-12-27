@@ -18,6 +18,7 @@ import {
 } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { ChangesView } from './ChangesView.tsx';
+import { fileKey } from './threads.ts';
 
 const frames = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
@@ -257,6 +258,35 @@ describe('ChangesView', () => {
       }),
     );
     await waitFor(() => expect(nav.queryByRole('button', { name: /open comments?/ })).toBeNull());
+  });
+
+  it('shows the row of the open file again when a comment on it is opened from a folded group', async () => {
+    const pullRequest = {
+      number: 7,
+      url: 'https://github.com/a/b/pull/7',
+      state: 'merged' as const,
+    };
+    const folders = [
+      workspace({ root: '/work/open', pullRequest: { ...pullRequest, state: 'open' } }),
+      workspace({ root: '/work/first', pullRequest }),
+      workspace({ root: '/work/second', pullRequest }),
+    ];
+    const threads = [thread({ id: 1, root: '/work/first' })];
+    installBridge({
+      'changes.get': () => changesView({ workspaces: folders, threads }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '1 open comment' }));
+    const comment = screen.getByRole('button', { name: /retry.go.*Line 20/ });
+    const current = () => document.querySelector('[data-file-key][aria-current="true"]');
+    await user.click(comment);
+    expect(current()).toHaveAttribute('data-file-key', fileKey('/work/first', 'retry.go'));
+    await user.click(screen.getByRole('button', { name: 'Fold 2 merged' }));
+    expect(current()).toBeNull();
+    await user.click(comment);
+    expect(current()).toHaveAttribute('data-file-key', fileKey('/work/first', 'retry.go'));
   });
 
   it('keeps the reply draft when switching between an oversized diff and the whole file', async () => {
@@ -729,7 +759,8 @@ describe('ChangesView', () => {
       await stepped.runUntilIdle();
       const comment = screen.getByRole('region', { name: /Comment.*Line 3/ });
       expect(comment).toHaveFocus();
-      expect(scrollIntoView.mock.contexts).toEqual([comment]);
+      const scrolled = scrollIntoView.mock.contexts.filter((element) => element === comment);
+      expect(scrolled).toHaveLength(1);
     } finally {
       stepped.restore();
     }

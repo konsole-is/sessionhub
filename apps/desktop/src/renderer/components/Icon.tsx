@@ -85,6 +85,13 @@ const paths = {
   document: <path d="M4 2.5h8v11H4zM6 6h4M6 8.5h4M6 11h2.5" />,
   back: <path d="M10 3.5L5.5 8l4.5 4.5" />,
   external: <path d="M9 3h4v4M13 3L7.5 8.5M11.5 9.5V13H3V4.5h3.5" />,
+  browser: (
+    <>
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M2.5 8h11M8 2.5c-4 3.5-4 7.5 0 11M8 2.5c4 3.5 4 7.5 0 11" />
+    </>
+  ),
+  editor: <path d="M3 13l.7-3L10.5 3.2l2.3 2.3L6 12.3zM9 4.7L11.3 7" />,
   check: <path d="M3 8.5l3 3 7-7" />,
   panelOpen: (
     <>

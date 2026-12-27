@@ -7,6 +7,7 @@ import {
   windowsProcessEnvironment,
   windowsProcesses,
   windowsProcessStart,
+  windowsProgramRuns,
   windowsProgramsAtStop,
   type windowsSessionJob,
 } from '@sessionhub/protocol/windows';
@@ -206,7 +207,7 @@ export async function trackSessionPrograms(
   if (family.job) {
     for (const [pid, started] of initial) {
       if (family.job.includes(pid, started) || family.job.add(pid, started)) continue;
-      if (currentStart(pid) === started)
+      if (windowsProgramRuns(pid, started))
         throw new RpcError('Could not track a session program before closing.', 'unavailable');
     }
   }

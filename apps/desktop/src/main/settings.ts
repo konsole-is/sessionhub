@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { DEFAULT_ZOOM, zoomSchema } from '@sessionhub/protocol';
 import { resolvePaths } from '@sessionhub/protocol/node';
 import {
   resolveTheme,
@@ -22,13 +23,18 @@ function readConfigFile(): Record<string, unknown> {
  * the app needs some before the daemon answers. A setting that the file does not set
  * to false is true, also when the file is missing or broken.
  */
-export function readSetting(name: 'floatingPanelX11' | 'panelOnMinimize'): boolean {
+export function readSetting(name: 'floatingPanelX11' | 'panelOnMinimize' | 'closeToTray'): boolean {
   return readConfigFile()[name] !== false;
 }
 
 /** The theme settings of the configuration file. Each value that cannot be read has its default. */
 export function readThemeSettings(): ThemeSettings {
   return themeSettingsSchema.parse(readConfigFile().theme);
+}
+
+/** The zoom of the configuration file, in percent. A value that the app cannot use counts as 100. */
+export function readZoom(): number {
+  return zoomSchema.catch(DEFAULT_ZOOM).parse(readConfigFile().zoom);
 }
 
 let background = { settings: '', color: '' };

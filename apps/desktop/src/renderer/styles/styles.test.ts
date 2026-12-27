@@ -6,7 +6,11 @@ const root = join(import.meta.dirname, '..');
 const files = globSync('**/*.css', { cwd: root }).map((path) => path.replaceAll('\\', '/'));
 
 /** Files that draw a fixed picture, which no theme changes. */
-const pictures = ['features/session/UsbLaunch.module.css', 'features/session/Octopus.module.css'];
+const pictures = [
+  'features/session/UsbLaunch.module.css',
+  'features/session/Octopus.module.css',
+  'features/tray/TrayPreview.module.css',
+];
 
 const fixedColor =
   /(?:#|%23)[0-9a-f]{3,8}\b|\b(?:rgb|hsl|hwb|lab|lch|oklab|oklch)a?\(|(?<![\w-])(?:white|black|gray|grey|red|green|blue|yellow|orange|purple)(?![\w-])/gi;

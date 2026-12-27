@@ -12,6 +12,7 @@ import {
 } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { ChangesView } from './ChangesView.tsx';
+import { ChangeTotals } from './ChangeTotals.tsx';
 
 const pullRequest = (number: number) => ({
   number,
@@ -51,46 +52,56 @@ const show = (workspaces: Parameters<typeof workspace>[0][]) => {
   });
   renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
 };
-const strip = () => screen.findByRole('list', { name: 'Total changes' });
-const entry = async (name: RegExp) => within(await strip()).getByRole('button', { name });
+const totals = async () =>
+  within(await screen.findByRole('group', { name: 'Total changes' })).getByRole('button');
 
 describe('the totals of the Changes tab', () => {
-  const scrollIntoView = vi.fn();
   beforeEach(() => {
-    scrollIntoView.mockReset();
-    Element.prototype.scrollIntoView = scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it('shows the pull request of a folder with one total of its lines', async () => {
+  it('shows one total of the lines of an open pull request', async () => {
     show([api]);
-    expect(await entry(/#120/)).toHaveTextContent(/#120\s*widgets-api\s*\+180 -25/);
+    expect(await totals()).toHaveTextContent(/^\+180 -25$/);
   });
 
-  it('describes an entry with the lines and files of each kind', async () => {
+  it('names the pull request and its folder when it stands above the page', () => {
+    renderWithQueries(<ChangeTotals workspace={api} place="page" onOpen={vi.fn()} />);
+    expect(screen.getByRole('button')).toHaveTextContent(/#120\s*widgets-api\s*\+180 -25/);
+  });
+
+  it('describes the total with the lines and files of each kind', async () => {
     show([api]);
-    expect(await entry(/#120/)).toHaveAccessibleDescription(
+    expect(await totals()).toHaveAccessibleDescription(
       /Production code \+100 -20 1 file Tests \+80 -5 1 file Other \+0 -0 0 files/,
     );
   });
 
-  it('shows the name alone for a folder without a pull request', async () => {
+  it('shows the totals of a pull request only while its section is open', async () => {
+    show([api, web]);
+    expect(await totals()).toHaveTextContent('+180 -25');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Fold Pull request' }));
+    expect(screen.queryByRole('group', { name: 'Total changes' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Unfold No pull request yet' }));
+    expect(await totals()).toHaveTextContent('+6 -2');
+  });
+
+  it('shows the totals of each folder when none has a pull request', async () => {
+    show([{ ...api, pullRequest: null }, web]);
+    const groups = await screen.findAllByRole('group', { name: 'Total changes' });
+    expect(groups.map((group) => within(group).getByRole('button').textContent)).toEqual([
+      '+180 -25 ',
+      '+6 -2 ',
+    ]);
+  });
+
+  it('opens the next file to review of the folder, and moves the focus to it', async () => {
     show([web]);
-    expect(await entry(/widgets-web/)).toHaveTextContent(/^widgets-web\s*\+6 -2$/);
-  });
-
-  it('marks the folder of the open file when there are several', async () => {
-    show([api, web]);
-    expect(await entry(/widgets-api/)).toHaveAttribute('aria-current', 'true');
-    expect(await entry(/widgets-web/)).not.toHaveAttribute('aria-current');
-  });
-
-  it('opens the next file to review of a folder, and scrolls the file list to it', async () => {
-    show([api, web]);
-    await userEvent.setup().click(await entry(/widgets-web/));
-    const row = await screen.findByTitle('Row.tsx');
+    await userEvent.setup().click(await totals());
+    const row = screen.getByTitle('Row.tsx');
     expect(row).toHaveAttribute('aria-current', 'true');
-    expect(scrollIntoView.mock.contexts).toContain(row);
-    expect(await entry(/widgets-web/)).toHaveAttribute('aria-current', 'true');
+    expect(row).toHaveFocus();
   });
 
   it('shows the row of the file when its groups are folded and it is open already', async () => {
@@ -101,28 +112,27 @@ describe('the totals of the Changes tab', () => {
     });
     show([lockfile]);
     const user = userEvent.setup();
-    await user.click(await entry(/#120/));
+    await user.click(await totals());
     await user.click(screen.getByRole('button', { name: '1 generated or mechanical file' }));
     await user.click(screen.getByRole('button', { name: 'Retry restores' }));
     expect(screen.queryByTitle('pnpm-lock.yaml')).not.toBeInTheDocument();
-    scrollIntoView.mockReset();
-    await user.click(await entry(/#120/));
-    expect(scrollIntoView.mock.contexts).toContain(screen.getByTitle('pnpm-lock.yaml'));
+    await user.click(await totals());
+    expect(screen.getByTitle('pnpm-lock.yaml')).toHaveFocus();
   });
 
-  describe('the table of an entry', () => {
+  describe('the table of the totals', () => {
     const table = () => screen.queryByRole('tooltip');
     afterEach(() => void vi.useRealTimers());
 
-    /** Stops the clock once the strip shows, so the pointer rests only as long as a test says. */
+    /** Stops the clock once the totals show, so the pointer rests only as long as a test says. */
     const showWithClock = async () => {
       show([api]);
-      const button = await entry(/#120/);
+      const button = await totals();
       vi.useFakeTimers();
       return { button, rest: (ms: number) => act(() => vi.advanceTimersByTime(ms)) };
     };
 
-    it('stays closed under a pointer that only crosses the strip, and leaves Escape alone', async () => {
+    it('stays closed under a pointer that only crosses the totals, and leaves Escape alone', async () => {
       const { button, rest } = await showWithClock();
       const onKey = vi.fn();
       window.addEventListener('keydown', onKey);
@@ -137,7 +147,7 @@ describe('the totals of the Changes tab', () => {
       expect(table()).not.toBeInTheDocument();
     });
 
-    it('stays open under the pointer when the focus leaves the entry', async () => {
+    it('stays open under the pointer when the focus leaves the totals', async () => {
       const { button, rest } = await showWithClock();
       act(() => button.focus());
       fireEvent.pointerEnter(button);
@@ -146,7 +156,7 @@ describe('the totals of the Changes tab', () => {
       expect(table()).toBeInTheDocument();
     });
 
-    it('stays open while the pointer goes from the entry to the table, and closes after', async () => {
+    it('stays open while the pointer goes from the totals to the table, and closes after', async () => {
       const { button, rest } = await showWithClock();
       expect(table()).not.toBeInTheDocument();
       fireEvent.pointerEnter(button);
@@ -157,12 +167,13 @@ describe('the totals of the Changes tab', () => {
       expect(table()).not.toBeInTheDocument();
     });
 
-    it('opens when the keyboard focuses the entry, and closes when the focus leaves', async () => {
+    it('opens when the keyboard focuses the totals, and closes when the focus leaves', async () => {
       show([api]);
-      await entry(/#120/);
+      const button = await totals();
       const user = userEvent.setup();
+      act(() => screen.getByRole('link', { name: '#120' }).focus());
       await user.tab();
-      expect(await entry(/#120/)).toHaveFocus();
+      expect(button).toHaveFocus();
       expect(table()).toBeInTheDocument();
       await user.tab();
       expect(table()).not.toBeInTheDocument();
@@ -185,7 +196,7 @@ describe('the totals of the Changes tab', () => {
       const user = userEvent.setup();
       const file = await screen.findByTitle('retry.go');
       file.focus();
-      await user.hover(await entry(/#120/));
+      await user.hover(await totals());
       await screen.findByRole('tooltip');
       await user.keyboard('{Escape}');
       expect(table()).not.toBeInTheDocument();
@@ -204,7 +215,7 @@ describe('the totals of the Changes tab', () => {
       const item = menu.appendChild(document.createElement('button'));
       const onKey = vi.fn();
       item.addEventListener('keydown', onKey);
-      await user.hover(await entry(/#120/));
+      await user.hover(await totals());
       await screen.findByRole('tooltip');
       item.focus();
       await user.keyboard('{Escape}');
@@ -218,7 +229,7 @@ describe('the totals of the Changes tab', () => {
       const field = document.body.appendChild(document.createElement('textarea'));
       const onKey = vi.fn();
       field.addEventListener('keydown', onKey);
-      await user.hover(await entry(/#120/));
+      await user.hover(await totals());
       await screen.findByRole('tooltip');
       field.focus();
       await user.keyboard('{Escape}');
@@ -230,36 +241,13 @@ describe('the totals of the Changes tab', () => {
   it('marks a total as incomplete when the daemon did not count a large file', async () => {
     const large = diffFile({ tooLarge: true, hunks: [], additions: 0, deletions: 0 });
     show([{ ...api, diff: [large] }]);
-    expect(await entry(/#120/)).toHaveTextContent(/\+0 -0\s*incomplete/);
-    expect(await entry(/#120/)).toHaveAccessibleDescription(/1 file is too large to count/);
+    expect(await totals()).toHaveTextContent(/\+0 -0\s*incomplete/);
+    expect(await totals()).toHaveAccessibleDescription(/1 file is too large to count/);
   });
 
-  it('has the entries in the order of the file list', async () => {
-    show([web, { ...api, pullRequest: { ...pullRequest(130), state: 'merged' } }, api]);
-    const names = within(await strip())
-      .getAllByRole('button')
-      .map((button) => /#\d+|widgets-web/.exec(button.textContent!)![0]);
-    expect(names).toEqual(['#120', 'widgets-web', '#130']);
-  });
-
-  it('opens a folded pull request in the file list at the file of the entry', async () => {
-    const files = [changeFile({ path: 'List.tsx', reviewed: true })];
-    show([{ ...web, pullRequest: pullRequest(121), changes: [change(files)] }]);
-    const button = await entry(/#121/);
-    expect(screen.queryByTitle('List.tsx')).not.toBeInTheDocument();
-    await userEvent.click(button);
-    expect(scrollIntoView.mock.contexts).toContain(await screen.findByTitle('List.tsx'));
-  });
-
-  it('leaves out a folder with no changes', async () => {
-    const empty = { root: '/work/empty', name: 'empty', diff: [], changes: [] };
-    show([api, empty]);
-    expect(within(await strip()).getAllByRole('button')).toHaveLength(1);
-  });
-
-  it('shows no strip when no folder has changes', async () => {
+  it('shows no totals for a folder without changes', async () => {
     show([{ diff: [], changes: [] }]);
     expect(await screen.findByText('No changes against the base branch.')).toBeInTheDocument();
-    expect(screen.queryByRole('list', { name: 'Total changes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Total changes' })).not.toBeInTheDocument();
   });
 });

@@ -273,15 +273,19 @@ export function useSpeechController(): SpeechController {
   );
 
   // A window that closes leaves no microphone open and no run in the engine.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const cancel = () => {
       const run = current.current;
       if (!run) return;
       end(run, idle);
       void bridge().speech.cancel().catch(ignore);
-    },
-    [end],
-  );
+    };
+    const off = bridge().appWindow.onHide(cancel);
+    return () => {
+      off();
+      cancel();
+    };
+  }, [end]);
 
   const shown = state.view;
   useEffect(() => {

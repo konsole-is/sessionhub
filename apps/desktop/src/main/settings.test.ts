@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readSetting, readThemeSettings, windowBackground } from './settings.ts';
+import { readSetting, readThemeSettings, readZoom, windowBackground } from './settings.ts';
 
 let folder: string;
 const write = (text: string) => writeFileSync(join(folder, 'config.json'), text);
@@ -35,5 +35,14 @@ describe('the settings that the app reads without the daemon', () => {
     write('{"panelOnMinimize":false}');
     expect(readSetting('panelOnMinimize')).toBe(false);
     expect(readSetting('floatingPanelX11')).toBe(true);
+  });
+
+  it('give the zoom, and 100 for a value that the app cannot use', () => {
+    write('{"zoom":125}');
+    expect(readZoom()).toBe(125);
+    write('{"zoom":5000}');
+    expect(readZoom()).toBe(100);
+    write('{');
+    expect(readZoom()).toBe(100);
   });
 });

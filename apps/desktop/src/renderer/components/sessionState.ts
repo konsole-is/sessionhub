@@ -1,4 +1,7 @@
 import type { Session, SessionState } from '@sessionhub/protocol';
+import { isDone, isLive } from '../../shared/session-state.ts';
+
+export { isDone, isLive };
 
 export const stateLabel: Record<SessionState, string> = {
   starting: 'Starting',
@@ -9,11 +12,6 @@ export const stateLabel: Record<SessionState, string> = {
   ended: 'Ended',
   archived: 'Archived',
 };
-
-/** True until a session ends or is archived. */
-export function isLive(session: Pick<Session, 'state'>): boolean {
-  return session.state !== 'ended' && session.state !== 'archived';
-}
 
 /**
  * The number of live sessions below the session with the id `id`: the sessions that it
@@ -34,14 +32,6 @@ export function liveBelow(sessions: Pick<Session, 'id' | 'parentId' | 'state'>[]
     level = next;
   }
   return count;
-}
-
-/**
- * True for a session whose agent said with end_turn that the work is done, while the session
- * is idle or ended. A session that works again, or that waits for the owner, shows its state.
- */
-export function isDone(session: Pick<Session, 'state' | 'done'>): boolean {
-  return Boolean(session.done) && (session.state === 'idle' || session.state === 'ended');
 }
 
 /**

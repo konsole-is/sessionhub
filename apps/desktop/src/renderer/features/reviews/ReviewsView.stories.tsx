@@ -68,6 +68,11 @@ type Story = StoryObj<typeof meta>;
 /** A suggestion to decide, a comment of the owner, a rejected one and an outdated one. */
 export const ToDecide: Story = {};
 
+/** The same review in a light theme. */
+export const ToDecideInDaylight: Story = {
+  parameters: { bridge: bridgeFor(full), theme: 'daylight' },
+};
+
 /** Nothing written yet, and the agent was not asked. */
 export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
 

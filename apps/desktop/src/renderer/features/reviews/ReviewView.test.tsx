@@ -268,7 +268,7 @@ describe('ReviewView totals', () => {
       }),
     );
     show();
-    const totals = await screen.findByRole('list', { name: 'Total changes' });
+    const totals = await screen.findByRole('group', { name: 'Total changes' });
     expect(within(totals).getByRole('button')).toHaveTextContent('+20 -8');
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Changed since your review (1)' }));
@@ -297,7 +297,7 @@ describe('ReviewView totals with an empty filter', () => {
     show();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Changed since your review (0)' }));
-    const totals = screen.getByRole('list', { name: 'Total changes' });
+    const totals = screen.getByRole('group', { name: 'Total changes' });
     await user.click(within(totals).getByRole('button'));
     expect(scrollIntoView.mock.contexts).toContain(await screen.findByTitle('retry.go'));
   });
@@ -310,7 +310,7 @@ describe('ReviewView totals with an empty filter', () => {
     const filter = await screen.findByRole('button', { name: 'Changed since your review (0)' });
     await user.click(filter);
     expect(screen.queryByText('retry.go', { selector: 'code' })).not.toBeInTheDocument();
-    const totals = screen.getByRole('list', { name: 'Total changes' });
+    const totals = screen.getByRole('group', { name: 'Total changes' });
     await user.click(within(totals).getByRole('button'));
     expect(await screen.findByText('retry.go', { selector: 'code' })).toBeInTheDocument();
     expect(filter).toHaveAttribute('aria-pressed', 'false');

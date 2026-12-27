@@ -1,8 +1,18 @@
-import { closeSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, extname } from 'node:path';
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
+import { basename, dirname, extname, isAbsolute, normalize } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { ResultOf } from '@sessionhub/protocol';
 import { launchEditor } from '@sessionhub/daemon/editor';
-import { usesDesktopViewer } from '../shared/viewer.ts';
+import type { OpenPlace } from '../shared/bridge.ts';
+import { isHtmlFile, usesDesktopViewer } from '../shared/viewer.ts';
 
 // Source files go only to the configured editor. A desktop association can run a script.
 const EDITOR_EXTENSIONS = new Set(
@@ -108,11 +118,46 @@ function actionFor(
   return usesDesktopViewer(path) ? 'open' : 'reveal';
 }
 
+/**
+ * The address of an HTML file for the browser, with every symlink resolved. Null for a path
+ * that does not name a regular HTML file: the desktop can run a file of another type.
+ */
+export function browserAddress(path: string): string | null {
+  try {
+    const real = realpathSync(path);
+    return isHtmlFile(real) && statSync(real).isFile() ? pathToFileURL(real).href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Opens a file with the opener of `place`. Rejects when the file did not open. */
+export async function openInPlace(
+  place: OpenPlace,
+  path: string,
+  open: Record<OpenPlace, (target: string) => Promise<void> | void>,
+): Promise<void> {
+  if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('The path is not absolute.');
+  if (!existsSync(path)) throw new Error(`${path} does not exist.`);
+  // The window joins paths with `/`, also on Windows.
+  if (place === 'folder') return open.folder(normalize(path));
+  if (place === 'editor') return open.editor(normalize(path));
+  if (place === 'viewer') {
+    const target = openTarget(path);
+    if (target?.action === 'open') return open.viewer(target.path);
+    return open.folder(target?.path ?? normalize(path));
+  }
+  const address = browserAddress(path);
+  if (!address) throw new Error(`${path} is not an HTML file.`);
+  await open.browser(address);
+}
+
 export async function openInEditor(
   editor: string,
   path: string,
   pathReady: Promise<void>,
+  line = 1,
 ): Promise<void> {
   await pathReady;
-  await launchEditor(editor, path, 1, dirname(path), process.env);
+  await launchEditor(editor, path, line, dirname(path), process.env);
 }

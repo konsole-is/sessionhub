@@ -23,6 +23,7 @@ import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SettingsView, type SectionId } from './features/settings/SettingsView.tsx';
 import type { SessionActions } from './features/session/SessionHeader.tsx';
+import { FileMenuProvider } from './features/files/FileMenu.tsx';
 import { FilePage, SharedFileContext } from './features/overview/FilePage.tsx';
 import { NavigationContext, useNavigation } from './navigation.ts';
 import {
@@ -42,6 +43,7 @@ import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
 import { useSessionSwitcher } from './features/switcher/useSessionSwitcher.ts';
+import { CloseNotices } from './features/tray/CloseNotice.tsx';
 import { itemStep, nextZone, pageZone, shellZone, type Move, type Zone } from './keys/focus-map.ts';
 import {
   FocusZonesProvider,
@@ -864,6 +866,16 @@ export function App({
   };
   const launcherKeys = keyParts(shortcutMap.get('launcher')?.text ?? '', platform);
 
+  const showInChanges = (sessionId: string, path: string, line?: number) => {
+    remember();
+    if (reader.file) dismissFile();
+    setTab('changes');
+    setFocus({
+      sessionId,
+      focus: { path, ...(line !== undefined ? { line } : {}), nonce: Date.now() },
+    });
+  };
+
   const content = (
     <FocusZonesProvider value={zones}>
       <SpeechContext value={speech}>
@@ -1039,14 +1051,7 @@ export function App({
                       setTab('git');
                       setGitTarget({ sessionId: pageSession.id, ...target, nonce: Date.now() });
                     }}
-                    onOpenFile={(path, line) => {
-                      remember();
-                      setTab('changes');
-                      setFocus({
-                        sessionId: pageSession.id,
-                        focus: { path, ...(line !== undefined ? { line } : {}), nonce: Date.now() },
-                      });
-                    }}
+                    onOpenFile={(path, line) => showInChanges(pageSession.id, path, line)}
                     connectionEpoch={connection.epoch}
                     shell={{ ...shell.get(pageSession.id), open: () => openShell(pageSession.id) }}
                     actions={selectedStart ? null : sessionActions}
@@ -1071,7 +1076,12 @@ export function App({
             )}
           </div>
           {reader.file && selected && (
-            <FilePage sessionId={selected.id} file={reader.file} onClose={closeFile} />
+            <FilePage
+              sessionId={selected.id}
+              file={reader.file}
+              onShowChanges={(path, line) => showInChanges(selected.id, path, line)}
+              onClose={closeFile}
+            />
           )}
           {deleting && (
             <DeleteProjectDialog
@@ -1111,13 +1121,21 @@ export function App({
             />
           )}
           {restartOpen && <RestartDialog onClose={() => setRestartOpen(false)} />}
+          <CloseNotices />
         </div>
       </SpeechContext>
     </FocusZonesProvider>
   );
   return (
     <NavigationContext value={view === 'session' && selectedStart ? null : navigation}>
-      <SharedFileContext value={view === 'session' ? reader : null}>{content}</SharedFileContext>
+      <SharedFileContext value={view === 'session' ? reader : null}>
+        <FileMenuProvider
+          sessionId={view === 'session' && !selectedStart ? (selected?.id ?? null) : null}
+          onShowChanges={(path, line) => selected && showInChanges(selected.id, path, line)}
+        >
+          {content}
+        </FileMenuProvider>
+      </SharedFileContext>
     </NavigationContext>
   );
 }

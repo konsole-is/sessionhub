@@ -55,6 +55,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'changes.patch',
   'files.read',
   'files.locate',
+  'files.readOutside',
   'files.openInEditor',
   'files.setReviewed',
   'threads.create',

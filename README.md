@@ -12,7 +12,8 @@ sessionhub is not another code editor. It is mission control for your agents.
 - Hand off review feedback. Comments on GitHub go straight to the agent, which answers and resolves them.
 - Review the pull requests of others in the app. An agent groups the files, answers your questions and proposes comments. The agent posts nothing to GitHub: you submit the review. Then read the answers, reply from the app, and get a notification when the author writes.
 - Talk instead of type. Hold a key and speak your next instruction.
-- Nothing gets lost. Close the window or restart your computer, and your agents pick up where they left off.
+- Close the window, and your agents keep working. sessionhub stays in the system tray and tells you when an agent needs you.
+- Nothing gets lost. After a restart of your computer, open sessionhub, and your agents pick up where they left off.
 
 ## Take a tour
 
@@ -37,9 +38,13 @@ Choose **Accept** or **Reject** for the entire proposal, with an optional commen
 
 To keep an original sketch for reference, open the project's **Artifacts** tab and choose **Share file**. Sessionhub saves a copy that survives edits to the original. Choose **Share new version** to add another copy while keeping earlier versions. Files you share only in a session stay in that session.
 
+## Zoom
+
+To make everything in sessionhub bigger or smaller, open **Settings** > **General** > **Accessibility** and change **Zoom**. It goes from 75% to 200% in steps of 5%. You can also press Ctrl + and Ctrl - from anywhere, and Ctrl 0 to go back to 100%. On macOS, use Command. The terminals follow the zoom, and their font size stays a setting of its own.
+
 ## Themes
 
-Open **Settings** > **Themes** to change how sessionhub looks. Each theme shows a small picture of the app. Click **Apply** to change every window at once. Christmas has snow and other moving drawings. Turn off **Animate themes** to hide the drawings of every theme.
+Open **Settings** > **Themes** to change how sessionhub looks. Each theme shows a small picture of the app. Click **Apply** to change every window at once. Choose **In the Matrix** for falling green code, **Octopus's Garden** for swimming fish or **Christmas** for snow. Turn off **Animate themes** to hide the drawings of every theme.
 
 To make a theme of your own, click **Customize** on a theme. Pick a section of the app, such as the sidebar, and change its colors, borders, corners or fonts. The sample shows each change, and the app stays as it is until you click **Save and apply**. You can save up to five themes, and edit or delete them on the same page.
 

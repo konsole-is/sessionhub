@@ -22,7 +22,7 @@ export const sessionsTour: Tour = {
       place: inCart('terminal'),
       target: 'sidebar-sessions',
       title: 'All your sessions',
-      text: 'Each session is one agent at work, and many can work at the same time. The dot shows the state of each one.',
+      text: 'Each session is one agent, and all of them keep working when you close sessionhub. The dot shows the state of each one.',
       legend: [
         {
           mark: <StateDot state="needs_you" />,

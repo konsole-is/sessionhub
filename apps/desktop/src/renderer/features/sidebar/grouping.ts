@@ -1,5 +1,7 @@
 import type { Project, Session } from '@sessionhub/protocol';
-import { isDone, isLive } from '../../components/sessionState.ts';
+import { awaitsClear, isLive } from '../../../shared/session-state.ts';
+
+export { awaitsClear };
 
 export interface SessionGroup {
   session: Session;
@@ -29,11 +31,6 @@ export interface GroupedSessions {
   ended: Session[];
   /** The review sessions, live and ended, in the order they started. */
   reviews: Session[];
-}
-
-/** True for a session that is done and that the owner did not stop or clear yet. */
-export function awaitsClear(session: Session): boolean {
-  return isDone(session) && session.done?.clearedAt === null;
 }
 
 /** True for a session that can head a group under Active. */

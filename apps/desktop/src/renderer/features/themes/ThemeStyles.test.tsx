@@ -4,6 +4,8 @@ import {
   midnight,
   resolveTheme,
   sectionIds,
+  themeInUse,
+  themeSettingsSchema,
   type SectionId,
   type Theme,
 } from '@sessionhub/protocol/themes';
@@ -11,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { token } from '../../styles/tokens.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { themeCss } from './css.ts';
+import { builtInDrawings } from './drawings.ts';
 import { ThemeSample } from './ThemeSample.tsx';
 import { onThemeChange, ThemeStyles } from './ThemeStyles.tsx';
 
@@ -46,13 +49,42 @@ describe('ThemeStyles', () => {
 });
 
 describe('themeCss', () => {
-  it('shows drawings only to a person who did not ask for less motion', () => {
-    const drawings = themeCss(christmas)
-      .split('\n')
-      .filter((line) => line.includes('background:url("data:image/svg+xml'));
-    expect(drawings.length).toBeGreaterThan(0);
-    for (const line of drawings)
-      expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
+  it.each(
+    builtInThemes.flatMap(({ name, scenes = [] }) =>
+      scenes.map(({ drawing }) => [drawing, name] as const),
+    ),
+  )('comes with the drawing %s of %s', (drawing) => {
+    expect(Object.keys(builtInDrawings)).toContain(drawing);
+  });
+
+  it.each(builtInThemes.filter(({ scenes }) => scenes?.length))(
+    '$name shows drawings only when the system allows motion',
+    (theme) => {
+      const drawings = themeCss(theme)
+        .split('\n')
+        .filter((line) => line.includes('background:url("data:image/svg+xml'));
+      expect(drawings.length).toBeGreaterThan(0);
+      for (const line of drawings)
+        expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
+    },
+  );
+
+  it('keeps the Matrix messages in the sidebar and the artwork off terminals and diffs', () => {
+    const theme = themeInUse(themeSettingsSchema.parse({ use: 'in-the-matrix' }));
+    const drawingsIn = (section: SectionId) =>
+      (theme.scenes ?? []).flatMap(({ sections, drawing }) =>
+        sections.includes(section) ? [drawing] : [],
+      );
+    expect(drawingsIn('sidebar')).toContain('matrix-rain');
+    expect(drawingsIn('sidebar')).toContain('matrix-messages');
+    expect(drawingsIn('session')).toContain('matrix-rain');
+    expect(drawingsIn('title-bar')).toContain('matrix-pills');
+    expect(drawingsIn('terminals')).toEqual([]);
+    expect(drawingsIn('changes')).toEqual([]);
+    expect(drawingsIn('projects')).toEqual([]);
+    const css = themeCss(theme);
+    expect(css).toContain(encodeURIComponent('wake up'));
+    expect(css).not.toContain('--list-backdrop');
   });
 
   it('holds a drawing one time for all sections that show the same drawings', () => {
@@ -79,6 +111,15 @@ describe('themeCss', () => {
       { sections: sectionIds.filter((id) => !['git', 'sidebar'].includes(id)), titles: ['rain'] },
       { sections: ['sidebar', 'git'], titles: ['rain', 'fog'] },
     ]);
+  });
+
+  it('gives the session list a backdrop that covers the drawing at the bottom of the sidebar', () => {
+    const rule = themeCss(christmas)
+      .split('\n')
+      .find((line) => line.includes('--list-backdrop'));
+    const { height, offset } = christmas.scenes!.find(({ place }) => place === 'bottom')!;
+    expect(Number(rule!.match(/100% (\d+)px/)![1])).toBeGreaterThan(height! + offset!);
+    expect(themeCss(midnight)).not.toContain('--list-backdrop');
   });
 
   it('draws the arrow of a select in a text color of each place', () => {

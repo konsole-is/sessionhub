@@ -101,6 +101,7 @@ export function createFakeBridge({
     openUrl: async () => {},
     revealProjectFile: async () => {},
     openPath: async () => {},
+    openPathIn: async () => {},
     openPanel: async () => {},
     openMain: async () => {},
     appWindow: {
@@ -111,6 +112,8 @@ export function createFakeBridge({
         listener(false);
         return () => {};
       },
+      onCloseNotice: none,
+      onHide: none,
     },
     saveConfig,
     startTheme: null,

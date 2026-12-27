@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { windowsProgramsAtStop } from '@sessionhub/protocol/windows';
+import { windowsProgramRuns, windowsProgramsAtStop } from '@sessionhub/protocol/windows';
 import { macProcessInfo, macProcessVariable, watchMacForks } from '@sessionhub/protocol/node';
 import * as processList from './background-commands.ts';
 import { ProcessFamily, trackSessionPrograms } from './session-programs.ts';
@@ -13,6 +13,9 @@ vi.mock('@sessionhub/protocol/windows', () => ({
   windowsProcesses: () => programs.map((row) => ({ ...row, name: 'bash' })),
   windowsProgramsAtStop: vi.fn(() => programs),
   windowsProcessStart: (pid: number) => programs.find((row) => row.pid === pid)?.started,
+  windowsProgramRuns: vi.fn((pid: number, started: string) =>
+    programs.some((row) => row.pid === pid && row.started === started),
+  ),
   windowsProcessEnvironment: (pid: number) => {
     if (pid === 101 || pid === 107)
       return ['SESSIONHUB_PROCESS_OWNER=own', 'SESSIONHUB_TERMINAL=t'];
@@ -264,6 +267,15 @@ it('keeps a Windows launcher alive for retry when it cannot join the job', async
     code: 'unavailable',
   });
   expect(programs).toContain(launcher);
+});
+
+it('closes when a program exits before it can join the job and its start time stays readable', async () => {
+  const family = new ProcessFamily();
+  family.job = { add: () => false, includes: () => false, remain: () => false, close: vi.fn() };
+  vi.mocked(windowsProgramRuns).mockReturnValueOnce(false);
+  const stop = await trackSessionPrograms('own', [], family);
+  await stop();
+  expect(programs).toEqual([daemon]);
 });
 
 it('checks for exit after the final wait before reporting a timeout', async () => {

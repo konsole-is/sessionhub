@@ -5,8 +5,9 @@ import pickerStyles from '../../components/Picker.module.css';
 import styles from './Settings.module.css';
 
 /**
- * What a save did: `saved`, `cancelled` when the owner said no in the confirmation, or `refused`
- * when the value was refused or the write failed. The page shows the reason of a refusal.
+ * What a save did: `saved`, `cancelled` when the owner said no in the confirmation or the change
+ * no longer applied, or `refused` when the value was refused or the write failed. The page shows
+ * the reason of a refusal.
  */
 export type SaveOutcome = 'saved' | 'cancelled' | 'refused';
 

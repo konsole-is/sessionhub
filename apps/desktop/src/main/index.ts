@@ -18,10 +18,12 @@ import {
 import {
   RpcError,
   type ThemeProposal,
+  DEFAULT_ZOOM,
   speechModelIds,
   type GitAlert,
   type Notifications,
   type ParamsOf,
+  type Session,
   type SessionAlert,
   type SpeechModelId,
 } from '@sessionhub/protocol';
@@ -29,12 +31,14 @@ import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { themeSettingsSchema, type Theme, type ThemeSettings } from '@sessionhub/protocol/themes';
-import { channels } from '../shared/bridge.ts';
+import { channels, type OpenPlace } from '../shared/bridge.ts';
+import { trayView } from '../shared/tray-view.ts';
+import { CloseWindow, OnceNotice } from './close-window.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { openInEditor, openTarget, projectReference } from './open-path.ts';
+import { openInEditor, openInPlace, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { lookAgain } from './look-again.ts';
 import { restartDaemon } from './restart-daemon.ts';
@@ -43,15 +47,19 @@ import { saveConfig } from './save-config.ts';
 import { ThemeTrials } from './theme-trial.ts';
 import { openThemeWindow } from './theme-window.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
-import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
+import { createMainWindow, createPanelWindow, isAppPage, zoomPanel } from './windows.ts';
+import { ZoomInForce, zoomPage } from './zoom.ts';
 import { isTourUrl } from './page-url.ts';
 import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
-import { readSetting, readThemeSettings, windowBackground } from './settings.ts';
+import { readLatest } from './read-latest.ts';
+import { readSetting, readThemeSettings, readZoom, windowBackground } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
 import { allowCheck, allowRequest } from './speech/permissions.ts';
+import { replacement, thisCopy } from './second-start.ts';
 import { SpeechService } from './speech/speech-service.ts';
+import { AppTray } from './tray/app-tray.ts';
 
 /** Starts the app again with X11_SWITCH and ends this process once that one ends. */
 function restartUnderX11(): void {
@@ -102,6 +110,7 @@ async function takeLoginShellPath(): Promise<void> {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let mainClosing: CloseWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
 /**
  * The theme settings that the daemon answered last, or null before it did. The daemon keeps its
@@ -109,18 +118,49 @@ let panelWindow: BrowserWindow | null = null;
  */
 let daemonTheme: ThemeSettings | null = null;
 const themeSettings = () => daemonTheme ?? readThemeSettings();
+const zoomInForce = new ZoomInForce(readZoom);
+const zoom = () => zoomInForce.get();
 /** The look that the owner tries now. */
 let triedTheme: Theme | null = null;
+/** What the tray shows of the sessions. It is known also while the setting keeps the icon away. */
+let sessionsView = trayView(null);
+const tray = new AppTray(
+  {
+    open: () => showMain(),
+    openSession: showSession,
+    openPanel: showPanel,
+    quit: () => app.quit(),
+  },
+  sessionsView,
+);
+let quitting = false;
+
+function showSessions(sessions: Session[] | null): void {
+  sessionsView = trayView(sessions);
+  tray.update(sessionsView);
+}
 
 function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
 }
 
+/** Changes the zoom of the open windows. A window that opens later asks for the zoom itself. */
+function setZoom(percent: number): void {
+  const before = zoomInForce.change(percent);
+  if (percent === before) return;
+  if (mainWindow && !mainWindow.isDestroyed()) zoomPage(mainWindow.webContents, percent);
+  if (panelWindow && !panelWindow.isDestroyed()) zoomPanel(panelWindow, before, percent);
+}
+
 function openMain(): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    mainWindow = createMainWindow(windowBackground(themeSettings()));
+    mainWindow = createMainWindow(windowBackground(themeSettings()), zoom);
+    const closing = closeWindow(mainWindow);
+    mainClosing = closing;
+    mainWindow.on('close', (event) => void closing.closing(event));
     mainWindow.on('closed', () => {
       mainWindow = null;
+      mainClosing = null;
       // A hidden panel would keep the app running with no window to see.
       if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.isVisible())
         panelWindow.close();
@@ -131,6 +171,38 @@ function openMain(): BrowserWindow {
   return mainWindow;
 }
 
+function closeWindow(window: BrowserWindow): CloseWindow {
+  const notice = new OnceNotice(join(app.getPath('userData'), 'close-notice.json'));
+  return new CloseWindow({
+    quitting: () => quitting,
+    tray: () => tray.sync(readSetting('closeToTray')),
+    working: () => sessionsView.working,
+    noticeSeen: () => notice.seen,
+    showNotice: (params) => {
+      const page = window.webContents;
+      if (page.isCrashed() || page.isLoadingMainFrame() || isTourUrl(page.getURL())) return false;
+      // A minimized window can close from the taskbar.
+      showMain();
+      page.send(channels.windowCloseNotice, params);
+      notice.mark();
+      return true;
+    },
+    hide: () => {
+      const hide = () => {
+        // The owner can open the window again while it leaves the full screen.
+        if (!mainHidden()) return;
+        window.hide();
+        window.webContents.send(channels.windowHide);
+      };
+      if (process.platform !== 'darwin' || !window.isFullScreen()) return hide();
+      // macOS leaves a black screen behind a full-screen window that hides.
+      window.once('leave-full-screen', hide);
+      window.setFullScreen(false);
+    },
+    close: () => window.close(),
+  });
+}
+
 function openPanel(): BrowserWindow {
   if (!panelWindow || panelWindow.isDestroyed()) {
     const file = join(resolvePaths().stateDir, 'panel-position.json');
@@ -139,7 +211,7 @@ function openPanel(): BrowserWindow {
       screen.getPrimaryDisplay().workArea,
       screen.getAllDisplays().map((display) => display.workArea),
     );
-    const panel = createPanelWindow(position);
+    const panel = createPanelWindow(position, zoom);
     panelWindow = panel;
     // Linux reports each step of a move, so the position is saved once the panel rests.
     let saving: NodeJS.Timeout | undefined;
@@ -246,10 +318,31 @@ async function showAlert(
 
 function showMain(): BrowserWindow {
   const window = openMain();
+  mainClosing?.shown();
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
   return window;
+}
+
+/** Whether the main window closed to the tray. */
+function mainHidden(): boolean {
+  // On macOS, isVisible() also depends on the windows that cover this one.
+  return mainClosing?.inTray ?? false;
+}
+
+function showPanel(): void {
+  const panel = openPanel();
+  if (panel.isMinimized()) panel.restore();
+  panel.show();
+}
+
+function showSession(sessionId: string): void {
+  const target = showMain().webContents;
+  const send = () => target.send(channels.showSession, sessionId);
+  // A tour never reports that it is ready for an alert, and it opens the session itself.
+  if (isTourUrl(target.getURL())) send();
+  else alertNavigation.open(target.id, send);
 }
 
 /** Ends a tour in `page`. The normal page that loads next opens what AlertNavigation holds. */
@@ -268,8 +361,8 @@ function handle<A extends unknown[]>(
   });
 }
 
-/** Answers a speech call with its result, or with the message of its error. */
-async function speechReply(work: () => unknown): Promise<unknown> {
+/** Answers a call with its result, or with the message of its error. */
+async function messageReply(work: () => unknown): Promise<unknown> {
   try {
     return { ok: true, result: await work() };
   } catch (error) {
@@ -285,15 +378,17 @@ function speechModel(model: unknown): SpeechModelId {
 function registerSpeech(speech: SpeechService): void {
   const userData = app.getPath('userData');
   handle(channels.speechStart, (event, model: unknown, request: number) =>
-    speechReply(() => speech.start(event.sender, speechModel(model), request)),
+    messageReply(() => speech.start(event.sender, speechModel(model), request)),
   );
-  handle(channels.speechCancel, (event) => speechReply(() => speech.forgetSender(event.sender.id)));
-  handle(channels.speechListModels, () => speechReply(() => listModels(userData)));
+  handle(channels.speechCancel, (event) =>
+    messageReply(() => speech.forgetSender(event.sender.id)),
+  );
+  handle(channels.speechListModels, () => messageReply(() => listModels(userData)));
   handle(channels.speechDeleteModel, (_event, model: unknown) =>
-    speechReply(() => deleteModel(userData, speechModel(model))),
+    messageReply(() => deleteModel(userData, speechModel(model))),
   );
   handle(channels.speechRequestMicrophone, () =>
-    speechReply(() =>
+    messageReply(() =>
       process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : true,
     ),
   );
@@ -402,26 +497,40 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   handle(channels.openUrl, async (_event, url: string) => {
     if (/^https?:\/\//.test(url)) await shell.openExternal(url);
   });
+  const startEditor = async (page: number, path: string, line?: number) => {
+    const { editor } = await connection.request('config.get', {}, page);
+    await openInEditor(editor, path, pathReady, line);
+  };
+  const editFile = async (page: number, path: string) => {
+    try {
+      await startEditor(page, path);
+    } catch (error) {
+      dialog.showErrorBox('Could not open the editor', String(error));
+    }
+  };
   // A path comes from an agent, through the renderer. Showing a file that would run in
   // its folder keeps it one click away and runs nothing.
   handle(channels.openPath, async (event, path: string) => {
     if (typeof path !== 'string' || !isAbsolute(path)) return;
     const target = openTarget(path);
-    if (target?.action === 'edit') {
-      try {
-        const { editor } = await connection.request('config.get', {}, event.sender.id);
-        await openInEditor(editor, target.path, pathReady);
-      } catch (error) {
-        dialog.showErrorBox('Could not open the editor', String(error));
-      }
-    } else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
+    if (target?.action === 'edit') await editFile(event.sender.id, target.path);
+    else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
     else if (target?.action === 'open') await shell.openPath(target.path);
   });
-  handle(channels.openPanel, () => {
-    const panel = openPanel();
-    if (panel.isMinimized()) panel.restore();
-    panel.show();
-  });
+  handle(channels.openPathIn, (event, place: OpenPlace, path: string, line: number | undefined) =>
+    messageReply(() =>
+      openInPlace(place, path, {
+        folder: (path) => shell.showItemInFolder(path),
+        editor: (path) => startEditor(event.sender.id, path, Number.isInteger(line) ? line : 1),
+        browser: (address) => shell.openExternal(address),
+        viewer: async (path) => {
+          const failure = await shell.openPath(path);
+          if (failure) throw new Error(failure);
+        },
+      }),
+    ),
+  );
+  handle(channels.openPanel, () => showPanel());
   handle(channels.openMain, () => void showMain());
   // The minimize and the maximize of the title bar go through the window, so the
   // floating panel follows them as it follows the system buttons.
@@ -463,16 +572,14 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
     if (isAppPage(event.sender.getURL()) && mainWindow && event.sender === mainWindow.webContents)
       shownSession = sessionId;
   });
-  handle(channels.requestShowSession, (_event, sessionId: string) => {
-    showMain().webContents.send(channels.showSession, sessionId);
-  });
+  handle(channels.requestShowSession, (_event, sessionId: string) => showSession(sessionId));
 }
 
 // On Wayland no window can keep itself above the others, so the app runs under
 // XWayland when the floating panel needs that.
 if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting())) {
   restartUnderX11();
-} else if (!app.requestSingleInstanceLock()) {
+} else if (!app.requestSingleInstanceLock(thisCopy())) {
   app.quit();
 } else {
   // The login shell can take seconds. Windows open while daemon and editor launches wait.
@@ -491,7 +598,14 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       return { worker: port1, page: port2 };
     },
   });
-  app.on('second-instance', () => showMain());
+  app.on('second-instance', (_event, _args, _folder, started) => {
+    const next = replacement(started, mainHidden());
+    if (next) {
+      app.relaunch(next);
+      app.quit();
+    } else showMain();
+  });
+  app.on('before-quit', () => (quitting = true));
   app.on('window-all-closed', () => {
     connection.close();
     speech.dispose();
@@ -545,10 +659,18 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of a review retries unread notices.
         });
     };
-    const syncBackground = () => {
+    const syncSessions = readLatest(async () =>
+      showSessions(await connection.request('sessions.list', {}, 0)),
+    );
+    const syncConfig = () => {
       void connection
         .request('config.get', {}, 0)
-        .then(({ theme }) => {
+        .then(({ theme, closeToTray, zoom }) => {
+          void tray.sync(closeToTray !== false);
+          // Without the icon, nothing leads back to a window that closed to the tray.
+          if (closeToTray === false && mainHidden()) showMain();
+          // An older daemon sends no zoom.
+          setZoom(zoom ?? DEFAULT_ZOOM);
           daemonTheme = themeSettingsSchema.parse(theme);
           // The color shows beside the page while the window grows.
           mainWindow?.setBackgroundColor(windowBackground(daemonTheme));
@@ -563,15 +685,19 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       look: (theme, kept) => {
         triedTheme = theme;
         broadcast(channels.themeTrial, theme, kept);
-        if (kept) syncBackground();
+        if (kept) syncConfig();
       },
       send: (proposalId, answer) => connection.request('theme.answer', { proposalId, answer }, 0),
     });
     connection.on('state', (state) => {
       broadcast(channels.connection, state);
-      if (state !== 'connected') trials.end();
+      if (state !== 'connected') {
+        trials.end();
+        showSessions(null);
+      }
       if (state === 'connected') {
-        syncBackground();
+        syncSessions();
+        syncConfig();
         syncGit();
         syncReviews();
       }
@@ -585,13 +711,19 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
         const { topic, sessionId } = params as Notifications['changed'];
         if (topic === 'git') syncGit();
         if (topic === 'reviews') syncReviews();
+        if (topic === 'sessions') syncSessions();
         // A changed configuration arrives as this notice.
-        if (topic === 'sessions' && !sessionId) syncBackground();
+        if (topic === 'sessions' && !sessionId) syncConfig();
       }
       if (name === 'git.alert' || name === 'session.alert')
         void showAlert(connection, params as GitAlert | SessionAlert, inbox);
     });
+    void tray.sync(readSetting('closeToTray'));
     connection.connect();
     showMain();
+    // A click on the Dock icon of macOS, where the app goes on after its window hides.
+    app.on('activate', () => {
+      if (!mainWindow || mainHidden()) showMain();
+    });
   });
 }

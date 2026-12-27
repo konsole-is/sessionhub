@@ -296,7 +296,7 @@ export function TerminalView({
   onOpenPromptSettings?: () => void;
 }) {
   const { data: listed, error: listError, refetch: reloadTerminals } = useTerminals(session.id);
-  const fileLinks = useFileLinks(session.id, onOpenFile);
+  const fileLinks = useFileLinks(session.id);
   const terminals = listed ?? [];
   const config = useConfig().data;
   const action = useAction();
@@ -629,7 +629,7 @@ export function TerminalView({
     scrollback: config?.terminal.scrollback ?? 10000,
     rightClick: config?.terminal.rightClick ?? 'paste',
     connectionEpoch,
-    fileLinks: fileLinks.source,
+    fileLinks,
   };
 
   const listFailure = reconnect && listError && (
@@ -883,7 +883,6 @@ export function TerminalView({
           </SideColumn>
         </>
       )}
-      {fileLinks.dialog}
     </div>
   );
   return (

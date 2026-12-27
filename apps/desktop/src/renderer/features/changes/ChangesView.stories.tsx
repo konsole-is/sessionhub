@@ -15,7 +15,13 @@ type Lines = [path: string, additions: number, deletions: number, file?: Partial
 const diffOf = (files: Lines[]): DiffFile[] =>
   files.map(([path, additions, deletions]) => diffFile({ path, additions, deletions }));
 
-const folder = (name: string, pullRequest: number | null, title: string, files: Lines[]) =>
+const folder = (
+  name: string,
+  pullRequest: number | null,
+  title: string,
+  files: Lines[],
+  state: NonNullable<Workspace['pullRequest']>['state'] = 'open',
+) =>
   workspace({
     root: `/work/${name}`,
     name,
@@ -24,7 +30,8 @@ const folder = (name: string, pullRequest: number | null, title: string, files: 
       ? {
           number: pullRequest,
           url: `https://github.com/acme/${name}/pull/${pullRequest}`,
-          state: 'open',
+          state,
+          title,
         }
       : null,
     diff: diffOf(files),
@@ -90,7 +97,21 @@ export const TwoPullRequestsLight: Story = {
   parameters: { bridge: bridgeFor([api, web]), theme: 'daylight' },
 };
 
-/** The strip wraps, and one folder has no pull request yet. */
+/** One folder has no pull request yet. Only the section of the open file starts open. */
 export const FiveFolders: Story = {
   parameters: { bridge: bridgeFor([api, web, docs, operator, checks]) },
 };
+
+const merged = [
+  folder('widgets-sdk', 88, 'Send the retry limit', [['src/client.ts', 61, 8]], 'merged'),
+  folder('widgets-cli', 90, 'Print each retry', [['cmd/restore.go', 35, 2]], 'merged'),
+  folder('widgets-infra', 91, 'Add a retry queue', [['queue.tf', 27, 0]], 'closed'),
+];
+
+/** The merged and closed pull requests share one folded heading at the end. */
+export const ManyPullRequests: Story = {
+  parameters: { bridge: bridgeFor([...merged, api, web, docs, operator, checks]) },
+};
+
+/** Without a pull request, the totals stand above the groups. */
+export const WithoutPullRequest: Story = { parameters: { bridge: bridgeFor([checks]) } };

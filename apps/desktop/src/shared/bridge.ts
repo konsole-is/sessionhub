@@ -87,6 +87,9 @@ export interface SpeechBridge {
   requestMicrophone(): Promise<boolean>;
 }
 
+/** Where a file opens outside the app. `folder` is the file manager, `viewer` the desktop app. */
+export type OpenPlace = 'browser' | 'editor' | 'folder' | 'viewer';
+
 /** The API that the preload script gives the renderer as `window.sessionhub`. */
 export interface Bridge {
   revealProjectFile(params: ParamsOf<'projects.file'>): Promise<void>;
@@ -122,6 +125,11 @@ export interface Bridge {
   openUrl(url: string): Promise<void>;
   /** Opens text in the configured editor, uses the desktop viewer for media and reveals unknown files. */
   openPath(path: string): Promise<void>;
+  /**
+   * Opens a file in the place that the owner chose. `browser` takes only an HTML file, and
+   * `line` is for `editor`. Rejects with the reason when the file did not open.
+   */
+  openPathIn(place: OpenPlace, path: string, line?: number): Promise<void>;
   openPanel(): Promise<void>;
   /** Brings the main window forward, and opens it when it is closed. */
   openMain(): Promise<void>;
@@ -134,6 +142,10 @@ export interface Bridge {
     close(): Promise<void>;
     /** Calls the listener now with whether the window is maximized, and again on each change. */
     onMaximized(listener: (maximized: boolean) => void): () => void;
+    /** The first close of the main window waits for the owner. `close` then goes through. */
+    onCloseNotice(listener: (notice: CloseNotice) => void): () => void;
+    /** The window closed to the tray: nobody sees the page, which goes on. */
+    onHide(listener: () => void): () => void;
   };
   /**
    * Saves the settings of `config` that differ from `base`, the configuration that the page read.
@@ -169,6 +181,14 @@ export interface Bridge {
   };
 }
 
+/** What goes on after the main window closes. */
+export interface CloseNotice {
+  /** Whether the app stays in the tray. Otherwise it ends. */
+  tray: boolean;
+  /** The number of agents at work. */
+  working: number;
+}
+
 /** IPC channel names shared by the main process and the preload script. */
 export const channels = {
   request: 'sessionhub:request',
@@ -184,6 +204,7 @@ export const channels = {
   clipboardOnlyImage: 'sessionhub:clipboard-only-image',
   openUrl: 'sessionhub:open-url',
   openPath: 'sessionhub:open-path',
+  openPathIn: 'sessionhub:open-path-in',
   openPanel: 'sessionhub:open-panel',
   openMain: 'sessionhub:open-main',
   windowMinimize: 'sessionhub:window-minimize',
@@ -192,6 +213,10 @@ export const channels = {
   windowIsMaximized: 'sessionhub:window-is-maximized',
   /** The main process tells a window that it was maximized (true) or restored (false). */
   windowMaximized: 'sessionhub:window-maximized',
+  /** The main process holds back the first close, for a notice in the main window. */
+  windowCloseNotice: 'sessionhub:window-close-notice',
+  /** The main process tells the main window that it closed to the tray. */
+  windowHide: 'sessionhub:window-hide',
   saveConfig: 'sessionhub:save-config',
   /** The page asks for the theme settings before it draws. The answer is synchronous. */
   startTheme: 'sessionhub:start-theme',

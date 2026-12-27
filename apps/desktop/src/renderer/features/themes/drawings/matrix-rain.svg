@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="448" viewBox="0 0 480 448">
+  <style>
+    @keyframes fall { to { transform: translateY(448px) } }
+    .near { animation: fall 4s steps(32) infinite }
+    .mid { animation: fall 8s steps(32) infinite; opacity: .78 }
+    .far { animation: fall 12s steps(32) infinite; opacity: .44 }
+  </style>
+  <defs>
+    <path id="a" d="M0 3h8L5 6M4 5v3l-3 3
+      M2 17l2-1v9M1 25h6
+      M0 32h8M2 30v5m4-5v6l-3 3
+      M1 44h6v9H1zM1 52l6-7
+      M1 58h6v9M0 62h8M1 67h6"/>
+    <path id="b" d="M1 2h6v4H2v5h5
+      M0 18h8v3l-3 4H3M4 16v2
+      M1 31l6 7m0-7l-6 7
+      M0 46h8M4 44v9l-2-2m4-3 2 2
+      M0 58h7l-5 9M1 62h6"/>
+    <path id="c" d="M1 2l2 2m4-2v4l-5 5
+      M1 16h6v9H1v-5h6
+      M1 31h7l-3 5H1m3-6v9
+      M6 44H1v9h5v-5H1
+      M0 60h8l-1 6H5M4 58v4l-3 5"/>
+    <path id="d" d="M7 2H1v9h6V2M2 7h4
+      M0 19h8M4 16v5l-3 4
+      M2 31h4v8M1 39h6
+      M1 45h6l-3 4v4l-2-1M1 49h7
+      M1 58v4m3-4v3m3-3v4l-4 5"/>
+    <path id="e" d="M1 2h6v9M1 6h6M1 11h6
+      M0 19h7l-2 3M2 16v8h5
+      M1 30h6v9H1v-9M1 38l6-7
+      M0 45h8l-5 5M1 48l5 5
+      M2 59l2-1v9M1 67h6"/>
+    <linearGradient id="tail" x2="0" y2="1">
+      <stop stop-color="#00ff60" stop-opacity="0"/>
+      <stop offset="1" stop-color="#00ff60" stop-opacity=".5"/>
+    </linearGradient>
+    <linearGradient id="lead" x2="0" y2="1">
+      <stop stop-color="#08ff54" stop-opacity=".7"/>
+      <stop offset=".76" stop-color="#33ff72"/>
+      <stop offset=".9" stop-color="#84ff99"/>
+    </linearGradient>
+    <g id="long">
+      <use href="#a" stroke="url(#tail)"/>
+      <use href="#c" y="70" opacity=".37"/>
+      <use href="#b" y="140" opacity=".54"/>
+      <use href="#d" y="210" stroke="url(#lead)"/>
+    </g>
+    <g id="short">
+      <use href="#d" stroke="url(#tail)"/>
+      <use href="#c" y="70" stroke="url(#lead)"/>
+    </g>
+    <g id="split">
+      <use href="#e" stroke="url(#tail)"/>
+      <use href="#a" y="70" stroke="url(#lead)"/>
+      <use href="#b" y="252" stroke="url(#tail)"/>
+      <use href="#e" y="322" stroke="url(#lead)"/>
+    </g>
+    <g id="medium">
+      <use href="#b" stroke="url(#tail)"/>
+      <use href="#d" y="70" opacity=".43"/>
+      <use href="#e" y="140" stroke="url(#lead)"/>
+    </g>
+    <g id="one"><use href="#long"/><use href="#long" y="-448"/></g>
+    <g id="two"><use href="#short"/><use href="#short" y="-448"/></g>
+    <g id="three"><use href="#split"/><use href="#split" y="-448"/></g>
+    <g id="four"><use href="#medium"/><use href="#medium" y="-448"/></g>
+  </defs>
+  <g fill="none" stroke="#00ff59" stroke-width="1.25" stroke-linecap="square">
+    <use class="near" href="#one" x="4" style="animation-delay:-2.75s"/>
+    <use class="far" href="#four" x="20" style="animation-delay:-2.25s"/>
+    <use class="mid" href="#two" x="36" style="animation-delay:-7s"/>
+    <use class="far" href="#one" x="52" style="animation-delay:-7.875s"/>
+    <use class="mid" href="#three" x="68" style="animation-delay:-2.5s"/>
+    <use class="near" href="#two" x="100" style="animation-delay:-.125s"/>
+    <use class="far" href="#four" x="116" style="animation-delay:-4.875s"/>
+    <use class="mid" href="#one" x="132" style="animation-delay:-4.25s"/>
+    <use class="far" href="#two" x="148" style="animation-delay:-9s"/>
+    <use class="near" href="#four" x="164" style="animation-delay:-2.875s"/>
+    <use class="mid" href="#two" x="196" style="animation-delay:-2s"/>
+    <use class="far" href="#three" x="212" style="animation-delay:-.75s"/>
+    <use class="near" href="#one" x="228" style="animation-delay:-1s"/>
+    <use class="mid" href="#four" x="244" style="animation-delay:-5.75s"/>
+    <use class="far" href="#one" x="260" style="animation-delay:-2.625s"/>
+    <use class="mid" href="#three" x="276" style="animation-delay:-7.5s"/>
+    <use class="near" href="#two" x="292" style="animation-delay:-2.125s"/>
+    <use class="far" href="#four" x="324" style="animation-delay:-10.875s"/>
+    <use class="mid" href="#one" x="340" style="animation-delay:-1.75s"/>
+    <use class="near" href="#three" x="356" style="animation-delay:-.75s"/>
+    <use class="far" href="#two" x="372" style="animation-delay:-7.5s"/>
+    <use class="mid" href="#four" x="404" style="animation-delay:-2.75s"/>
+    <use class="far" href="#three" x="420" style="animation-delay:-4.125s"/>
+    <use class="near" href="#four" x="436" style="animation-delay:-1.375s"/>
+    <use class="mid" href="#two" x="452" style="animation-delay:-5.5s"/>
+    <use class="far" href="#one" x="468" style="animation-delay:-9.75s"/>
+  </g>
+</svg>

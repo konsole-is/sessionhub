@@ -13,7 +13,7 @@ People want sessionhub to look the way they like. Today its look is fixed in the
 - Every section of the app is stylable on its own.
 - Each session state has its own color.
 - sessionhub picks the text colors and makes sure that text stays readable on every theme.
-- sessionhub ships five themes, and a seasonal one for Christmas.
+- sessionhub ships six themes, and a seasonal one for Christmas.
 - A person can keep up to five themes of their own.
 - An agent can draw animations of its own for a theme.
 - An agent can propose a look. The old look returns after 10 seconds unless the owner keeps the new one.
@@ -118,17 +118,18 @@ The same code decides this for the built-in themes, Settings and the agent tools
 
 Each one shows a different part of what a theme can do. The names and looks are proposals, and the owner approves them in Storybook. (call)
 
-| Name     | Look                                                                 |
-| -------- | -------------------------------------------------------------------- |
-| Midnight | The look of today, and the default                                   |
-| Daylight | A light theme with soft shadows                                      |
-| Neon     | Deep purple with a gradient sidebar, bright borders and glow         |
-| Phosphor | Near black and green, with square corners and a code font everywhere |
-| Ember    | Warm browns and amber, with very round corners                       |
+| Name             | Look                                                                 |
+| ---------------- | -------------------------------------------------------------------- |
+| Midnight         | The look of today, and the default                                   |
+| Daylight         | A light theme with soft shadows                                      |
+| Neon             | Deep purple with a gradient sidebar, bright borders and glow         |
+| Phosphor         | Near black and green, with square corners and a code font everywhere |
+| Ember            | Warm browns and amber, with very round corners                       |
+| Octopus's Garden | Deep water with the sessionhub octopus, fish and a reef that move    |
 
 A built-in theme cannot be changed or deleted. Editing one starts a copy.
 
-Christmas is a sixth built-in theme with snow, lights and a walking Santa. The Themes page marks it as "Seasonal". It is there all year, and sessionhub never applies it by itself. (call)
+Christmas is a seventh built-in theme with snow, lights and a walking Santa. The Themes page marks it as "Seasonal". It is there all year, and sessionhub never applies it by itself. (call)
 
 ## Animations
 
@@ -146,6 +147,7 @@ A drawing is a layer of the background of its section, so text always stays in f
 - A switch on the Themes page turns all animations off. They also do not show when the system asks for less motion. (call)
 - The agent gives the paths of its SVG files to `propose_theme`. After "Keep", sessionhub holds its own copy, so a later change of the files does nothing. (call)
 - The drawings of the Christmas theme move in steps, because each smooth animation makes the app draw the page 60 times a second. In a test, the theme uses about 16% of one processor core. It used about 30% with smooth motion, and the page without drawings uses about 6%.
+- The drawings of Octopus's Garden also move in steps, but 30 times a second. The owner found 8 steps a second too rough for its slow, large movements. In a test with a graphics card, a sample page used about 31% of one processor core, and 14% with the Christmas drawings.
 
 ## The Themes page in Settings
 

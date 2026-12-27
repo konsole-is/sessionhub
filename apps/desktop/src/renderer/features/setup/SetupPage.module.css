@@ -131,6 +131,10 @@
   font-size: var(--text-sm);
 }
 
+.closeHint {
+  margin-top: var(--space-4);
+}
+
 .doneMark {
   display: grid;
   place-items: center;

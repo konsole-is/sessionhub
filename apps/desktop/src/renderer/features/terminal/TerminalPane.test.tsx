@@ -6,7 +6,8 @@ import { builtInThemes, midnight } from '@sessionhub/protocol/themes';
 import type { ILink, ITerminalOptions, Terminal } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TerminalHandle } from './TerminalPane.tsx';
-import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
+import type { FileLink } from '../files/linked-file.ts';
+import type { FileLinkSource } from './useFileLinks.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { ThemeStyles } from '../themes/ThemeStyles.tsx';
 
@@ -1055,17 +1056,17 @@ describe('TerminalPane links', () => {
     const [found] = (await linksOf(term, 1))!;
     found!.activate(mouse(), found!.text);
     expect(source.open).not.toHaveBeenCalled();
-    found!.activate(mouse({ ctrlKey: true }), found!.text);
-    expect(source.open).toHaveBeenCalledWith(link);
+    found!.activate(mouse({ ctrlKey: true, clientX: 30, clientY: 40 }), found!.text);
+    expect(source.open).toHaveBeenCalledWith(link, { x: 30, y: 40 });
   });
 
-  it('says where a link goes while the pointer is on it', async () => {
+  it('says how to open a link while the pointer is on it', async () => {
     renderPane(source);
     const term = terminals.at(-1)!;
     term.lines = ['src/a.ts:4'];
     const [found] = (await linksOf(term, 1))!;
     act(() => found!.hover!(mouse(), found!.text));
-    expect(screen.getByRole('tooltip').textContent).toBe('Show in Changes (Ctrl+click)');
+    expect(screen.getByRole('tooltip').textContent).toBe('Choose where to open (Ctrl+click)');
     act(() => found!.leave!(mouse(), found!.text));
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
@@ -1080,7 +1081,20 @@ describe('TerminalPane links', () => {
       handler.activate(mouse({ ctrlKey: true }), 'file:///work/src/a.ts', range),
     );
     expect(source.findUrl).toHaveBeenCalledWith('t1', 'file:///work/src/a.ts');
-    expect(source.open).toHaveBeenCalledWith(link);
+    expect(source.open).toHaveBeenCalledWith(expect.any(Promise), { x: 0, y: 0 });
+    expect(await vi.mocked(source.open).mock.lastCall![0]).toBe(link);
+  });
+
+  it('opens nothing when the terminal closed before the file of an OSC 8 link was found', async () => {
+    const found = Promise.withResolvers<typeof link>();
+    vi.mocked(source.findUrl).mockReturnValue(found.promise);
+    const { unmount } = renderPane(source);
+    const range = { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } };
+    const handler = terminals.at(-1)!.options.linkHandler!;
+    handler.activate(mouse({ ctrlKey: true }), 'file:///work/src/a.ts', range);
+    unmount();
+    found.resolve(link);
+    expect(await vi.mocked(source.open).mock.lastCall![0]).toBeNull();
   });
 
   it('shows no links without a source, and drops its provider when it closes', async () => {

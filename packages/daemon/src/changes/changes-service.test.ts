@@ -8,15 +8,18 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
+import { leadsToOtherShare, realPathOrNull } from '../fs/folders.ts';
 import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import { ChangesService, workspaceDiff } from './changes-service.ts';
 import { untrackedContent } from './file-summaries.ts';
+
+vi.mock('../fs/folders.ts', { spy: true });
 
 function repo() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-changes-')));
@@ -328,6 +331,18 @@ describe('ChangesService.resolveFile', () => {
     await expect(changes.resolveFile(session, dir, 'dangling')).rejects.toThrow(
       /leaves the folder/,
     );
+  });
+
+  it('refuses a path that leads to another share, and does not resolve it', async () => {
+    const { dir } = repo();
+    const { changes, session } = service(dir);
+    vi.mocked(leadsToOtherShare).mockReturnValueOnce(true);
+    vi.mocked(realPathOrNull).mockClear();
+    await expect(changes.resolveFile(session, dir, 'base.txt')).rejects.toThrow(
+      /leaves the folder/,
+    );
+    const resolved = vi.mocked(realPathOrNull).mock.calls.map(([path]) => basename(path));
+    expect(resolved).not.toContain('base.txt');
   });
 
   it('gives the path of a file that does not exist yet', async () => {

@@ -174,7 +174,7 @@
   max-height: 420px;
   overflow: auto;
   border-top: var(--border-width) var(--border-style) var(--border);
-  background: var(--bg-sunken);
+  background: var(--surface-fill);
 }
 
 .comment {
