@@ -83,10 +83,18 @@ The follow-up #509 merged at c7e479eb after Copilot recommended approval and all
 
 The integration checkout now includes main at f969b906. The merge retains the launch notice for agents that never report, the Claude permission checks and the Gemini transcript and reconnect checks.
 
+On the combined branch, 8,887 tests passed and 51 were skipped. V8 reported 91.22% line coverage and excluded the HTML entry point and C reaper. All six daemon workflows, 15 process checks and 35 desktop tests passed. The headless desktop run skipped one tray test. Type checks, lint, formatting, ShellCheck and the build passed.
+
+Integration review round 3 on 52e97350 against f969b906 found three issues. None were declined.
+
+- A Gemini terminal can exit while the completion check waits for Git. The stale call can then publish a report without a final Stop.
+- A comment answered after detach can stay unanswered in Sessionhub after a reconnect without a daemon restart.
+- A manual fix can receive its timestamp after Gemini records the prompt. Transcript collection then skips the reply.
+
 ## Pending snapshot
 
-1. Repeat the integration checkpoint and local review against main at f969b906.
-2. Open the integration PR and leave the final merge to the owner.
+1. Confirm how to proceed after the third integration review. The recommended next step is one follow-up PR for all three findings with regression tests.
+2. Repeat the integration checkpoint after the fixes merge. Open the integration PR and leave the final merge to the owner.
 
 ## Resume checklist
 
