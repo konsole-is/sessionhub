@@ -1997,8 +1997,9 @@ export class Store {
           messageId,
         );
       } else {
-        // A cancellation can arrive before its prompt appears in the transcript.
-        const reversible = !answered && reply.nextPromptAt === undefined;
+        // A cancellation or a direct reply can arrive before its prompt appears in the transcript.
+        const reversible =
+          reply.nextPromptAt === undefined && (!answered || reply.possibleReplyAt !== undefined);
         this.setRecoveredGeminiReply(
           sessionId,
           reversible ? { ...reply, withdrawn: true } : null,
@@ -2032,17 +2033,18 @@ export class Store {
                 previous.answeredDirectly = true;
                 this.setRecoveredGeminiReply(thread.sessionId, previous);
               }
-            } else if (prompt.uncertain) {
-              previous.possibleReplyAt ??= reply.at ?? Date.now();
-              if (commentId < 0) previous.answeredDirectly = true;
-              this.setRecoveredGeminiReply(thread.sessionId, previous);
-            } else if (previous.withdrawn)
-              this.setRecoveredGeminiReply(thread.sessionId, null, previous.messageId);
-            else if (
+            } else if (previous.withdrawn) {
+              if (previous.possibleReplyAt === undefined)
+                this.setRecoveredGeminiReply(thread.sessionId, null, previous.messageId);
+            } else if (
               commentId < 0 ||
               (previous.latest && previous.messageId === lastPublicMessage(thread.messages)?.id)
-            )
-              this.reviseGeminiReply(thread.sessionId, previous, null, true);
+            ) {
+              previous.possibleReplyAt ??= reply.at ?? Date.now();
+              if (commentId < 0) previous.answeredDirectly = true;
+              if (prompt.uncertain) this.setRecoveredGeminiReply(thread.sessionId, previous);
+              else this.reviseGeminiReply(thread.sessionId, previous, null, true);
+            }
           }
         }
       }

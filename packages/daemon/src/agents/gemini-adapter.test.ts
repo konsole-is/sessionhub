@@ -4209,15 +4209,24 @@ it.each([
   },
 );
 
-it.each([false, true])(
-  'keeps a stopped answer if a follow-up reply beats the next hook and status (private %s)',
-  async (privateReply) => {
+it.each([
+  { privateReply: false, stopped: true },
+  { privateReply: true, stopped: true },
+  { privateReply: false, stopped: false },
+  { privateReply: true, stopped: false },
+])(
+  'keeps an earlier answer if a follow-up reply beats the next hook and status (private $privateReply, stopped $stopped)',
+  async ({ privateReply, stopped }) => {
     const a = await start();
     await a.status('a');
     const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
     const file = join(home, 'a.jsonl');
     writeGeminiTurns(file, [prompt, finalAnswer]);
-    await stop('a');
+    if (stopped) await stop('a');
+    else {
+      await a.status('fork');
+      await a.status('a');
+    }
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
     await call('a', 'reply_to_comment', {
       comment_id: privateReply ? -ownerId : threadId,

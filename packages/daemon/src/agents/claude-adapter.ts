@@ -1419,12 +1419,11 @@ export function recoverGeminiReplies(
       if (
         previous.possibleReplyAt !== undefined &&
         previous.possibleReplyAt < nextPromptAt &&
-        responseAt !== undefined &&
-        responseAt > previous.responseAt
+        (previous.withdrawn || (responseAt !== undefined && responseAt > previous.responseAt))
       ) {
-        if (previous.withdrawn) store.setRecoveredGeminiReply(session.id, null, previous.messageId);
-        else
+        if (!previous.withdrawn)
           result.saved = store.reviseGeminiReply(session.id, previous, null, true) || result.saved;
+        else if (!latest) store.setRecoveredGeminiReply(session.id, null, previous.messageId);
       } else if (previous.withdrawn) {
         const request = store.getMessage(previous.requestId);
         if (
