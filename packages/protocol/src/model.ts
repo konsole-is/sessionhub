@@ -955,17 +955,19 @@ export interface Message {
 }
 
 /** A delayed delivery receipt can put the newest request before a reply to earlier work. */
-export function lastPublicMessage(messages: readonly Message[]) {
+export function lastPublicMessage({ messages, host }: Thread) {
   const request = messages.findLast(
     (m) => m.author === 'you' && m.privateReplyPending === undefined,
   );
+  const firstLocal =
+    !host && request && !messages.some((m) => m.author === 'you' && m.id < request.id);
   return (
-    messages.findLast(
-      (m) =>
-        m.author === 'agent' &&
-        m.privateReplyPending === undefined &&
-        (!request || (m.requestId === undefined ? m.id > request.id : m.requestId === request.id)),
-    ) ?? request
+    messages.findLast((m) => {
+      if (m.author !== 'agent' || m.privateReplyPending !== undefined) return false;
+      if (!request) return true;
+      if (m.requestId !== undefined) return m.requestId === request.id;
+      return m.id > request.id || (firstLocal && m.at >= request.at);
+    }) ?? request
   );
 }
 

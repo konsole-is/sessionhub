@@ -2054,7 +2054,7 @@ export class Store {
             } else if (
               previous.withdrawn ||
               commentId < 0 ||
-              (previous.latest && previous.messageId === lastPublicMessage(thread.messages)?.id)
+              (previous.latest && previous.messageId === lastPublicMessage(thread)?.id)
             ) {
               previous.possibleReplyAt ??= reply.at ?? Date.now();
               if (commentId < 0) previous.answeredDirectly = true;
@@ -2194,10 +2194,11 @@ export class Store {
   }
 
   requestsAwaitingAgent(sessionId: string): Message[] {
-    return this.threadsOf(sessionId).flatMap(({ messages, resolved }) => {
-      const publicMessage = lastPublicMessage(messages);
-      return messages.filter(
-        (m) => m.privateReplyPending || (!resolved && m === publicMessage && m.author === 'you'),
+    return this.threadsOf(sessionId).flatMap((thread) => {
+      const publicMessage = lastPublicMessage(thread);
+      return thread.messages.filter(
+        (m) =>
+          m.privateReplyPending || (!thread.resolved && m === publicMessage && m.author === 'you'),
       );
     });
   }

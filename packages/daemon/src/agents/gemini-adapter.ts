@@ -440,7 +440,7 @@ export class GeminiAdapter {
       if (original) {
         launch = this.running(original.id);
         if (
-          !launch &&
+          !this.current(original.id) &&
           !canceled &&
           payload.fullyIdle === true &&
           (!original.transcriptPath || this.ownsTranscript(original))

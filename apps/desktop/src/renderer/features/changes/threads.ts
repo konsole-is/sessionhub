@@ -12,7 +12,7 @@ export const noThreads: Thread[] = [];
 
 export const waitingForSession = (thread: Thread) =>
   thread.messages.some((message) => message.privateReplyPending) ||
-  (!thread.resolved && lastPublicMessage(thread.messages)?.author === 'you');
+  (!thread.resolved && lastPublicMessage(thread)?.author === 'you');
 
 /** A map key for a file of a workspace. */
 export const fileKey = (root: string, path: string) => `${root}\0${path}`;

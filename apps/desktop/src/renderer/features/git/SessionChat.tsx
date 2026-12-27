@@ -109,7 +109,7 @@ export function SessionChat({
     latestDraft.current = next;
     setDraft(next);
   };
-  const lastPublic = lastPublicMessage(messages);
+  const lastPublic = thread && lastPublicMessage(thread);
   const waiting =
     messages.some((m) => m.privateReplyPending) ||
     (lastPublic?.author === 'you' && (discussion || !thread?.resolved));

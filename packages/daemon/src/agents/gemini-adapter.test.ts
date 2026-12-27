@@ -4068,8 +4068,8 @@ it.each(['working', 'approval', 'tasks', 'reconnect'])(
   },
 );
 
-it.skipIf(process.platform === 'win32').each(['live', 'restart'])(
-  'uses the Gemini receipt time when a direct reply confirms a comment before the queue (%s)',
+it.skipIf(process.platform === 'win32').each(['live', 'restart', 'late receipt'])(
+  'uses the Gemini receipt time when a direct reply reaches a new thread (%s)',
   async (mode) => {
     const a = await start();
     await a.status('a');
@@ -4098,22 +4098,19 @@ it.skipIf(process.platform === 'win32').each(['live', 'restart'])(
     }
     await daemon.sessions.geminiMessages.settle();
     const at = Date.now() + 1;
-    writeGeminiTurns(
-      transcriptPath,
-      [
-        {
-          type: 'USER_INPUT',
-          source: 'USER_EXPLICIT',
-          content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
-        },
-      ],
-      at,
-    );
+    const prompt = {
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+    };
+    if (mode !== 'late receipt') writeGeminiTurns(transcriptPath, [prompt], at);
     await waitFor(() => Date.now() > at);
     await daemon.threads.agentReply(a.id, threadId, 'Sent directly.', false);
+    if (mode === 'late receipt') writeGeminiTurns(transcriptPath, [prompt, finalAnswer], at);
     await client.status('a');
     await daemon.sessions.geminiMessages.settle();
-    if (mode === 'live') await pending;
+    if (mode !== 'restart') await pending;
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
     const { messages } = daemon.store.getThread(threadId)!;
     expect(messages.map((m) => m.body)).toEqual(['Explain.', 'Sent directly.']);
     expect(messages[0]?.at).toBe(at);
@@ -4623,7 +4620,7 @@ it.each(['manual', 'automatic'])(
   },
 );
 
-it.each(['live', 'restart', 'detached'])(
+it.each(['live', 'restart', 'detached', 'fork'])(
   'remembers Stop before the first completed response is available (%s)',
   async (mode) => {
     const a = await start();
@@ -4632,6 +4629,7 @@ it.each(['live', 'restart', 'detached'])(
     const file = join(home, 'a.jsonl');
     writeGeminiTurns(file, [prompt, { ...finalAnswer, status: 'RUNNING' }]);
     if (mode === 'detached') await detachGemini(a);
+    if (mode === 'fork') await a.status('fork');
     await hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
     expect(messages()).toEqual(['Explain.']);
     if (mode === 'detached') await daemon.sessions.reopen(a.id);
@@ -4641,7 +4639,7 @@ it.each(['live', 'restart', 'detached'])(
       await boot();
       await waitFor(() => !a.session().needsReopen);
     }
-    const current = mode === 'live' ? a : await waitForLaunch(a.id);
+    const current = mode === 'live' || mode === 'fork' ? a : await waitForLaunch(a.id);
     const later = { ...finalAnswer, content: 'Unrelated answer.', at: 1300 };
     writeGeminiTurns(file, [prompt, later]);
     await current.status('a');
