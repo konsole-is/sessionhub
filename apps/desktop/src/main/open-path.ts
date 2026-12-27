@@ -11,6 +11,7 @@ import { basename, dirname, extname, isAbsolute, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ResultOf } from '@sessionhub/protocol';
 import { launchEditor } from '@sessionhub/daemon/editor';
+import { leadsToOtherShare } from '@sessionhub/daemon/folders';
 import type { OpenPlace } from '../shared/bridge.ts';
 import { isHtmlFile, usesDesktopViewer } from '../shared/viewer.ts';
 
@@ -126,31 +127,49 @@ export interface PathOpeners {
   refused: (reason: string) => void;
 }
 
+/** How long a click waits for the daemon before the path is refused. */
+export const FOLDERS_TIMEOUT_MS = 10_000;
+
 /**
  * Opens a path with the opener that `openTarget` gives it. A missing path opens nothing. On
- * Windows, `mayOpen` first asks the daemon if the session may open the path, and without a
- * yes the path is refused.
+ * Windows, a path that leads to a network share with none of the folders of `trustedFolders` is
+ * refused, and so is each path when that call fails or takes longer than FOLDERS_TIMEOUT_MS.
  */
 export async function openPath(
   path: string,
-  mayOpen: () => Promise<boolean>,
+  trustedFolders: () => Promise<string[]>,
   open: PathOpeners,
   platform: NodeJS.Platform = process.platform,
 ): Promise<void> {
   if (typeof path !== 'string' || !isAbsolute(path)) return;
   if (platform === 'win32') {
-    // `openTarget` resolves the path, which already contacts the server of a network share.
+    let folders: string[];
     try {
-      if (!(await mayOpen()))
-        return open.refused(`${path} is on a network share that holds no folder of this session.`);
+      folders = await inTime(trustedFolders());
     } catch (error) {
       return open.refused(`sessionhub could not check ${path}. ${(error as Error).message}`);
     }
+    // Keep this directly before `openTarget`, which contacts the server of a share. An agent
+    // can replace a folder of the path with a link to a share during any wait between the two.
+    if (leadsToOtherShare(path, folders, platform))
+      return open.refused(`${path} is on a network share that holds no folder of this session.`);
   }
   const target = openTarget(path);
   if (target?.action === 'edit') await open.editor(target.path);
   else if (target?.action === 'reveal') open.folder(target.path);
   else if (target?.action === 'open') await open.viewer(target.path);
+}
+
+async function inTime<T>(answer: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('The daemon did not answer.')), FOLDERS_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

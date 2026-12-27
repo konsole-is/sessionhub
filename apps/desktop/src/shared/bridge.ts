@@ -125,7 +125,8 @@ export interface Bridge {
   openUrl(url: string): Promise<void>;
   /**
    * Opens text in the configured editor, uses the desktop viewer for media and reveals unknown
-   * files. The owner sees a message for a path that the session may not open (`files.mayOpen`).
+   * files. On Windows, the owner sees a message for a path on a network share that holds no
+   * folder of the session, and nothing opens.
    */
   openPath(sessionId: string, path: string): Promise<void>;
   /**

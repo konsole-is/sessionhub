@@ -10,15 +10,19 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { leadsToOtherShare } from '@sessionhub/daemon/folders';
 import { windowsLacks } from '../../../../test/platform.ts';
 import {
   browserAddress,
+  FOLDERS_TIMEOUT_MS,
   openInEditor,
   openInPlace,
   openPath,
   openTarget,
   projectReference,
 } from './open-path.ts';
+
+vi.mock('@sessionhub/daemon/folders', { spy: true });
 
 const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
@@ -145,48 +149,95 @@ describe('browserAddress', () => {
 describe('openPath', () => {
   const openers = () => ({ editor: vi.fn(), folder: vi.fn(), viewer: vi.fn(), refused: vi.fn() });
 
-  it('gives a refused path to no opener, and tells the owner why', async () => {
-    for (const path of [file('refused.png'), file('refused.md'), file('refused.exe'), dir]) {
+  /** A name of the same file that Windows reads as a path on a share. */
+  const onShare = (path: string) =>
+    process.platform === 'win32'
+      ? path.replace(/^(\w):/, (_, drive: string) => `\\\\localhost\\${drive}$`)
+      : `/${path}`;
+
+  it('gives a path on an unrelated share to no opener, and tells the owner why', async () => {
+    for (const local of [file('refused.png'), file('refused.md'), file('refused.exe'), dir]) {
       const { refused, ...open } = openers();
-      await openPath(path, async () => false, { ...open, refused }, 'win32');
+      const path = onShare(local);
+      await openPath(path, async () => [dir], { ...open, refused }, 'win32');
       for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
       expect(refused).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(path));
     }
   });
 
-  it('refuses the path when the daemon does not answer', async () => {
-    const { refused, ...open } = openers();
-    const mayOpen = () => Promise.reject(new Error('not connected'));
-    await openPath(file('unknown.png'), mayOpen, { ...open, refused }, 'win32');
-    for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
-    expect(refused).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('not connected'));
-  });
-
-  it('does not look at the path before the daemon allows it', async () => {
+  it('opens a file on a share that holds a trusted folder', async () => {
     const open = openers();
-    const path = join(dir, 'later.png');
-    const mayOpen = async () => {
-      file('later.png');
-      return true;
-    };
-    await openPath(path, mayOpen, open, 'win32');
+    const path = onShare(file('trusted.png'));
+    await openPath(path, async () => [onShare(dir)], open, 'win32');
     expect(open.viewer).toHaveBeenCalledExactlyOnceWith(realpathSync(path));
     expect(open.refused).not.toHaveBeenCalled();
   });
 
+  it('refuses the path when the daemon answers with an error', async () => {
+    const { refused, ...open } = openers();
+    const fail = () => Promise.reject(new Error('not connected'));
+    await openPath(file('unknown.png'), fail, { ...open, refused }, 'win32');
+    for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('not connected'));
+  });
+
+  it('refuses the path when the daemon does not answer in time', async () => {
+    vi.useFakeTimers();
+    try {
+      const { refused, ...open } = openers();
+      const silent = () => new Promise<string[]>(() => {});
+      const opening = openPath(file('silent.png'), silent, { ...open, refused }, 'win32');
+      await vi.advanceTimersByTimeAsync(FOLDERS_TIMEOUT_MS);
+      await opening;
+      for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
+      expect(refused).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('did not answer'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('checks the path as it is after the daemon answered', async () => {
+    vi.mocked(leadsToOtherShare).mockClear();
+    const open = openers();
+    const path = join(dir, 'later.png');
+    const trusted = async () => {
+      expect(leadsToOtherShare).not.toHaveBeenCalled();
+      file('later.png');
+      return [dir];
+    };
+    await openPath(path, trusted, open, 'win32');
+    expect(leadsToOtherShare).toHaveBeenCalledOnce();
+    expect(open.viewer).toHaveBeenCalledExactlyOnceWith(realpathSync(path));
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'refuses a folder that became a link to another share during the question',
+    async () => {
+      const { refused, ...open } = openers();
+      const swapped = join(dir, 'swapped');
+      const trusted = async () => {
+        symlinkSync('\\\\other.invalid\\team', swapped, 'dir');
+        return [dir];
+      };
+      await openPath(join(swapped, 'chart.png'), trusted, { ...open, refused });
+      for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
+      expect(refused).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each(['linux', 'darwin'] as const)('opens without a question on %s', async (platform) => {
     const open = openers();
-    const mayOpen = vi.fn(async () => false);
+    const trusted = vi.fn(async () => []);
     const picture = file('plain.png');
     const notes = file('plain.md');
     const program = file('plain.exe');
     for (const path of [picture, notes, program, join(dir, 'gone.png'), 'plain.png'])
-      await openPath(path, mayOpen, open, platform);
+      await openPath(path, trusted, open, platform);
     expect(open.viewer.mock.calls).toEqual([[realpathSync(picture)]]);
     expect(open.editor.mock.calls).toEqual([[realpathSync(notes)]]);
     expect(open.folder.mock.calls).toEqual([[realpathSync(program)]]);
     expect(open.refused).not.toHaveBeenCalled();
-    expect(mayOpen).not.toHaveBeenCalled();
+    expect(trusted).not.toHaveBeenCalled();
   });
 });
 

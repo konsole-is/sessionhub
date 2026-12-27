@@ -783,12 +783,13 @@ describe('daemon over its socket', () => {
     await expect(read(notes)).rejects.toThrow('UTF-8');
   });
 
-  it('refuses to open a path on a share of no session folder, on Windows only', async () => {
+  it('gives the folders for a click, with that of the saved copies only for a copy', async () => {
     const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
-    const mayOpen = (path: string) => client.request('files.mayOpen', { sessionId, path });
-    expect(await mayOpen('\\\\other.invalid\\team\\chart.png')).toBe(process.platform !== 'win32');
-    for (const path of [join(repo, 'restore.go'), home, join(home, 'gone.png')])
-      expect(await mayOpen(path)).toBe(true);
+    const trusted = async (path: string) =>
+      new Set(await client.request('files.trustedFolders', { sessionId, path }));
+    const { savedCopies } = paths;
+    expect(await trusted(join(home, 'chart.png'))).toEqual(new Set([repo]));
+    expect(await trusted(join(savedCopies, 's-1'))).toContain(savedCopies);
   });
 
   it('types a comment into the agent with a reference it can answer', async () => {

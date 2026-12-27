@@ -325,8 +325,9 @@ function OpenExternally({
   workspace: Workspace;
   path: string;
 }) {
+  const viewer = use(ViewerContext) ?? sessionId;
   return (
-    <Button size="sm" onClick={() => void bridge().openPath(sessionId, `${root}/${path}`)}>
+    <Button size="sm" onClick={() => void bridge().openPath(viewer, `${root}/${path}`)}>
       Open externally
     </Button>
   );

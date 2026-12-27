@@ -427,17 +427,18 @@ export class ChangesService {
   }
 
   /**
-   * Whether a click in the session may resolve or open the absolute path `path`: not when it
-   * leads to a network share that holds none of the session's folders. A path in `ownFolder`,
-   * a folder that sessionhub itself writes, can also be on the share of that folder.
+   * The folders that `leadsToOtherShare` needs for a click in the session on the absolute path
+   * `path`: those of the session, and `ownFolder`, a folder that sessionhub itself writes, when
+   * the path is in it. Each also with its symlinks resolved.
    */
-  async mayOpen(session: SessionRecord, path: string, ownFolder?: string): Promise<boolean> {
+  async trustedFolders(
+    session: SessionRecord,
+    path: string,
+    ownFolder?: string,
+  ): Promise<string[]> {
     const folders = (await this.roots(session)).map(({ root }) => root);
     if (ownFolder !== undefined && isBelow(ownFolder, path)) folders.push(ownFolder);
-    return !leadsToOtherShare(
-      path,
-      folders.flatMap((folder) => [folder, realPathOrSame(folder)]),
-    );
+    return folders.flatMap((folder) => [folder, realPathOrSame(folder)]);
   }
 
   /**
@@ -446,7 +447,8 @@ export class ChangesService {
    */
   async readOutside(session: SessionRecord, path: string): Promise<string> {
     if (!isAbsolute(path)) throw new RpcError('the path is not absolute', 'invalid');
-    const target = (await this.mayOpen(session, path)) ? realPathOrNull(path) : null;
+    const folders = await this.trustedFolders(session, path);
+    const target = leadsToOtherShare(path, folders) ? null : realPathOrNull(path);
     if (target === null) throw new RpcError(`cannot read ${path}`, 'not_found');
     return readText(target, path, true);
   }

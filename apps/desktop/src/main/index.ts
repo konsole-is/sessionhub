@@ -513,7 +513,7 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   handle(channels.openPath, (event, sessionId: string, path: string) =>
     openPath(
       path,
-      () => connection.request('files.mayOpen', { sessionId, path }, event.sender.id),
+      () => connection.request('files.trustedFolders', { sessionId, path }, event.sender.id),
       {
         editor: (path) => editFile(event.sender.id, path),
         folder: (path) => shell.showItemInFolder(path),

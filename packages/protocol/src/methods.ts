@@ -371,11 +371,11 @@ export interface Methods {
    */
   'files.readOutside': { params: { sessionId: string; path: string }; result: { content: string } };
   /**
-   * Whether the desktop may open the absolute path `path` for a click in a session. False only
-   * on Windows, for a path that leads to a network share that holds no folder of the session.
-   * It says nothing about whether the path exists.
+   * The folders whose network shares a click on the absolute path `path` in a session can reach:
+   * those of the session, and the folder of the saved copies for a path in it. The app itself
+   * compares the path with them, so that nothing can change between the check and the use.
    */
-  'files.mayOpen': { params: { sessionId: string; path: string }; result: boolean };
+  'files.trustedFolders': { params: { sessionId: string; path: string }; result: string[] };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
     params: {

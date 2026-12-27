@@ -459,6 +459,19 @@ describe('ChangesView', () => {
     },
   );
 
+  it('opens a file of a child session for the session that shows the changes', async () => {
+    installBridge({
+      'changes.get': () => changesView({ workspaces: [workspace({ sessionId: 'child' })] }),
+      'files.read': () => {
+        throw new RpcError('big.txt is too large to show', 'too_large');
+      },
+    });
+    const open = vi.spyOn(window.sessionhub!, 'openPath');
+    renderWithQueries(<ChangesView sessionId="s1" focus={{ path: 'big.txt', nonce: 1 }} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Open externally' }));
+    expect(open.mock.calls).toEqual([['s1', '/work/widgets-api/big.txt']]);
+  });
+
   it('keeps a rejected path out of the external file handler', async () => {
     installBridge({
       'changes.get': () => changesView(),
