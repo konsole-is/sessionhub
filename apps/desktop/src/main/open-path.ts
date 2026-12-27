@@ -121,19 +121,17 @@ function actionFor(
 
 /** What `openPath` does with a path. `refused` tells the owner why nothing opened. */
 export interface PathOpeners {
-  editor: (path: string) => Promise<void> | void;
+  /** Call `check` after the last wait, directly before the start. It throws for a refused path. */
+  editor: (path: string, check: () => void) => Promise<void> | void;
   folder: (path: string) => void;
   viewer: (path: string) => Promise<void> | void;
   refused: (reason: string) => void;
 }
 
-/** How long a click waits for the daemon before the path is refused. */
-export const FOLDERS_TIMEOUT_MS = 10_000;
-
 /**
  * Opens a path with the opener that `openTarget` gives it. A missing path opens nothing. On
  * Windows, a path that leads to a network share with none of the folders of `trustedFolders` is
- * refused, and so is each path when that call fails or takes longer than FOLDERS_TIMEOUT_MS.
+ * refused, and so is each path when that call fails.
  */
 export async function openPath(
   path: string,
@@ -142,34 +140,30 @@ export async function openPath(
   platform: NodeJS.Platform = process.platform,
 ): Promise<void> {
   if (typeof path !== 'string' || !isAbsolute(path)) return;
+  let folders: string[] = [];
   if (platform === 'win32') {
-    let folders: string[];
     try {
-      folders = await inTime(trustedFolders());
+      folders = await trustedFolders();
     } catch (error) {
       return open.refused(`sessionhub could not check ${path}. ${(error as Error).message}`);
     }
-    // Keep this directly before `openTarget`, which contacts the server of a share. An agent
-    // can replace a folder of the path with a link to a share during any wait between the two.
-    if (leadsToOtherShare(path, folders, platform))
-      return open.refused(`${path} is on a network share that holds no folder of this session.`);
   }
+  const refusal = (name: string) =>
+    leadsToOtherShare(name, folders, platform)
+      ? `${name} is on a network share that holds no folder of this session.`
+      : null;
+  // Keep this directly before `openTarget`, which contacts the server of a share. An agent
+  // can replace a folder of the path with a link to a share during any wait between the two.
+  const reason = refusal(path);
+  if (reason) return open.refused(reason);
   const target = openTarget(path);
-  if (target?.action === 'edit') await open.editor(target.path);
+  if (target?.action === 'edit')
+    await open.editor(target.path, () => {
+      const reason = refusal(target.path);
+      if (reason) throw new Error(reason);
+    });
   else if (target?.action === 'reveal') open.folder(target.path);
   else if (target?.action === 'open') await open.viewer(target.path);
-}
-
-async function inTime<T>(answer: Promise<T>): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error('The daemon did not answer.')), FOLDERS_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([answer, late]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /**
@@ -206,12 +200,15 @@ export async function openInPlace(
   await open.browser(address);
 }
 
+/** Rejects with the error of `check`, which runs after the wait for `pathReady`. */
 export async function openInEditor(
   editor: string,
   path: string,
   pathReady: Promise<void>,
   line = 1,
+  check: () => void = () => {},
 ): Promise<void> {
   await pathReady;
+  check();
   await launchEditor(editor, path, line, dirname(path), process.env);
 }

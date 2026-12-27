@@ -7,6 +7,7 @@ import type {
   MethodName,
   NotificationName,
   ParamsOf,
+  RequestOptions,
   ResultOf,
   RpcClient,
 } from '@sessionhub/protocol';
@@ -112,12 +113,14 @@ export class DaemonConnection extends EventEmitter<{
 
   /**
    * Sends one request for the window `windowId`. A terminal detach reaches the daemon
-   * only when no other pane holds that terminal.
+   * only when no other pane holds that terminal. `options` does not apply to
+   * `terminals.attach` and `terminals.replay`.
    */
   async request<M extends MethodName>(
     method: M,
     params: ParamsOf<M>,
     windowId: number,
+    options?: RequestOptions,
   ): Promise<ResultOf<M>> {
     if (!this.client)
       throw new RpcError('sessionhub is not connected to its daemon', 'disconnected');
@@ -132,7 +135,7 @@ export class DaemonConnection extends EventEmitter<{
       if (!(result as ResultOf<'terminals.replay'>).replayId) this.replays.delete(replayId);
       return result;
     }
-    if (method !== 'terminals.attach') return this.client.request(method, params);
+    if (method !== 'terminals.attach') return this.client.request(method, params, options);
     // Counted before it is sent, so that a detach of another pane in the meantime
     // does not detach the terminal under this one.
     const { terminalId } = params as ParamsOf<'terminals.attach'>;

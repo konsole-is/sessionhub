@@ -497,13 +497,13 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   handle(channels.openUrl, async (_event, url: string) => {
     if (/^https?:\/\//.test(url)) await shell.openExternal(url);
   });
-  const startEditor = async (page: number, path: string, line?: number) => {
+  const startEditor = async (page: number, path: string, line?: number, check?: () => void) => {
     const { editor } = await connection.request('config.get', {}, page);
-    await openInEditor(editor, path, pathReady, line);
+    await openInEditor(editor, path, pathReady, line, check);
   };
-  const editFile = async (page: number, path: string) => {
+  const editFile = async (page: number, path: string, check: () => void) => {
     try {
-      await startEditor(page, path);
+      await startEditor(page, path, undefined, check);
     } catch (error) {
       dialog.showErrorBox('Could not open the editor', String(error));
     }
@@ -513,9 +513,12 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   handle(channels.openPath, (event, sessionId: string, path: string) =>
     openPath(
       path,
-      () => connection.request('files.trustedFolders', { sessionId, path }, event.sender.id),
+      () =>
+        connection.request('files.trustedFolders', { sessionId, path }, event.sender.id, {
+          timeoutMs: 10_000,
+        }),
       {
-        editor: (path) => editFile(event.sender.id, path),
+        editor: (path, check) => editFile(event.sender.id, path, check),
         folder: (path) => shell.showItemInFolder(path),
         viewer: async (path) => void (await shell.openPath(path)),
         refused: (reason) => dialog.showErrorBox('Could not open the path', reason),
