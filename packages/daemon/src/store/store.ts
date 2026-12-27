@@ -73,6 +73,11 @@ export interface HostFix {
   reopenedAt: number | null;
 }
 
+interface OpenQuestion {
+  text: string;
+  at: number;
+}
+
 /** A question of a session that a reply of the owner on the code host can answer. */
 export interface AnswerableQuestion {
   text: string;
@@ -1066,7 +1071,7 @@ export class Store {
   }
 
   /** The fixes of every item, by item key. */
-  hostFixes(): ReadonlyMap<string, readonly HostFix[]> {
+  hostFixes(): ReadonlyMap<string, readonly Readonly<HostFix>[]> {
     return this.cache.read('host_fixes', 'hostFixes', () => {
       const fixes = new Map<string, HostFix[]>();
       for (const row of this.db
@@ -1171,15 +1176,18 @@ export class Store {
    * waited when auto-fix was turned on.
    */
   hostSends(skipped = false): ReadonlyMap<string, ReadonlySet<string>> {
-    return this.cache.read('host_sends', `hostSends ${skipped}`, () => {
-      const sends = new Map<string, Set<string>>();
-      const sql = `SELECT key, entry_id FROM host_sends${skipped ? '' : ' WHERE skipped = 0'}`;
+    const sends = this.cache.read('host_sends', 'hostSends', () => {
+      const all = new Map<string, Set<string>>();
+      const sent = new Map<string, Set<string>>();
+      const sql = 'SELECT key, entry_id, skipped FROM host_sends';
       for (const row of this.db.prepare(sql).all() as Row[]) {
         const key = row.key as string;
-        sends.set(key, (sends.get(key) ?? new Set()).add(row.entry_id as string));
+        for (const sets of row.skipped === 0 ? [all, sent] : [all])
+          sets.set(key, (sets.get(key) ?? new Set()).add(row.entry_id as string));
       }
-      return sends;
+      return { all, sent };
     });
+    return skipped ? sends.all : sends.sent;
   }
 
   /** The ref is a review thread, comment or review id, or "conflict". */
@@ -1287,26 +1295,8 @@ export class Store {
   }
 
   /** The open and closed questions whose asker is known, by item key and then by ref. */
-  answerableQuestions(): ReadonlyMap<string, ReadonlyMap<string, AnswerableQuestion>> {
-    return this.cache.read('host_questions', 'answerableQuestions', () => {
-      const questions = new Map<string, Map<string, AnswerableQuestion>>();
-      // A question from before the column can be private, so its answer must not start a fix.
-      for (const row of this.db
-        .prepare('SELECT * FROM host_questions WHERE session_id IS NOT NULL')
-        .all() as Row[]) {
-        const key = row.key as string;
-        const item = questions.get(key) ?? new Map<string, AnswerableQuestion>();
-        item.set(row.ref as string, {
-          text: row.question as string,
-          sessionId: row.session_id as string,
-          privateId: (row.comment_id as number) < 0 ? (row.comment_id as number) : null,
-          from: (row.answers_from ?? row.asked_at) as number,
-          closedAt: (row.closed_at as number | null) ?? null,
-        });
-        questions.set(key, item);
-      }
-      return questions;
-    });
+  answerableQuestions(): ReadonlyMap<string, ReadonlyMap<string, Readonly<AnswerableQuestion>>> {
+    return this.questions().answerable;
   }
 
   clearHostQuestion(key: string, ref: string): void {
@@ -1314,18 +1304,36 @@ export class Store {
   }
 
   /** The open questions of the sessions, by item key and then by ref. */
-  hostQuestions(): ReadonlyMap<string, ReadonlyMap<string, { text: string; at: number }>> {
-    return this.cache.read('host_questions', 'hostQuestions', () => {
-      const questions = new Map<string, Map<string, { text: string; at: number }>>();
-      for (const row of this.db
-        .prepare('SELECT * FROM host_questions WHERE closed_at IS NULL')
-        .all() as Row[]) {
+  hostQuestions(): ReadonlyMap<string, ReadonlyMap<string, Readonly<OpenQuestion>>> {
+    return this.questions().open;
+  }
+
+  private questions() {
+    return this.cache.read('host_questions', 'questions', () => {
+      const open = new Map<string, Map<string, OpenQuestion>>();
+      const answerable = new Map<string, Map<string, AnswerableQuestion>>();
+      for (const row of this.db.prepare('SELECT * FROM host_questions').all() as Row[]) {
         const key = row.key as string;
-        const item = questions.get(key) ?? new Map<string, { text: string; at: number }>();
-        item.set(row.ref as string, { text: row.question as string, at: row.asked_at as number });
-        questions.set(key, item);
+        const ref = row.ref as string;
+        const text = row.question as string;
+        const closedAt = (row.closed_at as number | null) ?? null;
+        if (closedAt === null) {
+          const item = open.get(key) ?? new Map<string, OpenQuestion>();
+          open.set(key, item.set(ref, { text, at: row.asked_at as number }));
+        }
+        // A question from before the column can be private, so its answer must not start a fix.
+        if (row.session_id === null) continue;
+        const item = answerable.get(key) ?? new Map<string, AnswerableQuestion>();
+        const asked = {
+          text,
+          sessionId: row.session_id as string,
+          privateId: (row.comment_id as number) < 0 ? (row.comment_id as number) : null,
+          from: (row.answers_from ?? row.asked_at) as number,
+          closedAt,
+        };
+        answerable.set(key, item.set(ref, asked));
       }
-      return questions;
+      return { open, answerable };
     });
   }
 

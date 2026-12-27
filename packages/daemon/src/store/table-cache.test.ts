@@ -126,6 +126,12 @@ describe('TableCache', () => {
     expect(() => row.tags.push('more')).toThrow(TypeError);
   });
 
+  it('refuses a change of a value in a read that callers share', () => {
+    const read = () => cache.read('people', 'map', () => new Map([['a', [{ tag: 'one' }]]]));
+    expect(() => read().get('a')!.push({ tag: 'more' })).toThrow(TypeError);
+    expect(() => (read().get('a')![0]!.tag = 'other')).toThrow(TypeError);
+  });
+
   it('refuses to keep a read of a table that it does not watch', () => {
     expect(() => cache.read('other', 'other', () => 1)).toThrow(/does not watch the table other/);
   });

@@ -50,7 +50,7 @@ export class TableCache {
     this.checkVersion();
     const kept = this.values.get(name);
     if (kept) return kept.value as T;
-    const value = read();
+    const value = deepFreeze(read());
     this.values.set(name, { table, value });
     return value;
   }
@@ -122,6 +122,7 @@ export class TableCache {
 
 function deepFreeze<T>(value: T): T {
   if (typeof value !== 'object' || value === null) return value;
-  for (const child of Object.values(value)) deepFreeze(child);
+  const children = value instanceof Map ? value.values() : Object.values(value);
+  for (const child of children) deepFreeze(child);
   return Object.freeze(value);
 }

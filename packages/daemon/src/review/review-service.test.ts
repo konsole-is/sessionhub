@@ -1374,7 +1374,7 @@ describe('ReviewService with many items', () => {
     ['the alerts', (reviews: ReviewService) => reviews.ownedWaiting()],
     ['auto-fix', (reviews: ReviewService) => reviews.autoFixDue()],
     ['the Git tab', (reviews: ReviewService) => reviews.gitView('s')],
-  ])('reads no table once per item for %s', async (_, pass) => {
+  ])('reads each table of feedback once for %s', async (_, pass) => {
     const { store, reviews } = await manyItems();
     expect(reviews.ownedWaiting()).toHaveLength(KEYS.length);
     store.recordHostFix(KEYS[0]!, 'fixed', null, 1);
@@ -1386,9 +1386,13 @@ describe('ReviewService with many items', () => {
     store.updateSession('s', { state: 'idle', attention: null });
     const prepare = vi.spyOn(store.db, 'prepare');
     pass(reviews, store);
-    const runs = Map.groupBy(prepare.mock.calls, ([sql]) => sql);
-    expect(runs.size).toBeGreaterThan(0);
-    for (const [sql, calls] of runs) expect(calls.length, sql).toBeLessThan(KEYS.length);
+    const runs = prepare.mock.calls.map(([sql]) => sql);
+    for (const table of ['item_marks', 'fixes', 'sends', 'discussions', 'questions']) {
+      const reads = runs.filter((sql) => sql.includes(`FROM host_${table}`));
+      expect(reads, table).toHaveLength(1);
+    }
+    for (const [sql, calls] of Map.groupBy(runs, (each) => each))
+      expect(calls.length, sql).toBeLessThan(KEYS.length);
   });
 
   it('gives the current feedback right after each write', async () => {
