@@ -4243,10 +4243,15 @@ it.each([
       text: 'More detail.',
       resolved: false,
     });
+    const later = { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: Date.now() + 1 };
+    writeGeminiTurns(file, [prompt, finalAnswer, later]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'More detail.']);
     writeGeminiTurns(file, [
       prompt,
       finalAnswer,
       { ...prompt, content: '<USER_REQUEST>Add detail</USER_REQUEST>' },
+      later,
     ]);
     await a.status('a');
     expect(messages()).toEqual(['Explain.', 'Final answer.', 'More detail.']);

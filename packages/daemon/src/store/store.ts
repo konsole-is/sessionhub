@@ -2004,13 +2004,7 @@ export class Store {
         );
       } else {
         // A cancellation or a direct reply can arrive before its prompt appears in the transcript.
-        const reversible =
-          !answered || (reply.nextPromptAt === undefined && reply.possibleReplyAt !== undefined);
-        this.setRecoveredGeminiReply(
-          sessionId,
-          reversible ? { ...reply, withdrawn: true } : null,
-          messageId,
-        );
+        this.setRecoveredGeminiReply(sessionId, { ...reply, withdrawn: true });
         this.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
         if (commentId < 0 && !answered && !reply.answeredDirectly)
           this.db

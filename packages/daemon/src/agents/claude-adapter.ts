@@ -1449,7 +1449,6 @@ export function recoverGeminiReplies(
               null,
               true,
             ) || result.saved;
-        else if (!latest) store.setRecoveredGeminiReply(session.id, null, previous.messageId);
       } else if (previous.withdrawn) {
         const request = store.getMessage(previous.requestId);
         if (!request || store.getThread(request.threadId)?.sessionId !== session.id) {
