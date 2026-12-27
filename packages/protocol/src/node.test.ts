@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   chmodSync,
   symlinkSync,
@@ -18,6 +19,7 @@ import {
   cliCommandFromEnv,
   daemonEnv,
   isPipe,
+  macProcessIds,
   macProcessInfo,
   resolvePaths,
   shellQuote,
@@ -31,6 +33,22 @@ it.runIf(process.platform === 'darwin')(
     const started = Number(info?.started) / 1000;
     expect(started).toBeGreaterThan(Date.now() - process.uptime() * 1000 - 10_000);
     expect(started).toBeLessThanOrEqual(Date.now() + 1);
+  },
+);
+
+it.runIf(process.platform === 'darwin')(
+  'lists this process, its parent and a child that just started on macOS',
+  async () => {
+    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()']);
+    try {
+      await once(child, 'spawn');
+      const ids = macProcessIds();
+      expect(ids).toEqual(expect.arrayContaining([process.pid, process.ppid, child.pid]));
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(macProcessInfo(child.pid!)).toMatchObject({ ppid: process.pid, zombie: false });
+    } finally {
+      child.kill();
+    }
   },
 );
 

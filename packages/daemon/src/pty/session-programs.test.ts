@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { windowsProgramRuns, windowsProgramsAtStop } from '@sessionhub/protocol/windows';
-import { macProcessInfo, macProcessVariable, watchMacForks } from '@sessionhub/protocol/node';
+import {
+  macProcessIds,
+  macProcessInfo,
+  macProcessVariable,
+  watchMacForks,
+} from '@sessionhub/protocol/node';
 import * as processList from './background-commands.ts';
 import { ProcessFamily, trackSessionPrograms } from './session-programs.ts';
 
@@ -42,10 +47,25 @@ vi.mock('node:child_process', async (original) => ({
 }));
 
 vi.mock('@sessionhub/protocol/node', () => ({
+  macProcessIds: vi.fn(() => programs.map((row) => row.pid)),
   macProcessInfo: vi.fn((pid: number) => programs.find((row) => row.pid === pid)),
   macProcessVariable: vi.fn(() => 'SESSIONHUB_PROCESS_OWNER=own'),
   watchMacForks: vi.fn(),
 }));
+
+const ids = (...rows: { pid: number }[]) => rows.map((row) => row.pid);
+
+/** Each scan returns the next list. The last list also answers every later scan. */
+function mockUnixScans(...scans: processList.ProcessRow[][]) {
+  const last = scans.pop()!;
+  const read = vi.spyOn(processList, 'readProcesses');
+  for (const rows of scans) {
+    read.mockResolvedValueOnce(rows);
+    vi.mocked(macProcessIds).mockReturnValueOnce(ids(...rows));
+  }
+  read.mockResolvedValue(last);
+  vi.mocked(macProcessIds).mockReturnValue(ids(...last));
+}
 
 const platform = process.platform;
 beforeEach(() => {
@@ -55,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.mocked(readFileSync).mockReset();
+  vi.mocked(macProcessIds).mockReset();
   vi.mocked(macProcessInfo).mockReset();
   vi.mocked(macProcessVariable).mockReset();
   vi.mocked(watchMacForks).mockReset();
@@ -88,11 +109,7 @@ it.each(['linux', 'darwin', 'win32'])(
         return '101 (replacement) S ' + '0 '.repeat(18) + replacement.started;
       return Buffer.alloc(0);
     });
-    vi.spyOn(processList, 'readProcesses')
-      .mockResolvedValueOnce([self, parent, child])
-      .mockResolvedValueOnce([self, orphan])
-      .mockResolvedValueOnce([self, orphan])
-      .mockResolvedValue([self]);
+    mockUnixScans([self, parent, child], [self, orphan], [self, orphan], [self]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
     const family = new ProcessFamily();
     const stop = await trackSessionPrograms('own', [], family);
@@ -134,11 +151,7 @@ it.each([
     programs.push(replacement);
     vi.mocked(macProcessVariable).mockReturnValue(undefined);
     vi.spyOn(processList, 'linuxProcess').mockReturnValue(replacement);
-    vi.spyOn(processList, 'readProcesses')
-      .mockResolvedValueOnce([self, replacement])
-      .mockResolvedValueOnce([self, replacement])
-      .mockResolvedValueOnce([self, replacement])
-      .mockResolvedValue([self]);
+    mockUnixScans([self, replacement], [self, replacement], [self, replacement], [self]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
     const family = new ProcessFamily();
     if (tab === 'closed') family.closedShells.set(shell.pid, shell.started);
@@ -197,16 +210,12 @@ it.each(['linux', 'darwin'])(
       [older, child, parent].find((row) => row.pid === pid),
     );
     vi.mocked(macProcessVariable).mockReturnValue(undefined);
-    const read = vi.spyOn(processList, 'readProcesses');
-    read.mockResolvedValueOnce([self, older, child, parent]);
+    mockUnixScans([self, older, child, parent]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
     const stop = await trackSessionPrograms('own', [parent], new ProcessFamily());
     older.ppid = 1;
     child.ppid = 1;
-    read
-      .mockResolvedValueOnce([self, older, child])
-      .mockResolvedValueOnce([self, older, child])
-      .mockResolvedValue([self]);
+    mockUnixScans([self, older, child], [self, older, child], [self]);
     await stop();
     expect(signal.mock.calls).toEqual([[child.pid, 'SIGTERM']]);
   },
@@ -291,14 +300,27 @@ it('checks for exit after the final wait before reporting a timeout', async () =
   expect(programs).toEqual([daemon]);
 });
 
-it('rejects a partial macOS process list after ps fails', async () => {
+it('tracks macOS programs when ps fails', async () => {
   Object.defineProperty(process, 'platform', { value: 'darwin' });
-  const read = vi.spyOn(processList, 'readProcesses');
-  await expect(trackSessionPrograms('own', [], new ProcessFamily())).rejects.toThrow(
-    'Could not list processes',
-  );
-  expect(read).toHaveBeenCalledTimes(2);
+  await expect(processList.readProcesses()).resolves.toEqual([]);
+  const family = new ProcessFamily();
+  await trackSessionPrograms('own', [], family);
+  expect([...family.known]).toEqual([[launcher.pid, launcher.started]]);
 });
+
+it.each([[[]], [[launcher.pid]]])(
+  'rejects a macOS process list without the daemon (%j)',
+  async (list) => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    vi.mocked(macProcessIds).mockClear().mockReturnValue(list);
+    const family = new ProcessFamily();
+    await expect(trackSessionPrograms('own', [], family)).rejects.toThrow(
+      'Could not list processes',
+    );
+    expect(macProcessIds).toHaveBeenCalledTimes(2);
+    expect(family.known.size).toBe(0);
+  },
+);
 
 it('discards an incomplete macOS scan and tracks only the fresh result', async () => {
   Object.defineProperty(process, 'platform', { value: 'darwin' });
@@ -306,9 +328,7 @@ it('discards an incomplete macOS scan and tracks only the fresh result', async (
   const stale = { ...launcher, pgid: 2, tpgid: 2 };
   const child = { ...stale, pid: 102 };
   programs.push(child);
-  vi.spyOn(processList, 'readProcesses')
-    .mockResolvedValueOnce([stale])
-    .mockResolvedValueOnce([self, child]);
+  vi.mocked(macProcessIds).mockReturnValueOnce(ids(stale)).mockReturnValueOnce(ids(self, child));
   const family = new ProcessFamily();
   await trackSessionPrograms('own', [], family);
   expect([...family.known]).toEqual([[child.pid, child.started]]);
@@ -318,12 +338,12 @@ it('rechecks an empty Unix scan when the parent exits as its child starts', asyn
   Object.defineProperty(process, 'platform', { value: 'darwin' });
   const self = { ...daemon, pgid: 1, tpgid: 1 };
   const child = { ...launcher, pgid: 2, tpgid: 2 };
-  vi.spyOn(processList, 'readProcesses')
-    .mockResolvedValueOnce([self])
-    .mockResolvedValueOnce([self])
-    .mockResolvedValueOnce([self, child])
-    .mockResolvedValueOnce([self, child])
-    .mockResolvedValue([self]);
+  vi.mocked(macProcessIds)
+    .mockReturnValueOnce(ids(self))
+    .mockReturnValueOnce(ids(self))
+    .mockReturnValueOnce(ids(self, child))
+    .mockReturnValueOnce(ids(self, child))
+    .mockReturnValue(ids(self));
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
   const stop = await trackSessionPrograms('own', [], new ProcessFamily());
   await stop();
@@ -334,13 +354,13 @@ it('attempts termination even when a slow process scan takes the entire timeout'
   Object.defineProperty(process, 'platform', { value: 'darwin' });
   const self = { ...daemon, pgid: 1, tpgid: 1 };
   const child = { ...launcher, pgid: 2, tpgid: 2 };
-  vi.spyOn(processList, 'readProcesses')
-    .mockResolvedValueOnce([self, child])
-    .mockResolvedValueOnce([self, child])
-    .mockResolvedValueOnce([self, child])
-    .mockResolvedValueOnce([self, child])
-    .mockResolvedValueOnce([self, child])
-    .mockResolvedValue([self]);
+  vi.mocked(macProcessIds)
+    .mockReturnValueOnce(ids(self, child))
+    .mockReturnValueOnce(ids(self, child))
+    .mockReturnValueOnce(ids(self, child))
+    .mockReturnValueOnce(ids(self, child))
+    .mockReturnValueOnce(ids(self, child))
+    .mockReturnValue(ids(self));
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
   const stop = await trackSessionPrograms('own', [launcher], new ProcessFamily());
   vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(2100);
@@ -355,9 +375,9 @@ it('accepts a Unix exit during the last scan at the timeout', async () => {
   Object.defineProperty(process, 'platform', { value: 'darwin' });
   const self = { ...daemon, pgid: 1, tpgid: 1 };
   const child = { ...launcher, pgid: 2, tpgid: 2 };
-  const read = vi.spyOn(processList, 'readProcesses');
-  for (let i = 0; i < 6; i++) read.mockResolvedValueOnce([self, child]);
-  read.mockResolvedValue([self]);
+  const read = vi.mocked(macProcessIds);
+  for (let i = 0; i < 6; i++) read.mockReturnValueOnce(ids(self, child));
+  read.mockReturnValue(ids(self));
   vi.spyOn(process, 'kill').mockReturnValue(true);
   const stop = await trackSessionPrograms('own', [launcher], new ProcessFamily());
   vi.spyOn(performance, 'now')
@@ -419,11 +439,11 @@ it.each([1, 2, 3, 4])(
     vi.mocked(macProcessVariable)
       .mockReturnValueOnce('SESSIONHUB_PROCESS_OWNER=own')
       .mockReturnValue(undefined);
-    vi.spyOn(processList, 'readProcesses')
-      .mockResolvedValueOnce([self, child])
-      .mockResolvedValueOnce([self, child])
-      .mockResolvedValueOnce([self, child])
-      .mockResolvedValue([self]);
+    vi.mocked(macProcessIds)
+      .mockReturnValueOnce(ids(self, child))
+      .mockReturnValueOnce(ids(self, child))
+      .mockReturnValueOnce(ids(self, child))
+      .mockReturnValue(ids(self));
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
     const stop = await trackSessionPrograms('own', [], new ProcessFamily());
     await stop();
@@ -441,13 +461,13 @@ it('remembers a child first seen while checking the launcher before a signal', a
   vi.mocked(macProcessVariable).mockImplementation((pid) =>
     pid === parent.pid ? 'SESSIONHUB_PROCESS_OWNER=own' : undefined,
   );
-  vi.spyOn(processList, 'readProcesses')
-    .mockResolvedValueOnce([self, parent])
-    .mockResolvedValueOnce([self, parent])
-    .mockResolvedValueOnce([self, parent, worker])
-    .mockResolvedValueOnce([self, orphan])
-    .mockResolvedValueOnce([self, orphan])
-    .mockResolvedValue([self]);
+  vi.mocked(macProcessIds)
+    .mockReturnValueOnce(ids(self, parent))
+    .mockReturnValueOnce(ids(self, parent))
+    .mockReturnValueOnce(ids(self, parent, worker))
+    .mockReturnValueOnce(ids(self, orphan))
+    .mockReturnValueOnce(ids(self, orphan))
+    .mockReturnValue(ids(self));
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
   const stop = await trackSessionPrograms('own', [], new ProcessFamily());
   await stop();
@@ -462,14 +482,14 @@ it('tracks an orphan by its original macOS parent and ignores a different parent
   const other = { ...orphan, pid: 103, uniqueId: 58n, parentId: 56n };
   vi.mocked(macProcessVariable).mockReturnValue(undefined);
   programs.splice(1, 1, parent);
-  const read = vi.spyOn(processList, 'readProcesses').mockResolvedValueOnce([self, parent]);
+  const read = vi.mocked(macProcessIds).mockReturnValueOnce(ids(self, parent));
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
   const stop = await trackSessionPrograms('own', [parent], new ProcessFamily());
   programs.splice(1, 1, orphan, other);
   read
-    .mockResolvedValueOnce([self, orphan, other])
-    .mockResolvedValueOnce([self, orphan, other])
-    .mockResolvedValue([self, other]);
+    .mockReturnValueOnce(ids(self, orphan, other))
+    .mockReturnValueOnce(ids(self, orphan, other))
+    .mockReturnValue(ids(self, other));
   await stop();
   expect(signal.mock.calls).toEqual([[orphan.pid, 'SIGTERM']]);
 });
@@ -493,11 +513,11 @@ it('retains a macOS launcher observed between shell startup and Stop', async () 
   programs.splice(2, 1, replacement);
   fork(intermediate.pid, shell.uniqueId);
   programs.splice(2, 1, orphan, other);
-  vi.spyOn(processList, 'readProcesses')
-    .mockResolvedValueOnce([self, shell, orphan, other])
-    .mockResolvedValueOnce([self, orphan, other])
-    .mockResolvedValueOnce([self, orphan, other])
-    .mockResolvedValue([self, other]);
+  vi.mocked(macProcessIds)
+    .mockReturnValueOnce(ids(self, shell, orphan, other))
+    .mockReturnValueOnce(ids(self, orphan, other))
+    .mockReturnValueOnce(ids(self, orphan, other))
+    .mockReturnValue(ids(self, other));
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
   const stop = await trackSessionPrograms('own', [shell], family);
   await stop();
@@ -511,7 +531,7 @@ it('shares a fresh process list across concurrent stops on macOS', async () => {
   const self = { ...daemon, pgid: 1, tpgid: 1 };
   const other = { ...launcher, pgid: 2, tpgid: 2 };
   vi.mocked(macProcessVariable).mockClear();
-  const read = vi.spyOn(processList, 'readProcesses').mockResolvedValue([self, other]);
+  const read = vi.mocked(macProcessIds).mockReturnValue(ids(self, other));
   const stops = await Promise.all(
     Array.from({ length: 100 }, (_, id) =>
       trackSessionPrograms(String(id), [], new ProcessFamily()),

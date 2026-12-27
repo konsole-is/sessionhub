@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RpcError } from '@sessionhub/protocol';
-import { macProcessInfo, macProcessVariable, watchMacForks } from '@sessionhub/protocol/node';
+import {
+  macProcessIds,
+  macProcessInfo,
+  macProcessVariable,
+  watchMacForks,
+} from '@sessionhub/protocol/node';
 import {
   endWindowsProgram,
   windowsProcessEnvironment,
@@ -27,12 +32,11 @@ type Program = Pick<ProcessRow, 'pid' | 'ppid' | 'started' | 'zombie'> & {
 
 async function processesAtStop(): Promise<Program[]> {
   if (process.platform === 'win32') return windowsProgramsAtStop();
-  const rows = await readProcesses();
-  if (process.platform !== 'darwin') return rows;
-  // macOS ps rounds start times to seconds. A PID can be reused within that second.
-  return rows.flatMap((row) => {
-    const info = macProcessInfo(row.pid);
-    return info ? [{ ...row, ...info }] : [];
+  if (process.platform !== 'darwin') return readProcesses();
+  // On a slow Mac, ps can run into its time limit, and Stop would fail without a list.
+  return macProcessIds().flatMap((pid) => {
+    const info = macProcessInfo(pid);
+    return info ? [{ pid, ...info }] : [];
   });
 }
 
@@ -68,7 +72,7 @@ export function currentStart(pid: number) {
 }
 
 function nextScan() {
-  // A bulk archive can exhaust file descriptors with one ps per session. Only share a
+  // A bulk archive would otherwise read every process once per session. Only share a
   // scan that has not started yet, so it includes programs launched before the request.
   if (!queuedScan) {
     queuedScan = lastScan.then(() => {
