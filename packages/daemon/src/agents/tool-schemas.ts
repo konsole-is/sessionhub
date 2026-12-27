@@ -174,6 +174,12 @@ const spawnSession = z.object({
       'The first message for the new session. It must not be a single lowercase word, must be at most 100 KB, and must not start with "-" unless the agent has a prompt template with "--".',
     ),
   title: z.string().optional().describe('A short task name, not a branch name.'),
+  agent: z
+    .string()
+    .optional()
+    .describe(
+      'The agent that runs the new session, by its name in the sessionhub configuration, such as "claude" or "codex". Leave it out to use the same agent as your own session. Name another one only when the owner asks for it or the task needs it.',
+    ),
   model: z
     .string()
     .optional()

@@ -3800,6 +3800,69 @@ describe('daemon over its socket', () => {
       expect(await agentArgs(child.id)).toContain(`args: ${JSON.stringify(['Build the page.'])}`);
     });
 
+    describe('the agent of a session that another agent starts', () => {
+      const agents = () => ({
+        ...fakeWithModel(),
+        other: { ...fakeWithModel().fake, defaultModel: 'sonnet' },
+        third: fakeWithModel().fake,
+      });
+      const spawn = (caller: string, args: object, tool = 'spawn_session') =>
+        client.request('mcp.call', {
+          caller: { sessionEnv: caller, parentPid: 0 },
+          tool,
+          args: { cwd: repo, prompt: 'Build the page.', ...args },
+        });
+      const started = (text: string) =>
+        daemon.store.getSession(/Started session (\S+) /.exec(text)![1]!)!;
+
+      it('is the agent of the caller, not the default agent', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        const { text } = await spawn(parent.id, {});
+        expect(started(text)).toMatchObject({ agent: 'other', model: 'sonnet' });
+        expect(text).toContain('with other');
+      });
+
+      it.each(['parent', 'root'])(
+        'is the agent of the caller for a %s sibling',
+        async (placement) => {
+          await setConfig({ agents: agents() });
+          const parent = await client.request('sessions.create', { cwd: repo });
+          const caller = await client.request('sessions.create', {
+            cwd: repo,
+            agent: 'other',
+            parentId: parent.id,
+          });
+          const { text } = await spawn(caller.id, { placement }, 'spawn_sibling_session');
+          expect(started(text).agent).toBe('other');
+        },
+      );
+
+      it('is the agent that the caller names', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        const { text } = await spawn(parent.id, { agent: 'third' });
+        expect(started(text)).toMatchObject({ agent: 'third', model: null });
+      });
+
+      it('is the default agent when the configuration no longer has that of the caller', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        await setConfig({ agents: fakeWithModel() });
+        const { text } = await spawn(parent.id, {});
+        expect(started(text).agent).toBe('fake');
+      });
+
+      it('names the configured agents when the caller asks for an unknown one', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo });
+        await expect(spawn(parent.id, { agent: 'missing' })).rejects.toThrow(
+          /missing.*fake, other, third/,
+        );
+        expect(daemon.store.childrenOf(parent.id)).toEqual([]);
+      });
+    });
+
     it('passes the model as one argument that the shell never reads', async () => {
       await setConfig({ agents: fakeWithModel() });
       const marker = join(home, 'marker');
