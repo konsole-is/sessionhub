@@ -246,8 +246,8 @@ export interface CodeHost extends HostLinks {
    * not, and changes nothing then.
    */
   updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void>;
-  /** Posts `body` as a new comment on the pull request or issue `ref`, and resolves with its id. */
-  addComment(ref: ItemRef, body: string): Promise<string>;
+  /** Returns the new PR or issue comment ID. Throw in beforeSubmit to cancel after lookup, before the write. */
+  addComment(ref: ItemRef, body: string, beforeSubmit?: () => void): Promise<string>;
   /** As `findOwnReply`, for the comments on the pull request `ref` itself. */
   findOwnComment(
     ref: ItemRef,

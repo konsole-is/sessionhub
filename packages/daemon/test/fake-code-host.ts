@@ -122,7 +122,8 @@ export class FakeCodeHost implements CodeHost {
   }
   /** The writes that the daemon sent, in order. */
   readonly writes: string[] = [];
-  async addComment(ref: ItemRef, body: string): Promise<string> {
+  async addComment(ref: ItemRef, body: string, beforeSubmit?: () => void): Promise<string> {
+    beforeSubmit?.();
     return this.post('IC_posted', `comment ${itemKey(ref)}: ${body}`);
   }
   /** The log of each check, by log id. A missing id rejects as a failed download. */

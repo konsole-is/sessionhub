@@ -287,8 +287,9 @@ export class GithubHost implements CodeHost {
     return item;
   }
 
-  async addComment(ref: ItemRef, body: string): Promise<string> {
+  async addComment(ref: ItemRef, body: string, beforeSubmit?: () => void): Promise<string> {
     const item = await this.itemNode(ref);
+    beforeSubmit?.();
     const data = (await this.graphql(
       `mutation($subject: ID!, $body: String!) { addComment(input: { subjectId: $subject, body: $body }) { commentEdge { node { id } } } }`,
       { subject: item.id, body },

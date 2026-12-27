@@ -10,6 +10,7 @@ import { connectToDaemon } from '@sessionhub/protocol/node';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
+import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, isAlive, testDaemonPaths } from '../../test/helpers.ts';
@@ -3273,5 +3274,72 @@ it.each([true, false])(
     await stop('a');
     expect(messages()).toEqual(['Explain.', 'Sent directly.']);
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);
+
+it('withdraws earlier progress after a delayed Gemini Stop while the transcript is missing', async () => {
+  const a = await start();
+  await a.status('a');
+  const first = pendingGeminiComment(a.id);
+  const second = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [first.prompt, progress, second.prompt, finalAnswer]);
+  await a.status('fork');
+  await a.status('a');
+  expect(first.messages()).toEqual(['Explain.', 'Investigating.']);
+  expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
+  rmSync(file);
+  await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1101);
+  writeGeminiTurns(file, [first.prompt, progress, second.prompt, finalAnswer]);
+  await a.status('a');
+  expect(first.messages()).toEqual(['Explain.']);
+  expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
+  expect(daemon.store.requestsAwaitingAgent(a.id).map((m) => m.id)).toEqual([first.ownerId]);
+});
+
+it.each(['lookup failed', 'reply changed', 'posted'])(
+  'checks the selected reply before posting after a delayed Gemini Stop (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id, false, true);
+    const original = daemon.store.getThread(threadId)!.host!;
+    daemon.store.updateThread(threadId, { host: { ...original, entry: 'comment' } });
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    const id = daemon.store.getThread(threadId)!.messages[1]!.id;
+    const lookup = Promise.withResolvers<void>();
+    const sent: string[] = [];
+    const github = new GithubHost(async (query, variables) => {
+      if (query.startsWith('mutation')) {
+        sent.push(String(variables?.body));
+        return { addComment: { commentEdge: { node: { id: 'posted' } } } };
+      }
+      await lookup.promise;
+      return { repository: { issueOrPullRequest: { id: 'PR_5' } } };
+    });
+    const add = vi.spyOn(host, 'addComment').mockImplementation(github.addComment.bind(github));
+    const posting = daemon.threads.postToHost(id);
+    expect(add).toHaveBeenCalledOnce();
+    if (mode === 'lookup failed') {
+      lookup.reject(new Error('Cannot read item'));
+      await expect(posting).rejects.toThrow('Cannot read item');
+    } else if (mode === 'posted') {
+      lookup.resolve();
+      await posting;
+    }
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await stop('a');
+    if (mode === 'reply changed') {
+      lookup.resolve();
+      await expect(posting).rejects.toThrow(/no message/);
+    }
+    expect(sent).toEqual(mode === 'posted' ? [expect.stringContaining('Investigating.')] : []);
+    expect(messages()).toEqual([
+      'Explain.',
+      mode === 'posted' ? 'Investigating.' : 'Final answer.',
+    ]);
   },
 );

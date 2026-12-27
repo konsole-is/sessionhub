@@ -1361,6 +1361,14 @@ export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedA
   if (!session.transcriptPath) return false;
   const replies = store.recoveredGeminiReplies(session.id);
   if (!replies.length) return false;
+  const earlier = replies.find(
+    (r) =>
+      !r.stopped &&
+      r.nextPromptAt !== undefined &&
+      r.promptAt <= stoppedAt &&
+      stoppedAt < r.nextPromptAt,
+  );
+  if (earlier) return store.reviseGeminiReply(session.id, earlier, null);
   for (const { prompt } of geminiTurnsFromEnd(session.transcriptPath)) {
     if (prompt.at > stoppedAt) continue;
     const id = commentIdOf(prompt.text);
@@ -1397,7 +1405,12 @@ export function recoverGeminiReplies(
       else if ((!latest || stopped || idle) && (answer || interrupted))
         result.saved = store.reviseGeminiReply(
           session.id,
-          { ...previous, latest, stopped: previous.stopped || (latest && stopped) },
+          {
+            ...previous,
+            latest,
+            ...(!latest && { nextPromptAt }),
+            stopped: previous.stopped || (latest && stopped),
+          },
           answer ?? null,
         );
       break;
@@ -1426,6 +1439,7 @@ export function recoverGeminiReplies(
             stopped: latest && stopped,
             commentId: id,
             promptAt: prompt.at,
+            ...(!latest && { nextPromptAt }),
             messageId,
           });
         });

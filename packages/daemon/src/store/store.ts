@@ -97,6 +97,7 @@ export type PendingComment =
 export interface RecoveredGeminiReply {
   commentId: number;
   promptAt: number;
+  nextPromptAt?: number;
   messageId: number;
   stopped: boolean;
   latest: boolean;

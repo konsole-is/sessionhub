@@ -1599,8 +1599,12 @@ export class ReviewService {
     if (message.postedToHost) return;
     if (this.posting.has(messageId))
       throw new RpcError(`this message is being posted to ${host.displayName} already`, 'invalid');
-    if (message.fromTranscript)
+    const beforeSubmit = () => {
+      if (!message.fromTranscript) return;
+      if (!this.store.getMessage(messageId))
+        throw new RpcError(`no message ${messageId}`, 'not_found');
       this.store.setRecoveredGeminiReply(thread.sessionId, null, messageId);
+    };
     this.posting.add(messageId);
     const firstStart = this.uncertain.get(messageId);
     try {
@@ -1608,7 +1612,7 @@ export class ReviewService {
       let posted: string;
       if (thread.host.entry) {
         const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
-        posted = await host.addComment(ref, body);
+        posted = await host.addComment(ref, body, beforeSubmit);
       } else {
         const earlier =
           firstStart === undefined
@@ -1619,6 +1623,7 @@ export class ReviewService {
                 firstStart,
                 this.store.postedHostIds(thread.host.threadId),
               );
+        beforeSubmit();
         posted = earlier ?? (await host.reply(thread.host.threadId, body));
       }
       this.store.markPosted(messageId, posted);
