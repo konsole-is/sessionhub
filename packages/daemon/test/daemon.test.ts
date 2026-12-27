@@ -1593,14 +1593,17 @@ describe('daemon over its socket', () => {
     };
     const shown = async (id: string) =>
       (await client.request('sessions.list', {})).find((session) => session.id === id)!;
-    const report = (id: string, event = 'SessionStart', payload = {}) =>
-      client.request(
-        'hooks.event',
-        hookEvent(event, { session_id: 'native', ...payload }, { sessionEnv: id }),
-      );
     const running = (id: string) => {
       const terminal = daemon.sessions.agentTerminal(id);
       return !!terminal && daemon.host.buffer(terminal.id).includes('fake agent ready');
+    };
+    /** Sends a hook of the agent, once that agent runs. */
+    const report = async (id: string, event = 'SessionStart', payload = {}) => {
+      await waitFor(() => running(id));
+      await client.request(
+        'hooks.event',
+        hookEvent(event, { session_id: 'native', ...payload }, { sessionEnv: id }),
+      );
     };
     const agentExits = (terminalId: string) =>
       vi.waitFor(async () => {
@@ -1760,6 +1763,63 @@ describe('daemon over its socket', () => {
       await vi.waitFor(() => expect(alerts).toHaveLength(1));
       expect(alerts[0]!.body).toContain('trust prompt');
     });
+
+    it('alerts about a start while a review that is stored needs the owner', async () => {
+      const alerts: SessionAlert[] = [];
+      client.on('session.alert', (alert) => alerts.push(alert));
+      const session = await start(fakeClaude(home));
+      const review = {
+        state: 'needs_you',
+        attention: 'New comment',
+        attentionKind: 'review',
+      } as const;
+      daemon.store.updateSession(session.id, review);
+      await timeRunsOut(session.id);
+      expect(await shown(session.id)).toMatchObject(review);
+      await vi.waitFor(() => expect(alerts).toHaveLength(1));
+      expect(alerts[0]!.body).toContain('trust prompt');
+      daemon.store.updateSession(session.id, {
+        state: 'idle',
+        attention: null,
+        attentionKind: null,
+      });
+      expect((await shown(session.id)).attentionKind).toBe('startup');
+    });
+
+    it('alerts about the start, not about a dialog of the agent before it', async () => {
+      const alerts: SessionAlert[] = [];
+      client.on('session.alert', (alert) => alerts.push(alert));
+      const session = await start(fakeClaude(home));
+      vi.spyOn(daemon.claude, 'pendingToolPrompts').mockReturnValue(new Map([['old', null]]));
+      await timeRunsOut(session.id);
+      await vi.waitFor(() => expect(alerts).toHaveLength(1));
+      expect(alerts[0]!.body).toContain('trust prompt');
+    });
+
+    it('needs the owner for an agent that replaces the shell', async () => {
+      const session = await start(`exec ${fakeClaude(home)}`);
+      await timeRunsOut(session.id);
+      expect((await shown(session.id)).state).toBe('needs_you');
+    });
+
+    it.skipIf(windowsLacks('process groups'))(
+      'does not need the owner while another job runs in the terminal of an agent that exited',
+      async () => {
+        const session = await start(fakeClaude(home));
+        const terminal = daemon.sessions.agentTerminal(session.id)!;
+        await waitFor(() => running(session.id));
+        await daemon.sessions.expireStarts(Date.now());
+        daemon.host.write(terminal.id, 'quit\r');
+        await agentExits(terminal.id);
+        daemon.host.write(terminal.id, `${fakeAgentCommand} --other-job\r`);
+        await waitForAgentArgs(() =>
+          daemon.host.buffer(terminal.id).split('--other-job').slice(1).join(''),
+        );
+        await timeRunsOut();
+        expect(daemon.host.runsJob(terminal.id)).toBe(true);
+        expect((await shown(session.id)).state).toBe('starting');
+      },
+    );
 
     it('shows as ended once the session stops', async () => {
       const session = await start(fakeClaude(home));

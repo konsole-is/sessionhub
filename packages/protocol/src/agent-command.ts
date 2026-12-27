@@ -57,10 +57,26 @@ export function codexArguments(command: string, shell = 'bash'): string[] | null
   return shellWords(command, shell, start).words;
 }
 
+/** The options of Codex that take no value. */
+const codexSwitches = new Set([
+  '--approve-for-me',
+  '--cloud',
+  '--dangerously-bypass-approvals-and-sandbox',
+  '--dangerously-bypass-hook-trust',
+  '--full-auto',
+  '--no-alt-screen',
+  '--no-daemon',
+  '--oss',
+  '--search',
+  '--strict-config',
+  '--worktree',
+  '--yolo',
+]);
+
 /**
  * Whether `command` starts Codex with a prompt of its own. Without a `--` before it, a prompt
- * counts only when it has a space and follows no option, because one word can be a subcommand
- * and the word after an option can be its value.
+ * counts only when it has a space and is not the value of an option, because one word can be a
+ * subcommand.
  */
 export function codexHasPrompt(command: string, shell = 'bash'): boolean {
   const start = codexCommand(command, shell).argumentsAt;
@@ -68,9 +84,8 @@ export function codexHasPrompt(command: string, shell = 'bash'): boolean {
   const { words } = shellWords(command, shell, undefined, start);
   const end = words.indexOf('--');
   if (end !== -1 && end < words.length - 1) return true;
-  const first = words.find(
-    (word, i) => !word.startsWith('-') && !/^-[^=]*$/.test(words[i - 1] ?? ''),
-  );
+  const takesValue = (word = '') => /^-[^=]*$/.test(word) && !codexSwitches.has(word);
+  const first = words.find((word, i) => !word.startsWith('-') && !takesValue(words[i - 1]));
   return first !== undefined && /\s/.test(first);
 }
 

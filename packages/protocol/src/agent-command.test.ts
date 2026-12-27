@@ -149,6 +149,8 @@ it.each([
   ['codex -- review', true],
   ["codex 'Review the changes'", true],
   ["codex --model=x 'Review the changes' > log", true],
+  ["codex --no-alt-screen 'Review the changes'", true],
+  ["codex --add-dir '/work/my project'", false],
   ['codex', false],
   ['codex --', false],
   ['codex resume 0199', false],

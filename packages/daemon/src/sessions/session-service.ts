@@ -149,8 +149,26 @@ const START_NOTICE = 'The agent has not checked in. Its terminal can show a logi
  * Whether no hook of the agent arrived since its start. A session that the daemon reopens after
  * a restart is idle or waits until then.
  */
-const awaitsReport = ({ hooksSeen, state }: Session): boolean =>
-  !hooksSeen && (state === 'starting' || state === 'idle' || state === 'waiting');
+const awaitsReport = ({ hooksSeen, state, attentionKind }: Session): boolean =>
+  !hooksSeen &&
+  (state === 'starting' ||
+    state === 'idle' ||
+    state === 'waiting' ||
+    // A review can ask for the owner while the session is idle.
+    (state === 'needs_you' && attentionKind === 'review'));
+
+/** An agent that must report after its start. */
+interface UnreportedStart {
+  terminalId: string;
+  at: number;
+  overdue: boolean;
+  /** The agent runs in place of the shell, so its terminal ends with it. */
+  replacesShell: boolean;
+  /** Whether the terminal ran a job since the start. */
+  ran: boolean;
+  /** The process group of the first such job, or null while it is unknown. */
+  group: number | null;
+}
 
 const withStartNotice = <T extends Session>(session: T): T => ({
   ...session,
@@ -362,11 +380,8 @@ export class SessionService {
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
-  /** When each agent that must report after its start was started, by session id. */
-  private readonly unreported = new Map<
-    string,
-    { terminalId: string; at: number; overdue: boolean }
-  >();
+  /** The agents that did not report after their start, by session id. */
+  private readonly unreported = new Map<string, UnreportedStart>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
@@ -523,28 +538,37 @@ export class SessionService {
 
   /**
    * Shows each session whose agent started START_REPORT_MS or more before `now` and did not
-   * report since as needing the owner, while that agent runs.
+   * report since as needing the owner, while that agent runs. Call it often during that time,
+   * because only an earlier call can tell the agent from a later job in its terminal.
    */
   async expireStarts(now: number): Promise<void> {
-    const due = [...this.unreported].filter(
-      ([, { overdue, at }]) => overdue || now - at >= START_REPORT_MS,
-    );
-    if (!due.length) return;
+    if (!this.unreported.size) return;
     await this.refreshAgents();
     if (this.stopping) return;
-    for (const [sessionId, start] of due) {
-      if (this.unreported.get(sessionId) !== start) continue;
+    for (const [sessionId, start] of this.unreported) {
       const session = this.store.getSession(sessionId);
-      const hangs =
-        session && awaitsReport(session) && this.host.runsJob(start.terminalId) !== false;
-      if (hangs && start.overdue) continue;
-      if (hangs) this.store.addActivity(sessionId, START_NOTICE, 'attention', now);
-      else this.unreported.delete(sessionId);
-      if (!hangs && !start.overdue) continue;
+      const due = now - start.at >= START_REPORT_MS;
+      const ended = !session || session.hooksSeen || this.agentExited(start, due);
+      if (ended) this.unreported.delete(sessionId);
+      else if (start.overdue || !due || !awaitsReport(session)) continue;
+      else this.store.addActivity(sessionId, START_NOTICE, 'attention', now);
+      if (ended && !start.overdue) continue;
       start.overdue = true;
       this.notifier.changed('sessions');
       this.statusChanged(sessionId);
     }
+  }
+
+  /** Whether the agent of `start` left its terminal. A shell without a job yet can still be starting it. */
+  private agentExited(start: UnreportedStart, due: boolean): boolean {
+    if (start.replacesShell) return false;
+    const runs = this.host.runsJob(start.terminalId);
+    if (runs === null) return false;
+    if (!runs) return due || start.ran;
+    start.ran = true;
+    const group = this.host.foregroundGroup(start.terminalId);
+    start.group ??= group;
+    return group !== null && group !== start.group;
   }
 
   get(sessionId: string): SessionRecord {
@@ -3399,6 +3423,9 @@ export class SessionService {
           terminalId: record.id,
           at: Date.now(),
           overdue: false,
+          replacesShell: claudeCommand(launchedCommand, this.shellName()).exec,
+          ran: false,
+          group: null,
         });
       return true;
     }

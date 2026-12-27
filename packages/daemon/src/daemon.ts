@@ -486,7 +486,11 @@ export class Daemon {
     for (const session of [...this.store.sessionPrompts(), ...this.sessions.overdueStarts()]) {
       const { id, title, attention, attentionKind, attentionOptions } = session;
       if (this.pendingStops.has(id)) continue;
-      const prompts = this.claude.pendingToolPrompts(id);
+      // The tool prompts of a session whose new agent did not report are from its last agent.
+      const prompts =
+        attentionKind === 'startup'
+          ? new Map<string, string | null>()
+          : this.claude.pendingToolPrompts(id);
       if (!prompts.size) {
         const key = JSON.stringify([attentionKind, attention, attentionOptions]);
         prompts.set(key, attentionKind === 'permission' ? null : (attention ?? ''));
