@@ -10,6 +10,7 @@ import { connectToDaemon } from '@sessionhub/protocol/node';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
+import { RateLimitError } from '../hosts/code-host.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
@@ -3353,5 +3354,78 @@ it.each(['lookup failed', 'reply changed', 'posted'])(
       'Explain.',
       mode === 'posted' ? 'Investigating.' : 'Final answer.',
     ]);
+  },
+);
+
+it.each(['progress', 'running'])(
+  'preserves a completed reply while a rewrite shows only %s',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await stop('a');
+    const selected = daemon.store.getThread(threadId)!.messages[1]!;
+    expect(selected.body).toBe('Final answer.');
+    writeGeminiTurns(file, [
+      prompt,
+      { ...progress, status: mode === 'running' ? 'RUNNING' : 'DONE' },
+    ]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(daemon.store.getMessage(selected.id)).toEqual(selected);
+  },
+);
+
+it('preserves a completed reply and checks again when only an older prompt is visible', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, finalAnswer]);
+  await daemon.threads.agentReply(a.id, threadId, 'Sent directly.', false);
+  const at = Date.now() + 1;
+  daemon.store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Follow up.', at });
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Sent directly.', 'Follow up.']);
+  writeGeminiTurns(file, [
+    prompt,
+    finalAnswer,
+    { ...prompt, at: at + 1 },
+    { ...finalAnswer, at: at + 2 },
+  ]);
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Sent directly.', 'Follow up.', 'Final answer.']);
+});
+
+it.each(['before', 'during', 'canceled'])(
+  'recovers after a host refusal %s a delayed Gemini Stop',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id, false, true);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    const id = daemon.store.getThread(threadId)!.messages[1]!.id;
+    const post = Promise.withResolvers<string>();
+    vi.spyOn(host, 'reply').mockReturnValueOnce(post.promise);
+    const refused = expect(daemon.threads.postToHost(id)).rejects.toThrow('slow down');
+    const reject = () => post.reject(new RateLimitError('slow down', Date.now() + 1000));
+    if (mode === 'before') {
+      reject();
+      await refused;
+    }
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await stop('a', mode === 'canceled' ? { terminationReason: 'USER_CANCELED' } : {});
+    if (mode !== 'before') {
+      expect(messages()).toEqual(['Explain.', 'Investigating.']);
+      reject();
+      await refused;
+    }
+    expect(messages()).toEqual(mode === 'canceled' ? ['Explain.'] : ['Explain.', 'Final answer.']);
   },
 );

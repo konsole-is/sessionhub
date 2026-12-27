@@ -1408,7 +1408,7 @@ export function recoverGeminiReplies(
       if (latest) result.needsIdle = true;
       if (!previous.stopped && canceled(prompt.at, nextPromptAt))
         result.saved = store.reviseGeminiReply(session.id, previous, null) || result.saved;
-      else if ((!latest || stopped || idle) && (answer || interrupted))
+      else if ((!latest || stopped || idle) && (answer || (interrupted && !previous.stopped)))
         result.saved =
           store.reviseGeminiReply(
             session.id,
@@ -1434,9 +1434,9 @@ export function recoverGeminiReplies(
     const id = commentIdOf(prompt.text);
     if (id === null) continue;
     const request = pending.get(id);
-    if (!request) continue;
+    if (!request || prompt.at < request.at) continue;
     pending.delete(id);
-    if (prompt.at >= request.at && !canceled(prompt.at, nextPromptAt)) {
+    if (!canceled(prompt.at, nextPromptAt)) {
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       if (latest) result.needsIdle = true;
       if ((!latest || stopped || idle) && answer && answer.at > request.at) {

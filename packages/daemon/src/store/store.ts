@@ -535,6 +535,15 @@ export class Store {
   readonly db: Database;
   /** How many calls of `transaction` run now, one inside the other. */
   private depth = 0;
+  private readonly geminiPosts = new Map<
+    number,
+    {
+      sessionId: string;
+      reply: RecoveredGeminiReply;
+      revision?: { text: string; at: number } | null;
+      answered?: boolean;
+    }
+  >();
 
   constructor(db: Database) {
     this.db = db;
@@ -1892,7 +1901,30 @@ export class Store {
   }
 
   recoveredGeminiReplies(sessionId: string) {
-    return json<RecoveredGeminiReply[]>(this.value('gemini-replies:' + sessionId), []);
+    const replies = json<RecoveredGeminiReply[]>(this.value('gemini-replies:' + sessionId), []);
+    for (const post of this.geminiPosts.values()) {
+      if (post.sessionId === sessionId) replies.push(post.reply);
+    }
+    return replies;
+  }
+
+  /** Keep the selected text through an uncertain write. Only a definite refusal releases queued changes. */
+  holdGeminiReply(sessionId: string, messageId: number) {
+    const reply = this.recoveredGeminiReplies(sessionId).find((r) => r.messageId === messageId);
+    if (!reply) return;
+    this.setRecoveredGeminiReply(sessionId, null, messageId);
+    this.geminiPosts.set(messageId, { sessionId, reply });
+    return (rejected: boolean) => {
+      const post = this.geminiPosts.get(messageId);
+      this.geminiPosts.delete(messageId);
+      if (!rejected || !post) return false;
+      return this.transaction(() => {
+        if (post.revision !== undefined)
+          return this.reviseGeminiReply(sessionId, post.reply, post.revision, post.answered);
+        this.setRecoveredGeminiReply(sessionId, post.reply);
+        return false;
+      });
+    };
   }
 
   setRecoveredGeminiReply(
@@ -1905,13 +1937,15 @@ export class Store {
       for (const previous of replies) previous.latest = false;
     }
     if (reply && (reply.latest || !reply.stopped)) replies.push(reply);
-    this.setValue('gemini-replies:' + sessionId, replies.length ? JSON.stringify(replies) : null);
+    const saved = replies.filter((r) => !this.geminiPosts.has(r.messageId));
+    this.setValue('gemini-replies:' + sessionId, saved.length ? JSON.stringify(saved) : null);
   }
 
   reviseGeminiReply(
     sessionId: string,
     reply: RecoveredGeminiReply,
     answer: { text: string; at: number } | null,
+    answered = false,
   ) {
     const { messageId, commentId } = reply;
     return this.transaction(() => {
@@ -1925,7 +1959,18 @@ export class Store {
         this.setRecoveredGeminiReply(sessionId, null, messageId);
         return false;
       }
-      if (answer && current.body === answer.text) {
+      const post = this.geminiPosts.get(messageId);
+      if (post) {
+        post.answered ||= answered;
+        if (post.revision === null || (answer && answer.at < (post.revision?.at ?? current.at)))
+          return false;
+        post.reply = reply;
+        post.revision = answer;
+        return false;
+      }
+      if (answer && (answer.at < current.at || current.body === answer.text)) {
+        if (answer.at > current.at)
+          this.db.prepare('UPDATE messages SET at = ? WHERE id = ?').run(answer.at, messageId);
         this.setRecoveredGeminiReply(sessionId, reply);
         return false;
       }
@@ -1945,7 +1990,7 @@ export class Store {
       } else {
         this.setRecoveredGeminiReply(sessionId, null, messageId);
         this.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
-        if (commentId < 0)
+        if (commentId < 0 && !answered)
           this.db
             .prepare(
               "UPDATE messages SET private_reply_pending = 1 WHERE id = ? AND thread_id = ? AND author = 'you'",
@@ -1971,7 +2016,7 @@ export class Store {
               (commentId < 0 ||
                 (r.latest && r.messageId === lastPublicMessage(thread.messages)?.id)),
           );
-          if (previous) this.reviseGeminiReply(thread.sessionId, previous, null);
+          if (previous) this.reviseGeminiReply(thread.sessionId, previous, null, true);
         }
       }
       if (commentId < 0) this.endPrivateReplyWait(reply.threadId, -commentId);

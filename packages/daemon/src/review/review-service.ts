@@ -1599,11 +1599,12 @@ export class ReviewService {
     if (message.postedToHost) return;
     if (this.posting.has(messageId))
       throw new RpcError(`this message is being posted to ${host.displayName} already`, 'invalid');
+    let release: ReturnType<Store['holdGeminiReply']>;
     const beforeSubmit = () => {
       if (!message.fromTranscript) return;
       if (!this.store.getMessage(messageId))
         throw new RpcError(`no message ${messageId}`, 'not_found');
-      this.store.setRecoveredGeminiReply(thread.sessionId, null, messageId);
+      release = this.store.holdGeminiReply(thread.sessionId, messageId);
     };
     this.posting.add(messageId);
     const firstStart = this.uncertain.get(messageId);
@@ -1629,9 +1630,16 @@ export class ReviewService {
       this.store.markPosted(messageId, posted);
       this.uncertain.delete(messageId);
     } catch (error) {
-      this.uncertain.set(messageId, firstStart ?? Date.now());
+      if (error instanceof RateLimitError || error instanceof HostUnavailableError) {
+        if (release?.(true)) {
+          changesChanged(this.notifier, this.store, thread.sessionId);
+          gitChanged(this.notifier, this.store, thread.sessionId);
+        }
+        release = undefined;
+      } else this.uncertain.set(messageId, firstStart ?? Date.now());
       throw error;
     } finally {
+      release?.(false);
       this.posting.delete(messageId);
     }
     changesChanged(this.notifier, this.store, thread.sessionId);
