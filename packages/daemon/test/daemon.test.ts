@@ -5223,12 +5223,17 @@ describe('daemon over its socket', () => {
         },
       );
 
-      it.each(['agy  --server', 'NO_COLOR=1 agy --server'])(
-        'protects the Gemini worktree for %s without a confirmed conversation',
-        async (command) => {
+      it.each([
+        ['gemini', 'agy  --server'],
+        ['gemini', 'NO_COLOR=1 agy --server'],
+        ['work', 'agy --server'],
+        ['work', 'NO_COLOR=1 agy --server'],
+      ])(
+        'protects the Gemini worktree for profile %s running %s without a confirmed conversation',
+        async (agent, command) => {
           await useGeminiWorktree();
-          await setConfig({ agents: { gemini: { command, resume: null } } });
-          const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+          await setConfig({ agents: { [agent]: { command, resume: null } }, defaultAgent: agent });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent });
           expect(cwd).not.toBe(repo);
           await launchArgs(id);
           await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
@@ -5239,6 +5244,17 @@ describe('daemon over its socket', () => {
           expect(existsSync(join(cwd, '.git'))).toBe(true);
         },
       );
+
+      it('archives a custom worktree when the profile only checks the agy server', async () => {
+        await useGeminiWorktree();
+        const command = 'agy server status >/dev/null; ' + fakeAgentCommand;
+        await setConfig({ agents: { work: { command, resume: null } }, defaultAgent: 'work' });
+        const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+        expect(cwd).not.toBe(repo);
+        await launchArgs(id);
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(false);
+      });
 
       it('keeps the original shell available after a normal Gemini exit', async () => {
         await useGemini();

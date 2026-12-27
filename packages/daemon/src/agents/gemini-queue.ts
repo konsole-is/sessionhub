@@ -17,6 +17,7 @@ interface Message {
   label: MessageLabel;
   guarded: boolean;
   local?: { id: number; body: string; head?: string | undefined; wasResolved: boolean };
+  manualFix?: { id: number; body: string };
   expireOnRestart?: boolean | undefined;
   ciResult?: SendOptions['ciResult'];
   projectNote?: ReturnType<NonNullable<SendOptions['projectNote']>>;
@@ -68,7 +69,7 @@ function transcriptIdentity(path: string) {
 }
 
 type Retry = { id: string; transcript: FileIdentity };
-type Listener = { options: SendOptions; resolve: (sent: boolean) => void };
+type Listener = { sessionId: string; options: SendOptions; resolve: (sent: boolean) => void };
 
 /** Pending messages belong to the original conversation, including across a daemon restart. */
 export class GeminiQueue {
@@ -188,6 +189,23 @@ export class GeminiQueue {
     this.changed(sessionId, threadsChanged);
   }
 
+  private recoverManualFixes(sessionId: string, queue = this.read(sessionId)) {
+    const unsent: NonNullable<Message['manualFix']>[] = [];
+    const current = queue.filter(({ id, attempted, manualFix }) => {
+      if (!manualFix || attempted || this.listeners.has(id)) return true;
+      unsent.push(manualFix);
+      return false;
+    });
+    if (unsent.length)
+      this.store.transaction(() => {
+        for (const { id, body } of unsent)
+          if (this.store.getThread(id)?.sessionId === sessionId)
+            this.store.keepUnsentComment(id, body);
+        this.write(sessionId, current, true);
+      });
+    return current;
+  }
+
   pending(sessionId: string): Overview['pendingDelivery'] {
     const queue = this.read(sessionId);
     const message = queue[0];
@@ -217,7 +235,7 @@ export class GeminiQueue {
     if (!texts.every((text) => fitsGeminiMessage(text, options.label, id))) return null;
     const session = this.store.getSession(sessionId)!;
     const guarded = !!(options.ready || options.canSubmit || signal || options.beforeSubmit);
-    let queue = this.read(sessionId);
+    let queue = this.recoverManualFixes(sessionId);
     const { label } = options;
     // A restarted producer must supply fresh checks. Its new notification supersedes stale work.
     const orphan = (m: Message) =>
@@ -258,6 +276,8 @@ export class GeminiQueue {
           wasResolved: this.store.getThread(options.commentId)?.resolved === true,
         };
       }
+      if (options.commentId && options.commentId > 0 && options.manualFixBody)
+        message.manualFix = { id: options.commentId, body: options.manualFixBody };
       if (options.commentId && options.commentId < 0) {
         const discussion = options.discussion;
         const existing = discussion && this.store.hasDiscussion(discussion.key, discussion.ref);
@@ -269,6 +289,7 @@ export class GeminiQueue {
     }
     const { promise, resolve } = Promise.withResolvers<boolean>();
     const listener: Listener = {
+      sessionId,
       options,
       resolve: (sent) => {
         signal?.removeEventListener('abort', cancel);
@@ -449,7 +470,7 @@ export class GeminiQueue {
 
   private async drain(sessionId: string, runSignal: AbortSignal, retry?: Retry) {
     while (!runSignal.aborted) {
-      const queue = this.read(sessionId);
+      const queue = this.recoverManualFixes(sessionId);
       const current = queue.filter((entry) => {
         if (!entry.attempted && this.missingChecks(entry)) return false;
         const { id, ciResult } = entry;
@@ -564,6 +585,7 @@ export class GeminiQueue {
                 .map(({ id, pending }) => this.autoFixEntry(id, pending));
             if (!message.comment && options?.commentId)
               message.comment = this.comment(options.commentId, options.discussion);
+            delete message.manualFix;
             this.write(sessionId, queue);
             return true;
           });
@@ -650,6 +672,16 @@ export class GeminiQueue {
     return run?.done;
   }
 
+  /** Once the sender stops, release waiting callers without confirming delivery. */
+  finishSession(sessionId: string) {
+    const queue = this.read(sessionId);
+    for (const { id } of queue) {
+      this.listeners.get(id)?.resolve(false);
+      this.listeners.delete(id);
+    }
+    this.recoverManualFixes(sessionId, queue);
+  }
+
   async settle() {
     while (this.running.size)
       await Promise.all(Array.from(this.running.values(), (run) => run.done));
@@ -658,7 +690,7 @@ export class GeminiQueue {
   async stop() {
     this.abort.abort();
     await this.settle();
-    for (const listener of this.listeners.values()) listener.resolve(false);
-    this.listeners.clear();
+    const sessions = new Set(Array.from(this.listeners.values(), (listener) => listener.sessionId));
+    for (const sessionId of sessions) this.finishSession(sessionId);
   }
 }

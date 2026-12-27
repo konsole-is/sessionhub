@@ -268,6 +268,7 @@ export interface SendOptions {
   signal?: AbortSignal;
   commentId?: number;
   localComment?: string;
+  manualFixBody?: string;
   autoFixRequests?: () => Array<{ id: number; pending: PendingComment }>;
   discussion?: { key: string; ref: string };
   expireOnRestart?: boolean;
@@ -1134,10 +1135,10 @@ export class SessionService {
   }
 
   private geminiConversation(session: SessionRecord) {
-    if (session.agent !== 'gemini') return null;
     const state = this.store.value(geminiKey(session.id));
     if (state === 'custom') return null;
     if (state) return state;
+    if (session.agent !== 'gemini') return null;
     if (this.gemini.ownsTranscript(session) || this.gemini.ownsSession(session.id)) return 'active';
     const legacy =
       session.agentSessionId && !session.transcriptPath && !session.outside && !session.usesCodex;
@@ -1244,6 +1245,7 @@ export class SessionService {
     }
     if (native === 'active') this.store.setValue(geminiKey(sessionId), 'stopped');
     this.markStopped(sessionId, reason);
+    if (native) this.geminiMessages.finishSession(sessionId);
     // A stop moves a done session from the Done group to Ended, and keeps its report.
     const { done, state } = this.get(sessionId);
     if (reason === 'Stopped' && done && done.clearedAt === null && state !== 'archived')
@@ -3512,9 +3514,10 @@ export class SessionService {
     let launched: boolean;
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
-      if (launched && session.agent === 'gemini' && !launch.gemini) {
-        const agy = isAgyCommand(launch.command, this.shellName());
-        this.store.setValue(geminiKey(session.id), agy ? 'active' : 'custom');
+      if (launched && !launch.gemini) {
+        if (isAgyCommand(launch.command, this.shellName()))
+          this.store.setValue(geminiKey(session.id), 'active');
+        else if (session.agent === 'gemini') this.store.setValue(geminiKey(session.id), 'custom');
       }
       this.startDeadline.signal.throwIfAborted();
       if (

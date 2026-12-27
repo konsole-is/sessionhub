@@ -241,6 +241,21 @@ it('waits briefly for status and gives instructions once to the first confirmed 
   expect(a.session().state).toBe('working');
 });
 
+it('waits for the first Gemini status while the foreground check is pending', async () => {
+  const a = await start();
+  let lookup: ReturnType<typeof daemon.sessions.gemini.waitFor> | undefined;
+  await delayRefresh(
+    () => a.status('a'),
+    async () => {
+      const foreground = daemon.host.refreshForeground();
+      vi.mocked(daemon.sessions.refreshAgents).mockReturnValueOnce(foreground);
+      lookup = daemon.sessions.gemini.waitFor('a', 'a');
+      await foreground;
+    },
+  );
+  expect((await lookup)?.sessionId).toBe(a.id);
+});
+
 it('rejects the old status command when Gemini reconnects to its saved conversation', async () => {
   if (process.platform === 'darwin') shellEnv.SHELL = '/bin/zsh';
   const first = await start();
@@ -554,16 +569,15 @@ async function startHiddenSender(sessionId: string) {
     'if [ "$1" = server ]; then printf "Status: running\\nMode: local\\nAuth: ok\\n"; exit; fi\necho $$ > "$HOME/sender.pid"\nexec sleep 60',
   );
   const onSubmitted = vi.fn();
-  expect(
-    daemon.sessions.sendToAgent(sessionId, 'Follow up', {
-      label: { from: 'owner', purpose: 'comment' },
-      onSubmitted,
-    }),
-  ).toBe(true);
+  const delivery = daemon.sessions.sendBatchToAgent(sessionId, ['Follow up'], {
+    label: { from: 'owner', purpose: 'comment' },
+    onSubmitted,
+  });
+  expect(delivery).not.toBeNull();
   await waitFor(() => existsSync(pidFile));
   const pid = Number(readFileSync(pidFile, 'utf8'));
   writeFileSync(program, original);
-  return { pid, onSubmitted };
+  return { pid, onSubmitted, delivery };
 }
 
 it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
@@ -571,7 +585,7 @@ it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
   async (action) => {
     const a = await start();
     await a.status('a');
-    const { pid, onSubmitted } = await startHiddenSender(a.id);
+    const { pid, onSubmitted, delivery } = await startHiddenSender(a.id);
     const close = () =>
       action === 'stop' ? daemon.sessions.stop(a.id) : daemon.sessions.archive(a.id, 'archive');
     await expect(close()).rejects.toThrow(/Antigravity/);
@@ -581,6 +595,8 @@ it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
     expect(daemon.sessions.geminiMessages.pending(a.id)?.state).toBe('uncertain');
     await a.status('a');
     await close();
+    expect(await Promise.race([delivery, Promise.resolve('pending')])).toBe(false);
+    expect(onSubmitted).not.toHaveBeenCalled();
     expect(a.session().state).toBe(action === 'stop' ? 'ended' : 'archived');
   },
 );
@@ -810,6 +826,68 @@ it('ignores idle updates during a duplicate claim until the owner reports idle a
   await owner.status('original');
   await owner.status('original', { agent_state: 'working' });
   expect(owner.session()).toMatchObject({ state: 'working', attention: null });
+});
+
+it.each(['before', 'during', 'pending on entry', 'pending on exit', 'pending claim'])(
+  'requires fresh idle for Gemini Stop and restart after a duplicate claim (%s)',
+  async (timing) => {
+    const a = await start();
+    const b = await start();
+    await a.status('a');
+    await b.status('b');
+    writeFileSync(
+      join(home, 'a.jsonl'),
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        content: 'hi',
+      }) + '\n',
+    );
+    const ready = daemon.sessions.gemini.restartCheck(a.session());
+    const current = daemon.sessions.gemini.stopCheck(a.id);
+    expect(ready()).toBe(true);
+    expect(current()?.agentState).toBe('idle');
+
+    const claim = () => b.status('a', { agent_state: 'working' });
+    const leave = () => b.status('b');
+    const idle = () => a.status('a');
+    if (timing === 'pending claim') {
+      await delayRefresh(claim, async () => {
+        expect.soft(ready()).toBe(false);
+        expect.soft(current()).toBeUndefined();
+        await idle();
+      });
+      await leave();
+    } else if (timing === 'pending on entry') {
+      await delayRefresh(idle, async () => {
+        await claim();
+        await leave();
+      });
+    } else {
+      await claim();
+      if (timing === 'during') await idle();
+      if (timing === 'pending on exit') await delayRefresh(idle, leave);
+      else await leave();
+    }
+
+    expect.soft(ready()).toBe(false);
+    expect(current()).toBeUndefined();
+    await idle();
+    expect(ready()).toBe(true);
+    expect(current()?.agentState).toBe('idle');
+  },
+);
+
+it('ignores a duplicate claim from a detached Gemini client', async () => {
+  const a = await start();
+  const b = await start();
+  await a.status('a');
+  await b.status('b');
+  daemon.sessions.gemini.detach(b.terminal.id);
+  await b.status('a', { agent_state: 'working' });
+  const current = daemon.sessions.gemini.stopCheck(a.id);
+  expect(current()?.agentState).toBe('idle');
 });
 
 it('discards a canceled turn while another client shows the same conversation', async () => {

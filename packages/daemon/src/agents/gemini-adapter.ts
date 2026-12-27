@@ -36,10 +36,11 @@ type ResetTurn = (id: string, startedAt: number | 'canceled') => void;
 
 interface Launch {
   sessionId: string;
-  matches: () => boolean;
+  matches?: () => boolean;
   marker?: string;
   generation: number;
   turnRevision: number;
+  claim?: { conversationId: string; pending: boolean };
   status?: GeminiStatus;
   staleIdle?: GeminiStatus;
   activitySinceIdle?: boolean;
@@ -133,7 +134,8 @@ export class GeminiAdapter {
   detach(terminalId: string) {
     const launch = this.launches.get(terminalId);
     if (!launch) return;
-    launch.matches = () => false;
+    delete launch.matches;
+    delete launch.claim;
     delete launch.status;
     delete launch.turn;
   }
@@ -170,7 +172,7 @@ export class GeminiAdapter {
     return (
       this.sessions.agentTerminal(id)?.id === terminalId &&
       this.sessions.agentRunning(id) &&
-      this.launches.get(terminalId)?.matches()
+      this.launches.get(terminalId)?.matches?.()
     );
   }
 
@@ -180,17 +182,35 @@ export class GeminiAdapter {
     if (!identity.success) return null;
     const { sessionId: id, launchId } = identity.data;
     const launch = this.launches.get(launchId);
-    if (!launch || launch.sessionId !== id) return null;
+    if (!launch?.matches || launch.sessionId !== id) return null;
     invalidateIdle(launch);
     const generation = launch.generation;
     const parsed = statusSchema.safeParse(params);
     if (!parsed.success) {
+      delete launch.claim;
       delete launch.status;
       return null;
     }
     const { sessionId: _id, launchId: _launchId, ...status } = parsed.data;
-    if (launch.status?.conversationId !== status.conversationId) delete launch.status;
-    await this.sessions.refreshAgents();
+    const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
+    if (launch.status?.conversationId !== conversationId) delete launch.status;
+    const claim = { conversationId, pending: true };
+    launch.claim = claim;
+    for (const [terminalId, other] of this.launches) {
+      if (
+        other !== launch &&
+        other.claim?.conversationId === conversationId &&
+        (other.claim.pending || this.live(terminalId, other.sessionId))
+      ) {
+        invalidateIdle(other);
+        invalidateIdle(launch);
+      }
+    }
+    try {
+      await this.sessions.refreshAgents();
+    } finally {
+      claim.pending = false;
+    }
     if (
       this.launches.get(launchId) !== launch ||
       generation !== launch.generation ||
@@ -198,8 +218,6 @@ export class GeminiAdapter {
     )
       return null;
     const session = this.store.getSession(id)!;
-    launch.status = status;
-    const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (
       !/^\w[\w-]*$/.test(conversationId) ||
       (session.agentSessionId && session.agentSessionId !== conversationId) ||
@@ -208,6 +226,7 @@ export class GeminiAdapter {
       return null;
     const known = this.store.findSessionByAgentId('gemini', conversationId);
     if (known && known.id !== id) return null;
+    launch.status = status;
     const patch: Partial<SessionRecord> = {};
     if (!session.agentSessionId) patch.agentSessionId = conversationId;
     if (transcriptPath && session.transcriptPath !== transcriptPath) {
@@ -252,7 +271,7 @@ export class GeminiAdapter {
     let found: Launch | undefined;
     for (const [terminalId, launch] of this.launches) {
       if (
-        launch.status?.conversationId !== conversationId ||
+        launch.claim?.conversationId !== conversationId ||
         !this.live(terminalId, launch.sessionId)
       )
         continue;
@@ -266,7 +285,7 @@ export class GeminiAdapter {
   find(conversationId: unknown) {
     if (typeof conversationId !== 'string' || !conversationId) return;
     const found = this.soleClaim(conversationId);
-    if (found && this.store.getSession(found.sessionId)?.agentSessionId === conversationId)
+    if (found?.status && this.store.getSession(found.sessionId)?.agentSessionId === conversationId)
       return found;
   }
 
@@ -339,7 +358,9 @@ export class GeminiAdapter {
       !this.find(root) &&
       [...this.launches].some(
         ([terminalId, launch]) =>
-          !launch.status?.conversationId && this.live(terminalId, launch.sessionId),
+          (!launch.claim?.conversationId ||
+            (launch.claim.pending && launch.claim.conversationId === root)) &&
+          this.live(terminalId, launch.sessionId),
       ) &&
       Date.now() < deadline
     )

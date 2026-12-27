@@ -759,8 +759,8 @@ export class ThreadService {
     });
   }
 
-  private recordOwnerMessage(threadId: number, body: string): void {
-    this.store.addMessage({ threadId, author: 'you', authorName: 'You', body });
+  private recordOwnerMessage(threadId: number, body: string, at = Date.now()): void {
+    this.store.addMessage({ threadId, author: 'you', authorName: 'You', body, at });
     for (const copy of this.copiesOf(this.get(threadId))) {
       if (!copy.resolved) continue;
       this.store.updateThread(copy.id, { resolved: false });
@@ -780,7 +780,7 @@ export class ThreadService {
           at,
         });
       }
-      this.recordOwnerMessage(commentId, pending.local);
+      this.recordOwnerMessage(commentId, pending.local, pending.at);
     } else if ('privateAnswer' in pending) {
       const { key, ref, id, askedAt, at, attempt } = pending.privateAnswer;
       this.store.finishHostSend(key, id, attempt, true);
@@ -1105,6 +1105,7 @@ export class ThreadService {
         label,
         commentId,
         ...(!thread.host && { localComment: message.body }),
+        ...(fix && { manualFixBody: fix.body }),
         ...(key || ready ? { ready: current, canSubmit: current } : {}),
         beforeSubmit: () => {
           request = privateReply
