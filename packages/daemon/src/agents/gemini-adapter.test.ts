@@ -4649,3 +4649,70 @@ it.each(['live', 'restart', 'detached', 'fork'])(
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
   },
 );
+
+it.each(['working', 'invocation', 'checkout'])(
+  'keeps a delayed Stop boundary when a newer turn starts during a check (%s)',
+  async (change) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, finalAnswer]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    const finish = () =>
+      hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
+    if (change === 'checkout') {
+      await invoke('a');
+      const pending = Promise.withResolvers<string | null>();
+      const check = vi.spyOn(daemon['checkoutWatch'], 'check').mockReturnValueOnce(pending.promise);
+      const old = finish();
+      await waitFor(() => check.mock.calls.length > 0);
+      await hook('a', 'PreInvocation', { lastUserInput: 'Second request', invocationNum: 0 });
+      pending.resolve(null);
+      await old;
+    } else {
+      await delayRefresh(finish, async () => {
+        if (change === 'working') await a.status('a', { agent_state: 'working' });
+        else await invoke('a');
+      });
+    }
+    expect(a.session().state).toBe('working');
+    writeGeminiTurns(file, [
+      prompt,
+      finalAnswer,
+      { ...finalAnswer, content: 'Unrelated answer.', at: 1300 },
+    ]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'keeps one direct answer when the receipt for a local follow-up arrives late',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    const { threadId, messages, prompt } = pendingGeminiComment(a.id);
+    await daemon.threads.agentReply(a.id, threadId, 'First answer.', false);
+    const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+    const pending = daemon.threads.reply(threadId, 'More detail.');
+    await waitFor(() => send.mock.calls.length === 1);
+    await daemon.sessions.geminiMessages.settle();
+    const [{ text, transcriptPath }] = send.mock.calls[0]!;
+    const at = Date.now() + 1;
+    await waitFor(() => Date.now() > at);
+    await daemon.threads.agentReply(a.id, threadId, 'Sent directly.', false);
+    writeGeminiTurns(
+      transcriptPath,
+      [{ ...prompt, content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>' }, finalAnswer],
+      at,
+    );
+    await a.status('a');
+    await daemon.sessions.geminiMessages.settle();
+    await pending;
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+    expect(messages()).toEqual(['Explain.', 'First answer.', 'More detail.', 'Sent directly.']);
+  },
+);

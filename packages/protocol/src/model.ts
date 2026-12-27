@@ -959,14 +959,12 @@ export function lastPublicMessage({ messages, host }: Thread) {
   const request = messages.findLast(
     (m) => m.author === 'you' && m.privateReplyPending === undefined,
   );
-  const firstLocal =
-    !host && request && !messages.some((m) => m.author === 'you' && m.id < request.id);
   return (
     messages.findLast((m) => {
       if (m.author !== 'agent' || m.privateReplyPending !== undefined) return false;
       if (!request) return true;
       if (m.requestId !== undefined) return m.requestId === request.id;
-      return m.id > request.id || (firstLocal && m.at >= request.at);
+      return m.id > request.id || (!host && !m.fromTranscript && m.at >= request.at);
     }) ?? request
   );
 }

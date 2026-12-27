@@ -448,13 +448,13 @@ export class GeminiAdapter {
           this.store.recordGeminiStop(original.id, at);
       }
     }
-    if (!launch || launch.turnRevision > revision) return;
-    if (
-      event.event !== 'SessionStart' &&
-      event.event !== 'PreInvocation' &&
-      (launch.turn?.statusStartRevision ?? 0) > revision
-    )
-      return;
+    if (!launch) return;
+    const stale =
+      launch.turnRevision > revision ||
+      (event.event !== 'SessionStart' &&
+        event.event !== 'PreInvocation' &&
+        (launch.turn?.statusStartRevision ?? 0) > revision);
+    if (stale && event.event !== 'Stop') return;
     const id = launch.sessionId;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     const invocation = event.event === 'PreInvocation';
@@ -512,7 +512,7 @@ export class GeminiAdapter {
       }
       case 'Stop': {
         if (!canceled && payload.fullyIdle !== true) return;
-        if (!launch.turn) {
+        if (stale || !launch.turn) {
           if (canceled || this.current(id) !== launch) return;
           return {
             session: this.store.getSession(id)!,

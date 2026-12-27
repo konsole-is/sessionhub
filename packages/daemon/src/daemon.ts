@@ -870,8 +870,15 @@ export class Daemon {
         (gemini && this.sessions.gemini.activeTurn(session.id) !== gemini.turn) ||
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
-      )
+      ) {
+        if (
+          gemini &&
+          !this.stopping &&
+          this.store.getSession(session.id)?.agentSessionId === session.agentSessionId
+        )
+          this.recoverReplies(session.id, event.at);
         return null;
+      }
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
       const ci = gemini ? null : this.ciSender.take(session.id);
       if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
