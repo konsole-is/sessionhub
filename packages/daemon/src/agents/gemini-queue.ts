@@ -161,7 +161,8 @@ export class GeminiQueue {
   private recordReceipt(id: number, pending: PendingComment | null, at: number | undefined) {
     const request = ownerRequest(pending);
     if (!request || at === undefined || !Number.isFinite(at)) return;
-    request.at = at;
+    if ('key' in request) request.receivedAt = at;
+    else request.at = at;
     this.store.setPendingComment(id, request);
   }
 

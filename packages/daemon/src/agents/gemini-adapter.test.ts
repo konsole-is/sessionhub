@@ -798,7 +798,8 @@ it.skipIf(process.platform === 'win32').each([
   { kind: 'local', state: 'idle', recovery: 'restart' },
   { kind: 'local', state: 'working', recovery: 'restart' },
   { kind: 'manual fix', state: 'idle', recovery: 'restart' },
-  { kind: 'manual fix', state: 'idle', recovery: 'late receipt' },
+  { kind: 'manual fix', state: 'idle', recovery: 'late receipt on a new thread' },
+  { kind: 'manual fix', state: 'idle', recovery: 'late receipt on an existing thread' },
   { kind: 'local', state: 'idle', recovery: 'reconnect' },
   { kind: 'local', state: 'idle', recovery: 'equal timestamps' },
   { kind: 'manual fix', state: 'working', recovery: 'reconnect' },
@@ -821,6 +822,32 @@ it.skipIf(process.platform === 'win32').each([
       await daemon.reviews.poll(true);
     }
     if (manual) writeFileSync(join(home, 'a.jsonl'), '');
+    const lateReceipt = recovery.startsWith('late receipt');
+    const newThread = recovery === 'late receipt on a new thread';
+    if (lateReceipt && !newThread) {
+      const existing = daemon.store.createThread({
+        sessionId: a.id,
+        root: cwd(),
+        path: '',
+        fromLine: null,
+        toLine: null,
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          threadId: 'IC_1',
+          prUrl: url,
+          outdated: false,
+          entry: 'comment',
+        },
+      });
+      daemon.store.addMessage({
+        threadId: existing,
+        author: 'you',
+        authorName: 'You',
+        body: 'Earlier request.',
+        at: 1000,
+      });
+    }
     const before = Date.now();
     const pending = manual
       ? daemon.threads.ask({
@@ -840,11 +867,10 @@ it.skipIf(process.platform === 'win32').each([
         });
     await waitFor(() => send.mock.calls.length === 1);
     const [{ text, transcriptPath }] = send.mock.calls[0]!;
-    const prior = manual ? ['Reply to earlier work.'] : [];
+    const prior = manual ? [newThread ? 'Sent directly.' : 'Reply to earlier work.'] : [];
     const threadId = daemon.store.threadsOf(a.id)[0]!.id;
     const submission = () => daemon.store.pendingComment(threadId);
     let submitted = submission();
-    const lateReceipt = recovery === 'late receipt';
     const acceptedAt = Date.now();
     if (manual) {
       const first = submitted && 'key' in submitted ? submitted.at : undefined;
@@ -895,7 +921,8 @@ it.skipIf(process.platform === 'win32').each([
       daemon.store
         .threadsOf(a.id)
         .flatMap((t) => t.messages.filter((m) => m.author !== 'host').map((m) => m.body));
-    expect(messages()).toEqual(prior);
+    const history = lateReceipt && !newThread ? ['Earlier request.'] : [];
+    expect(messages()).toEqual([...history, ...prior]);
     if (manual) expect(submission()).toEqual(submitted);
     await resumed.status('a', { agent_state: state });
     await daemon.sessions.geminiMessages.settle();
@@ -907,11 +934,20 @@ it.skipIf(process.platform === 'win32').each([
       save();
       await resumed.status('a');
     }
-    expect(messages()).toEqual(
-      lateReceipt
-        ? ['Explain.', ...prior, 'Final answer.']
-        : [...prior, 'Explain.', 'Final answer.'],
-    );
+    if (newThread) {
+      expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+      const saved = daemon.store.getThread(threadId)!.messages;
+      const request = saved.find((m) => m.author === 'you')!;
+      const direct = saved.find((m) => m.author === 'agent')!;
+      expect(direct.id).toBeLessThan(request.id);
+      expect(direct.requestId).toBe(request.id);
+    } else {
+      expect(messages()).toEqual(
+        lateReceipt
+          ? [...history, 'Explain.', ...prior, 'Final answer.']
+          : [...prior, 'Explain.', 'Final answer.'],
+      );
+    }
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );

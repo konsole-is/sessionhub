@@ -115,6 +115,8 @@ export function afterGeminiTurn(at: number, nextPromptAt = Infinity, stoppedAt =
 
 export interface PendingFix {
   at?: number;
+  newThread?: true;
+  receivedAt?: number;
   key: string;
   ref: string;
   askedAt: number | null;
@@ -1862,6 +1864,17 @@ export class Store {
     return Number(result?.id ?? 0);
   }
 
+  /** Only a new thread rules out a reply to earlier work while Gemini's receipt was missing. */
+  linkFirstFixReplies(threadId: number, requestId: number, receivedAt: number): void {
+    this.db
+      .prepare(
+        `UPDATE messages SET request_id = ?
+         WHERE thread_id = ? AND id < ? AND at >= ? AND author = 'agent'
+         AND from_transcript = 0 AND private_reply_pending IS NULL AND request_id IS NULL`,
+      )
+      .run(requestId, threadId, requestId, receivedAt);
+  }
+
   keepUnsentComment(threadId: number, body: string): void {
     this.addMessage({
       threadId,
@@ -2116,8 +2129,8 @@ export class Store {
       .prepare(
         `SELECT m.host_id, m.author_name,
         (SELECT q.author_name FROM messages q
-         WHERE q.thread_id = m.thread_id AND q.author = 'you' AND q.id < m.id
-         AND (m.request_id IS NULL OR q.id = m.request_id)
+         WHERE q.thread_id = m.thread_id AND q.author = 'you'
+         AND (q.id = m.request_id OR (m.request_id IS NULL AND q.id < m.id))
          AND q.private_reply_pending IS NULL AND m.private_reply_pending IS NULL
          ORDER BY q.at DESC, q.id DESC LIMIT 1) AS requested_by
        FROM messages m WHERE m.author = 'agent' AND m.posted = 1

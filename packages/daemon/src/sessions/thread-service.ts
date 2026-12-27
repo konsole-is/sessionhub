@@ -760,13 +760,14 @@ export class ThreadService {
     });
   }
 
-  private recordOwnerMessage(threadId: number, body: string, at = Date.now()): void {
-    this.store.addMessage({ threadId, author: 'you', authorName: 'You', body, at });
+  private recordOwnerMessage(threadId: number, body: string, at = Date.now()) {
+    const id = this.store.addMessage({ threadId, author: 'you', authorName: 'You', body, at });
     for (const copy of this.copiesOf(this.get(threadId))) {
       if (!copy.resolved) continue;
       this.store.updateThread(copy.id, { resolved: false });
       this.changed(copy.sessionId);
     }
+    return id;
   }
 
   confirmComment(commentId: number, pending: PendingComment): void {
@@ -808,7 +809,9 @@ export class ThreadService {
       )
         return;
     } else {
-      this.recordOwnerMessage(threadId, body, fix.at);
+      const requestId = this.recordOwnerMessage(threadId, body, fix.receivedAt ?? fix.at);
+      if (fix.newThread && fix.receivedAt !== undefined)
+        this.store.linkFirstFixReplies(threadId, requestId, fix.receivedAt);
       if ((this.store.openHostQuestion(key, ref)?.askedAt ?? null) !== askedAt) return;
     }
     this.posting.delete(threadId);
@@ -1149,7 +1152,7 @@ export class ThreadService {
           const request = privateReply
             ? undefined
             : fix
-              ? { ...fix, at: Date.now() }
+              ? { ...fix, at: Date.now(), ...(created && { newThread: true as const }) }
               : this.store.localComment(threadId, message.body);
           staged = this.store.transaction(() => {
             manual?.beforeSubmit();
