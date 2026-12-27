@@ -4208,3 +4208,52 @@ it.each([
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
+
+it.each([false, true])(
+  'keeps a stopped answer if a follow-up reply beats the next hook and status (private %s)',
+  async (privateReply) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, finalAnswer]);
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    await call('a', 'reply_to_comment', {
+      comment_id: privateReply ? -ownerId : threadId,
+      text: 'More detail.',
+      resolved: false,
+    });
+    writeGeminiTurns(file, [
+      prompt,
+      finalAnswer,
+      { ...prompt, content: '<USER_REQUEST>Add detail</USER_REQUEST>' },
+    ]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.', 'More detail.']);
+  },
+);
+
+it('keeps a private request answered when a newer step invalidates stopped progress', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, ownerId, messages } = pendingGeminiComment(a.id, true);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, progress]);
+  await stop('a');
+  expect(messages()).toEqual(['Explain.', 'Investigating.']);
+  writeGeminiTurns(file, [
+    prompt,
+    progress,
+    { ...finalAnswer, status: 'RUNNING' },
+    { ...prompt, content: '<USER_REQUEST>Add detail</USER_REQUEST>' },
+  ]);
+  await call('a', 'reply_to_comment', {
+    comment_id: -ownerId,
+    text: 'More detail.',
+    resolved: false,
+  });
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'More detail.']);
+  expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+});

@@ -2028,7 +2028,7 @@ export class Store {
           for (const previous of this.recoveredGeminiReplies(thread.sessionId)) {
             if (previous.commentId !== commentId) continue;
             if (previous.promptAt !== prompt?.at) {
-              if (commentId < 0 && !previous.stopped) {
+              if (commentId < 0) {
                 previous.answeredDirectly = true;
                 this.setRecoveredGeminiReply(thread.sessionId, previous);
               }

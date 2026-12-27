@@ -917,8 +917,7 @@ export class ThreadService {
           (samePrompt &&
             current.interruptedAt !== undefined &&
             current.interruptedAt > recovered.responseAt);
-        const laterTurn =
-          turn && (recovered.stopped || turn.earlierPrompts?.has(recovered.promptAt));
+        const laterTurn = recovered.stopped || turn?.earlierPrompts?.has(recovered.promptAt);
         if (samePrompt || !current || current.prompt.at < recovered.promptAt)
           prompt = { at: recovered.promptAt, uncertain: !!laterTurn && !unfinished };
       }
