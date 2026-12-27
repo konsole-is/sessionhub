@@ -54,6 +54,10 @@ export function acceptedByGemini(
   full = false,
   expected?: FileIdentity,
 ): boolean {
+  return !!geminiAcceptance(file, id, full, expected);
+}
+
+export function geminiAcceptance(file: string, id: string, full = false, expected?: FileIdentity) {
   const marker = '[Sent through sessionhub, delivery ' + id + '.';
   try {
     for (const line of matchingLinesFromEnd(
@@ -77,7 +81,7 @@ export function acceptedByGemini(
             .at(-1)
             ?.startsWith(marker)
         )
-          return true;
+          return { at: Date.parse(entry.created_at) };
       } catch (error) {
         // A partial record with this delivery ID makes a retry unsafe.
         if (full) throw error;
@@ -85,9 +89,8 @@ export function acceptedByGemini(
     }
   } catch (error) {
     if (full) throw error;
-    return false;
   }
-  return false;
+  return undefined;
 }
 
 /**

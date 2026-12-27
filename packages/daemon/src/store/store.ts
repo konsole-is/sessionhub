@@ -99,7 +99,8 @@ export interface RecoveredGeminiReply {
   promptAt: number;
   messageId: number;
   answered?: boolean;
-  stopped?: boolean;
+  stopped: boolean;
+  latest: boolean;
 }
 
 export interface PendingFix {
@@ -1876,19 +1877,24 @@ export class Store {
       .run(threadId, messageId);
   }
 
-  recoveredGeminiReply(sessionId: string) {
-    return json<RecoveredGeminiReply | null>(this.value('gemini-reply:' + sessionId), null);
+  recoveredGeminiReplies(sessionId: string) {
+    return json<RecoveredGeminiReply[]>(this.value('gemini-replies:' + sessionId), []);
   }
 
-  setRecoveredGeminiReply(sessionId: string, reply: RecoveredGeminiReply | null) {
-    this.setValue('gemini-reply:' + sessionId, reply && JSON.stringify(reply));
+  setRecoveredGeminiReply(
+    sessionId: string,
+    reply: RecoveredGeminiReply | null,
+    oldId = reply?.messageId,
+  ) {
+    const replies = this.recoveredGeminiReplies(sessionId).filter((r) => r.messageId !== oldId);
+    if (reply && (reply.latest || !reply.stopped)) replies.push(reply);
+    this.setValue('gemini-replies:' + sessionId, replies.length ? JSON.stringify(replies) : null);
   }
 
   reviseGeminiReply(
     sessionId: string,
     reply: RecoveredGeminiReply,
     answer: { text: string; at: number } | null,
-    final: boolean,
   ) {
     const { messageId, commentId, answered } = reply;
     return this.transaction(() => {
@@ -1899,11 +1905,13 @@ export class Store {
         current.postedToHost ||
         this.getThread(current.threadId)?.sessionId !== sessionId
       ) {
-        this.setRecoveredGeminiReply(sessionId, null);
+        this.setRecoveredGeminiReply(sessionId, null, messageId);
         return false;
       }
-      if (final) this.setRecoveredGeminiReply(sessionId, null);
-      if (answer && current.body === answer.text) return false;
+      if (answer && current.body === answer.text) {
+        this.setRecoveredGeminiReply(sessionId, reply);
+        return false;
+      }
       if (messageId > Number(this.value('retired-message-id')))
         this.setValue('retired-message-id', String(messageId));
       if (answer) {
@@ -1912,9 +1920,13 @@ export class Store {
             `UPDATE messages SET id = ${nextMessageId}, body = ?, at = ? WHERE id = ? RETURNING id`,
           )
           .get(answer.text, answer.at, messageId)!;
-        if (!final)
-          this.setRecoveredGeminiReply(sessionId, { ...reply, messageId: Number(updated.id) });
+        this.setRecoveredGeminiReply(
+          sessionId,
+          { ...reply, messageId: Number(updated.id) },
+          messageId,
+        );
       } else {
+        this.setRecoveredGeminiReply(sessionId, null, messageId);
         this.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
         if (commentId < 0 && !answered)
           this.db
@@ -1936,9 +1948,9 @@ export class Store {
         this.endPrivateReplyWait(reply.threadId, -commentId);
         if (!reply.fromTranscript) {
           const id = this.getThread(reply.threadId)?.sessionId;
-          const previous = id && this.recoveredGeminiReply(id);
-          if (id && previous && previous.commentId === commentId)
-            this.setRecoveredGeminiReply(id, { ...previous, answered: true });
+          const previous =
+            id && this.recoveredGeminiReplies(id).find((r) => r.commentId === commentId);
+          if (id && previous) this.setRecoveredGeminiReply(id, { ...previous, answered: true });
         }
       }
       return this.addMessage({

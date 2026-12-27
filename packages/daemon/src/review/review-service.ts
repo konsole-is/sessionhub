@@ -1599,11 +1599,8 @@ export class ReviewService {
     if (message.postedToHost) return;
     if (this.posting.has(messageId))
       throw new RpcError(`this message is being posted to ${host.displayName} already`, 'invalid');
-    if (
-      message.fromTranscript &&
-      this.store.recoveredGeminiReply(thread.sessionId)?.messageId === messageId
-    )
-      this.store.setRecoveredGeminiReply(thread.sessionId, null);
+    if (message.fromTranscript)
+      this.store.setRecoveredGeminiReply(thread.sessionId, null, messageId);
     this.posting.add(messageId);
     const firstStart = this.uncertain.get(messageId);
     try {

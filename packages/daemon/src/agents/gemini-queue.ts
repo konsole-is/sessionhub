@@ -7,7 +7,7 @@ import type { PendingComment, Store } from '../store/store.ts';
 import { entryRevision } from '../review/waiting.ts';
 import { noteDelivery } from '../projects/change-notes.ts';
 import { ProjectUpdates } from '../projects/project-updates.ts';
-import { acceptedByGemini, sendToGemini } from './gemini-inbox.ts';
+import { acceptedByGemini, geminiAcceptance, sendToGemini } from './gemini-inbox.ts';
 import { labelled, type MessageLabel } from './message-label.ts';
 
 interface Message {
@@ -539,7 +539,10 @@ export class GeminiQueue {
         JSON.stringify(this.store.pendingComment(message.comment.id)) ===
           JSON.stringify(message.comment.pending);
       const expected = retry?.id === id ? retry.transcript : undefined;
-      let sent = attempted && acceptedByGemini(transcriptPath, id, !!expected, expected);
+      const receipt = attempted
+        ? geminiAcceptance(transcriptPath, id, !!expected, expected)
+        : undefined;
+      let sent = !!receipt;
       if (!sent) {
         if (attempted && !expected) return;
         if (this.awaitingRefresh(message)) return;
@@ -646,6 +649,11 @@ export class GeminiQueue {
           if (!sent) return;
         }
       }
+      const request = message.comment?.pending;
+      const deliveredAt =
+        sent && request && 'key' in request && !request.auto
+          ? (receipt ?? geminiAcceptance(transcriptPath, id))?.at
+          : undefined;
       delete message.autoFix;
       const next =
         sent && texts.length > 1 && (!message.guarded || listener)
@@ -664,6 +672,17 @@ export class GeminiQueue {
           }
         } else if (sent) {
           if (message.questionId) this.confirmAnswer(sessionId, message);
+          if (
+            deliveredAt !== undefined &&
+            Number.isFinite(deliveredAt) &&
+            message.comment &&
+            request &&
+            'key' in request &&
+            pending()
+          ) {
+            request.at = deliveredAt;
+            this.store.setPendingComment(message.comment.id, request);
+          }
           if (!listener && message.comment?.pending && pending())
             this.confirmComment?.(message.comment.id, message.comment.pending);
           else options?.onSubmitted?.();

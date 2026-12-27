@@ -552,6 +552,30 @@ it.each(['before', 'during', 'after'])(
   },
 );
 
+it('withdraws earlier progress when a delayed Gemini Stop arrives after recovering a newer answer', async () => {
+  const a = await start();
+  await a.status('a');
+  const first = pendingGeminiComment(a.id);
+  const second = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [first.prompt, progress]);
+  await a.status('fork');
+  await a.status('a');
+  expect(first.messages()).toEqual(['Explain.', 'Investigating.']);
+  const at = Date.now() + 60_000;
+  writeGeminiTurns(file, [
+    first.prompt,
+    progress,
+    { ...second.prompt, at },
+    { ...finalAnswer, at: at + 1 },
+  ]);
+  await a.status('a');
+  expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
+  await stop('a', { terminationReason: 'USER_CANCELED' });
+  expect(first.messages()).toEqual(['Explain.']);
+  expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
+});
+
 it('does not recover a progress update when Gemini stops with an error during detach', async () => {
   const a = await start();
   await a.status('a');
@@ -769,7 +793,12 @@ it.skipIf(process.platform === 'win32').each([
         });
     await waitFor(() => send.mock.calls.length === 1);
     const [{ text, transcriptPath }] = send.mock.calls[0]!;
-    const at = Date.now();
+    const prior = manual ? ['Reply to earlier work.'] : [];
+    if (manual) {
+      const threadId = daemon.store.threadsOf(a.id)[0]!.id;
+      await daemon.threads.agentReply(a.id, threadId, prior[0]!, false);
+    }
+    const at = Date.now() + 1;
     if (recovery === 'reconnect') await detachGemini(a);
     else {
       const rejected = expect(pending).rejects.toThrow(/Could not confirm delivery/);
@@ -799,18 +828,18 @@ it.skipIf(process.platform === 'win32').each([
       daemon.store
         .threadsOf(a.id)
         .flatMap((t) => t.messages.filter((m) => m.author !== 'host').map((m) => m.body));
-    expect(messages()).toEqual([]);
+    expect(messages()).toEqual(prior);
     await resumed.status('a', { agent_state: state });
     await daemon.sessions.geminiMessages.settle();
     expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
     if (recovery === 'reconnect') await pending;
     if (state === 'working') {
-      expect(messages()).toEqual(['Explain.']);
+      expect(messages()).toEqual([...prior, 'Explain.']);
       records.push({ type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'Final answer.' });
       save();
       await resumed.status('a');
     }
-    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(messages()).toEqual([...prior, 'Explain.', 'Final answer.']);
   },
 );
 
