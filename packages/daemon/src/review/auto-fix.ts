@@ -130,6 +130,7 @@ export class AutoFix {
     if (!settings.autoFix) return;
     if (reviews.autoFixDue().size === 0) return;
     await sessions.refreshAgents();
+    this.noteFree();
     const old = [...reviews.autoFixDue()].filter(
       ([id, groups]) => this.isOld(id, groups) && this.takesEntries(id),
     );
@@ -138,6 +139,7 @@ export class AutoFix {
       for (const [id] of old) this.freeAt.delete(id);
       await Promise.all(old.map(([id]) => reviews.pollAfterCurrent(id)));
       await sessions.refreshAgents();
+      this.noteFree();
     }
     for (const [sessionId, groups] of reviews.autoFixDue()) {
       const session = store.getSession(sessionId);

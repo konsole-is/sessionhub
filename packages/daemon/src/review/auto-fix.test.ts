@@ -783,6 +783,45 @@ describe('AutoFix', () => {
       expect(typed()).not.toContain('Check for null.');
     });
 
+    it('is not sent when the turn ended while auto-fix looked at the terminals', async () => {
+      const { autoFix, addReviews, code, sessions, settings, store, typed } = await setup();
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      store.updateSession('A', { state: 'working' });
+      await addReviews({ threads: [finding] });
+      vi.spyOn(sessions, 'refreshAgents').mockImplementationOnce(async () => {
+        store.updateSession('A', { state: 'idle' });
+        const read = prRead();
+        const threads = [{ ...finding, resolved: true }];
+        code.answer = () => ({ ...read, detail: { ...read.detail, threads } });
+      });
+      await autoFix.run();
+      expect(typed()).not.toContain('Check for null.');
+    });
+
+    it('is not sent when an older read ends after the read that found it resolved', async () => {
+      const { autoFix, code, reviews, typed } = await afterTurn();
+      const before = prRead();
+      const older = { ...before, detail: { ...before.detail, threads: [finding] } };
+      const release = Promise.withResolvers<void>();
+      vi.spyOn(code, 'fetchItems').mockImplementationOnce(async () => {
+        await release.promise;
+        return new Map([[KEY, older]]);
+      });
+      const reply = reviews.reply(KEY, { kind: 'item' }, 'Thanks.');
+      await vi.waitFor(() => expect(code.fetchItems).toHaveBeenCalled());
+      const started = Date.now();
+      await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(started));
+      const read = prRead();
+      const threads = [{ ...finding, resolved: true }];
+      code.answer = () => ({ ...read, detail: { ...read.detail, threads } });
+      await autoFix.run();
+      release.resolve();
+      await reply;
+      await autoFix.run();
+      expect(typed()).not.toContain('Check for null.');
+    });
+
     it('is sent when it still waits', async () => {
       const { autoFix, typed } = await afterTurn();
       await autoFix.run();

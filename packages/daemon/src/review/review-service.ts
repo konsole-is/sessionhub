@@ -373,6 +373,8 @@ export class ReviewService {
     startedAt: number,
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
+    // Reads can overlap, and one that started earlier can end later.
+    if (startedAt < (this.readThisRun.get(member.key) ?? 0)) return false;
     if (read === 'missing') {
       this.store.setHostItemMissing(member.key, Date.now());
       return previous?.missingAt == null;
