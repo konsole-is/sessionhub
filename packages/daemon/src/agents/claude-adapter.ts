@@ -985,10 +985,13 @@ export class ClaudeAdapter {
       let ended = false;
       for (const [id, tool] of [...pending]) {
         if (tool.attentionKind !== 'permission' || !id?.startsWith('tool:')) continue;
+        // The end of the last open request also removes the ones that are already answered.
+        if (!pending.has(id)) continue;
         const answer = permissionAnswer(session.transcriptPath, id.slice('tool:'.length));
         if (!answer) continue;
         if (answer === 'refused') closed = 'interrupted';
-        this.finishTool(session, id, tool.toolName, Date.now(), null, results, !!closed);
+        const at = Math.max(tool.at, Date.now());
+        this.finishTool(session, id, tool.toolName, at, null, results, !!closed);
         ended ||= !pending.has(id);
       }
       if (!ended) continue;

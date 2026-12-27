@@ -772,6 +772,47 @@ describe('ClaudeAdapter', () => {
       },
     );
 
+    it('stays idle when one scan sees a refusal and a call that the owner allowed with the button', () => {
+      const { store, adapter, session, write } = waiting();
+      const second = call('second', 'make');
+      adapter.handle(hook('PreToolUse', second, env));
+      adapter.handle(hook('PermissionRequest', ask(second), env));
+      store.updateSession('hosted', adapter.recordPermissionAnswer(session(), true));
+      expect(session().state).toBe('needs_you');
+      write(
+        started('second'),
+        refused(
+          'first',
+          'The tool use was rejected. STOP what you are doing and wait for the user.',
+        ),
+      );
+      adapter.checkAnsweredPermissions();
+      expect(session().state).toBe('idle');
+    });
+
+    it('does not bring the request back after a restart when the clock stepped back', () => {
+      const { store, adapter } = setup();
+      const file = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+      writeFileSync(file, JSON.stringify(started('first')) + '\n');
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working', transcriptPath: file }));
+      const first = call('first', 'sleep 60');
+      const later = { ...env, at: Date.now() + 60_000 };
+      const replay = (to: ClaudeAdapter, recovering: boolean) => {
+        to.handle(hook('PreToolUse', first, later), recovering, recovering);
+        to.handle(
+          hook('PermissionRequest', first, { ...later, id: 'ask' }),
+          recovering,
+          recovering,
+        );
+      };
+      replay(adapter, false);
+      adapter.checkAnsweredPermissions();
+      expect(store.getSession('hosted')!.state).toBe('working');
+      adapter.handle(hook('PostToolUse', call('other', 'ls'), { ...env, at: later.at + 1 }));
+      replay(setup(store).adapter, true);
+      expect(store.getSession('hosted')!.state).toBe('working');
+    });
+
     it('does not bring the request back when its hooks replay after a restart', () => {
       const { adapter, first, session, store } = waiting([started('first')]);
       adapter.checkAnsweredPermissions();
