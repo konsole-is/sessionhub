@@ -249,6 +249,12 @@ export function bashCommands(command: string) {
   return commands;
 }
 
+/** Whether `command` has a pipe, more than one command, or a command that runs in the background. */
+export function startsMoreThanAgent(command: string): boolean {
+  const commands = bashCommands(command);
+  return commands.length > 1 || commands[0]?.separator === '&';
+}
+
 /** Shell words without redirects. After the executable, `--` ends the options. */
 function shellWords(command: string, shell: string, argumentsAt?: number, start?: number) {
   const words: string[] = [];

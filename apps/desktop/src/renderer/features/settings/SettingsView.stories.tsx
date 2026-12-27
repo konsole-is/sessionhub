@@ -75,6 +75,24 @@ export const General: Story = { args: { initialSection: 'general' } };
 
 export const Agents: Story = { args: { initialSection: 'agents' } };
 
+export const AgentWithPipedCommand: Story = {
+  args: { initialSection: 'agents' },
+  parameters: {
+    bridge: daemon({
+      handlers: {
+        'config.get': () => {
+          const base = config();
+          const agents = { ...base.agents, claude: { command: 'claude | less', resume: null } };
+          return { ...base, agents };
+        },
+      },
+    }),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'claude' }));
+  },
+};
+
 /** Claude Code needs a repair, and Codex is not connected. The buttons work. */
 export const AgentsToConnect: Story = {
   args: { initialSection: 'agents' },
