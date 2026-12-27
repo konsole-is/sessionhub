@@ -237,7 +237,7 @@ export class GeminiAdapter {
       agentState === 'working' || agentState === 'tool_use' || agentState === 'reviewing';
     const active = working || toolConfirmationPending;
     const firstStatus = launch.activitySinceIdle === undefined;
-    const newWork = active && !launch.turn && !launch.activitySinceIdle;
+    const newWork = active && (launch.turn ? launch.turn.sawIdle : !launch.activitySinceIdle);
     if (active) launch.activitySinceIdle = true;
     else if (agentState === 'idle') {
       if (launch.turn) launch.turn.sawIdle = true;
@@ -256,6 +256,12 @@ export class GeminiAdapter {
         patch.attention = 'Answer the permission request in Antigravity.';
         this.store.addActivity(id, patch.attention, 'attention');
       }
+    } else if (
+      agentState === 'idle' &&
+      (session.state === 'working' || session.attentionKind === 'permission')
+    ) {
+      patch.state = 'idle';
+      patch.attention = null;
     } else if (newWork || session.state === 'starting' || session.attentionKind === 'permission') {
       patch.state = launch.turn || working ? 'working' : 'idle';
       patch.attention = null;
@@ -446,7 +452,8 @@ export class GeminiAdapter {
           resetTurn(id, at);
           patch.done = null;
         } else launch.turn.hooksSeen = true;
-        if (invocation) launch.turn.sawIdle = false;
+        if (launch.turn.sawIdle) invalidateIdle(launch);
+        launch.turn.sawIdle = false;
         if (!launch.turn.recordedInput && input) {
           launch.turn.recordedInput = { text: input, revision };
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
@@ -503,6 +510,7 @@ export class GeminiAdapter {
       patch.state = 'needs_you';
       patch.attention = said.question.slice(0, 160);
       patch.attentionKind = 'question';
+      this.sessions.geminiMessages.newQuestion(id);
       patch.attentionOptions = this.sessions.supportsGeminiAnswers(id) ? said.options : null;
       this.store.addActivity(id, patch.attention, 'attention', at);
     } else if (said?.waitingFor === 'external' && said.waitingOn) {

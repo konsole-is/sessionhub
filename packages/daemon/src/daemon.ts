@@ -42,7 +42,11 @@ import {
 import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
 import { DrawingStore } from './themes/drawings.ts';
 import { ThemeProposals } from './themes/theme-proposals.ts';
-import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import {
+  ClaudeAdapter,
+  collectTranscriptReplies,
+  recoverGeminiReplies,
+} from './agents/claude-adapter.ts';
 import { geminiHome } from './agents/gemini-command.ts';
 import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
@@ -191,6 +195,7 @@ export class Daemon {
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
+  private readonly pendingGeminiReplies = new Set<string>();
   private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
@@ -222,7 +227,13 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
-      confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
+      confirmComment: (id, pending) => {
+        this.threads.confirmComment(id, pending);
+        if ('local' in pending) {
+          const thread = this.store.getThread(id);
+          if (thread) this.recoverReplies(thread.sessionId);
+        }
+      },
       hasReadItem: (key) => this.reviews.hasReadItem(key),
       canRetryFeedback: (id, requests) => this.reviews.canRetryFeedback(id, requests),
       mcpUrl: () => this.hostedMcp.url,
@@ -483,8 +494,10 @@ export class Daemon {
     await this.drainSpool(true);
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
-      if (this.sessions.isCodexSession(session) && session.needsReopen)
+      if (!session.needsReopen) continue;
+      if (this.sessions.isCodexSession(session))
         collectTranscriptReplies(this.store, session, null, 'codex');
+      else if (session.agent === 'gemini') this.recoverReplies(session.id);
     }
     this.alertPrompts();
     this.resuming = this.sessions.resumeAfterStart(interrupted);
@@ -673,11 +686,32 @@ export class Daemon {
     ]);
   };
 
+  private recoverReplies(id: string, onlyWhenIdle = false) {
+    const session = this.store.getSession(id);
+    if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
+    const status = this.sessions.gemini.stopCheck(id)();
+    const idle =
+      status?.agentState === 'idle' &&
+      status.taskCount === 0 &&
+      !status.toolConfirmationPending &&
+      status.transcriptPath === session.transcriptPath;
+    if (onlyWhenIdle && !idle) return;
+    const { saved, needsIdle } = recoverGeminiReplies(this.store, session, idle);
+    if (needsIdle) this.pendingGeminiReplies.add(id);
+    else this.pendingGeminiReplies.delete(id);
+    if (saved) {
+      changesChanged(this.notifier, this.store, id);
+      gitChanged(this.notifier, this.store, id);
+    }
+  }
+
   private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
     this.pendingStops.delete(id);
     this.mcp.newTurn(id);
-    if (startedAt === 'canceled') this.turns.forget(id);
-    else void this.turns.start(id, startedAt);
+    if (startedAt === 'canceled') {
+      this.pendingGeminiReplies.delete(id);
+      this.turns.forget(id);
+    } else void this.turns.start(id, startedAt);
   };
 
   /**
@@ -1282,6 +1316,8 @@ export class Daemon {
       },
       'gemini.status': async (params) => {
         await this.sessions.gemini.report(params, this.resetGeminiTurn);
+        if (this.pendingGeminiReplies.has(params.sessionId))
+          this.recoverReplies(params.sessionId, true);
         if (this.sessions.geminiStatus(params.sessionId))
           this.sessions.geminiMessages.wake(params.sessionId);
         return null;

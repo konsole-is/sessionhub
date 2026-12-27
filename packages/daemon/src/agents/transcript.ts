@@ -55,6 +55,43 @@ function textOf(content: unknown, type = 'text'): string {
     .join('\n');
 }
 
+function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
+  const { source, type, content, created_at, status } = entry;
+  if (status !== 'DONE' || typeof content !== 'string' || typeof created_at !== 'string') return;
+  const at = Date.parse(created_at);
+  if (!Number.isFinite(at)) return;
+  if (type === 'USER_INPUT' && source === 'USER_EXPLICIT') {
+    const text = content.match(/^<USER_REQUEST>\s*([\s\S]*)<\/USER_REQUEST>/)?.[1]?.trim();
+    if (text) return { role: 'user', text, at };
+  } else if (type === 'PLANNER_RESPONSE' && source === 'MODEL' && content.trim())
+    return { role: 'assistant', text: content.trim(), at };
+}
+
+/** Yields Gemini prompts newest first, with the last completed reply before the next prompt. */
+export function* geminiTurnsFromEnd(file: string) {
+  let latest = true;
+  let answer: TranscriptMessage | undefined;
+  for (const line of matchingLinesFromEnd(file, Number.MAX_SAFE_INTEGER, '"type"')) {
+    if (!line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) continue;
+    let entry: RawEntry;
+    try {
+      entry = JSON.parse(line.toString('utf8'));
+    } catch {
+      answer = undefined;
+      continue;
+    }
+    if (!entry || typeof entry !== 'object') continue;
+    const message = geminiMessage(entry);
+    if (entry.type === 'USER_INPUT' && entry.source === 'USER_EXPLICIT') {
+      if (message) {
+        yield { prompt: message, answer, latest };
+        latest = false;
+      }
+      answer = undefined;
+    } else if (message) answer ??= message;
+  }
+}
+
 function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
   const { type, payload, timestamp } = entry;
   if (!payload || typeof timestamp !== 'string' || payload.phase === 'commentary') return null;
@@ -100,16 +137,8 @@ export function transcriptEntries(
     }
     if (!entry || typeof entry !== 'object') continue;
     if (agent === 'gemini') {
-      const { source, type, content, created_at, status } = entry;
-      if (status !== 'DONE' || typeof content !== 'string' || typeof created_at !== 'string')
-        continue;
-      const at = Date.parse(created_at);
-      if (!Number.isFinite(at)) continue;
-      if (type === 'USER_INPUT' && source === 'USER_EXPLICIT') {
-        const text = content.match(/^<USER_REQUEST>\s*([\s\S]*)<\/USER_REQUEST>/)?.[1]?.trim();
-        if (text) entries.push({ role: 'user', text, at });
-      } else if (type === 'PLANNER_RESPONSE' && source === 'MODEL' && content.trim())
-        entries.push({ role: 'assistant', text: content.trim(), at });
+      const message = geminiMessage(entry);
+      if (message) entries.push(message);
       continue;
     }
     if (agent === 'codex') {

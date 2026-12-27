@@ -4915,6 +4915,18 @@ describe('daemon over its socket', () => {
         await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
         expect(existsSync(join(cwd, '.git'))).toBe(true);
         await restartDaemon();
+        expect(daemon.sessions.list().find((session) => session.id === id)).toMatchObject({
+          geminiUnconfirmed: true,
+        });
+        await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
+        const other = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+        await launchArgs(other.id);
+        daemon.store.updateSession(other.id, { needsReopen: true });
+        expect((await daemon.sessions.restartStatus()).needsReopen.map((s) => s.id)).toEqual([
+          other.id,
+        ]);
+        expect(await daemon.sessions.reopenAll()).toBe(1);
+        expect(daemon.sessions.get(other.id).needsReopen).toBe(false);
         await expect(daemon.sessions.reopen(id)).rejects.toThrow(/conversation ID/);
         await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
         expect(existsSync(join(cwd, '.git'))).toBe(true);
