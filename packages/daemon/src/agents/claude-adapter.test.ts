@@ -599,6 +599,132 @@ describe('ClaudeAdapter', () => {
     });
   });
 
+  describe('a permission request of Claude Code, which names no tool call', () => {
+    const env = { sessionEnv: 'hosted' };
+    const call = (id: string, command: string) => ({
+      tool_name: 'Bash',
+      tool_use_id: id,
+      tool_input: { command },
+    });
+    const ask = ({ tool_name, tool_input }: ReturnType<typeof call>) => ({ tool_name, tool_input });
+    const started = (id: string) => ({ type: 'call-started', toolUseId: id, name: 'Bash' });
+    const refused = (id: string, content: string) => ({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', content, is_error: true, tool_use_id: id }],
+      },
+    });
+
+    function waiting(transcript: unknown[] = []) {
+      const context = setup();
+      const file = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+      const write = (...entries: unknown[]) =>
+        writeFileSync(file, entries.map((entry) => JSON.stringify(entry) + '\n').join(''));
+      write(...transcript);
+      context.store.insertSession(
+        sessionRecord({ id: 'hosted', state: 'working', transcriptPath: file }),
+      );
+      const first = call('first', 'sleep 60');
+      context.adapter.handle(hook('PreToolUse', first, env));
+      context.adapter.handle(hook('PermissionRequest', ask(first), env));
+      const session = () => context.store.getSession('hosted')!;
+      expect(session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+      return { ...context, first, session, write };
+    }
+
+    it('ends when that call finishes', () => {
+      const { adapter, first, session } = waiting();
+      adapter.handle(hook('PostToolUse', first, env));
+      expect(session()).toMatchObject({ state: 'working', attention: null, attentionKind: null });
+    });
+
+    it('stays when another call of the same tool finishes', () => {
+      const { adapter, session } = waiting();
+      const other = call('other', 'ls');
+      adapter.handle(hook('PreToolUse', other, env));
+      adapter.handle(hook('PostToolUse', other, env));
+      expect(session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+    });
+
+    it('ends when the transcript shows that the call started', () => {
+      const { adapter, notifier, session, write } = waiting();
+      const changed = vi.fn();
+      notifier.on('changed', changed);
+      adapter.checkAnsweredPermissions();
+      expect(session().state).toBe('needs_you');
+      expect(changed).not.toHaveBeenCalled();
+      write(started('first'));
+      adapter.checkAnsweredPermissions();
+      expect(session()).toMatchObject({ state: 'working', attention: null, attentionKind: null });
+    });
+
+    it('stays when the transcript shows the start of another call', () => {
+      const { adapter, session } = waiting([started('other')]);
+      adapter.checkAnsweredPermissions();
+      expect(session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+    });
+
+    it('leaves the session idle when the owner refuses the call', () => {
+      const { adapter, session } = waiting([
+        refused(
+          'first',
+          'The tool use was rejected. STOP what you are doing and wait for the user.',
+        ),
+      ]);
+      adapter.checkAnsweredPermissions();
+      expect(session()).toMatchObject({ state: 'idle', attention: null, attentionKind: null });
+    });
+
+    it('keeps the session working when the owner refuses with an instruction', () => {
+      const { adapter, session } = waiting([
+        refused('first', 'The tool use was rejected. The user said: use rg instead'),
+      ]);
+      adapter.checkAnsweredPermissions();
+      expect(session()).toMatchObject({ state: 'working', attention: null });
+    });
+
+    it('shows the next request after the first call started', () => {
+      const { adapter, session } = waiting([started('first')]);
+      const second = call('second', 'make');
+      adapter.handle(hook('PreToolUse', second, env));
+      adapter.handle(hook('PermissionRequest', ask(second), env));
+      adapter.checkAnsweredPermissions();
+      expect(session()).toMatchObject({
+        state: 'needs_you',
+        attention: 'Wants to run Bash: make',
+        attentionKind: 'permission',
+      });
+      adapter.handle(hook('PostToolUse', second, env));
+      expect(session().state).toBe('working');
+    });
+
+    it('does not bring the request back when its hooks replay after a restart', () => {
+      const { adapter, first, session, store } = waiting([started('first')]);
+      adapter.checkAnsweredPermissions();
+      const replayed = setup(store).adapter;
+      replayed.handle(hook('PreToolUse', first, env), true, true);
+      replayed.handle(hook('PermissionRequest', ask(first), env), true, true);
+      expect(session().state).toBe('working');
+    });
+
+    it('ends for a session outside sessionhub, also after a restart', () => {
+      const { store, adapter } = setup();
+      const file = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+      writeFileSync(file, '');
+      const first = { ...call('first', 'sleep 60'), cwd: process.cwd(), transcript_path: file };
+      const { id } = adapter.handle(hook('PreToolUse', first))!;
+      adapter.handle(hook('PermissionRequest', { ...first, tool_use_id: undefined }));
+      expect(store.getSession(id)!.state).toBe('needs_you');
+      writeFileSync(file, JSON.stringify(started('first')) + '\n');
+      const restarted = setup(store).adapter;
+      restarted.restoreOutsidePrompts();
+      restarted.checkAnsweredPermissions();
+      expect(store.getSession(id)!.state).toBe('working');
+      expect(store.value(`outsideTools:${id}`)).toBeNull();
+    });
+  });
+
   it('forgets the tool of a permission prompt once the prompt is answered', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };

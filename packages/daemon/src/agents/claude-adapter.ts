@@ -13,7 +13,7 @@ import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { createdItems } from './artifact-links.ts';
-import { codexReviewsItself, transcriptEntries } from './transcript.ts';
+import { codexReviewsItself, permissionAnswer, transcriptEntries } from './transcript.ts';
 import type { AgentInbox } from './agent-inbox.ts';
 import type { InboxFields } from './inbox-of.ts';
 import type { TurnReports } from './turn-reports.ts';
@@ -219,6 +219,12 @@ function questionKey(input: unknown): string {
   return `question:${createHash('sha256').update(text).digest('hex')}`;
 }
 
+function callKey(name: string | undefined, input: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify([name, input]))
+    .digest('hex');
+}
+
 function describeTool(name: string | undefined, input: unknown): string {
   const fields = (input ?? {}) as Record<string, unknown>;
   const detail = fields.command ?? fields.file_path ?? fields.url ?? fields.pattern ?? '';
@@ -262,6 +268,8 @@ export class ClaudeAdapter {
   private readonly shutdown: ClaudeAdapterOptions['shutdown'];
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, Map<string | null, PendingTool>>();
+  /** The ids of the tool calls of the current turn of each session, by `callKey`. */
+  private readonly turnCalls = new Map<string, Map<string, string>>();
   /** The last Codex turn of each session that asked for a permission, and who answers it. */
   private readonly codexReviews = new Map<string, { turn: string; itself: boolean }>();
   /** The Claude of the agent terminal of each session. */
@@ -347,6 +355,7 @@ export class ClaudeAdapter {
       return null;
     const question = askedQuestion(payload.tool_name, payload.tool_input);
     const questionId = question ? questionKey(payload.tool_input) : null;
+    this.identifyRequest(session.id, event.event, payload, !!question);
     const callId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : null;
     const toolId = callId ?? questionId;
     const requestKey = `hook:${event.at}:${hookId}`;
@@ -948,6 +957,64 @@ export class ClaudeAdapter {
       (tool) => !tool.answered && tool.attentionKind === null,
     );
     return { state: 'needs_you', attention: question?.attention ?? null };
+  }
+
+  /**
+   * Ends the permission requests that the owner answered in the terminal. Claude Code has no hook
+   * for an approval, so call it at intervals.
+   */
+  checkAnsweredPermissions(): void {
+    for (const [sessionId, pending] of this.pendingTools) {
+      const session = this.store.getSession(sessionId);
+      if (session?.state !== 'needs_you' || !session.transcriptPath) continue;
+      if (session.usesCodex ?? this.isCodex(session.agent)) continue;
+      this.stale = false;
+      this.recovering = false;
+      if (!this.live(session)) continue;
+      const saved = session.outside ? null : savedHooks(this.store.value(`turnAt:${sessionId}`));
+      const results = new Map(saved?.results);
+      let ended = false;
+      for (const [id, tool] of [...pending]) {
+        if (tool.attentionKind !== 'permission' || !id?.startsWith('tool:')) continue;
+        const answer = permissionAnswer(session.transcriptPath, id.slice('tool:'.length));
+        if (!answer) continue;
+        const closed = !!saved?.closed || answer === 'refused';
+        this.finishTool(session, id, tool.toolName, Date.now(), null, results, closed);
+        ended ||= !pending.has(id);
+      }
+      if (!ended) continue;
+      const left = pending.size ? [...pending] : undefined;
+      if (session.outside)
+        this.store.setValue(`outsideTools:${sessionId}`, left ? JSON.stringify(left) : null);
+      else if (saved) this.saveHooks(sessionId, { ...saved, pending: left, results: [...results] });
+      this.notifier.changed('sessions', sessionId);
+      overviewChanged(this.notifier, this.store, sessionId);
+    }
+  }
+
+  /**
+   * Gives a permission request the id of its tool call. Claude Code sends the request without
+   * one, right after a PreToolUse with the same tool and input that has it.
+   */
+  private identifyRequest(
+    sessionId: string,
+    event: string,
+    payload: Payload,
+    question: boolean,
+  ): void {
+    if (['UserPromptSubmit', 'Stop', 'SessionEnd'].includes(event)) {
+      this.turnCalls.delete(sessionId);
+      return;
+    }
+    if (question || payload.tool_input === undefined) return;
+    if (event === 'PreToolUse' && payload.tool_use_id) {
+      const calls = this.turnCalls.get(sessionId) ?? new Map<string, string>();
+      calls.set(callKey(payload.tool_name, payload.tool_input), payload.tool_use_id);
+      this.turnCalls.set(sessionId, calls);
+    } else if (event === 'PermissionRequest' && !payload.tool_use_id) {
+      const key = callKey(payload.tool_name, payload.tool_input);
+      payload.tool_use_id = this.turnCalls.get(sessionId)?.get(key);
+    }
   }
 
   private requestTool(
