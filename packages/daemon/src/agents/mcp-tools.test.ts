@@ -20,6 +20,7 @@ import {
   type PullRequestStatus,
 } from '@sessionhub/protocol';
 import { windowsLacks } from '../../../../test/platform.ts';
+import { waitTimeout } from '../../../../test/timeouts.ts';
 import { ProjectFiles } from '../projects/project-files.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
@@ -2858,28 +2859,35 @@ describe('project design across sessions', () => {
       const original = projects.get(id).design!.files[0]!;
       writeFileSync(path, 'New');
       await projects.share({ projectId: id, path, fileId: original.id, expectedVersion: 1 }, 'api');
-      await vi.waitFor(() =>
-        expect(projects.mirror!.searchLocation(id)).toHaveProperty('directory'),
+      await vi.waitFor(
+        () => expect(projects.mirror!.searchLocation(id)).toHaveProperty('directory'),
+        { timeout: waitTimeout },
       );
       const latest = projects.get(id).design!.files[1]!;
       await new ProjectFiles(state).prune(id, [latest]);
       projects.mirror!.schedule(id);
-      await vi.waitFor(async () => {
-        const result = JSON.parse(await call('docs', 'read_project'));
-        expect(result.directory_status).toBe('partial');
-        const index = JSON.parse(readFileSync(join(result.directory, 'index.json'), 'utf8'));
-        expect(index.unavailable).toEqual([{ id: original.id, version: 1 }]);
-        expect(index.files).toHaveLength(1);
-        expect(readFileSync(join(result.directory, index.files[0].path), 'utf8')).toBe('New');
-      });
+      await vi.waitFor(
+        async () => {
+          const result = JSON.parse(await call('docs', 'read_project'));
+          expect(result.directory_status).toBe('partial');
+          const index = JSON.parse(readFileSync(join(result.directory, 'index.json'), 'utf8'));
+          expect(index.unavailable).toEqual([{ id: original.id, version: 1 }]);
+          expect(index.files).toHaveLength(1);
+          expect(readFileSync(join(result.directory, index.files[0].path), 'utf8')).toBe('New');
+        },
+        { timeout: waitTimeout },
+      );
       writeFileSync(path, 'Newest');
       await projects.share({ projectId: id, path, fileId: original.id, expectedVersion: 2 }, 'api');
-      await vi.waitFor(async () => {
-        const result = JSON.parse(await call('docs', 'read_project'));
-        expect(result.directory_status).toBe('partial');
-        const index = JSON.parse(readFileSync(join(result.directory, 'index.json'), 'utf8'));
-        expect(index.files.map((file: { version: number }) => file.version)).toEqual([2, 3]);
-      });
+      await vi.waitFor(
+        async () => {
+          const result = JSON.parse(await call('docs', 'read_project'));
+          expect(result.directory_status).toBe('partial');
+          const index = JSON.parse(readFileSync(join(result.directory, 'index.json'), 'utf8'));
+          expect(index.files.map((file: { version: number }) => file.version)).toEqual([2, 3]);
+        },
+        { timeout: waitTimeout },
+      );
     } finally {
       await projects.stop();
       await projects.deleteProject(id);
@@ -2896,9 +2904,12 @@ describe('project design across sessions', () => {
       const current = join(state, 'project-files', id, 'current');
       projects.mirror!.schedule(id);
       expect(projects.mirror!.searchLocation(id)).toEqual({ directory_status: 'syncing' });
-      await vi.waitFor(async () => {
-        expect(JSON.parse(await call('docs', 'read_project')).directory).toBe(current);
-      });
+      await vi.waitFor(
+        async () => {
+          expect(JSON.parse(await call('docs', 'read_project')).directory).toBe(current);
+        },
+        { timeout: waitTimeout },
+      );
       await projects.stop();
       const moved = current + '-saved';
       renameSync(current, moved);

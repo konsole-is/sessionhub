@@ -54,7 +54,7 @@ pnpm exec vitest run --coverage --project @sessionhub/daemon
 
 The Changes tab of sessionhub can show which changed lines the tests run. An agent passes `coverage/lcov.info` to `report_coverage` after a full run, or to `link_tests` as `coverage_file` after a run of only the linked tests.
 
-`packages/daemon/test/daemon.test.ts` starts a real daemon on a temporary socket, with a fake agent (`test/fixtures/fake-agent.mjs`) in a real PTY, and drives it over the socket. The renderer tests run in jsdom with Testing Library.
+The tests in `packages/daemon/test` that call `useDaemon()` from `daemon-suite.ts` start a real daemon on a temporary socket, with a fake agent (`test/fixtures/fake-agent.mjs`) in a real PTY, and drive it over the socket. The tests of one file run one after the other, and different files run at the same time. So put a new test in the file of its topic, and start a new file for a new topic. The renderer tests run in jsdom with Testing Library.
 
 ### End-to-end tests
 
