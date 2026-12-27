@@ -623,7 +623,12 @@ describe('ClaudeAdapter', () => {
         writeFileSync(file, entries.map((entry) => JSON.stringify(entry) + '\n').join(''));
       write(...transcript);
       context.store.insertSession(
-        sessionRecord({ id: 'hosted', state: 'working', transcriptPath: file }),
+        sessionRecord({
+          id: 'hosted',
+          state: 'working',
+          agentSessionId: 'claude-1',
+          transcriptPath: file,
+        }),
       );
       const first = call('first', 'sleep 60');
       context.adapter.handle(hook('PreToolUse', first, env));
@@ -698,6 +703,74 @@ describe('ClaudeAdapter', () => {
       adapter.handle(hook('PostToolUse', second, env));
       expect(session().state).toBe('working');
     });
+
+    it.each([
+      ['one', 'two'],
+      ['two', 'one'],
+    ])('keeps two calls with the same input apart (%s starts first)', (earlier, later) => {
+      const { adapter, session, write } = waiting();
+      adapter.handle(hook('Stop', {}, env));
+      adapter.handle(hook('UserPromptSubmit', { prompt: 'Again' }, env));
+      const twins = [call('one', 'make'), call('two', 'make')];
+      for (const twin of twins) adapter.handle(hook('PreToolUse', twin, env));
+      for (const twin of twins) adapter.handle(hook('PermissionRequest', ask(twin), env));
+      write(started(earlier));
+      adapter.checkAnsweredPermissions();
+      expect(session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+      write(started(earlier), started(later));
+      adapter.checkAnsweredPermissions();
+      expect(session().state).toBe('working');
+    });
+
+    it('still finds its call after another Claude in the session stops', () => {
+      const { adapter, session } = waiting();
+      const second = call('second', 'make');
+      const nested = { ...second, session_id: 'nested', tool_use_id: 'nested' };
+      adapter.handle(hook('PreToolUse', second, env));
+      adapter.handle(hook('PreToolUse', nested, env));
+      adapter.handle(hook('Stop', { session_id: 'nested' }, env));
+      adapter.handle(hook('PermissionRequest', ask(second), env));
+      adapter.handle(hook('PostToolUse', call('first', 'sleep 60'), env));
+      expect(session().attention).toBe('Wants to run Bash: make');
+      adapter.handle(hook('PostToolUse', second, env));
+      expect(session().state).toBe('working');
+    });
+
+    it.each([false, true])(
+      'stays idle after a refusal when a call that outlived the turn is answered (outside: %s)',
+      (outside) => {
+        const { store, adapter } = setup();
+        const file = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+        const stop = 'The tool use was rejected. STOP what you are doing and wait for the user.';
+        store.insertSession(
+          sessionRecord({
+            id: 'hosted',
+            state: 'working',
+            outside,
+            agentSessionId: 'claude-1',
+            transcriptPath: file,
+          }),
+        );
+        const calls = [call('first', 'ls'), call('second', 'make')];
+        for (const item of calls) {
+          adapter.handle(hook('PreToolUse', item, env));
+          adapter.handle(hook('PermissionRequest', ask(item), env));
+        }
+        const state = () => store.getSession('hosted')!.state;
+        writeFileSync(file, JSON.stringify(refused('first', stop)) + '\n');
+        adapter.checkAnsweredPermissions();
+        expect(state()).toBe('needs_you');
+        writeFileSync(file, JSON.stringify(started('second')) + '\n');
+        adapter.checkAnsweredPermissions();
+        expect(state()).toBe('idle');
+        adapter.handle(hook('PostToolUse', calls[1]!, env));
+        expect(state()).toBe('idle');
+        adapter.handle(hook('UserPromptSubmit', { prompt: 'Go on' }, env));
+        expect(state()).toBe('working');
+        adapter.handle(hook('PostToolUse', call('third', 'ls'), env));
+        expect(state()).toBe('working');
+      },
+    );
 
     it('does not bring the request back when its hooks replay after a restart', () => {
       const { adapter, first, session, store } = waiting([started('first')]);
