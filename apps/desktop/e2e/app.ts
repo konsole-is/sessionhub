@@ -37,7 +37,8 @@ export async function launchApp(daemon: TestDaemon, savedProfile?: string): Prom
   if (process.env.DISPLAY) {
     env.DISPLAY = process.env.DISPLAY;
     if (process.env.XAUTHORITY) env.XAUTHORITY = process.env.XAUTHORITY;
-  } else if (process.platform === 'linux') args.push('--ozone-platform=headless');
+  } else if (process.platform === 'linux')
+    args.push('--ozone-platform=headless', '--ozone-override-screen-size=1920,1080');
   // The app must not put an icon into the tray of the user who runs the tests.
   if (process.platform === 'linux') env.DBUS_SESSION_BUS_ADDRESS = 'disabled:';
   const removeProfile = () =>

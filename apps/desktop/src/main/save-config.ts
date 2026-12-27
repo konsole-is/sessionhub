@@ -68,25 +68,26 @@ export async function saveConfig(
   base: unknown,
   confirm: (changes: CommandChange[]) => Promise<boolean>,
 ): Promise<SaveConfigResult> {
-  let current: Config;
+  // As the daemon sent it: an older one leaves out the settings that it does not know.
+  let sent: Config;
   try {
-    current = await daemon.getConfig();
+    sent = await daemon.getConfig();
   } catch (error) {
     return { saved: false, config: null, error: (error as Error).message };
   }
   const parsed = configSchema.safeParse(next);
   if (!parsed.success) {
     const message = parsed.error.issues[0]?.message ?? parsed.error.message;
-    return { saved: false, config: current, error: message };
+    return { saved: false, config: sent, error: message };
   }
   try {
-    current = configSchema.parse(current);
+    const current = configSchema.parse(sent);
     const config = applyConfigChanges(configSchema.parse(base), parsed.data, current);
     const changes = changedCommands(current, config);
-    if (changes.length > 0 && !(await confirm(changes))) return { saved: false, config: current };
+    if (changes.length > 0 && !(await confirm(changes))) return { saved: false, config: sent };
     return { saved: true, config: await daemon.setConfig(config, current) };
   } catch (error) {
-    const newest = await daemon.getConfig().catch(() => current);
+    const newest = await daemon.getConfig().catch(() => sent);
     return { saved: false, config: newest, error: (error as Error).message };
   }
 }

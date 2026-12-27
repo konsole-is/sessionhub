@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { BrowserWindow } from 'electron';
 import { escapeHtml } from './escape-html.ts';
 import type { CommandChange } from './save-config.ts';
+import { workArea, zoomedSize } from './zoom.ts';
 
 const text = (value: string | null) => escapeHtml(value ?? '(none)');
 
@@ -59,14 +60,16 @@ export async function confirmCommands(
   changes: CommandChange[],
 ): Promise<boolean> {
   if (!parent || parent.isDestroyed()) return false;
+  const zoomFactor = parent.webContents.getZoomFactor();
+  const area = workArea(parent);
+  const min = zoomedSize({ width: 360, height: 300 }, zoomFactor, area);
   const dialog = new BrowserWindow({
     parent,
     modal: true,
     show: false,
-    width: 580,
-    height: 430,
-    minWidth: 360,
-    minHeight: 300,
+    ...zoomedSize({ width: 580, height: 430 }, zoomFactor, area),
+    minWidth: min.width,
+    minHeight: min.height,
     backgroundColor: '#151518',
     autoHideMenuBar: true,
     fullscreenable: false,
@@ -74,6 +77,7 @@ export async function confirmCommands(
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      zoomFactor,
       preload: join(import.meta.dirname, '../preload/confirm.cjs'),
     },
   });

@@ -11,6 +11,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { pageZone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
+import { useShortcuts } from '../../keys/useShortcuts.ts';
 import {
   CheckSetting,
   NumberSetting,
@@ -37,6 +38,8 @@ import { trayName } from '../tray/tray-name.ts';
 import { settingsTabs, type SectionId } from './tabs.ts';
 import { useSave } from './useSave.ts';
 import { WalkthroughGroup } from './WalkthroughGroup.tsx';
+import { changeZoom } from '../zoom/pending-zoom.ts';
+import { ZoomSetting } from './ZoomSetting.tsx';
 import styles from './Settings.module.css';
 
 export type { SectionId };
@@ -146,11 +149,12 @@ export function SettingsView({
   };
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const index = sections.findIndex((item) => item.id === section);
     const target =
-      event.key === 'ArrowDown'
+      event.key === 'ArrowDown' || event.key === 'ArrowRight'
         ? Math.min(index + 1, sections.length - 1)
-        : event.key === 'ArrowUp'
+        : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
           ? Math.max(index - 1, 0)
           : event.key === 'Home'
             ? 0
@@ -401,14 +405,47 @@ function Section({
   }
 }
 
+/** What the zoom does, and the keys that change it. A key that is off is left out. */
+function useZoomHint(): string {
+  const { label } = useShortcuts();
+  const steps = [label('zoomIn'), label('zoomOut')].filter(Boolean);
+  const reset = label('zoomReset');
+  const change = `${steps.join(' and ')} ${steps.length > 1 ? 'change' : 'changes'} it from anywhere`;
+  const keys =
+    steps.length > 0
+      ? reset
+        ? ` ${change}, and ${reset} resets it.`
+        : ` ${change}.`
+      : reset
+        ? ` ${reset} resets it from anywhere.`
+        : '';
+  return `Makes everything in sessionhub bigger or smaller.${keys}`;
+}
+
 function General({
   config,
   save,
   errors,
   onRunSetup,
 }: SectionProps & { onRunSetup: (() => void) | undefined }) {
+  const zoomHint = useZoomHint();
   return (
     <>
+      <SettingsGroup id="accessibility">
+        {/* An older daemon sends no value, and it drops the setting from a save. */}
+        {config.zoom === undefined ? (
+          <p className={`${styles.hint} ${styles.cardNote}`}>
+            Restart the daemon to change this setting.
+          </p>
+        ) : (
+          <ZoomSetting
+            value={config.zoom}
+            hint={zoomHint}
+            error={errors.zoom}
+            onSave={(zoom, from) => save('zoom', changeZoom(zoom, from))}
+          />
+        )}
+      </SettingsGroup>
       <SettingsGroup id="launcher">
         <FolderList
           label="Folders that the launcher searches"
