@@ -684,6 +684,8 @@ export class Daemon {
 
   private recoverReplies(id: string, trigger: 'connect' | 'status' | number = 'connect') {
     const session = this.store.getSession(id);
+    if (session?.agent === 'gemini' && typeof trigger === 'number')
+      this.store.recordGeminiStop(id, trigger);
     if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
     const status = this.sessions.gemini.stopCheck(id)();
     const idle =

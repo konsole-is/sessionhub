@@ -84,6 +84,7 @@ function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
 /** Yields prompts newest first, with the last completed reply before Stop or the next prompt. */
 export function* geminiTurnsFromEnd(file: string, stoppedAt: readonly number[] = []) {
   const stops = stoppedAt.toSorted((a, b) => a - b);
+  let turnStop: number | undefined;
   let latest = true;
   let answer: TranscriptMessage | undefined;
   let interruptedAt: number | undefined;
@@ -102,7 +103,7 @@ export function* geminiTurnsFromEnd(file: string, stoppedAt: readonly number[] =
     if (stops.length && (message || entry.type === 'PLANNER_RESPONSE')) {
       const at = message?.at ?? Date.parse(entry.created_at ?? '');
       while (stops.length && at <= stops.at(-1)!) {
-        stops.pop();
+        turnStop = stops.pop();
         answer = undefined;
         interruptedAt = undefined;
       }
@@ -112,6 +113,7 @@ export function* geminiTurnsFromEnd(file: string, stoppedAt: readonly number[] =
         yield {
           prompt: message,
           nextPromptAt,
+          turnStop,
           answer: incomplete ? undefined : answer,
           latest,
           interruptedAt: incomplete || answer ? undefined : interruptedAt,
@@ -120,6 +122,7 @@ export function* geminiTurnsFromEnd(file: string, stoppedAt: readonly number[] =
         latest = false;
       }
       incomplete = false;
+      turnStop = undefined;
       answer = undefined;
       interruptedAt = undefined;
     } else if (entry.type === 'PLANNER_RESPONSE' && entry.status !== 'DONE') {

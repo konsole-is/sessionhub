@@ -799,6 +799,7 @@ it.skipIf(process.platform === 'win32').each([
   { kind: 'local', state: 'working', recovery: 'restart' },
   { kind: 'manual fix', state: 'idle', recovery: 'restart' },
   { kind: 'local', state: 'idle', recovery: 'reconnect' },
+  { kind: 'local', state: 'idle', recovery: 'equal timestamps' },
   { kind: 'manual fix', state: 'working', recovery: 'reconnect' },
 ])(
   'recovers an unconfirmed $kind reply after $recovery while $state',
@@ -876,6 +877,7 @@ it.skipIf(process.platform === 'win32').each([
         type: 'PLANNER_RESPONSE',
         source: 'MODEL',
         content: state === 'working' ? 'Investigating.' : 'Final answer.',
+        ...(recovery === 'equal timestamps' && { at }),
       },
     ];
     const save = () => writeGeminiTurns(transcriptPath, records, at);
@@ -4608,5 +4610,32 @@ it.each(['manual', 'automatic'])(
     expect(daemon.store.postedAgentReplies(['C_posted']).get('C_posted')?.requestedBy).toBe(
       automatic ? 'Auto-fix' : 'You',
     );
+  },
+);
+
+it.each([false, true])(
+  'remembers Stop before the first completed response is available (restart %s)',
+  async (restart) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, { ...finalAnswer, status: 'RUNNING' }]);
+    await hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
+    expect(messages()).toEqual(['Explain.']);
+    if (restart) {
+      rpc.close();
+      await daemon.stop();
+      await boot();
+      await waitFor(() => !a.session().needsReopen);
+    }
+    const current = restart ? await waitForLaunch(a.id) : a;
+    const later = { ...finalAnswer, content: 'Unrelated answer.', at: 1300 };
+    writeGeminiTurns(file, [prompt, later]);
+    await current.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    writeGeminiTurns(file, [prompt, finalAnswer, later]);
+    await current.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
   },
 );

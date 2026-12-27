@@ -1902,6 +1902,16 @@ export class Store {
       .run(threadId, messageId);
   }
 
+  geminiStops(sessionId: string) {
+    return json<number[]>(this.value('gemini-stops:' + sessionId), []);
+  }
+
+  recordGeminiStop(sessionId: string, at: number) {
+    const times = this.geminiStops(sessionId);
+    if (!times.includes(at))
+      this.setValue('gemini-stops:' + sessionId, JSON.stringify([...times, at]));
+  }
+
   geminiCancellations(sessionId: string) {
     return json<number[]>(this.value('gemini-canceled:' + sessionId), []);
   }
