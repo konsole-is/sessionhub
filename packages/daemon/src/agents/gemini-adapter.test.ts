@@ -311,6 +311,92 @@ it('ignores stale launches, forks, unknown conversations and duplicate claims', 
   expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
 });
 
+it.each(['working', 'permission', 'missed Stop'])(
+  'shows idle after %s without waiting for a Stop hook',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    if (mode === 'missed Stop') await invoke('a');
+    await a.status('a', {
+      agent_state: 'working',
+      tool_confirmation_pending: mode === 'permission',
+    });
+    expect(a.session().state).toBe(mode === 'permission' ? 'needs_you' : 'working');
+    await a.status('a');
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+    expect((await daemon.sessions.restartStatus()).midTurn).toHaveLength(0);
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session().state).toBe('working');
+  },
+);
+
+it('keeps a report for a delayed Stop but drops it if another turn starts first', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Where next?' });
+  await a.status('a');
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+  await stop('a');
+  expect(a.session().attention).toBe('Where next?');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+  await a.status('a');
+  await a.status('a', { agent_state: 'working' });
+  await stop('a', { continuationActive: true });
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+});
+
+it.each([true, false])(
+  'collects an offline reply only from an owned Gemini transcript (owned %s)',
+  async (owned) => {
+    const a = await start();
+    await a.status('a');
+    const id = daemon.store.createThread({
+      sessionId: a.id,
+      root: cwd(),
+      path: 'example.ts',
+      fromLine: 1,
+      toLine: 1,
+    });
+    daemon.store.addMessage({
+      threadId: id,
+      author: 'you',
+      authorName: 'You',
+      body: 'Explain.',
+      at: 1000,
+    });
+    if (!owned) daemon.store.setValue('gemini-transcript:' + a.id, null);
+    rpc.close();
+    await daemon.stop();
+    const entries = [
+      {
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        content:
+          '<USER_REQUEST>\n[sessionhub comment ' +
+          id +
+          ' · example.ts line 1]\nExplain.\n</USER_REQUEST>',
+      },
+      { type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'This is the answer.' },
+    ];
+    writeFileSync(
+      join(home, 'a.jsonl'),
+      entries
+        .map((row, i) =>
+          JSON.stringify({ ...row, status: 'DONE', created_at: new Date(1100 + i).toISOString() }),
+        )
+        .join('\n') + '\n',
+    );
+    await boot();
+    await waitFor(() => !a.session().needsReopen);
+    const replies = daemon.store
+      .getThread(id)
+      ?.messages.filter((message) => message.author === 'agent');
+    expect(replies?.map((message) => message.body)).toEqual(owned ? ['This is the answer.'] : []);
+  },
+);
+
 it('shows pending approvals without offering terminal shortcuts and returns to work', async () => {
   const a = await start();
   await a.status('a');
@@ -2199,11 +2285,12 @@ it.each(finalReports)(
   },
 );
 
-it.each(['at startup', 'after idle'])(
+it.each(['at startup', 'after idle', 'after a missed Stop'])(
   'accepts a delayed PreInvocation as the first input when status reports work %s',
   async (phase) => {
     const a = await start();
-    if (phase === 'after idle') await a.status('a');
+    if (phase === 'after a missed Stop') await a.status('a', { agent_state: 'working' });
+    if (phase !== 'at startup') await a.status('a');
     const result = await delayRefresh(
       () => invoke('a'),
       () => a.status('a', { agent_state: 'working' }),
@@ -2256,20 +2343,17 @@ it.skipIf(process.platform === 'win32')(
   async () => {
     const a = await start();
     await a.status('a');
-    await invoke('a');
-    await call('a', 'end_turn', {
-      waiting_for: 'answer',
-      question: 'Which branch?',
-      options: ['main', 'release'],
-    });
-    await stop('a');
+    await askWhichBranch();
     const blocked = Promise.withResolvers<boolean>();
-    vi.spyOn(daemon.sessions.geminiMessages, 'enqueue').mockReturnValueOnce(blocked.promise);
+    vi.spyOn(daemon.sessions.gemini, 'deliver').mockReturnValueOnce(blocked.promise);
     expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
-    expect(a.session().state).toBe('needs_you');
-    expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(false);
-    blocked.resolve(false);
-    await blocked.promise;
+    try {
+      expect(a.session().state).toBe('needs_you');
+      expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(false);
+    } finally {
+      blocked.resolve(false);
+    }
+    await daemon.sessions.geminiMessages.settle();
     expect(a.session().attention).toBe('Which branch?');
   },
 );
@@ -2370,3 +2454,103 @@ it.skipIf(process.platform === 'win32')(
     expect(restarted.pending(a.id)).toBeUndefined();
   },
 );
+
+async function askWhichBranch() {
+  await invoke('a');
+  await call('a', 'end_turn', {
+    waiting_for: 'answer',
+    question: 'Which branch?',
+    options: ['main', 'release'],
+  });
+  await stop('a');
+}
+
+it.skipIf(process.platform === 'win32')(
+  'clears a saved Gemini question without an ID for an answer accepted after detach',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    daemon.store.updateSession(a.id, {
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions: ['main', 'release'],
+    });
+    writeProgram(
+      home,
+      'agy',
+      `if [ "$4" = "--prompt-interactive" ]; then
+  touch "$HOME/sending"
+  while [ ! -f "$HOME/accept" ]; do sleep 0.05; done
+fi
+${readFileSync(join(home, 'agy'), 'utf8')}`,
+    );
+    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    await waitFor(() => existsSync(join(home, 'sending')));
+    daemon.host.write(a.terminal.id, 'quit\r');
+    await waitFor(() => a.session().needsReopen);
+    expect(a.session().attention).toBe('Which branch?');
+    writeFileSync(join(home, 'accept'), '');
+    await daemon.sessions.geminiMessages.settle();
+    expect(a.session()).toMatchObject({
+      needsReopen: true,
+      state: 'idle',
+      attention: null,
+      attentionOptions: null,
+    });
+    await daemon.sessions.reopen(a.id);
+    const resumed = await waitForLaunch(a.id);
+    await resumed.status('a');
+    expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(false);
+    expect(readFileSync(join(home, 'a.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
+  },
+);
+
+it.skipIf(process.platform === 'win32').each([
+  { question: 'the original question', repeated: false },
+  { question: 'a new identical question', repeated: true },
+])('reconciles an uncertain answer after restart with $question', async ({ repeated }) => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+  expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+  await daemon.sessions.geminiMessages.settle();
+  const [{ text, transcriptPath }] = send.mock.calls[0]!;
+  rpc.close();
+  await daemon.stop();
+  await boot();
+  await waitFor(() => {
+    const terminal = daemon.sessions.agentTerminal(a.id);
+    return !!terminal && terminal.id !== a.terminal.id;
+  });
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a');
+  await daemon.sessions.geminiMessages.settle();
+  expect(a.session().attention).toBe('Which branch?');
+  expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(false);
+  if (repeated) await askWhichBranch();
+
+  writeFileSync(
+    transcriptPath,
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+    }) + '\n',
+  );
+  await resumed.status('a');
+  await daemon.sessions.geminiMessages.settle();
+  expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
+  expect(a.session()).toMatchObject(
+    repeated
+      ? { state: 'needs_you', attention: 'Which branch?', attentionOptions: ['main', 'release'] }
+      : { state: 'working', attention: null, attentionOptions: null },
+  );
+  expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(repeated);
+  if (!repeated) {
+    await resumed.status('a');
+    expect(a.session().state).toBe('idle');
+  }
+});

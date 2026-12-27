@@ -133,6 +133,8 @@ function Harness({
   projectId = null,
   profile,
   detached = false,
+  conversationId = null,
+  unconfirmed = false,
   sideActions,
   visible = true,
   state = 'idle',
@@ -140,6 +142,8 @@ function Harness({
   projectId?: string | null;
   profile?: string;
   detached?: boolean;
+  conversationId?: string | null;
+  unconfirmed?: boolean;
   state?: SessionState;
   sideActions?: Ref<SideActions>;
   visible?: boolean;
@@ -153,7 +157,9 @@ function Harness({
         session={session({
           state,
           projectId,
+          agentSessionId: conversationId,
           ...(detached && { needsReopen: true, agentSessionId: 'original' }),
+          ...(unconfirmed && { needsReopen: true, geminiUnconfirmed: true }),
           ...(profile ? { agent: profile, hooksSeen: false } : {}),
         })}
         connectionEpoch={1}
@@ -379,6 +385,22 @@ describe('TerminalView header', () => {
     },
   );
 
+  it.each([true, false])(
+    'explains why a failed first attachment cannot retry with shell alive %s',
+    async (alive) => {
+      installBridge({
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => (alive ? [terminal({ title: 'gemini', geminiFailed: true })] : []),
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.resize': () => null,
+      });
+      renderWithQueries(<Harness profile="gemini" unconfirmed={!alive} />);
+      expect(await screen.findByText(/conversation ID/)).toBeVisible();
+      expect(screen.queryByRole('button', { name: /^(Retry|Reconnect|Reopen)$/ })).toBeNull();
+    },
+  );
+
   it('retries a failed Gemini attachment by reopening the same session', async () => {
     const { request } = installBridge({
       'config.get': () => defaultConfig(),
@@ -390,7 +412,7 @@ describe('TerminalView header', () => {
         throw new Error('The server is unavailable.');
       },
     });
-    renderWithQueries(<Harness profile="gemini" state="starting" />);
+    renderWithQueries(<Harness profile="gemini" state="starting" conversationId="original" />);
     const retry = await screen.findByRole('button', { name: 'Retry' });
     expect(screen.getByRole('alert')).toHaveTextContent(/Antigravity/);
     const warning = /Retry replaces this shell and may stop its background or suspended jobs/;

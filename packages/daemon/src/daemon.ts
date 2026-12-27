@@ -483,8 +483,11 @@ export class Daemon {
     await this.drainSpool(true);
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
-      if (this.sessions.isCodexSession(session) && session.needsReopen)
+      if (!session.needsReopen) continue;
+      if (this.sessions.isCodexSession(session))
         collectTranscriptReplies(this.store, session, null, 'codex');
+      else if (this.sessions.gemini.ownsTranscript(session))
+        collectTranscriptReplies(this.store, session, null, 'gemini');
     }
     this.alertPrompts();
     this.resuming = this.sessions.resumeAfterStart(interrupted);

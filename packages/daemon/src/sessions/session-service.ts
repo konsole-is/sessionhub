@@ -268,6 +268,7 @@ export interface SendOptions {
   signal?: AbortSignal;
   commentId?: number;
   localComment?: string;
+  questionId?: string;
   manualFixBody?: string;
   autoFixRequests?: () => Array<{ id: number; pending: PendingComment }>;
   discussion?: { key: string; ref: string };
@@ -358,7 +359,6 @@ export class SessionService {
   private readonly typing = new Map<string, Promise<void>>();
   /** The last message that waits to go out to each agent terminal, by terminal id. */
   private readonly messages = new Map<string, Promise<boolean>>();
-  private readonly queuedAnswers = new Set<number>();
   /** Where the agent in each agent terminal takes messages, by terminal id. */
   private readonly inboxes = new Map<string, AgentInbox>();
   private readonly inboxSubmissions = new Set<Promise<boolean>>();
@@ -470,6 +470,7 @@ export class SessionService {
       options.confirmComment,
       options.canRetryFeedback,
       options.hasReadItem,
+      () => this.notifier.changed('sessions'),
     );
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
@@ -523,9 +524,10 @@ export class SessionService {
   list(): Session[] {
     return this.store.listSessions().map((record) => {
       const repository = this.repositories.get(record.cwd);
-      return repository === undefined
-        ? publicSession(record)
-        : { ...publicSession(record), repository };
+      const session = publicSession(record);
+      if (repository !== undefined) session.repository = repository;
+      if (record.needsReopen && this.unconfirmedGemini(record)) session.geminiUnconfirmed = true;
+      return session;
     });
   }
 
@@ -1929,8 +1931,15 @@ export class SessionService {
     return publicSession(this.get(sessionId));
   }
 
+  private unconfirmedGemini(session: SessionRecord) {
+    return !session.agentSessionId && this.geminiConversation(session) === 'active';
+  }
+
+  private readonly canReopen = (session: SessionRecord) =>
+    session.needsReopen && !this.unconfirmedGemini(session);
+
   async reopenAll(): Promise<number> {
-    const waiting = this.store.listSessions().filter((session) => session.needsReopen);
+    const waiting = this.store.listSessions().filter(this.canReopen);
     for (const session of waiting) await this.reopen(session.id);
     return waiting.length;
   }
@@ -1940,7 +1949,7 @@ export class SessionService {
    * session that cannot reopen keeps needsReopen, and the error goes to stderr.
    */
   async resumeAfterStart(interrupted = new Map<string, string>()): Promise<void> {
-    const waiting = this.store.listSessions().filter((session) => session.needsReopen);
+    const waiting = this.store.listSessions().filter(this.canReopen);
     for (const session of waiting) {
       if (this.stopping) return;
       try {
@@ -2754,7 +2763,7 @@ export class SessionService {
     if (text === undefined) return false;
     if (this.gemini.ownsSession(sessionId)) {
       const launch = this.gemini.current(sessionId);
-      if (!launch || this.queuedAnswers.has(launch.turnRevision)) return false;
+      if (!launch) return false;
       const revision = launch.turnRevision;
       const ready = () =>
         !launch.turn &&
@@ -2762,19 +2771,11 @@ export class SessionService {
         this.gemini.current(sessionId) === launch &&
         !!this.geminiDeliveryStatus(sessionId);
       if (!ready()) return false;
-      const delivery = this.sendBatchToAgent(sessionId, [text], {
+      return this.sendToAgent(sessionId, text, {
         label: { from: 'owner', purpose: 'answer' },
         ready,
-        onSubmitted: () => {
-          if (!ready()) return;
-          this.store.updateSession(sessionId, { state: 'working', attention: null });
-          this.notifier.changed('sessions');
-        },
+        questionId: this.geminiMessages.questionId(sessionId),
       });
-      if (!delivery) return false;
-      this.queuedAnswers.add(revision);
-      void delivery.then(() => this.queuedAnswers.delete(revision));
-      return true;
     } else if (!this.queueTyping(sessionId, text, true)) return false;
     this.store.updateSession(sessionId, { state: 'working', attention: null });
     this.notifier.changed('sessions');
@@ -2851,7 +2852,7 @@ export class SessionService {
       midTurn,
       background,
       live,
-      needsReopen: sessions.filter((session) => session.needsReopen),
+      needsReopen: records.filter(this.canReopen).map(publicSession),
     };
   }
   private isClaudeCode(agent: string): boolean {
