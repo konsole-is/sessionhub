@@ -3727,3 +3727,63 @@ it.each(['before', 'after'])(
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
+
+it.each([false, true])(
+  'keeps one direct answer when the transcript disappears before a delayed Gemini Stop (private %s)',
+  async (privateReply) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    rmSync(file);
+    await daemon.threads.agentReply(
+      a.id,
+      privateReply ? -ownerId : threadId,
+      'Sent directly.',
+      false,
+    );
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await a.status('a');
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);
+
+it.each(['direct', 'transcript'])(
+  'retries an incomplete planner response during a refused post (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id, false, true);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    const id = daemon.store.getThread(threadId)!.messages[1]!.id;
+    const post = Promise.withResolvers<string>();
+    vi.spyOn(host, 'reply').mockReturnValueOnce(post.promise);
+    const refused = expect(daemon.threads.postToHost(id)).rejects.toThrow('slow down');
+    writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }]);
+    await a.status('a');
+    if (source === 'direct')
+      await daemon.threads.agentReply(a.id, threadId, 'Sent directly.', false);
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await a.status('a');
+    post.reject(new RateLimitError('slow down', Date.now() + 1000));
+    await refused;
+    await a.status('a');
+    expect(messages()).toEqual([
+      'Explain.',
+      source === 'direct' ? 'Sent directly.' : 'Final answer.',
+    ]);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);

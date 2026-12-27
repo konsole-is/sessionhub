@@ -1968,9 +1968,9 @@ export class Store {
       }
       const post = this.geminiPosts.get(messageId);
       if (post) {
-        post.answered ||= answered;
-        if (post.revision === null || (answer && answer.at < (post.revision?.at ?? current.at)))
+        if (post.answered || (answer && answer.at < (post.revision?.at ?? current.at)))
           return false;
+        post.answered = answered;
         post.reply = reply;
         post.revision = answer;
         return false;

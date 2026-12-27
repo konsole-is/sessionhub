@@ -891,14 +891,20 @@ export class ThreadService {
       : lastHostText(thread.messages, request?.id);
     const session = this.sessions.get(sessionId);
     let promptAt: number | undefined;
-    if (
-      session.agent === 'gemini' &&
-      session.transcriptPath &&
-      this.sessions.gemini.ownsTranscript(session) &&
-      this.store.recoveredGeminiReplies(sessionId).some((r) => r.commentId === commentId)
-    ) {
-      const [current] = geminiTurnsFromEnd(session.transcriptPath);
+    const recovered =
+      session.agent === 'gemini'
+        ? this.store.recoveredGeminiReplies(sessionId).filter((r) => r.commentId === commentId)
+        : [];
+    if (recovered.length) {
+      const [current] =
+        session.transcriptPath && this.sessions.gemini.ownsTranscript(session)
+          ? geminiTurnsFromEnd(session.transcriptPath)
+          : [];
       if (current && commentIdOf(current.prompt.text) === commentId) promptAt = current.prompt.at;
+      if (!current) {
+        const requestId = (message ?? request)?.id;
+        promptAt = recovered.find((r) => r.withdrawn && r.requestId === requestId)?.promptAt;
+      }
     }
     return { thread, quote, promptAt, session };
   }
