@@ -1356,23 +1356,30 @@ function saveTranscriptReply(
   });
 }
 
-/** Recovers replies to pending comments from this session's verified Gemini transcript. */
-export function recoverGeminiReplies(store: Store, session: SessionRecord) {
-  if (!session.transcriptPath) return;
+/** Only a verified idle conversation can confirm the newest reply in an owned Gemini transcript. */
+export function recoverGeminiReplies(store: Store, session: SessionRecord, idle: boolean) {
+  const result = { saved: false, needsIdle: false };
+  if (!session.transcriptPath) return result;
   const pending = new Map<number, Message>();
   for (const request of store.requestsAwaitingAgent(session.id))
     pending.set(request.privateReplyPending ? -request.id : request.threadId, request);
-  if (!pending.size) return;
-  for (const { prompt, answer } of geminiTurnsFromEnd(session.transcriptPath)) {
+  if (!pending.size) return result;
+  for (const { prompt, answer, latest } of geminiTurnsFromEnd(session.transcriptPath)) {
     const id = commentIdOf(prompt.text);
     if (id === null) continue;
     const request = pending.get(id);
     if (!request) continue;
     pending.delete(id);
-    if (answer && prompt.at >= request.at && answer.at > request.at)
-      saveTranscriptReply(store, request, id, 'gemini', answer);
+    if (prompt.at >= request.at) {
+      if (latest && !idle) result.needsIdle = true;
+      else if (answer && answer.at > request.at) {
+        saveTranscriptReply(store, request, id, 'gemini', answer);
+        result.saved = true;
+      }
+    }
     if (!pending.size) break;
   }
+  return result;
 }
 
 /** The start of a turn: its time, and the comment that its prompt holds, if any. */

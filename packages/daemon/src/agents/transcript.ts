@@ -69,6 +69,7 @@ function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
 
 /** Yields Gemini prompts newest first, with the last completed reply before the next prompt. */
 export function* geminiTurnsFromEnd(file: string) {
+  let latest = true;
   let answer: TranscriptMessage | undefined;
   for (const line of matchingLinesFromEnd(file, Number.MAX_SAFE_INTEGER, '"type"')) {
     if (!line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) continue;
@@ -82,7 +83,10 @@ export function* geminiTurnsFromEnd(file: string) {
     if (!entry || typeof entry !== 'object') continue;
     const message = geminiMessage(entry);
     if (entry.type === 'USER_INPUT' && entry.source === 'USER_EXPLICIT') {
-      if (message) yield { prompt: message, answer };
+      if (message) {
+        yield { prompt: message, answer, latest };
+        latest = false;
+      }
       answer = undefined;
     } else if (message) answer ??= message;
   }

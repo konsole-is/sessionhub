@@ -347,9 +347,24 @@ it('keeps a report for a delayed Stop but drops it if another turn starts first'
   expect(a.session()).toMatchObject({ state: 'idle', attention: null });
 });
 
-it.each([true, false])(
-  'collects an offline reply only from an owned Gemini transcript (owned %s)',
-  async (owned) => {
+function writeGeminiTurns(
+  file: string,
+  rows: { type: string; source: string; content: string }[],
+  at = 1100,
+) {
+  writeFileSync(
+    file,
+    rows
+      .map((row, i) =>
+        JSON.stringify({ ...row, status: 'DONE', created_at: new Date(at + i).toISOString() }),
+      )
+      .join('\n') + '\n',
+  );
+}
+
+it.each(['unowned', 'idle', 'working', 'task', 'permission'])(
+  'waits for the original Gemini conversation to finish an offline reply (%s)',
+  async (mode) => {
     const a = await start();
     await a.status('a');
     const id = daemon.store.createThread({
@@ -366,7 +381,7 @@ it.each([true, false])(
       body: 'Explain.',
       at: 1000,
     });
-    if (!owned) daemon.store.setValue('gemini-transcript:' + a.id, null);
+    if (mode === 'unowned') daemon.store.setValue('gemini-transcript:' + a.id, null);
     rpc.close();
     await daemon.stop();
     const entries = [
@@ -378,22 +393,98 @@ it.each([true, false])(
           id +
           ' · example.ts line 1]\nExplain.\n</USER_REQUEST>',
       },
-      { type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'This is the answer.' },
+      {
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        content: mode === 'idle' ? 'Final answer.' : 'Investigating.',
+      },
     ];
-    writeFileSync(
-      join(home, 'a.jsonl'),
-      entries
-        .map((row, i) =>
-          JSON.stringify({ ...row, status: 'DONE', created_at: new Date(1100 + i).toISOString() }),
-        )
-        .join('\n') + '\n',
-    );
+    if (mode === 'unowned')
+      entries.push({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        content: '<USER_REQUEST>Next prompt</USER_REQUEST>',
+      });
+    const save = () => writeGeminiTurns(join(home, 'a.jsonl'), entries);
+    save();
     await boot();
     await waitFor(() => !a.session().needsReopen);
-    const replies = daemon.store
-      .getThread(id)
-      ?.messages.filter((message) => message.author === 'agent');
-    expect(replies?.map((message) => message.body)).toEqual(owned ? ['This is the answer.'] : []);
+    const replies = () =>
+      daemon.store
+        .getThread(id)!
+        .messages.filter((m) => m.author === 'agent')
+        .map((m) => m.body);
+    expect(replies()).toEqual([]);
+    if (mode === 'unowned') return;
+    const resumed = await waitForLaunch(a.id);
+    await resumed.status('fork');
+    expect(replies()).toEqual([]);
+    if (mode !== 'idle') {
+      await resumed.status('a', {
+        agent_state: mode === 'working' ? 'tool_use' : 'idle',
+        task_count: mode === 'task' ? 1 : 0,
+        tool_confirmation_pending: mode === 'permission',
+      });
+      expect(replies()).toEqual([]);
+      entries.push({ type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'Final answer.' });
+      save();
+    }
+    if (mode === 'working') await stop('a', { continuationActive: true });
+    else await resumed.status('a');
+    expect(replies()).toEqual(['Final answer.']);
+  },
+);
+
+it.skipIf(process.platform === 'win32').each(['idle', 'working'])(
+  'recovers the reply when an unconfirmed comment is accepted offline (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+    const pending = daemon.threads.create({
+      sessionId: a.id,
+      root: cwd(),
+      path: 'example.ts',
+      fromLine: 1,
+      toLine: 1,
+      body: 'Explain.',
+    });
+    await waitFor(() => send.mock.calls.length === 1);
+    const [{ text, transcriptPath }] = send.mock.calls[0]!;
+    const rejected = expect(pending).rejects.toThrow(/Could not confirm delivery/);
+    rpc.close();
+    await daemon.stop();
+    await rejected;
+    const records = [
+      {
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+      },
+      {
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        content: mode === 'idle' ? 'Final answer.' : 'Investigating.',
+      },
+    ];
+    const at = Date.now();
+    const save = () => writeGeminiTurns(transcriptPath, records, at);
+    save();
+    await boot();
+    await waitFor(() => !a.session().needsReopen);
+    const resumed = await waitForLaunch(a.id);
+    const messages = () => daemon.store.threadsOf(a.id)[0]!.messages.map((m) => m.body);
+    expect(messages()).toEqual([]);
+    await resumed.status('a', { agent_state: mode });
+    await daemon.sessions.geminiMessages.settle();
+    expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
+    if (mode === 'working') {
+      expect(messages()).toEqual(['Explain.']);
+      records.push({ type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'Final answer.' });
+      save();
+      await resumed.status('a');
+    }
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
   },
 );
 
@@ -467,14 +558,7 @@ it('recovers completed Gemini replies once without borrowing answers from later 
     prompt('Unrelated question'),
     reply('Unrelated answer.'),
   ];
-  writeFileSync(
-    join(home, 'a.jsonl'),
-    entries
-      .map((row, i) =>
-        JSON.stringify({ ...row, status: 'DONE', created_at: new Date(1100 + i).toISOString() }),
-      )
-      .join('\n') + '\n',
-  );
+  writeGeminiTurns(join(home, 'a.jsonl'), entries);
   const replies = (id: number) =>
     daemon.store
       .getThread(id)!
