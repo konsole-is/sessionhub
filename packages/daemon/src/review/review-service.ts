@@ -107,6 +107,17 @@ export interface DueCiResult {
   version: string;
 }
 
+/** What the store and the settings hold about the feedback on every item, by item key. */
+interface StoredFeedback extends Pick<WaitingOptions, 'waits' | 'waitingBots' | 'botReviewsFrom'> {
+  marks: ReturnType<Store['hostItemMarks']>;
+  fixes: ReturnType<Store['hostFixes']>;
+  sent: ReturnType<Store['hostSends']>;
+  /** Also holds the entries that waited when auto-fix was turned on. */
+  sentOrSkipped: ReturnType<Store['hostSends']>;
+  discussions: ReturnType<Store['hostDiscussions']>;
+  questions: ReturnType<Store['hostQuestions']>;
+}
+
 /**
  * Reads the pull requests and issues that sessions work on from their code hosts, keeps
  * the reads in the store, keeps the status of pull request artifacts current, and mirrors
@@ -408,7 +419,7 @@ export class ReviewService {
         this.store.removeHostFix(member.key, comment.id);
       }
     }
-    const options = this.waitingOptions(member.key);
+    const options = waitingOptions(member.key, this.storedFeedback());
     const waitingBefore =
       viewer && previous?.baselined && previous.detail
         ? waitingEntries(previous.detail, viewer, marks, options)
@@ -480,8 +491,7 @@ export class ReviewService {
       throw new RpcError(`no session ${sessionId}`, 'not_found');
     const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
     const rows = this.store.hostItems();
-    const marks = this.store.hostItemMarks();
-    const fixes = this.store.hostFixes();
+    const stored = this.storedFeedback();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
@@ -508,13 +518,13 @@ export class ReviewService {
         error: row?.error ?? null,
         pullRequest: kind === 'pr' ? ((row?.detail as PullRequestDetail | null) ?? null) : null,
         issue: kind === 'issue' ? ((row?.detail as IssueDetail | null) ?? null) : null,
-        waiting: this.waitingOf(member, row, marks),
-        autoFixed: (fixes.get(member.key) ?? [])
+        waiting: this.waitingOf(member, row, stored),
+        autoFixed: (stored.fixes.get(member.key) ?? [])
           .filter(
             (fix) =>
               fix.reviewedAt === null &&
               fix.reopenedAt === null &&
-              !this.store.hasDiscussion(member.key, fix.threadId ?? fix.entryId),
+              !stored.discussions.get(member.key)?.has(fix.threadId ?? fix.entryId),
           )
           .map((fix) => ({ id: fix.entryId, threadId: fix.threadId, at: fix.fixedAt })),
         mergeStatus:
@@ -542,11 +552,25 @@ export class ReviewService {
       ...(item.pullRequest?.threads.flatMap((thread) => thread.comments) ?? []),
     ]);
     const replies = this.store.postedAgentReplies(comments.map((comment) => comment.id));
-    for (const comment of comments) {
+    const label = (comment: HostComment): HostComment => {
       const reply = replies.get(comment.id);
-      if (reply) comment.agentLabel = agentLabel(reply.agent, reply.requestedBy);
-    }
-    return { items, hosts, threads: this.askedThreads(tree, sessionId, items) };
+      return reply
+        ? { ...comment, agentLabel: agentLabel(reply.agent, reply.requestedBy) }
+        : comment;
+    };
+    const labeled = items.map((item) => ({
+      ...item,
+      issue: item.issue && { ...item.issue, comments: item.issue.comments.map(label) },
+      pullRequest: item.pullRequest && {
+        ...item.pullRequest,
+        comments: item.pullRequest.comments.map(label),
+        threads: item.pullRequest.threads.map((thread) => ({
+          ...thread,
+          comments: thread.comments.map(label),
+        })),
+      },
+    }));
+    return { items: labeled, hosts, threads: this.askedThreads(tree, sessionId, labeled) };
   }
 
   /** Resolves once no base fetch waits or runs. */
@@ -742,18 +766,18 @@ export class ReviewService {
   private waitingOf(
     member: ItemMember,
     row: HostItemRecord | undefined,
-    marks: Map<string, Map<string, number>>,
+    stored: StoredFeedback,
   ): WaitingEntry[] {
     const viewer = this.viewers.get(member.ref.host);
     if (!row?.detail) return [];
-    const read = marks.get(member.key) ?? new Map();
-    const options = this.waitingOptions(member.key);
+    const read = stored.marks.get(member.key) ?? new Map();
+    const options = waitingOptions(member.key, stored);
     if (member.linkedOnly || !viewer || !row.baselined)
       return withDiscussions(row.detail, read, options);
     const entries = waitingEntries(row.detail, viewer, read, options);
     const owner = member.ownerSessionId;
     if (entries.length === 0 || !this.autoFixReaches(owner)) return entries;
-    const handled = this.store.hostSends(true).get(member.key);
+    const handled = stored.sentOrSkipped.get(member.key);
     return entries.filter(
       (entry) =>
         entry.discussion ||
@@ -773,16 +797,19 @@ export class ReviewService {
     );
   }
 
-  /** The reopens, sends and questions of the item `key`, and the kinds that wait. */
-  private waitingOptions(key: string): WaitingOptions {
+  /** Read it once for a pass over the items, not once for each item. */
+  private storedFeedback(): StoredFeedback {
+    const { waits, waitingBots } = this.config().reviews;
     return {
-      reopened: reopenedOf(this.store.hostFixes().get(key)),
-      waits: this.config().reviews.waits,
-      waitingBots: this.config().reviews.waitingBots,
+      marks: this.store.hostItemMarks(),
+      fixes: this.store.hostFixes(),
+      sent: this.store.hostSends(),
+      sentOrSkipped: this.store.hostSends(true),
+      discussions: this.store.hostDiscussions(),
+      questions: this.store.hostQuestions(),
+      waits,
+      waitingBots,
       botReviewsFrom: Number(this.store.value('botReviewsFrom')),
-      sent: this.store.hostSends().get(key) ?? new Set(),
-      discussions: this.store.discussions(key),
-      questions: this.store.hostQuestions().get(key) ?? new Map(),
     };
   }
 
@@ -823,7 +850,7 @@ export class ReviewService {
     entries: WaitingEntry[];
   }> {
     const rows = this.store.hostItems();
-    const marks = this.store.hostItemMarks();
+    const stored = this.storedFeedback();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
@@ -832,7 +859,7 @@ export class ReviewService {
       if (keys && !keys.has(member.key)) continue;
       const row = rows.get(member.key);
       if (!row?.detail) continue;
-      const entries = this.waitingOf(member, row, marks);
+      const entries = this.waitingOf(member, row, stored);
       if (!keys && !entries.length) continue;
       found.push({
         offline: !this.viewers.has(member.ref.host) || !row.baselined,
@@ -873,7 +900,7 @@ export class ReviewService {
    */
   private candidates(): Array<{ member: ItemMember; entries: DueEntry[] }> {
     const rows = this.store.hostItems();
-    const marks = this.store.hostItemMarks();
+    const stored = this.storedFeedback();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
@@ -883,12 +910,12 @@ export class ReviewService {
       const row = rows.get(member.key);
       const viewer = this.viewers.get(member.ref.host);
       if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) continue;
-      const waiting = waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
-        reopened: reopenedOf(this.store.hostFixes().get(member.key)),
-        waits: this.config().reviews.waits,
-        waitingBots: this.config().reviews.waitingBots,
-        botReviewsFrom: Number(this.store.value('botReviewsFrom')),
-      });
+      const waiting = waitingEntries(
+        row.detail,
+        viewer,
+        stored.marks.get(member.key) ?? new Map(),
+        waitingRules(member.key, stored),
+      );
       const answers = hostAnswers(
         row.detail,
         viewer,
@@ -965,7 +992,7 @@ export class ReviewService {
   /** Why each of `sessions` needs the owner despite its state, by session id. */
   private looksOf(sessions: ReadonlyMap<string, Session>): Map<string, string> {
     const rows = this.store.hostItems();
-    const marks = this.store.hostItemMarks();
+    const stored = this.storedFeedback();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
@@ -976,7 +1003,7 @@ export class ReviewService {
       const session = sessions.get(member.ownerSessionId);
       if (!session) continue;
       const row = rows.get(member.key);
-      const entries = this.waitingOf(member, row, marks);
+      const entries = this.waitingOf(member, row, stored);
       if (entries.some((entry) => entry.question !== undefined)) asking.add(session.id);
       if (session.state === 'working' && !entries.some((entry) => entry.discussion)) continue;
       if (entries.length > 0)
@@ -1029,13 +1056,13 @@ export class ReviewService {
   /** How many entries wait for each owning session. */
   private waitingByOwner(): Map<string, number> {
     const rows = this.store.hostItems();
-    const marks = this.store.hostItemMarks();
+    const stored = this.storedFeedback();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
     const counts = new Map<string, number>();
     for (const member of members.values()) {
-      const waiting = this.waitingOf(member, rows.get(member.key), marks).length;
+      const waiting = this.waitingOf(member, rows.get(member.key), stored).length;
       if (waiting > 0)
         counts.set(member.ownerSessionId, (counts.get(member.ownerSessionId) ?? 0) + waiting);
     }
@@ -1555,8 +1582,24 @@ function describeWaiting(entries: WaitingEntry[], name: string, forAgent: boolea
   return `${who} commented on ${name}`;
 }
 
+/** What makes an entry of the item `key` wait, without what auto-fix and the agents did with it. */
+function waitingRules(key: string, stored: StoredFeedback): WaitingOptions {
+  const { waits, waitingBots, botReviewsFrom } = stored;
+  return { reopened: reopenedOf(stored.fixes.get(key)), waits, waitingBots, botReviewsFrom };
+}
+
+/** What decides which entries of the item `key` wait for the owner. */
+function waitingOptions(key: string, stored: StoredFeedback): WaitingOptions {
+  return {
+    ...waitingRules(key, stored),
+    sent: stored.sent.get(key),
+    discussions: stored.discussions.get(key),
+    questions: stored.questions.get(key),
+  };
+}
+
 /** The review threads that the owner reopened after a fix, with the time of the reopen. */
-function reopenedOf(fixes: HostFix[] | undefined): Map<string, number> {
+function reopenedOf(fixes: readonly HostFix[] | undefined): Map<string, number> {
   const reopened = new Map<string, number>();
   for (const fix of fixes ?? [])
     if (fix.threadId && fix.reopenedAt !== null) reopened.set(fix.threadId, fix.reopenedAt);

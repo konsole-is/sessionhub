@@ -8,7 +8,7 @@ import type {
 import type { AnswerableQuestion } from '../store/store.ts';
 
 /** When the owner read each comment or review, by its id. */
-export type ReadMarks = Map<string, number>;
+export type ReadMarks = ReadonlyMap<string, number>;
 
 /** Whether the owner read `comment`, and it did not change after that. */
 function isRead(marks: ReadMarks, id: string, editedAt: number | null): boolean {
