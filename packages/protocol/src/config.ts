@@ -54,9 +54,9 @@ export const agentConfigSchema = z.object({
    */
   prompt: z.string().optional(),
   /**
-   * The arguments that choose the model of a session, such as `--model {model}`. Without it,
-   * the agent takes those of the built-in agent with the same name and command, and a session
-   * of any other agent cannot start with a model.
+   * Model arguments such as `--model {model}`. A matching built-in name and command
+   * inherit their defaults. The legacy `gemini` command keeps `--model {model}` too.
+   * Other profiles need explicit arguments to start with a model.
    */
   model: z.string().optional(),
   /** The model for new sessions that request none. Without it, the agent chooses. */

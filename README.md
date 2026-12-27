@@ -54,11 +54,11 @@ sessionhub picks the text colors itself, so that text stays readable in each the
 
 ## Supported agents
 
-sessionhub supports Claude Code and Codex CLI. Use Codex with native hooks (tested with 0.178.0). For pull request reviews in untrusted worktrees, use the built-in Claude Code profile. Sessionhub requires a direct Claude command there so it can disable repository settings and MCP servers. It refuses Codex, shell wrappers and extra Claude flags in these worktrees.
+sessionhub supports Claude Code, Codex CLI and [Gemini through Antigravity](#connect-gemini-through-antigravity). Use Codex with native hooks (tested with 0.178.0). For pull request reviews in untrusted worktrees, use the built-in Claude Code profile. Sessionhub requires a direct Claude command there so it can disable repository settings and MCP servers. It refuses Codex, Gemini, shell wrappers and extra Claude flags in these worktrees.
 
 ## Installation
 
-sessionhub runs on Linux (x64), macOS 12 or later, and Windows 10 or later (x64). You must have git and either Claude Code (`claude`) or Codex CLI (`codex`) installed. Pull requests, reviews and auto-fix also need the [GitHub CLI](https://cli.github.com) (`gh`), signed in with `gh auth login`. Windows support for Claude Code and Codex CLI is in preview. The Windows tests use scripts in place of both agents.
+sessionhub runs on Linux (x64), macOS 12 or later, and Windows 10 or later (x64). Install Git and at least one of Claude Code (`claude`), Codex CLI (`codex`) or Antigravity CLI (`agy`). Pull requests, reviews and auto-fix also need the [GitHub CLI](https://cli.github.com) (`gh`), signed in with `gh auth login`. Windows support for Claude Code and Codex CLI is in preview. The Windows tests use scripts in place of the agents. Native Gemini testing so far covers Linux only.
 
 Download the package for your system from the [latest release](https://github.com/konsole-is/sessionhub/releases/latest).
 
@@ -80,7 +80,7 @@ On Windows, first install [Git for Windows](https://git-scm.com/downloads/win), 
 
 The first time you open sessionhub, it shows a welcome screen. Click **Set up sessionhub** and follow three steps. Each change saves at once.
 
-1. **Connect your agents.** Click **Connect** next to Claude Code or Codex. If you have both, also choose which one new sessions start. After you connect Codex, [approve its hooks](#approve-codex-hooks).
+1. **Connect your agents.** Click **Connect** next to Claude Code, Codex or Gemini. If you have several agents, choose which one new sessions start. After you connect Codex, [approve its hooks](#approve-codex-hooks).
 2. **Find your repositories.** sessionhub searches `~/Documents` until you change it. If your repositories are somewhere else, click **Choose a folder**. The step shows how many repositories each folder holds.
 3. **Recommended settings.** Decide if review comments go straight to the agent (auto-fix), and if each new session gets its own branch and folder. The step also shows if the GitHub CLI is ready.
 
@@ -112,27 +112,44 @@ On Windows, in Git Bash:
 "$LOCALAPPDATA/Programs/sessionhub/resources/bin/sessionhub" install
 ```
 
-Sessionhub checks your PATH for `claude` and `codex`. If it finds both, type `claude`, `codex` or `both`. If it finds one, type `y` to connect it. Press Enter without typing anything to cancel. The command installs the hooks, the MCP server and the `sessionhub` and `sessionhub-project` skills for the agents you choose. After you connect Codex, [approve its hooks](#approve-codex-hooks).
+Sessionhub checks your PATH for `claude`, `codex` and `agy`. Choose an agent from the list. The `both` option connects Claude Code and Codex. If it finds one, type `y` to connect it. Press Enter without typing anything to cancel. The command installs the hooks, the MCP server and the `sessionhub` and `sessionhub-project` skills for the agents you choose. After you connect Codex, [approve its hooks](#approve-codex-hooks).
 
 Claude Code and Codex sessions started in sessionhub can share one local MCP server. If you connected Codex before this update, choose **Repair** for its configuration folder under **Settings** > **Agents** > **Integrations**, or run `sessionhub install --agent codex`. Repair copies your existing SessionHub tool approvals to `sessionhub_hosted`. Codex saves later changes to the two servers separately. Start a new session or reopen a stopped one to use the shared server. Outside terminals, older installations and custom commands that cannot take the connection settings keep using the `sessionhub mcp` helper.
 
 To choose a target directly, use one of these commands. Plain `sessionhub install` defaults to Claude when any standard stream is not a terminal. Scripts can inherit a terminal, so pass `--agent` explicitly to avoid a prompt.
 
-| Goal                              | Command                                                       |
-| --------------------------------- | ------------------------------------------------------------- |
-| Connect Claude Code               | `sessionhub install --agent claude`                           |
-| Connect Codex                     | `sessionhub install --agent codex`                            |
-| Connect both                      | `sessionhub install --agent both`                             |
-| Check both without changing files | `sessionhub install --agent both --status`                    |
-| Connect a separate Codex home     | `sessionhub install --agent codex --config-dir ~/.codex-work` |
-| Remove Claude Code                | `sessionhub uninstall --agent claude`                         |
-| Remove Codex                      | `sessionhub uninstall --agent codex`                          |
+| Goal                          | Command                                                       |
+| ----------------------------- | ------------------------------------------------------------- |
+| Connect Claude Code           | `sessionhub install --agent claude`                           |
+| Connect Codex                 | `sessionhub install --agent codex`                            |
+| Connect Gemini                | `sessionhub install --agent gemini`                           |
+| Connect Claude Code and Codex | `sessionhub install --agent both`                             |
+| Check Claude Code and Codex   | `sessionhub install --agent both --status`                    |
+| Connect a separate Codex home | `sessionhub install --agent codex --config-dir ~/.codex-work` |
+| Remove Claude Code            | `sessionhub uninstall --agent claude`                         |
+| Remove Codex                  | `sessionhub uninstall --agent codex`                          |
 
 Before the launcher or an interactive `sessionhub open` starts a session, it checks the selected profile. If the integration is missing or incomplete, you can install or repair it, skip it for this session, or cancel. Skipping can leave session activity and reports unavailable. To start new sessions with Codex by default, select `codex` under **Default agent** in Settings.
 
+### Connect Gemini through Antigravity
+
+1. Run `agy login --status`. If you need to sign in, run `agy login` and select your Google account. Antigravity manages model access and billing.
+2. Open **Settings** > **Agents** > **Integrations** and choose **Connect** for Gemini. Look for **Connected**. From a terminal, run `sessionhub install --agent gemini` and check the result with `sessionhub install --agent gemini --status`.
+3. Choose `gemini` when you start a session. Answer workspace trust and permission prompts in the Antigravity terminal. You can use its slash commands there.
+
+Sessionhub upgrades the original Gemini profile once and keeps your edited profiles. To use reports, automatic follow-ups and reconnects, check **Settings** > **Agents** > **Providers**. The built-in command is `agy --server` and the resume command is `agy --server --conversation {id}`.
+
+Sessionhub sends automatic messages through a separate terminal so your draft stays in place. If you switch to a fork, return to the original conversation for pending messages. If Overview shows **Gemini delivery unconfirmed**, check the conversation before choosing **Recheck and retry**. Sessionhub checks the transcript again before resending.
+
+If the client disconnects, choose **Reconnect** in the agent terminal to return to the saved conversation. Copy any unsent draft before replacing the shell or archiving the session. Check any jobs in the shell first. Replacing the shell can stop them.
+
+Closing the terminal can leave work running on the shared server. **Stop** targets only your conversation. If Sessionhub cannot confirm that the conversation and its tasks have stopped, **Archive** keeps the worktree.
+
+To restore missing setup files, choose **Repair** or repeat the install command. To disconnect the integration, choose **Remove** or run `sessionhub uninstall --agent gemini`. Sessionhub preserves unrelated settings and reports conflicts with your edits.
+
 ### Choose a default model
 
-Open **Settings** > **Agents** > **Providers**. Expand `claude` or `codex` and choose a **Default model** from the list that the installed CLI reports. Each agent has its own setting. If a model is missing or the list fails to load, choose **Custom model…**, enter the model name or ID, and select **Save**.
+Open **Settings** > **Agents** > **Providers**. Expand `claude`, `codex` or `gemini` and choose a **Default model** from the list that the installed CLI reports. Each agent has its own setting. If a model is missing or the list fails to load, choose **Custom model…**, enter the model name or ID, and select **Save**.
 
 New sessions use that default unless they request a specific model. Reopened sessions keep their original choice. To clear a default, choose **Use agent default**.
 

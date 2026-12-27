@@ -9,7 +9,7 @@ sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: feature-branch
 integration_pr: null
-status: recovery-in-review
+status: review
 ---
 
 # Gemini in Antigravity
@@ -29,7 +29,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       | #446                          | self-merged |
 | #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations | #475                          | self-merged |
 | #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    | #492                          | self-merged |
-| #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    | #493                          | in-review   |
+| #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    | #493                          | self-merged |
 
 ## Contracts
 
@@ -55,7 +55,7 @@ The setup PR merged at 214cf438 after all 12 checks passed on 95b4c3e2. Both com
 
 The routing PR merged at ecba1861 after all 12 checks passed on 601ab180. On Linux, two Antigravity 1.6.4 sessions in one folder received separate prompts, transcripts and reports. Reopening one restored its conversation and left the other attached. Windows and macOS tests used a stand-in CLI for routing, approval waits and stale clients. Live Windows and macOS checks remain open.
 
-On detach during an approval, the shared server may still be waiting for the owner. In #434 show Reconnect for the detached client, clear the stale permission alert and keep the worktree protected. Test the exit marker while the shell stays open. Preserve settled questions, waits and completion reports.
+On detach during an approval, the shared server may still be waiting for the owner. Recovery clears the stale permission alert and offers Reconnect. A detached client keeps its worktree and any settled question, wait or completion report.
 
 Delivery #492 passed local review in round 23 at ddb16623. No findings were declined. The earlier Linux suite passed 8,291 tests with 46 skipped. After the last changes, 816 focused tests passed, including 73 daemon integration cases. Lint, formatting and type checks passed. The queue confirms each delivery against the original transcript. Feedback waits for a fresh read of its own pull request after restart. Native Windows and macOS checks remain open.
 
@@ -63,10 +63,16 @@ The delivery PR merged at 28e2633d after all 12 checks passed on e35b23cd. The l
 
 Recovery #493 opened at 88c38680. The local run passed 506 tests with four skipped. Type checks, lint and formatting passed. The tests cover restarting without replay, losing a client during approval, and stopping one of two sessions. A real Git worktree survived a background task and loss of the server between Stop and Archive. The tests used a stand-in CLI.
 
+Recovery #493 merged at 5b7a5ed7 after all 12 checks passed on 69b99c85. The last review had no open issues. Overlapping idle reports now produce one restart reminder. On Linux, Antigravity 1.6.4 failed to attach with the shared server offline. Stop and Archive kept both disposable worktrees and the other terminal. Cancellation during active work with two signed-in clients and native Windows and macOS validation remain open.
+
+The integration checkout includes main at af34b0cb. The merge kept the terminal file links from main and the reconnect guard from #493.
+
+The Linux integration run passed all six daemon end-to-end tests. A stand-in Antigravity client used the installed hooks, status command and MCP registration. A question appeared after Stop. Its answer reached the transcript once, the visible terminal kept its draft and Reconnect restored the conversation and model. The README and architecture guide describe setup, routing and recovery.
+
 ## Pending snapshot
 
-1. Wait for the checks and review of #493. Address feedback and merge into the feature branch when clean and green. Close #434 after the merge.
-2. Review the documentation changes in d4b51312..a3797141 from the verification checkout. Recheck the combined feature, including the onboarding queue, before the integration PR to main.
+1. Check the combined suite, coverage, lint, types and desktop build before integration.
+2. Run feature-dev-workflow:local-review-loop against main, then open the integration PR with feature-dev-workflow:opening-a-pull-request. Leave the final merge to the owner.
 
 ## Resume checklist
 
