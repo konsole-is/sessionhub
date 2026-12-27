@@ -370,6 +370,12 @@ export interface Methods {
    * `outside`. Fails with `not_found`, `too_large`, or `invalid` for a file that is not text.
    */
   'files.readOutside': { params: { sessionId: string; path: string }; result: { content: string } };
+  /**
+   * The folders whose network shares a click on the absolute path `path` in a session can reach:
+   * those of the session, and the folder of the saved copies for a path in it. The app itself
+   * compares the path with them, so that nothing can change between the check and the use.
+   */
+  'files.trustedFolders': { params: { sessionId: string; path: string }; result: string[] };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
     params: {

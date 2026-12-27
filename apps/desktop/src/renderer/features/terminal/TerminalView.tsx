@@ -781,6 +781,7 @@ export function TerminalView({
             onShowSession={onShowSession}
             onOpenProject={onOpenProject}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
+              sessionId: session.id,
               cwd: session.cwd,
               asked: artifactRequest,
               onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),

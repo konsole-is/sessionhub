@@ -76,6 +76,7 @@ export function Overview({
   const loading =
     !status && session.review && (session.state === 'starting' || session.state === 'working');
   const links = phaseLinkContext(artifacts, git?.items ?? [], {
+    sessionId: session.id,
     cwd: session.cwd,
     asked: overview.artifactRequest,
     onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),

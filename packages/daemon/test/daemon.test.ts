@@ -783,6 +783,15 @@ describe('daemon over its socket', () => {
     await expect(read(notes)).rejects.toThrow('UTF-8');
   });
 
+  it('gives the folders for a click, with that of the saved copies only for a copy', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    const trusted = async (path: string) =>
+      new Set(await client.request('files.trustedFolders', { sessionId, path }));
+    const { savedCopies } = paths;
+    expect(await trusted(join(home, 'chart.png'))).toEqual(new Set([repo]));
+    expect(await trusted(join(savedCopies, 's-1'))).toContain(savedCopies);
+  });
+
   it('types a comment into the agent with a reference it can answer', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });

@@ -114,9 +114,9 @@ function Playback({
     const bridge = window.sessionhub;
     if (!inSession || !bridge) return;
     const previous = bridge.openPath;
-    bridge.openPath = async (path) => {
+    bridge.openPath = async (sessionId, path) => {
       if (path === originalPath) openOriginal();
-      else await previous(path);
+      else await previous(sessionId, path);
     };
     return () => {
       bridge.openPath = previous;

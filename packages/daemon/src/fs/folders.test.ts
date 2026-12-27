@@ -74,6 +74,64 @@ describe('leadsToOtherShare', () => {
     expect(leads('\\\\FILES\\team\\MYREPO~1\\src\\a.ts')).toBe(false);
   });
 
+  it.each(['\\\\?\\UNC\\', '\\\\.\\UNC\\', '\\\\?\\unc\\'])(
+    'tells two shares apart in a name that starts with %s',
+    (prefix) => {
+      const trusted = [`${prefix}files\\team\\copies`];
+      const links: Record<string, string> = {
+        [`${prefix}files\\team\\copies\\alias`]: `${prefix}other\\team`,
+        [`${prefix}files\\team\\copies\\up`]: '..\\..\\..\\other\\team',
+        [`${prefix}files\\team\\copies\\near`]: '..\\src',
+        [`${prefix}files\\team\\copies\\dots`]: `${prefix}other\\team\\..\\..\\files\\team`,
+      };
+      const leadsAway = (path: string) =>
+        leadsToOtherShare(path, trusted, 'win32', (name) => links[name] ?? null);
+      expect(leadsAway(`${prefix}files\\team\\copies\\a.md`)).toBe(false);
+      expect(leadsAway('\\\\files\\team\\copies\\a.md')).toBe(false);
+      expect(leadsAway(`${prefix}other\\team\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}files\\private\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}files\\team\\copies\\alias\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}files\\team\\copies\\up\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}files\\team\\copies\\near\\a.md`)).toBe(false);
+      expect(leadsAway(`${prefix}files\\team\\copies\\dots\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}other`)).toBe(true);
+    },
+  );
+
+  it.each([
+    '\\\\?\\UNC\\other\\team\\..\\..\\files\\team\\a.md',
+    '\\\\?\\UNC\\files\\team\\..\\..\\other\\team\\a.md',
+    '\\\\.\\UNC\\other\\team\\..\\..\\files\\team\\a.md',
+    '//?/UNC/other/team/../../files/team/a.md',
+    '\\\\?\\UNC\\.\\files\\team\\a.md',
+  ])('holds for the long name %s, which has more than one reading, and reads nothing', (path) => {
+    const read: string[] = [];
+    const readLink = (name: string) => (read.push(name), null);
+    expect(leadsToOtherShare(path, folders, 'win32', readLink)).toBe(true);
+    expect(read).toEqual([]);
+  });
+
+  it.each(['\\\\?\\D:\\', '\\\\.\\d:\\', '\\\\?\\Volume{0a1b2c3d-0000-4e5f-8a9b-0c1d2e3f4a5b}\\'])(
+    'does not hold for the local name %s, but follows its links',
+    (root) => {
+      const links = { [`${root}docs\\alias`]: '\\\\other\\team', [`${root}docs\\near`]: '..\\src' };
+      expect(leads(`${root}docs\\chart.png`, links)).toBe(false);
+      expect(leads(`${root}docs\\near\\chart.png`, links)).toBe(false);
+      expect(leads(`${root}docs\\alias\\chart.png`, links)).toBe(true);
+      expect(leads(`${root}..\\UNC\\other\\team\\chart.png`)).toBe(true);
+    },
+  );
+
+  it.each(['\\\\?\\GLOBALROOT\\Device\\Mup\\other\\team', '\\\\.\\pipe\\name', '\\\\?\\C:x\\a.md'])(
+    'holds for the device name %s',
+    (path) => expect(leads(path)).toBe(true),
+  );
+
+  it('does not hold for a usual name with dots on a share that holds a folder', () => {
+    expect(leads('\\\\files\\team\\MyRepository\\..\\a.b\\..c.md')).toBe(false);
+    expect(leads('\\\\?\\UNC\\files\\team\\MyRepository\\.git\\..c.md')).toBe(false);
+  });
+
   it('holds for a link to another share, and does not look at anything on that share', () => {
     const links: Record<string, string> = {
       'C:\\repo\\alias': '\\\\other\\team',

@@ -1020,6 +1020,8 @@ export class Daemon {
       'files.readOutside': async ({ sessionId, path }) => ({
         content: await this.changes.readOutside(this.sessions.get(sessionId), path),
       }),
+      'files.trustedFolders': ({ sessionId, path }) =>
+        this.changes.trustedFolders(this.sessions.get(sessionId), path, this.paths.savedCopies),
       'files.openInEditor': async ({ sessionId, root, path, line }) => (
         await this.openInEditor(sessionId, root, path, line),
         null

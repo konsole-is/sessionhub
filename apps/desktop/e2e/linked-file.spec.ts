@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
@@ -10,12 +10,17 @@ import {
 } from '../../../test/e2e/harness.ts';
 import { launchApp, type TestApp } from './app.ts';
 
-/** Keeps the browser and the file manager of the user closed, and records what they would open. */
+/**
+ * Keeps the browser, the file manager, the viewers and the messages of the user closed, and
+ * records what they would show.
+ */
 function recordOpened({ app }: TestApp) {
-  return app.evaluateHandle(({ shell }) => {
+  return app.evaluateHandle(({ dialog, shell }) => {
     const opened: string[] = [];
     shell.openExternal = async (url) => void opened.push(url);
     shell.showItemInFolder = (path) => void opened.push(path);
+    shell.openPath = async (path) => (opened.push(path), '');
+    dialog.showErrorBox = (title) => void opened.push(title);
     return opened;
   });
 }
@@ -63,6 +68,40 @@ test('the owner chooses where a linked file outside the session opens', async ()
       '<h1>Coverage</h1>',
     );
     await page.screenshot({ path: test.info().outputPath('reader.png') });
+  } finally {
+    await app?.close(test.info().outputPath('trace.zip'));
+    await daemon.stop();
+  }
+});
+
+test('a click opens a picture, and on Windows not one on an unrelated share', async () => {
+  const daemon = await startTestDaemon();
+  let app: TestApp | undefined;
+  try {
+    const picture = join(realpathSync(daemon.home), 'chart.png');
+    writeFileSync(picture, 'picture');
+    const session = await startScriptSession(daemon, { cwd: gitRepo(daemon, 'shop') });
+    const agent = await agentScript(daemon, session.id);
+    await agent.call('add_artifact', { kind: 'file', title: 'Chart', path: picture });
+    if (process.platform === 'win32')
+      await agent.call('add_artifact', {
+        kind: 'file',
+        title: 'Remote',
+        path: '\\\\other.invalid\\team\\chart.png',
+      });
+    await agent.close();
+
+    app = await launchApp(daemon);
+    const page = app.window;
+    const opened = await recordOpened(app);
+    await page.getByRole('tab', { name: /Artifacts/ }).click();
+    if (process.platform === 'win32') {
+      await page.getByRole('link', { name: 'Remote' }).click();
+      await expect.poll(() => opened.jsonValue()).toEqual(['Could not open the path']);
+      await opened.evaluate((list) => void list.splice(0));
+    }
+    await page.getByRole('link', { name: 'Chart' }).click();
+    await expect.poll(() => opened.jsonValue()).toEqual([picture]);
   } finally {
     await app?.close(test.info().outputPath('trace.zip'));
     await daemon.stop();

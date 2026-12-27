@@ -263,8 +263,9 @@ export function useNavigation(route: Route) {
   } | null>(null);
   const open = useCallback((file: ReadableFile, inReader = false) => {
     if (!file.path) return;
-    if (!inReader && usesDesktopViewer(file.path)) {
-      void bridge().openPath(file.path);
+    const { sessionId } = current.current;
+    if (!inReader && sessionId && usesDesktopViewer(file.path)) {
+      void bridge().openPath(sessionId, file.path);
       return;
     }
     setPosition(null);
@@ -272,7 +273,7 @@ export function useNavigation(route: Route) {
       file,
       source: document.activeElement,
       origin: capturePosition(),
-      sessionId: current.current.sessionId,
+      sessionId,
     });
   }, []);
   const closeFile = useCallback(() => {
