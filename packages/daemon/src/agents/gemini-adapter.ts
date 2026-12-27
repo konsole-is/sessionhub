@@ -245,13 +245,13 @@ export class GeminiAdapter {
       else launch.activitySinceIdle = false;
     }
     if (newWork && launch.turn?.reminder !== 'pending') {
-      launch.turn = { hooksSeen: false };
-      if (!firstStatus) {
-        launch.turn.statusStartRevision = ++this.revision;
-        launch.turn.earlierPrompts = new Set(
+      launch.turn = {
+        hooksSeen: false,
+        earlierPrompts: new Set(
           this.store.recoveredGeminiReplies(id).map((reply) => reply.promptAt),
-        );
-      }
+        ),
+      };
+      if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
       resetTurn(id, Date.now());
       patch.done = null;
     }

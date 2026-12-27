@@ -3876,9 +3876,9 @@ it('keeps one direct answer when only an older prompt is visible before a delaye
   expect(messages()).toEqual(['Explain.', 'Sent directly.']);
 });
 
-it.each([false, true])(
-  'preserves a completed reply when working status follows reconnect without a Stop (idle %s)',
-  async (idle) => {
+it.each(['working', 'idle', 'reopen'])(
+  'preserves a completed reply when working status follows reconnect without a Stop (%s)',
+  async (mode) => {
     const a = await start();
     await a.status('a');
     const { prompt, threadId, messages } = pendingGeminiComment(a.id);
@@ -3887,8 +3887,15 @@ it.each([false, true])(
     await a.status('fork');
     await a.status('a');
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
-    await a.status('a', { agent_state: 'working' });
-    if (idle) await a.status('a');
+    if (mode === 'reopen') {
+      await detachGemini(a);
+      await daemon.sessions.reopen(a.id);
+      const resumed = await waitForLaunch(a.id);
+      await resumed.status('a', { agent_state: 'working' });
+    } else {
+      await a.status('a', { agent_state: 'working' });
+      if (mode === 'idle') await a.status('a');
+    }
     await daemon.threads.agentReply(a.id, threadId, 'More detail.', false);
     writeGeminiTurns(file, [
       prompt,
@@ -3899,6 +3906,26 @@ it.each([false, true])(
     expect(messages()).toEqual(['Explain.', 'Final answer.', 'More detail.']);
   },
 );
+
+it('withdraws progress when a newer running step reaches the transcript after Stop', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, progress]);
+  await a.status('fork');
+  await a.status('a');
+  await stop('a');
+  expect(messages()).toEqual(['Explain.', 'Investigating.']);
+  writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }]);
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.']);
+  expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+  writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+});
 
 it('preserves a completed reply across an older running step without a Stop', async () => {
   const a = await start();
