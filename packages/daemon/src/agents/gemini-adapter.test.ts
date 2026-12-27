@@ -4508,3 +4508,50 @@ it.each(['completed', 'running', 'missing', 'refused'])(
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
+
+it.each(['before', 'after'])(
+  'withdraws canceled progress when a delayed prompt puts Stop on the next turn (cancellation %s prompt)',
+  async (order) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1300);
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    const cancel = () => hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1150);
+    if (order === 'before') await cancel();
+    writeGeminiTurns(file, [
+      prompt,
+      progress,
+      { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 },
+    ]);
+    if (order === 'after') await cancel();
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+  },
+);
+
+it.each([false, true])(
+  'keeps one direct answer at Stop when resumed work ends without another planner update (private %s)',
+  async (privateReply) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    await a.status('a', { agent_state: 'working' });
+    await call('a', 'reply_to_comment', {
+      comment_id: privateReply ? -ownerId : threadId,
+      text: 'Sent directly.',
+      resolved: false,
+    });
+    await stop('a', { continuationActive: true });
+    expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);

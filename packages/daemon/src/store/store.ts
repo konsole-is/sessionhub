@@ -104,7 +104,7 @@ export interface RecoveredGeminiReply {
   promptAt: number;
   nextPromptAt?: number;
   messageId: number;
-  stopped: boolean;
+  stoppedAt?: number;
   latest: boolean;
 }
 
