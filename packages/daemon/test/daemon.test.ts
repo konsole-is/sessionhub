@@ -1781,6 +1781,8 @@ describe('daemon over its socket', () => {
       const session = await start(fakeClaude(home));
       await restartDaemon();
       client.on('session.alert', (alert) => alerts.push(alert));
+      // A connection gets no notification before its first request.
+      await shown(session.id);
       await waitFor(() => !daemon.sessions.get(session.id).needsReopen);
       const review = { attention: 'widgets #5: lint failed', attentionKind: 'review' } as const;
       vi.spyOn(daemon.reviews, 'asShown').mockImplementation((sessions) =>
