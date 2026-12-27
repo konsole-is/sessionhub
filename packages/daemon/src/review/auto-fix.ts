@@ -36,12 +36,16 @@ export interface AutoFixOptions {
  * turn and a change of the setting all count. The owner's reply on the code host to a question
  * of the session goes to the session too. An entry that waited when auto-fix was turned
  * on is never sent. A session whose agent does not run keeps its entries until it runs.
+ * Entries that had to wait for the agent are read from the code host again before they are
+ * sent, because the agent can resolve them while it works.
  */
 export class AutoFix {
   private readonly options: AutoFixOptions;
   private scheduled = false;
   private running = false;
   private again = false;
+  /** The sessions with entries that could not be sent when they were due. */
+  private readonly waited = new Set<string>();
 
   constructor(options: AutoFixOptions) {
     this.options = options;
@@ -83,6 +87,19 @@ export class AutoFix {
     }
   }
 
+  /** Whether auto-fix can type a message to the agent of the session `sessionId` now. */
+  private takesEntries(sessionId: string): boolean {
+    const { store, sessions, config } = this.options;
+    const session = store.getSession(sessionId);
+    return (
+      !!session &&
+      takesAutoFix(store, sessions, sessionId) &&
+      !awaitingAgent(session, awaitsFirstHook(sessions, session)) &&
+      takesInput(session, config().reviews.sendWhen) &&
+      sessions.takesMessage(sessionId, AUTO_FIX_PURPOSE)
+    );
+  }
+
   private async sendDue(): Promise<void> {
     const { store, reviews, threads, sessions, config } = this.options;
     const settings = config().reviews;
@@ -96,16 +113,20 @@ export class AutoFix {
     if (!settings.autoFix) return;
     if (reviews.autoFixDue().size === 0) return;
     await sessions.refreshAgents();
-    const due = reviews.autoFixDue();
-    for (const [sessionId, groups] of due) {
+    const again = [...reviews.autoFixDue().keys()].filter(
+      (id) => this.waited.has(id) && this.takesEntries(id),
+    );
+    if (again.length > 0) {
+      for (const id of again) this.waited.delete(id);
+      await Promise.all(again.map((id) => reviews.pollAfterCurrent(id)));
+      await sessions.refreshAgents();
+    }
+    for (const [sessionId, groups] of reviews.autoFixDue()) {
       const session = store.getSession(sessionId);
-      if (!session || !takesAutoFix(store, sessions, sessionId)) continue;
-      if (
-        awaitingAgent(session, awaitsFirstHook(sessions, session)) ||
-        !takesInput(session, settings.sendWhen)
-      )
+      if (!session || this.waited.has(sessionId) || !this.takesEntries(sessionId)) {
+        this.waited.add(sessionId);
         continue;
-      if (!sessions.takesMessage(sessionId, AUTO_FIX_PURPOSE)) continue;
+      }
       const items = reviews.gitView(sessionId).items;
       const withItems = groups.flatMap(({ key, entries }) => {
         const item = items.find((other) => other.key === key);

@@ -690,6 +690,78 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.kind)).toEqual(['conflict']);
   });
 
+  it('waits for the copies of the threads of a review, and then sends them in one message', async () => {
+    const { autoFix, settings, addReviews, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const runs: Array<Promise<void>> = [];
+    const save = store.saveHostItem.bind(store);
+    vi.spyOn(store, 'saveHostItem').mockImplementation((...args) => {
+      save(...args);
+      if (args[0] === KEY) runs.push(autoFix.run());
+    });
+    await addReviews({
+      reviews: [review('R_bot', 'copilot', 'One finding.')],
+      threads: [reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.')],
+    });
+    await Promise.all(runs);
+    expect(runs).toHaveLength(1);
+    expect(typed()).toBe('');
+    await autoFix.run();
+    expect(typed()).toContain('One finding.');
+    expect(typed()).toContain('Check for null.');
+  });
+
+  describe('feedback that waited while the agent worked', () => {
+    const finding = reviewThread('T_a', null, 'copilot', 'Check for null.');
+
+    /** The session A at the end of a turn, in which a read found `threads`. */
+    async function afterTurn(threads = [finding]) {
+      const all = await setup();
+      all.settings.reviews.autoFix = true;
+      await all.autoFix.run();
+      all.store.updateSession('A', { state: 'working' });
+      await all.addReviews({ threads });
+      await all.autoFix.run();
+      expect(all.typed()).toBe('');
+      all.store.updateSession('A', { state: 'idle' });
+      return all;
+    }
+
+    it('is not sent when it was resolved during the turn', async () => {
+      const { autoFix, code, typed } = await afterTurn();
+      const read = prRead();
+      code.answer = () => ({
+        ...read,
+        detail: { ...read.detail, threads: [{ ...finding, resolved: true }] },
+      });
+      await autoFix.run();
+      expect(typed()).not.toContain('Check for null.');
+    });
+
+    it('is sent when it still waits', async () => {
+      const { autoFix, typed } = await afterTurn();
+      await autoFix.run();
+      expect(typed()).toContain('Check for null.');
+    });
+
+    it('is sent from the last read when the code host does not answer', async () => {
+      const { autoFix, code, typed } = await afterTurn();
+      code.fail = new Error('gh: HTTP 502');
+      await autoFix.run();
+      expect(typed()).toContain('Check for null.');
+    });
+
+    it('causes one read, also when it can never be sent', async () => {
+      const { autoFix, code, store, typed } = await afterTurn();
+      store.db.exec("DELETE FROM threads WHERE json_extract(host_ref, '$.threadId') = 'T_a'");
+      const before = code.reads.length;
+      for (let run = 0; run < 3; run++) await autoFix.run();
+      expect(typed()).not.toContain('Check for null.');
+      expect(code.reads).toHaveLength(before + 1);
+    });
+  });
+
   it('never sends a bot review from before this release, which waited for no one then', async () => {
     const { autoFix, settings, addReviews, typed } = await setup();
     settings.reviews.autoFix = true;

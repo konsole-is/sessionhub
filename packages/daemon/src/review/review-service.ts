@@ -119,6 +119,8 @@ export class ReviewService {
    * with the start time of the last read.
    */
   private readonly readThisRun = new Map<string, number>();
+  /** The keys of the items whose new read is stored and whose review threads are not copied yet. */
+  private readonly copying = new Set<string>();
   /** The pull requests that merged or closed since the last takeEndedCi. */
   private endedCi: EndedPullRequest[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -249,7 +251,7 @@ export class ReviewService {
   }
 
   /** Polls the session with a read that starts after this call, also while another poll runs. */
-  private async pollAfterCurrent(sessionId: string): Promise<void> {
+  async pollAfterCurrent(sessionId: string): Promise<void> {
     while (this.polling) await this.polling;
     await this.poll(true, sessionId);
   }
@@ -436,14 +438,19 @@ export class ReviewService {
     this.readThisRun.set(member.key, startedAt);
     if (read.kind === 'pr' && !member.linkedOnly) this.keepCiResult(member, previous, read.detail);
     if (read.kind === 'pr' && member.artifacts.length > 0) {
-      for (const entry of member.artifacts) this.apply(entry, member, read);
-      await this.mirror(
-        member.artifacts.map((entry) => entry.sessionId),
-        member.ref,
-        member.url,
-        read,
-        fetches,
-      );
+      this.copying.add(member.key);
+      try {
+        for (const entry of member.artifacts) this.apply(entry, member, read);
+        await this.mirror(
+          member.artifacts.map((entry) => entry.sessionId),
+          member.ref,
+          member.url,
+          read,
+          fetches,
+        );
+      } finally {
+        this.copying.delete(member.key);
+      }
     }
     return true;
   }
@@ -766,12 +773,13 @@ export class ReviewService {
   /**
    * The entries that auto-fix can send, by owning session: those that wait for the owner, and
    * the owner's answers on the code host, each for the session that asked. Leaves out what auto-fix
-   * sent or found waiting when it was turned on.
+   * sent or found waiting when it was turned on, and items whose review threads are not copied yet.
    */
   autoFixDue(): Map<string, Array<{ key: string; entries: DueEntry[] }>> {
     const due = new Map<string, Array<{ key: string; entries: DueEntry[] }>>();
     const sends = this.store.hostSends(true);
     for (const { member, entries } of this.candidates()) {
+      if (this.copying.has(member.key)) continue;
       const sent = sends.get(member.key);
       const fresh = entries.filter(
         (entry) =>
