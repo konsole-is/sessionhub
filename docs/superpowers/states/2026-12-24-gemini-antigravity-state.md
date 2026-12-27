@@ -9,7 +9,7 @@ sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: feature-branch
 integration_pr: null
-status: review
+status: in-progress
 ---
 
 # Gemini in Antigravity
@@ -30,6 +30,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations | #475                          | self-merged |
 | #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    | #492                          | self-merged |
 | #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    | #493                          | self-merged |
+| #504  | fix/gemini-antigravity--integration-guards   | ../gemini-antigravity--integration-guards  | Pending                       | in progress |
 
 ## Contracts
 
@@ -69,10 +70,14 @@ The integration checkout includes main at af34b0cb. The merge kept the terminal 
 
 The Linux integration run passed all six daemon end-to-end tests. A stand-in Antigravity client used the installed hooks, status command and MCP registration. A question appeared after Stop. Its answer reached the transcript once, the visible terminal kept its draft and Reconnect restored the conversation and model. The README and architecture guide describe setup, routing and recovery.
 
+At 4f00308d, the Linux suite passed 8,726 tests with 48 skipped. The headless desktop run passed 34 tests with one skipped. The process cleanup checks, build, type checks, lint, formatting and ShellCheck passed. V8 reported 91.2% line coverage. It excluded the HTML entry point and the C reaper.
+
+Integration review round 1 against af34b0cb found five defects. None were declined. #504 covers stale idle after a duplicate claim, worktree safety for a profile with another name, local reply timestamps, manual fixes lost on restart and delivery promises left pending at Archive.
+
 ## Pending snapshot
 
-1. Check the combined suite, coverage, lint, types and desktop build before integration.
-2. Run feature-dev-workflow:local-review-loop against main, then open the integration PR with feature-dev-workflow:opening-a-pull-request. Leave the final merge to the owner.
+1. Verify and merge the follow-up for #504 into the feature branch after review and green checks.
+2. Repeat the integration checkpoint and local review against main. Open the integration PR and leave the final merge to the owner.
 
 ## Resume checklist
 
