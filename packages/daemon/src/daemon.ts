@@ -45,8 +45,8 @@ import { ThemeProposals } from './themes/theme-proposals.ts';
 import {
   ClaudeAdapter,
   collectTranscriptReplies,
+  finishGeminiReply,
   recoverGeminiReplies,
-  rememberCanceledGeminiPrompt,
 } from './agents/claude-adapter.ts';
 import { geminiHome } from './agents/gemini-command.ts';
 import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
@@ -692,7 +692,11 @@ export class Daemon {
       !status.toolConfirmationPending &&
       status.transcriptPath === session.transcriptPath;
     if (onlyWhenIdle && !idle) return;
-    const { saved, needsIdle } = recoverGeminiReplies(this.store, session, idle);
+    const { saved, needsIdle, latest } = recoverGeminiReplies(this.store, session, idle);
+    if (latest) {
+      const turn = this.sessions.gemini.activeTurn(id);
+      if (turn) turn.recoveredReply = latest;
+    }
     if (needsIdle) this.pendingGeminiReplies.add(id);
     else this.pendingGeminiReplies.delete(id);
     if (saved) {
@@ -701,16 +705,22 @@ export class Daemon {
     }
   }
 
-  private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
+  private readonly resetGeminiTurn = (id: string, event: number | { canceledAt: number }) => {
     this.pendingStops.delete(id);
     this.mcp.newTurn(id);
-    if (startedAt === 'canceled') {
-      const session = this.store.getSession(id);
-      if (session && this.sessions.gemini.ownsTranscript(session))
-        rememberCanceledGeminiPrompt(this.store, session);
-      this.pendingGeminiReplies.delete(id);
-      this.turns.forget(id);
-    } else void this.turns.start(id, startedAt);
+    if (typeof event === 'number') {
+      void this.turns.start(id, event);
+      return;
+    }
+    this.pendingGeminiReplies.delete(id);
+    this.turns.forget(id);
+    const session = this.store.getSession(id);
+    if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
+    const reply = this.sessions.gemini.activeTurn(id)?.recoveredReply;
+    if (finishGeminiReply(this.store, session, event.canceledAt, true, reply)) {
+      changesChanged(this.notifier, this.store, id);
+      gitChanged(this.notifier, this.store, id);
+    }
   };
 
   /**
@@ -847,7 +857,14 @@ export class Daemon {
       ) {
         if (gemini) {
           this.sessions.gemini.finish(session.id, this.turns, event.at);
-          if (collectTranscriptReplies(this.store, session, null, 'gemini') > 0) {
+          const revised = finishGeminiReply(
+            this.store,
+            session,
+            event.at,
+            false,
+            gemini.turn?.recoveredReply,
+          );
+          if (collectTranscriptReplies(this.store, session, null, 'gemini') > 0 || revised) {
             changesChanged(this.notifier, this.store, session.id);
             gitChanged(this.notifier, this.store, session.id);
           }

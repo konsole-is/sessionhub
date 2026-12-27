@@ -71,6 +71,7 @@ function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
 export function* geminiTurnsFromEnd(file: string) {
   let latest = true;
   let answer: TranscriptMessage | undefined;
+  let interrupted = false;
   for (const line of matchingLinesFromEnd(file, Number.MAX_SAFE_INTEGER, '"type"')) {
     if (!line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) continue;
     let entry: RawEntry;
@@ -88,7 +89,10 @@ export function* geminiTurnsFromEnd(file: string) {
         latest = false;
       }
       answer = undefined;
-    } else if (message) answer ??= message;
+      interrupted = false;
+    } else if (entry.type === 'PLANNER_RESPONSE' && entry.status !== 'DONE') {
+      interrupted = true;
+    } else if (message && !interrupted) answer ??= message;
   }
 }
 

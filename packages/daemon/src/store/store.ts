@@ -88,6 +88,12 @@ export type PendingComment =
       };
     };
 
+export interface RecoveredGeminiReply {
+  commentId: number;
+  promptAt: number;
+  messageId: number;
+}
+
 export interface PendingFix {
   at?: number;
   key: string;
@@ -1860,6 +1866,33 @@ export class Store {
         'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
       )
       .run(threadId, messageId);
+  }
+
+  finalizeTranscriptReply(
+    { commentId, messageId }: RecoveredGeminiReply,
+    answer: { text: string; at: number } | null,
+  ): void {
+    if (answer) {
+      this.db
+        .prepare(
+          "UPDATE messages SET body = ?, at = ? WHERE id = ? AND author = 'agent' AND from_transcript = 1 AND posted = 0",
+        )
+        .run(answer.text, answer.at, messageId);
+      return;
+    }
+    this.transaction(() => {
+      const row = this.db
+        .prepare(
+          "DELETE FROM messages WHERE id = ? AND author = 'agent' AND from_transcript = 1 AND posted = 0 RETURNING thread_id",
+        )
+        .get(messageId);
+      if (typeof row?.thread_id === 'number' && commentId < 0)
+        this.db
+          .prepare(
+            "UPDATE messages SET private_reply_pending = 1 WHERE id = ? AND thread_id = ? AND author = 'you'",
+          )
+          .run(-commentId, row.thread_id);
+    });
   }
 
   addAgentReply(

@@ -12,7 +12,7 @@ import { shellQuote } from '@sessionhub/protocol/node';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import type { RecoveredGeminiReply, SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import { sendToGemini, type GeminiDelivery } from './gemini-inbox.ts';
 import type { TurnReports } from './turn-reports.ts';
@@ -32,7 +32,7 @@ const statusSchema = launchSchema.extend({
   searchPath: z.string(),
 });
 
-type ResetTurn = (id: string, startedAt: number | 'canceled') => void;
+type ResetTurn = (id: string, event: number | { canceledAt: number }) => void;
 
 interface Launch {
   sessionId: string;
@@ -52,6 +52,7 @@ interface Launch {
     recordedInput?: { text: string; revision: number };
     sawIdle?: boolean;
     done?: DoneReport;
+    recoveredReply?: RecoveredGeminiReply;
   };
 }
 
@@ -475,7 +476,7 @@ export class GeminiAdapter {
           payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR';
         if (!canceled && payload.fullyIdle !== true) return;
         if (canceled) {
-          resetTurn(id, 'canceled');
+          resetTurn(id, { canceledAt: at });
           this.advanceTurn(launch);
           delete launch.turn;
           patch.state = 'idle';

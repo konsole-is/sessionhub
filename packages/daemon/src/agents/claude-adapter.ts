@@ -11,7 +11,7 @@ import { readRegularFile } from '../fs/regular-file.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import type { RecoveredGeminiReply, SessionRecord, Store } from '../store/store.ts';
 import { createdItems } from './artifact-links.ts';
 import {
   codexReviewsItself,
@@ -1345,7 +1345,7 @@ function saveTranscriptReply(
   agent: string,
   answer: TranscriptMessage,
 ) {
-  store.addAgentReply(commentId, {
+  return store.addAgentReply(commentId, {
     threadId: request.threadId,
     authorName: agent === 'codex' ? 'Codex' : agent === 'gemini' ? 'Gemini' : 'Claude',
     body: answer.text,
@@ -1359,18 +1359,34 @@ function saveTranscriptReply(
 const canceledPromptKey = (sessionId: string, commentId: number) =>
   'gemini-canceled:' + sessionId + ':' + commentId;
 
-export function rememberCanceledGeminiPrompt(store: Store, session: SessionRecord) {
-  if (!session.transcriptPath) return;
-  for (const { prompt } of geminiTurnsFromEnd(session.transcriptPath)) {
+export function finishGeminiReply(
+  store: Store,
+  session: SessionRecord,
+  stoppedAt: number,
+  canceled: boolean,
+  reply: RecoveredGeminiReply | undefined,
+) {
+  if (!session.transcriptPath || (!canceled && !reply)) return false;
+  for (const { prompt, answer } of geminiTurnsFromEnd(session.transcriptPath)) {
+    if (prompt.at > stoppedAt) continue;
     const id = commentIdOf(prompt.text);
-    if (id !== null) store.setValue(canceledPromptKey(session.id, id), String(prompt.at));
-    break;
+    if (id === null) return false;
+    if (canceled) store.setValue(canceledPromptKey(session.id, id), String(prompt.at));
+    if (reply?.commentId !== id || reply.promptAt !== prompt.at) return false;
+    if (!canceled && !answer) return false;
+    store.finalizeTranscriptReply(reply, canceled ? null : answer!);
+    return true;
   }
+  return false;
 }
 
 /** Only a verified idle conversation can confirm the newest reply in an owned Gemini transcript. */
 export function recoverGeminiReplies(store: Store, session: SessionRecord, idle: boolean) {
-  const result = { saved: false, needsIdle: false };
+  const result: {
+    saved: boolean;
+    needsIdle: boolean;
+    latest?: RecoveredGeminiReply;
+  } = { saved: false, needsIdle: false };
   if (!session.transcriptPath) return result;
   const pending = new Map<number, Message>();
   for (const request of store.requestsAwaitingAgent(session.id))
@@ -1388,7 +1404,8 @@ export function recoverGeminiReplies(store: Store, session: SessionRecord, idle:
     ) {
       if (latest && !idle) result.needsIdle = true;
       else if (answer && answer.at > request.at) {
-        saveTranscriptReply(store, request, id, 'gemini', answer);
+        const messageId = saveTranscriptReply(store, request, id, 'gemini', answer);
+        if (latest) result.latest = { commentId: id, promptAt: prompt.at, messageId };
         result.saved = true;
       }
     }
