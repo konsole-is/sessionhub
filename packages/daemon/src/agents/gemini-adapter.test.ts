@@ -3960,3 +3960,53 @@ it('limits a reminder to one status-only continuation when hooks are missed', as
   await stop('a', { continuationActive: true });
   expect(a.session()).toMatchObject({ state: 'idle', attention: null });
 });
+
+it('ignores a detached client when a reconnect is waiting for the answer', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  await detachGemini(a);
+  writeGeminiTurns(file, [prompt]);
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a');
+  writeGeminiTurns(file, [prompt, progress]);
+  await a.status('a', { agent_state: 'working' });
+  expect(messages()).toEqual(['Explain.']);
+  writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+  await resumed.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+});
+
+it.each(['public', 'private', 'before idle'])(
+  'keeps one direct answer when an unfinished response resumes work (%s)',
+  async (mode) => {
+    const privateReply = mode === 'private';
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }]);
+    if (mode !== 'before idle') {
+      await a.status('a');
+      expect(messages()).toEqual(['Explain.']);
+    }
+    await a.status('a', { agent_state: 'working' });
+    await daemon.threads.agentReply(
+      a.id,
+      privateReply ? -ownerId : threadId,
+      'Sent directly.',
+      false,
+    );
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await a.status('a');
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);

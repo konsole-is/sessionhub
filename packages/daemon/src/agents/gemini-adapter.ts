@@ -279,7 +279,7 @@ export class GeminiAdapter {
     void this.sessions.continueAfterRestart(this.store.getSession(id)!).catch((error: Error) => {
       process.stderr.write('Could not resume Gemini. ' + error.message + '\n');
     });
-    return null;
+    return status;
   }
 
   private soleClaim(conversationId: string) {

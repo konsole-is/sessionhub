@@ -903,17 +903,24 @@ export class ThreadService {
     let promptAt: number | undefined;
     if (recovered) {
       const turn = this.sessions.gemini.activeTurn(sessionId);
-      const laterTurn = turn && (recovered.stopped || turn.earlierPrompts?.has(recovered.promptAt));
-      if (!turn?.recordedInput && !laterTurn) {
+      if (!turn?.recordedInput) {
         const [current] =
           session.transcriptPath && this.sessions.gemini.ownsTranscript(session)
             ? geminiTurnsFromEnd(session.transcriptPath)
             : [];
+        const samePrompt =
+          current?.prompt.at === recovered.promptAt &&
+          commentIdOf(current.prompt.text) === commentId;
+        const unfinished =
+          recovered.withdrawn ||
+          (samePrompt &&
+            current.interruptedAt !== undefined &&
+            current.interruptedAt > recovered.responseAt);
+        const laterTurn =
+          turn && (recovered.stopped || turn.earlierPrompts?.has(recovered.promptAt));
         if (
-          !current ||
-          current.prompt.at < recovered.promptAt ||
-          (current.prompt.at === recovered.promptAt &&
-            commentIdOf(current.prompt.text) === commentId)
+          (!laterTurn || unfinished) &&
+          (samePrompt || !current || current.prompt.at < recovered.promptAt)
         )
           promptAt = recovered.promptAt;
       }

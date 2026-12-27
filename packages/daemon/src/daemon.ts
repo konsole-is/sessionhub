@@ -1341,12 +1341,12 @@ export class Daemon {
       'gemini.status': async (params) => {
         const { sessionId } = params;
         const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
-        await this.sessions.gemini.report(params, this.resetGeminiTurn);
-        const status = this.sessions.geminiStatus(sessionId);
-        if (status?.transcriptPath && status.transcriptPath !== previous)
+        const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
+        if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
+        if (status.transcriptPath && status.transcriptPath !== previous)
           this.recoverReplies(sessionId);
         else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, 'idle');
-        if (status) this.sessions.geminiMessages.wake(sessionId);
+        this.sessions.geminiMessages.wake(sessionId);
         return null;
       },
       'hooks.event': (event) => this.answerHook(event),
