@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   defaultConfig,
   type Config,
@@ -801,6 +801,9 @@ describe('AutoFix', () => {
 
     it('is not sent when an older read ends after the read that found it resolved', async () => {
       const { autoFix, code, reviews, typed } = await afterTurn();
+      // Both reads start in the same millisecond.
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+      onTestFinished(() => clock.mockRestore());
       const before = prRead();
       const older = { ...before, detail: { ...before.detail, threads: [finding] } };
       const release = Promise.withResolvers<void>();
@@ -810,8 +813,6 @@ describe('AutoFix', () => {
       });
       const reply = reviews.reply(KEY, { kind: 'item' }, 'Thanks.');
       await vi.waitFor(() => expect(code.fetchItems).toHaveBeenCalled());
-      const started = Date.now();
-      await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(started));
       const read = prRead();
       const threads = [{ ...finding, resolved: true }];
       code.answer = () => ({ ...read, detail: { ...read.detail, threads } });
