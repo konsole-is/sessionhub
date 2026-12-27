@@ -895,7 +895,7 @@ export class ThreadService {
       session.agent === 'gemini'
         ? this.store.recoveredGeminiReplies(sessionId).filter((r) => r.commentId === commentId)
         : [];
-    if (recovered.length) {
+    if (recovered.length && !this.sessions.gemini.activeTurn(sessionId)?.recordedInput) {
       const [current] =
         session.transcriptPath && this.sessions.gemini.ownsTranscript(session)
           ? geminiTurnsFromEnd(session.transcriptPath)
@@ -903,7 +903,9 @@ export class ThreadService {
       if (current && commentIdOf(current.prompt.text) === commentId) promptAt = current.prompt.at;
       if (!current) {
         const requestId = (message ?? request)?.id;
-        promptAt = recovered.find((r) => r.withdrawn && r.requestId === requestId)?.promptAt;
+        promptAt = recovered.findLast(
+          (r) => (r.latest || r.withdrawn) && r.requestId === requestId,
+        )?.promptAt;
       }
     }
     return { thread, quote, promptAt, session };

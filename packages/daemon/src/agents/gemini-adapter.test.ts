@@ -3549,9 +3549,14 @@ it.each(['resolved', 'follow-up', 'restart'])(
   },
 );
 
-it.each([false, true])(
-  'preserves a completed reply when a later prompt adds a direct reply (private %s)',
-  async (privateReply) => {
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  'preserves a completed reply when a later prompt adds a direct reply (private %s, prompt delayed %s)',
+  async (privateReply, delayed) => {
     const a = await start();
     await a.status('a');
     const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
@@ -3560,11 +3565,16 @@ it.each([false, true])(
     await a.status('fork');
     await a.status('a');
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
-    writeGeminiTurns(file, [
-      prompt,
-      finalAnswer,
-      { ...prompt, content: '<USER_REQUEST>Add detail</USER_REQUEST>' },
-    ]);
+    const save = () =>
+      writeGeminiTurns(file, [
+        prompt,
+        finalAnswer,
+        { ...prompt, content: '<USER_REQUEST>Add detail</USER_REQUEST>' },
+      ]);
+    if (delayed) {
+      await stop('a');
+      await hook('a', 'PreInvocation', { lastUserInput: 'Add detail', invocationNum: 0 });
+    } else save();
     await a.status('a', { agent_state: 'working' });
     await daemon.threads.agentReply(
       a.id,
@@ -3572,6 +3582,7 @@ it.each([false, true])(
       'More detail.',
       false,
     );
+    if (delayed) save();
     await stop('a');
     expect(messages()).toEqual(['Explain.', 'Final answer.', 'More detail.']);
   },
@@ -3728,9 +3739,14 @@ it.each(['before', 'after'])(
   },
 );
 
-it.each([false, true])(
-  'keeps one direct answer when the transcript disappears before a delayed Gemini Stop (private %s)',
-  async (privateReply) => {
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  'keeps one direct answer when the transcript disappears before a delayed Gemini Stop (private %s, withdrawn %s)',
+  async (privateReply, withdrawn) => {
     const a = await start();
     await a.status('a');
     const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
@@ -3739,9 +3755,11 @@ it.each([false, true])(
     await a.status('fork');
     await a.status('a');
     expect(messages()).toEqual(['Explain.', 'Investigating.']);
-    writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }]);
-    await a.status('a');
-    expect(messages()).toEqual(['Explain.']);
+    if (withdrawn) {
+      writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }]);
+      await a.status('a');
+      expect(messages()).toEqual(['Explain.']);
+    }
     rmSync(file);
     await daemon.threads.agentReply(
       a.id,
