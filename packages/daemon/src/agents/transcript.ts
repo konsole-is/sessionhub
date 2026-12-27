@@ -61,6 +61,14 @@ export function commentIdOf(prompt: string): number | null {
   return id === undefined ? null : Number(id);
 }
 
+export function geminiDeliveryId(prompt: string | undefined) {
+  return prompt
+    ?.trimEnd()
+    .split('\n')
+    .at(-1)
+    ?.match(/^\[Sent through sessionhub, delivery ([^.\s]+)\./)?.[1];
+}
+
 function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
   const { source, type, content, created_at, status } = entry;
   if (status !== 'DONE' || typeof content !== 'string' || typeof created_at !== 'string') return;

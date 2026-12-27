@@ -16,6 +16,7 @@ import { createdItems } from './artifact-links.ts';
 import {
   codexReviewsItself,
   commentIdOf,
+  geminiDeliveryId,
   geminiTurnsFromEnd,
   transcriptEntries,
   type TranscriptMessage,
@@ -1383,6 +1384,7 @@ export function recoverGeminiReplies(
   store: Store,
   session: SessionRecord,
   idle: boolean,
+  pendingDeliveries: ReadonlySet<string>,
   stoppedAt?: number,
 ) {
   const result = { saved: false, needsIdle: false };
@@ -1488,6 +1490,8 @@ export function recoverGeminiReplies(
     if (id === null) continue;
     const request = pending.get(id);
     if (!request || prompt.at < request.at) continue;
+    if (pendingDeliveries.size && pendingDeliveries.has(geminiDeliveryId(prompt.text) ?? ''))
+      continue;
     pending.delete(id);
     if (tracked.has(prompt.at + ':' + id)) continue;
     if (latest || !answer || answer.at <= request.at) result.needsIdle = true;

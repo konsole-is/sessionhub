@@ -309,6 +309,13 @@ export class GeminiAdapter {
     return launch?.sessionId === id ? launch : undefined;
   }
 
+  resumeReminder(launch: Launch) {
+    if (launch.turn?.reminder !== 'pending') return;
+    launch.turn.reminder = 'continued';
+    launch.turn.sawIdle = false;
+    invalidateIdle(launch);
+  }
+
   ownerSubmitted(terminalId: string) {
     const launch = this.launches.get(terminalId);
     if (launch) invalidateIdle(launch);
@@ -477,7 +484,8 @@ export class GeminiAdapter {
         } else launch.turn.hooksSeen = true;
         if (launch.turn.sawIdle) invalidateIdle(launch);
         launch.turn.sawIdle = false;
-        if (launch.turn.reminder === 'pending' && !initial) launch.turn.reminder = 'continued';
+        if (launch.turn.reminder === 'pending' && (!initial || !invocation))
+          launch.turn.reminder = 'continued';
         if (!launch.turn.recordedInput && input && (initial || !launch.turn.reminder)) {
           launch.turn.recordedInput = { text: input, revision };
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);

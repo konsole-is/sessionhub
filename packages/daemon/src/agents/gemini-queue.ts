@@ -150,6 +150,14 @@ export class GeminiQueue {
     return this.read(sessionId).some((message) => message.local?.id === threadId);
   }
 
+  pendingCommentDeliveries(sessionId: string) {
+    return new Set(
+      this.read(sessionId)
+        .filter((m) => m.attempted && m.comment && m.comment.id > 0)
+        .map((m) => m.id),
+    );
+  }
+
   private recordReceipt(id: number, pending: PendingComment | null, at: number | undefined) {
     const request = ownerRequest(pending);
     if (!request || at === undefined || !Number.isFinite(at)) return;
@@ -565,7 +573,7 @@ export class GeminiQueue {
         JSON.stringify(this.store.pendingComment(message.comment.id)) ===
           JSON.stringify(message.comment.pending);
       const expected = retry?.id === id ? retry.transcript : undefined;
-      const receipt = attempted
+      let receipt = attempted
         ? geminiAcceptance(transcriptPath, id, !!expected, expected)
         : undefined;
       let sent = !!receipt;
@@ -670,6 +678,9 @@ export class GeminiQueue {
             conversationId: status.conversationId,
             transcriptPath,
             text: labelled(texts[0]!, label, null, id),
+            onAccepted: (at) => {
+              receipt = { at };
+            },
             signal,
           });
           if (!sent) return;

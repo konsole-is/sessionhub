@@ -4092,3 +4092,84 @@ it.skipIf(process.platform === 'win32').each(['live', 'restart'])(
     expect(messages[0]?.at).toBe(at);
   },
 );
+
+it.skipIf(process.platform === 'win32')(
+  'matches the queued comment before assigning its progress to an earlier unanswered request',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+    const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+    const pending = daemon.threads.reply(threadId, 'More detail.');
+    await waitFor(() => send.mock.calls.length === 1);
+    await daemon.sessions.geminiMessages.settle();
+    const [{ text, transcriptPath }] = send.mock.calls[0]!;
+    await a.status('fork');
+    writeGeminiTurns(
+      transcriptPath,
+      [
+        { ...prompt, at: 1100 },
+        { ...prompt, content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>' },
+        progress,
+      ],
+      Date.now(),
+    );
+    await a.status('a');
+    await daemon.sessions.geminiMessages.settle();
+    await pending;
+    expect(messages()).toEqual(['Explain.', 'More detail.', 'Investigating.']);
+    await daemon.threads.agentReply(a.id, threadId, 'Sent directly.', false);
+    expect(messages()).toEqual(['Explain.', 'More detail.', 'Sent directly.']);
+  },
+);
+
+it.each([false, true])(
+  'consumes a reminder on a tool call even if no working status arrived (new turn %s)',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    expect((await stop('a'))?.stdout).toContain('end_turn');
+    await a.status('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+    if (next) await a.status('a');
+    await a.status('a', { agent_state: 'working' });
+    await stop('a', { continuationActive: true });
+    expect(a.session()).toMatchObject(
+      next ? { state: 'idle', attention: null } : { state: 'needs_you', attention: 'Continue?' },
+    );
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'uses the first Gemini receipt even when the file disappears during sender shutdown',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    const at = Date.now() - 500;
+    const program = join(home, 'agy');
+    writeFileSync(
+      program,
+      readFileSync(program, 'utf8').replace(
+        'status:"DONE"',
+        'status:"DONE",created_at:"' + new Date(at).toISOString() + '"',
+      ),
+    );
+    const gemini = daemon.sessions.gemini;
+    const deliver = gemini.deliver.bind(gemini);
+    vi.spyOn(gemini, 'deliver').mockImplementationOnce(async (input) => {
+      const result = await deliver(input);
+      writeFileSync(input.transcriptPath, '');
+      return result;
+    });
+    const thread = await daemon.threads.create({
+      sessionId: a.id,
+      root: cwd(),
+      path: 'example.ts',
+      fromLine: 1,
+      toLine: 1,
+      body: 'Explain.',
+    });
+    expect(thread.messages[0]?.at).toBe(at);
+  },
+);

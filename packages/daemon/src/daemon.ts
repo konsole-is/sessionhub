@@ -716,6 +716,7 @@ export class Daemon {
       this.store,
       session,
       idle && stoppedAt === undefined,
+      this.sessions.geminiMessages.pendingCommentDeliveries(id),
       stoppedAt,
     );
     if (needsIdle) this.pendingGeminiReplies.set(id, version);
@@ -1388,6 +1389,7 @@ export class Daemon {
           'Sessionhub cannot identify a live Gemini turn for this call.',
           'unknown_session',
         );
+      gemini.resumeReminder(launch);
       const turn = launch.turn;
       sameTurn = () => gemini.find(rootConversationId) === launch && launch.turn === turn;
     }
