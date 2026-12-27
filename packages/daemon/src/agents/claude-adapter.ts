@@ -1401,13 +1401,10 @@ export function recoverGeminiReplies(
   );
   const tracked = new Set(openReplies.keys());
   const stops = store.geminiStops(session.id);
+  // Status runs on the CLI's 500 ms deadline. Stop and reconnect can revisit older answers.
+  const maxBytes = trigger === 'status' ? 512_000 : undefined;
   if (openReplies.size) {
     result.needsIdle = true;
-    // Status runs on the CLI's 500 ms deadline. Stop and reconnect can revisit older answers.
-    const maxBytes =
-      trigger === 'status' && !recovered.some((reply) => reply.latest || reply.withdrawn)
-        ? 512_000
-        : undefined;
     for (const {
       prompt,
       answer,
@@ -1525,6 +1522,7 @@ export function recoverGeminiReplies(
   for (const { prompt, answer, latest, nextPromptAt, turnStop } of geminiTurnsFromEnd(
     session.transcriptPath,
     stops,
+    maxBytes,
   )) {
     const id = commentIdOf(prompt.text);
     if (id === null) continue;

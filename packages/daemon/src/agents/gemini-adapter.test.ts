@@ -4867,3 +4867,57 @@ it.each(['RUNNING', 'CANCELED'])(
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
   },
 );
+
+it.each(['cancellation', 'direct answer'])(
+  'skips unrelated history after withdrawing a reply on %s',
+  async (reason) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    const canceled = reason === 'cancellation';
+    if (canceled) await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1150);
+    else await daemon.threads.agentReply(a.id, threadId, 'Sent directly.', false);
+    const expected = canceled ? ['Explain.'] : ['Explain.', 'Sent directly.'];
+    expect(messages()).toEqual(expected);
+    const next = {
+      ...prompt,
+      content: '<USER_REQUEST>Unrelated</USER_REQUEST>',
+      at: Date.now() + 1,
+    };
+    const tool = { type: 'TOOL_RESULT', source: 'TOOL', content: 'x'.repeat(2_000_000) };
+    writeGeminiTurns(file, [prompt, progress, next, tool]);
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      await a.status('a');
+      expect(parse.mock.calls.some(([line]) => line.includes('"type":"TOOL_RESULT"'))).toBe(false);
+    } finally {
+      parse.mockRestore();
+    }
+    expect(messages()).toEqual(expected);
+  },
+);
+
+it.each(['RUNNING', 'CANCELED'])(
+  'rechecks earlier progress after a transcript rewrite puts a %s step before a large result',
+  async (status) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    const next = { ...prompt, content: '<USER_REQUEST>Unrelated</USER_REQUEST>', at: 1200 };
+    const tool = { type: 'TOOL_RESULT', source: 'TOOL', content: 'x'.repeat(2_000_000), at: 1300 };
+    writeGeminiTurns(file, [prompt, progress, next, tool]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status }, next, tool]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+  },
+);

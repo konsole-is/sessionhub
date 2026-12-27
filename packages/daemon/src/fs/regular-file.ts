@@ -17,6 +17,8 @@ interface ReadOptions {
   followSymlinks?: boolean;
   /** Read the last bytes of the file instead of the first. */
   fromEnd?: boolean;
+  /** Treat this byte offset as the end when checking a previous snapshot of a growing file. */
+  endAt?: number;
 }
 
 /** Opens nothing that is not a regular file: a device can act on open. */
@@ -35,11 +37,12 @@ function openFlags(path: string, options: ReadOptions): number | null {
 /** The part of an open file to read, or null when it is not a regular file. */
 function span(stat: Stats, maxBytes: number, options: ReadOptions) {
   if (!stat.isFile()) return null;
-  const length = Math.min(stat.size, maxBytes);
+  const end = Math.min(stat.size, options.endAt ?? stat.size);
+  const length = Math.min(end, maxBytes);
   return {
     bytes: Buffer.alloc(length),
-    start: options.fromEnd ? stat.size - length : 0,
-    truncated: stat.size > maxBytes,
+    start: options.fromEnd ? end - length : 0,
+    truncated: end > maxBytes,
   };
 }
 

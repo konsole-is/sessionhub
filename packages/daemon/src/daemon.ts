@@ -11,7 +11,7 @@ import {
   unwatchFile,
   watchFile,
 } from 'node:fs';
-import { readRegularFileAsync } from './fs/regular-file.ts';
+import { readRegularFile, readRegularFileAsync } from './fs/regular-file.ts';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type {
   Config,
@@ -196,7 +196,10 @@ export class Daemon {
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
-  private readonly pendingGeminiReplies = new Map<string, string | undefined>();
+  private readonly pendingGeminiReplies = new Map<
+    string,
+    { version: string; idle: boolean; identity: string; size: number; tail: Buffer } | undefined
+  >();
   private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
@@ -693,18 +696,34 @@ export class Daemon {
       status.taskCount === 0 &&
       !status.toolConfirmationPending &&
       status.transcriptPath === session.transcriptPath;
-    let version: string | undefined;
+    let snapshot;
     if (session.transcriptPath && typeof trigger !== 'number') {
+      const path = session.transcriptPath;
+      const previous = this.pendingGeminiReplies.get(id);
       try {
-        const file = statSync(session.transcriptPath, { bigint: true });
-        version = [idle, file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join('/');
+        const file = statSync(path, { bigint: true });
+        const identity = file.dev + '/' + file.ino;
+        const size = Number(file.size);
+        const version = [identity, size, file.mtimeNs, file.ctimeNs].join('/');
+        const tailAt = (endAt: number) =>
+          readRegularFile(path, 256, { followSymlinks: true, fromEnd: true, endAt })?.bytes;
+        if (trigger === 'status') {
+          if (previous?.version === version && previous.idle === idle) return;
+          if (!idle && !this.store.recoveredGeminiReplies(id).some((r) => !r.withdrawn)) return;
+          if (
+            previous &&
+            previous.version !== version &&
+            (identity !== previous.identity ||
+              size <= previous.size ||
+              !tailAt(previous.size)?.equals(previous.tail))
+          )
+            trigger = 'connect';
+        }
+        const tail = tailAt(size);
+        if (tail) snapshot = { version, idle, identity, size, tail };
       } catch {
         this.pendingGeminiReplies.set(id, undefined);
         return;
-      }
-      if (trigger === 'status') {
-        if (this.pendingGeminiReplies.get(id) === version) return;
-        if (!idle && !this.store.recoveredGeminiReplies(id).some((r) => !r.withdrawn)) return;
       }
     }
     const { saved, needsIdle } = recoverGeminiReplies(
@@ -714,7 +733,7 @@ export class Daemon {
       this.sessions.geminiMessages.pendingCommentDeliveries(id),
       trigger,
     );
-    if (needsIdle) this.pendingGeminiReplies.set(id, version);
+    if (needsIdle) this.pendingGeminiReplies.set(id, snapshot);
     else this.pendingGeminiReplies.delete(id);
     if (saved) {
       changesChanged(this.notifier, this.store, id);

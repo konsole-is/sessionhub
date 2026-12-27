@@ -81,12 +81,20 @@ function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
     return { role: 'assistant', text: content.trim(), at };
 }
 
-/** Yields prompts in the requested tail newest first, with the last reply before Stop or the next prompt. */
+/** Yields prompts newest first. A reply in the tail may need its prompt beyond a large tool result. */
 export function* geminiTurnsFromEnd(
   file: string,
   stoppedAt: readonly number[] = [],
   maxBytes = Number.MAX_SAFE_INTEGER,
 ) {
+  const missingPrompt = yield* readGeminiTurns(file, stoppedAt, maxBytes);
+  if (missingPrompt && maxBytes < Number.MAX_SAFE_INTEGER) {
+    const [current] = readGeminiTurns(file, stoppedAt, Number.MAX_SAFE_INTEGER);
+    if (current) yield current;
+  }
+}
+
+function* readGeminiTurns(file: string, stoppedAt: readonly number[], maxBytes: number) {
   const stops = stoppedAt.toSorted((a, b) => a - b);
   let turnStop: number | undefined;
   let latest = true;
@@ -133,6 +141,7 @@ export function* geminiTurnsFromEnd(
       interruptedAt ??= Date.parse(entry.created_at ?? '');
     } else if (message && interruptedAt === undefined) answer ??= message;
   }
+  return latest && (answer !== undefined || interruptedAt !== undefined);
 }
 
 function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
