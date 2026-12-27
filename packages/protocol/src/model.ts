@@ -954,6 +954,21 @@ export interface Message {
   fromTranscript: boolean;
 }
 
+/** A delayed delivery receipt can put the newest request before a reply to earlier work. */
+export function lastPublicMessage(messages: readonly Message[]) {
+  const request = messages.findLast(
+    (m) => m.author === 'you' && m.privateReplyPending === undefined,
+  );
+  return (
+    messages.findLast(
+      (m) =>
+        m.author === 'agent' &&
+        m.privateReplyPending === undefined &&
+        (!request || (m.requestId === undefined ? m.id > request.id : m.requestId === request.id)),
+    ) ?? request
+  );
+}
+
 /**
  * A review thread on a code host that a sessionhub thread mirrors, or an entry of a pull
  * request or issue that the owner asked the session about from the Git tab.

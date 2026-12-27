@@ -437,7 +437,16 @@ export class GeminiAdapter {
     let launch = await this.waitFor(rootConversationId, conversationId);
     if (!launch && event.event === 'Stop') {
       const original = this.store.findSessionByAgentId('gemini', rootConversationId);
-      if (original) launch = this.running(original.id);
+      if (original) {
+        launch = this.running(original.id);
+        if (
+          !launch &&
+          !canceled &&
+          payload.fullyIdle === true &&
+          (!original.transcriptPath || this.ownsTranscript(original))
+        )
+          this.store.recordGeminiStop(original.id, at);
+      }
     }
     if (!launch || launch.turnRevision > revision) return;
     if (

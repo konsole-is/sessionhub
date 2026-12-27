@@ -1,5 +1,10 @@
 import { createContext, type ReactNode } from 'react';
-import type { CreateThreadParams, ParamsOf, Thread } from '@sessionhub/protocol';
+import {
+  lastPublicMessage,
+  type CreateThreadParams,
+  type ParamsOf,
+  type Thread,
+} from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 
 /** One empty list for every file or line without threads, so props compare equal between renders. */
@@ -7,10 +12,7 @@ export const noThreads: Thread[] = [];
 
 export const waitingForSession = (thread: Thread) =>
   thread.messages.some((message) => message.privateReplyPending) ||
-  (!thread.resolved &&
-    thread.messages.findLast(
-      (message) => message.author !== 'host' && message.privateReplyPending === undefined,
-    )?.author === 'you');
+  (!thread.resolved && lastPublicMessage(thread.messages)?.author === 'you');
 
 /** A map key for a file of a workspace. */
 export const fileKey = (root: string, path: string) => `${root}\0${path}`;

@@ -798,6 +798,7 @@ it.skipIf(process.platform === 'win32').each([
   { kind: 'local', state: 'idle', recovery: 'restart' },
   { kind: 'local', state: 'working', recovery: 'restart' },
   { kind: 'manual fix', state: 'idle', recovery: 'restart' },
+  { kind: 'manual fix', state: 'idle', recovery: 'late receipt' },
   { kind: 'local', state: 'idle', recovery: 'reconnect' },
   { kind: 'local', state: 'idle', recovery: 'equal timestamps' },
   { kind: 'manual fix', state: 'working', recovery: 'reconnect' },
@@ -843,6 +844,8 @@ it.skipIf(process.platform === 'win32').each([
     const threadId = daemon.store.threadsOf(a.id)[0]!.id;
     const submission = () => daemon.store.pendingComment(threadId);
     let submitted = submission();
+    const lateReceipt = recovery === 'late receipt';
+    const acceptedAt = Date.now();
     if (manual) {
       const first = submitted && 'key' in submitted ? submitted.at : undefined;
       expect(first).toBeGreaterThanOrEqual(before);
@@ -857,9 +860,10 @@ it.skipIf(process.platform === 'win32').each([
         submitted = submission();
         expect(submitted && 'key' in submitted && submitted.at).toBeGreaterThan(first!);
       }
+      if (lateReceipt) await waitFor(() => Date.now() > acceptedAt);
       await daemon.threads.agentReply(a.id, threadId, prior[0]!, false);
     }
-    const at = Date.now() + 1;
+    const at = lateReceipt ? acceptedAt : Date.now() + 1;
     if (recovery === 'reconnect') await detachGemini(a);
     else {
       const rejected = expect(pending).rejects.toThrow(/Could not confirm delivery/);
@@ -878,6 +882,7 @@ it.skipIf(process.platform === 'win32').each([
         source: 'MODEL',
         content: state === 'working' ? 'Investigating.' : 'Final answer.',
         ...(recovery === 'equal timestamps' && { at }),
+        ...(lateReceipt && { at: Date.now() + 1 }),
       },
     ];
     const save = () => writeGeminiTurns(transcriptPath, records, at);
@@ -902,7 +907,12 @@ it.skipIf(process.platform === 'win32').each([
       save();
       await resumed.status('a');
     }
-    expect(messages()).toEqual([...prior, 'Explain.', 'Final answer.']);
+    expect(messages()).toEqual(
+      lateReceipt
+        ? ['Explain.', ...prior, 'Final answer.']
+        : [...prior, 'Explain.', 'Final answer.'],
+    );
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
 
@@ -4613,23 +4623,25 @@ it.each(['manual', 'automatic'])(
   },
 );
 
-it.each([false, true])(
-  'remembers Stop before the first completed response is available (restart %s)',
-  async (restart) => {
+it.each(['live', 'restart', 'detached'])(
+  'remembers Stop before the first completed response is available (%s)',
+  async (mode) => {
     const a = await start();
     await a.status('a');
     const { prompt, messages } = pendingGeminiComment(a.id);
     const file = join(home, 'a.jsonl');
     writeGeminiTurns(file, [prompt, { ...finalAnswer, status: 'RUNNING' }]);
+    if (mode === 'detached') await detachGemini(a);
     await hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
     expect(messages()).toEqual(['Explain.']);
-    if (restart) {
+    if (mode === 'detached') await daemon.sessions.reopen(a.id);
+    if (mode === 'restart') {
       rpc.close();
       await daemon.stop();
       await boot();
       await waitFor(() => !a.session().needsReopen);
     }
-    const current = restart ? await waitForLaunch(a.id) : a;
+    const current = mode === 'live' ? a : await waitForLaunch(a.id);
     const later = { ...finalAnswer, content: 'Unrelated answer.', at: 1300 };
     writeGeminiTurns(file, [prompt, later]);
     await current.status('a');

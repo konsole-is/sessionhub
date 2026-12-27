@@ -1,3 +1,4 @@
+import { lastPublicMessage } from '@sessionhub/protocol';
 import type {
   Briefing,
   Activity,
@@ -512,10 +513,6 @@ function toTerminal(row: Row): TerminalRecord {
     title: row.title as string,
     cwd: row.cwd as string,
   };
-}
-
-function lastPublicMessage(messages: Message[]) {
-  return messages.findLast((m) => m.author !== 'host' && m.privateReplyPending === undefined);
 }
 
 function toMessage(row: Row): Message {
