@@ -108,6 +108,10 @@ export interface RecoveredGeminiReply {
   latest: boolean;
 }
 
+export function afterGeminiTurn(at: number, nextPromptAt = Infinity, stoppedAt = Infinity) {
+  return at >= nextPromptAt || at > stoppedAt;
+}
+
 export interface PendingFix {
   at?: number;
   key: string;
@@ -528,6 +532,7 @@ function toMessage(row: Row): Message {
       ? { privateReplyPending: row.private_reply_pending === 1 }
       : {}),
     ...(typeof row.quote_id === 'number' ? { quoteId: row.quote_id } : {}),
+    ...(typeof row.request_id === 'number' ? { requestId: row.request_id } : {}),
     fromTranscript: row.from_transcript === 1,
   };
 }
@@ -1831,12 +1836,13 @@ export class Store {
     fromTranscript?: boolean;
     hostId?: string | null;
     quoteId?: number | undefined;
+    requestId?: number;
     privateReplyPending?: boolean;
   }): number {
     const result = this.db
       .prepare(
-        `INSERT INTO messages (id, thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, private_reply_pending)
-         VALUES (${nextMessageId}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO messages (id, thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, request_id, private_reply_pending)
+         VALUES (${nextMessageId}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (thread_id, host_id) DO UPDATE
            SET body = excluded.body, author_name = excluded.author_name
            WHERE messages.author = 'host' AND excluded.author = 'host'
@@ -1853,6 +1859,7 @@ export class Store {
         input.fromTranscript ? 1 : 0,
         input.hostId ?? null,
         input.quoteId ?? null,
+        input.requestId ?? null,
         input.privateReplyPending === undefined ? null : Number(input.privateReplyPending),
       );
     return Number(result?.id ?? 0);
@@ -1970,7 +1977,11 @@ export class Store {
       }
       const post = this.geminiPosts.get(messageId);
       const previousAt = post?.revision?.at ?? current.at;
-      if (answer && answer.at < previousAt && previousAt < (reply.nextPromptAt ?? Infinity))
+      if (
+        answer &&
+        answer.at < previousAt &&
+        !afterGeminiTurn(previousAt, reply.nextPromptAt, reply.stoppedAt)
+      )
         return false;
       if (post) {
         const repliedToFollowUp =
@@ -2099,6 +2110,7 @@ export class Store {
         `SELECT m.host_id, m.author_name,
         (SELECT q.author_name FROM messages q
          WHERE q.thread_id = m.thread_id AND q.author = 'you' AND q.id < m.id
+         AND (m.request_id IS NULL OR q.id = m.request_id)
          AND q.private_reply_pending IS NULL AND m.private_reply_pending IS NULL
          ORDER BY q.at DESC, q.id DESC LIMIT 1) AS requested_by
        FROM messages m WHERE m.author = 'agent' AND m.posted = 1

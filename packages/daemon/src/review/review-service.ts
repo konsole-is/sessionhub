@@ -1685,14 +1685,17 @@ function publicReply(thread: Thread, message: Message): string {
   const answered =
     thread.host?.entry &&
     (message.quoteId === undefined
-      ? lastHostText(thread.messages, message.id)
+      ? lastHostText(thread.messages, message.requestId ?? message.id)
       : thread.messages.find((m) => m.id === message.quoteId));
   const body = answered
     ? quoteStart(answered.authorName, answered.body, message.body)
     : message.body;
   if (message.author !== 'agent') return body;
   const request = thread.messages.findLast(
-    (m) => m.id < message.id && m.author === 'you' && m.privateReplyPending === undefined,
+    (m) =>
+      (message.requestId === undefined ? m.id < message.id : m.id === message.requestId) &&
+      m.author === 'you' &&
+      m.privateReplyPending === undefined,
   );
   const label = agentLabel(
     message.authorName,

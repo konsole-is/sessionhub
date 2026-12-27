@@ -424,6 +424,7 @@ const migrations: string[] = [
   `ALTER TABLE threads ADD COLUMN pending_fix TEXT;`,
   `ALTER TABLE threads RENAME COLUMN pending_fix TO pending_comment;
   ALTER TABLE messages ADD COLUMN pending_answer TEXT;`,
+  `ALTER TABLE messages ADD COLUMN request_id INTEGER;`,
 ];
 
 export type Database = DatabaseSync;

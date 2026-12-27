@@ -11,7 +11,7 @@ import { readRegularFile } from '../fs/regular-file.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import { afterGeminiTurn, type SessionRecord, type Store } from '../store/store.ts';
 import { createdItems } from './artifact-links.ts';
 import {
   codexReviewsItself,
@@ -1347,6 +1347,7 @@ function saveTranscriptReply(
     body: answer.text,
     at: answer.at,
     fromTranscript: true,
+    ...(agent === 'gemini' && { requestId: request.id }),
     quoteId:
       request.quoteId ?? lastHostText(store.getThread(request.threadId)!.messages, request.id)?.id,
   });
@@ -1420,7 +1421,7 @@ export function recoverGeminiReplies(
           : undefined;
       const turnStop = stopped ? Math.min(priorStop ?? Infinity, stoppedAt) : priorStop;
       const canceledHere = canceled(prompt.at, nextPromptAt);
-      const outsideTurn = previous.responseAt >= nextPromptAt;
+      const outsideTurn = afterGeminiTurn(previous.responseAt, nextPromptAt, turnStop);
       const responseAt =
         answer?.at ?? interruptedAt ?? (outsideTurn ? previous.responseAt : undefined);
       if (
@@ -1432,6 +1433,7 @@ export function recoverGeminiReplies(
         (!canceledHere &&
           !previous.withdrawn &&
           previous.nextPromptAt === nextPromptAt &&
+          previous.stoppedAt === turnStop &&
           answer?.at === previous.responseAt &&
           store.getMessage(previous.messageId)?.body === answer.text)
       ) {

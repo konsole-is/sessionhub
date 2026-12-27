@@ -420,7 +420,12 @@ it.each(['unowned', 'idle', 'working', 'task', 'permission', 'reconnect'])(
   },
 );
 
-function pendingGeminiComment(sessionId: string, privateReply = false, onHost = false) {
+function pendingGeminiComment(
+  sessionId: string,
+  privateReply = false,
+  onHost = false,
+  automatic = false,
+) {
   const threadId = daemon.store.createThread({
     sessionId,
     root: cwd(),
@@ -440,7 +445,7 @@ function pendingGeminiComment(sessionId: string, privateReply = false, onHost = 
   const ownerId = daemon.store.addMessage({
     threadId,
     author: 'you',
-    authorName: 'You',
+    authorName: automatic ? 'Auto-fix' : 'You',
     body: 'Explain.',
     at: 1000,
     ...(privateReply && { privateReplyPending: true }),
@@ -4477,7 +4482,7 @@ it.each(['filled in', 'shortened', 'filled in after cancellation', 'filled in af
   },
 );
 
-it.each(['completed', 'running', 'missing', 'refused', 'posted', 'late final'])(
+it.each(['completed', 'running', 'missing', 'refused', 'posted', 'late final', 'late Stop'])(
   'separates two answers when the second prompt appears after its response (%s)',
   async (mode) => {
     const a = await start();
@@ -4497,7 +4502,10 @@ it.each(['completed', 'running', 'missing', 'refused', 'posted', 'late final'])(
       await hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
     writeGeminiTurns(file, [first.prompt, finalAnswer, later]);
     await a.status('a');
-    if (stopped) expect(first.messages()).toEqual(['Explain.', 'Final answer.']);
+    if (mode === 'late Stop')
+      await hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
+    if (stopped || mode === 'late Stop')
+      expect(first.messages()).toEqual(['Explain.', 'Final answer.']);
     if (mode === 'posted')
       await daemon.threads.postToHost(daemon.store.getThread(first.threadId)!.messages[1]!.id);
     const post = Promise.withResolvers<string>();
@@ -4569,5 +4577,36 @@ it.each([false, true])(
     await stop('a', { continuationActive: true });
     expect(messages()).toEqual(['Explain.', 'Sent directly.']);
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);
+
+it.each(['manual', 'automatic'])(
+  'keeps the original %s request when a later request precedes a corrected reply',
+  async (kind) => {
+    const a = await start();
+    await a.status('a');
+    const automatic = kind === 'automatic';
+    const { threadId, prompt, messages } = pendingGeminiComment(a.id, false, true, automatic);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    daemon.store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: automatic ? 'You' : 'Auto-fix',
+      body: 'Next request.',
+      at: 1200,
+    });
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.', 'Next request.']);
+    await daemon.threads.postToHost(daemon.store.getThread(threadId)!.messages[1]!.id);
+    const label = automatic ? 'Gemini Autofix' : 'Gemini';
+    expect(host.writes).toEqual(['reply T1: [' + label + ']\n\nFinal answer.']);
+    expect(daemon.store.postedAgentReplies(['C_posted']).get('C_posted')?.requestedBy).toBe(
+      automatic ? 'Auto-fix' : 'You',
+    );
   },
 );

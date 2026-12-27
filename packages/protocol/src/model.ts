@@ -947,6 +947,8 @@ export interface Message {
   hostId?: string;
   /** The host message that a question, auto-fix note or agent reply refers to. */
   quoteId?: number;
+  /** The owner request that a recovered reply answers, even after its message ID changes. */
+  requestId?: number;
   privateReplyPending?: boolean;
   /** The reply came from the agent's transcript, not from reply_to_comment. */
   fromTranscript: boolean;
