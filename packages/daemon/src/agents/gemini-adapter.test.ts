@@ -4459,6 +4459,10 @@ it.each(['filled in', 'shortened', 'filled in after cancellation', 'filled in af
     if (change.startsWith('filled in after')) {
       await a.status('a');
       expect(messages()).toEqual(['Explain.']);
+      if (change === 'filled in after cancellation') {
+        rmSync(file);
+        await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1300);
+      }
       if (change === 'filled in after restart') {
         rpc.close();
         await daemon.stop();

@@ -1377,7 +1377,7 @@ export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedA
       store.reviseGeminiReply(session.id, reply, null)
     );
   }
-  return !!earlier && store.reviseGeminiReply(session.id, earlier, null);
+  return !!earlier && !earlier.withdrawn && store.reviseGeminiReply(session.id, earlier, null);
 }
 
 /** Only a verified idle conversation can confirm the newest reply in an owned Gemini transcript. */
