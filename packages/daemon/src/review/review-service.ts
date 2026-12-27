@@ -15,6 +15,7 @@ import type {
 import { isAutoFixNote, REVIEW_QUESTION_NOTICE, RpcError } from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import {
+  CommentRefusedError,
   HostUnavailableError,
   itemKey,
   RateLimitError,
@@ -1630,7 +1631,11 @@ export class ReviewService {
       this.store.markPosted(messageId, posted);
       this.uncertain.delete(messageId);
     } catch (error) {
-      if (error instanceof RateLimitError || error instanceof HostUnavailableError) {
+      if (
+        error instanceof RateLimitError ||
+        error instanceof HostUnavailableError ||
+        error instanceof CommentRefusedError
+      ) {
         if (release?.(true)) {
           changesChanged(this.notifier, this.store, thread.sessionId);
           gitChanged(this.notifier, this.store, thread.sessionId);

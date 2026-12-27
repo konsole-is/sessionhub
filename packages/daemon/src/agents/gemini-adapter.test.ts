@@ -813,6 +813,8 @@ it.skipIf(process.platform === 'win32').each([
       daemon.store.addArtifact(a.id, { kind: 'pr', title: '#5', url });
       await daemon.reviews.poll(true);
     }
+    if (manual) writeFileSync(join(home, 'a.jsonl'), '');
+    const before = Date.now();
     const pending = manual
       ? daemon.threads.ask({
           sessionId: a.id,
@@ -832,8 +834,23 @@ it.skipIf(process.platform === 'win32').each([
     await waitFor(() => send.mock.calls.length === 1);
     const [{ text, transcriptPath }] = send.mock.calls[0]!;
     const prior = manual ? ['Reply to earlier work.'] : [];
+    const threadId = daemon.store.threadsOf(a.id)[0]!.id;
+    const submission = () => daemon.store.pendingComment(threadId);
+    let submitted = submission();
     if (manual) {
-      const threadId = daemon.store.threadsOf(a.id)[0]!.id;
+      const first = submitted && 'key' in submitted ? submitted.at : undefined;
+      expect(first).toBeGreaterThanOrEqual(before);
+      if (recovery === 'restart') {
+        const queue = daemon.sessions.geminiMessages;
+        await queue.settle();
+        await waitFor(() => Date.now() > first!);
+        send.mockResolvedValueOnce(false);
+        queue.retry(a.id, queue.pending(a.id)!.id);
+        await queue.settle();
+        expect(send).toHaveBeenCalledTimes(2);
+        submitted = submission();
+        expect(submitted && 'key' in submitted && submitted.at).toBeGreaterThan(first!);
+      }
       await daemon.threads.agentReply(a.id, threadId, prior[0]!, false);
     }
     const at = Date.now() + 1;
@@ -867,6 +884,7 @@ it.skipIf(process.platform === 'win32').each([
         .threadsOf(a.id)
         .flatMap((t) => t.messages.filter((m) => m.author !== 'host').map((m) => m.body));
     expect(messages()).toEqual(prior);
+    if (manual) expect(submission()).toEqual(submitted);
     await resumed.status('a', { agent_state: state });
     await daemon.sessions.geminiMessages.settle();
     expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
@@ -3427,5 +3445,59 @@ it.each(['before', 'during', 'canceled'])(
       await refused;
     }
     expect(messages()).toEqual(mode === 'canceled' ? ['Explain.'] : ['Explain.', 'Final answer.']);
+  },
+);
+
+it('retries an incomplete planner response even after a later prompt', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  const next = { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>' };
+  writeGeminiTurns(file, [prompt, { ...finalAnswer, status: 'RUNNING' }, next]);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.']);
+  writeGeminiTurns(file, [prompt, finalAnswer, next]);
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+});
+
+it.each(['reply', 'comment', 'partial'])(
+  'checks GitHub mutation errors before revising a delayed Gemini Stop (%s)',
+  async (mode) => {
+    const { GraphqlError } = await import('../hosts/github/pull-requests.ts');
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id, false, true);
+    if (mode === 'comment') {
+      const original = daemon.store.getThread(threadId)!.host!;
+      daemon.store.updateThread(threadId, { host: { ...original, entry: 'comment' } });
+    }
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    const id = daemon.store.getThread(threadId)!.messages[1]!.id;
+    const github = new GithubHost(async (query) => {
+      if (!query.startsWith('mutation'))
+        return { repository: { issueOrPullRequest: { id: 'PR_5' } } };
+      const data =
+        mode === 'partial'
+          ? { addPullRequestReviewThreadReply: { comment: null } }
+          : mode === 'comment'
+            ? { addComment: null }
+            : null;
+      throw new GraphqlError('Denied', data, ['FORBIDDEN']);
+    });
+    vi.spyOn(host, 'reply').mockImplementation(github.reply.bind(github));
+    vi.spyOn(host, 'addComment').mockImplementation(github.addComment.bind(github));
+    await expect(daemon.threads.postToHost(id)).rejects.toThrow('Denied');
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await stop('a');
+    expect(messages()).toEqual([
+      'Explain.',
+      mode === 'partial' ? 'Investigating.' : 'Final answer.',
+    ]);
   },
 );

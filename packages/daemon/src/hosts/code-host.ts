@@ -72,6 +72,8 @@ export type ItemRead = ItemSnapshot | 'missing' | Error;
 /** The host cannot be reached at all, such as when its tool is missing or not logged in. */
 export class HostUnavailableError extends Error {}
 
+export class CommentRefusedError extends Error {}
+
 /** The description changed on the host after the owner started to edit it. */
 export class DescriptionChangedError extends Error {
   constructor(hostName: string) {
