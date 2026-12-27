@@ -138,7 +138,13 @@ export interface SessionServiceOptions {
    * order with the other changes of the review. Without it, the archive deletes them at once.
    */
   unpinReview?: (sessionId: string) => Promise<void>;
+  /** How long an agent has to report after its start. Then its session needs the owner. */
+  startReportMs?: number;
 }
+
+/** A slow start with many MCP servers takes seconds, and a prompt can wait forever. */
+const START_REPORT_MS = 60_000;
+const START_NOTICE = 'The agent has not checked in. Its terminal can show a login or trust prompt.';
 
 /** Leave time for terminal teardown before the CLI's ten-second stop timeout. */
 const SETTLE_STARTS_MS = 4000;
@@ -341,6 +347,12 @@ export class SessionService {
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
+  /**
+   * The agent terminals whose agent must report after its start, by terminal id: the timer
+   * until then, or null once the time ran out.
+   */
+  private readonly startTimers = new Map<string, NodeJS.Timeout | null>();
+  private readonly startReportMs: number;
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
@@ -423,6 +435,7 @@ export class SessionService {
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.unpinReviewOf = options.unpinReview ?? null;
+    this.startReportMs = options.startReportMs ?? START_REPORT_MS;
     this.instructionsDir = options.instructionsDir ?? null;
     this.shellStateDir =
       options.shellStateDir ?? join(tmpdir(), `sessionhub-shells-${process.pid}`);
@@ -472,6 +485,50 @@ export class SessionService {
         ? publicSession(record)
         : { ...publicSession(record), repository };
     });
+  }
+
+  /**
+   * The sessions as the apps show them: a session whose agent did not report in time after its
+   * start needs the owner. The stored state does not change.
+   */
+  asShown<T extends Session>(sessions: T[]): T[] {
+    return sessions.map((session) => {
+      if (session.state !== 'starting') return session;
+      if (this.startTimers.get(this.agentTerminal(session.id)?.id ?? '') !== null) return session;
+      return {
+        ...session,
+        state: 'needs_you',
+        attention: START_NOTICE,
+        attentionKind: 'startup',
+        attentionOptions: null,
+      };
+    });
+  }
+
+  /** The sessions that `asShown` shows as needing the owner. */
+  overdueStarts(): SessionRecord[] {
+    const overdue = [...this.startTimers].flatMap(([terminalId, timer]) => {
+      const terminal = timer === null ? this.store.getTerminal(terminalId) : null;
+      const session = terminal && this.store.getSession(terminal.sessionId);
+      return session?.state === 'starting' ? [session] : [];
+    });
+    return this.asShown(overdue);
+  }
+
+  /** Waits for the first hook of the agent that was just started in the terminal. */
+  private awaitReport({ id, sessionId }: TerminalRecord): void {
+    const timer = setTimeout(() => {
+      if (this.stopping || this.store.getSession(sessionId)?.state !== 'starting') {
+        this.startTimers.delete(id);
+        return;
+      }
+      this.startTimers.set(id, null);
+      this.store.addActivity(sessionId, START_NOTICE, 'attention');
+      this.notifier.changed('sessions');
+      this.statusChanged(sessionId);
+    }, this.startReportMs);
+    timer.unref();
+    this.startTimers.set(id, timer);
   }
 
   get(sessionId: string): SessionRecord {
@@ -3316,6 +3373,11 @@ export class SessionService {
         this.store.setValue(siblingCheckoutKey(record.sessionId), null);
       } else if (trust || this.store.value(pendingTrustKey(record.sessionId)))
         this.store.setValue(pendingTrustKey(record.sessionId), null);
+      // Codex runs its first hook with the first prompt, so without one it has nothing to report.
+      const reports = this.isCodexSession(this.get(record.sessionId))
+        ? 'SESSIONHUB_PROMPT' in extraEnv
+        : this.tracksTurns(record.sessionId);
+      if (reports) this.awaitReport(record);
       return true;
     }
     return false;
@@ -3339,6 +3401,8 @@ export class SessionService {
       }
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
+    clearTimeout(this.startTimers.get(terminalId) ?? undefined);
+    this.startTimers.delete(terminalId);
     this.continuations.delete(terminalId);
     this.inboxes.delete(terminalId);
     this.drafts.forget(terminalId);

@@ -120,6 +120,8 @@ export interface DaemonOptions {
   readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
   /** How long the reminder at the end of a turn may take. Tests on a busy computer raise it. */
   reminderTimeoutMs?: number;
+  /** How long an agent has to report after its start. Tests make it short. */
+  startReportMs?: number;
 }
 
 /** Builds every service of the daemon and serves them on the socket. */
@@ -207,6 +209,7 @@ export class Daemon {
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
+      ...(options.startReportMs !== undefined ? { startReportMs: options.startReportMs } : {}),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
       shellStateDir: join(this.paths.runtimeDir, 'shells'),
       cliCommand: this.cliCommand,
@@ -475,7 +478,7 @@ export class Daemon {
   private alertPrompts(): void {
     const previous = this.prompts;
     this.prompts = new Map();
-    for (const session of this.store.sessionPrompts()) {
+    for (const session of [...this.store.sessionPrompts(), ...this.sessions.overdueStarts()]) {
       const { id, title, attention, attentionKind, attentionOptions } = session;
       if (this.pendingStops.has(id)) continue;
       const prompts = this.claude.pendingToolPrompts(id);
@@ -756,7 +759,7 @@ export class Daemon {
 
   /** The sessions as the apps show them, whatever their stored state says. */
   private shown<T extends Session>(sessions: T[]): T[] {
-    return this.reviewSessions.asShown(this.reviews.asShown(sessions));
+    return this.reviewSessions.asShown(this.reviews.asShown(this.sessions.asShown(sessions)));
   }
 
   private missingShell(event: HookEventParams): number | null {
