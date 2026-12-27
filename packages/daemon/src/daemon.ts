@@ -87,6 +87,8 @@ async function processesByPid(): Promise<Map<number, ProcessRow>> {
 const SPOOL_DRAIN_MS = 30_000;
 /** How often the daemon looks for waits on outside work that ran out. */
 const WAIT_CHECK_MS = 60_000;
+/** How often to look for permission requests that the owner answered in the terminal. */
+const ANSWER_CHECK_MS = 1000;
 /** The number of hook event ids that the daemon remembers. */
 const HANDLED_HOOKS_KEPT = 1000;
 
@@ -166,6 +168,7 @@ export class Daemon {
   private drainingSpool = false;
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
+  private answerTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
   private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
@@ -459,6 +462,8 @@ export class Daemon {
       WAIT_CHECK_MS,
     );
     this.waitTimer.unref();
+    this.answerTimer = setInterval(() => this.claude.checkAnsweredPermissions(), ANSWER_CHECK_MS);
+    this.answerTimer.unref();
     this.projects.start();
     this.changeNotes.start();
     if (this.pollHosts) {
@@ -528,6 +533,7 @@ export class Daemon {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
+        if (this.answerTimer) clearInterval(this.answerTimer);
         this.themes.stop();
         this.changeNotes.stop();
         this.ciSender.stop();

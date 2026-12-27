@@ -340,6 +340,27 @@ describe('daemon over its socket', () => {
     ]);
   });
 
+  it('ends a permission request that the owner allows in the terminal while the command runs', async () => {
+    const { session } = await startSession();
+    const env = { sessionEnv: session.id };
+    const transcript = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+    writeFileSync(transcript, '');
+    const request = { tool_name: 'Bash', tool_input: { command: 'sleep 60' } };
+    const call = { ...request, tool_use_id: 'sleep', transcript_path: transcript };
+    await client.request('hooks.event', hookEvent('PreToolUse', call, env));
+    await client.request('hooks.event', hookEvent('PermissionRequest', request, env));
+    expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+    writeFileSync(transcript, '{"type":"call-started","toolUseId":"sleep"}\n');
+    await vi.waitFor(
+      () =>
+        expect(daemon.sessions.get(session.id)).toMatchObject({
+          state: 'working',
+          attention: null,
+        }),
+      { timeout: 5000 },
+    );
+  });
+
   it('does not alert for a question when a reminder keeps the agent working', async () => {
     const { session } = await startSession();
     const prompts: string[] = [];

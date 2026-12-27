@@ -13,7 +13,7 @@ import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { createdItems } from './artifact-links.ts';
-import { codexReviewsItself, transcriptEntries } from './transcript.ts';
+import { codexReviewsItself, permissionAnswer, transcriptEntries } from './transcript.ts';
 import type { AgentInbox } from './agent-inbox.ts';
 import type { InboxFields } from './inbox-of.ts';
 import type { TurnReports } from './turn-reports.ts';
@@ -219,6 +219,12 @@ function questionKey(input: unknown): string {
   return `question:${createHash('sha256').update(text).digest('hex')}`;
 }
 
+function callKey(name: string | undefined, input: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify([name, input]))
+    .digest('hex');
+}
+
 function describeTool(name: string | undefined, input: unknown): string {
   const fields = (input ?? {}) as Record<string, unknown>;
   const detail = fields.command ?? fields.file_path ?? fields.url ?? fields.pattern ?? '';
@@ -262,6 +268,11 @@ export class ClaudeAdapter {
   private readonly shutdown: ClaudeAdapterOptions['shutdown'];
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, Map<string | null, PendingTool>>();
+  /**
+   * The tool calls of the current turn of each session that no permission request took yet:
+   * their ids by `callKey`, newest last.
+   */
+  private readonly turnCalls = new Map<string, Map<string, string[]>>();
   /** The last Codex turn of each session that asked for a permission, and who answers it. */
   private readonly codexReviews = new Map<string, { turn: string; itself: boolean }>();
   /** The Claude of the agent terminal of each session. */
@@ -347,6 +358,9 @@ export class ClaudeAdapter {
       return null;
     const question = askedQuestion(payload.tool_name, payload.tool_input);
     const questionId = question ? questionKey(payload.tool_input) : null;
+    // Claude Code sends the request without an id, right after a PreToolUse with the same input.
+    if (event.event === 'PermissionRequest' && !question)
+      payload.tool_use_id ??= this.callsLike(session.id, payload).at(-1);
     const callId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : null;
     const toolId = callId ?? questionId;
     const requestKey = `hook:${event.at}:${hookId}`;
@@ -477,6 +491,7 @@ export class ClaudeAdapter {
       session.outside || attaching || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
+    if (!this.stale && !question) this.noteCall(session.id, event.event, payload);
     if (session.state === 'ended' && session.independentOrigin) {
       if (!this.hasIndependentSlot?.(session.independentOrigin)) {
         if (event.event === 'PostToolUse') {
@@ -632,6 +647,7 @@ export class ClaudeAdapter {
     this.store.updateSession(session.id, patch);
 
     this.turnUpdated = false;
+    const turnClosed = saved?.closed ?? this.outsideRefusal(session);
     switch (event.event) {
       case 'SessionStart':
         if (
@@ -643,6 +659,7 @@ export class ClaudeAdapter {
         break;
       case 'UserPromptSubmit': {
         if (!this.stale) this.pendingTools.delete(session.id);
+        if (session.outside) this.store.setValue(`outsideRefused:${session.id}`, null);
         this.setState(session, 'working');
         if (!spooled) void this.turns?.start(session.id, event.at);
         break;
@@ -658,7 +675,7 @@ export class ClaudeAdapter {
             this.turnUpdated = true;
             if (!this.pendingTools.has(session.id)) this.setState(session, 'working');
           }
-        } else if (saved?.closed !== 'interrupted') {
+        } else if (turnClosed !== 'interrupted') {
           const pending = this.pendingTools.get(session.id);
           if (pending) {
             const request = pending.get(null);
@@ -677,7 +694,7 @@ export class ClaudeAdapter {
           this.turnUpdated = true;
         if (
           !this.stale &&
-          (!saved?.closed || session.state === 'working' || this.pendingTools.has(session.id))
+          (!turnClosed || session.state === 'working' || this.pendingTools.has(session.id))
         )
           this.finishTool(
             session,
@@ -686,7 +703,7 @@ export class ClaudeAdapter {
             event.at,
             questionId,
             results,
-            !!saved?.closed,
+            !!turnClosed,
           );
         this.collectArtifacts(session, payload, spooled ? event.at : undefined);
         break;
@@ -948,6 +965,73 @@ export class ClaudeAdapter {
       (tool) => !tool.answered && tool.attentionKind === null,
     );
     return { state: 'needs_you', attention: question?.attention ?? null };
+  }
+
+  /**
+   * Ends the permission requests that the owner answered in the terminal. Claude Code has no hook
+   * for an approval, so call it at intervals.
+   */
+  checkAnsweredPermissions(): void {
+    for (const [sessionId, pending] of this.pendingTools) {
+      const session = this.store.getSession(sessionId);
+      if (session?.state !== 'needs_you' || !session.transcriptPath) continue;
+      if (session.usesCodex ?? this.isCodex(session.agent)) continue;
+      this.stale = false;
+      this.recovering = false;
+      if (!this.live(session)) continue;
+      const saved = session.outside ? null : savedHooks(this.store.value(`turnAt:${sessionId}`));
+      const results = new Map(saved?.results);
+      let closed = saved?.closed ?? this.outsideRefusal(session);
+      let ended = false;
+      for (const [id, tool] of [...pending]) {
+        if (tool.attentionKind !== 'permission' || !id?.startsWith('tool:')) continue;
+        // The end of the last open request also removes the ones that are already answered.
+        if (!pending.has(id)) continue;
+        const answer = permissionAnswer(session.transcriptPath, id.slice('tool:'.length));
+        if (!answer) continue;
+        if (answer === 'refused') closed = 'interrupted';
+        const at = Math.max(tool.at, Date.now());
+        this.finishTool(session, id, tool.toolName, at, null, results, !!closed);
+        ended ||= !pending.has(id);
+      }
+      if (!ended) continue;
+      const left = pending.size ? [...pending] : undefined;
+      if (session.outside) {
+        this.store.setValue(`outsideTools:${sessionId}`, left ? JSON.stringify(left) : null);
+        if (closed) this.store.setValue(`outsideRefused:${sessionId}`, '1');
+      } else if (saved)
+        this.saveHooks(sessionId, { ...saved, closed, pending: left, results: [...results] });
+      this.notifier.changed('sessions', sessionId);
+      overviewChanged(this.notifier, this.store, sessionId);
+    }
+  }
+
+  /** Whether the owner ended the turn of an outside session with a refusal, as `closed` tells it. */
+  private outsideRefusal(session: SessionRecord): 'interrupted' | undefined {
+    if (!session.outside) return undefined;
+    return this.store.value(`outsideRefused:${session.id}`) ? 'interrupted' : undefined;
+  }
+
+  /** The calls in `turnCalls` with the tool and the input of `payload`. */
+  private callsLike(sessionId: string, { tool_name, tool_input }: Payload): string[] {
+    if (tool_input === undefined) return [];
+    return this.turnCalls.get(sessionId)?.get(callKey(tool_name, tool_input)) ?? [];
+  }
+
+  /** Keeps `turnCalls` up to date with a hook that the session accepted. */
+  private noteCall(sessionId: string, event: string, payload: Payload): void {
+    if (['UserPromptSubmit', 'Stop', 'SessionEnd'].includes(event)) {
+      this.turnCalls.delete(sessionId);
+      return;
+    }
+    const { tool_name, tool_input, tool_use_id } = payload;
+    if (!tool_use_id || tool_input === undefined) return;
+    const others = this.callsLike(sessionId, payload).filter((id) => id !== tool_use_id);
+    if (event === 'PreToolUse') others.push(tool_use_id);
+    const calls = this.turnCalls.get(sessionId) ?? new Map<string, string[]>();
+    if (others.length) calls.set(callKey(tool_name, tool_input), others);
+    else calls.delete(callKey(tool_name, tool_input));
+    this.turnCalls.set(sessionId, calls);
   }
 
   private requestTool(
