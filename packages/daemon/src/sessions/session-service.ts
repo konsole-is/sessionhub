@@ -162,8 +162,8 @@ interface UnreportedStart {
   terminalId: string;
   at: number;
   overdue: boolean;
-  /** The agent runs in place of the shell, so its terminal ends with it. */
-  replacesShell: boolean;
+  /** The command starts the agent with `exec`, which can replace the shell. */
+  execs: boolean;
   /** Whether the terminal ran a job since the start. */
   ran: boolean;
   /** The process group of the first such job, or null while it is unknown. */
@@ -561,14 +561,21 @@ export class SessionService {
 
   /** Whether the agent of `start` left its terminal. A shell without a job yet can still be starting it. */
   private agentExited(start: UnreportedStart, due: boolean): boolean {
-    if (start.replacesShell) return false;
     const runs = this.host.runsJob(start.terminalId);
     if (runs === null) return false;
-    if (!runs) return due || start.ran;
+    if (!runs) return !this.shellReplaced(start) && (due || start.ran);
     start.ran = true;
     const group = this.host.foregroundGroup(start.terminalId);
     start.group ??= group;
     return group !== null && group !== start.group;
+  }
+
+  /** Whether an `exec` put the agent in the place of the shell. A failed one leaves the shell. */
+  private shellReplaced({ execs, terminalId }: UnreportedStart): boolean {
+    // On Windows the shell itself tells that it is idle.
+    if (!execs || process.platform === 'win32') return false;
+    const program = this.host.foreground(terminalId);
+    return program !== null && programName(program) !== programName(this.ownShell());
   }
 
   get(sessionId: string): SessionRecord {
@@ -3423,7 +3430,7 @@ export class SessionService {
           terminalId: record.id,
           at: Date.now(),
           overdue: false,
-          replacesShell: claudeCommand(launchedCommand, this.shellName()).exec,
+          execs: claudeCommand(launchedCommand, this.shellName()).exec,
           ran: false,
           group: null,
         });

@@ -1802,6 +1802,16 @@ describe('daemon over its socket', () => {
       expect((await shown(session.id)).state).toBe('needs_you');
     });
 
+    it('does not need the owner when an exec leaves the shell in place', async () => {
+      await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+      const session = await start(`exec ${slashed(join(home, 'missing', 'claude'))}`);
+      const terminal = daemon.sessions.agentTerminal(session.id)!;
+      await waitFor(() => oneLine(daemon.host.buffer(terminal.id)).includes('No such file'));
+      await agentExits(terminal.id);
+      await timeRunsOut();
+      expect((await shown(session.id)).state).toBe('starting');
+    });
+
     it.skipIf(windowsLacks('process groups'))(
       'does not need the owner while another job runs in the terminal of an agent that exited',
       async () => {
