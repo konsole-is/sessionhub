@@ -74,6 +74,24 @@ describe('leadsToOtherShare', () => {
     expect(leads('\\\\FILES\\team\\MYREPO~1\\src\\a.ts')).toBe(false);
   });
 
+  it.each(['\\\\?\\UNC\\', '\\\\.\\UNC\\', '\\\\?\\unc\\'])(
+    'tells two shares apart in a name that starts with %s',
+    (prefix) => {
+      const trusted = [`${prefix}files\\team\\copies`];
+      const links: Record<string, string> = {
+        '\\\\files\\team\\copies\\alias': `${prefix}other\\team`,
+      };
+      const leadsAway = (path: string) =>
+        leadsToOtherShare(path, trusted, 'win32', (name) => links[name] ?? null);
+      expect(leadsAway(`${prefix}files\\team\\copies\\a.md`)).toBe(false);
+      expect(leadsAway('\\\\files\\team\\copies\\a.md')).toBe(false);
+      expect(leadsAway(`${prefix}other\\team\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}files\\private\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}files\\team\\copies\\alias\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}other`)).toBe(true);
+    },
+  );
+
   it('holds for a link to another share, and does not look at anything on that share', () => {
     const links: Record<string, string> = {
       'C:\\repo\\alias': '\\\\other\\team',

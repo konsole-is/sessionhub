@@ -83,17 +83,26 @@ export function leadsToOtherShare(
   readLink: (path: string) => string | null = linkTarget,
 ): boolean {
   if (platform !== 'win32') return false;
-  const rootOf = (name: string) => win32.parse(win32.resolve(name)).root;
+  const rootOf = (name: string) => win32.parse(plainShareName(name)).root;
   const known = new Set(folders.map((folder) => rootOf(folder).toLowerCase()));
-  let current = win32.resolve(path);
+  let current = plainShareName(path);
   for (let links = 0; links <= MAX_LINKS; links++) {
     const root = rootOf(current);
     if (root.startsWith('\\\\') && !known.has(root.toLowerCase())) return true;
     const next = followFirstLink(current, root, readLink);
     if (next === null) return false;
-    current = next;
+    current = plainShareName(next);
   }
   return true;
+}
+
+/**
+ * The full Windows path `path`, with a share as `\\server\share`. Node.js gives every
+ * `\\?\UNC\server\share` the root `\\?\UNC\`, so two servers have the same root in that form.
+ */
+function plainShareName(path: string): string {
+  const full = win32.resolve(path);
+  return win32.resolve(full.replace(/^\\\\[?.]\\UNC\\(?=[^\\]+\\[^\\]+)/i, '\\\\'));
 }
 
 /** The Windows path `path` with its first symlink replaced by the target, or null without one. */
