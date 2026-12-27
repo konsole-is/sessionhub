@@ -362,7 +362,7 @@ function writeGeminiTurns(
   );
 }
 
-it.each(['unowned', 'idle', 'working', 'task', 'permission'])(
+it.each(['unowned', 'idle', 'working', 'task', 'permission', 'reconnect'])(
   'waits for the original Gemini conversation to finish an offline reply (%s)',
   async (mode) => {
     const a = await start();
@@ -382,8 +382,14 @@ it.each(['unowned', 'idle', 'working', 'task', 'permission'])(
       at: 1000,
     });
     if (mode === 'unowned') daemon.store.setValue('gemini-transcript:' + a.id, null);
-    rpc.close();
-    await daemon.stop();
+    if (mode === 'reconnect') {
+      daemon.host.kill(a.terminal.id);
+      await daemon.host.waitForExit(a.terminal.id, 2000);
+      await waitFor(() => a.session().needsReopen);
+    } else {
+      rpc.close();
+      await daemon.stop();
+    }
     const entries = [
       {
         type: 'USER_INPUT',
@@ -407,7 +413,8 @@ it.each(['unowned', 'idle', 'working', 'task', 'permission'])(
       });
     const save = () => writeGeminiTurns(join(home, 'a.jsonl'), entries);
     save();
-    await boot();
+    if (mode === 'reconnect') await daemon.sessions.reopen(a.id);
+    else await boot();
     await waitFor(() => !a.session().needsReopen);
     const replies = () =>
       daemon.store
@@ -421,7 +428,7 @@ it.each(['unowned', 'idle', 'working', 'task', 'permission'])(
     expect(replies()).toEqual([]);
     if (mode !== 'idle') {
       await resumed.status('a', {
-        agent_state: mode === 'working' ? 'tool_use' : 'idle',
+        agent_state: mode === 'working' || mode === 'reconnect' ? 'tool_use' : 'idle',
         task_count: mode === 'task' ? 1 : 0,
         tool_confirmation_pending: mode === 'permission',
       });
@@ -435,22 +442,43 @@ it.each(['unowned', 'idle', 'working', 'task', 'permission'])(
   },
 );
 
-it.skipIf(process.platform === 'win32').each(['idle', 'working'])(
+it.skipIf(process.platform === 'win32').each(['idle', 'working', 'manual fix'])(
   'recovers the reply when an unconfirmed comment is accepted offline (%s)',
   async (mode) => {
+    const manual = mode === 'manual fix';
+    if (manual) {
+      const config = await rpc.request('config.get', {});
+      await rpc.request('config.set', {
+        config: { ...config, hosts: { github: { ...config.hosts.github, enabled: true } } },
+      });
+    }
     const a = await start();
     await a.status('a');
     const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
-    const pending = daemon.threads.create({
-      sessionId: a.id,
-      root: cwd(),
-      path: 'example.ts',
-      fromLine: 1,
-      toLine: 1,
-      body: 'Explain.',
-    });
+    const url = 'https://github.com/acme/widgets/pull/5';
+    if (manual) {
+      daemon.store.addArtifact(a.id, { kind: 'pr', title: '#5', url });
+      await daemon.reviews.poll(true);
+    }
+    const pending = manual
+      ? daemon.threads.ask({
+          sessionId: a.id,
+          key: daemon.reviews.keyOf(url)!,
+          entry: { kind: 'comment', id: 'IC_1' },
+          body: 'Explain.',
+          fix: true,
+        })
+      : daemon.threads.create({
+          sessionId: a.id,
+          root: cwd(),
+          path: 'example.ts',
+          fromLine: 1,
+          toLine: 1,
+          body: 'Explain.',
+        });
     await waitFor(() => send.mock.calls.length === 1);
     const [{ text, transcriptPath }] = send.mock.calls[0]!;
+    const at = Date.now();
     const rejected = expect(pending).rejects.toThrow(/Could not confirm delivery/);
     rpc.close();
     await daemon.stop();
@@ -464,18 +492,20 @@ it.skipIf(process.platform === 'win32').each(['idle', 'working'])(
       {
         type: 'PLANNER_RESPONSE',
         source: 'MODEL',
-        content: mode === 'idle' ? 'Final answer.' : 'Investigating.',
+        content: mode === 'working' ? 'Investigating.' : 'Final answer.',
       },
     ];
-    const at = Date.now();
     const save = () => writeGeminiTurns(transcriptPath, records, at);
     save();
     await boot();
     await waitFor(() => !a.session().needsReopen);
     const resumed = await waitForLaunch(a.id);
-    const messages = () => daemon.store.threadsOf(a.id)[0]!.messages.map((m) => m.body);
+    const messages = () =>
+      daemon.store
+        .threadsOf(a.id)
+        .flatMap((t) => t.messages.filter((m) => m.author !== 'host').map((m) => m.body));
     expect(messages()).toEqual([]);
-    await resumed.status('a', { agent_state: mode });
+    await resumed.status('a', { agent_state: manual ? 'idle' : mode });
     await daemon.sessions.geminiMessages.settle();
     expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
     if (mode === 'working') {
@@ -1932,6 +1962,26 @@ it.each(['a fork', 'a second terminal'])(
     expect(a.session().done?.summary).toBe('Finished');
   },
 );
+
+it('rejects a completion check when the Gemini terminal exits while Git runs', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  const own = vi.spyOn(daemon.changes, 'ownRoots').mockImplementationOnce(async (session) => {
+    daemon.host.kill(a.terminal.id);
+    await daemon.host.waitForExit(a.terminal.id, 2000);
+    await waitFor(() => a.session().needsReopen);
+    return { session, roots: [] };
+  });
+  try {
+    await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    expect(a.session().done).toBeNull();
+  } finally {
+    own.mockRestore();
+  }
+});
 
 it('keeps the finalized report when Stop overtakes a second completion check', async () => {
   const a = await start();

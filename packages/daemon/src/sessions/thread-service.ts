@@ -807,7 +807,7 @@ export class ThreadService {
       )
         return;
     } else {
-      this.recordOwnerMessage(threadId, body);
+      this.recordOwnerMessage(threadId, body, fix.at);
       if ((this.store.openHostQuestion(key, ref)?.askedAt ?? null) !== askedAt) return;
     }
     this.posting.delete(threadId);
@@ -1110,7 +1110,9 @@ export class ThreadService {
         beforeSubmit: () => {
           request = privateReply
             ? undefined
-            : (fix ?? this.store.localComment(threadId, message.body));
+            : fix
+              ? { ...fix, at: Date.now() }
+              : this.store.localComment(threadId, message.body);
           staged = this.store.transaction(() => {
             manual?.beforeSubmit();
             return this.stageComment(commentId, record, request);

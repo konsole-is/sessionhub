@@ -324,7 +324,7 @@ export class McpTools {
     const turn =
       session.agent === 'gemini' ? this.sessions.gemini.current(session.id)?.turn : undefined;
     try {
-      return await this.checkDone(session, args, call, deadline, folders, run);
+      return await this.checkDone(session, args, call, deadline, folders, run, turn);
     } catch (error) {
       // A failed check of the current call leaves no earlier "done" of the turn standing. A
       // call that a later one or a new run of the agent replaced leaves their state alone.
@@ -397,6 +397,7 @@ export class McpTools {
     deadline: number,
     folders: (record: SessionRecord | null) => string | null,
     run: string | null,
+    turn: { done?: DoneReport } | undefined,
   ): Promise<string> {
     const leftOut = args.left_out ?? [];
     const check = this.blockersOf(session).then(({ blockers, current }) => ({
@@ -458,9 +459,9 @@ export class McpTools {
       at: Date.now(),
       clearedAt: null,
     };
-    if (session.agent === 'gemini' && this.sessions.gemini.has(run ?? '')) {
-      const turn = this.sessions.gemini.current(session.id)?.turn;
-      if (!turn) throw new RpcError('Gemini has no active turn for this report.', 'invalid');
+    if (turn) {
+      if (this.sessions.gemini.current(session.id)?.turn !== turn)
+        throw new RpcError('Gemini has no active turn for this report.', 'invalid');
       turn.done = done;
     } else {
       this.store.updateSession(session.id, { done });

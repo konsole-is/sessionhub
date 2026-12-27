@@ -229,7 +229,7 @@ export class Daemon {
     this.sessions = new SessionService({
       confirmComment: (id, pending) => {
         this.threads.confirmComment(id, pending);
-        if ('local' in pending) {
+        if ('local' in pending || ('key' in pending && !pending.auto)) {
           const thread = this.store.getThread(id);
           if (thread) this.recoverReplies(thread.sessionId);
         }
@@ -1315,11 +1315,14 @@ export class Daemon {
         return status;
       },
       'gemini.status': async (params) => {
+        const { sessionId } = params;
+        const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
         await this.sessions.gemini.report(params, this.resetGeminiTurn);
-        if (this.pendingGeminiReplies.has(params.sessionId))
-          this.recoverReplies(params.sessionId, true);
-        if (this.sessions.geminiStatus(params.sessionId))
-          this.sessions.geminiMessages.wake(params.sessionId);
+        const status = this.sessions.geminiStatus(sessionId);
+        if (status?.transcriptPath && status.transcriptPath !== previous)
+          this.recoverReplies(sessionId);
+        else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, true);
+        if (status) this.sessions.geminiMessages.wake(sessionId);
         return null;
       },
       'hooks.event': (event) => this.answerHook(event),

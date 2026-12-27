@@ -89,6 +89,7 @@ export type PendingComment =
     };
 
 export interface PendingFix {
+  at?: number;
   key: string;
   ref: string;
   askedAt: number | null;
