@@ -81,6 +81,14 @@ export async function rateLimitReset(): Promise<number> {
   }
 }
 
+/** The error of a gh request. Node.js puts the command line, and so the full query, in its message. */
+function withoutCommandLine(error: unknown, stderr: string): unknown {
+  const { message, code, signal } = error as Error & { code?: number; signal?: string };
+  if (!message.startsWith('Command failed')) return error;
+  const end = signal ? `ended with ${signal}` : `failed with exit code ${code}`;
+  return new Error(stripAnsi(stderr).trim() || `gh ${end}`);
+}
+
 /**
  * Runs a GraphQL request through the gh command line tool and its login. Rejects with
  * `HostUnavailableError` when gh is missing or not logged in, and with `RateLimitError`
@@ -98,7 +106,7 @@ export const ghGraphql: GraphqlRunner = async (query, variables = {}) => {
     // gh exits 1 when the answer holds errors, also when it holds data for the other parts.
     stdout = (error as { stdout?: string }).stdout ?? '';
     stderr = (error as { stderr?: string }).stderr ?? '';
-    failure = error;
+    failure = withoutCommandLine(error, stderr);
     const reason = unavailableReason(error, stderr);
     if (reason) throw new HostUnavailableError(reason);
   }
