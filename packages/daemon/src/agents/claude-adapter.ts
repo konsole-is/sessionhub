@@ -1462,9 +1462,9 @@ export function recoverGeminiReplies(
     const request = pending.get(id);
     if (!request || prompt.at < request.at) continue;
     pending.delete(id);
+    if (latest || !answer || answer.at <= request.at) result.needsIdle = true;
     if (!canceled(prompt.at, nextPromptAt)) {
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
-      if (latest || !answer || answer.at <= request.at) result.needsIdle = true;
       if ((!latest || stopped || idle) && answer && answer.at > request.at) {
         store.transaction(() => {
           const messageId = saveTranscriptReply(store, request, id, 'gemini', answer);

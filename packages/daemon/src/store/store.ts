@@ -98,6 +98,7 @@ export interface RecoveredGeminiReply {
   commentId: number;
   requestId: number;
   withdrawn?: boolean;
+  answeredDirectly?: boolean;
   promptAt: number;
   nextPromptAt?: number;
   messageId: number;
@@ -1934,7 +1935,11 @@ export class Store {
     reply: RecoveredGeminiReply | null,
     oldId = reply?.messageId,
   ) {
-    const replies = this.recoveredGeminiReplies(sessionId).filter((r) => r.messageId !== oldId);
+    const replies = this.recoveredGeminiReplies(sessionId).filter(
+      (r) =>
+        r.messageId !== oldId &&
+        !(r.withdrawn && reply && r.promptAt === reply.promptAt && r.commentId === reply.commentId),
+    );
     if (reply?.latest) {
       for (const previous of replies) previous.latest = false;
     }
@@ -1998,7 +2003,7 @@ export class Store {
           messageId,
         );
         this.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
-        if (commentId < 0 && !answered)
+        if (commentId < 0 && !answered && !reply.answeredDirectly)
           this.db
             .prepare(
               "UPDATE messages SET private_reply_pending = 1 WHERE id = ? AND thread_id = ? AND author = 'you'",
@@ -2015,19 +2020,25 @@ export class Store {
     promptAt?: number,
   ): number {
     return this.transaction(() => {
-      if (promptAt !== undefined) {
+      if (!reply.fromTranscript && (promptAt !== undefined || commentId < 0)) {
         const thread = this.getThread(reply.threadId);
         if (thread) {
-          const previous = this.recoveredGeminiReplies(thread.sessionId).find(
-            (r) =>
-              r.commentId === commentId &&
-              r.promptAt === promptAt &&
-              !r.withdrawn &&
-              !r.stopped &&
-              (commentId < 0 ||
-                (r.latest && r.messageId === lastPublicMessage(thread.messages)?.id)),
-          );
-          if (previous) this.reviseGeminiReply(thread.sessionId, previous, null, true);
+          for (const previous of this.recoveredGeminiReplies(thread.sessionId)) {
+            if (previous.commentId !== commentId || previous.stopped) continue;
+            if (previous.promptAt !== promptAt) {
+              if (commentId < 0)
+                this.setRecoveredGeminiReply(thread.sessionId, {
+                  ...previous,
+                  answeredDirectly: true,
+                });
+            } else if (previous.withdrawn)
+              this.setRecoveredGeminiReply(thread.sessionId, null, previous.messageId);
+            else if (
+              commentId < 0 ||
+              (previous.latest && previous.messageId === lastPublicMessage(thread.messages)?.id)
+            )
+              this.reviseGeminiReply(thread.sessionId, previous, null, true);
+          }
         }
       }
       if (commentId < 0) this.endPrivateReplyWait(reply.threadId, -commentId);
