@@ -1359,28 +1359,32 @@ function saveTranscriptReply(
 const canceledPromptKey = (sessionId: string, commentId: number) =>
   'gemini-canceled:' + sessionId + ':' + commentId;
 
-export function finishGeminiReply(
-  store: Store,
-  session: SessionRecord,
-  stoppedAt: number,
-  canceled: boolean,
-) {
+export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedAt: number) {
+  if (!session.transcriptPath) return false;
   const reply = store.recoveredGeminiReply(session.id);
-  if (!session.transcriptPath || (!canceled && !reply)) return false;
-  for (const { prompt, answer } of geminiTurnsFromEnd(session.transcriptPath)) {
+  for (const { prompt } of geminiTurnsFromEnd(session.transcriptPath)) {
     if (prompt.at > stoppedAt) continue;
     const id = commentIdOf(prompt.text);
     if (id === null) return false;
-    if (canceled) store.setValue(canceledPromptKey(session.id, id), String(prompt.at));
-    if (reply?.commentId !== id || reply.promptAt !== prompt.at) return false;
-    if (!canceled && !answer) return false;
-    return store.reviseGeminiReply(session.id, reply, canceled ? null : answer!, true);
+    return store.transaction(() => {
+      store.setValue(canceledPromptKey(session.id, id), String(prompt.at));
+      return (
+        reply?.commentId === id &&
+        reply.promptAt === prompt.at &&
+        store.reviseGeminiReply(session.id, reply, null, true)
+      );
+    });
   }
   return false;
 }
 
 /** Only a verified idle conversation can confirm the newest reply in an owned Gemini transcript. */
-export function recoverGeminiReplies(store: Store, session: SessionRecord, idle: boolean) {
+export function recoverGeminiReplies(
+  store: Store,
+  session: SessionRecord,
+  idle: boolean,
+  stoppedAt?: number,
+) {
   const result = { saved: false, needsIdle: false };
   if (!session.transcriptPath) return result;
   const previous = store.recoveredGeminiReply(session.id);
@@ -1390,13 +1394,14 @@ export function recoverGeminiReplies(store: Store, session: SessionRecord, idle:
     )) {
       if (previous.promptAt !== prompt.at || previous.commentId !== commentIdOf(prompt.text))
         continue;
-      if (latest && !idle) result.needsIdle = true;
-      else if (answer || interrupted)
+      const finished = !latest || (stoppedAt !== undefined && prompt.at <= stoppedAt);
+      if (!finished || !answer) result.needsIdle = true;
+      if ((finished || idle) && (answer || interrupted))
         result.saved = store.reviseGeminiReply(
           session.id,
           previous,
           answer ?? null,
-          !latest || interrupted,
+          finished || interrupted,
         );
       break;
     }
@@ -1415,11 +1420,12 @@ export function recoverGeminiReplies(store: Store, session: SessionRecord, idle:
       prompt.at >= request.at &&
       store.value(canceledPromptKey(session.id, id)) !== String(prompt.at)
     ) {
-      if (latest && (!idle || !answer)) result.needsIdle = true;
-      else if (answer && answer.at > request.at) {
+      const finished = !latest || (stoppedAt !== undefined && prompt.at <= stoppedAt);
+      if (latest && (!finished || !answer)) result.needsIdle = true;
+      if ((finished || idle) && answer && answer.at > request.at) {
         store.transaction(() => {
           const messageId = saveTranscriptReply(store, request, id, 'gemini', answer);
-          if (latest)
+          if (!finished)
             store.setRecoveredGeminiReply(session.id, {
               commentId: id,
               promptAt: prompt.at,
@@ -1472,11 +1478,6 @@ export function collectTranscriptReplies(
     const asked = request.at;
     // The agent did not see a later message of the thread that still waits.
     if (!comment || comment.at < asked) continue;
-    if (
-      agent === 'gemini' &&
-      store.value(canceledPromptKey(session.id, commentId)) === String(comment.at)
-    )
-      continue;
     // The text after a comment that came during the turn can be about the prompt of the turn.
     const names = new RegExp(`\\bcomment #?${commentId}\\b`, 'i');
     const answer = entries

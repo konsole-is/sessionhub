@@ -1074,9 +1074,9 @@ export class ThreadService {
           'invalid',
         );
       const commentId = privateId === null ? threadId : -privateId;
-      let request: PendingComment | undefined;
       const record = () => {
         this.store.transaction(() => {
+          const request = privateReply ? null : this.store.pendingComment(threadId);
           onDelivery?.();
           if (request) this.confirmComment(threadId, request);
         });
@@ -1108,7 +1108,7 @@ export class ThreadService {
         ...(fix && { manualFixBody: fix.body }),
         ...(key || ready ? { ready: current, canSubmit: current } : {}),
         beforeSubmit: () => {
-          request = privateReply
+          const request = privateReply
             ? undefined
             : fix
               ? { ...fix, at: Date.now() }

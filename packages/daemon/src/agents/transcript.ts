@@ -72,8 +72,7 @@ export function* geminiTurnsFromEnd(file: string) {
   let latest = true;
   let answer: TranscriptMessage | undefined;
   let interrupted = false;
-  for (const line of matchingLinesFromEnd(file, Number.MAX_SAFE_INTEGER, '"type"')) {
-    if (!line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) continue;
+  for (const line of matchingLinesFromEnd(file, Number.MAX_SAFE_INTEGER, '{')) {
     let entry: RawEntry;
     try {
       entry = JSON.parse(line.toString('utf8'));

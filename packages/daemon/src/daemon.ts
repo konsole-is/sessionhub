@@ -45,7 +45,7 @@ import { ThemeProposals } from './themes/theme-proposals.ts';
 import {
   ClaudeAdapter,
   collectTranscriptReplies,
-  finishGeminiReply,
+  cancelGeminiReply,
   recoverGeminiReplies,
 } from './agents/claude-adapter.ts';
 import { geminiHome } from './agents/gemini-command.ts';
@@ -196,7 +196,7 @@ export class Daemon {
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
-  private readonly pendingGeminiReplies = new Set<string>();
+  private readonly pendingGeminiReplies = new Map<string, string | undefined>();
   private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
@@ -682,7 +682,7 @@ export class Daemon {
     ]);
   };
 
-  private recoverReplies(id: string, onlyWhenIdle = false) {
+  private recoverReplies(id: string, trigger: 'connect' | 'idle' | number = 'connect') {
     const session = this.store.getSession(id);
     if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
     const status = this.sessions.gemini.stopCheck(id)();
@@ -691,9 +691,26 @@ export class Daemon {
       status.taskCount === 0 &&
       !status.toolConfirmationPending &&
       status.transcriptPath === session.transcriptPath;
-    if (onlyWhenIdle && !idle) return;
-    const { saved, needsIdle } = recoverGeminiReplies(this.store, session, idle);
-    if (needsIdle) this.pendingGeminiReplies.add(id);
+    if (trigger === 'idle' && !idle) return;
+    let version: string | undefined;
+    if (idle && session.transcriptPath && typeof trigger !== 'number') {
+      try {
+        const file = statSync(session.transcriptPath, { bigint: true });
+        version = [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join('/');
+      } catch {
+        this.pendingGeminiReplies.set(id, undefined);
+        return;
+      }
+      if (trigger === 'idle' && this.pendingGeminiReplies.get(id) === version) return;
+    }
+    const stoppedAt = typeof trigger === 'number' ? trigger : undefined;
+    const { saved, needsIdle } = recoverGeminiReplies(
+      this.store,
+      session,
+      idle && stoppedAt === undefined,
+      stoppedAt,
+    );
+    if (needsIdle) this.pendingGeminiReplies.set(id, version);
     else this.pendingGeminiReplies.delete(id);
     if (saved) {
       changesChanged(this.notifier, this.store, id);
@@ -712,7 +729,7 @@ export class Daemon {
     this.turns.forget(id);
     const session = this.store.getSession(id);
     if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
-    if (finishGeminiReply(this.store, session, event.canceledAt, true)) {
+    if (cancelGeminiReply(this.store, session, event.canceledAt)) {
       changesChanged(this.notifier, this.store, id);
       gitChanged(this.notifier, this.store, id);
     }
@@ -747,10 +764,9 @@ export class Daemon {
       if (gemini.lateStop) {
         if (!this.sessions.gemini.ownsTranscript(session)) return null;
         const { id } = session;
-        if (
-          (this.pendingGeminiReplies.has(id) || this.store.recoveredGeminiReply(id)) &&
-          finishGeminiReply(this.store, session, event.at, gemini.lateStop.canceled)
-        ) {
+        if (!this.pendingGeminiReplies.has(id) && !this.store.recoveredGeminiReply(id)) return null;
+        if (!gemini.lateStop.canceled) this.recoverReplies(id, event.at);
+        else if (cancelGeminiReply(this.store, session, event.at)) {
           changesChanged(this.notifier, this.store, id);
           gitChanged(this.notifier, this.store, id);
         }
@@ -864,11 +880,7 @@ export class Daemon {
       ) {
         if (gemini) {
           this.sessions.gemini.finish(session.id, this.turns, event.at);
-          const revised = finishGeminiReply(this.store, session, event.at, false);
-          if (collectTranscriptReplies(this.store, session, null, 'gemini') > 0 || revised) {
-            changesChanged(this.notifier, this.store, session.id);
-            gitChanged(this.notifier, this.store, session.id);
-          }
+          this.recoverReplies(session.id, event.at);
         }
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
@@ -1338,7 +1350,7 @@ export class Daemon {
         const status = this.sessions.geminiStatus(sessionId);
         if (status?.transcriptPath && status.transcriptPath !== previous)
           this.recoverReplies(sessionId);
-        else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, true);
+        else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, 'idle');
         if (status) this.sessions.geminiMessages.wake(sessionId);
         return null;
       },

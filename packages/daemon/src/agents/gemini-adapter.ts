@@ -474,7 +474,7 @@ export class GeminiAdapter {
           payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR';
         if (!canceled && payload.fullyIdle !== true) return;
         if (!launch.turn) {
-          if (this.current(id) !== launch) return;
+          if (!canceled && this.current(id) !== launch) return;
           return {
             session: this.store.getSession(id)!,
             turn: undefined,

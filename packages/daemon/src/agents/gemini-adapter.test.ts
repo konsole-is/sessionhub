@@ -540,7 +540,7 @@ it('cancels only the prompt that preceded a delayed Gemini Stop', async () => {
   expect(first.messages()).toEqual(['Explain.']);
 });
 
-it.each(['running', 'partial'])(
+it.each(['running', 'partial', 'prefix', 'stop', 'lost stop'])(
   'retries an incomplete planner response on the next idle sample (%s)',
   async (mode) => {
     const a = await start();
@@ -550,30 +550,42 @@ it.each(['running', 'partial'])(
     await detachGemini(a);
     writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }]);
     if (mode === 'partial') writeFileSync(file, readFileSync(file, 'utf8').slice(0, -12));
+    if (mode === 'prefix')
+      writeFileSync(file, readFileSync(file, 'utf8').replace(/\{[^\n]*\}\n$/, '{"ty'));
+    if (mode === 'lost stop') writeGeminiTurns(file, [prompt, progress]);
     await daemon.sessions.reopen(a.id);
     const resumed = await waitForLaunch(a.id);
-    await resumed.status('a');
-    expect(messages()).toEqual(['Explain.']);
+    if (mode === 'stop') {
+      await resumed.status('a', { agent_state: 'working' });
+      await stop('a', { continuationActive: true });
+    } else await resumed.status('a');
+    expect(messages()).toEqual(
+      mode === 'lost stop' ? ['Explain.', 'Investigating.'] : ['Explain.'],
+    );
     writeGeminiTurns(file, [prompt, progress, finalAnswer]);
     await resumed.status('a');
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
   },
 );
 
-it('honors cancellation while waiting for tasks after reconnect', async () => {
-  const a = await start();
-  await a.status('a');
-  const { prompt, messages } = pendingGeminiComment(a.id);
-  await detachGemini(a);
-  writeGeminiTurns(join(home, 'a.jsonl'), [prompt, progress]);
-  await daemon.sessions.reopen(a.id);
-  const resumed = await waitForLaunch(a.id);
-  await resumed.status('a', { task_count: 1 });
-  await stop('a', { terminationReason: 'USER_CANCELED' });
-  await resumed.status('a');
-  expect(messages()).toEqual(['Explain.']);
-  expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
-});
+it.each(['a', 'fork'])(
+  'honors cancellation while waiting for tasks after reconnect (%s)',
+  async (visible) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    await detachGemini(a);
+    writeGeminiTurns(join(home, 'a.jsonl'), [prompt, progress]);
+    await daemon.sessions.reopen(a.id);
+    const resumed = await waitForLaunch(a.id);
+    await resumed.status('a', { task_count: 1 });
+    if (visible === 'fork') await resumed.status('fork');
+    await stop('a', { terminationReason: 'USER_CANCELED' });
+    await resumed.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+  },
+);
 
 it.each(['final', 'cancel'])(
   'rechecks recovered progress after another restart (%s)',
