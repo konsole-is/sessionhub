@@ -30,7 +30,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations | #475                          | self-merged |
 | #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    | #492                          | self-merged |
 | #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    | #493                          | self-merged |
-| #504  | fix/gemini-antigravity--integration-guards   | ../gemini-antigravity--integration-guards  | Pending                       | in progress |
+| #504  | fix/gemini-antigravity--integration-guards   | ../gemini-antigravity--integration-guards  | #505                          | self-merged |
 
 ## Contracts
 
@@ -74,10 +74,12 @@ At 4f00308d, the Linux suite passed 8,726 tests with 48 skipped. The headless de
 
 Integration review round 1 against af34b0cb found five defects. None were declined. #504 covers stale idle after a duplicate claim, worktree safety for a profile with another name, local reply timestamps, manual fixes lost on restart and delivery promises left pending at Archive.
 
+The follow-up #505 merged into the feature branch at dbb24a33 after all 12 checks passed on 1a2ed309. It covers the five findings from round 1. Issue #504 is closed.
+
 ## Pending snapshot
 
-1. Verify and merge the follow-up for #504 into the feature branch after review and green checks.
-2. Repeat the integration checkpoint and local review against main. Open the integration PR and leave the final merge to the owner.
+1. Repeat the integration checkpoint and local review against main at af34b0cb.
+2. Open the integration PR and leave the final merge to the owner.
 
 ## Resume checklist
 
