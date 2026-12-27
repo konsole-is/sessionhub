@@ -1399,10 +1399,15 @@ export function recoverGeminiReplies(
       .map((reply) => [reply.promptAt + ':' + reply.commentId, reply]),
   );
   const tracked = new Set(openReplies.keys());
+  const stops = Array.from(openReplies.values(), (reply) => reply.stoppedAt).filter(
+    (at) => at !== undefined,
+  );
+  if (stoppedAt !== undefined) stops.push(stoppedAt);
   if (openReplies.size) {
     result.needsIdle = true;
     for (const { prompt, answer, latest, interruptedAt, nextPromptAt } of geminiTurnsFromEnd(
       session.transcriptPath,
+      stops,
     )) {
       const key = prompt.at + ':' + commentIdOf(prompt.text);
       const previous = openReplies.get(key);
@@ -1512,6 +1517,7 @@ export function recoverGeminiReplies(
   result.needsIdle = true;
   for (const { prompt, answer, latest, nextPromptAt } of geminiTurnsFromEnd(
     session.transcriptPath,
+    stops,
   )) {
     const id = commentIdOf(prompt.text);
     if (id === null) continue;

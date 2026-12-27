@@ -4477,22 +4477,29 @@ it.each(['filled in', 'shortened', 'filled in after cancellation', 'filled in af
   },
 );
 
-it.each(['completed', 'running', 'missing', 'refused'])(
+it.each(['completed', 'running', 'missing', 'refused', 'posted', 'late final'])(
   'separates two answers when the second prompt appears after its response (%s)',
   async (mode) => {
     const a = await start();
     await a.status('a');
-    const first = pendingGeminiComment(a.id, false, mode === 'refused');
+    const first = pendingGeminiComment(a.id, false, mode === 'refused' || mode === 'posted');
     const second = pendingGeminiComment(a.id);
     const file = join(home, 'a.jsonl');
     const next = { ...second.prompt, at: 1200 };
     const later = { ...finalAnswer, at: 1300, content: 'Second answer.' };
-    writeGeminiTurns(file, [first.prompt, finalAnswer]);
+    const early = mode === 'late final' ? progress : finalAnswer;
+    writeGeminiTurns(file, [first.prompt, early]);
     await a.status('fork');
     await a.status('a');
-    expect(first.messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(first.messages()).toEqual(['Explain.', early.content]);
+    const stopped = mode === 'posted' || mode === 'late final';
+    if (stopped)
+      await hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
     writeGeminiTurns(file, [first.prompt, finalAnswer, later]);
     await a.status('a');
+    if (stopped) expect(first.messages()).toEqual(['Explain.', 'Final answer.']);
+    if (mode === 'posted')
+      await daemon.threads.postToHost(daemon.store.getThread(first.threadId)!.messages[1]!.id);
     const post = Promise.withResolvers<string>();
     const id = daemon.store.getThread(first.threadId)!.messages[1]!.id;
     vi.spyOn(host, 'reply').mockReturnValueOnce(post.promise);
