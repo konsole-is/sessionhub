@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { prNode } from '../../test/github-answers.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
 import { openDatabase } from '../store/db.ts';
 import { Store } from '../store/store.ts';
+import { collectTranscriptReplies } from '../agents/claude-adapter.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
@@ -360,6 +361,48 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
     expect(send.mock.calls[0]?.[0]).toContain('sessionhub comment -' + message.id);
     expect(host.written).toEqual([]);
+  });
+
+  it('collects a Gemini reply when its input predates delivery confirmation', () => {
+    const { store, threads } = setup([{ id: 'A' }], []);
+    const id = store.createThread({
+      sessionId: 'A',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+    });
+    const pending = { local: 'Explain.', at: 1000 };
+    store.setPendingComment(id, pending);
+    const transcriptPath = join(mkdtempSync(join(tmpdir(), 'gemini-')), 'turn.jsonl');
+    const entries = [
+      {
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        content:
+          '<USER_REQUEST>\n[sessionhub comment ' +
+          id +
+          ' · a.go line 1]\nExplain.\n</USER_REQUEST>',
+        created_at: new Date(1100).toISOString(),
+      },
+      {
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        content: 'This is the answer.',
+        created_at: new Date(1500).toISOString(),
+      },
+    ];
+    writeFileSync(
+      transcriptPath,
+      entries.map((entry) => JSON.stringify({ ...entry, status: 'DONE' })).join('\n'),
+    );
+    threads.confirmComment(id, pending);
+    const session = { ...store.getSession('A')!, transcriptPath };
+    expect(collectTranscriptReplies(store, session, null, 'gemini')).toBe(1);
+    expect(store.getThread(id)?.messages).toMatchObject([
+      { author: 'you', body: 'Explain.', at: 1000 },
+      { author: 'agent', body: 'This is the answer.', at: 1500 },
+    ]);
   });
 
   it.each(['new', 'follow-up'])(
@@ -1082,6 +1125,32 @@ describe('SessionService and the Changes views', () => {
 });
 
 describe('ThreadService.ask from the Git tab', () => {
+  it('keeps a manual fix queued for Gemini as unsent when the daemon shuts down', async () => {
+    const { threads, reopen, store, sessionService } = withItem([{ id: 'A' }], []);
+    reopen('A');
+    const queue = sessionService.geminiMessages;
+    vi.spyOn(sessionService, 'deliverToAgent').mockImplementation(
+      (id, text, options) => queue.enqueue(id, text, options) ?? Promise.resolve(false),
+    );
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment', id: 'IC_2' },
+      body: 'Keep my instructions.',
+      fix: true,
+    });
+    const refused = expect(request).rejects.toMatchObject({ code: 'invalid' });
+    await vi.waitFor(() => expect(queue.pending('A')).toBeDefined());
+    await queue.stop();
+    await refused;
+    const thread = store.findHostThread('A', 'IC_2');
+    expect(store.getThread(thread!)?.messages.at(-1)).toMatchObject({
+      authorName: 'You (not sent)',
+      body: 'Keep my instructions.',
+    });
+    expect(store.requestsAwaitingAgent('A')).toEqual([]);
+  });
+
   it.each([true, false])(
     'keeps a shared thread until the last fix finishes with accepted=%s',
     async (accepted) => {

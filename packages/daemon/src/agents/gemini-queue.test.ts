@@ -216,6 +216,41 @@ it('reconciles an accepted message at stop and pauses the rest of that session o
   expect(send.mock.calls[2]![0].signal?.aborted).toBe(false);
 });
 
+it('releases callers after a confirmed stop and keeps the interrupted delivery for retry', async () => {
+  const { queue, send, status } = setup();
+  const started = Promise.withResolvers<void>();
+  send.mockImplementationOnce(
+    ({ signal }) =>
+      new Promise<boolean>((resolve) => {
+        signal!.addEventListener('abort', () => resolve(false), { once: true });
+        started.resolve();
+      }),
+  );
+  const onSubmitted = vi.fn();
+  const onInboxRejected = vi.fn();
+  const delivery = queue.enqueue(sessionId, 'in flight', { label, onSubmitted, onInboxRejected });
+  const waiting = queue.enqueue(sessionId, 'later', { label });
+  await started.promise;
+  const id = queue.pending(sessionId)!.id;
+  await queue.stopSession(sessionId);
+  expect(queue.pending(sessionId)).toMatchObject({ id, state: 'uncertain', count: 2 });
+  queue.finishSession(sessionId);
+  expect(await Promise.all([delivery, waiting])).toEqual([false, false]);
+  expect(onSubmitted).not.toHaveBeenCalled();
+  expect(onInboxRejected).not.toHaveBeenCalled();
+  expect(queue.pending(sessionId)).toMatchObject({ id, state: 'uncertain', count: 2 });
+  queue.wake(sessionId);
+  await queue.settle();
+  expect(send).toHaveBeenCalledOnce();
+
+  writeFileSync(status.transcriptPath, '{}\n');
+  queue.retry(sessionId, id);
+  await queue.settle();
+  expect(send.mock.calls[1]![0].id).toBe(id);
+  expect(queue.pending(sessionId)).toBeUndefined();
+  expect(onSubmitted).not.toHaveBeenCalled();
+});
+
 it('cancels a queued message before it can reach a reconnected conversation', async () => {
   const { queue, switchTo, send } = setup();
   switchTo('fork');
@@ -1129,6 +1164,61 @@ it.each(['feedback', 'plan change'])(
   },
 );
 
+it.each(['crash', 'shutdown'])(
+  'keeps a waiting manual fix as unsent after a daemon %s',
+  async (stop) => {
+    const { queue, store, send, open } = setup();
+    const id = store.createThread({
+      sessionId,
+      root: '/r',
+      path: 'a',
+      fromLine: 1,
+      toLine: 1,
+      host: {
+        host: 'github',
+        hostName: 'GitHub',
+        prUrl: 'https://github.com/acme/widgets/pull/5',
+        threadId: 'ref',
+        outdated: false,
+      },
+    });
+    send.mockResolvedValueOnce(false);
+    void queue.enqueue(sessionId, 'first', { label });
+    const body = 'Keep the fallback.';
+    const fix = queue.enqueue(sessionId, 'Fix the review comment. ' + body, {
+      label: { from: 'owner', purpose: 'a comment on your work to act on' },
+      commentId: id,
+      manualFixBody: body,
+      discussion: { key: 'repo', ref: 'ref' },
+      beforeSubmit: () =>
+        store.setPendingComment(id, { key: 'repo', ref: 'ref', askedAt: null, body }),
+    });
+    await queue.settle();
+    const first = queue.pending(sessionId)!;
+    expect(first).toMatchObject({ state: 'uncertain', count: 2 });
+    expect(store.getThread(id)?.messages).toEqual([]);
+    if (stop === 'shutdown') {
+      await queue.stop();
+      expect(await fix).toBe(false);
+      expect(store.getThread(id)?.messages).toHaveLength(1);
+    }
+
+    const restored = open();
+    restored.wake(sessionId);
+    await restored.settle();
+    expect(store.getThread(id)?.messages).toMatchObject([
+      { authorName: 'You (not sent)', body, privateReplyPending: false },
+    ]);
+    expect(store.pendingComment(id)).toBeNull();
+    expect(restored.pending(sessionId)).toMatchObject({
+      id: first.id,
+      count: 1,
+      state: 'uncertain',
+    });
+    expect(send).toHaveBeenCalledOnce();
+  },
+);
+
 it('does not retry an edited manual request after restart', async () => {
   const { queue, store, send, status, open } = setup();
   const id = store.createThread({ sessionId, root: '/r', path: 'x', fromLine: 1, toLine: 1 });
@@ -1275,12 +1365,14 @@ it('retries a new fix on a previously resolved host comment after restart', asyn
   void queue.enqueue(sessionId, 'Fix this again.', {
     label,
     commentId: id,
+    manualFixBody: 'Fix this again.',
     discussion: { key: 'repo', ref },
     beforeSubmit: () =>
       store.setPendingComment(id, { key: 'repo', ref, askedAt: null, body: 'Fix this again.' }),
   });
   await queue.settle();
   await queue.stop();
+  expect(store.getThread(id)?.messages).toEqual([]);
   writeFileSync(status.transcriptPath, '{}\n');
   const restarted = open();
   restarted.retry(sessionId, restarted.pending(sessionId)!.id);
