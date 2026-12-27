@@ -155,6 +155,7 @@ export function useArtifactOpener(
   async function open(artifact: Artifact, event?: MouseEvent<HTMLElement>, onOpen?: () => void) {
     const click = ++pending.current;
     const { url, path, savedCopy } = artifact;
+    const sessionId = session?.id ?? artifact.sessionId;
     if (menu && event && hasLinkKey(event) && path && (artifact.kind === 'file' || !url))
       return menu.showPath(artifact, clickPoint(event), onOpen);
     onOpen?.();
@@ -168,7 +169,7 @@ export function useArtifactOpener(
       if (click !== pending.current) return;
       const location = result?.[0];
       if (location) {
-        if (usesDesktopViewer(location.path)) return bridge().openPath(path);
+        if (usesDesktopViewer(location.path)) return bridge().openPath(sessionId, path);
         return onOpenFile(`${location.root}/${location.path}`);
       }
       if (
@@ -178,7 +179,7 @@ export function useArtifactOpener(
       )
         return onOpenFile(path);
     }
-    return bridge().openPath(path);
+    return bridge().openPath(sessionId, path);
   }
 
   return open;

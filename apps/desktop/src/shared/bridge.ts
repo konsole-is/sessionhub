@@ -123,8 +123,11 @@ export interface Bridge {
     hasOnlyImage(): Promise<boolean>;
   };
   openUrl(url: string): Promise<void>;
-  /** Opens text in the configured editor, uses the desktop viewer for media and reveals unknown files. */
-  openPath(path: string): Promise<void>;
+  /**
+   * Opens text in the configured editor, uses the desktop viewer for media and reveals unknown
+   * files. The owner sees a message for a path that the session may not open (`files.mayOpen`).
+   */
+  openPath(sessionId: string, path: string): Promise<void>;
   /**
    * Opens a file in the place that the owner chose. `browser` takes only an HTML file, and
    * `line` is for `editor`. Rejects with the reason when the file did not open.

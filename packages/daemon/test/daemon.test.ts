@@ -783,6 +783,14 @@ describe('daemon over its socket', () => {
     await expect(read(notes)).rejects.toThrow('UTF-8');
   });
 
+  it('refuses to open a path on a share of no session folder, on Windows only', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    const mayOpen = (path: string) => client.request('files.mayOpen', { sessionId, path });
+    expect(await mayOpen('\\\\other.invalid\\team\\chart.png')).toBe(process.platform !== 'win32');
+    for (const path of [join(repo, 'restore.go'), home, join(home, 'gone.png')])
+      expect(await mayOpen(path)).toBe(true);
+  });
+
   it('types a comment into the agent with a reference it can answer', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });

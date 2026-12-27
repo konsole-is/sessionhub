@@ -416,6 +416,8 @@ export interface PhaseLinkContext {
   renderLinks?: (links: PhaseLink[], context: PhaseLinkContext) => ReactNode;
   gitRepositories?: ReadonlyMap<string, string>;
   preservePhaseExpansion?: () => void;
+  /** The session whose links these are. Its folders decide which files can open. */
+  sessionId?: string;
   cwd?: string;
   asked?: ArtifactRequest | null;
   /** The state of each pull request and issue that the session tracks, by its URL. */
@@ -439,12 +441,13 @@ export function phaseLinkContext(
   artifacts: Artifact[],
   gitItems: HostItem[],
   handlers: {
-    [K in 'asked' | 'cwd' | 'onOpenGitItem' | 'onOpenFile' | 'onShowArtifact']?:
+    [K in 'asked' | 'sessionId' | 'cwd' | 'onOpenGitItem' | 'onOpenFile' | 'onShowArtifact']?:
       PhaseLinkContext[K] | undefined;
   },
 ): PhaseLinkContext {
   return {
     asked: handlers.asked ?? null,
+    ...(handlers.sessionId ? { sessionId: handlers.sessionId } : {}),
     ...(handlers.cwd ? { cwd: handlers.cwd } : {}),
     states: itemStates(artifacts, gitItems),
     artifacts,
@@ -471,9 +474,9 @@ function itemStates(artifacts: Artifact[], items: HostItem[]): ReadonlyMap<strin
   ]);
 }
 
-function openArtifact(artifact: Artifact): void {
+function openArtifact(artifact: Artifact, sessionId = artifact.sessionId): void {
   if (artifact.url) void bridge().openUrl(artifact.url);
-  else if (artifact.path) void bridge().openPath(artifact.path);
+  else if (artifact.path) void bridge().openPath(sessionId, artifact.path);
 }
 
 /** The name of a web page by its host, such as "example.com". */
@@ -551,7 +554,7 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
   const menu = useContext(FileMenuContext);
   function openShared(file: Artifact, external = false) {
     markArtifactOpened(context.asked, file.id);
-    if (external) return openArtifact(file);
+    if (external) return openArtifact(file, context.sessionId);
     context.preservePhaseExpansion?.();
     reader?.open(file);
   }
@@ -596,7 +599,8 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       state = (artifact.url && context.states?.get(artifact.url)) || artifact.pr?.state;
       const onShow = context.onShowArtifact;
       inApp = onShow ? () => onShow(artifact.id) : undefined;
-      outside = artifact.url || artifact.path ? () => openArtifact(artifact) : undefined;
+      outside =
+        artifact.url || artifact.path ? () => openArtifact(artifact, context.sessionId) : undefined;
       title = artifact.path ?? artifact.title;
       if (reader && artifact.path && artifact.kind === 'file') {
         inApp = () => openShared(artifact);

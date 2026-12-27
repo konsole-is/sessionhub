@@ -318,21 +318,27 @@ const roleLabel = {
   test: 'test',
 } as const;
 
-function OpenExternally({ root, path }: { root: string; path: string }) {
+function OpenExternally({
+  workspace: { sessionId, root },
+  path,
+}: {
+  workspace: Workspace;
+  path: string;
+}) {
   return (
-    <Button size="sm" onClick={() => void bridge().openPath(`${root}/${path}`)}>
+    <Button size="sm" onClick={() => void bridge().openPath(sessionId, `${root}/${path}`)}>
       Open externally
     </Button>
   );
 }
 
 export function FileFallback({
-  root,
+  workspace,
   path,
   error,
   message,
 }: {
-  root: string;
+  workspace: Workspace;
   path: string;
   error: Error | null;
   message: string;
@@ -341,7 +347,7 @@ export function FileFallback({
   return (
     <div>
       <p className={styles.muted}>{error?.message ?? message}</p>
-      <OpenExternally root={root} path={path} />
+      <OpenExternally workspace={workspace} path={path} />
     </div>
   );
 }
@@ -505,7 +511,7 @@ export function FileView({
         }
       />
       {local && oversizedFile && !noPreview && (
-        <OpenExternally root={workspace.root} path={file.path} />
+        <OpenExternally workspace={workspace} path={file.path} />
       )}
       {patch.isFetching && <p className={styles.muted}>Loading diff…</p>}
       {unavailable &&
@@ -514,7 +520,7 @@ export function FileView({
         ))}
       {externalFallback ? (
         <FileFallback
-          root={workspace.root}
+          workspace={workspace}
           path={file.path}
           error={error}
           message={

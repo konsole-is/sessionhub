@@ -15,6 +15,7 @@ import {
   browserAddress,
   openInEditor,
   openInPlace,
+  openPath,
   openTarget,
   projectReference,
 } from './open-path.ts';
@@ -138,6 +139,54 @@ describe('browserAddress', () => {
     symlinkSync(file('run.sh.txt'), link);
     for (const path of [file('notes-2.md'), folder('site.html'), join(dir, 'gone.html'), link])
       expect(browserAddress(path)).toBeNull();
+  });
+});
+
+describe('openPath', () => {
+  const openers = () => ({ editor: vi.fn(), folder: vi.fn(), viewer: vi.fn(), refused: vi.fn() });
+
+  it('gives a refused path to no opener, and tells the owner why', async () => {
+    for (const path of [file('refused.png'), file('refused.md'), file('refused.exe'), dir]) {
+      const { refused, ...open } = openers();
+      await openPath(path, async () => false, { ...open, refused }, 'win32');
+      for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
+      expect(refused).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(path));
+    }
+  });
+
+  it('refuses the path when the daemon does not answer', async () => {
+    const { refused, ...open } = openers();
+    const mayOpen = () => Promise.reject(new Error('not connected'));
+    await openPath(file('unknown.png'), mayOpen, { ...open, refused }, 'win32');
+    for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('not connected'));
+  });
+
+  it('does not look at the path before the daemon allows it', async () => {
+    const open = openers();
+    const path = join(dir, 'later.png');
+    const mayOpen = async () => {
+      file('later.png');
+      return true;
+    };
+    await openPath(path, mayOpen, open, 'win32');
+    expect(open.viewer).toHaveBeenCalledExactlyOnceWith(realpathSync(path));
+    expect(open.refused).not.toHaveBeenCalled();
+  });
+
+  it.each(['linux', 'darwin'] as const)('opens without a question on %s', async (platform) => {
+    const open = openers();
+    const mayOpen = vi.fn(async () => false);
+    const picture = file('plain.png');
+    const notes = file('plain.md');
+    const program = file('plain.exe');
+    for (const path of [picture, notes, program, join(dir, 'gone.png'), 'plain.png'])
+      await openPath(path, mayOpen, open, platform);
+    expect(open.viewer.mock.calls).toEqual([[realpathSync(picture)]]);
+    expect(open.editor.mock.calls).toEqual([[realpathSync(notes)]]);
+    expect(open.folder.mock.calls).toEqual([[realpathSync(program)]]);
+    expect(open.refused).not.toHaveBeenCalled();
+    expect(mayOpen).not.toHaveBeenCalled();
   });
 });
 

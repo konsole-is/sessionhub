@@ -418,6 +418,39 @@ describe('ChangesService.locate', () => {
   });
 });
 
+describe('ChangesService.mayOpen', () => {
+  it('refuses a path that leads to another share, and does not resolve it', async () => {
+    const { dir } = repo();
+    const { changes, session } = service(dir);
+    vi.mocked(leadsToOtherShare).mockReturnValueOnce(true);
+    vi.mocked(realPathOrNull).mockClear();
+    expect(await changes.mayOpen(session, join(dir, 'base.txt'))).toBe(false);
+    const resolved = vi.mocked(realPathOrNull).mock.calls.map(([path]) => basename(path));
+    expect(resolved).not.toContain('base.txt');
+  });
+
+  it('allows a file, a folder and a missing path, inside and outside the session', async () => {
+    const { dir } = repo();
+    const other = repo();
+    const { changes, session } = service(dir);
+    for (const path of [join(dir, 'base.txt'), other.dir, join(other.dir, 'gone.png')])
+      expect(await changes.mayOpen(session, path)).toBe(true);
+  });
+
+  it('knows the folders of the session, and its own folder only for a path in it', async () => {
+    const { dir } = repo();
+    const { changes, session } = service(dir);
+    const copies = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-copies-')));
+    const known = async (path: string) => {
+      vi.mocked(leadsToOtherShare).mockClear();
+      await changes.mayOpen(session, path, copies);
+      return new Set(vi.mocked(leadsToOtherShare).mock.calls[0]![1]);
+    };
+    expect(await known(join(copies, 's-1'))).toEqual(new Set([dir, copies]));
+    expect(await known(join(copies, '..', 'chart.png'))).toEqual(new Set([dir]));
+  });
+});
+
 describe('ChangesService.readFile', () => {
   it.skipIf(windowsLacks('FIFOs'))(
     'reads a file of the folder and refuses a FIFO without blocking',

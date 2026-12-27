@@ -370,6 +370,12 @@ export interface Methods {
    * `outside`. Fails with `not_found`, `too_large`, or `invalid` for a file that is not text.
    */
   'files.readOutside': { params: { sessionId: string; path: string }; result: { content: string } };
+  /**
+   * Whether the desktop may open the absolute path `path` for a click in a session. False only
+   * on Windows, for a path that leads to a network share that holds no folder of the session.
+   * It says nothing about whether the path exists.
+   */
+  'files.mayOpen': { params: { sessionId: string; path: string }; result: boolean };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
     params: {

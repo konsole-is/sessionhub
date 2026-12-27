@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -38,7 +38,7 @@ import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { openInEditor, openInPlace, openTarget, projectReference } from './open-path.ts';
+import { openInEditor, openInPlace, openPath, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { lookAgain } from './look-again.ts';
 import { restartDaemon } from './restart-daemon.ts';
@@ -510,13 +510,18 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   };
   // A path comes from an agent, through the renderer. Showing a file that would run in
   // its folder keeps it one click away and runs nothing.
-  handle(channels.openPath, async (event, path: string) => {
-    if (typeof path !== 'string' || !isAbsolute(path)) return;
-    const target = openTarget(path);
-    if (target?.action === 'edit') await editFile(event.sender.id, target.path);
-    else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
-    else if (target?.action === 'open') await shell.openPath(target.path);
-  });
+  handle(channels.openPath, (event, sessionId: string, path: string) =>
+    openPath(
+      path,
+      () => connection.request('files.mayOpen', { sessionId, path }, event.sender.id),
+      {
+        editor: (path) => editFile(event.sender.id, path),
+        folder: (path) => shell.showItemInFolder(path),
+        viewer: async (path) => void (await shell.openPath(path)),
+        refused: (reason) => dialog.showErrorBox('Could not open the path', reason),
+      },
+    ),
+  );
   handle(channels.openPathIn, (event, place: OpenPlace, path: string, line: number | undefined) =>
     messageReply(() =>
       openInPlace(place, path, {

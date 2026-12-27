@@ -118,6 +118,41 @@ function actionFor(
   return usesDesktopViewer(path) ? 'open' : 'reveal';
 }
 
+/** What `openPath` does with a path. `refused` tells the owner why nothing opened. */
+export interface PathOpeners {
+  editor: (path: string) => Promise<void> | void;
+  folder: (path: string) => void;
+  viewer: (path: string) => Promise<void> | void;
+  refused: (reason: string) => void;
+}
+
+/**
+ * Opens a path with the opener that `openTarget` gives it. A missing path opens nothing. On
+ * Windows, `mayOpen` first asks the daemon if the session may open the path, and without a
+ * yes the path is refused.
+ */
+export async function openPath(
+  path: string,
+  mayOpen: () => Promise<boolean>,
+  open: PathOpeners,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  if (typeof path !== 'string' || !isAbsolute(path)) return;
+  if (platform === 'win32') {
+    // `openTarget` resolves the path, which already contacts the server of a network share.
+    try {
+      if (!(await mayOpen()))
+        return open.refused(`${path} is on a network share that holds no folder of this session.`);
+    } catch (error) {
+      return open.refused(`sessionhub could not check ${path}. ${(error as Error).message}`);
+    }
+  }
+  const target = openTarget(path);
+  if (target?.action === 'edit') await open.editor(target.path);
+  else if (target?.action === 'reveal') open.folder(target.path);
+  else if (target?.action === 'open') await open.viewer(target.path);
+}
+
 /**
  * The address of an HTML file for the browser, with every symlink resolved. Null for a path
  * that does not name a regular HTML file: the desktop can run a file of another type.

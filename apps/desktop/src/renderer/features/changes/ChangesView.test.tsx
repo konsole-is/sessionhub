@@ -455,7 +455,7 @@ describe('ChangesView', () => {
       renderWithQueries(<ChangesView sessionId="s1" focus={{ path: 'big.txt', nonce: 1 }} />);
       await screen.findByText('big.txt is too large to show');
       await userEvent.click(screen.getByRole('button', { name: 'Open externally' }));
-      expect(open).toHaveBeenCalledWith('/work/widgets-api/big.txt');
+      expect(open).toHaveBeenCalledWith('s1', '/work/widgets-api/big.txt');
     },
   );
 
@@ -496,7 +496,7 @@ describe('ChangesView', () => {
       const open = vi.spyOn(window.sessionhub!, 'openPath');
       renderWithQueries(<ChangesView sessionId="s1" focus={{ path, nonce: 1 }} />);
       await userEvent.click(await screen.findByRole('button', { name: 'Open externally' }));
-      expect(open).toHaveBeenCalledWith('/work/widgets-api/' + path);
+      expect(open).toHaveBeenCalledWith('s1', '/work/widgets-api/' + path);
     },
   );
 
@@ -568,7 +568,7 @@ describe('ChangesView', () => {
       const open = vi.spyOn(window.sessionhub!, 'openPath');
       renderWithQueries(<ChangesView sessionId="s1" focus={{ path: 'archive.bin', nonce: 1 }} />);
       await userEvent.click(await screen.findByRole('button', { name: 'Open externally' }));
-      expect(open).toHaveBeenCalledWith('/work/widgets-api/archive.bin');
+      expect(open).toHaveBeenCalledWith('s1', '/work/widgets-api/archive.bin');
     });
 
     it('scrolls to a line that the diff shows, and keeps the diff', async () => {
@@ -1271,7 +1271,7 @@ describe('on-demand patches', () => {
         expect(screen.getByText(/last loaded file.*too large to show/)).toBeInTheDocument();
         const open = vi.spyOn(window.sessionhub!, 'openPath');
         await user.click(screen.getByRole('button', { name: 'Open externally' }));
-        expect(open).toHaveBeenCalledWith('/work/widgets-api/retry.go');
+        expect(open).toHaveBeenCalledWith('s1', '/work/widgets-api/retry.go');
       }
       expect(draft).toHaveValue('Keep this draft');
       expect(draft).toBeInTheDocument();
