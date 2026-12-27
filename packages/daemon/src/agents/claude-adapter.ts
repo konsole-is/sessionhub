@@ -1356,6 +1356,18 @@ function saveTranscriptReply(
   });
 }
 
+const canceledPromptKey = (sessionId: string, commentId: number) =>
+  'gemini-canceled:' + sessionId + ':' + commentId;
+
+export function rememberCanceledGeminiPrompt(store: Store, session: SessionRecord) {
+  if (!session.transcriptPath) return;
+  for (const { prompt } of geminiTurnsFromEnd(session.transcriptPath)) {
+    const id = commentIdOf(prompt.text);
+    if (id !== null) store.setValue(canceledPromptKey(session.id, id), String(prompt.at));
+    break;
+  }
+}
+
 /** Only a verified idle conversation can confirm the newest reply in an owned Gemini transcript. */
 export function recoverGeminiReplies(store: Store, session: SessionRecord, idle: boolean) {
   const result = { saved: false, needsIdle: false };
@@ -1370,7 +1382,10 @@ export function recoverGeminiReplies(store: Store, session: SessionRecord, idle:
     const request = pending.get(id);
     if (!request) continue;
     pending.delete(id);
-    if (prompt.at >= request.at) {
+    if (
+      prompt.at >= request.at &&
+      store.value(canceledPromptKey(session.id, id)) !== String(prompt.at)
+    ) {
       if (latest && !idle) result.needsIdle = true;
       else if (answer && answer.at > request.at) {
         saveTranscriptReply(store, request, id, 'gemini', answer);
@@ -1420,6 +1435,11 @@ export function collectTranscriptReplies(
     const asked = request.at;
     // The agent did not see a later message of the thread that still waits.
     if (!comment || comment.at < asked) continue;
+    if (
+      agent === 'gemini' &&
+      store.value(canceledPromptKey(session.id, commentId)) === String(comment.at)
+    )
+      continue;
     // The text after a comment that came during the turn can be about the prompt of the turn.
     const names = new RegExp(`\\bcomment #?${commentId}\\b`, 'i');
     const answer = entries

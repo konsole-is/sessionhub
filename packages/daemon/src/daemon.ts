@@ -46,6 +46,7 @@ import {
   ClaudeAdapter,
   collectTranscriptReplies,
   recoverGeminiReplies,
+  rememberCanceledGeminiPrompt,
 } from './agents/claude-adapter.ts';
 import { geminiHome } from './agents/gemini-command.ts';
 import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
@@ -227,13 +228,8 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
-      confirmComment: (id, pending) => {
-        this.threads.confirmComment(id, pending);
-        if ('local' in pending || ('key' in pending && !pending.auto)) {
-          const thread = this.store.getThread(id);
-          if (thread) this.recoverReplies(thread.sessionId);
-        }
-      },
+      confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
+      geminiCommentAccepted: (id) => this.recoverReplies(id),
       hasReadItem: (key) => this.reviews.hasReadItem(key),
       canRetryFeedback: (id, requests) => this.reviews.canRetryFeedback(id, requests),
       mcpUrl: () => this.hostedMcp.url,
@@ -709,6 +705,9 @@ export class Daemon {
     this.pendingStops.delete(id);
     this.mcp.newTurn(id);
     if (startedAt === 'canceled') {
+      const session = this.store.getSession(id);
+      if (session && this.sessions.gemini.ownsTranscript(session))
+        rememberCanceledGeminiPrompt(this.store, session);
       this.pendingGeminiReplies.delete(id);
       this.turns.forget(id);
     } else void this.turns.start(id, startedAt);

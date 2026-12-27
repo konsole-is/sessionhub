@@ -83,6 +83,7 @@ export class GeminiQueue {
     ((sessionId: string, requests: PendingComment[]) => boolean | 'wait') | undefined;
   private readonly hasReadItem: ((key: string) => boolean) | undefined;
   private readonly questionAnswered: (() => void) | undefined;
+  private readonly commentAccepted: ((sessionId: string) => void) | undefined;
   private readonly submit: typeof sendToGemini;
   private readonly listeners = new Map<string, Listener>();
   private readonly reschedule = new Set<string>();
@@ -102,6 +103,7 @@ export class GeminiQueue {
     canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait',
     hasReadItem?: (key: string) => boolean,
     questionAnswered?: () => void,
+    commentAccepted?: (sessionId: string) => void,
   ) {
     this.store = store;
     this.binding = binding;
@@ -112,6 +114,7 @@ export class GeminiQueue {
     this.canRetryFeedback = canRetryFeedback;
     this.hasReadItem = hasReadItem;
     this.questionAnswered = questionAnswered;
+    this.commentAccepted = commentAccepted;
   }
 
   newQuestion(sessionId: string) {
@@ -695,6 +698,7 @@ export class GeminiQueue {
       this.listeners.delete(id);
       if (listener && next) this.listeners.set(next.id, listener);
       else listener?.resolve(sent);
+      if (sent && message.comment && message.comment.id > 0) this.commentAccepted?.(sessionId);
     }
   }
 
