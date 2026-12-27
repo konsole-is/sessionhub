@@ -98,7 +98,6 @@ export interface RecoveredGeminiReply {
   commentId: number;
   promptAt: number;
   messageId: number;
-  answered?: boolean;
   stopped: boolean;
   latest: boolean;
 }
@@ -503,6 +502,10 @@ function toTerminal(row: Row): TerminalRecord {
     title: row.title as string,
     cwd: row.cwd as string,
   };
+}
+
+function lastPublicMessage(messages: Message[]) {
+  return messages.findLast((m) => m.author !== 'host' && m.privateReplyPending === undefined);
 }
 
 function toMessage(row: Row): Message {
@@ -1909,7 +1912,7 @@ export class Store {
     reply: RecoveredGeminiReply,
     answer: { text: string; at: number } | null,
   ) {
-    const { messageId, commentId, answered } = reply;
+    const { messageId, commentId } = reply;
     return this.transaction(() => {
       const current = this.getMessage(messageId);
       if (
@@ -1941,7 +1944,7 @@ export class Store {
       } else {
         this.setRecoveredGeminiReply(sessionId, null, messageId);
         this.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
-        if (commentId < 0 && !answered)
+        if (commentId < 0)
           this.db
             .prepare(
               "UPDATE messages SET private_reply_pending = 1 WHERE id = ? AND thread_id = ? AND author = 'you'",
@@ -1957,15 +1960,20 @@ export class Store {
     reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
   ): number {
     return this.transaction(() => {
-      if (commentId < 0) {
-        this.endPrivateReplyWait(reply.threadId, -commentId);
-        if (!reply.fromTranscript) {
-          const id = this.getThread(reply.threadId)?.sessionId;
-          const previous =
-            id && this.recoveredGeminiReplies(id).find((r) => r.commentId === commentId);
-          if (id && previous) this.setRecoveredGeminiReply(id, { ...previous, answered: true });
+      if (!reply.fromTranscript) {
+        const thread = this.getThread(reply.threadId);
+        if (thread) {
+          const previous = this.recoveredGeminiReplies(thread.sessionId).find(
+            (r) =>
+              r.commentId === commentId &&
+              !r.stopped &&
+              (commentId < 0 ||
+                (r.latest && r.messageId === lastPublicMessage(thread.messages)?.id)),
+          );
+          if (previous) this.reviseGeminiReply(thread.sessionId, previous, null);
         }
       }
+      if (commentId < 0) this.endPrivateReplyWait(reply.threadId, -commentId);
       return this.addMessage({
         ...reply,
         author: 'agent',
@@ -2094,9 +2102,7 @@ export class Store {
 
   requestsAwaitingAgent(sessionId: string): Message[] {
     return this.threadsOf(sessionId).flatMap(({ messages, resolved }) => {
-      const publicMessage = messages.findLast(
-        (m) => m.author !== 'host' && m.privateReplyPending === undefined,
-      );
+      const publicMessage = lastPublicMessage(messages);
       return messages.filter(
         (m) => m.privateReplyPending || (!resolved && m === publicMessage && m.author === 'you'),
       );

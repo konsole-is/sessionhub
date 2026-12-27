@@ -3218,3 +3218,60 @@ it.each(['replacement', 'missing', 'no path'])(
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
   },
 );
+
+it('matches a queued follow-up to its own answer after a delayed Gemini Stop', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, progress]);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Investigating.']);
+  const deliver = vi
+    .spyOn(daemon.sessions.gemini, 'deliver')
+    .mockImplementationOnce(async ({ text }) => {
+      const at = Date.now();
+      writeGeminiTurns(file, [
+        prompt,
+        progress,
+        { ...finalAnswer, at: at + 1 },
+        { ...prompt, content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>', at: at + 2 },
+        { ...finalAnswer, content: 'Second answer.', at: at + 3 },
+      ]);
+      return true;
+    });
+  try {
+    await daemon.threads.reply(threadId, 'More detail.');
+  } finally {
+    deliver.mockRestore();
+  }
+  await a.status('a');
+  await stop('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.', 'More detail.', 'Second answer.']);
+  expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+});
+
+it.each([true, false])(
+  'keeps one explicit reply after progress and a delayed Gemini Stop (private %s)',
+  async (privateReply) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, ownerId, threadId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    await daemon.threads.agentReply(
+      a.id,
+      privateReply ? -ownerId : threadId,
+      'Sent directly.',
+      false,
+    );
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);

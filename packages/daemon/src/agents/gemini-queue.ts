@@ -59,6 +59,10 @@ export function fitsGeminiMessage(input: string, label: MessageLabel, id = rando
   return Buffer.byteLength(text) <= 100 * 1024;
 }
 
+function ownerRequest(request: PendingComment | null | undefined) {
+  if (request && ('local' in request || ('key' in request && !request.auto))) return request;
+}
+
 function transcriptIdentity(path: string) {
   try {
     const stat = statSync(path, { bigint: true });
@@ -649,11 +653,9 @@ export class GeminiQueue {
           if (!sent) return;
         }
       }
-      const request = message.comment?.pending;
+      const request = ownerRequest(message.comment?.pending);
       const deliveredAt =
-        sent && request && 'key' in request && !request.auto
-          ? (receipt ?? geminiAcceptance(transcriptPath, id))?.at
-          : undefined;
+        sent && request ? (receipt ?? geminiAcceptance(transcriptPath, id))?.at : undefined;
       delete message.autoFix;
       const next =
         sent && texts.length > 1 && (!message.guarded || listener)
@@ -677,7 +679,6 @@ export class GeminiQueue {
             Number.isFinite(deliveredAt) &&
             message.comment &&
             request &&
-            'key' in request &&
             pending()
           ) {
             request.at = deliveredAt;
