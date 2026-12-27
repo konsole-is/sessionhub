@@ -44,7 +44,7 @@ function lineHeightOf(element: Element): number {
   return (parseFloat(style.lineHeight) || 1.5) * fontSize;
 }
 
-function scrollerOf(element: Element): HTMLElement | null {
+export function scrollerOf(element: Element): HTMLElement | null {
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent;
   }

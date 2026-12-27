@@ -287,17 +287,6 @@
   border-color: var(--attention);
 }
 
-.diagram {
-  overflow: auto;
-  /* Clips anything in the SVG, even with a fixed position, to the card. */
-  contain: paint;
-}
-
-.diagram svg {
-  max-width: 100%;
-  height: auto;
-}
-
 .diagramSource {
   margin: 0;
   color: var(--text-muted);

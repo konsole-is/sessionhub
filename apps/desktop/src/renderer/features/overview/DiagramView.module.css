@@ -1,0 +1,48 @@
+.view {
+  position: relative;
+}
+
+.diagram {
+  overflow: auto;
+  /* Clips anything in the SVG, even with a fixed position, to the card. */
+  contain: paint;
+}
+
+.diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.zoomed {
+  max-height: 70vh;
+  cursor: grab;
+  user-select: none;
+}
+
+.zoomed:active {
+  cursor: grabbing;
+}
+
+/* Mermaid writes the natural width of a drawing as the max-width in its style attribute. */
+.zoomed svg {
+  width: var(--drawn-width);
+  max-width: none !important;
+}
+
+.tools {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  display: flex;
+  align-items: center;
+  border: var(--border-width) var(--border-style) var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  opacity: 0;
+}
+
+.view:hover .tools,
+.view:focus-within .tools {
+  opacity: 1;
+}
