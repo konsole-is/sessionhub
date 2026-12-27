@@ -31,7 +31,7 @@ export interface ItemMember {
  */
 export function itemMembers(
   tracked: TrackedItem[],
-  rows: Map<string, HostItemRecord>,
+  rows: ReadonlyMap<string, HostItemRecord>,
   parseItemUrl: (url: string) => ItemRef | null,
 ): { members: Map<string, ItemMember>; keep: Set<string> } {
   const members = new Map<string, ItemMember>();
