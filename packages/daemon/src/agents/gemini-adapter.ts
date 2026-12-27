@@ -52,8 +52,8 @@ interface Launch {
     recordedInput?: { text: string; revision: number };
     sawIdle?: boolean;
     done?: DoneReport;
-    recoveredReply?: RecoveredGeminiReply;
   };
+  recoveredReply?: RecoveredGeminiReply;
 }
 
 function invalidateIdle(launch: Launch) {
@@ -301,6 +301,19 @@ export class GeminiAdapter {
     return launch?.sessionId === id ? launch : undefined;
   }
 
+  answeredPrivately(id: string, commentId: number) {
+    const reply = this.running(id)?.recoveredReply;
+    if (reply?.commentId === commentId) reply.answered = true;
+  }
+
+  takeRecoveredReply(id: string) {
+    const launch = this.running(id);
+    if (!launch) return;
+    const reply = launch.recoveredReply;
+    delete launch.recoveredReply;
+    return reply;
+  }
+
   ownerSubmitted(terminalId: string) {
     const launch = this.launches.get(terminalId);
     if (launch) invalidateIdle(launch);
@@ -471,10 +484,20 @@ export class GeminiAdapter {
         break;
       }
       case 'Stop': {
-        if (!launch.turn) return;
         const canceled =
           payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR';
         if (!canceled && payload.fullyIdle !== true) return;
+        if (!launch.turn) {
+          if (!launch.recoveredReply || this.current(id) !== launch) return;
+          const reply = this.takeRecoveredReply(id);
+          return {
+            session: this.store.getSession(id)!,
+            turn: undefined,
+            takeInstructions,
+            reply,
+            canceled,
+          };
+        }
         if (canceled) {
           resetTurn(id, { canceledAt: at });
           this.advanceTurn(launch);

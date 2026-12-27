@@ -92,6 +92,7 @@ export interface RecoveredGeminiReply {
   commentId: number;
   promptAt: number;
   messageId: number;
+  answered?: boolean;
 }
 
 export interface PendingFix {
@@ -1869,7 +1870,7 @@ export class Store {
   }
 
   finalizeTranscriptReply(
-    { commentId, messageId }: RecoveredGeminiReply,
+    { commentId, messageId, answered }: RecoveredGeminiReply,
     answer: { text: string; at: number } | null,
   ): void {
     if (answer) {
@@ -1886,7 +1887,7 @@ export class Store {
           "DELETE FROM messages WHERE id = ? AND author = 'agent' AND from_transcript = 1 AND posted = 0 RETURNING thread_id",
         )
         .get(messageId);
-      if (typeof row?.thread_id === 'number' && commentId < 0)
+      if (typeof row?.thread_id === 'number' && commentId < 0 && !answered)
         this.db
           .prepare(
             "UPDATE messages SET private_reply_pending = 1 WHERE id = ? AND thread_id = ? AND author = 'you'",

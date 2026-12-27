@@ -694,8 +694,8 @@ export class Daemon {
     if (onlyWhenIdle && !idle) return;
     const { saved, needsIdle, latest } = recoverGeminiReplies(this.store, session, idle);
     if (latest) {
-      const turn = this.sessions.gemini.activeTurn(id);
-      if (turn) turn.recoveredReply = latest;
+      const launch = this.sessions.gemini.current(id);
+      if (launch) launch.recoveredReply = latest;
     }
     if (needsIdle) this.pendingGeminiReplies.add(id);
     else this.pendingGeminiReplies.delete(id);
@@ -716,8 +716,8 @@ export class Daemon {
     this.turns.forget(id);
     const session = this.store.getSession(id);
     if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
-    const reply = this.sessions.gemini.activeTurn(id)?.recoveredReply;
-    if (finishGeminiReply(this.store, session, event.canceledAt, true, reply)) {
+    const reply = this.sessions.gemini.takeRecoveredReply(id);
+    if (finishGeminiReply(this.store, this.reviews, session, event.canceledAt, true, reply)) {
       changesChanged(this.notifier, this.store, id);
       gitChanged(this.notifier, this.store, id);
     }
@@ -748,6 +748,22 @@ export class Daemon {
         return injectGeminiInstructions(
           this.sessions.launchInstructions(!!this.projects.projectOf(session.id), true),
         );
+      }
+      if (gemini.reply) {
+        if (
+          finishGeminiReply(
+            this.store,
+            this.reviews,
+            session,
+            event.at,
+            gemini.canceled,
+            gemini.reply,
+          )
+        ) {
+          changesChanged(this.notifier, this.store, session.id);
+          gitChanged(this.notifier, this.store, session.id);
+        }
+        return null;
       }
       if (!gemini.turn) {
         this.projects.discussionEnded(session.id);
@@ -859,10 +875,11 @@ export class Daemon {
           this.sessions.gemini.finish(session.id, this.turns, event.at);
           const revised = finishGeminiReply(
             this.store,
+            this.reviews,
             session,
             event.at,
             false,
-            gemini.turn?.recoveredReply,
+            this.sessions.gemini.takeRecoveredReply(session.id),
           );
           if (collectTranscriptReplies(this.store, session, null, 'gemini') > 0 || revised) {
             changesChanged(this.notifier, this.store, session.id);

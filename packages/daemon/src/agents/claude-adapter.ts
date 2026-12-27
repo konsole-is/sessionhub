@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { isFromOwner, type HookEventParams, type Message } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import { lastHostText } from '../review/review-service.ts';
+import { lastHostText, type ReviewService } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { RecoveredGeminiReply, SessionRecord, Store } from '../store/store.ts';
 import { createdItems } from './artifact-links.ts';
@@ -1361,6 +1361,7 @@ const canceledPromptKey = (sessionId: string, commentId: number) =>
 
 export function finishGeminiReply(
   store: Store,
+  reviews: ReviewService,
   session: SessionRecord,
   stoppedAt: number,
   canceled: boolean,
@@ -1373,7 +1374,7 @@ export function finishGeminiReply(
     if (id === null) return false;
     if (canceled) store.setValue(canceledPromptKey(session.id, id), String(prompt.at));
     if (reply?.commentId !== id || reply.promptAt !== prompt.at) return false;
-    if (!canceled && !answer) return false;
+    if ((!canceled && !answer) || reviews.postPending(reply.messageId)) return false;
     store.finalizeTranscriptReply(reply, canceled ? null : answer!);
     return true;
   }
@@ -1402,7 +1403,7 @@ export function recoverGeminiReplies(store: Store, session: SessionRecord, idle:
       prompt.at >= request.at &&
       store.value(canceledPromptKey(session.id, id)) !== String(prompt.at)
     ) {
-      if (latest && !idle) result.needsIdle = true;
+      if (latest && (!idle || !answer)) result.needsIdle = true;
       else if (answer && answer.at > request.at) {
         const messageId = saveTranscriptReply(store, request, id, 'gemini', answer);
         if (latest) result.latest = { commentId: id, promptAt: prompt.at, messageId };
