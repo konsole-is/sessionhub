@@ -112,6 +112,15 @@ describe('Markdown', () => {
       expect(screen.getByText('After')).toBeInTheDocument();
     });
 
+    it('shows the new source, not the old drawing, after the text changes', async () => {
+      const { container, rerender } = render(inTheme(<Markdown text={pie} />));
+      await waitFor(() => expect(container.querySelector('svg')).toBeInTheDocument());
+      rerender(inTheme(<Markdown text={pie.replace('Bookings', 'Payments')} />));
+      expect(container.querySelector('svg')).toBeNull();
+      expect(container.querySelector('pre')).toHaveTextContent('pie title Payments');
+      await waitFor(() => expect(container.querySelector('svg')).toHaveTextContent('Payments'));
+    });
+
     it('keeps the source of a diagram that does not parse, and adds nothing to the page', async () => {
       const { container } = render(inTheme(<Markdown text={invalid} />));
       await waitFor(() => expect(parsed).toHaveBeenCalled());

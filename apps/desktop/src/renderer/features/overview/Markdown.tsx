@@ -118,7 +118,9 @@ const components = {
   img: ({ alt }) => <span>{alt}</span>,
   'mermaid-diagram': ({ source, children }: { source: string; children?: ReactNode }) => (
     <div className={styles.drawing}>
-      <Diagram source={source}>{children}</Diagram>
+      <Diagram key={source} source={source}>
+        {children}
+      </Diagram>
     </div>
   ),
 } satisfies Components & Record<'mermaid-diagram', unknown>;
