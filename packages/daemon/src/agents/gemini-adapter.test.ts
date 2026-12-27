@@ -140,14 +140,14 @@ async function waitForLaunch(id: string) {
   };
 }
 
-const hook = (conversationId: string, event: string, patch = {}) =>
+const hook = (conversationId: string, event: string, patch = {}, at = Date.now()) =>
   rpc.request('hooks.event', {
     agent: 'gemini',
     event,
     sessionEnv: null,
     configDir: null,
     ancestors: [],
-    at: Date.now(),
+    at,
     payload: { hookEventName: event, conversationId, rootConversationId: conversationId, ...patch },
   });
 const invoke = (id: string) =>
@@ -573,6 +573,37 @@ it('withdraws earlier progress when a delayed Gemini Stop arrives after recoveri
   expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
   await stop('a', { terminationReason: 'USER_CANCELED' });
   expect(first.messages()).toEqual(['Explain.']);
+  expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
+});
+
+it('keeps both cancellations when a delayed Gemini Stop arrives out of order on the same thread', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  writeGeminiTurns(join(home, 'a.jsonl'), [prompt, progress, prompt, progress]);
+  await stop('a', { terminationReason: 'ERROR' });
+  await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1101);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.']);
+  expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+});
+
+it('tracks the newest reply in a replacement transcript after a delayed Gemini Stop', async () => {
+  const a = await start();
+  await a.status('a');
+  const first = pendingGeminiComment(a.id);
+  const second = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [first.prompt, progress]);
+  await a.status('fork');
+  await a.status('a');
+  expect(first.messages()).toEqual(['Explain.', 'Investigating.']);
+  writeGeminiTurns(file, [second.prompt, progress], 1300);
+  await a.status('a');
+  expect(second.messages()).toEqual(['Explain.', 'Investigating.']);
+  writeGeminiTurns(file, [second.prompt, progress, finalAnswer], 1300);
+  await stop('a');
   expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
 });
 

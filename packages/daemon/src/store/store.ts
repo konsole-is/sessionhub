@@ -1887,6 +1887,9 @@ export class Store {
     oldId = reply?.messageId,
   ) {
     const replies = this.recoveredGeminiReplies(sessionId).filter((r) => r.messageId !== oldId);
+    if (reply?.latest) {
+      for (const previous of replies) previous.latest = false;
+    }
     if (reply && (reply.latest || !reply.stopped)) replies.push(reply);
     this.setValue('gemini-replies:' + sessionId, replies.length ? JSON.stringify(replies) : null);
   }

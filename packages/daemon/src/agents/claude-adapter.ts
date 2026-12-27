@@ -1356,8 +1356,8 @@ function saveTranscriptReply(
   });
 }
 
-const canceledPromptKey = (sessionId: string, commentId: number) =>
-  'gemini-canceled:' + sessionId + ':' + commentId;
+const canceledPromptKey = (sessionId: string, commentId: number, at: number) =>
+  'gemini-canceled:' + sessionId + ':' + commentId + ':' + at;
 
 export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedAt: number) {
   if (!session.transcriptPath) return false;
@@ -1370,7 +1370,7 @@ export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedA
       .find((r) => r.commentId === id && r.promptAt === prompt.at);
     if (reply?.stopped) return false;
     return store.transaction(() => {
-      store.setValue(canceledPromptKey(session.id, id), String(prompt.at));
+      store.setValue(canceledPromptKey(session.id, id, prompt.at), '1');
       return !!reply && store.reviseGeminiReply(session.id, reply, null);
     });
   }
@@ -1414,10 +1414,7 @@ export function recoverGeminiReplies(
     const request = pending.get(id);
     if (!request) continue;
     pending.delete(id);
-    if (
-      prompt.at >= request.at &&
-      store.value(canceledPromptKey(session.id, id)) !== String(prompt.at)
-    ) {
+    if (prompt.at >= request.at && !store.value(canceledPromptKey(session.id, id, prompt.at))) {
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       if (latest) result.needsIdle = true;
       if ((!latest || stopped || idle) && answer && answer.at > request.at) {
