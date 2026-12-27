@@ -36,16 +36,18 @@ export interface AutoFixOptions {
  * turn and a change of the setting all count. The owner's reply on the code host to a question
  * of the session goes to the session too. An entry that waited when auto-fix was turned
  * on is never sent. A session whose agent does not run keeps its entries until it runs.
- * Entries that had to wait for the agent are read from the code host again before they are
- * sent, because the agent can resolve them while it works.
+ * An entry from a read that started before the agent was free is read from the code host again
+ * before it is sent, because the agent can resolve it while it works.
  */
 export class AutoFix {
   private readonly options: AutoFixOptions;
   private scheduled = false;
   private running = false;
   private again = false;
-  /** The sessions with entries that could not be sent when they were due. */
-  private readonly waited = new Set<string>();
+  /** The sessions that could not take a message when auto-fix last looked. */
+  private readonly busy = new Set<string>();
+  /** When each session could take a message again, until its items are read after that. */
+  private readonly freeAt = new Map<string, number>();
 
   constructor(options: AutoFixOptions) {
     this.options = options;
@@ -72,6 +74,7 @@ export class AutoFix {
 
   /** Sends what is due now. A call while a run is busy makes that run look once more. */
   async run(): Promise<void> {
+    this.noteFree();
     if (this.running) {
       this.again = true;
       return;
@@ -85,6 +88,20 @@ export class AutoFix {
     } finally {
       this.running = false;
     }
+  }
+
+  private noteFree(): void {
+    const { store, config } = this.options;
+    const { sendWhen } = config().reviews;
+    for (const session of store.listSessions())
+      if (!takesInput(session, sendWhen)) this.busy.add(session.id);
+      else if (this.busy.delete(session.id)) this.freeAt.set(session.id, Date.now());
+  }
+
+  /** Whether an entry of `groups` can be from before the session `sessionId` was free. */
+  private isOld(sessionId: string, groups: Array<{ key: string }>): boolean {
+    const at = this.freeAt.get(sessionId);
+    return at !== undefined && groups.some(({ key }) => !this.options.reviews.readAfter(key, at));
   }
 
   /** Whether auto-fix can type a message to the agent of the session `sessionId` now. */
@@ -113,20 +130,23 @@ export class AutoFix {
     if (!settings.autoFix) return;
     if (reviews.autoFixDue().size === 0) return;
     await sessions.refreshAgents();
-    const again = [...reviews.autoFixDue().keys()].filter(
-      (id) => this.waited.has(id) && this.takesEntries(id),
+    const old = [...reviews.autoFixDue()].filter(
+      ([id, groups]) => this.isOld(id, groups) && this.takesEntries(id),
     );
-    if (again.length > 0) {
-      for (const id of again) this.waited.delete(id);
-      await Promise.all(again.map((id) => reviews.pollAfterCurrent(id)));
+    if (old.length > 0) {
+      // Forgotten before the read, so that a read that fails does not hold the entries back.
+      for (const [id] of old) this.freeAt.delete(id);
+      await Promise.all(old.map(([id]) => reviews.pollAfterCurrent(id)));
       await sessions.refreshAgents();
     }
     for (const [sessionId, groups] of reviews.autoFixDue()) {
       const session = store.getSession(sessionId);
-      if (!session || this.waited.has(sessionId) || !this.takesEntries(sessionId)) {
-        this.waited.add(sessionId);
+      if (!session || !this.takesEntries(sessionId)) {
+        this.busy.add(sessionId);
         continue;
       }
+      // The session worked during the reads above, so `run` looks once more.
+      if (this.isOld(sessionId, groups)) continue;
       const items = reviews.gitView(sessionId).items;
       const withItems = groups.flatMap(({ key, entries }) => {
         const item = items.find((other) => other.key === key);

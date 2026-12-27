@@ -712,6 +712,28 @@ describe('AutoFix', () => {
     expect(typed()).toContain('Check for null.');
   });
 
+  it('waits for every copy of the threads when two reads of one pull request overlap', async () => {
+    const { autoFix, settings, addReviews, reviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const copies: Array<() => void> = [];
+    vi.spyOn(reviews as unknown as { mirror: () => Promise<void> }, 'mirror').mockImplementation(
+      () => new Promise((resolve) => copies.push(resolve)),
+    );
+    const poll = addReviews({ reviews: [review('R_bot', 'copilot', 'One finding.')] });
+    await vi.waitFor(() => expect(copies).toHaveLength(1));
+    const reply = reviews.reply(KEY, { kind: 'item' }, 'Thanks.');
+    await vi.waitFor(() => expect(copies).toHaveLength(2));
+    copies[0]!();
+    await poll;
+    await autoFix.run();
+    expect(typed()).toBe('');
+    copies[1]!();
+    await reply;
+    await autoFix.run();
+    expect(typed()).toContain('One finding.');
+  });
+
   describe('feedback that waited while the agent worked', () => {
     const finding = reviewThread('T_a', null, 'copilot', 'Check for null.');
 
@@ -735,6 +757,28 @@ describe('AutoFix', () => {
         ...read,
         detail: { ...read.detail, threads: [{ ...finding, resolved: true }] },
       });
+      await autoFix.run();
+      expect(typed()).not.toContain('Check for null.');
+    });
+
+    it('is not sent when the turn ended before the read of it was complete', async () => {
+      const { autoFix, addReviews, code, settings, store, typed } = await setup();
+      settings.reviews.autoFix = true;
+      store.updateSession('A', { state: 'working' });
+      await autoFix.run();
+      const runs: Array<Promise<void>> = [];
+      const save = store.saveHostItem.bind(store);
+      vi.spyOn(store, 'saveHostItem').mockImplementationOnce((...args) => {
+        save(...args);
+        store.updateSession('A', { state: 'idle' });
+        const read = prRead();
+        const threads = [{ ...finding, resolved: true }];
+        code.answer = () => ({ ...read, detail: { ...read.detail, threads } });
+        runs.push(autoFix.run());
+      });
+      await addReviews({ threads: [finding] });
+      await Promise.all(runs);
+      expect(runs).toHaveLength(1);
       await autoFix.run();
       expect(typed()).not.toContain('Check for null.');
     });

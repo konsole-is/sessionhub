@@ -119,8 +119,8 @@ export class ReviewService {
    * with the start time of the last read.
    */
   private readonly readThisRun = new Map<string, number>();
-  /** The keys of the items whose new read is stored and whose review threads are not copied yet. */
-  private readonly copying = new Set<string>();
+  /** How many reads of an item are stored and still copy their review threads, by item key. */
+  private readonly copying = new Map<string, number>();
   /** The pull requests that merged or closed since the last takeEndedCi. */
   private endedCi: EndedPullRequest[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -438,7 +438,7 @@ export class ReviewService {
     this.readThisRun.set(member.key, startedAt);
     if (read.kind === 'pr' && !member.linkedOnly) this.keepCiResult(member, previous, read.detail);
     if (read.kind === 'pr' && member.artifacts.length > 0) {
-      this.copying.add(member.key);
+      this.copying.set(member.key, (this.copying.get(member.key) ?? 0) + 1);
       try {
         for (const entry of member.artifacts) this.apply(entry, member, read);
         await this.mirror(
@@ -449,7 +449,9 @@ export class ReviewService {
           fetches,
         );
       } finally {
-        this.copying.delete(member.key);
+        const left = this.copying.get(member.key)! - 1;
+        if (left > 0) this.copying.set(member.key, left);
+        else this.copying.delete(member.key);
       }
     }
     return true;
@@ -833,6 +835,11 @@ export class ReviewService {
   /** True once a code host answered who the owner is, so that what waits on it is known. */
   readOnce(): boolean {
     return this.viewers.size > 0;
+  }
+
+  /** Whether the stored read of the item `key` started after the time `at`. */
+  readAfter(key: string, at: number): boolean {
+    return (this.readThisRun.get(key) ?? 0) > at;
   }
 
   /** Records what waits now as found at the turn-on of auto-fix, which then never sends it. */
