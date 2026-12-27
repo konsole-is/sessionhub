@@ -94,7 +94,7 @@ const bridge: Bridge = {
     hasOnlyImage: () => ipcRenderer.invoke(channels.clipboardOnlyImage),
   },
   openUrl: (url) => ipcRenderer.invoke(channels.openUrl, url),
-  openPath: (path) => ipcRenderer.invoke(channels.openPath, path),
+  openPath: (sessionId, path) => ipcRenderer.invoke(channels.openPath, sessionId, path),
   openPathIn: (place, path, line) => messageCall(channels.openPathIn, place, path, line),
   openPanel: () => ipcRenderer.invoke(channels.openPanel),
   openMain: () => ipcRenderer.invoke(channels.openMain),

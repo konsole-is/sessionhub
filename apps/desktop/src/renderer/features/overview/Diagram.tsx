@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { token } from '../../styles/tokens.ts';
 import { onThemeChange } from '../themes/ThemeStyles.tsx';
+import { DiagramView } from './DiagramView.tsx';
 import styles from './Overview.module.css';
 
 /** The colors of a diagram in `element`, from the theme of the app. */
@@ -39,8 +40,11 @@ function diagramLook(element: Element) {
   };
 }
 
-/** A Mermaid diagram. When the source does not parse, the source is shown instead. */
-export function Diagram({ source }: { source: string }) {
+/**
+ * A Mermaid diagram. When the source does not parse, the source is shown instead. `children`
+ * replaces that view of the source, and also shows until the diagram is drawn.
+ */
+export function Diagram({ source, children }: { source: string; children?: ReactNode }) {
   const id = useId().replace(/:/g, '');
   const [svg, setSvg] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -59,6 +63,8 @@ export function Diagram({ source }: { source: string }) {
           startOnLoad: false,
           theme: 'base',
           securityLevel: 'strict',
+          // Without this, a source that does not parse leaves an error picture on the page.
+          suppressErrorRendering: true,
           themeVariables: diagramLook(place.current ?? document.documentElement),
         });
         // Mermaid first removes the element that has the id, which can be the diagram on the page.
@@ -79,10 +85,12 @@ export function Diagram({ source }: { source: string }) {
   return (
     <div ref={place}>
       {failed ? (
-        <pre className={styles.diagramSource}>{source}</pre>
-      ) : (
+        (children ?? <pre className={styles.diagramSource}>{source}</pre>)
+      ) : svg ? (
         // Mermaid sanitizes its own output under securityLevel "strict".
-        svg && <div className={styles.diagram} dangerouslySetInnerHTML={{ __html: svg }} />
+        <DiagramView svg={svg} />
+      ) : (
+        children
       )}
     </div>
   );

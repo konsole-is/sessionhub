@@ -149,7 +149,7 @@ function FilePreview({
   if (error || data?.includes('\0')) {
     return (
       <FileFallback
-        root={workspace.root}
+        workspace={workspace}
         path={path}
         error={error}
         message="This binary file has no text preview."

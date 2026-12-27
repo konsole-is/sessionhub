@@ -5,6 +5,7 @@ import {
   bashCommands,
   claudeCommand,
   codexCommand,
+  codexHasPrompt,
   isAgyCommand,
 } from './agent-command.ts';
 
@@ -2272,4 +2273,27 @@ it('keeps a Bash overwrite redirect attached to its target', () => {
   expect(addAgentArguments('codex 2>| log; echo', ' --new', 'bash')).toBe(
     'codex 2>| log --new ; echo',
   );
+});
+
+it.each([
+  ["codex -- 'Review the changes'", true],
+  ['codex -- review', true],
+  ["codex 'Review the changes'", true],
+  ["codex --model=x 'Review the changes' > log", true],
+  ["codex --no-alt-screen 'Review the changes'", true],
+  ["codex --add-dir '/work/my project'", false],
+  ['codex', false],
+  ['codex --', false],
+  ['codex resume 0199', false],
+  ['codex resume -- 0199', false],
+  ['codex resume --last', false],
+  ["codex resume 0199 'Go on'", true],
+  ['codex resume -m x 0199 -- continue', true],
+  ['codex --no-daemon resume --last continue', true],
+  ['codex fork 0199 continue', true],
+  ["codex -c 'model = x'", false],
+  ["codex && echo 'all done'", false],
+  ["claude -- 'Review the changes'", false],
+])('finds a prompt in the Codex command %s: %s', (command, expected) => {
+  expect(codexHasPrompt(command)).toBe(expected);
 });

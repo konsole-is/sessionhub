@@ -31,11 +31,12 @@ export interface Session {
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
    * a code host event, 'question' for a question that the agent asked, 'overdue' for a
-   * wait on outside work that ran out, and 'checkout' for files that changed in the main
-   * checkout of a session in a linked worktree. Null whenever `attention` is null. An older
-   * daemon leaves it out.
+   * wait on outside work that ran out, 'checkout' for files that changed in the main
+   * checkout of a session in a linked worktree, and 'startup' for an agent that did not
+   * report in time after its start. Null whenever `attention` is null. An older daemon
+   * leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | 'question' | 'overdue' | 'checkout' | null;
+  attentionKind?: 'permission' | 'review' | 'question' | 'overdue' | 'checkout' | 'startup' | null;
   /**
    * The short answers that the owner can pick with a button for a question of the agent.
    * Null when the attention has none. An older daemon leaves it out.

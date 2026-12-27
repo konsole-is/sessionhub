@@ -59,7 +59,7 @@ import {
   sessionRecord,
 } from './helpers.ts';
 import { fakeClaude, waitFor, waitForAgentArgs } from './review-daemon.ts';
-import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
+import { START_REPORT_MS, SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
 /** Waits while the daemon reads the files of the session at the start of a turn. */
 const snapshotTime = () =>
@@ -340,6 +340,27 @@ describe('daemon over its socket', () => {
       expect.stringContaining('Where next?'),
       expect.stringMatching(/permission/i),
     ]);
+  });
+
+  it('ends a permission request that the owner allows in the terminal while the command runs', async () => {
+    const { session } = await startSession();
+    const env = { sessionEnv: session.id };
+    const transcript = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+    writeFileSync(transcript, '');
+    const request = { tool_name: 'Bash', tool_input: { command: 'sleep 60' } };
+    const call = { ...request, tool_use_id: 'sleep', transcript_path: transcript };
+    await client.request('hooks.event', hookEvent('PreToolUse', call, env));
+    await client.request('hooks.event', hookEvent('PermissionRequest', request, env));
+    expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+    writeFileSync(transcript, '{"type":"call-started","toolUseId":"sleep"}\n');
+    await vi.waitFor(
+      () =>
+        expect(daemon.sessions.get(session.id)).toMatchObject({
+          state: 'working',
+          attention: null,
+        }),
+      { timeout: 5000 },
+    );
   });
 
   it('does not alert for a question when a reminder keeps the agent working', async () => {
@@ -783,6 +804,15 @@ describe('daemon over its socket', () => {
     await expect(read(home)).rejects.toMatchObject({ code: 'not_found' });
     writeFileSync(notes, Buffer.from([255]));
     await expect(read(notes)).rejects.toThrow('UTF-8');
+  });
+
+  it('gives the folders for a click, with that of the saved copies only for a copy', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    const trusted = async (path: string) =>
+      new Set(await client.request('files.trustedFolders', { sessionId, path }));
+    const { savedCopies } = paths;
+    expect(await trusted(join(home, 'chart.png'))).toEqual(new Set([repo]));
+    expect(await trusted(join(savedCopies, 's-1'))).toContain(savedCopies);
   });
 
   it('types a comment into the agent with a reference it can answer', async () => {
@@ -2514,6 +2544,288 @@ describe('daemon over its socket', () => {
     await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/fish' } });
     await setConfig({ agents: { work: { command: 'PROFILE=a`b codex', resume: null } } });
     expect(daemon.sessions.isCodex('work')).toBe(true);
+  });
+
+  describe('an agent that does not report after its start', () => {
+    const useAgent = (command: string, resume: string | null = null) =>
+      setConfig({ agents: { work: { command, resume } }, defaultAgent: 'work' });
+    const start = async (command: string) => {
+      await useAgent(command);
+      return client.request('sessions.create', { cwd: repo });
+    };
+    const shown = async (id: string) =>
+      (await client.request('sessions.list', {})).find((session) => session.id === id)!;
+    const running = (id: string) => {
+      const terminal = daemon.sessions.agentTerminal(id);
+      return !!terminal && daemon.host.buffer(terminal.id).includes('fake agent ready');
+    };
+    /** Sends a hook of the agent, once that agent runs. */
+    const report = async (id: string, event = 'SessionStart', payload = {}) => {
+      await waitFor(() => running(id));
+      await client.request(
+        'hooks.event',
+        hookEvent(event, { session_id: 'native', ...payload }, { sessionEnv: id }),
+      );
+    };
+    const agentExits = (terminalId: string) =>
+      vi.waitFor(async () => {
+        await daemon.host.refreshForeground();
+        expect(daemon.host.runsJob(terminalId)).toBe(false);
+      }, 5000);
+    /** Lets the time of the starts run out, once the agent of each session in `ids` runs. */
+    const timeRunsOut = async (...ids: string[]) => {
+      await waitFor(() => ids.every(running));
+      await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+    };
+
+    it('needs the owner until its first hook, and alerts once', async () => {
+      const alerts: SessionAlert[] = [];
+      client.on('session.alert', (alert) => alerts.push(alert));
+      const session = await start(fakeClaude(home));
+      await waitFor(() => running(session.id));
+      await daemon.sessions.expireStarts(Date.now());
+      expect((await shown(session.id)).state).toBe('starting');
+      await timeRunsOut(session.id);
+      expect(await shown(session.id)).toMatchObject({
+        state: 'needs_you',
+        attention: expect.stringContaining('trust prompt'),
+        attentionKind: 'startup',
+      });
+      const overview = await client.request('overview.get', { sessionId: session.id });
+      expect(overview.session.state).toBe('needs_you');
+      await vi.waitFor(() => expect(alerts).toHaveLength(1));
+      expect(alerts[0]).toMatchObject({
+        sessionId: session.id,
+        body: expect.stringContaining('trust prompt'),
+      });
+      await timeRunsOut(session.id);
+      await report(session.id);
+      expect(await shown(session.id)).toMatchObject({ state: 'idle', attention: null });
+      expect(alerts).toHaveLength(1);
+    });
+
+    it('does not need the owner when it reported in time', async () => {
+      const session = await start(fakeClaude(home));
+      await report(session.id);
+      await timeRunsOut(session.id);
+      expect(await shown(session.id)).toMatchObject({ state: 'idle', attention: null });
+    });
+
+    it('does not need the owner when its first hook leaves the session starting', async () => {
+      const session = await start(fakeClaude(home));
+      await report(session.id, 'Notification', { notification_type: 'other' });
+      expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'starting', hooksSeen: true });
+      await timeRunsOut(session.id);
+      expect((await shown(session.id)).state).toBe('starting');
+    });
+
+    it('needs the owner when it hangs again after a restart of the daemon', async () => {
+      const session = await start(fakeClaude(home));
+      await restartDaemon();
+      await waitFor(() => !daemon.sessions.get(session.id).needsReopen);
+      expect(daemon.sessions.get(session.id).state).toBe('idle');
+      await timeRunsOut(session.id);
+      expect(await shown(session.id)).toMatchObject({
+        state: 'needs_you',
+        attentionKind: 'startup',
+      });
+    });
+
+    it('follows the command that started, not a profile that changed meanwhile', async () => {
+      writeFileSync(join(home, '.bashrc'), 'sleep 1\n');
+      await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+      await useAgent(fakeClaude(home));
+      const starting = client.request('sessions.create', { cwd: repo });
+      await waitFor(() =>
+        daemon.store.listSessions().some(({ id }) => daemon.sessions.agentTerminal(id)),
+      );
+      await useAgent(fakeAgentCommand);
+      const session = await starting;
+      await timeRunsOut(session.id);
+      expect((await shown(session.id)).state).toBe('needs_you');
+    });
+
+    it('does not need the owner when the agent has no hooks', async () => {
+      const session = await start(fakeAgentCommand);
+      await timeRunsOut(session.id);
+      expect((await shown(session.id)).state).toBe('starting');
+    });
+
+    it('needs the owner for a Codex with a prompt, but not for one that waits for a prompt', async () => {
+      const waiting = await start(`${fakeCodex(home)} ${fakeAgent}`);
+      const prompted = await client.request('sessions.create', { cwd: repo, prompt: 'Ship it.' });
+      await timeRunsOut(waiting.id, prompted.id);
+      expect((await shown(prompted.id)).state).toBe('needs_you');
+      expect((await shown(waiting.id)).state).toBe('starting');
+    });
+
+    it('needs the owner for a Codex whose profile has the prompt', async () => {
+      const session = await start(`${fakeCodex(home)} ${fakeAgent} -- 'Review the changes'`);
+      await timeRunsOut(session.id);
+      expect((await shown(session.id)).state).toBe('needs_you');
+    });
+
+    it('does not need the owner while no agent runs', async () => {
+      const session = await start(fakeClaude(home));
+      const terminal = daemon.sessions.agentTerminal(session.id)!;
+      await timeRunsOut(session.id);
+      expect((await shown(session.id)).state).toBe('needs_you');
+      daemon.host.write(terminal.id, 'quit\r');
+      await agentExits(terminal.id);
+      await timeRunsOut();
+      expect((await shown(session.id)).state).toBe('starting');
+      expect(daemon.sessions.overdueStarts()).toEqual([]);
+    });
+
+    it('gets no notice when its agent exits before the time runs out', async () => {
+      const command = join(home, 'claude');
+      writeFileSync(command, '#!/bin/sh\necho gone\n', { mode: 0o755 });
+      const session = await start(slashed(command));
+      const terminal = daemon.sessions.agentTerminal(session.id)!;
+      await waitFor(() => daemon.host.buffer(terminal.id).includes('gone'));
+      await agentExits(terminal.id);
+      await timeRunsOut();
+      expect((await shown(session.id)).state).toBe('starting');
+      const activity = daemon.store.activityOf([session.id]);
+      expect(activity.filter((entry) => /trust prompt/.test(entry.text))).toEqual([]);
+    });
+
+    it('needs the owner while a wait on outside work goes on, and keeps the wait', async () => {
+      const command = fakeClaude(home);
+      await useAgent(command, `${command} --resume {id}`);
+      const session = await client.request('sessions.create', { cwd: repo });
+      await waitFor(() => running(session.id));
+      const wait = { state: 'waiting', attention: 'CI on #5', waitingSince: Date.now() } as const;
+      daemon.store.updateSession(session.id, { ...wait, agentSessionId: 'native' });
+      await restartDaemon();
+      await timeRunsOut(session.id);
+      expect(await shown(session.id)).toMatchObject({
+        state: 'needs_you',
+        attentionKind: 'startup',
+      });
+      expect(daemon.sessions.get(session.id)).toMatchObject(wait);
+      await report(session.id);
+      expect(await shown(session.id)).toMatchObject(wait);
+    });
+
+    it('keeps a review request visible, and still alerts', async () => {
+      const alerts: SessionAlert[] = [];
+      const session = await start(fakeClaude(home));
+      await restartDaemon();
+      client.on('session.alert', (alert) => alerts.push(alert));
+      await waitFor(() => !daemon.sessions.get(session.id).needsReopen);
+      const review = { attention: 'widgets #5: lint failed', attentionKind: 'review' } as const;
+      vi.spyOn(daemon.reviews, 'asShown').mockImplementation((sessions) =>
+        sessions.map((one) =>
+          one.state === 'idle' ? { ...one, ...review, state: 'needs_you' } : one,
+        ),
+      );
+      await timeRunsOut(session.id);
+      expect(await shown(session.id)).toMatchObject(review);
+      await vi.waitFor(() => expect(alerts).toHaveLength(1));
+      expect(alerts[0]!.body).toContain('trust prompt');
+    });
+
+    it('alerts about a start while a review that is stored needs the owner', async () => {
+      const alerts: SessionAlert[] = [];
+      client.on('session.alert', (alert) => alerts.push(alert));
+      const session = await start(fakeClaude(home));
+      const review = {
+        state: 'needs_you',
+        attention: 'New comment',
+        attentionKind: 'review',
+      } as const;
+      daemon.store.updateSession(session.id, review);
+      await timeRunsOut(session.id);
+      expect(await shown(session.id)).toMatchObject(review);
+      await vi.waitFor(() => expect(alerts).toHaveLength(1));
+      expect(alerts[0]!.body).toContain('trust prompt');
+      daemon.store.updateSession(session.id, {
+        state: 'idle',
+        attention: null,
+        attentionKind: null,
+      });
+      expect((await shown(session.id)).attentionKind).toBe('startup');
+    });
+
+    it('alerts once about a start while a wait is overdue, and keeps the reminder', async () => {
+      const alerts: SessionAlert[] = [];
+      client.on('session.alert', (alert) => alerts.push(alert));
+      const session = await start(fakeClaude(home));
+      const overdue = {
+        state: 'needs_you',
+        attention: 'Waited an hour on CI',
+        attentionKind: 'overdue',
+      } as const;
+      daemon.store.updateSession(session.id, overdue);
+      daemon.notifier.changed('sessions');
+      await timeRunsOut(session.id);
+      expect(await shown(session.id)).toMatchObject(overdue);
+      await vi.waitFor(() => expect(alerts).toHaveLength(2));
+      const passes = vi.spyOn(daemon.sessions, 'overdueStarts');
+      daemon.notifier.changed('sessions');
+      await vi.waitFor(() => expect(passes).toHaveBeenCalled());
+      await shown(session.id);
+      expect(alerts.map(({ body }) => body)).toEqual([
+        'Waited an hour on CI',
+        expect.stringContaining('trust prompt'),
+      ]);
+    });
+
+    it('alerts about the start, not about a dialog of the agent before it', async () => {
+      const alerts: SessionAlert[] = [];
+      client.on('session.alert', (alert) => alerts.push(alert));
+      const session = await start(fakeClaude(home));
+      vi.spyOn(daemon.claude, 'pendingToolPrompts').mockReturnValue(new Map([['old', null]]));
+      await timeRunsOut(session.id);
+      await vi.waitFor(() => expect(alerts).toHaveLength(1));
+      expect(alerts[0]!.body).toContain('trust prompt');
+    });
+
+    it('needs the owner for an agent that replaces the shell', async () => {
+      const session = await start(`exec ${fakeClaude(home)}`);
+      await timeRunsOut(session.id);
+      expect((await shown(session.id)).state).toBe('needs_you');
+    });
+
+    it('does not need the owner when an exec leaves the shell in place', async () => {
+      await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+      const session = await start(`exec ${slashed(join(home, 'missing', 'claude'))}`);
+      const terminal = daemon.sessions.agentTerminal(session.id)!;
+      await waitFor(() => oneLine(daemon.host.buffer(terminal.id)).includes('No such file'));
+      await agentExits(terminal.id);
+      await timeRunsOut();
+      expect((await shown(session.id)).state).toBe('starting');
+    });
+
+    it.skipIf(windowsLacks('process groups'))(
+      'does not need the owner while another job runs in the terminal of an agent that exited',
+      async () => {
+        const session = await start(fakeClaude(home));
+        const terminal = daemon.sessions.agentTerminal(session.id)!;
+        await waitFor(() => running(session.id));
+        await daemon.sessions.expireStarts(Date.now());
+        daemon.host.write(terminal.id, 'quit\r');
+        await agentExits(terminal.id);
+        daemon.host.write(terminal.id, `${fakeAgentCommand} --other-job\r`);
+        await waitForAgentArgs(() =>
+          daemon.host.buffer(terminal.id).split('--other-job').slice(1).join(''),
+        );
+        await timeRunsOut();
+        expect(daemon.host.runsJob(terminal.id)).toBe(true);
+        expect((await shown(session.id)).state).toBe('starting');
+      },
+    );
+
+    it('shows as ended once the session stops', async () => {
+      const session = await start(fakeClaude(home));
+      await timeRunsOut(session.id);
+      await client.request('sessions.stop', { sessionId: session.id });
+      await timeRunsOut();
+      expect((await shown(session.id)).state).toBe('ended');
+      const activity = daemon.store.activityOf([session.id]);
+      expect(activity.filter((entry) => /trust prompt/.test(entry.text))).toHaveLength(1);
+    });
   });
 
   it('keeps an exec Codex profile visible to foreground checks and hooks', async () => {
@@ -5467,6 +5779,69 @@ describe('daemon over its socket', () => {
       const child = daemon.store.childrenOf(parent.id)[0]!;
       expect(child.model).toBeNull();
       expect(await agentArgs(child.id)).toContain(`args: ${JSON.stringify(['Build the page.'])}`);
+    });
+
+    describe('the agent of a session that another agent starts', () => {
+      const agents = () => ({
+        ...fakeWithModel(),
+        other: { ...fakeWithModel().fake, defaultModel: 'sonnet' },
+        third: fakeWithModel().fake,
+      });
+      const spawn = (caller: string, args: object, tool = 'spawn_session') =>
+        client.request('mcp.call', {
+          caller: { sessionEnv: caller, parentPid: 0 },
+          tool,
+          args: { cwd: repo, prompt: 'Build the page.', ...args },
+        });
+      const started = (text: string) =>
+        daemon.store.getSession(/Started session (\S+) /.exec(text)![1]!)!;
+
+      it('is the agent of the caller, not the default agent', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        const { text } = await spawn(parent.id, {});
+        expect(started(text)).toMatchObject({ agent: 'other', model: 'sonnet' });
+        expect(text).toContain('with other');
+      });
+
+      it.each(['parent', 'root'])(
+        'is the agent of the caller for a %s sibling',
+        async (placement) => {
+          await setConfig({ agents: agents() });
+          const parent = await client.request('sessions.create', { cwd: repo });
+          const caller = await client.request('sessions.create', {
+            cwd: repo,
+            agent: 'other',
+            parentId: parent.id,
+          });
+          const { text } = await spawn(caller.id, { placement }, 'spawn_sibling_session');
+          expect(started(text).agent).toBe('other');
+        },
+      );
+
+      it('is the agent that the caller names', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        const { text } = await spawn(parent.id, { agent: 'third' });
+        expect(started(text)).toMatchObject({ agent: 'third', model: null });
+      });
+
+      it('is the default agent when the configuration no longer has that of the caller', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        await setConfig({ agents: fakeWithModel() });
+        const { text } = await spawn(parent.id, {});
+        expect(started(text).agent).toBe('fake');
+      });
+
+      it('names the configured agents when the caller asks for an unknown one', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo });
+        await expect(spawn(parent.id, { agent: 'missing' })).rejects.toThrow(
+          /missing.*fake, other, third/,
+        );
+        expect(daemon.store.childrenOf(parent.id)).toEqual([]);
+      });
     });
 
     it('passes the model as one argument that the shell never reads', async () => {

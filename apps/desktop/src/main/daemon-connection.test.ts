@@ -93,6 +93,13 @@ afterEach(() => {
 });
 
 describe('DaemonConnection', () => {
+  it('ends a request without an answer after the time that the caller gives', async () => {
+    const { methods } = await daemonThatAnswersStop(() => {});
+    const request = connection!.request('config.get', {}, 1, { timeoutMs: 50 });
+    await expect(request).rejects.toMatchObject({ code: 'timeout' });
+    expect(methods).toContain('config.get');
+  });
+
   it('starts the daemon only after beforeStart settles, without the agent variables, in the home folder', async () => {
     let ready = () => {};
     const beforeStart = new Promise<void>((resolve) => (ready = resolve));

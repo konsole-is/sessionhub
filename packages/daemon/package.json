@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./editor": "./src/sessions/editor.ts",
+    "./folders": "./src/fs/folders.ts",
     "./main": "./src/main.ts",
     "./gemini-status": "./src/agents/gemini-status.ts",
     "./mcp-server": "./src/agents/mcp-server.ts",

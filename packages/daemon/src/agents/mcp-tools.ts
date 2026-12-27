@@ -1019,10 +1019,12 @@ export class McpTools {
           : null;
     if (placement === 'parent' && !parent)
       throw new RpcError('No live parent. Use root only for independent work.', 'invalid');
+    const agent = this.sessions.agentForSpawn(session, args.agent);
     const copyWarnings: string[] = [];
     const started = await this.sessions.create(
       {
         cwd: args.cwd,
+        agent,
         prompt: args.prompt,
         ...(parent ? { parentId: parent.id } : {}),
         ...(parent?.projectId ? { projectId: parent.projectId } : {}),
@@ -1033,8 +1035,11 @@ export class McpTools {
       'agent',
       placement === 'child' ? {} : { siblingOf: session.id, copyWarnings },
     );
-    const model = started.model ? ` with the model ${started.model}` : '';
-    return [`Started session ${started.id} in ${started.cwd}${model}.`, ...copyWarnings].join('\n');
+    const model = started.model ? ` and the model ${started.model}` : '';
+    return [
+      `Started session ${started.id} in ${started.cwd} with ${started.agent}${model}.`,
+      ...copyWarnings,
+    ].join('\n');
   }
 
   private async sendToSession(

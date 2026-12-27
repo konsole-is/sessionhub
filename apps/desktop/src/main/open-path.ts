@@ -11,6 +11,7 @@ import { basename, dirname, extname, isAbsolute, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ResultOf } from '@sessionhub/protocol';
 import { launchEditor } from '@sessionhub/daemon/editor';
+import { leadsToOtherShare } from '@sessionhub/daemon/folders';
 import type { OpenPlace } from '../shared/bridge.ts';
 import { isHtmlFile, usesDesktopViewer } from '../shared/viewer.ts';
 
@@ -118,6 +119,53 @@ function actionFor(
   return usesDesktopViewer(path) ? 'open' : 'reveal';
 }
 
+/** What `openPath` does with a path. `refused` tells the owner why nothing opened. */
+export interface PathOpeners {
+  /** Call `check` after the last wait, directly before the start. It throws for a refused path. */
+  editor: (path: string, check: () => void) => Promise<void> | void;
+  folder: (path: string) => void;
+  viewer: (path: string) => Promise<void> | void;
+  refused: (reason: string) => void;
+}
+
+/**
+ * Opens a path with the opener that `openTarget` gives it. A missing path opens nothing. On
+ * Windows, a path that leads to a network share with none of the folders of `trustedFolders` is
+ * refused, and so is each path when that call fails.
+ */
+export async function openPath(
+  path: string,
+  trustedFolders: () => Promise<string[]>,
+  open: PathOpeners,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  if (typeof path !== 'string' || !isAbsolute(path)) return;
+  let folders: string[] = [];
+  if (platform === 'win32') {
+    try {
+      folders = await trustedFolders();
+    } catch (error) {
+      return open.refused(`sessionhub could not check ${path}. ${(error as Error).message}`);
+    }
+  }
+  const refusal = (name: string) =>
+    leadsToOtherShare(name, folders, platform)
+      ? `${name} is on a network share that holds no folder of this session.`
+      : null;
+  // Keep this directly before `openTarget`, which contacts the server of a share. An agent
+  // can replace a folder of the path with a link to a share during any wait between the two.
+  const reason = refusal(path);
+  if (reason) return open.refused(reason);
+  const target = openTarget(path);
+  if (target?.action === 'edit')
+    await open.editor(target.path, () => {
+      const reason = refusal(target.path);
+      if (reason) throw new Error(reason);
+    });
+  else if (target?.action === 'reveal') open.folder(target.path);
+  else if (target?.action === 'open') await open.viewer(target.path);
+}
+
 /**
  * The address of an HTML file for the browser, with every symlink resolved. Null for a path
  * that does not name a regular HTML file: the desktop can run a file of another type.
@@ -152,12 +200,15 @@ export async function openInPlace(
   await open.browser(address);
 }
 
+/** Rejects with the error of `check`, which runs after the wait for `pathReady`. */
 export async function openInEditor(
   editor: string,
   path: string,
   pathReady: Promise<void>,
   line = 1,
+  check: () => void = () => {},
 ): Promise<void> {
   await pathReady;
+  check();
   await launchEditor(editor, path, line, dirname(path), process.env);
 }

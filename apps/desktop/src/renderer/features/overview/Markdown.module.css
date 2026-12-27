@@ -16,7 +16,8 @@
 .markdown ol,
 .markdown table,
 .markdown pre,
-.markdown blockquote {
+.markdown blockquote,
+.markdown .drawing {
   margin: 0 0 var(--space-3);
 }
 

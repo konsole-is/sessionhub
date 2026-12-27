@@ -4,20 +4,25 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { leadsToOtherShare } from '@sessionhub/daemon/folders';
 import { windowsLacks } from '../../../../test/platform.ts';
 import {
   browserAddress,
   openInEditor,
   openInPlace,
+  openPath,
   openTarget,
   projectReference,
 } from './open-path.ts';
+
+vi.mock('@sessionhub/daemon/folders', { spy: true });
 
 const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
@@ -141,6 +146,121 @@ describe('browserAddress', () => {
   });
 });
 
+describe('openPath', () => {
+  const openers = () => ({ editor: vi.fn(), folder: vi.fn(), viewer: vi.fn(), refused: vi.fn() });
+
+  /** A name of the same file that Windows reads as a path on a share. */
+  const onShare = (path: string) =>
+    process.platform === 'win32'
+      ? path.replace(/^(\w):/, (_, drive: string) => `\\\\localhost\\${drive}$`)
+      : `/${path}`;
+
+  it('gives a path on an unrelated share to no opener, and tells the owner why', async () => {
+    for (const local of [file('refused.png'), file('refused.md'), file('refused.exe'), dir]) {
+      const { refused, ...open } = openers();
+      const path = onShare(local);
+      await openPath(path, async () => [dir], { ...open, refused }, 'win32');
+      for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
+      expect(refused).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(path));
+    }
+  });
+
+  it('opens a file on a share that holds a trusted folder', async () => {
+    const open = openers();
+    const path = onShare(file('trusted.png'));
+    await openPath(path, async () => [onShare(dir)], open, 'win32');
+    expect(open.viewer).toHaveBeenCalledExactlyOnceWith(realpathSync(path));
+    expect(open.refused).not.toHaveBeenCalled();
+  });
+
+  it('refuses the path when the daemon answers with an error', async () => {
+    const { refused, ...open } = openers();
+    const fail = () => Promise.reject(new Error('not connected'));
+    await openPath(file('unknown.png'), fail, { ...open, refused }, 'win32');
+    for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('not connected'));
+  });
+
+  it('gives the editor a check that follows its own waits', async () => {
+    const open = openers();
+    const notes = file('swapped.md');
+    open.editor.mockImplementation(async (_path: string, check: () => void) => {
+      expect(check).not.toThrow();
+      vi.mocked(leadsToOtherShare).mockReturnValueOnce(true);
+      check();
+    });
+    await expect(openPath(notes, async () => [dir], open, 'win32')).rejects.toThrow(
+      'on a network share',
+    );
+    expect(vi.mocked(leadsToOtherShare).mock.lastCall).toEqual([
+      realpathSync(notes),
+      [dir],
+      'win32',
+    ]);
+  });
+
+  it('checks the path as it is after the daemon answered', async () => {
+    vi.mocked(leadsToOtherShare).mockClear();
+    const open = openers();
+    const path = join(dir, 'later.png');
+    const trusted = async () => {
+      expect(leadsToOtherShare).not.toHaveBeenCalled();
+      file('later.png');
+      return [dir];
+    };
+    await openPath(path, trusted, open, 'win32');
+    expect(leadsToOtherShare).toHaveBeenCalledOnce();
+    expect(open.viewer).toHaveBeenCalledExactlyOnceWith(realpathSync(path));
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'refuses a folder that became a link to another share during the question',
+    async () => {
+      const { refused, ...open } = openers();
+      const swapped = join(dir, 'swapped');
+      const trusted = async () => {
+        symlinkSync('\\\\other.invalid\\team', swapped, 'dir');
+        return [dir];
+      };
+      await openPath(join(swapped, 'chart.png'), trusted, { ...open, refused });
+      for (const opener of Object.values(open)) expect(opener).not.toHaveBeenCalled();
+      expect(refused).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'refuses a file whose folder became a link to another share before the editor started',
+    async () => {
+      const open = openers();
+      const docs = folder('docs');
+      writeFileSync(join(docs, 'plan.md'), 'plan');
+      open.editor.mockImplementation((_path: string, check: () => void) => {
+        renameSync(docs, join(dir, 'docs-moved'));
+        symlinkSync('\\\\other.invalid\\team', docs, 'dir');
+        check();
+      });
+      await expect(openPath(join(docs, 'plan.md'), async () => [dir], open)).rejects.toThrow(
+        'on a network share',
+      );
+    },
+  );
+
+  it.each(['linux', 'darwin'] as const)('opens without a question on %s', async (platform) => {
+    const open = openers();
+    const trusted = vi.fn(async () => []);
+    const picture = file('plain.png');
+    const notes = file('plain.md');
+    const program = file('plain.exe');
+    for (const path of [picture, notes, program, join(dir, 'gone.png'), 'plain.png'])
+      await openPath(path, trusted, open, platform);
+    expect(open.viewer.mock.calls).toEqual([[realpathSync(picture)]]);
+    expect(open.editor.mock.calls).toEqual([[realpathSync(notes), expect.any(Function)]]);
+    expect(open.folder.mock.calls).toEqual([[realpathSync(program)]]);
+    expect(open.refused).not.toHaveBeenCalled();
+    expect(trusted).not.toHaveBeenCalled();
+  });
+});
+
 describe('openInPlace', () => {
   const openers = () => ({ folder: vi.fn(), editor: vi.fn(), browser: vi.fn(), viewer: vi.fn() });
 
@@ -189,6 +309,19 @@ describe('openInPlace', () => {
     expect(open.browser).not.toHaveBeenCalled();
     expect(open.folder).not.toHaveBeenCalled();
   });
+});
+
+it('does not start the editor when the check after the wait refuses the path', async () => {
+  let ready = false;
+  const pathReady = Promise.resolve().then(() => void (ready = true));
+  const check = () => {
+    expect(ready).toBe(true);
+    throw new Error('refused');
+  };
+  // This editor does not exist, so a start fails with another reason.
+  await expect(
+    openInEditor('no-such-editor {file}', file('checked.md'), pathReady, 1, check),
+  ).rejects.toThrow('refused');
 });
 
 it.skipIf(process.platform === 'win32')(

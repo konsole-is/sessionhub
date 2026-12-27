@@ -19,7 +19,7 @@ import { windowsPathEntries, windowsSearchPath } from './windows.ts';
 
 export { applyConfigChanges } from './config-changes.ts';
 export { answerChallenge, requireProof } from './server-proof.ts';
-export { macProcessInfo, macProcessVariable, watchMacForks } from './macos.ts';
+export { macProcessIds, macProcessInfo, macProcessVariable, watchMacForks } from './macos.ts';
 
 export function availableAgents(
   env: NodeJS.ProcessEnv,
