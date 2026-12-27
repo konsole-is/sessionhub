@@ -682,7 +682,7 @@ export class Daemon {
     ]);
   };
 
-  private recoverReplies(id: string, trigger: 'connect' | 'idle' | number = 'connect') {
+  private recoverReplies(id: string, trigger: 'connect' | 'status' | number = 'connect') {
     const session = this.store.getSession(id);
     if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
     const status = this.sessions.gemini.stopCheck(id)();
@@ -691,17 +691,25 @@ export class Daemon {
       status.taskCount === 0 &&
       !status.toolConfirmationPending &&
       status.transcriptPath === session.transcriptPath;
-    if (trigger === 'idle' && !idle) return;
     let version: string | undefined;
-    if (idle && session.transcriptPath && typeof trigger !== 'number') {
+    if (session.transcriptPath && typeof trigger !== 'number') {
       try {
         const file = statSync(session.transcriptPath, { bigint: true });
-        version = [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join('/');
+        version = [idle, file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join('/');
       } catch {
         this.pendingGeminiReplies.set(id, undefined);
         return;
       }
-      if (trigger === 'idle' && this.pendingGeminiReplies.get(id) === version) return;
+      if (trigger === 'status') {
+        if (this.pendingGeminiReplies.get(id) === version) return;
+        if (
+          !idle &&
+          !this.store
+            .recoveredGeminiReplies(id)
+            .some((r) => !r.withdrawn && r.nextPromptAt === undefined)
+        )
+          return;
+      }
     }
     const stoppedAt = typeof trigger === 'number' ? trigger : undefined;
     const { saved, needsIdle } = recoverGeminiReplies(
@@ -1345,7 +1353,7 @@ export class Daemon {
         if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
         if (status.transcriptPath && status.transcriptPath !== previous)
           this.recoverReplies(sessionId);
-        else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, 'idle');
+        else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, 'status');
         this.sessions.geminiMessages.wake(sessionId);
         return null;
       },

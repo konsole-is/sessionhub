@@ -1457,7 +1457,7 @@ export function recoverGeminiReplies(
       } else if (!previous.stopped && canceledHere)
         result.saved = store.reviseGeminiReply(session.id, previous, null) || result.saved;
       else if (
-        (!latest || stopped || idle) &&
+        (!answer || !latest || stopped || idle) &&
         responseAt !== undefined &&
         (answer || !previous.stopped || responseAt > previous.responseAt)
       )

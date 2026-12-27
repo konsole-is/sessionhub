@@ -7,7 +7,7 @@ import type { PendingComment, Store } from '../store/store.ts';
 import { entryRevision } from '../review/waiting.ts';
 import { noteDelivery } from '../projects/change-notes.ts';
 import { ProjectUpdates } from '../projects/project-updates.ts';
-import { acceptedByGemini, geminiAcceptance, sendToGemini } from './gemini-inbox.ts';
+import { geminiAcceptance, sendToGemini } from './gemini-inbox.ts';
 import { labelled, type MessageLabel } from './message-label.ts';
 
 interface Message {
@@ -150,21 +150,43 @@ export class GeminiQueue {
     return this.read(sessionId).some((message) => message.local?.id === threadId);
   }
 
+  private recordReceipt(id: number, pending: PendingComment | null, at: number | undefined) {
+    const request = ownerRequest(pending);
+    if (!request || at === undefined || !Number.isFinite(at)) return;
+    request.at = at;
+    this.store.setPendingComment(id, request);
+  }
+
   /** A reply can confirm a queued request only after Gemini records that delivery. */
-  canConfirmComment(sessionId: string, commentId: number, pending: PendingComment | null) {
+  confirmFromReply(
+    sessionId: string,
+    commentId: number,
+    pending: PendingComment | null,
+    confirm: () => void,
+  ) {
     const matches = (entry: { id: number; pending: PendingComment | null }) =>
       entry.id === commentId && JSON.stringify(entry.pending) === JSON.stringify(pending);
     const message = this.read(sessionId).find(
       (m) => (m.comment && matches(m.comment)) || m.autoFix?.some(matches),
     );
-    if (!message) return true;
-    const status = this.binding(sessionId);
-    return (
-      message.attempted &&
-      !!status?.transcriptPath &&
-      status.conversationId === message.conversationId &&
-      acceptedByGemini(status.transcriptPath, message.id)
-    );
+    let deliveredAt: number | undefined;
+    if (message) {
+      const status = this.binding(sessionId);
+      if (
+        !message.attempted ||
+        !status?.transcriptPath ||
+        status.conversationId !== message.conversationId
+      )
+        return false;
+      const receipt = geminiAcceptance(status.transcriptPath, message.id);
+      if (!receipt) return false;
+      deliveredAt = receipt.at;
+    }
+    this.store.transaction(() => {
+      this.recordReceipt(commentId, pending, deliveredAt);
+      confirm();
+    });
+    return true;
   }
 
   pendingCi(sessionId: string) {
@@ -674,16 +696,8 @@ export class GeminiQueue {
           }
         } else if (sent) {
           if (message.questionId) this.confirmAnswer(sessionId, message);
-          if (
-            deliveredAt !== undefined &&
-            Number.isFinite(deliveredAt) &&
-            message.comment &&
-            request &&
-            pending()
-          ) {
-            request.at = deliveredAt;
-            this.store.setPendingComment(message.comment.id, request);
-          }
+          if (message.comment && request && pending())
+            this.recordReceipt(message.comment.id, request, deliveredAt);
           if (!listener && message.comment?.pending && pending())
             this.confirmComment?.(message.comment.id, message.comment.pending);
           else options?.onSubmitted?.();

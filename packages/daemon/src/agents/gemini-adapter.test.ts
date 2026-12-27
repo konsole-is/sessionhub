@@ -4010,3 +4010,85 @@ it.each(['public', 'private', 'before idle'])(
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
+
+it.each(['working', 'approval', 'tasks', 'reconnect'])(
+  'withdraws progress during a busy status and waits for idle to save the answer (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    if (mode === 'reconnect') await a.status('fork');
+    const status = {
+      agent_state: mode === 'tasks' ? 'idle' : 'working',
+      task_count: mode === 'tasks' ? 1 : 0,
+      tool_confirmation_pending: mode === 'approval',
+    };
+    writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }]);
+    await a.status('a', status);
+    expect(messages()).toEqual(['Explain.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await a.status('a', status);
+    expect(messages()).toEqual(['Explain.']);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);
+
+it.skipIf(process.platform === 'win32').each(['live', 'restart'])(
+  'uses the Gemini receipt time when a direct reply confirms a comment before the queue (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+    const pending = daemon.threads.create({
+      sessionId: a.id,
+      root: cwd(),
+      path: 'example.ts',
+      fromLine: 1,
+      toLine: 1,
+      body: 'Explain.',
+    });
+    await waitFor(() => send.mock.calls.length === 1);
+    const [{ text, transcriptPath }] = send.mock.calls[0]!;
+    const threadId = daemon.store.threadsOf(a.id)[0]!.id;
+    let client = a;
+    if (mode === 'restart') {
+      const rejected = expect(pending).rejects.toThrow(/Could not confirm delivery/);
+      rpc.close();
+      await daemon.stop();
+      await rejected;
+      await boot();
+      await waitFor(() => !a.session().needsReopen);
+      client = await waitForLaunch(a.id);
+      await client.status('a');
+    }
+    await daemon.sessions.geminiMessages.settle();
+    const at = Date.now() + 1;
+    writeGeminiTurns(
+      transcriptPath,
+      [
+        {
+          type: 'USER_INPUT',
+          source: 'USER_EXPLICIT',
+          content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+        },
+      ],
+      at,
+    );
+    await waitFor(() => Date.now() > at);
+    await daemon.threads.agentReply(a.id, threadId, 'Sent directly.', false);
+    await client.status('a');
+    await daemon.sessions.geminiMessages.settle();
+    if (mode === 'live') await pending;
+    const { messages } = daemon.store.getThread(threadId)!;
+    expect(messages.map((m) => m.body)).toEqual(['Explain.', 'Sent directly.']);
+    expect(messages[0]?.at).toBe(at);
+  },
+);

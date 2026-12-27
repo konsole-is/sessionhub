@@ -874,12 +874,13 @@ export class ThreadService {
     const pending = this.store.pendingComment(commentId);
     if (
       (record || pending) &&
-      this.sessions.geminiMessages.canConfirmComment(sessionId, commentId, pending)
+      this.sessions.geminiMessages.confirmFromReply(
+        sessionId,
+        commentId,
+        pending,
+        record ?? (() => this.confirmComment(commentId, pending!)),
+      )
     ) {
-      this.store.transaction(() => {
-        if (record) record();
-        else this.confirmComment(commentId, pending!);
-      });
       this.stagedComments.delete(commentId);
       thread = this.get(thread.id);
     }
