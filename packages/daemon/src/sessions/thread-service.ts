@@ -890,22 +890,31 @@ export class ThreadService {
       ? thread.messages.find((m) => m.id === message.quoteId)
       : lastHostText(thread.messages, request?.id);
     const session = this.sessions.get(sessionId);
-    let promptAt: number | undefined;
+    const requestId = (message ?? request)?.id;
     const recovered =
       session.agent === 'gemini'
-        ? this.store.recoveredGeminiReplies(sessionId).filter((r) => r.commentId === commentId)
-        : [];
-    if (recovered.length && !this.sessions.gemini.activeTurn(sessionId)?.recordedInput) {
-      const [current] =
-        session.transcriptPath && this.sessions.gemini.ownsTranscript(session)
-          ? geminiTurnsFromEnd(session.transcriptPath)
-          : [];
-      if (current && commentIdOf(current.prompt.text) === commentId) promptAt = current.prompt.at;
-      if (!current) {
-        const requestId = (message ?? request)?.id;
-        promptAt = recovered.findLast(
-          (r) => (r.latest || r.withdrawn) && r.requestId === requestId,
-        )?.promptAt;
+        ? this.store
+            .recoveredGeminiReplies(sessionId)
+            .findLast(
+              (r) =>
+                r.commentId === commentId && r.requestId === requestId && (r.latest || r.withdrawn),
+            )
+        : undefined;
+    let promptAt: number | undefined;
+    if (recovered) {
+      const turn = this.sessions.gemini.activeTurn(sessionId);
+      if (!turn?.recordedInput && !(turn && recovered.stopped)) {
+        const [current] =
+          session.transcriptPath && this.sessions.gemini.ownsTranscript(session)
+            ? geminiTurnsFromEnd(session.transcriptPath)
+            : [];
+        if (
+          !current ||
+          current.prompt.at < recovered.promptAt ||
+          (current.prompt.at === recovered.promptAt &&
+            commentIdOf(current.prompt.text) === commentId)
+        )
+          promptAt = recovered.promptAt;
       }
     }
     return { thread, quote, promptAt, session };

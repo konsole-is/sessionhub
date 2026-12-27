@@ -451,12 +451,13 @@ export class GeminiAdapter {
           typeof payload.lastUserInput === 'string' && isFromOwner(payload.lastUserInput)
             ? payload.lastUserInput
             : undefined;
-        const newPrompt =
-          ((invocation && launch.turn?.sawIdle) ||
-            (input && previous && input !== previous.text)) &&
+        const initial =
           Number(payload.invocationNum ?? 0) === 0 &&
           payload.continuationActive !== true &&
           Number(payload.executionNum ?? 0) === 0;
+        const newPrompt =
+          initial &&
+          ((invocation && launch.turn?.sawIdle) || (input && previous && input !== previous.text));
         if (!launch.turn || newPrompt) {
           if (!launch.turn && event.event === 'PostToolUse') return;
           this.advanceTurn(launch);
@@ -467,7 +468,7 @@ export class GeminiAdapter {
         } else launch.turn.hooksSeen = true;
         if (launch.turn.sawIdle) invalidateIdle(launch);
         launch.turn.sawIdle = false;
-        if (!launch.turn.recordedInput && input) {
+        if (!launch.turn.recordedInput && input && (initial || !launch.turn.reminded)) {
           launch.turn.recordedInput = { text: input, revision };
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
         }

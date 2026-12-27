@@ -3805,3 +3805,69 @@ it.each(['direct', 'transcript'])(
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
+
+it.each([false, true])(
+  'preserves a completed reply when only working status signals the next prompt (private %s)',
+  async (privateReply) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, finalAnswer]);
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    await a.status('a');
+    await a.status('a', { agent_state: 'working' });
+    await daemon.threads.agentReply(
+      a.id,
+      privateReply ? -ownerId : threadId,
+      'More detail.',
+      false,
+    );
+    writeGeminiTurns(file, [
+      prompt,
+      finalAnswer,
+      { ...prompt, content: '<USER_REQUEST>Add detail</USER_REQUEST>' },
+    ]);
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.', 'More detail.']);
+  },
+);
+
+it('keeps one direct answer when a reminder follows a delayed Gemini Stop', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, threadId, text, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, progress]);
+  await hook('a', 'PreInvocation', { lastUserInput: text, invocationNum: 0 });
+  const reminder = await stop('a');
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Investigating.']);
+  await hook('a', 'PreInvocation', {
+    lastUserInput: JSON.parse(reminder!.stdout).reason,
+    invocationNum: 1,
+  });
+  await daemon.threads.agentReply(a.id, threadId, 'Sent directly.', false);
+  await stop('a');
+  expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+});
+
+it('keeps one direct answer when only an older prompt is visible before a delayed Gemini Stop', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  const earlier = { ...prompt, content: '<USER_REQUEST>Earlier</USER_REQUEST>', at: 900 };
+  writeGeminiTurns(file, [earlier, prompt, progress]);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Investigating.']);
+  writeGeminiTurns(file, [earlier]);
+  await daemon.threads.agentReply(a.id, threadId, 'Sent directly.', false);
+  writeGeminiTurns(file, [earlier, prompt, progress, finalAnswer]);
+  await a.status('a');
+  await stop('a');
+  expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+});
