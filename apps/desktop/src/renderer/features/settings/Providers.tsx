@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { AgentConfig } from '@sessionhub/protocol';
+import { startsMoreThanAgent, type AgentConfig } from '@sessionhub/protocol';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -112,6 +112,11 @@ export function Providers({ config, save, errors }: SectionProps) {
   );
 }
 
+const warnAboutCommand = (command: string) =>
+  startsMoreThanAgent(command)
+    ? 'This command does more than start the agent, so sessionhub can miss that the agent needs you.'
+    : undefined;
+
 function Provider({
   agent,
   settings,
@@ -171,6 +176,8 @@ function Provider({
         <TextSetting
           explicitSave
           label="Start command"
+          hint="Start the agent directly. Pipes and wrapper scripts can hide its state from sessionhub."
+          warn={warnAboutCommand}
           value={settings.command}
           error={errors.command}
           onSave={(command) => setAgent('command', (value) => ({ ...value, command }))}
@@ -179,6 +186,7 @@ function Provider({
           explicitSave
           label="Resume command"
           hint="{id} is the session id of the agent. Leave it empty when the agent cannot resume."
+          warn={warnAboutCommand}
           value={settings.resume ?? ''}
           error={errors.resume}
           onSave={(resume) =>

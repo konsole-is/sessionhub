@@ -286,6 +286,25 @@ describe('SettingsView', () => {
     expect(screen.getByRole('textbox', { name: 'Start command' })).toHaveValue('claud');
   });
 
+  it.each(['Start command', 'Resume command'])(
+    'warns while the %s starts more than the agent, and still saves it',
+    async (label) => {
+      const { user, saveConfig } = setup();
+      await openSection(user, 'Agents');
+      await user.click(screen.getByRole('button', { name: 'claude' }));
+      const command = screen.getByRole('textbox', { name: label });
+      expect(command).not.toHaveAccessibleDescription(/does more than start the agent/);
+      await user.type(command, ' | less');
+      expect(command).toHaveAccessibleDescription(/does more than start the agent/);
+      await user.click(screen.getByRole('button', { name: `Save ${label}` }));
+      const { claude } = savedConfig(saveConfig).agents;
+      expect(label === 'Start command' ? claude!.command : claude!.resume).toMatch(/ \| less$/);
+      await user.clear(command);
+      await user.type(command, 'claude');
+      expect(command).not.toHaveAccessibleDescription(/does more than start the agent/);
+    },
+  );
+
   it('saves an added agent and a changed default agent', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Agents');

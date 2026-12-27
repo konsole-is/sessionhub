@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest';
-import { addAgentArguments, bashCommands, claudeCommand, codexCommand } from './agent-command.ts';
+import {
+  addAgentArguments,
+  bashCommands,
+  claudeCommand,
+  codexCommand,
+  startsMoreThanAgent,
+} from './agent-command.ts';
 
 it('keeps shell separators in arguments and skips comments between commands', () => {
   expect(
@@ -136,4 +142,22 @@ it('keeps a Bash overwrite redirect attached to its target', () => {
   expect(addAgentArguments('codex 2>| log; echo', ' --new', 'bash')).toBe(
     'codex 2>| log --new ; echo',
   );
+});
+
+it.each([
+  ['claude', false],
+  ['', false],
+  ['FOO=1 claude --model opus;', false],
+  ["claude 'a | b && c' >log 2>&1", false],
+  ['& "C:\\Tools\\claude.exe" --verbose', false],
+  ['claude --resume {id}', false],
+  ['claude | less', true],
+  ['claude |& tee log', true],
+  ['claude &', true],
+  ['cd app && claude', true],
+  ['claude || codex', true],
+  ['claude; echo done', true],
+  ['cd app\nclaude', true],
+])('tells if the command %j starts more than the agent: %s', (command, more) => {
+  expect(startsMoreThanAgent(command)).toBe(more);
 });

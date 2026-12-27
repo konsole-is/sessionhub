@@ -425,6 +425,12 @@
   line-height: 1.45;
 }
 
+.warning {
+  color: var(--attention-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
 .error {
   color: var(--danger-text);
   font-size: var(--text-sm);
