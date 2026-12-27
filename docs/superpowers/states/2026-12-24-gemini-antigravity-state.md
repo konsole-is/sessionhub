@@ -31,6 +31,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    | #492                          | self-merged |
 | #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    | #493                          | self-merged |
 | #504  | fix/gemini-antigravity--integration-guards   | ../gemini-antigravity--integration-guards  | #505                          | self-merged |
+| #508  | fix/gemini-antigravity--session-status       | ../gemini-antigravity--session-status      | #509                          | self-merged |
 
 ## Contracts
 
@@ -76,9 +77,15 @@ Integration review round 1 against af34b0cb found five defects. None were declin
 
 The follow-up #505 merged into the feature branch at dbb24a33 after all 12 checks passed on 1a2ed309. It covers the five findings from round 1. Issue #504 is closed.
 
+Integration review round 2 on a241830f against af34b0cb found four issues. None were declined. #508 covers an unavailable Retry, idle activity after a missed Stop, answers confirmed across a disconnect and transcript replies after a restart. Keep the existing safety check from #493 that prevents starting another conversation when the first client reports no ID.
+
+The follow-up #509 merged at c7e479eb after Copilot recommended approval and all 12 checks passed on 0365c681. It covers the four findings from round 2. Issue #508 is closed. A separate session is investigating the desktop tour timeout that passed on rerun.
+
+The integration checkout now includes main at f969b906. The merge retains the launch notice for agents that never report, the Claude permission checks and the Gemini transcript and reconnect checks.
+
 ## Pending snapshot
 
-1. Repeat the integration checkpoint and local review against main at af34b0cb.
+1. Repeat the integration checkpoint and local review against main at f969b906.
 2. Open the integration PR and leave the final merge to the owner.
 
 ## Resume checklist
