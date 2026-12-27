@@ -477,7 +477,12 @@ it.each(['USER_CANCELED', 'ERROR', 'idle before cancellation', 'private reply'])
       await a.status('a', { agent_state: 'working' });
       await a.status('a');
     }
-    await stop('a', { terminationReason: mode === 'ERROR' ? 'ERROR' : 'USER_CANCELED' });
+    await hook(
+      'a',
+      'Stop',
+      { terminationReason: mode === 'ERROR' ? 'ERROR' : 'USER_CANCELED' },
+      1101,
+    );
     await a.status('fork');
     await a.status('a');
     expect(messages()).toEqual(['Explain.']);
@@ -2323,6 +2328,7 @@ it('rejects a completion when the visible client disappears after turn validatio
   const a = await start();
   await a.status('a');
   await invoke('a');
+  await call('a', 'end_turn', completionReport);
   const gemini = daemon.sessions.gemini;
   const launch = gemini.current(a.id)!;
   const current = vi
@@ -2330,13 +2336,17 @@ it('rejects a completion when the visible client disappears after turn validatio
     .mockReturnValueOnce(launch)
     .mockReturnValue(undefined);
   try {
-    await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
+    await expect(
+      call('a', 'end_turn', { ...completionReport, summary: 'Later report' }),
+    ).rejects.toMatchObject({
       code: 'invalid',
     });
     expect(a.session().done).toBeNull();
   } finally {
     current.mockRestore();
   }
+  await stop('a');
+  expect(a.session().done?.summary).toBe('Finished');
 });
 
 it('rejects a completion check when the Gemini terminal exits while Git runs', async () => {
@@ -3159,3 +3169,52 @@ it.skipIf(process.platform === 'win32').each([
     expect(a.session().state).toBe('idle');
   }
 });
+
+it('preserves a completed reply when the next prompt is only partially written', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, finalAnswer]);
+  await stop('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  daemon.store.updateThread(threadId, { resolved: true });
+  writeFileSync(file, '{"ty', { flag: 'a' });
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  writeGeminiTurns(file, [
+    prompt,
+    finalAnswer,
+    { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>' },
+  ]);
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+});
+
+it.each(['replacement', 'missing', 'no path'])(
+  'does not recover a progress update when cancellation precedes transcript access (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a', mode === 'no path' ? { transcript_path: null } : {});
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, mode === 'replacement' ? 'replacement.jsonl' : 'a.jsonl');
+    const cancel = () => hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1101);
+    if (mode === 'replacement') {
+      writeFileSync(join(home, 'a.jsonl'), '');
+      writeGeminiTurns(file, [prompt, progress]);
+      await delayRefresh(() => a.status('a', { transcript_path: file }), cancel);
+    } else {
+      await a.status('fork');
+      await cancel();
+      writeGeminiTurns(file, [prompt, progress]);
+    }
+    await a.status('a', { transcript_path: file });
+    expect(a.session().transcriptPath).toBe(file);
+    expect(messages()).toEqual(['Explain.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+    writeGeminiTurns(file, [prompt, progress, prompt, finalAnswer]);
+    await a.status('fork');
+    await a.status('a', { transcript_path: file });
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  },
+);

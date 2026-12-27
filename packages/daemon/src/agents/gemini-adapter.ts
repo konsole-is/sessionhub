@@ -414,7 +414,8 @@ export class GeminiAdapter {
       (payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR');
     if (canceled) {
       const session = this.store.findSessionByAgentId('gemini', rootConversationId);
-      if (session && this.ownsTranscript(session)) cancelReply(session, at);
+      if (session && (!session.transcriptPath || this.ownsTranscript(session)))
+        cancelReply(session, at);
     }
     const revision = ++this.revision;
     let launch = await this.waitFor(rootConversationId, conversationId);

@@ -72,22 +72,31 @@ export function* geminiTurnsFromEnd(file: string) {
   let latest = true;
   let answer: TranscriptMessage | undefined;
   let interrupted = false;
+  let incomplete = false;
+  let nextPromptAt = Infinity;
   for (const line of matchingLinesFromEnd(file, Number.MAX_SAFE_INTEGER, '{')) {
     let entry: RawEntry;
     try {
       entry = JSON.parse(line.toString('utf8'));
     } catch {
-      answer = undefined;
-      interrupted = true;
+      incomplete = true;
       continue;
     }
     if (!entry || typeof entry !== 'object') continue;
     const message = geminiMessage(entry);
     if (entry.type === 'USER_INPUT' && entry.source === 'USER_EXPLICIT') {
       if (message) {
-        yield { prompt: message, answer, latest, interrupted: interrupted && !answer };
+        yield {
+          prompt: message,
+          nextPromptAt,
+          answer: incomplete ? undefined : answer,
+          latest,
+          interrupted: !incomplete && interrupted && !answer,
+        };
+        nextPromptAt = message.at;
         latest = false;
       }
+      incomplete = false;
       answer = undefined;
       interrupted = false;
     } else if (entry.type === 'PLANNER_RESPONSE' && entry.status !== 'DONE') {

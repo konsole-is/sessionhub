@@ -1877,6 +1877,16 @@ export class Store {
       .run(threadId, messageId);
   }
 
+  geminiCancellations(sessionId: string) {
+    return json<number[]>(this.value('gemini-canceled:' + sessionId), []);
+  }
+
+  recordGeminiCancellation(sessionId: string, at: number) {
+    const times = this.geminiCancellations(sessionId);
+    if (!times.includes(at))
+      this.setValue('gemini-canceled:' + sessionId, JSON.stringify([...times, at]));
+  }
+
   recoveredGeminiReplies(sessionId: string) {
     return json<RecoveredGeminiReply[]>(this.value('gemini-replies:' + sessionId), []);
   }
