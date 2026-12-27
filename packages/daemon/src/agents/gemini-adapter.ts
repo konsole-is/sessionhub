@@ -46,7 +46,8 @@ interface Launch {
   activitySinceIdle?: boolean;
   instructed?: boolean;
   turn?: {
-    reminded: boolean;
+    reminder?: 'pending' | 'continued';
+    earlierPrompts?: Set<number>;
     hooksSeen: boolean;
     statusStartRevision?: number;
     recordedInput?: { text: string; revision: number };
@@ -243,9 +244,14 @@ export class GeminiAdapter {
       if (launch.turn) launch.turn.sawIdle = true;
       else launch.activitySinceIdle = false;
     }
-    if (newWork) {
-      launch.turn = { reminded: false, hooksSeen: false };
-      if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
+    if (newWork && launch.turn?.reminder !== 'pending') {
+      launch.turn = { hooksSeen: false };
+      if (!firstStatus) {
+        launch.turn.statusStartRevision = ++this.revision;
+        launch.turn.earlierPrompts = new Set(
+          this.store.recoveredGeminiReplies(id).map((reply) => reply.promptAt),
+        );
+      }
       resetTurn(id, Date.now());
       patch.done = null;
     }
@@ -462,13 +468,14 @@ export class GeminiAdapter {
           if (!launch.turn && event.event === 'PostToolUse') return;
           this.advanceTurn(launch);
           launch.activitySinceIdle = true;
-          launch.turn = { reminded: false, hooksSeen: true };
+          launch.turn = { hooksSeen: true };
           resetTurn(id, at);
           patch.done = null;
         } else launch.turn.hooksSeen = true;
         if (launch.turn.sawIdle) invalidateIdle(launch);
         launch.turn.sawIdle = false;
-        if (!launch.turn.recordedInput && input && (initial || !launch.turn.reminded)) {
+        if (launch.turn.reminder === 'pending' && !initial) launch.turn.reminder = 'continued';
+        if (!launch.turn.recordedInput && input && (initial || !launch.turn.reminder)) {
           launch.turn.recordedInput = { text: input, revision };
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
         }

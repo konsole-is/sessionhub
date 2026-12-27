@@ -845,7 +845,7 @@ export class Daemon {
     this.pendingStops.set(session.id, event);
     try {
       const again = gemini
-        ? gemini.turn?.reminded ||
+        ? gemini.turn?.reminder !== undefined ||
           event.payload.continuationActive === true ||
           Number(event.payload.executionNum) > 0
         : event.payload.stop_hook_active === true;
@@ -891,7 +891,7 @@ export class Daemon {
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
-        if (gemini?.turn) gemini.turn.reminded = true;
+        if (gemini?.turn) gemini.turn.reminder = 'pending';
         else this.claude.recordBlockedStop(session.id, event.at);
         if (turn?.id) this.toolTurns.set(session.id, { id: turn.id, tools: new Set() });
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
