@@ -4411,3 +4411,26 @@ it.each([false, true])(
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
+
+it.each(['filled in', 'shortened'])(
+  'uses the newest known prompt boundary for a delayed cancellation when history is %s',
+  async (change) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    const middle = { ...prompt, content: '<USER_REQUEST>Follow-up</USER_REQUEST>', at: 1200 };
+    const next = { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1400 };
+    writeGeminiTurns(file, [prompt, finalAnswer, next]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    daemon.store.updateThread(threadId, { resolved: true });
+    const filled = change === 'filled in';
+    writeGeminiTurns(file, filled ? [prompt, finalAnswer, middle, next] : [prompt, finalAnswer]);
+    await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, filled ? 1300 : 1500);
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  },
+);

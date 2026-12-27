@@ -1364,19 +1364,20 @@ export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedA
       r.promptAt <= stoppedAt &&
       stoppedAt < r.nextPromptAt,
   );
-  if (earlier) return store.reviseGeminiReply(session.id, earlier, null);
   for (const { prompt } of geminiTurnsFromEnd(session.transcriptPath)) {
     if (prompt.at > stoppedAt) continue;
+    if (earlier && prompt.at < earlier.promptAt) break;
     const id = commentIdOf(prompt.text);
     const reply = replies.find((r) => r.commentId === id && r.promptAt === prompt.at);
     return (
       !!reply &&
       !reply.withdrawn &&
       !reply.stopped &&
+      (reply.nextPromptAt === undefined || stoppedAt < reply.nextPromptAt) &&
       store.reviseGeminiReply(session.id, reply, null)
     );
   }
-  return false;
+  return !!earlier && store.reviseGeminiReply(session.id, earlier, null);
 }
 
 /** Only a verified idle conversation can confirm the newest reply in an owned Gemini transcript. */
