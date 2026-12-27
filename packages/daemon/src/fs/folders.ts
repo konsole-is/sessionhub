@@ -85,16 +85,23 @@ export function leadsToOtherShare(
   if (platform !== 'win32') return false;
   const rootOf = (name: string) => win32.parse(plainShareName(name)).root;
   const known = new Set(folders.map((folder) => rootOf(folder).toLowerCase()));
-  let current = plainShareName(path);
+  let current = path;
   for (let links = 0; links <= MAX_LINKS; links++) {
+    if (DOTS_IN_LONG_NAME.test(current)) return true;
     const root = rootOf(current);
     if (root.startsWith('\\\\') && !known.has(root.toLowerCase())) return true;
-    const next = followFirstLink(current, root, readLink);
+    const next = followFirstLink(win32.resolve(current), readLink);
     if (next === null) return false;
-    current = plainShareName(next);
+    current = next;
   }
   return true;
 }
+
+/**
+ * A `.` or `..` in a name that starts with `\\?\` or `\\.\`. Windows and Node.js do not agree on
+ * the server that such a name leads to.
+ */
+const DOTS_IN_LONG_NAME = /^[\\/]{2}[?.][\\/](?:.*[\\/])?\.{1,2}(?:[\\/]|$)/s;
 
 /**
  * The full Windows path `path`, with a share as `\\server\share`. Node.js gives every
@@ -105,20 +112,21 @@ function plainShareName(path: string): string {
   return win32.resolve(full.replace(/^\\\\[?.]\\UNC\\(?=[^\\]+\\[^\\]+)/i, '\\\\'));
 }
 
-/** The Windows path `path` with its first symlink replaced by the target, or null without one. */
-function followFirstLink(
-  path: string,
-  root: string,
-  readLink: (path: string) => string | null,
-): string | null {
+/**
+ * The full Windows path `path` with its first symlink replaced by the target, or null without
+ * one. A target with DOTS_IN_LONG_NAME comes back alone, as it is.
+ */
+function followFirstLink(path: string, readLink: (path: string) => string | null): string | null {
+  const { root } = win32.parse(path);
   const names = path.slice(root.length).split('\\').filter(Boolean);
   let folder = root;
   for (const [index, name] of names.entries()) {
     const entry = win32.join(folder, name);
-    const target = readLink(entry);
-    if (target !== null) {
-      // `resolve` takes `\??\` for a folder of the drive, and `\\?\` for a root of its own.
-      const full = win32.resolve(folder, target.replace(/^\\\?\?\\/, '\\\\?\\'));
+    // `resolve` takes `\??\` for a folder of the drive, and `\\?\` for a root of its own.
+    const target = readLink(entry)?.replace(/^\\\?\?\\/, '\\\\?\\');
+    if (target !== undefined) {
+      if (DOTS_IN_LONG_NAME.test(target)) return target;
+      const full = win32.resolve(folder, target);
       // Not `resolve`, which takes a name such as `D:stream` for a path on another drive.
       return win32.join(full, ...names.slice(index + 1));
     }

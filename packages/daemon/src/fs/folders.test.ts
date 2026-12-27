@@ -79,7 +79,10 @@ describe('leadsToOtherShare', () => {
     (prefix) => {
       const trusted = [`${prefix}files\\team\\copies`];
       const links: Record<string, string> = {
-        '\\\\files\\team\\copies\\alias': `${prefix}other\\team`,
+        [`${prefix}files\\team\\copies\\alias`]: `${prefix}other\\team`,
+        [`${prefix}files\\team\\copies\\up`]: '..\\..\\..\\other\\team',
+        [`${prefix}files\\team\\copies\\near`]: '..\\src',
+        [`${prefix}files\\team\\copies\\dots`]: `${prefix}other\\team\\..\\..\\files\\team`,
       };
       const leadsAway = (path: string) =>
         leadsToOtherShare(path, trusted, 'win32', (name) => links[name] ?? null);
@@ -88,9 +91,30 @@ describe('leadsToOtherShare', () => {
       expect(leadsAway(`${prefix}other\\team\\a.md`)).toBe(true);
       expect(leadsAway(`${prefix}files\\private\\a.md`)).toBe(true);
       expect(leadsAway(`${prefix}files\\team\\copies\\alias\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}files\\team\\copies\\up\\a.md`)).toBe(true);
+      expect(leadsAway(`${prefix}files\\team\\copies\\near\\a.md`)).toBe(false);
+      expect(leadsAway(`${prefix}files\\team\\copies\\dots\\a.md`)).toBe(true);
       expect(leadsAway(`${prefix}other`)).toBe(true);
     },
   );
+
+  it.each([
+    '\\\\?\\UNC\\other\\team\\..\\..\\files\\team\\a.md',
+    '\\\\?\\UNC\\files\\team\\..\\..\\other\\team\\a.md',
+    '\\\\.\\UNC\\other\\team\\..\\..\\files\\team\\a.md',
+    '//?/UNC/other/team/../../files/team/a.md',
+    '\\\\?\\UNC\\.\\files\\team\\a.md',
+  ])('holds for the long name %s, which has more than one reading, and reads nothing', (path) => {
+    const read: string[] = [];
+    const readLink = (name: string) => (read.push(name), null);
+    expect(leadsToOtherShare(path, folders, 'win32', readLink)).toBe(true);
+    expect(read).toEqual([]);
+  });
+
+  it('does not hold for a usual name with dots on a share that holds a folder', () => {
+    expect(leads('\\\\files\\team\\MyRepository\\..\\a.b\\..c.md')).toBe(false);
+    expect(leads('\\\\?\\UNC\\files\\team\\MyRepository\\.git\\..c.md')).toBe(false);
+  });
 
   it('holds for a link to another share, and does not look at anything on that share', () => {
     const links: Record<string, string> = {
