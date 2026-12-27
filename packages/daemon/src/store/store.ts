@@ -42,6 +42,7 @@ import type {
 } from '@sessionhub/protocol';
 import type { ProjectEvent, ProjectEventBody, ProjectState } from '../projects/project-events.ts';
 import { json, type Database } from './db.ts';
+import { TableCache, type RowSource } from './table-cache.ts';
 
 type Row = Record<string, unknown>;
 
@@ -298,6 +299,21 @@ function toReview(row: Row): ReviewRecord {
   };
 }
 
+function toHostItem(row: Row): HostItemRecord {
+  return {
+    key: row.key as string,
+    kind: (row.kind as 'pr' | 'issue' | null) ?? null,
+    title: row.title as string,
+    detail: json<PullRequestDetail | IssueDetail | null>(row.detail, null),
+    fetchedAt: (row.fetched_at as number | null) ?? null,
+    error: str(row.error),
+    missingAt: (row.missing_at as number | null) ?? null,
+    seenOpen: row.seen_open === 1,
+    finalReads: row.final_reads as number,
+    baselined: row.baselined === 1,
+  };
+}
+
 function toReviewComment(row: Row): ReviewCommentRecord {
   return {
     id: row.id as number,
@@ -327,6 +343,18 @@ const SESSION_ROWS = `SELECT s.*, r.slug AS review_slug, r.number AS review_numb
   r.title AS review_title, r.author AS review_author, ps.project_id AS project_id
   FROM sessions s LEFT JOIN reviews r ON r.session_id = s.id
   LEFT JOIN project_sessions ps ON ps.session_id = s.id`;
+
+const SESSIONS: RowSource = {
+  select: SESSION_ROWS,
+  key: 's.id',
+  tables: ['sessions', 'reviews', 'project_sessions'],
+};
+
+const HOST_ITEMS: RowSource = {
+  select: 'SELECT * FROM host_items',
+  key: 'key',
+  tables: ['host_items'],
+};
 
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
@@ -478,11 +506,23 @@ const MAX_DEPTH = 50;
 /** All reads and writes of the database. Only the daemon opens it. */
 export class Store {
   readonly db: Database;
+  private readonly cache: TableCache;
   /** How many calls of `transaction` run now, one inside the other. */
   private depth = 0;
 
   constructor(db: Database) {
     this.db = db;
+    this.cache = new TableCache(db, {
+      sessions: 'id',
+      reviews: 'session_id',
+      project_sessions: 'session_id',
+      host_items: 'key',
+      host_item_marks: 'key',
+      host_fixes: 'key',
+      host_sends: 'key',
+      host_questions: 'key',
+      host_discussions: 'key',
+    });
   }
 
   /**
@@ -501,6 +541,7 @@ export class Store {
       return result;
     } catch (error) {
       this.db.exec(level === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
+      this.cache.clear();
       throw error;
     } finally {
       this.depth = level;
@@ -553,8 +594,10 @@ export class Store {
     return row ? toSession(row) : null;
   }
 
+  /** All sessions, oldest first. The records are frozen. */
   listSessions(): SessionRecord[] {
-    return (this.db.prepare(`${SESSION_ROWS} ORDER BY s.created_at`).all() as Row[]).map(toSession);
+    const sessions = [...this.cache.rows(SESSIONS, toSession).values()];
+    return sessions.sort((a, b) => a.createdAt - b.createdAt);
   }
 
   /** Prompts that need the owner. Git sends its own alerts for review feedback. */
@@ -956,25 +999,9 @@ export class Store {
 
   // Code host items
 
-  hostItems(): Map<string, HostItemRecord> {
-    const rows = this.db.prepare('SELECT * FROM host_items').all() as Row[];
-    return new Map(
-      rows.map((row) => [
-        row.key as string,
-        {
-          key: row.key as string,
-          kind: (row.kind as 'pr' | 'issue' | null) ?? null,
-          title: row.title as string,
-          detail: json<PullRequestDetail | IssueDetail | null>(row.detail, null),
-          fetchedAt: (row.fetched_at as number | null) ?? null,
-          error: str(row.error),
-          missingAt: (row.missing_at as number | null) ?? null,
-          seenOpen: row.seen_open === 1,
-          finalReads: row.final_reads as number,
-          baselined: row.baselined === 1,
-        },
-      ]),
-    );
+  /** The items by key. The records are frozen. */
+  hostItems(): ReadonlyMap<string, HostItemRecord> {
+    return this.cache.rows(HOST_ITEMS, toHostItem);
   }
 
   /**
@@ -1039,24 +1066,26 @@ export class Store {
   }
 
   /** The fixes of every item, by item key. */
-  hostFixes(): Map<string, HostFix[]> {
-    const fixes = new Map<string, HostFix[]>();
-    for (const row of this.db
-      .prepare('SELECT * FROM host_fixes ORDER BY fixed_at')
-      .all() as Row[]) {
-      const key = row.key as string;
-      fixes.set(key, [
-        ...(fixes.get(key) ?? []),
-        {
-          entryId: row.entry_id as string,
-          threadId: (row.thread_id as string | null) ?? null,
-          fixedAt: row.fixed_at as number,
-          reviewedAt: (row.reviewed_at as number | null) ?? null,
-          reopenedAt: (row.reopened_at as number | null) ?? null,
-        },
-      ]);
-    }
-    return fixes;
+  hostFixes(): ReadonlyMap<string, readonly HostFix[]> {
+    return this.cache.read('host_fixes', 'hostFixes', () => {
+      const fixes = new Map<string, HostFix[]>();
+      for (const row of this.db
+        .prepare('SELECT * FROM host_fixes ORDER BY fixed_at')
+        .all() as Row[]) {
+        const key = row.key as string;
+        fixes.set(key, [
+          ...(fixes.get(key) ?? []),
+          {
+            entryId: row.entry_id as string,
+            threadId: (row.thread_id as string | null) ?? null,
+            fixedAt: row.fixed_at as number,
+            reviewedAt: (row.reviewed_at as number | null) ?? null,
+            reopenedAt: (row.reopened_at as number | null) ?? null,
+          },
+        ]);
+      }
+      return fixes;
+    });
   }
 
   /** Replaces the description in the last read of the item `key`, after the owner saved it. */
@@ -1141,14 +1170,16 @@ export class Store {
    * The ids of the entries that auto-fix sent, by item key; with `skipped`, also those that
    * waited when auto-fix was turned on.
    */
-  hostSends(skipped = false): Map<string, Set<string>> {
-    const sends = new Map<string, Set<string>>();
-    const sql = `SELECT key, entry_id FROM host_sends${skipped ? '' : ' WHERE skipped = 0'}`;
-    for (const row of this.db.prepare(sql).all() as Row[]) {
-      const key = row.key as string;
-      sends.set(key, (sends.get(key) ?? new Set()).add(row.entry_id as string));
-    }
-    return sends;
+  hostSends(skipped = false): ReadonlyMap<string, ReadonlySet<string>> {
+    return this.cache.read('host_sends', `hostSends ${skipped}`, () => {
+      const sends = new Map<string, Set<string>>();
+      const sql = `SELECT key, entry_id FROM host_sends${skipped ? '' : ' WHERE skipped = 0'}`;
+      for (const row of this.db.prepare(sql).all() as Row[]) {
+        const key = row.key as string;
+        sends.set(key, (sends.get(key) ?? new Set()).add(row.entry_id as string));
+      }
+      return sends;
+    });
   }
 
   /** The ref is a review thread, comment or review id, or "conflict". */
@@ -1159,16 +1190,21 @@ export class Store {
   }
 
   hasDiscussion(key: string, ref: string): boolean {
-    return !!this.db
-      .prepare('SELECT 1 FROM host_discussions WHERE key = ? AND ref = ?')
-      .get(key, ref);
+    return this.hostDiscussions().get(key)?.has(ref) ?? false;
   }
 
-  discussions(key: string): Map<string, number> {
-    const rows = this.db
-      .prepare('SELECT ref, opened_at FROM host_discussions WHERE key = ?')
-      .all(key) as Row[];
-    return new Map(rows.map((row) => [row.ref as string, row.opened_at as number]));
+  /** The time each open discussion started, by item key and then by ref. */
+  hostDiscussions(): ReadonlyMap<string, ReadonlyMap<string, number>> {
+    return this.cache.read('host_discussions', 'hostDiscussions', () => {
+      const discussions = new Map<string, Map<string, number>>();
+      for (const row of this.db.prepare('SELECT * FROM host_discussions').all() as Row[]) {
+        const key = row.key as string;
+        const item = discussions.get(key) ?? new Map<string, number>();
+        item.set(row.ref as string, row.opened_at as number);
+        discussions.set(key, item);
+      }
+      return discussions;
+    });
   }
 
   clearConflictMark(key: string): void {
@@ -1251,24 +1287,26 @@ export class Store {
   }
 
   /** The open and closed questions whose asker is known, by item key and then by ref. */
-  answerableQuestions(): Map<string, Map<string, AnswerableQuestion>> {
-    const questions = new Map<string, Map<string, AnswerableQuestion>>();
-    // A question from before the column can be private, so its answer must not start a fix.
-    for (const row of this.db
-      .prepare('SELECT * FROM host_questions WHERE session_id IS NOT NULL')
-      .all() as Row[]) {
-      const key = row.key as string;
-      const item = questions.get(key) ?? new Map<string, AnswerableQuestion>();
-      item.set(row.ref as string, {
-        text: row.question as string,
-        sessionId: row.session_id as string,
-        privateId: (row.comment_id as number) < 0 ? (row.comment_id as number) : null,
-        from: (row.answers_from ?? row.asked_at) as number,
-        closedAt: (row.closed_at as number | null) ?? null,
-      });
-      questions.set(key, item);
-    }
-    return questions;
+  answerableQuestions(): ReadonlyMap<string, ReadonlyMap<string, AnswerableQuestion>> {
+    return this.cache.read('host_questions', 'answerableQuestions', () => {
+      const questions = new Map<string, Map<string, AnswerableQuestion>>();
+      // A question from before the column can be private, so its answer must not start a fix.
+      for (const row of this.db
+        .prepare('SELECT * FROM host_questions WHERE session_id IS NOT NULL')
+        .all() as Row[]) {
+        const key = row.key as string;
+        const item = questions.get(key) ?? new Map<string, AnswerableQuestion>();
+        item.set(row.ref as string, {
+          text: row.question as string,
+          sessionId: row.session_id as string,
+          privateId: (row.comment_id as number) < 0 ? (row.comment_id as number) : null,
+          from: (row.answers_from ?? row.asked_at) as number,
+          closedAt: (row.closed_at as number | null) ?? null,
+        });
+        questions.set(key, item);
+      }
+      return questions;
+    });
   }
 
   clearHostQuestion(key: string, ref: string): void {
@@ -1276,17 +1314,19 @@ export class Store {
   }
 
   /** The open questions of the sessions, by item key and then by ref. */
-  hostQuestions(): Map<string, Map<string, { text: string; at: number }>> {
-    const questions = new Map<string, Map<string, { text: string; at: number }>>();
-    for (const row of this.db
-      .prepare('SELECT * FROM host_questions WHERE closed_at IS NULL')
-      .all() as Row[]) {
-      const key = row.key as string;
-      const item = questions.get(key) ?? new Map<string, { text: string; at: number }>();
-      item.set(row.ref as string, { text: row.question as string, at: row.asked_at as number });
-      questions.set(key, item);
-    }
-    return questions;
+  hostQuestions(): ReadonlyMap<string, ReadonlyMap<string, { text: string; at: number }>> {
+    return this.cache.read('host_questions', 'hostQuestions', () => {
+      const questions = new Map<string, Map<string, { text: string; at: number }>>();
+      for (const row of this.db
+        .prepare('SELECT * FROM host_questions WHERE closed_at IS NULL')
+        .all() as Row[]) {
+        const key = row.key as string;
+        const item = questions.get(key) ?? new Map<string, { text: string; at: number }>();
+        item.set(row.ref as string, { text: row.question as string, at: row.asked_at as number });
+        questions.set(key, item);
+      }
+      return questions;
+    });
   }
 
   /** Records the alerts `ids` of the item `key` as sent. */
@@ -1457,15 +1497,17 @@ export class Store {
   }
 
   /** The owner's read marks of every item: by item key, the time each id was read. */
-  hostItemMarks(): Map<string, Map<string, number>> {
-    const marks = new Map<string, Map<string, number>>();
-    for (const row of this.db.prepare('SELECT * FROM host_item_marks').all() as Row[]) {
-      const key = row.key as string;
-      const item = marks.get(key) ?? new Map<string, number>();
-      item.set(row.entry_id as string, row.read_at as number);
-      marks.set(key, item);
-    }
-    return marks;
+  hostItemMarks(): ReadonlyMap<string, ReadonlyMap<string, number>> {
+    return this.cache.read('host_item_marks', 'hostItemMarks', () => {
+      const marks = new Map<string, Map<string, number>>();
+      for (const row of this.db.prepare('SELECT * FROM host_item_marks').all() as Row[]) {
+        const key = row.key as string;
+        const item = marks.get(key) ?? new Map<string, number>();
+        item.set(row.entry_id as string, row.read_at as number);
+        marks.set(key, item);
+      }
+      return marks;
+    });
   }
 
   // Explanations

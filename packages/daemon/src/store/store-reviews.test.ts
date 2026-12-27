@@ -288,7 +288,7 @@ it('keeps only pending questions as open discussions across an upgrade and resta
     old.markHostItemRead('pr', ['closed', 'last'], 11);
     old.db.close();
     const upgraded = new Store(openDatabase(file));
-    expect(upgraded.discussions('pr')).toEqual(new Map([['pending', 10]]));
+    expect(upgraded.hostDiscussions().get('pr')).toEqual(new Map([['pending', 10]]));
     upgraded.clearHostQuestion('pr', 'pending');
     upgraded.db.close();
     const restarted = new Store(openDatabase(file));
