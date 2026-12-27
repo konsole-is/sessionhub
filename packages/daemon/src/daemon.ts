@@ -85,8 +85,8 @@ async function processesByPid(): Promise<Map<number, ProcessRow>> {
 
 /** How often the daemon reads hook events that hooks spooled while it was busy. */
 const SPOOL_DRAIN_MS = 30_000;
-/** How often the daemon looks for waits on outside work that ran out. */
-const WAIT_CHECK_MS = 60_000;
+/** How often the daemon looks for waits on outside work and starts of agents that ran out of time. */
+const WAIT_CHECK_MS = 10_000;
 /** The number of hook event ids that the daemon remembers. */
 const HANDLED_HOOKS_KEPT = 1000;
 
@@ -120,8 +120,6 @@ export interface DaemonOptions {
   readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
   /** How long the reminder at the end of a turn may take. Tests on a busy computer raise it. */
   reminderTimeoutMs?: number;
-  /** How long an agent has to report after its start. Tests make it short. */
-  startReportMs?: number;
 }
 
 /** Builds every service of the daemon and serves them on the socket. */
@@ -209,7 +207,6 @@ export class Daemon {
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
-      ...(options.startReportMs !== undefined ? { startReportMs: options.startReportMs } : {}),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
       shellStateDir: join(this.paths.runtimeDir, 'shells'),
       cliCommand: this.cliCommand,
@@ -453,14 +450,14 @@ export class Daemon {
     this.spoolTimer = setInterval(() => void this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
     // While sessionhub watches CI for the session, a long CI run is no reason to ask the owner.
-    this.waitTimer = setInterval(
-      () =>
-        this.sessions.expireWaits(
-          Date.now(),
-          (id) => this.config.reviews.ciResults && this.reviews.ciRunning(id),
-        ),
-      WAIT_CHECK_MS,
-    );
+    this.waitTimer = setInterval(() => {
+      const now = Date.now();
+      this.sessions.expireStarts(now);
+      this.sessions.expireWaits(
+        now,
+        (id) => this.config.reviews.ciResults && this.reviews.ciRunning(id),
+      );
+    }, WAIT_CHECK_MS);
     this.waitTimer.unref();
     this.projects.start();
     this.changeNotes.start();
