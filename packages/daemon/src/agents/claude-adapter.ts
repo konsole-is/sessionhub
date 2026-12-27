@@ -1390,31 +1390,39 @@ export function recoverGeminiReplies(
   const cancellations = store.geminiCancellations(session.id);
   const canceled = (start: number, end: number) =>
     cancellations.some((at) => at >= start && at < end);
-  const previous = store.recoveredGeminiReplies(session.id).find((r) => r.latest);
-  if (previous) {
-    result.needsIdle = true;
+  const openReplies = new Map(
+    store
+      .recoveredGeminiReplies(session.id)
+      .filter((reply) => reply.nextPromptAt === undefined)
+      .map((reply) => [reply.promptAt + ':' + reply.commentId, reply]),
+  );
+  if (openReplies.size) {
     for (const { prompt, answer, latest, interrupted, nextPromptAt } of geminiTurnsFromEnd(
       session.transcriptPath,
     )) {
-      if (previous.promptAt !== prompt.at || previous.commentId !== commentIdOf(prompt.text))
-        continue;
+      const key = prompt.at + ':' + commentIdOf(prompt.text);
+      const previous = openReplies.get(key);
+      if (!previous) continue;
+      openReplies.delete(key);
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
-      result.needsIdle = latest;
+      if (latest) result.needsIdle = true;
       if (!previous.stopped && canceled(prompt.at, nextPromptAt))
-        result.saved = store.reviseGeminiReply(session.id, previous, null);
+        result.saved = store.reviseGeminiReply(session.id, previous, null) || result.saved;
       else if ((!latest || stopped || idle) && (answer || interrupted))
-        result.saved = store.reviseGeminiReply(
-          session.id,
-          {
-            ...previous,
-            latest,
-            ...(!latest && { nextPromptAt }),
-            stopped: previous.stopped || (latest && stopped),
-          },
-          answer ?? null,
-        );
-      break;
+        result.saved =
+          store.reviseGeminiReply(
+            session.id,
+            {
+              ...previous,
+              latest,
+              ...(!latest && { nextPromptAt }),
+              stopped: previous.stopped || (latest && stopped),
+            },
+            answer ?? null,
+          ) || result.saved;
+      if (!openReplies.size) break;
     }
+    if (openReplies.size) result.needsIdle = true;
   }
   const pending = new Map<number, Message>();
   for (const request of store.requestsAwaitingAgent(session.id))

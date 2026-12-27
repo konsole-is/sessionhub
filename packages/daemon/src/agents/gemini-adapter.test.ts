@@ -3277,25 +3277,37 @@ it.each([true, false])(
   },
 );
 
-it('withdraws earlier progress after a delayed Gemini Stop while the transcript is missing', async () => {
-  const a = await start();
-  await a.status('a');
-  const first = pendingGeminiComment(a.id);
-  const second = pendingGeminiComment(a.id);
-  const file = join(home, 'a.jsonl');
-  writeGeminiTurns(file, [first.prompt, progress, second.prompt, finalAnswer]);
-  await a.status('fork');
-  await a.status('a');
-  expect(first.messages()).toEqual(['Explain.', 'Investigating.']);
-  expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
-  rmSync(file);
-  await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1101);
-  writeGeminiTurns(file, [first.prompt, progress, second.prompt, finalAnswer]);
-  await a.status('a');
-  expect(first.messages()).toEqual(['Explain.']);
-  expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
-  expect(daemon.store.requestsAwaitingAgent(a.id).map((m) => m.id)).toEqual([first.ownerId]);
-});
+it.each(['missing', 'replaced'])(
+  'withdraws earlier progress after a delayed Gemini Stop while the transcript is %s',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const first = pendingGeminiComment(a.id);
+    const second = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    const older = [first.prompt, progress];
+    const newer = [
+      { ...second.prompt, at: 1300 },
+      { ...finalAnswer, at: 1301 },
+    ];
+    writeGeminiTurns(file, mode === 'missing' ? [...older, ...newer] : older);
+    await a.status('fork');
+    await a.status('a');
+    expect(first.messages()).toEqual(['Explain.', 'Investigating.']);
+    if (mode === 'missing') rmSync(file);
+    else {
+      writeGeminiTurns(file, newer);
+      await a.status('a');
+    }
+    expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
+    await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1101);
+    writeGeminiTurns(file, [...older, ...newer]);
+    await a.status('a');
+    expect(first.messages()).toEqual(['Explain.']);
+    expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id).map((m) => m.id)).toEqual([first.ownerId]);
+  },
+);
 
 it.each(['lookup failed', 'reply changed', 'posted'])(
   'checks the selected reply before posting after a delayed Gemini Stop (%s)',
