@@ -50,7 +50,7 @@ interface Launch {
     earlierPrompts?: Set<number>;
     hooksSeen: boolean;
     statusStartRevision?: number;
-    recordedInput?: { text: string; revision: number };
+    recordedInput?: { text: string; revision: number; at: number };
     sawIdle?: boolean;
     done?: DoneReport;
   };
@@ -487,7 +487,7 @@ export class GeminiAdapter {
         if (launch.turn.reminder === 'pending' && (!initial || !invocation))
           launch.turn.reminder = 'continued';
         if (!launch.turn.recordedInput && input && (initial || !launch.turn.reminder)) {
-          launch.turn.recordedInput = { text: input, revision };
+          launch.turn.recordedInput = { text: input, revision, at };
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
         }
         if (this.store.getSession(id)?.attentionKind !== 'permission') {

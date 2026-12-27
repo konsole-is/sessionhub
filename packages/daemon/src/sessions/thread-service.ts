@@ -904,7 +904,7 @@ export class ThreadService {
     let prompt: { at: number; uncertain: boolean } | undefined;
     if (recovered) {
       const turn = this.sessions.gemini.activeTurn(sessionId);
-      if (!turn?.recordedInput) {
+      if (!turn?.recordedInput || turn.recordedInput.at < recovered.promptAt) {
         const [current] =
           session.transcriptPath && this.sessions.gemini.ownsTranscript(session)
             ? geminiTurnsFromEnd(session.transcriptPath)

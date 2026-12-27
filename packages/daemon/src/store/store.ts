@@ -2033,16 +2033,15 @@ export class Store {
                 previous.answeredDirectly = true;
                 this.setRecoveredGeminiReply(thread.sessionId, previous);
               }
-            } else if (previous.withdrawn) {
-              if (previous.possibleReplyAt === undefined)
-                this.setRecoveredGeminiReply(thread.sessionId, null, previous.messageId);
             } else if (
+              previous.withdrawn ||
               commentId < 0 ||
               (previous.latest && previous.messageId === lastPublicMessage(thread.messages)?.id)
             ) {
               previous.possibleReplyAt ??= reply.at ?? Date.now();
               if (commentId < 0) previous.answeredDirectly = true;
-              if (prompt.uncertain) this.setRecoveredGeminiReply(thread.sessionId, previous);
+              if (previous.withdrawn || prompt.uncertain)
+                this.setRecoveredGeminiReply(thread.sessionId, previous);
               else this.reviseGeminiReply(thread.sessionId, previous, null, true);
             }
           }
