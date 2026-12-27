@@ -1945,7 +1945,7 @@ export class Store {
     if (reply?.latest) {
       for (const previous of replies) previous.latest = false;
     }
-    if (reply && (reply.latest || reply.withdrawn || !reply.stopped)) replies.push(reply);
+    if (reply) replies.push(reply);
     const saved = replies.filter((r) => !this.geminiPosts.has(r.messageId));
     this.setValue('gemini-replies:' + sessionId, saved.length ? JSON.stringify(saved) : null);
   }
@@ -1969,20 +1969,22 @@ export class Store {
         return false;
       }
       const post = this.geminiPosts.get(messageId);
+      const previousAt = post?.revision?.at ?? current.at;
+      if (answer && answer.at < previousAt && previousAt < (reply.nextPromptAt ?? Infinity))
+        return false;
       if (post) {
         const repliedToFollowUp =
           reply.nextPromptAt !== undefined &&
           reply.possibleReplyAt !== undefined &&
           reply.nextPromptAt <= reply.possibleReplyAt;
         if (post.answered && !repliedToFollowUp) return false;
-        if (answer && answer.at < (post.revision?.at ?? current.at)) return false;
         post.answered = answered;
         post.reply = reply;
         post.revision = answer;
         return false;
       }
-      if (answer && (answer.at < current.at || current.body === answer.text)) {
-        if (answer.at > current.at)
+      if (answer && current.body === answer.text) {
+        if (answer.at !== current.at)
           this.db.prepare('UPDATE messages SET at = ? WHERE id = ?').run(answer.at, messageId);
         this.setRecoveredGeminiReply(sessionId, reply);
         return false;

@@ -1410,10 +1410,15 @@ export function recoverGeminiReplies(
       openReplies.delete(key);
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       const canceledHere = canceled(prompt.at, nextPromptAt);
-      const responseAt = answer?.at ?? interruptedAt;
+      const outsideTurn = previous.responseAt >= nextPromptAt;
+      const responseAt =
+        answer?.at ?? interruptedAt ?? (outsideTurn ? previous.responseAt : undefined);
       if (
         (previous.nextPromptAt !== undefined && nextPromptAt > previous.nextPromptAt) ||
-        (!canceledHere && responseAt !== undefined && !(responseAt >= previous.responseAt)) ||
+        (!canceledHere &&
+          !outsideTurn &&
+          responseAt !== undefined &&
+          !(responseAt >= previous.responseAt)) ||
         (!canceledHere &&
           !previous.withdrawn &&
           previous.nextPromptAt === nextPromptAt &&
@@ -1478,7 +1483,7 @@ export function recoverGeminiReplies(
       else if (
         (!answer || !latest || stopped || idle) &&
         responseAt !== undefined &&
-        (answer || !previous.stopped || responseAt > previous.responseAt)
+        (answer || outsideTurn || !previous.stopped || responseAt > previous.responseAt)
       )
         result.saved =
           store.reviseGeminiReply(
@@ -1487,7 +1492,7 @@ export function recoverGeminiReplies(
               ...previous,
               responseAt,
               latest,
-              ...(!latest && answer && { nextPromptAt }),
+              ...(!latest && { nextPromptAt }),
               stopped: previous.stopped || (latest && stopped),
             },
             answer ?? null,

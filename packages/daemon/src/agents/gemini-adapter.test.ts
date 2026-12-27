@@ -4373,7 +4373,7 @@ it.each(['same prompt', 'follow-up'])(
   },
 );
 
-it.each(['missing', 'progress', 'running'])(
+it.each(['missing', 'progress', 'running', 'stopped'])(
   'rechecks a missing response between prompts when a replacement transcript fills in (%s)',
   async (mode) => {
     const a = await start();
@@ -4383,6 +4383,7 @@ it.each(['missing', 'progress', 'running'])(
     await a.status('fork');
     await a.status('a');
     expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    if (mode === 'stopped') await stop('a');
     const file = join(home, 'replacement.jsonl');
     const next = { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 };
     writeGeminiTurns(file, mode === 'missing' ? [prompt, next] : [prompt, progress, next]);
@@ -4464,5 +4465,46 @@ it.each(['filled in', 'shortened', 'filled in after cancellation', 'filled in af
     const current = await waitForLaunch(a.id);
     await current.status('a');
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  },
+);
+
+it.each(['completed', 'running', 'missing', 'refused'])(
+  'separates two answers when the second prompt appears after its response (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const first = pendingGeminiComment(a.id, false, mode === 'refused');
+    const second = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    const next = { ...second.prompt, at: 1200 };
+    const later = { ...finalAnswer, at: 1300, content: 'Second answer.' };
+    writeGeminiTurns(file, [first.prompt, finalAnswer]);
+    await a.status('fork');
+    await a.status('a');
+    expect(first.messages()).toEqual(['Explain.', 'Final answer.']);
+    writeGeminiTurns(file, [first.prompt, finalAnswer, later]);
+    await a.status('a');
+    const post = Promise.withResolvers<string>();
+    const id = daemon.store.getThread(first.threadId)!.messages[1]!.id;
+    vi.spyOn(host, 'reply').mockReturnValueOnce(post.promise);
+    const refused =
+      mode === 'refused'
+        ? expect(daemon.threads.postToHost(id)).rejects.toThrow('slow down')
+        : undefined;
+    if (mode === 'running' || mode === 'missing') {
+      const earlier = mode === 'running' ? [{ ...finalAnswer, status: 'RUNNING' }] : [];
+      writeGeminiTurns(file, [first.prompt, ...earlier, next, later]);
+      await a.status('a');
+      expect(first.messages()).toEqual(['Explain.']);
+    }
+    writeGeminiTurns(file, [first.prompt, finalAnswer, next, later]);
+    await a.status('a');
+    if (refused) {
+      post.reject(new RateLimitError('slow down', Date.now() + 1000));
+      await refused;
+    }
+    expect(first.messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(second.messages()).toEqual(['Explain.', 'Second answer.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
