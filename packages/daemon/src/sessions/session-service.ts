@@ -154,8 +154,8 @@ const awaitsReport = ({ hooksSeen, state, attentionKind }: Session): boolean =>
   (state === 'starting' ||
     state === 'idle' ||
     state === 'waiting' ||
-    // A review can ask for the owner while the session is idle.
-    (state === 'needs_you' && attentionKind === 'review'));
+    // A review, or a wait that took too long, can ask for the owner before the agent reports.
+    (state === 'needs_you' && (attentionKind === 'review' || attentionKind === 'overdue')));
 
 /** An agent that must report after its start. */
 interface UnreportedStart {

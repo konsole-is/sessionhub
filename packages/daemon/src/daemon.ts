@@ -500,7 +500,8 @@ export class Daemon {
         const key = JSON.stringify([attentionKind, attention, attentionOptions]);
         prompts.set(key, attentionKind === 'permission' ? null : (attention ?? ''));
       }
-      this.prompts.set(id, new Set(prompts.keys()));
+      // A session whose wait is overdue can also have an agent that did not report.
+      this.prompts.set(id, new Set([...(this.prompts.get(id) ?? []), ...prompts.keys()]));
       if (!previous || !this.config.reviews.notifications.enabled) continue;
       const before = previous.get(id);
       for (const [key, preview] of prompts) {
