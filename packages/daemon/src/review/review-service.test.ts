@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { defaultConfig, type PullRequestDetail } from '@sessionhub/protocol';
 import { withFirstOnPath, writeProgram } from '../../test/fake-program.ts';
@@ -620,6 +620,34 @@ describe('ReviewService.poll', () => {
     store.addArtifact('other', { kind: 'pr', title: 'B', url: PR_URL });
     await github.poll(true);
     expect(messagesOf(store, 'other')).toEqual(['Why?']);
+  });
+
+  it('keeps the threads of the newest read when an older read copies its threads later', async () => {
+    let resolved = false;
+    const { dir, store, github } = setup(() => {
+      const { pr0 } = oneThread();
+      for (const thread of pr0.pullRequest.reviewThreads.nodes) thread.isResolved = resolved;
+      return { pr0 };
+    });
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    const release = Promise.withResolvers<void>();
+    const rootFor = vi
+      .spyOn(github as unknown as { rootFor: () => Promise<string | null> }, 'rootFor')
+      .mockImplementationOnce(async () => {
+        await release.promise;
+        return dir;
+      });
+    const older = github.poll(true);
+    await vi.waitFor(() => expect(rootFor).toHaveBeenCalledOnce());
+    resolved = true;
+    const key = github.gitView('s').items[0]!.key;
+    const comment = vi.spyOn(GithubHost.prototype, 'addComment').mockResolvedValue('C9');
+    onTestFinished(() => comment.mockRestore());
+    await github.reply(key, { kind: 'item' }, 'Thanks.');
+    expect(rootFor).toHaveBeenCalledTimes(2);
+    release.resolve();
+    await older;
+    expect(store.threadsOf('s').map((thread) => thread.resolved)).toEqual([true]);
   });
 
   it('puts the threads in the parent when the child has no folder of the repository', async () => {

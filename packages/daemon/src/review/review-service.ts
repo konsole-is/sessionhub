@@ -45,6 +45,12 @@ import type { CiResultRecord, HostFix, HostItemRecord, Store } from '../store/st
 /** How many base branches the poll fetches at the same time. */
 const FETCH_CONCURRENCY = 3;
 
+interface ReadStart {
+  at: number;
+  /** Orders two reads that start in the same millisecond. */
+  order: number;
+}
+
 /** A fetch of one base branch, for the folders and sessions of its pull requests. */
 interface BaseFetch {
   slug: string;
@@ -127,9 +133,12 @@ export class ReviewService {
   private readonly getsAutoFix: (sessionId: string) => boolean;
   /**
    * The items that a read of this daemon run found, so that a stored result is not stale,
-   * with the start time of the last read.
+   * with the start of the last read.
    */
-  private readonly readThisRun = new Map<string, number>();
+  private readonly readThisRun = new Map<string, ReadStart>();
+  private readsStarted = 0;
+  /** How many reads of an item are stored and still copy their review threads, by item key. */
+  private readonly copying = new Map<string, number>();
   /** The pull requests that merged or closed since the last takeEndedCi. */
   private endedCi: EndedPullRequest[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -260,7 +269,7 @@ export class ReviewService {
   }
 
   /** Polls the session with a read that starts after this call, also while another poll runs. */
-  private async pollAfterCurrent(sessionId: string): Promise<void> {
+  async pollAfterCurrent(sessionId: string): Promise<void> {
     while (this.polling) await this.polling;
     await this.poll(true, sessionId);
   }
@@ -297,7 +306,7 @@ export class ReviewService {
         if (!host || (until && until > now)) continue;
         const before = JSON.stringify({ ...this.reach.get(hostId), readAt: null });
         let reads = new Map<string, ItemRead>();
-        const startedAt = Date.now();
+        const start = this.startRead();
         try {
           reads = await host.fetchItems(hostMembers.map((member) => member.ref));
         } catch (error) {
@@ -313,7 +322,7 @@ export class ReviewService {
             continue;
           }
           try {
-            if (await this.keepRead(host, member, rows.get(member.key), read, startedAt, fetches))
+            if (await this.keepRead(host, member, rows.get(member.key), read, start, fetches))
               for (const id of member.sessions.keys()) touched.add(id);
           } catch (error) {
             if (rows.get(member.key)?.error !== (error as Error).message)
@@ -367,21 +376,27 @@ export class ReviewService {
     }
   }
 
+  private startRead(): ReadStart {
+    return { at: Date.now(), order: ++this.readsStarted };
+  }
+
   /**
    * Keeps one read of an item in the store, and resolves with whether the Git tab shows
    * something new. A read that the host answered always does, because the tab shows the
    * time of the last read. A pull request with
    * artifacts also updates their status and mirrors its review threads. Rejects, after it
-   * keeps the error, when the read failed. `startedAt` is the time of the request.
+   * keeps the error, when the read failed. `start` is the start of the request.
    */
   private async keepRead(
     host: CodeHost,
     member: ItemMember,
     previous: HostItemRecord | undefined,
     read: ItemRead | undefined,
-    startedAt: number,
+    start: ReadStart,
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
+    // Reads can overlap, and one that started earlier can end later.
+    if (start.order < (this.readThisRun.get(member.key)?.order ?? 0)) return false;
     if (read === 'missing') {
       this.store.setHostItemMissing(member.key, Date.now());
       return previous?.missingAt == null;
@@ -444,17 +459,25 @@ export class ReviewService {
         }
       }
     }
-    this.readThisRun.set(member.key, startedAt);
+    this.readThisRun.set(member.key, start);
     if (read.kind === 'pr' && !member.linkedOnly) this.keepCiResult(member, previous, read.detail);
     if (read.kind === 'pr' && member.artifacts.length > 0) {
-      for (const entry of member.artifacts) this.apply(entry, member, read);
-      await this.mirror(
-        member.artifacts.map((entry) => entry.sessionId),
-        member.ref,
-        member.url,
-        read,
-        fetches,
-      );
+      this.copying.set(member.key, (this.copying.get(member.key) ?? 0) + 1);
+      try {
+        for (const entry of member.artifacts) this.apply(entry, member, read);
+        await this.mirror(
+          member.artifacts.map((entry) => entry.sessionId),
+          member.ref,
+          member.url,
+          read,
+          fetches,
+          () => this.readThisRun.get(member.key) === start,
+        );
+      } finally {
+        const left = this.copying.get(member.key)! - 1;
+        if (left > 0) this.copying.set(member.key, left);
+        else this.copying.delete(member.key);
+      }
     }
     return true;
   }
@@ -793,12 +816,13 @@ export class ReviewService {
   /**
    * The entries that auto-fix can send, by owning session: those that wait for the owner, and
    * the owner's answers on the code host, each for the session that asked. Leaves out what auto-fix
-   * sent or found waiting when it was turned on.
+   * sent or found waiting when it was turned on, and items whose review threads are not copied yet.
    */
   autoFixDue(): Map<string, Array<{ key: string; entries: DueEntry[] }>> {
     const due = new Map<string, Array<{ key: string; entries: DueEntry[] }>>();
     const sends = this.store.hostSends(true);
     for (const { member, entries } of this.candidates()) {
+      if (this.copying.has(member.key)) continue;
       const sent = sends.get(member.key);
       const fresh = entries.filter(
         (entry) =>
@@ -852,6 +876,11 @@ export class ReviewService {
   /** True once a code host answered who the owner is, so that what waits on it is known. */
   readOnce(): boolean {
     return this.viewers.size > 0;
+  }
+
+  /** Whether the stored read of the item `key` started after the time `at`. */
+  readAfter(key: string, at: number): boolean {
+    return (this.readThisRun.get(key)?.at ?? 0) > at;
   }
 
   /** Records what waits now as found at the turn-on of auto-fix, which then never sends it. */
@@ -1005,7 +1034,7 @@ export class ReviewService {
     const since = session.waitingSince ?? 0;
     // The agent can push a fix just before it waits. A read that started before the wait can
     // miss that fix, also when the read ended later.
-    const readAt = this.readThisRun.get(member.key) ?? row.fetchedAt ?? 0;
+    const readAt = this.readThisRun.get(member.key)?.at ?? row.fetchedAt ?? 0;
     if (readAt <= since) return null;
     if (this.tellsCi(session.id, detail)) {
       const told = this.store.ciResult(member.key);
@@ -1136,14 +1165,14 @@ export class ReviewService {
   /** Reads the item again after a write, so the Git tab shows the host's new state at once. */
   private async reread(member: ItemMember, host: CodeHost): Promise<void> {
     try {
-      const startedAt = Date.now();
+      const start = this.startRead();
       const reads = await host.fetchItems([member.ref]);
       await this.keepRead(
         host,
         member,
         this.store.hostItems().get(member.key),
         reads.get(member.key),
-        startedAt,
+        start,
         new Map(),
       );
     } catch (error) {
@@ -1258,7 +1287,8 @@ export class ReviewService {
 
   /**
    * Mirrors the review threads of a pull request into each session that tracks it and has
-   * a folder of its repository, and adds a fetch of its base branch to `fetches`.
+   * a folder of its repository, and adds a fetch of its base branch to `fetches`. Leaves the
+   * threads alone once `isNewest` gives false.
    */
   private async mirror(
     sessionIds: string[],
@@ -1266,6 +1296,7 @@ export class ReviewService {
     prUrl: string,
     snapshot: PullRequestSnapshot,
     fetches: Map<string, BaseFetch>,
+    isNewest: () => boolean,
   ): Promise<void> {
     const slug = slugOf(ref);
     const roots = new Set<string>();
@@ -1275,7 +1306,7 @@ export class ReviewService {
       if (!root) continue;
       roots.add(root);
       tracking.push(sessionId);
-      this.syncThreads(sessionId, root, ref, prUrl, snapshot);
+      if (isNewest()) this.syncThreads(sessionId, root, ref, prUrl, snapshot);
       changesChanged(this.notifier, this.store, sessionId);
     }
     if (!snapshot.status.baseRefName || roots.size === 0) return;
