@@ -1405,16 +1405,23 @@ export function recoverGeminiReplies(
       if (!previous) continue;
       openReplies.delete(key);
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
-      if (latest) result.needsIdle = true;
+      const canceledHere = canceled(prompt.at, nextPromptAt);
+      if (latest || interrupted) result.needsIdle = true;
       if (previous.withdrawn) {
         const request = store.getMessage(previous.requestId);
         if (
           !request ||
           store.getThread(request.threadId)?.sessionId !== session.id ||
-          (!latest && canceled(prompt.at, nextPromptAt))
+          (!latest && canceledHere)
         ) {
           store.setRecoveredGeminiReply(session.id, null, previous.messageId);
-        } else if (latest || !answer || answer.at <= request.at) result.needsIdle = true;
+        } else if (
+          canceledHere ||
+          (latest && !idle && !stopped) ||
+          !answer ||
+          answer.at <= request.at
+        )
+          result.needsIdle = true;
         else {
           store.transaction(() => {
             const messageId = saveTranscriptReply(
@@ -1426,13 +1433,20 @@ export function recoverGeminiReplies(
             );
             store.setRecoveredGeminiReply(
               session.id,
-              { ...previous, withdrawn: false, messageId, nextPromptAt, latest },
+              {
+                ...previous,
+                withdrawn: false,
+                messageId,
+                ...(!latest && { nextPromptAt }),
+                latest,
+                stopped: latest && stopped,
+              },
               previous.messageId,
             );
           });
           result.saved = true;
         }
-      } else if (!previous.stopped && canceled(prompt.at, nextPromptAt))
+      } else if (!previous.stopped && canceledHere)
         result.saved = store.reviseGeminiReply(session.id, previous, null) || result.saved;
       else if ((!latest || stopped || idle) && (answer || (interrupted && !previous.stopped)))
         result.saved =
@@ -1441,7 +1455,7 @@ export function recoverGeminiReplies(
             {
               ...previous,
               latest,
-              ...(!latest && { nextPromptAt }),
+              ...(!latest && answer && { nextPromptAt }),
               stopped: previous.stopped || (latest && stopped),
             },
             answer ?? null,

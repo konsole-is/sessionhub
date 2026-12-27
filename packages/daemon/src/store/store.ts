@@ -2024,13 +2024,12 @@ export class Store {
         const thread = this.getThread(reply.threadId);
         if (thread) {
           for (const previous of this.recoveredGeminiReplies(thread.sessionId)) {
-            if (previous.commentId !== commentId || previous.stopped) continue;
+            if (previous.commentId !== commentId) continue;
             if (previous.promptAt !== promptAt) {
-              if (commentId < 0)
-                this.setRecoveredGeminiReply(thread.sessionId, {
-                  ...previous,
-                  answeredDirectly: true,
-                });
+              if (commentId < 0 && !previous.stopped) {
+                previous.answeredDirectly = true;
+                this.setRecoveredGeminiReply(thread.sessionId, previous);
+              }
             } else if (previous.withdrawn)
               this.setRecoveredGeminiReply(thread.sessionId, null, previous.messageId);
             else if (

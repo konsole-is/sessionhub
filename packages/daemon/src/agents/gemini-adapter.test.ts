@@ -3648,3 +3648,82 @@ it('keeps a private request answered when a delayed Gemini Stop cancels only ear
   expect(messages()).toEqual(['Explain.', 'Sent directly.']);
   expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
 });
+
+it.each([false, true])(
+  'keeps one direct answer when a delayed Gemini Stop precedes the tool call (private %s)',
+  async (privateReply) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    await daemon.threads.agentReply(
+      a.id,
+      privateReply ? -ownerId : threadId,
+      'Sent directly.',
+      false,
+    );
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);
+
+it.each([false, true])(
+  'retries an incomplete planner response on a resolved thread (later prompt %s)',
+  async (later) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    const next = later ? [{ ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>' }] : [];
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    daemon.store.updateThread(threadId, { resolved: true });
+    writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }, ...next]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    writeGeminiTurns(file, [prompt, progress, finalAnswer, ...next]);
+    await a.status('a');
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(daemon.store.getThread(threadId)!.resolved).toBe(true);
+  },
+);
+
+it.each(['before', 'after'])(
+  'keeps a private reply answered when a delayed Gemini Stop comes %s a refusal',
+  async (order) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, ownerId, threadId, messages } = pendingGeminiComment(a.id, true, true);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    const id = daemon.store.getThread(threadId)!.messages[1]!.id;
+    const post = Promise.withResolvers<string>();
+    vi.spyOn(host, 'reply').mockReturnValueOnce(post.promise);
+    const refused = expect(daemon.threads.postToHost(id)).rejects.toThrow('slow down');
+    writeGeminiTurns(file, [
+      prompt,
+      progress,
+      { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 },
+    ]);
+    await daemon.threads.agentReply(a.id, -ownerId, 'Sent directly.', false);
+    const cancel = () => hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1150);
+    if (order === 'before') await cancel();
+    post.reject(new RateLimitError('slow down', Date.now() + 1000));
+    await refused;
+    if (order === 'after') await cancel();
+    expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);
