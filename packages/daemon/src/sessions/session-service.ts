@@ -20,6 +20,7 @@ import {
   addAgentArguments,
   claudeCommand,
   codexCommand,
+  codexHasPrompt,
   modelTemplate,
   RpcError,
   resolveWorktreeSettings,
@@ -146,12 +147,19 @@ const START_NOTICE = 'The agent has not checked in. Its terminal can show a logi
 
 /**
  * Whether no hook of the agent arrived since its start. A session that the daemon reopens after
- * a restart is idle until then.
+ * a restart is idle or waits until then.
  */
-const awaitsReport = (session: Session): boolean =>
-  !session.hooksSeen &&
-  session.attention === null &&
-  (session.state === 'starting' || session.state === 'idle');
+const awaitsReport = ({ hooksSeen, state }: Session): boolean =>
+  !hooksSeen && (state === 'starting' || state === 'idle' || state === 'waiting');
+
+const withStartNotice = <T extends Session>(session: T): T => ({
+  ...session,
+  state: 'needs_you',
+  attention: START_NOTICE,
+  attentionKind: 'startup',
+  attentionOptions: null,
+  waitingSince: null,
+});
 
 /** Leave time for terminal teardown before the CLI's ten-second stop timeout. */
 const SETTLE_STARTS_MS = 4000;
@@ -354,8 +362,11 @@ export class SessionService {
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
-  /** When each agent that must report after its start was started, by terminal id. */
-  private readonly unreported = new Map<string, { at: number; overdue: boolean }>();
+  /** When each agent that must report after its start was started, by session id. */
+  private readonly unreported = new Map<
+    string,
+    { terminalId: string; at: number; overdue: boolean }
+  >();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
@@ -490,51 +501,49 @@ export class SessionService {
   }
 
   /**
-   * The sessions as the apps show them: a session whose agent did not report in time after its
-   * start needs the owner. The stored state does not change.
+   * The sessions as the apps show them: one whose agent did not report in time after its start
+   * needs the owner, unless it already asks for them. The stored state does not change.
    */
   asShown<T extends Session>(sessions: T[]): T[] {
     return sessions.map((session) => {
-      if (!awaitsReport(session)) return session;
-      const terminalId = this.agentTerminal(session.id)?.id ?? '';
-      if (!this.unreported.get(terminalId)?.overdue) return session;
-      return {
-        ...session,
-        state: 'needs_you',
-        attention: START_NOTICE,
-        attentionKind: 'startup',
-        attentionOptions: null,
-      };
+      if (!this.unreported.get(session.id)?.overdue || !awaitsReport(session)) return session;
+      // The attention of a waiting session is what it waits on.
+      if (session.state !== 'waiting' && session.attention !== null) return session;
+      return withStartNotice(session);
     });
   }
 
-  /** The sessions that `asShown` shows as needing the owner. */
+  /** The sessions whose agent did not report in time after its start, with the notice of it. */
   overdueStarts(): SessionRecord[] {
-    const overdue = [...this.unreported].flatMap(([terminalId, { overdue }]) => {
-      const terminal = overdue ? this.store.getTerminal(terminalId) : null;
-      const session = terminal && this.store.getSession(terminal.sessionId);
-      return session && awaitsReport(session) ? [session] : [];
+    return [...this.unreported].flatMap(([sessionId, { overdue }]) => {
+      const session = overdue ? this.store.getSession(sessionId) : null;
+      return session && awaitsReport(session) ? [withStartNotice(session)] : [];
     });
-    return this.asShown(overdue);
   }
 
   /**
    * Shows each session whose agent started START_REPORT_MS or more before `now` and did not
-   * report since as needing the owner. The first hook of the agent ends that.
+   * report since as needing the owner, while that agent runs.
    */
-  expireStarts(now: number): void {
-    for (const [terminalId, start] of this.unreported) {
-      if (start.overdue || now - start.at < START_REPORT_MS) continue;
-      const terminal = this.store.getTerminal(terminalId);
-      const session = terminal && this.store.getSession(terminal.sessionId);
-      if (!session || !awaitsReport(session)) {
-        this.unreported.delete(terminalId);
-        continue;
-      }
+  async expireStarts(now: number): Promise<void> {
+    const due = [...this.unreported].filter(
+      ([, { overdue, at }]) => overdue || now - at >= START_REPORT_MS,
+    );
+    if (!due.length) return;
+    await this.refreshAgents();
+    if (this.stopping) return;
+    for (const [sessionId, start] of due) {
+      if (this.unreported.get(sessionId) !== start) continue;
+      const session = this.store.getSession(sessionId);
+      const hangs =
+        session && awaitsReport(session) && this.host.runsJob(start.terminalId) !== false;
+      if (hangs && start.overdue) continue;
+      if (hangs) this.store.addActivity(sessionId, START_NOTICE, 'attention', now);
+      else this.unreported.delete(sessionId);
+      if (!hangs && !start.overdue) continue;
       start.overdue = true;
-      this.store.addActivity(session.id, START_NOTICE, 'attention', now);
       this.notifier.changed('sessions');
-      this.statusChanged(session.id);
+      this.statusChanged(sessionId);
     }
   }
 
@@ -3383,9 +3392,14 @@ export class SessionService {
         this.store.setValue(pendingTrustKey(record.sessionId), null);
       // Codex runs its first hook with the first prompt, so without one it has nothing to report.
       const reports = this.isCodexSession(this.get(record.sessionId))
-        ? 'SESSIONHUB_PROMPT' in extraEnv
+        ? 'SESSIONHUB_PROMPT' in extraEnv || codexHasPrompt(launchedCommand, this.shellName())
         : instructionsFor(launchedCommand, this.shellName())?.tracksTurns;
-      if (reports) this.unreported.set(record.id, { at: Date.now(), overdue: false });
+      if (reports)
+        this.unreported.set(record.sessionId, {
+          terminalId: record.id,
+          at: Date.now(),
+          overdue: false,
+        });
       return true;
     }
     return false;
@@ -3409,7 +3423,8 @@ export class SessionService {
       }
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
-    this.unreported.delete(terminalId);
+    for (const [sessionId, start] of this.unreported)
+      if (start.terminalId === terminalId) this.unreported.delete(sessionId);
     this.continuations.delete(terminalId);
     this.inboxes.delete(terminalId);
     this.drafts.forget(terminalId);

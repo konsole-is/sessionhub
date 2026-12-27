@@ -57,6 +57,23 @@ export function codexArguments(command: string, shell = 'bash'): string[] | null
   return shellWords(command, shell, start).words;
 }
 
+/**
+ * Whether `command` starts Codex with a prompt of its own. Without a `--` before it, a prompt
+ * counts only when it has a space and follows no option, because one word can be a subcommand
+ * and the word after an option can be its value.
+ */
+export function codexHasPrompt(command: string, shell = 'bash'): boolean {
+  const start = codexCommand(command, shell).argumentsAt;
+  if (start === undefined) return false;
+  const { words } = shellWords(command, shell, undefined, start);
+  const end = words.indexOf('--');
+  if (end !== -1 && end < words.length - 1) return true;
+  const first = words.find(
+    (word, i) => !word.startsWith('-') && !/^-[^=]*$/.test(words[i - 1] ?? ''),
+  );
+  return first !== undefined && /\s/.test(first);
+}
+
 export function claudeCommand(command: string, shell = 'bash') {
   return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR', shell);
 }

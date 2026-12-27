@@ -85,8 +85,10 @@ async function processesByPid(): Promise<Map<number, ProcessRow>> {
 
 /** How often the daemon reads hook events that hooks spooled while it was busy. */
 const SPOOL_DRAIN_MS = 30_000;
-/** How often the daemon looks for waits on outside work and starts of agents that ran out of time. */
-const WAIT_CHECK_MS = 10_000;
+/** How often the daemon looks for waits on outside work that ran out. */
+const WAIT_CHECK_MS = 60_000;
+/** How often the daemon looks for agents that did not report after their start. */
+const START_CHECK_MS = 10_000;
 /** The number of hook event ids that the daemon remembers. */
 const HANDLED_HOOKS_KEPT = 1000;
 
@@ -166,6 +168,7 @@ export class Daemon {
   private drainingSpool = false;
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
+  private startTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
   private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
@@ -450,15 +453,20 @@ export class Daemon {
     this.spoolTimer = setInterval(() => void this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
     // While sessionhub watches CI for the session, a long CI run is no reason to ask the owner.
-    this.waitTimer = setInterval(() => {
-      const now = Date.now();
-      this.sessions.expireStarts(now);
-      this.sessions.expireWaits(
-        now,
-        (id) => this.config.reviews.ciResults && this.reviews.ciRunning(id),
-      );
-    }, WAIT_CHECK_MS);
+    this.waitTimer = setInterval(
+      () =>
+        this.sessions.expireWaits(
+          Date.now(),
+          (id) => this.config.reviews.ciResults && this.reviews.ciRunning(id),
+        ),
+      WAIT_CHECK_MS,
+    );
     this.waitTimer.unref();
+    this.startTimer = setInterval(
+      () => void this.sessions.expireStarts(Date.now()),
+      START_CHECK_MS,
+    );
+    this.startTimer.unref();
     this.projects.start();
     this.changeNotes.start();
     if (this.pollHosts) {
@@ -528,6 +536,7 @@ export class Daemon {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
+        if (this.startTimer) clearInterval(this.startTimer);
         this.themes.stop();
         this.changeNotes.stop();
         this.ciSender.stop();
@@ -756,7 +765,7 @@ export class Daemon {
 
   /** The sessions as the apps show them, whatever their stored state says. */
   private shown<T extends Session>(sessions: T[]): T[] {
-    return this.reviewSessions.asShown(this.reviews.asShown(this.sessions.asShown(sessions)));
+    return this.sessions.asShown(this.reviewSessions.asShown(this.reviews.asShown(sessions)));
   }
 
   private missingShell(event: HookEventParams): number | null {

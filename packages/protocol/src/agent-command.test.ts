@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest';
-import { addAgentArguments, bashCommands, claudeCommand, codexCommand } from './agent-command.ts';
+import {
+  addAgentArguments,
+  bashCommands,
+  claudeCommand,
+  codexCommand,
+  codexHasPrompt,
+} from './agent-command.ts';
 
 it('keeps shell separators in arguments and skips comments between commands', () => {
   expect(
@@ -136,4 +142,19 @@ it('keeps a Bash overwrite redirect attached to its target', () => {
   expect(addAgentArguments('codex 2>| log; echo', ' --new', 'bash')).toBe(
     'codex 2>| log --new ; echo',
   );
+});
+
+it.each([
+  ["codex -- 'Review the changes'", true],
+  ['codex -- review', true],
+  ["codex 'Review the changes'", true],
+  ["codex --model=x 'Review the changes' > log", true],
+  ['codex', false],
+  ['codex --', false],
+  ['codex resume 0199', false],
+  ["codex -c 'model = x'", false],
+  ["codex && echo 'all done'", false],
+  ["claude -- 'Review the changes'", false],
+])('finds a prompt in the Codex command %s: %s', (command, expected) => {
+  expect(codexHasPrompt(command)).toBe(expected);
 });
