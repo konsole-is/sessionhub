@@ -2,7 +2,7 @@ import { defaultConfig, type Config } from '@sessionhub/protocol';
 import { builtInThemes, themeSettingsSchema } from '@sessionhub/protocol/themes';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import type { Bridge } from '../../../shared/bridge.ts';
 import { createFakeBridge } from '../../demo/fake-bridge.ts';
 import { loadPage } from '../../load-page.ts';
@@ -66,7 +66,6 @@ function liveBridge() {
   };
   let asked = 0;
   const { bridge, emit } = createFakeBridge({
-    lookAgain: () => true,
     handlers: {
       // The first answer never comes, as from a daemon that hangs.
       'config.get': () => (asked++ === 0 ? new Promise<Config>(() => {}) : saved),
@@ -90,7 +89,14 @@ const accent = () => getComputedStyle(document.documentElement).getPropertyValue
 const card = (stop: number) =>
   screen.findByRole('dialog', { name: sessionsTour.stops[stop]!.title });
 
-beforeEach(() =>
+const storage = window.localStorage;
+const live = liveBridge();
+let callsBeforeLoad: string[];
+/** The card of the last stop. */
+let last: HTMLElement;
+
+// One run for all tests, because a page starts one tour in its life. The tests run in order.
+beforeAll(async () => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -98,29 +104,28 @@ beforeEach(() =>
       unobserve() {}
       disconnect() {}
     },
-  ),
-);
-
-// One run for all checks, because a page starts one tour in its life.
-it('runs the tour apart from the live app, and leaves for a place in it', async () => {
+  );
   const user = userEvent.setup();
-  const storage = window.localStorage;
   storage.clear();
   storage.setItem('sessionhub.lastSession', 'live-session');
   document.body.innerHTML = '<div id="root"></div>';
-  const live = liveBridge();
   live.bridge.startTheme = themeSettingsSchema.parse({ use: 'phosphor' });
 
   await act(() => {
     const started = startTour({ page: 'tour', tour: 'sessions' }, live.bridge);
-    // The user can click a notification before the tour loaded.
-    expect(live.calls).toEqual(['onShowSession', 'onLeaveTour']);
+    callsBeforeLoad = [...live.calls];
     return started;
   });
   for (let stop = 0; stop < sessionsTour.stops.length - 1; stop++)
     await user.click(within(await card(stop)).getByRole('button', { name: 'Next' }));
-  const last = await card(sessionsTour.stops.length - 1);
+  last = await card(sessionsTour.stops.length - 1);
+});
 
+it('listens for a click on a notification before the tour loaded', () => {
+  expect(callsBeforeLoad).toEqual(['onShowSession', 'onLeaveTour']);
+});
+
+it('shows the theme of the user, and each look that an agent proposes', async () => {
   // The page has the theme of the user, also after the demo gave its configuration.
   expect(accent()).toBe(theme('phosphor').base.accent);
   // A look that an agent proposes shows in the tour too, and stays when the user keeps it.
@@ -140,6 +145,9 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   const drawn = { sections: ['git' as const], place: 'fill' as const, drawing: 'rain', opacity: 1 };
   act(() => live.listeners.onThemeTrial!({ ...theme('neon'), scenes: [drawn] }, false));
   await waitFor(() => expect(document.body.textContent).toContain('%22rain%22'));
+});
+
+it('keeps the stored choices of the user, and uses only a few parts of the live app', async () => {
   // The app of the tour stored the demo session that it shows, and the live storage kept its own.
   await waitFor(() =>
     expect(window.localStorage.getItem('sessionhub.lastSession')).toMatch(/^demo-/),
@@ -163,9 +171,9 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
       'request',
     ]),
   );
+});
 
-  // The zoom and its keys are the ones of the live app, which also gets a change. Its other
-  // settings stay.
+it('uses the zoom and the zoom keys of the live app, and changes no other setting', async () => {
   const zoomIn = () => fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', altKey: true });
   const liveConfig = () => live.bridge.request('config.get', {});
   const before = await liveConfig();
@@ -174,11 +182,13 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   await act(async () => {});
   expect(await liveConfig()).toEqual(before);
   await act(async () => {
-    await live.bridge.lookAgain();
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    live.listeners.onConnection!('connecting');
+    live.listeners.onConnection!('connected');
   });
-  fireEvent.keyDown(document.body, { key: '=', code: 'Equal', ctrlKey: true });
-  zoomIn();
+  // The page cancels the event of a key that it handles. It ignores the key of the default setting.
+  await waitFor(() => expect(zoomIn()).toBe(false));
+  const defaultKey = { key: '=', code: 'Equal', ctrlKey: true };
+  expect(fireEvent.keyDown(document.body, defaultKey)).toBe(true);
   await waitFor(async () => expect(await liveConfig()).toEqual({ ...before, zoom: 155 }));
   // The floating panel changes the zoom while the tour runs.
   await live.bridge.saveConfig({ ...before, zoom: 175 }, { ...before, zoom: 155 });
@@ -195,7 +205,10 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   expect((await liveConfig()).zoom).toBe(80);
   await act(async () => zoomIn());
   await waitFor(async () => expect((await liveConfig()).zoom).toBe(85));
+});
 
+it('leaves for a place in the live app', async () => {
+  const user = userEvent.setup();
   expect(loadPage).not.toHaveBeenCalled();
   await user.click(within(last).getByRole('button', { name: 'Open this setting' }));
   expect(loadPage).toHaveBeenLastCalledWith({ page: 'main', settings: 'autofix' });
