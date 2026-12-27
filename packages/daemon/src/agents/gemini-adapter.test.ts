@@ -4373,22 +4373,30 @@ it.each(['same prompt', 'follow-up'])(
   },
 );
 
-it('rechecks a missing response between prompts when a replacement transcript fills in', async () => {
-  const a = await start();
-  await a.status('a');
-  const { prompt, messages } = pendingGeminiComment(a.id);
-  writeGeminiTurns(join(home, 'a.jsonl'), [prompt, progress]);
-  await a.status('fork');
-  await a.status('a');
-  expect(messages()).toEqual(['Explain.', 'Investigating.']);
-  const file = join(home, 'replacement.jsonl');
-  const next = { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 };
-  writeGeminiTurns(file, [prompt, next]);
-  await a.status('a', { transcript_path: file });
-  writeGeminiTurns(file, [prompt, progress, finalAnswer, next]);
-  await a.status('a', { transcript_path: file });
-  expect(messages()).toEqual(['Explain.', 'Final answer.']);
-});
+it.each(['missing', 'progress', 'running'])(
+  'rechecks a missing response between prompts when a replacement transcript fills in (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    writeGeminiTurns(join(home, 'a.jsonl'), [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    const file = join(home, 'replacement.jsonl');
+    const next = { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 };
+    writeGeminiTurns(file, mode === 'missing' ? [prompt, next] : [prompt, progress, next]);
+    await a.status('a', { transcript_path: file });
+    if (mode === 'running') {
+      writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }, next]);
+      await a.status('a', { transcript_path: file });
+      expect(messages()).toEqual(['Explain.']);
+    }
+    writeGeminiTurns(file, [prompt, progress, finalAnswer, next]);
+    await a.status('a', { transcript_path: file });
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  },
+);
 
 it.each([false, true])(
   'retires progress when a direct answer precedes the next prompt without another planner update (private %s)',

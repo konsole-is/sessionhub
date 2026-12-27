@@ -702,13 +702,7 @@ export class Daemon {
       }
       if (trigger === 'status') {
         if (this.pendingGeminiReplies.get(id) === version) return;
-        if (
-          !idle &&
-          !this.store
-            .recoveredGeminiReplies(id)
-            .some((r) => !r.withdrawn && r.nextPromptAt === undefined)
-        )
-          return;
+        if (!idle && !this.store.recoveredGeminiReplies(id).some((r) => !r.withdrawn)) return;
       }
     }
     const stoppedAt = typeof trigger === 'number' ? trigger : undefined;

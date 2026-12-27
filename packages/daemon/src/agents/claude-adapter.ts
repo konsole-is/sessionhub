@@ -1357,8 +1357,6 @@ export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedA
   if (!session.transcriptPath) return false;
   const replies = store.recoveredGeminiReplies(session.id);
   if (!replies.length) return false;
-  const withdraw = (reply: (typeof replies)[number]) =>
-    store.reviseGeminiReply(session.id, { ...reply, nextPromptAt: undefined }, null);
   const earlier = replies.find(
     (r) =>
       !r.stopped &&
@@ -1376,10 +1374,10 @@ export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedA
       !reply.withdrawn &&
       !reply.stopped &&
       (reply.nextPromptAt === undefined || stoppedAt < reply.nextPromptAt) &&
-      withdraw(reply)
+      store.reviseGeminiReply(session.id, reply, null)
     );
   }
-  return !!earlier && withdraw(earlier);
+  return !!earlier && store.reviseGeminiReply(session.id, earlier, null);
 }
 
 /** Only a verified idle conversation can confirm the newest reply in an owned Gemini transcript. */
@@ -1398,11 +1396,11 @@ export function recoverGeminiReplies(
   const openReplies = new Map(
     store
       .recoveredGeminiReplies(session.id)
-      .filter((reply) => reply.nextPromptAt === undefined)
       .map((reply) => [reply.promptAt + ':' + reply.commentId, reply]),
   );
   const tracked = new Set(openReplies.keys());
   if (openReplies.size) {
+    result.needsIdle = true;
     for (const { prompt, answer, latest, interruptedAt, nextPromptAt } of geminiTurnsFromEnd(
       session.transcriptPath,
     )) {
@@ -1413,9 +1411,15 @@ export function recoverGeminiReplies(
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       const canceledHere = canceled(prompt.at, nextPromptAt);
       const responseAt = answer?.at ?? interruptedAt;
-      if (latest || !answer || canceledHere) result.needsIdle = true;
-      if (!canceledHere && responseAt !== undefined && !(responseAt >= previous.responseAt)) {
-        result.needsIdle = true;
+      if (
+        (previous.nextPromptAt !== undefined && nextPromptAt > previous.nextPromptAt) ||
+        (!canceledHere && responseAt !== undefined && !(responseAt >= previous.responseAt)) ||
+        (!canceledHere &&
+          !previous.withdrawn &&
+          previous.nextPromptAt === nextPromptAt &&
+          answer?.at === previous.responseAt &&
+          store.getMessage(previous.messageId)?.body === answer.text)
+      ) {
         if (!openReplies.size) break;
         continue;
       }
@@ -1440,13 +1444,11 @@ export function recoverGeminiReplies(
         if (!request || store.getThread(request.threadId)?.sessionId !== session.id) {
           store.setRecoveredGeminiReply(session.id, null, previous.messageId);
         } else if (
-          canceledHere ||
-          (latest && !idle && !stopped) ||
-          !answer ||
-          answer.at <= request.at
-        )
-          result.needsIdle = true;
-        else {
+          !canceledHere &&
+          (!latest || idle || stopped) &&
+          answer &&
+          answer.at > request.at
+        ) {
           store.transaction(() => {
             const messageId = saveTranscriptReply(
               store,
@@ -1492,12 +1494,12 @@ export function recoverGeminiReplies(
           ) || result.saved;
       if (!openReplies.size) break;
     }
-    if (openReplies.size) result.needsIdle = true;
   }
   const pending = new Map<number, Message>();
   for (const request of store.requestsAwaitingAgent(session.id))
     pending.set(request.privateReplyPending ? -request.id : request.threadId, request);
   if (!pending.size) return result;
+  result.needsIdle = true;
   for (const { prompt, answer, latest, nextPromptAt } of geminiTurnsFromEnd(
     session.transcriptPath,
   )) {
@@ -1509,9 +1511,7 @@ export function recoverGeminiReplies(
       continue;
     pending.delete(id);
     if (tracked.has(prompt.at + ':' + id)) continue;
-    if (latest || !answer || answer.at <= request.at) result.needsIdle = true;
-    if (canceled(prompt.at, nextPromptAt)) result.needsIdle = true;
-    else {
+    if (!canceled(prompt.at, nextPromptAt)) {
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       if ((!latest || stopped || idle) && answer && answer.at > request.at) {
         store.transaction(() => {
@@ -1532,7 +1532,6 @@ export function recoverGeminiReplies(
     }
     if (!pending.size) break;
   }
-  if (pending.size) result.needsIdle = true;
   return result;
 }
 

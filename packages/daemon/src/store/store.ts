@@ -2003,7 +2003,7 @@ export class Store {
       } else {
         // A cancellation or a direct reply can arrive before its prompt appears in the transcript.
         const reversible =
-          reply.nextPromptAt === undefined && (!answered || reply.possibleReplyAt !== undefined);
+          !answered || (reply.nextPromptAt === undefined && reply.possibleReplyAt !== undefined);
         this.setRecoveredGeminiReply(
           sessionId,
           reversible ? { ...reply, withdrawn: true } : null,
