@@ -4365,3 +4365,49 @@ it.each(['same prompt', 'follow-up'])(
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
   },
 );
+
+it('rechecks a missing response between prompts when a replacement transcript fills in', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  writeGeminiTurns(join(home, 'a.jsonl'), [prompt, progress]);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Investigating.']);
+  const file = join(home, 'replacement.jsonl');
+  const next = { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 };
+  writeGeminiTurns(file, [prompt, next]);
+  await a.status('a', { transcript_path: file });
+  writeGeminiTurns(file, [prompt, progress, finalAnswer, next]);
+  await a.status('a', { transcript_path: file });
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+});
+
+it.each([false, true])(
+  'retires progress when a direct answer precedes the next prompt without another planner update (private %s)',
+  async (privateReply) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    await a.status('a', { agent_state: 'working' });
+    await daemon.threads.agentReply(
+      a.id,
+      privateReply ? -ownerId : threadId,
+      'Sent directly.',
+      false,
+    );
+    writeGeminiTurns(file, [
+      prompt,
+      progress,
+      { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: Date.now() + 1 },
+    ]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);

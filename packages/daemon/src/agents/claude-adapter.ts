@@ -1410,7 +1410,7 @@ export function recoverGeminiReplies(
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       const canceledHere = canceled(prompt.at, nextPromptAt);
       const responseAt = answer?.at ?? interruptedAt;
-      if (latest || interruptedAt !== undefined) result.needsIdle = true;
+      if (latest || !answer) result.needsIdle = true;
       if (!canceledHere && responseAt !== undefined && !(responseAt >= previous.responseAt)) {
         result.needsIdle = true;
         if (!openReplies.size) break;
@@ -1419,10 +1419,18 @@ export function recoverGeminiReplies(
       if (
         previous.possibleReplyAt !== undefined &&
         previous.possibleReplyAt < nextPromptAt &&
-        (previous.withdrawn || (responseAt !== undefined && responseAt > previous.responseAt))
+        (!latest ||
+          previous.withdrawn ||
+          (responseAt !== undefined && responseAt > previous.responseAt))
       ) {
         if (!previous.withdrawn)
-          result.saved = store.reviseGeminiReply(session.id, previous, null, true) || result.saved;
+          result.saved =
+            store.reviseGeminiReply(
+              session.id,
+              latest ? previous : { ...previous, latest, nextPromptAt },
+              null,
+              true,
+            ) || result.saved;
         else if (!latest) store.setRecoveredGeminiReply(session.id, null, previous.messageId);
       } else if (previous.withdrawn) {
         const request = store.getMessage(previous.requestId);
