@@ -57,6 +57,47 @@ export function codexArguments(command: string, shell = 'bash'): string[] | null
   return shellWords(command, shell, start).words;
 }
 
+/** The options of Codex that take no value. */
+const codexSwitches = new Set([
+  '--all',
+  '--approve-for-me',
+  '--cloud',
+  '--dangerously-bypass-approvals-and-sandbox',
+  '--dangerously-bypass-hook-trust',
+  '--full-auto',
+  '--include-non-interactive',
+  '--last',
+  '--no-alt-screen',
+  '--no-daemon',
+  '--oss',
+  '--search',
+  '--strict-config',
+  '--worktree',
+  '--yolo',
+]);
+
+/**
+ * Whether `command` starts Codex with a prompt of its own. Without a `--` before it, a prompt
+ * counts only when it has a space and is not the value of an option, because one word can be a
+ * subcommand.
+ */
+export function codexHasPrompt(command: string, shell = 'bash'): boolean {
+  const start = codexCommand(command, shell).argumentsAt;
+  if (start === undefined) return false;
+  const { words } = shellWords(command, shell, undefined, start);
+  const end = words.includes('--') ? words.indexOf('--') : words.length;
+  const options = words.slice(0, end);
+  const literal = words.slice(end + 1);
+  const takesValue = (word = '') => /^-[^=]*$/.test(word) && !codexSwitches.has(word);
+  const [first, ...rest] = options.filter(
+    (word, i) => !word.startsWith('-') && !takesValue(options[i - 1]),
+  );
+  if (first === 'resume' || first === 'fork')
+    // The id of the session comes before the prompt, and --last takes its place.
+    return rest.length + literal.length > (options.includes('--last') ? 0 : 1);
+  return literal.length > 0 || (first !== undefined && /\s/.test(first));
+}
+
 export function claudeCommand(command: string, shell = 'bash') {
   return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR', shell);
 }
