@@ -59,6 +59,11 @@ export function acceptedByGemini(
   return !!geminiAcceptance(file, id, full, expected);
 }
 
+/**
+ * A receipt confirms delivery even when its timestamp is missing or invalid (`at` is NaN).
+ * A full read throws on a read error, a change to the expected file identity or an incomplete
+ * record containing the delivery ID. A retry needs a reliable answer about earlier delivery.
+ */
 export function geminiAcceptance(file: string, id: string, full = false, expected?: FileIdentity) {
   try {
     for (const line of matchingLinesFromEnd(

@@ -4716,3 +4716,28 @@ it.skipIf(process.platform === 'win32')(
     expect(messages()).toEqual(['Explain.', 'First answer.', 'More detail.', 'Sent directly.']);
   },
 );
+
+it('keeps the final answer when returning from a fork during a Stop reminder check', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, text, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, progress]);
+  await hook('a', 'PreInvocation', { lastUserInput: text, invocationNum: 0 });
+  await a.status('fork');
+  vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
+    await a.status('a');
+    return null;
+  });
+  const result = await hook(
+    'a',
+    'Stop',
+    { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' },
+    1150,
+  );
+  expect(JSON.parse(result!.stdout).decision).toBe('continue');
+  await a.status('a', { agent_state: 'working' });
+  writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, at: 1200 }]);
+  await stop('a', { continuationActive: true });
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+});

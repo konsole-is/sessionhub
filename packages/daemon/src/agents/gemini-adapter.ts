@@ -434,27 +434,27 @@ export class GeminiAdapter {
         cancelReply(session, at);
     }
     const revision = ++this.revision;
-    let launch = await this.waitFor(rootConversationId, conversationId);
-    if (!launch && event.event === 'Stop') {
-      const original = this.store.findSessionByAgentId('gemini', rootConversationId);
-      if (original) {
-        launch = this.running(original.id);
-        if (
-          !this.current(original.id) &&
-          !canceled &&
-          payload.fullyIdle === true &&
-          (!original.transcriptPath || this.ownsTranscript(original))
-        )
-          this.store.recordGeminiStop(original.id, at);
-      }
-    }
-    if (!launch) return;
+    const visible = await this.waitFor(rootConversationId, conversationId);
+    const original =
+      !visible && event.event === 'Stop'
+        ? this.store.findSessionByAgentId('gemini', rootConversationId)
+        : undefined;
+    const launch = visible ?? (original && this.running(original.id));
     const stale =
+      !launch ||
       launch.turnRevision > revision ||
       (event.event !== 'SessionStart' &&
         event.event !== 'PreInvocation' &&
         (launch.turn?.statusStartRevision ?? 0) > revision);
-    if (stale && event.event !== 'Stop') return;
+    if (
+      original &&
+      (stale || !launch.turn) &&
+      !canceled &&
+      payload.fullyIdle === true &&
+      (!original.transcriptPath || this.ownsTranscript(original))
+    )
+      this.store.recordGeminiStop(original.id, at);
+    if (!launch || (stale && event.event !== 'Stop')) return;
     const id = launch.sessionId;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     const invocation = event.event === 'PreInvocation';
