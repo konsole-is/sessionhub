@@ -1510,7 +1510,8 @@ export function recoverGeminiReplies(
     pending.delete(id);
     if (tracked.has(prompt.at + ':' + id)) continue;
     if (latest || !answer || answer.at <= request.at) result.needsIdle = true;
-    if (!canceled(prompt.at, nextPromptAt)) {
+    if (canceled(prompt.at, nextPromptAt)) result.needsIdle = true;
+    else {
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       if ((!latest || stopped || idle) && answer && answer.at > request.at) {
         store.transaction(() => {

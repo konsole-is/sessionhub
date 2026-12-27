@@ -3588,24 +3588,31 @@ it.each([
   },
 );
 
-it('preserves a completed reply when the first reconnect sees a cancellation before its prompt', async () => {
-  const a = await start();
-  await a.status('a');
-  const { prompt, messages } = pendingGeminiComment(a.id);
-  const file = join(home, 'a.jsonl');
-  await a.status('fork');
-  writeGeminiTurns(file, [prompt, finalAnswer]);
-  await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1300);
-  await a.status('a');
-  expect(messages()).toEqual(['Explain.']);
-  writeGeminiTurns(file, [
-    prompt,
-    finalAnswer,
-    { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 },
-  ]);
-  await a.status('a');
-  expect(messages()).toEqual(['Explain.', 'Final answer.']);
-});
+it.each([false, true])(
+  'preserves a completed reply when the first reconnect sees a cancellation before its prompt (later prompt %s)',
+  async (later) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    await a.status('fork');
+    const tail = later
+      ? [{ ...prompt, content: '<USER_REQUEST>Later</USER_REQUEST>', at: 1400 }]
+      : [];
+    writeGeminiTurns(file, [prompt, finalAnswer, ...tail]);
+    await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1300);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    writeGeminiTurns(file, [
+      prompt,
+      finalAnswer,
+      { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 },
+      ...tail,
+    ]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  },
+);
 
 it.each(['direct', 'transcript', 'delayed prompt'])(
   'retries an incomplete planner response only once after progress is withdrawn (%s)',
