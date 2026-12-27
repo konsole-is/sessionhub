@@ -125,8 +125,7 @@ export interface Bridge {
   openUrl(url: string): Promise<void>;
   /**
    * Opens text in the configured editor, uses the desktop viewer for media and reveals unknown
-   * files. On Windows, the owner sees a message for a path on a network share that holds no
-   * folder of the session, and nothing opens.
+   * files. On Windows, refuses a network share without a folder of the session, with a message.
    */
   openPath(sessionId: string, path: string): Promise<void>;
   /**

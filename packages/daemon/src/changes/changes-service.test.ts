@@ -445,11 +445,12 @@ describe('ChangesService.trustedFolders', () => {
 
   it('gives a folder behind a link by both names', async () => {
     const { dir } = repo();
+    const target = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-copies-')));
     const link = join(realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-link-'))), 'copies');
-    symlinkSync(dir, link, 'junction');
+    symlinkSync(target, link, 'junction');
     const { changes, session } = service(dir);
     const folders = await changes.trustedFolders(session, join(link, 's-1'), link);
-    expect(new Set(folders)).toEqual(new Set([dir, link]));
+    expect(new Set(folders)).toEqual(new Set([dir, link, target]));
   });
 });
 
