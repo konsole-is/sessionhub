@@ -901,7 +901,7 @@ export class ThreadService {
                 r.commentId === commentId && r.requestId === requestId && (r.latest || r.withdrawn),
             )
         : undefined;
-    let promptAt: number | undefined;
+    let prompt: { at: number; uncertain: boolean } | undefined;
     if (recovered) {
       const turn = this.sessions.gemini.activeTurn(sessionId);
       if (!turn?.recordedInput) {
@@ -919,14 +919,11 @@ export class ThreadService {
             current.interruptedAt > recovered.responseAt);
         const laterTurn =
           turn && (recovered.stopped || turn.earlierPrompts?.has(recovered.promptAt));
-        if (
-          (!laterTurn || unfinished) &&
-          (samePrompt || !current || current.prompt.at < recovered.promptAt)
-        )
-          promptAt = recovered.promptAt;
+        if (samePrompt || !current || current.prompt.at < recovered.promptAt)
+          prompt = { at: recovered.promptAt, uncertain: !!laterTurn && !unfinished };
       }
     }
-    return { thread, quote, promptAt, session };
+    return { thread, quote, prompt, session };
   }
 
   /**
@@ -934,7 +931,7 @@ export class ThreadService {
    * through ask_owner. A question about a fix pauses it. A private question leaves it alone.
    */
   askOwner(sessionId: string, commentId: number, question: string): void {
-    const { thread, quote, promptAt, session } = this.replyContext(sessionId, commentId);
+    const { thread, quote, prompt, session } = this.replyContext(sessionId, commentId);
     const threadId = thread.id;
     const key = thread.host ? this.reviews.keyOf(thread.host.prUrl) : null;
     if (!thread.host || !key)
@@ -960,7 +957,7 @@ export class ThreadService {
           body: question,
           quoteId: quote?.id,
         },
-        promptAt,
+        prompt,
       );
       // A terminal answer deletes the question, but its timestamp can still be on a card.
       const last = Number(this.store.value('lastHostQuestionAt'));
@@ -1224,7 +1221,7 @@ export class ThreadService {
     text: string,
     resolve: boolean,
   ): Promise<string> {
-    const { thread, quote, promptAt, session } = this.replyContext(sessionId, commentId);
+    const { thread, quote, prompt, session } = this.replyContext(sessionId, commentId);
     const threadId = thread.id;
     const name = agentName(session.agent);
     const replyId = this.store.addAgentReply(
@@ -1235,7 +1232,7 @@ export class ThreadService {
         body: text,
         quoteId: quote?.id,
       },
-      promptAt,
+      prompt,
     );
     const host = thread.host;
     const entry = host?.entry;

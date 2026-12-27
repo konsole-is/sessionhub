@@ -4173,3 +4173,38 @@ it.skipIf(process.platform === 'win32')(
     expect(thread.messages[0]?.at).toBe(at);
   },
 );
+
+it.each([
+  { privateReply: false, running: false },
+  { privateReply: false, running: true },
+  { privateReply: true, running: false },
+  { privateReply: true, running: true },
+])(
+  'keeps one direct answer when the next planner step arrives after the reply (private $privateReply, running $running)',
+  async ({ privateReply, running }) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    await a.status('a', { agent_state: 'working' });
+    await daemon.threads.agentReply(
+      a.id,
+      privateReply ? -ownerId : threadId,
+      'Sent directly.',
+      false,
+    );
+    if (running) {
+      writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }]);
+      await a.status('a', { agent_state: 'working' });
+      expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+    }
+    writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Sent directly.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);

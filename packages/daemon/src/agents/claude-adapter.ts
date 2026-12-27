@@ -1416,7 +1416,16 @@ export function recoverGeminiReplies(
         if (!openReplies.size) break;
         continue;
       }
-      if (previous.withdrawn) {
+      if (
+        previous.possibleReplyAt !== undefined &&
+        previous.possibleReplyAt < nextPromptAt &&
+        responseAt !== undefined &&
+        responseAt > previous.responseAt
+      ) {
+        if (previous.withdrawn) store.setRecoveredGeminiReply(session.id, null, previous.messageId);
+        else
+          result.saved = store.reviseGeminiReply(session.id, previous, null, true) || result.saved;
+      } else if (previous.withdrawn) {
         const request = store.getMessage(previous.requestId);
         if (
           !request ||

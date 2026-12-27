@@ -100,6 +100,7 @@ export interface RecoveredGeminiReply {
   responseAt: number;
   withdrawn?: boolean;
   answeredDirectly?: boolean;
+  possibleReplyAt?: number;
   promptAt: number;
   nextPromptAt?: number;
   messageId: number;
@@ -2018,19 +2019,23 @@ export class Store {
   addAgentReply(
     commentId: number,
     reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
-    promptAt?: number,
+    prompt?: { at: number; uncertain: boolean },
   ): number {
     return this.transaction(() => {
-      if (!reply.fromTranscript && (promptAt !== undefined || commentId < 0)) {
+      if (!reply.fromTranscript && (prompt || commentId < 0)) {
         const thread = this.getThread(reply.threadId);
         if (thread) {
           for (const previous of this.recoveredGeminiReplies(thread.sessionId)) {
             if (previous.commentId !== commentId) continue;
-            if (previous.promptAt !== promptAt) {
+            if (previous.promptAt !== prompt?.at) {
               if (commentId < 0 && !previous.stopped) {
                 previous.answeredDirectly = true;
                 this.setRecoveredGeminiReply(thread.sessionId, previous);
               }
+            } else if (prompt.uncertain) {
+              previous.possibleReplyAt ??= reply.at ?? Date.now();
+              if (commentId < 0) previous.answeredDirectly = true;
+              this.setRecoveredGeminiReply(thread.sessionId, previous);
             } else if (previous.withdrawn)
               this.setRecoveredGeminiReply(thread.sessionId, null, previous.messageId);
             else if (
