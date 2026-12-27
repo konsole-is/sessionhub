@@ -244,7 +244,10 @@ export class GeminiAdapter {
       if (launch.turn) launch.turn.sawIdle = true;
       else launch.activitySinceIdle = false;
     }
-    if (newWork && launch.turn?.reminder !== 'pending') {
+    if (active && launch.turn?.reminder === 'pending') {
+      launch.turn.reminder = 'continued';
+      launch.turn.sawIdle = false;
+    } else if (newWork) {
       launch.turn = {
         hooksSeen: false,
         earlierPrompts: new Set(

@@ -1944,7 +1944,7 @@ export class Store {
     if (reply?.latest) {
       for (const previous of replies) previous.latest = false;
     }
-    if (reply && (reply.latest || !reply.stopped)) replies.push(reply);
+    if (reply && (reply.latest || reply.withdrawn || !reply.stopped)) replies.push(reply);
     const saved = replies.filter((r) => !this.geminiPosts.has(r.messageId));
     this.setValue('gemini-replies:' + sessionId, saved.length ? JSON.stringify(saved) : null);
   }

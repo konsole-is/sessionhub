@@ -3685,17 +3685,19 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
-  'retries an incomplete planner response on a resolved thread (later prompt %s)',
-  async (later) => {
+it.each(['same', 'later', 'later after Stop'])(
+  'retries an incomplete planner response on a resolved thread (%s)',
+  async (mode) => {
     const a = await start();
     await a.status('a');
     const { prompt, threadId, messages } = pendingGeminiComment(a.id);
     const file = join(home, 'a.jsonl');
-    const next = later ? [{ ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>' }] : [];
+    const next =
+      mode === 'same' ? [] : [{ ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>' }];
     writeGeminiTurns(file, [prompt, progress]);
     await a.status('fork');
     await a.status('a');
+    if (mode === 'later after Stop') await stop('a');
     expect(messages()).toEqual(['Explain.', 'Investigating.']);
     daemon.store.updateThread(threadId, { resolved: true });
     writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, status: 'RUNNING' }, ...next]);
@@ -3943,4 +3945,18 @@ it('preserves a completed reply across an older running step without a Stop', as
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
     expect(daemon.store.getMessage(selected.id)).toEqual(selected);
   }
+});
+
+it('limits a reminder to one status-only continuation when hooks are missed', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  expect((await stop('a'))?.stdout).toContain('end_turn');
+  await a.status('a');
+  await a.status('a', { agent_state: 'working' });
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+  await a.status('a');
+  await a.status('a', { agent_state: 'working' });
+  await stop('a', { continuationActive: true });
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null });
 });
