@@ -2583,6 +2583,7 @@ describe('daemon over its socket', () => {
     const env = { sessionEnv: session.id };
     const caller = { sessionEnv: session.id, parentPid: 0 };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await snapshotTime();
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
     await client.request('hooks.event', hookEvent('PostToolUse', { tool_name: 'Bash' }, env));
