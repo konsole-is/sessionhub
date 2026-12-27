@@ -111,6 +111,22 @@ describe('leadsToOtherShare', () => {
     expect(read).toEqual([]);
   });
 
+  it.each(['\\\\?\\D:\\', '\\\\.\\d:\\', '\\\\?\\Volume{0a1b2c3d-0000-4e5f-8a9b-0c1d2e3f4a5b}\\'])(
+    'does not hold for the local name %s, but follows its links',
+    (root) => {
+      const links = { [`${root}docs\\alias`]: '\\\\other\\team', [`${root}docs\\near`]: '..\\src' };
+      expect(leads(`${root}docs\\chart.png`, links)).toBe(false);
+      expect(leads(`${root}docs\\near\\chart.png`, links)).toBe(false);
+      expect(leads(`${root}docs\\alias\\chart.png`, links)).toBe(true);
+      expect(leads(`${root}..\\UNC\\other\\team\\chart.png`)).toBe(true);
+    },
+  );
+
+  it.each(['\\\\?\\GLOBALROOT\\Device\\Mup\\other\\team', '\\\\.\\pipe\\name', '\\\\?\\C:x\\a.md'])(
+    'holds for the device name %s',
+    (path) => expect(leads(path)).toBe(true),
+  );
+
   it('does not hold for a usual name with dots on a share that holds a folder', () => {
     expect(leads('\\\\files\\team\\MyRepository\\..\\a.b\\..c.md')).toBe(false);
     expect(leads('\\\\?\\UNC\\files\\team\\MyRepository\\.git\\..c.md')).toBe(false);

@@ -89,13 +89,17 @@ export function leadsToOtherShare(
   for (let links = 0; links <= MAX_LINKS; links++) {
     if (DOTS_IN_LONG_NAME.test(current)) return true;
     const root = rootOf(current);
-    if (root.startsWith('\\\\') && !known.has(root.toLowerCase())) return true;
+    if (root.startsWith('\\\\') && !LOCAL_ROOT.test(root) && !known.has(root.toLowerCase()))
+      return true;
     const next = followFirstLink(win32.resolve(current), readLink);
     if (next === null) return false;
     current = next;
   }
   return true;
 }
+
+/** The long name of a drive or a volume, such as `\\?\C:\`, which is not a share. */
+const LOCAL_ROOT = /^\\\\[?.]\\(?:[a-z]:|volume\{[0-9a-f-]+\})\\$/i;
 
 /**
  * A `.` or `..` in a name that starts with `\\?\` or `\\.\`. Windows and Node.js do not agree on
