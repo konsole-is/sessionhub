@@ -692,11 +692,7 @@ export class Daemon {
       !status.toolConfirmationPending &&
       status.transcriptPath === session.transcriptPath;
     if (onlyWhenIdle && !idle) return;
-    const { saved, needsIdle, latest } = recoverGeminiReplies(this.store, session, idle);
-    if (latest) {
-      const launch = this.sessions.gemini.current(id);
-      if (launch) launch.recoveredReply = latest;
-    }
+    const { saved, needsIdle } = recoverGeminiReplies(this.store, session, idle);
     if (needsIdle) this.pendingGeminiReplies.add(id);
     else this.pendingGeminiReplies.delete(id);
     if (saved) {
@@ -716,8 +712,7 @@ export class Daemon {
     this.turns.forget(id);
     const session = this.store.getSession(id);
     if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
-    const reply = this.sessions.gemini.takeRecoveredReply(id);
-    if (finishGeminiReply(this.store, this.reviews, session, event.canceledAt, true, reply)) {
+    if (finishGeminiReply(this.store, session, event.canceledAt, true)) {
       changesChanged(this.notifier, this.store, id);
       gitChanged(this.notifier, this.store, id);
     }
@@ -749,19 +744,15 @@ export class Daemon {
           this.sessions.launchInstructions(!!this.projects.projectOf(session.id), true),
         );
       }
-      if (gemini.reply) {
+      if (gemini.lateStop) {
+        if (!this.sessions.gemini.ownsTranscript(session)) return null;
+        const { id } = session;
         if (
-          finishGeminiReply(
-            this.store,
-            this.reviews,
-            session,
-            event.at,
-            gemini.canceled,
-            gemini.reply,
-          )
+          (this.pendingGeminiReplies.has(id) || this.store.recoveredGeminiReply(id)) &&
+          finishGeminiReply(this.store, session, event.at, gemini.lateStop.canceled)
         ) {
-          changesChanged(this.notifier, this.store, session.id);
-          gitChanged(this.notifier, this.store, session.id);
+          changesChanged(this.notifier, this.store, id);
+          gitChanged(this.notifier, this.store, id);
         }
         return null;
       }
@@ -873,14 +864,7 @@ export class Daemon {
       ) {
         if (gemini) {
           this.sessions.gemini.finish(session.id, this.turns, event.at);
-          const revised = finishGeminiReply(
-            this.store,
-            this.reviews,
-            session,
-            event.at,
-            false,
-            this.sessions.gemini.takeRecoveredReply(session.id),
-          );
+          const revised = finishGeminiReply(this.store, session, event.at, false);
           if (collectTranscriptReplies(this.store, session, null, 'gemini') > 0 || revised) {
             changesChanged(this.notifier, this.store, session.id);
             gitChanged(this.notifier, this.store, session.id);

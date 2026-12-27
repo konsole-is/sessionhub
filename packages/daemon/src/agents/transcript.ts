@@ -79,13 +79,14 @@ export function* geminiTurnsFromEnd(file: string) {
       entry = JSON.parse(line.toString('utf8'));
     } catch {
       answer = undefined;
+      interrupted = true;
       continue;
     }
     if (!entry || typeof entry !== 'object') continue;
     const message = geminiMessage(entry);
     if (entry.type === 'USER_INPUT' && entry.source === 'USER_EXPLICIT') {
       if (message) {
-        yield { prompt: message, answer, latest };
+        yield { prompt: message, answer, latest, interrupted: interrupted && !answer };
         latest = false;
       }
       answer = undefined;

@@ -932,7 +932,6 @@ export class ThreadService {
         this.posting.delete(threadId);
       }
     });
-    if (commentId < 0) this.sessions.gemini.answeredPrivately(sessionId, commentId);
     this.changed(sessionId);
     this.reviews.questionAsked(key);
   }
@@ -1194,7 +1193,6 @@ export class ThreadService {
       body: text,
       quoteId: quote?.id,
     });
-    if (commentId < 0) this.sessions.gemini.answeredPrivately(sessionId, commentId);
     const host = thread.host;
     const entry = host?.entry;
     const key = host ? this.reviews.keyOf(host.prUrl) : null;

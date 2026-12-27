@@ -45,6 +45,12 @@ import { json, type Database } from './db.ts';
 
 type Row = Record<string, unknown>;
 
+// A delayed Post request must never select a replacement for a withdrawn reply.
+const nextMessageId = `1 + max(
+  coalesce((SELECT max(id) FROM messages), 0),
+  coalesce((SELECT CAST(value AS INTEGER) FROM daemon_values WHERE name = 'retired-message-id'), 0)
+)`;
+
 /**
  * Who chose the title of a session: 'folder' when it is the name of its folder, 'agent'
  * when an agent named it, 'owner' when the owner typed it. An agent can name a session
@@ -1809,8 +1815,8 @@ export class Store {
   }): number {
     const result = this.db
       .prepare(
-        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, private_reply_pending)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO messages (id, thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, private_reply_pending)
+         VALUES (${nextMessageId}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (thread_id, host_id) DO UPDATE
            SET body = excluded.body, author_name = excluded.author_name
            WHERE messages.author = 'host' AND excluded.author = 'host'
@@ -1869,30 +1875,54 @@ export class Store {
       .run(threadId, messageId);
   }
 
-  finalizeTranscriptReply(
-    { commentId, messageId, answered }: RecoveredGeminiReply,
+  recoveredGeminiReply(sessionId: string) {
+    return json<RecoveredGeminiReply | null>(this.value('gemini-reply:' + sessionId), null);
+  }
+
+  setRecoveredGeminiReply(sessionId: string, reply: RecoveredGeminiReply | null) {
+    this.setValue('gemini-reply:' + sessionId, reply && JSON.stringify(reply));
+  }
+
+  reviseGeminiReply(
+    sessionId: string,
+    reply: RecoveredGeminiReply,
     answer: { text: string; at: number } | null,
-  ): void {
-    if (answer) {
-      this.db
-        .prepare(
-          "UPDATE messages SET body = ?, at = ? WHERE id = ? AND author = 'agent' AND from_transcript = 1 AND posted = 0",
-        )
-        .run(answer.text, answer.at, messageId);
-      return;
-    }
-    this.transaction(() => {
-      const row = this.db
-        .prepare(
-          "DELETE FROM messages WHERE id = ? AND author = 'agent' AND from_transcript = 1 AND posted = 0 RETURNING thread_id",
-        )
-        .get(messageId);
-      if (typeof row?.thread_id === 'number' && commentId < 0 && !answered)
-        this.db
+    final: boolean,
+  ) {
+    const { messageId, commentId, answered } = reply;
+    return this.transaction(() => {
+      const current = this.getMessage(messageId);
+      if (
+        !current?.fromTranscript ||
+        current.author !== 'agent' ||
+        current.postedToHost ||
+        this.getThread(current.threadId)?.sessionId !== sessionId
+      ) {
+        this.setRecoveredGeminiReply(sessionId, null);
+        return false;
+      }
+      if (final) this.setRecoveredGeminiReply(sessionId, null);
+      if (answer && current.body === answer.text) return false;
+      if (messageId > Number(this.value('retired-message-id')))
+        this.setValue('retired-message-id', String(messageId));
+      if (answer) {
+        const updated = this.db
           .prepare(
-            "UPDATE messages SET private_reply_pending = 1 WHERE id = ? AND thread_id = ? AND author = 'you'",
+            `UPDATE messages SET id = ${nextMessageId}, body = ?, at = ? WHERE id = ? RETURNING id`,
           )
-          .run(-commentId, row.thread_id);
+          .get(answer.text, answer.at, messageId)!;
+        if (!final)
+          this.setRecoveredGeminiReply(sessionId, { ...reply, messageId: Number(updated.id) });
+      } else {
+        this.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
+        if (commentId < 0 && !answered)
+          this.db
+            .prepare(
+              "UPDATE messages SET private_reply_pending = 1 WHERE id = ? AND thread_id = ? AND author = 'you'",
+            )
+            .run(-commentId, current.threadId);
+      }
+      return true;
     });
   }
 
@@ -1901,7 +1931,15 @@ export class Store {
     reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
   ): number {
     return this.transaction(() => {
-      if (commentId < 0) this.endPrivateReplyWait(reply.threadId, -commentId);
+      if (commentId < 0) {
+        this.endPrivateReplyWait(reply.threadId, -commentId);
+        if (!reply.fromTranscript) {
+          const id = this.getThread(reply.threadId)?.sessionId;
+          const previous = id && this.recoveredGeminiReply(id);
+          if (id && previous && previous.commentId === commentId)
+            this.setRecoveredGeminiReply(id, { ...previous, answered: true });
+        }
+      }
       return this.addMessage({
         ...reply,
         author: 'agent',

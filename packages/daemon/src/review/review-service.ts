@@ -1070,10 +1070,6 @@ export class ReviewService {
     return found;
   }
 
-  postPending(messageId: number) {
-    return this.posting.has(messageId) || this.uncertain.has(messageId);
-  }
-
   /** Whether sessionhub posted `comment` in the review thread `hostThreadId` of a code host. */
   private postedHere(hostThreadId: string, comment: HostComment): boolean {
     if (this.store.postedHostIds(hostThreadId).has(comment.id)) return true;
@@ -1085,7 +1081,9 @@ export class ReviewService {
         thread.messages.some(
           (message) =>
             message.hostId === undefined &&
-            (message.author === 'agent' || this.postPending(message.id)) &&
+            (message.author === 'agent' ||
+              this.posting.has(message.id) ||
+              this.uncertain.has(message.id)) &&
             publicReply(thread, message) === comment.body,
         ),
       );
@@ -1601,6 +1599,11 @@ export class ReviewService {
     if (message.postedToHost) return;
     if (this.posting.has(messageId))
       throw new RpcError(`this message is being posted to ${host.displayName} already`, 'invalid');
+    if (
+      message.fromTranscript &&
+      this.store.recoveredGeminiReply(thread.sessionId)?.messageId === messageId
+    )
+      this.store.setRecoveredGeminiReply(thread.sessionId, null);
     this.posting.add(messageId);
     const firstStart = this.uncertain.get(messageId);
     try {
