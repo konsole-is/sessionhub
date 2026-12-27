@@ -1357,6 +1357,8 @@ export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedA
   if (!session.transcriptPath) return false;
   const replies = store.recoveredGeminiReplies(session.id);
   if (!replies.length) return false;
+  const withdraw = (reply: (typeof replies)[number]) =>
+    store.reviseGeminiReply(session.id, { ...reply, nextPromptAt: undefined }, null);
   const earlier = replies.find(
     (r) =>
       !r.stopped &&
@@ -1374,10 +1376,10 @@ export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedA
       !reply.withdrawn &&
       !reply.stopped &&
       (reply.nextPromptAt === undefined || stoppedAt < reply.nextPromptAt) &&
-      store.reviseGeminiReply(session.id, reply, null)
+      withdraw(reply)
     );
   }
-  return !!earlier && store.reviseGeminiReply(session.id, earlier, null);
+  return !!earlier && withdraw(earlier);
 }
 
 /** Only a verified idle conversation can confirm the newest reply in an owned Gemini transcript. */
@@ -1411,7 +1413,7 @@ export function recoverGeminiReplies(
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       const canceledHere = canceled(prompt.at, nextPromptAt);
       const responseAt = answer?.at ?? interruptedAt;
-      if (latest || !answer) result.needsIdle = true;
+      if (latest || !answer || canceledHere) result.needsIdle = true;
       if (!canceledHere && responseAt !== undefined && !(responseAt >= previous.responseAt)) {
         result.needsIdle = true;
         if (!openReplies.size) break;
@@ -1435,11 +1437,7 @@ export function recoverGeminiReplies(
         else if (!latest) store.setRecoveredGeminiReply(session.id, null, previous.messageId);
       } else if (previous.withdrawn) {
         const request = store.getMessage(previous.requestId);
-        if (
-          !request ||
-          store.getThread(request.threadId)?.sessionId !== session.id ||
-          (!latest && canceledHere)
-        ) {
+        if (!request || store.getThread(request.threadId)?.sessionId !== session.id) {
           store.setRecoveredGeminiReply(session.id, null, previous.messageId);
         } else if (
           canceledHere ||

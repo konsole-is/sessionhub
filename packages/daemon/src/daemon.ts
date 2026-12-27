@@ -735,6 +735,7 @@ export class Daemon {
   };
 
   private readonly cancelReply = (session: SessionRecord, at: number) => {
+    this.pendingGeminiReplies.set(session.id, undefined);
     if (cancelGeminiReply(this.store, session, at)) {
       changesChanged(this.notifier, this.store, session.id);
       gitChanged(this.notifier, this.store, session.id);

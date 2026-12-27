@@ -4412,7 +4412,7 @@ it.each([false, true])(
   },
 );
 
-it.each(['filled in', 'shortened'])(
+it.each(['filled in', 'shortened', 'filled in after cancellation', 'filled in after restart'])(
   'uses the newest known prompt boundary for a delayed cancellation when history is %s',
   async (change) => {
     const a = await start();
@@ -4426,11 +4426,28 @@ it.each(['filled in', 'shortened'])(
     await a.status('a');
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
     daemon.store.updateThread(threadId, { resolved: true });
-    const filled = change === 'filled in';
-    writeGeminiTurns(file, filled ? [prompt, finalAnswer, middle, next] : [prompt, finalAnswer]);
-    await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, filled ? 1300 : 1500);
-    expect(messages()).toEqual(['Explain.', 'Final answer.']);
-    await a.status('a');
+    const complete = [prompt, finalAnswer, middle, next];
+    if (change === 'filled in') writeGeminiTurns(file, complete);
+    if (change === 'shortened') writeGeminiTurns(file, [prompt, finalAnswer]);
+    await hook(
+      'a',
+      'Stop',
+      { terminationReason: 'USER_CANCELED' },
+      change === 'shortened' ? 1500 : 1300,
+    );
+    if (change.startsWith('filled in after')) {
+      await a.status('a');
+      expect(messages()).toEqual(['Explain.']);
+      if (change === 'filled in after restart') {
+        rpc.close();
+        await daemon.stop();
+        await boot();
+        await waitFor(() => !a.session().needsReopen);
+      }
+      writeGeminiTurns(file, complete);
+    } else expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    const current = await waitForLaunch(a.id);
+    await current.status('a');
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
   },
 );
