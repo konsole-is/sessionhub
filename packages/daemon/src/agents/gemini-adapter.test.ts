@@ -247,8 +247,10 @@ it('waits for the first Gemini status while the foreground check is pending', as
   await delayRefresh(
     () => a.status('a'),
     async () => {
+      const foreground = daemon.host.refreshForeground();
+      vi.mocked(daemon.sessions.refreshAgents).mockReturnValueOnce(foreground);
       lookup = daemon.sessions.gemini.waitFor('a', 'a');
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await foreground;
     },
   );
   expect((await lookup)?.sessionId).toBe(a.id);
