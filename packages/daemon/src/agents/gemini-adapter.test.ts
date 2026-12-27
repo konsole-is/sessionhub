@@ -4921,3 +4921,30 @@ it.each(['RUNNING', 'CANCELED'])(
     expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
   },
 );
+
+it.each(['DONE', 'CANCELED'])(
+  'matches a %s response across a large tool result when another prompt precedes idle',
+  async (status) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    const tool = { type: 'TOOL_RESULT', source: 'TOOL', content: 'x'.repeat(2_000_000) };
+    const canceled = status === 'CANCELED';
+    const initial = canceled ? [prompt, progress] : [prompt, tool];
+    writeGeminiTurns(file, initial);
+    await a.status('fork');
+    await a.status('a', { agent_state: canceled ? 'idle' : 'working' });
+    expect(messages()).toEqual(canceled ? ['Explain.', 'Investigating.'] : ['Explain.']);
+    writeGeminiTurns(file, [
+      ...initial,
+      ...(canceled ? [tool] : []),
+      { ...finalAnswer, status },
+      { ...prompt, content: '<USER_REQUEST>Unrelated</USER_REQUEST>' },
+      { ...finalAnswer, content: 'Unrelated answer.' },
+    ]);
+    await a.status('a');
+    expect(messages()).toEqual(canceled ? ['Explain.'] : ['Explain.', 'Final answer.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(canceled ? 1 : 0);
+  },
+);

@@ -87,17 +87,20 @@ export function* geminiTurnsFromEnd(
   stoppedAt: readonly number[] = [],
   maxBytes = Number.MAX_SAFE_INTEGER,
 ) {
-  const missingPrompt = yield* readGeminiTurns(file, stoppedAt, maxBytes);
-  if (missingPrompt && maxBytes < Number.MAX_SAFE_INTEGER) {
-    const [current] = readGeminiTurns(file, stoppedAt, Number.MAX_SAFE_INTEGER);
-    if (current) yield current;
+  const missing = yield* readGeminiTurns(file, stoppedAt, maxBytes);
+  if (missing === undefined || maxBytes === Number.MAX_SAFE_INTEGER) return;
+  let index = 0;
+  for (const turn of readGeminiTurns(file, stoppedAt, Number.MAX_SAFE_INTEGER)) {
+    if (index++ !== missing) continue;
+    yield turn;
+    break;
   }
 }
 
 function* readGeminiTurns(file: string, stoppedAt: readonly number[], maxBytes: number) {
   const stops = stoppedAt.toSorted((a, b) => a - b);
   let turnStop: number | undefined;
-  let latest = true;
+  let prompts = 0;
   let answer: TranscriptMessage | undefined;
   let interruptedAt: number | undefined;
   let incomplete = false;
@@ -127,11 +130,11 @@ function* readGeminiTurns(file: string, stoppedAt: readonly number[], maxBytes: 
           nextPromptAt,
           turnStop,
           answer: incomplete ? undefined : answer,
-          latest,
+          latest: prompts === 0,
           interruptedAt: answer ? undefined : interruptedAt,
         };
         nextPromptAt = message.at;
-        latest = false;
+        prompts++;
       }
       incomplete = false;
       turnStop = undefined;
@@ -141,7 +144,7 @@ function* readGeminiTurns(file: string, stoppedAt: readonly number[], maxBytes: 
       interruptedAt ??= Date.parse(entry.created_at ?? '');
     } else if (message && interruptedAt === undefined) answer ??= message;
   }
-  return latest && (answer !== undefined || interruptedAt !== undefined);
+  return answer !== undefined || interruptedAt !== undefined ? prompts : undefined;
 }
 
 function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
