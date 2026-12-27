@@ -37,6 +37,18 @@ it('leaves the wheel alone to scroll the page', () => {
   expect(drawnWidth()).toBeNaN();
 });
 
+it('scrolls the page to keep the point under the pointer while the box cannot scroll', () => {
+  render(
+    <div data-testid="page" style={{ overflowY: 'auto' }}>
+      <DiagramView svg={drawing()} />
+    </div>,
+  );
+  Object.defineProperty(box(), 'scrollTop', { get: () => 0, set: () => {} });
+  fireEvent.wheel(box(), { deltaY: -20, ctrlKey: true, clientY: 100 });
+  const grown = drawnWidth() / 800;
+  expect(screen.getByTestId('page').scrollTop).toBeCloseTo(100 * grown - 100);
+});
+
 it('stops at a smallest and a largest size', () => {
   render(<DiagramView svg={drawing()} />);
   // jsdom measures no drawing, so each turn starts from the natural size here.

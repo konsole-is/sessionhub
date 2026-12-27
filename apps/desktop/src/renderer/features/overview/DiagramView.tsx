@@ -13,6 +13,7 @@ import { bridge } from '../../api/bridge.ts';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { LINK_KEY } from '../../platform.ts';
+import { scrollerOf } from './ClampedMarkdown.tsx';
 import styles from './DiagramView.module.css';
 
 const MIN_SCALE = 0.1;
@@ -52,11 +53,14 @@ export function DiagramView({ svg }: { svg: string }) {
   // React writes the drawing to the page again for each new object.
   const html = useMemo(() => ({ __html: svg }), [svg]);
 
-  /** Zooms by `factor`, and keeps the point of the drawing at `x` and `y` of the box in place. */
+  /**
+   * Zooms by `factor` around the point at `x` and `y` of the box. Returns how far the point moved
+   * down, in pixels: a box that still grows with the drawing cannot scroll to keep it in place.
+   */
   const zoom = useCallback(
     (factor: number, x?: number, y?: number) => {
       const element = box.current;
-      if (!element || !width) return;
+      if (!element || !width) return 0;
       const drawn = element.querySelector('svg')?.getBoundingClientRect().width || width;
       const before = drawn / width;
       const next = Math.min(MAX_SCALE, Math.max(Math.min(MIN_SCALE, before), before * factor));
@@ -68,6 +72,7 @@ export function DiagramView({ svg }: { svg: string }) {
       flushSync(() => setScale(next));
       element.scrollLeft = left;
       element.scrollTop = top;
+      return top - element.scrollTop;
     },
     [width],
   );
@@ -81,7 +86,11 @@ export function DiagramView({ svg }: { svg: string }) {
       event.preventDefault();
       const place = element.getBoundingClientRect();
       const turn = Math.min(25, Math.max(-25, event.deltaY));
-      zoom(Math.exp(-turn / 100), event.clientX - place.left, event.clientY - place.top);
+      const x = event.clientX - place.left;
+      const y = event.clientY - place.top;
+      const moved = zoom(Math.exp(-turn / 100), x, y);
+      const page = scrollerOf(element);
+      if (page) page.scrollTop += moved;
     };
     // React listens to the wheel passively, so its handlers cannot stop the scroll.
     element.addEventListener('wheel', onWheel, { passive: false });
