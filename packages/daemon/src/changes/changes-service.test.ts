@@ -418,6 +418,42 @@ describe('ChangesService.locate', () => {
   });
 });
 
+describe('ChangesService.readOutside', () => {
+  it('refuses a path that leads to another share, and does not resolve it', async () => {
+    const { dir } = repo();
+    const { changes, session } = service(dir);
+    vi.mocked(leadsToOtherShare).mockReturnValueOnce(true);
+    vi.mocked(realPathOrNull).mockClear();
+    await expect(changes.readOutside(session, join(dir, 'base.txt'))).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const resolved = vi.mocked(realPathOrNull).mock.calls.map(([path]) => basename(path));
+    expect(resolved).not.toContain('base.txt');
+  });
+});
+
+describe('ChangesService.trustedFolders', () => {
+  it('gives the folders of the session, and its own folder only for a path in it', async () => {
+    const { dir } = repo();
+    const { changes, session } = service(dir);
+    const copies = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-copies-')));
+    const trusted = async (path: string) =>
+      new Set(await changes.trustedFolders(session, path, copies));
+    expect(await trusted(join(copies, 's-1'))).toEqual(new Set([dir, copies]));
+    expect(await trusted(join(copies, '..', 'chart.png'))).toEqual(new Set([dir]));
+  });
+
+  it('gives a folder behind a link by both names', async () => {
+    const { dir } = repo();
+    const target = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-copies-')));
+    const link = join(realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-link-'))), 'copies');
+    symlinkSync(target, link, 'junction');
+    const { changes, session } = service(dir);
+    const folders = await changes.trustedFolders(session, join(link, 's-1'), link);
+    expect(new Set(folders)).toEqual(new Set([dir, link, target]));
+  });
+});
+
 describe('ChangesService.readFile', () => {
   it.skipIf(windowsLacks('FIFOs'))(
     'reads a file of the folder and refuses a FIFO without blocking',

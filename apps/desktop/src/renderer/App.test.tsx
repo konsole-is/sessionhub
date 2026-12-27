@@ -3156,7 +3156,7 @@ describe('session repositories', () => {
     });
     const external = vi.spyOn(window.sessionhub!, 'openPath');
     await userEvent.click(await screen.findByRole('link', { name: /Issue attachment/ }));
-    await waitFor(() => expect(external).toHaveBeenCalledWith(path));
+    await waitFor(() => expect(external).toHaveBeenCalledWith('s1', path));
   });
 
   it.each([[false], [true]])(
@@ -4375,6 +4375,36 @@ describe('App phase links', () => {
     expect(readOutside).toHaveBeenCalledWith({ sessionId: 's1', path: '/home/me/plan.md' });
   });
 
+  it('opens a file of a child session for the session that shows it', async () => {
+    const file: Artifact = {
+      ...pr,
+      sessionId: 'child',
+      kind: 'other',
+      title: 'Chart',
+      path: '/shared/chart.png',
+      url: null,
+      pr: null,
+    };
+    setup([session()], {
+      'files.locate': () => [null],
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'artifact', artifactId: file.id }]),
+        artifacts: [file],
+      }),
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openPath');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Artifacts/ }));
+    await user.click(await screen.findByRole('link', { name: /Chart/ }));
+    await waitFor(() => expect(external).toHaveBeenLastCalledWith('s1', file.path));
+    external.mockClear();
+    await user.click(screen.getByRole('tab', { name: /Phases/ }));
+    await user.keyboard('{Shift>}');
+    await user.click(await screen.findByRole('link', { name: 'Chart' }));
+    await user.keyboard('{/Shift}');
+    expect(external.mock.calls).toEqual([['s1', file.path]]);
+  });
+
   it('marks a requested file opened from a phase with Shift-click', async () => {
     const file: Artifact = {
       ...pr,
@@ -4397,7 +4427,7 @@ describe('App phase links', () => {
     await user.keyboard('{Shift>}');
     await user.click(await screen.findByRole('link', { name: 'Design' }));
     await user.keyboard('{/Shift}');
-    expect(external).toHaveBeenCalledWith(file.path);
+    expect(external).toHaveBeenCalledWith('s1', file.path);
     await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
     expect(screen.getByText('Opened')).toBeVisible();
   });
@@ -6167,7 +6197,7 @@ describe('session panel visibility and file links', () => {
       });
       const external = vi.spyOn(window.sessionhub!, 'openPath');
       await userEvent.setup().click(await screen.findByRole('link', { name }));
-      await waitFor(() => expect(external).toHaveBeenCalledWith(path));
+      await waitFor(() => expect(external).toHaveBeenCalledWith('s1', path));
       expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
     },
   );

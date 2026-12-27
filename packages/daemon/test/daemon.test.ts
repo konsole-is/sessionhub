@@ -340,6 +340,27 @@ describe('daemon over its socket', () => {
     ]);
   });
 
+  it('ends a permission request that the owner allows in the terminal while the command runs', async () => {
+    const { session } = await startSession();
+    const env = { sessionEnv: session.id };
+    const transcript = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+    writeFileSync(transcript, '');
+    const request = { tool_name: 'Bash', tool_input: { command: 'sleep 60' } };
+    const call = { ...request, tool_use_id: 'sleep', transcript_path: transcript };
+    await client.request('hooks.event', hookEvent('PreToolUse', call, env));
+    await client.request('hooks.event', hookEvent('PermissionRequest', request, env));
+    expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+    writeFileSync(transcript, '{"type":"call-started","toolUseId":"sleep"}\n');
+    await vi.waitFor(
+      () =>
+        expect(daemon.sessions.get(session.id)).toMatchObject({
+          state: 'working',
+          attention: null,
+        }),
+      { timeout: 5000 },
+    );
+  });
+
   it('does not alert for a question when a reminder keeps the agent working', async () => {
     const { session } = await startSession();
     const prompts: string[] = [];
@@ -781,6 +802,15 @@ describe('daemon over its socket', () => {
     await expect(read(home)).rejects.toMatchObject({ code: 'not_found' });
     writeFileSync(notes, Buffer.from([255]));
     await expect(read(notes)).rejects.toThrow('UTF-8');
+  });
+
+  it('gives the folders for a click, with that of the saved copies only for a copy', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    const trusted = async (path: string) =>
+      new Set(await client.request('files.trustedFolders', { sessionId, path }));
+    const { savedCopies } = paths;
+    expect(await trusted(join(home, 'chart.png'))).toEqual(new Set([repo]));
+    expect(await trusted(join(savedCopies, 's-1'))).toContain(savedCopies);
   });
 
   it('types a comment into the agent with a reference it can answer', async () => {
@@ -4047,6 +4077,69 @@ describe('daemon over its socket', () => {
       const child = daemon.store.childrenOf(parent.id)[0]!;
       expect(child.model).toBeNull();
       expect(await agentArgs(child.id)).toContain(`args: ${JSON.stringify(['Build the page.'])}`);
+    });
+
+    describe('the agent of a session that another agent starts', () => {
+      const agents = () => ({
+        ...fakeWithModel(),
+        other: { ...fakeWithModel().fake, defaultModel: 'sonnet' },
+        third: fakeWithModel().fake,
+      });
+      const spawn = (caller: string, args: object, tool = 'spawn_session') =>
+        client.request('mcp.call', {
+          caller: { sessionEnv: caller, parentPid: 0 },
+          tool,
+          args: { cwd: repo, prompt: 'Build the page.', ...args },
+        });
+      const started = (text: string) =>
+        daemon.store.getSession(/Started session (\S+) /.exec(text)![1]!)!;
+
+      it('is the agent of the caller, not the default agent', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        const { text } = await spawn(parent.id, {});
+        expect(started(text)).toMatchObject({ agent: 'other', model: 'sonnet' });
+        expect(text).toContain('with other');
+      });
+
+      it.each(['parent', 'root'])(
+        'is the agent of the caller for a %s sibling',
+        async (placement) => {
+          await setConfig({ agents: agents() });
+          const parent = await client.request('sessions.create', { cwd: repo });
+          const caller = await client.request('sessions.create', {
+            cwd: repo,
+            agent: 'other',
+            parentId: parent.id,
+          });
+          const { text } = await spawn(caller.id, { placement }, 'spawn_sibling_session');
+          expect(started(text).agent).toBe('other');
+        },
+      );
+
+      it('is the agent that the caller names', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        const { text } = await spawn(parent.id, { agent: 'third' });
+        expect(started(text)).toMatchObject({ agent: 'third', model: null });
+      });
+
+      it('is the default agent when the configuration no longer has that of the caller', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        await setConfig({ agents: fakeWithModel() });
+        const { text } = await spawn(parent.id, {});
+        expect(started(text).agent).toBe('fake');
+      });
+
+      it('names the configured agents when the caller asks for an unknown one', async () => {
+        await setConfig({ agents: agents() });
+        const parent = await client.request('sessions.create', { cwd: repo });
+        await expect(spawn(parent.id, { agent: 'missing' })).rejects.toThrow(
+          /missing.*fake, other, third/,
+        );
+        expect(daemon.store.childrenOf(parent.id)).toEqual([]);
+      });
     });
 
     it('passes the model as one argument that the shell never reads', async () => {

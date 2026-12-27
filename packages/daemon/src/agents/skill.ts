@@ -186,6 +186,9 @@ Give the session a short task name and a self-contained first prompt with the go
 context it needs. You can message your children directly. You cannot message a
 sibling or an independent session. For a separate branch, see Session worktrees below.
 
+The new session runs the same agent as you. Pass \`agent\` only when the owner asks for
+another one or the task needs it.
+
 Sessions can nest three levels below a top-level session. Each parent can have ten
 live children. An original tree and the independent sessions it starts share a
 limit of ten live independent sessions. Ending or archiving a session frees its slot.

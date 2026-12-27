@@ -29,6 +29,7 @@ interface RawEntry {
   isMeta?: boolean;
   origin?: { kind?: string };
   timestamp?: string;
+  toolUseId?: string;
   message?: { role?: string; content?: unknown };
   payload?: {
     type?: string;
@@ -134,6 +135,40 @@ export function codexReviewsItself(file: string, turnId?: string | null): boolea
     return entry.payload?.approvals_reviewer === 'auto_review';
   }
   return false;
+}
+
+/** How far from its end a transcript is searched for the answer to a permission request. */
+const ANSWER_TAIL_BYTES = 512_000;
+
+/**
+ * What the owner answered to the permission request of a Claude Code tool call. 'allowed' also
+ * covers a refusal with an instruction, after which the agent works on. 'refused' means that the
+ * turn ended. Null while the transcript shows no answer, and always for a Claude Code older than
+ * 2.1.349 until the call ends.
+ */
+export function permissionAnswer(file: string, toolUseId: string): 'allowed' | 'refused' | null {
+  for (const line of matchingLinesFromEnd(file, ANSWER_TAIL_BYTES, toolUseId)) {
+    let entry: RawEntry | null;
+    try {
+      entry = JSON.parse(line.toString('utf8'));
+    } catch {
+      continue;
+    }
+    if (entry?.type === 'call-started' && entry.toolUseId === toolUseId) return 'allowed';
+    const content = entry?.type === 'user' ? entry.message?.content : null;
+    if (!Array.isArray(content)) continue;
+    const result = content.find(
+      (part) => part?.type === 'tool_result' && part.tool_use_id === toolUseId,
+    );
+    if (!result) continue;
+    // Claude Code tells the agent to stop only when the refusal ends the turn.
+    const stops =
+      result.is_error &&
+      typeof result.content === 'string' &&
+      /rejected[\s\S]*STOP what you are doing and wait/.test(result.content);
+    return stops ? 'refused' : 'allowed';
+  }
+  return null;
 }
 
 export function lastAssistantMessage(file: string, agent = 'claude'): TranscriptMessage | null {

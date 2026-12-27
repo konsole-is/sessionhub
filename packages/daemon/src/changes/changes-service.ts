@@ -57,6 +57,7 @@ import {
   isWithin,
   pathInRepository,
   realPathOrNull,
+  realPathOrSame,
 } from '../fs/folders.ts';
 
 /** More core files than this in one change is more than one person can review well. */
@@ -426,15 +427,27 @@ export class ChangesService {
   }
 
   /**
+   * The folders that `leadsToOtherShare` needs for a click in the session on the absolute path
+   * `path`: those of the session, and `ownFolder`, a folder that sessionhub itself writes, when
+   * the path is in it. Each also with its symlinks resolved.
+   */
+  async trustedFolders(
+    session: SessionRecord,
+    path: string,
+    ownFolder?: string,
+  ): Promise<string[]> {
+    const folders = (await this.roots(session)).map(({ root }) => root);
+    if (ownFolder !== undefined && isBelow(ownFolder, path)) folders.push(ownFolder);
+    return folders.flatMap((folder) => [folder, realPathOrSame(folder)]);
+  }
+
+  /**
    * Reads a UTF-8 text file that no folder of the session holds. `path` is absolute. The
    * owner asks for it by a click on a link, so nothing reads it before that.
    */
   async readOutside(session: SessionRecord, path: string): Promise<string> {
     if (!isAbsolute(path)) throw new RpcError('the path is not absolute', 'invalid');
-    const folders = (await this.roots(session)).flatMap(({ root }) => [
-      root,
-      realPathOrNull(root) ?? root,
-    ]);
+    const folders = await this.trustedFolders(session, path);
     const target = leadsToOtherShare(path, folders) ? null : realPathOrNull(path);
     if (target === null) throw new RpcError(`cannot read ${path}`, 'not_found');
     return readText(target, path, true);

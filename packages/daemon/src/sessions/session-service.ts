@@ -3057,6 +3057,22 @@ export class SessionService {
       );
   }
 
+  /**
+   * The agent of a session that the agent of `caller` starts: `requested`, or else the agent of
+   * the caller. The default agent when the configuration no longer has that of the caller.
+   * Throws `invalid` when the configuration has no agent called `requested`.
+   */
+  agentForSpawn(caller: SessionRecord, requested?: string): string {
+    if (requested === undefined)
+      return this.agentConfig(caller.agent) ? caller.agent : this.config().defaultAgent;
+    if (!this.agentConfig(requested))
+      throw new RpcError(
+        `No agent is named ${requested}. The configuration has: ${Object.keys(this.config().agents).join(', ')}.`,
+        'invalid',
+      );
+    return requested;
+  }
+
   private agentConfig(agent: string): Config['agents'][string] | undefined {
     const agents = this.config().agents;
     return Object.hasOwn(agents, agent) ? agents[agent] : undefined;
