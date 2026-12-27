@@ -4741,3 +4741,46 @@ it('keeps the final answer when returning from a fork during a Stop reminder che
   await stop('a', { continuationActive: true });
   expect(messages()).toEqual(['Explain.', 'Final answer.']);
 });
+
+it.each(['working', 'idle'])(
+  'skips old answers and large tool results during unrelated %s status updates',
+  async (state) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    const next = { ...prompt, content: '<USER_REQUEST>Unrelated</USER_REQUEST>', at: 1200 };
+    writeGeminiTurns(file, [prompt, finalAnswer, next]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    const tool = { type: 'TOOL_RESULT', source: 'TOOL', content: 'x'.repeat(2_000_000), at: 1300 };
+    writeGeminiTurns(file, [prompt, finalAnswer, next, tool]);
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      await a.status('a', { agent_state: state });
+      const reads = parse.mock.calls.filter(
+        ([line]) => line.includes('"type":"TOOL_RESULT"') || line.includes('"type":"USER_INPUT"'),
+      );
+      expect(reads).toHaveLength(0);
+    } finally {
+      parse.mockRestore();
+    }
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  },
+);
+
+it('updates progress across a large tool result for the current prompt', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, progress]);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Investigating.']);
+  const tool = { type: 'TOOL_RESULT', source: 'TOOL', content: 'x'.repeat(2_000_000) };
+  writeGeminiTurns(file, [prompt, progress, tool, finalAnswer]);
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+});

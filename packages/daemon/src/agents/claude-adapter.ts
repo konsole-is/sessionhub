@@ -1387,22 +1387,27 @@ export function recoverGeminiReplies(
   session: SessionRecord,
   idle: boolean,
   pendingDeliveries: ReadonlySet<string>,
-  stoppedAt?: number,
+  trigger: 'connect' | 'status' | number,
 ) {
+  const stoppedAt = typeof trigger === 'number' ? trigger : undefined;
   const result = { saved: false, needsIdle: false };
   if (!session.transcriptPath) return result;
   const cancellations = store.geminiCancellations(session.id);
   const canceled = (start: number, end: number, stop?: number) =>
     cancellations.some((at) => at >= start && !afterGeminiTurn(at, end, stop));
+  const recovered = store.recoveredGeminiReplies(session.id);
   const openReplies = new Map(
-    store
-      .recoveredGeminiReplies(session.id)
-      .map((reply) => [reply.promptAt + ':' + reply.commentId, reply]),
+    recovered.map((reply) => [reply.promptAt + ':' + reply.commentId, reply]),
   );
   const tracked = new Set(openReplies.keys());
   const stops = store.geminiStops(session.id);
   if (openReplies.size) {
     result.needsIdle = true;
+    // Status runs on the CLI's 500 ms deadline. Stop and reconnect can revisit older answers.
+    const maxBytes =
+      trigger === 'status' && !recovered.some((reply) => reply.latest || reply.withdrawn)
+        ? 512_000
+        : undefined;
     for (const {
       prompt,
       answer,
@@ -1410,7 +1415,7 @@ export function recoverGeminiReplies(
       interruptedAt,
       nextPromptAt,
       turnStop,
-    } of geminiTurnsFromEnd(session.transcriptPath, stops)) {
+    } of geminiTurnsFromEnd(session.transcriptPath, stops, maxBytes)) {
       const key = prompt.at + ':' + commentIdOf(prompt.text);
       const previous = openReplies.get(key);
       if (!previous) continue;

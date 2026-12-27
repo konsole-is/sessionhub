@@ -707,13 +707,12 @@ export class Daemon {
         if (!idle && !this.store.recoveredGeminiReplies(id).some((r) => !r.withdrawn)) return;
       }
     }
-    const stoppedAt = typeof trigger === 'number' ? trigger : undefined;
     const { saved, needsIdle } = recoverGeminiReplies(
       this.store,
       session,
-      idle && stoppedAt === undefined,
+      idle && typeof trigger !== 'number',
       this.sessions.geminiMessages.pendingCommentDeliveries(id),
-      stoppedAt,
+      trigger,
     );
     if (needsIdle) this.pendingGeminiReplies.set(id, version);
     else this.pendingGeminiReplies.delete(id);

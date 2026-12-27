@@ -81,8 +81,12 @@ function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
     return { role: 'assistant', text: content.trim(), at };
 }
 
-/** Yields prompts newest first, with the last completed reply before Stop or the next prompt. */
-export function* geminiTurnsFromEnd(file: string, stoppedAt: readonly number[] = []) {
+/** Yields prompts in the requested tail newest first, with the last reply before Stop or the next prompt. */
+export function* geminiTurnsFromEnd(
+  file: string,
+  stoppedAt: readonly number[] = [],
+  maxBytes = Number.MAX_SAFE_INTEGER,
+) {
   const stops = stoppedAt.toSorted((a, b) => a - b);
   let turnStop: number | undefined;
   let latest = true;
@@ -90,7 +94,7 @@ export function* geminiTurnsFromEnd(file: string, stoppedAt: readonly number[] =
   let interruptedAt: number | undefined;
   let incomplete = false;
   let nextPromptAt = Infinity;
-  for (const line of matchingLinesFromEnd(file, Number.MAX_SAFE_INTEGER, '{')) {
+  for (const line of matchingLinesFromEnd(file, maxBytes, '{')) {
     let entry: RawEntry;
     try {
       entry = JSON.parse(line.toString('utf8'));
