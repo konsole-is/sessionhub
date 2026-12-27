@@ -1382,6 +1382,8 @@ describe('ReviewService with many items', () => {
     store.markHostItemRead(KEYS[0]!, ['read'], 1);
     store.setHostQuestion(KEYS[0]!, 'asked', 'Proceed?', 1);
     store.openDiscussion(KEYS[0]!, 'asked', 1);
+    // The session list looks only at sessions that do not need the owner yet.
+    store.updateSession('s', { state: 'idle', attention: null });
     const prepare = vi.spyOn(store.db, 'prepare');
     pass(reviews, store);
     const runs = Map.groupBy(prepare.mock.calls, ([sql]) => sql);

@@ -1551,7 +1551,6 @@ function describeWaiting(entries: WaitingEntry[], name: string, forAgent: boolea
   return `${who} commented on ${name}`;
 }
 
-/** The review threads that the owner reopened after a fix, with the time of the reopen. */
 /** What makes an entry of the item `key` wait, without what auto-fix and the agents did with it. */
 function waitingRules(key: string, stored: StoredFeedback): WaitingOptions {
   const { waits, waitingBots, botReviewsFrom } = stored;
@@ -1568,6 +1567,7 @@ function waitingOptions(key: string, stored: StoredFeedback): WaitingOptions {
   };
 }
 
+/** The review threads that the owner reopened after a fix, with the time of the reopen. */
 function reopenedOf(fixes: readonly HostFix[] | undefined): Map<string, number> {
   const reopened = new Map<string, number>();
   for (const fix of fixes ?? [])
