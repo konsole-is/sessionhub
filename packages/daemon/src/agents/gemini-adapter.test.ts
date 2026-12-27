@@ -3871,3 +3871,41 @@ it('keeps one direct answer when only an older prompt is visible before a delaye
   await stop('a');
   expect(messages()).toEqual(['Explain.', 'Sent directly.']);
 });
+
+it('preserves a completed reply when only working status follows reconnect without a Stop', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, finalAnswer]);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  await a.status('a', { agent_state: 'working' });
+  await daemon.threads.agentReply(a.id, threadId, 'More detail.', false);
+  writeGeminiTurns(file, [
+    prompt,
+    finalAnswer,
+    { ...prompt, content: '<USER_REQUEST>Add detail</USER_REQUEST>' },
+  ]);
+  await stop('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.', 'More detail.']);
+});
+
+it('preserves a completed reply across an older running step without a Stop', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, progress, finalAnswer]);
+  await a.status('fork');
+  await a.status('a');
+  const selected = daemon.store.getThread(threadId)!.messages[1]!;
+  expect(selected.body).toBe('Final answer.');
+  for (const status of ['RUNNING', 'DONE']) {
+    writeGeminiTurns(file, [prompt, { ...progress, status }]);
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(daemon.store.getMessage(selected.id)).toEqual(selected);
+  }
+});

@@ -903,7 +903,9 @@ export class ThreadService {
     let promptAt: number | undefined;
     if (recovered) {
       const turn = this.sessions.gemini.activeTurn(sessionId);
-      if (!turn?.recordedInput && !(turn && recovered.stopped)) {
+      const laterTurn =
+        turn && (recovered.stopped || (turn.statusStartRevision !== undefined && !turn.sawIdle));
+      if (!turn?.recordedInput && !laterTurn) {
         const [current] =
           session.transcriptPath && this.sessions.gemini.ownsTranscript(session)
             ? geminiTurnsFromEnd(session.transcriptPath)

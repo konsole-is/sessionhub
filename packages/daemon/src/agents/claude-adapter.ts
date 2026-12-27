@@ -1396,8 +1396,9 @@ export function recoverGeminiReplies(
       .filter((reply) => reply.nextPromptAt === undefined)
       .map((reply) => [reply.promptAt + ':' + reply.commentId, reply]),
   );
+  const tracked = new Set(openReplies.keys());
   if (openReplies.size) {
-    for (const { prompt, answer, latest, interrupted, nextPromptAt } of geminiTurnsFromEnd(
+    for (const { prompt, answer, latest, interruptedAt, nextPromptAt } of geminiTurnsFromEnd(
       session.transcriptPath,
     )) {
       const key = prompt.at + ':' + commentIdOf(prompt.text);
@@ -1406,7 +1407,13 @@ export function recoverGeminiReplies(
       openReplies.delete(key);
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       const canceledHere = canceled(prompt.at, nextPromptAt);
-      if (latest || interrupted) result.needsIdle = true;
+      const responseAt = answer?.at ?? interruptedAt;
+      if (latest || interruptedAt !== undefined) result.needsIdle = true;
+      if (!canceledHere && responseAt !== undefined && !(responseAt >= previous.responseAt)) {
+        result.needsIdle = true;
+        if (!openReplies.size) break;
+        continue;
+      }
       if (previous.withdrawn) {
         const request = store.getMessage(previous.requestId);
         if (
@@ -1436,6 +1443,7 @@ export function recoverGeminiReplies(
               {
                 ...previous,
                 withdrawn: false,
+                responseAt: answer.at,
                 messageId,
                 ...(!latest && { nextPromptAt }),
                 latest,
@@ -1448,12 +1456,17 @@ export function recoverGeminiReplies(
         }
       } else if (!previous.stopped && canceledHere)
         result.saved = store.reviseGeminiReply(session.id, previous, null) || result.saved;
-      else if ((!latest || stopped || idle) && (answer || (interrupted && !previous.stopped)))
+      else if (
+        (!latest || stopped || idle) &&
+        responseAt !== undefined &&
+        (answer || !previous.stopped)
+      )
         result.saved =
           store.reviseGeminiReply(
             session.id,
             {
               ...previous,
+              responseAt,
               latest,
               ...(!latest && answer && { nextPromptAt }),
               stopped: previous.stopped || (latest && stopped),
@@ -1476,6 +1489,7 @@ export function recoverGeminiReplies(
     const request = pending.get(id);
     if (!request || prompt.at < request.at) continue;
     pending.delete(id);
+    if (tracked.has(prompt.at + ':' + id)) continue;
     if (latest || !answer || answer.at <= request.at) result.needsIdle = true;
     if (!canceled(prompt.at, nextPromptAt)) {
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
@@ -1487,6 +1501,7 @@ export function recoverGeminiReplies(
             stopped: latest && stopped,
             commentId: id,
             requestId: request.id,
+            responseAt: answer.at,
             promptAt: prompt.at,
             ...(!latest && { nextPromptAt }),
             messageId,

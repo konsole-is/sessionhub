@@ -77,7 +77,7 @@ function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
 export function* geminiTurnsFromEnd(file: string) {
   let latest = true;
   let answer: TranscriptMessage | undefined;
-  let interrupted = false;
+  let interruptedAt: number | undefined;
   let incomplete = false;
   let nextPromptAt = Infinity;
   for (const line of matchingLinesFromEnd(file, Number.MAX_SAFE_INTEGER, '{')) {
@@ -97,17 +97,17 @@ export function* geminiTurnsFromEnd(file: string) {
           nextPromptAt,
           answer: incomplete ? undefined : answer,
           latest,
-          interrupted: !incomplete && interrupted && !answer,
+          interruptedAt: incomplete || answer ? undefined : interruptedAt,
         };
         nextPromptAt = message.at;
         latest = false;
       }
       incomplete = false;
       answer = undefined;
-      interrupted = false;
+      interruptedAt = undefined;
     } else if (entry.type === 'PLANNER_RESPONSE' && entry.status !== 'DONE') {
-      interrupted = true;
-    } else if (message && !interrupted) answer ??= message;
+      interruptedAt ??= Date.parse(entry.created_at ?? '');
+    } else if (message && interruptedAt === undefined) answer ??= message;
   }
 }
 
