@@ -99,6 +99,7 @@ export interface RecoveredGeminiReply {
   promptAt: number;
   messageId: number;
   answered?: boolean;
+  stopped?: boolean;
 }
 
 export interface PendingFix {

@@ -597,11 +597,7 @@ export class GeminiQueue {
                 throw new Error('The transcript changed during retry.');
               message.transcript = latest;
               const request = comment?.pending;
-              if (
-                comment &&
-                request &&
-                ('local' in request || ('key' in request && !request.auto))
-              ) {
+              if (comment && request && 'key' in request && !request.auto) {
                 request.at = Date.now();
                 this.store.setPendingComment(comment.id, request);
               }

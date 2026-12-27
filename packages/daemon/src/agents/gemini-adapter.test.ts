@@ -514,33 +514,58 @@ it('skips a canceled planner response while detached without losing an earlier a
   expect(second.messages()).toEqual(['Explain.']);
 });
 
-it('cancels only the prompt that preceded a delayed Gemini Stop', async () => {
+it.each(['before', 'during', 'after'])(
+  'cancels only the prompt that preceded a delayed Gemini Stop (%s)',
+  async (idle) => {
+    const a = await start();
+    await a.status('a');
+    const first = pendingGeminiComment(a.id);
+    const second = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [first.prompt, progress]);
+    await hook('a', 'PreInvocation', { lastUserInput: first.text, invocationNum: 0 });
+    if (idle === 'before') {
+      await a.status('fork');
+      await a.status('a');
+      expect(first.messages()).toEqual(['Explain.', 'Investigating.']);
+    }
+    await delayRefresh(
+      () => stop('a', { terminationReason: 'USER_CANCELED' }),
+      async () => {
+        const at = Date.now() + 1;
+        writeGeminiTurns(file, [
+          first.prompt,
+          progress,
+          { ...second.prompt, at },
+          { ...finalAnswer, at: at + 1 },
+        ]);
+        if (idle !== 'after') {
+          await a.status('fork');
+          await a.status('a');
+        }
+      },
+    );
+    await a.status('fork');
+    await a.status('a');
+    expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(first.messages()).toEqual(['Explain.']);
+  },
+);
+
+it('does not recover a progress update when Gemini stops with an error during detach', async () => {
   const a = await start();
   await a.status('a');
-  const first = pendingGeminiComment(a.id);
-  const second = pendingGeminiComment(a.id);
-  const file = join(home, 'a.jsonl');
-  writeGeminiTurns(file, [first.prompt, progress]);
-  await hook('a', 'PreInvocation', { lastUserInput: first.text, invocationNum: 0 });
-  await delayRefresh(
-    () => stop('a', { terminationReason: 'USER_CANCELED' }),
-    async () => {
-      const at = Date.now() + 1;
-      writeGeminiTurns(file, [
-        first.prompt,
-        progress,
-        { ...second.prompt, at },
-        { ...finalAnswer, at: at + 1 },
-      ]);
-    },
-  );
-  await a.status('fork');
-  await a.status('a');
-  expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
-  expect(first.messages()).toEqual(['Explain.']);
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  await detachGemini(a);
+  writeGeminiTurns(join(home, 'a.jsonl'), [prompt, progress]);
+  await stop('a', { terminationReason: 'ERROR' });
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a');
+  expect(messages()).toEqual(['Explain.']);
 });
 
-it.each(['running', 'partial', 'prefix', 'stop', 'lost stop'])(
+it.each(['running', 'partial', 'prefix', 'stop', 'lost stop', 'early stop'])(
   'retries an incomplete planner response on the next idle sample (%s)',
   async (mode) => {
     const a = await start();
@@ -552,16 +577,15 @@ it.each(['running', 'partial', 'prefix', 'stop', 'lost stop'])(
     if (mode === 'partial') writeFileSync(file, readFileSync(file, 'utf8').slice(0, -12));
     if (mode === 'prefix')
       writeFileSync(file, readFileSync(file, 'utf8').replace(/\{[^\n]*\}\n$/, '{"ty'));
-    if (mode === 'lost stop') writeGeminiTurns(file, [prompt, progress]);
+    const progressOnly = mode === 'lost stop' || mode === 'early stop';
+    if (progressOnly) writeGeminiTurns(file, [prompt, progress]);
     await daemon.sessions.reopen(a.id);
     const resumed = await waitForLaunch(a.id);
-    if (mode === 'stop') {
+    if (mode === 'stop' || mode === 'early stop') {
       await resumed.status('a', { agent_state: 'working' });
       await stop('a', { continuationActive: true });
     } else await resumed.status('a');
-    expect(messages()).toEqual(
-      mode === 'lost stop' ? ['Explain.', 'Investigating.'] : ['Explain.'],
-    );
+    expect(messages()).toEqual(progressOnly ? ['Explain.', 'Investigating.'] : ['Explain.']);
     writeGeminiTurns(file, [prompt, progress, finalAnswer]);
     await resumed.status('a');
     expect(messages()).toEqual(['Explain.', 'Final answer.']);

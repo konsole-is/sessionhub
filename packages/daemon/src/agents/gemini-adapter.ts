@@ -32,7 +32,7 @@ const statusSchema = launchSchema.extend({
   searchPath: z.string(),
 });
 
-type ResetTurn = (id: string, event: number | { canceledAt: number }) => void;
+type ResetTurn = (id: string, startedAt: number | 'canceled') => void;
 
 interface Launch {
   sessionId: string;
@@ -394,7 +394,12 @@ export class GeminiAdapter {
     invalidateIdle(launch);
   }
 
-  async handle(event: HookEventParams, turns: TurnReports, resetTurn: ResetTurn) {
+  async handle(
+    event: HookEventParams,
+    turns: TurnReports,
+    resetTurn: ResetTurn,
+    cancelReply: (session: SessionRecord, at: number) => void,
+  ) {
     const { payload, at } = event;
     if (payload.hookEventName !== event.event) return;
     const { rootConversationId, conversationId } = payload;
@@ -404,6 +409,13 @@ export class GeminiAdapter {
       rootConversationId !== conversationId
     )
       return;
+    const canceled =
+      event.event === 'Stop' &&
+      (payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR');
+    if (canceled) {
+      const session = this.store.findSessionByAgentId('gemini', rootConversationId);
+      if (session && this.ownsTranscript(session)) cancelReply(session, at);
+    }
     const revision = ++this.revision;
     let launch = await this.waitFor(rootConversationId, conversationId);
     if (!launch && event.event === 'Stop') {
@@ -470,20 +482,18 @@ export class GeminiAdapter {
         break;
       }
       case 'Stop': {
-        const canceled =
-          payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR';
         if (!canceled && payload.fullyIdle !== true) return;
         if (!launch.turn) {
-          if (!canceled && this.current(id) !== launch) return;
+          if (canceled || this.current(id) !== launch) return;
           return {
             session: this.store.getSession(id)!,
             turn: undefined,
             takeInstructions,
-            lateStop: { canceled },
+            lateStop: true,
           };
         }
         if (canceled) {
-          resetTurn(id, { canceledAt: at });
+          resetTurn(id, 'canceled');
           this.advanceTurn(launch);
           delete launch.turn;
           patch.state = 'idle';

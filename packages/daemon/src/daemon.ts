@@ -718,20 +718,17 @@ export class Daemon {
     }
   }
 
-  private readonly resetGeminiTurn = (id: string, event: number | { canceledAt: number }) => {
+  private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
     this.pendingStops.delete(id);
     this.mcp.newTurn(id);
-    if (typeof event === 'number') {
-      void this.turns.start(id, event);
-      return;
-    }
-    this.pendingGeminiReplies.delete(id);
-    this.turns.forget(id);
-    const session = this.store.getSession(id);
-    if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
-    if (cancelGeminiReply(this.store, session, event.canceledAt)) {
-      changesChanged(this.notifier, this.store, id);
-      gitChanged(this.notifier, this.store, id);
+    if (startedAt === 'canceled') this.turns.forget(id);
+    else void this.turns.start(id, startedAt);
+  };
+
+  private readonly cancelReply = (session: SessionRecord, at: number) => {
+    if (cancelGeminiReply(this.store, session, at)) {
+      changesChanged(this.notifier, this.store, session.id);
+      gitChanged(this.notifier, this.store, session.id);
     }
   };
 
@@ -749,7 +746,12 @@ export class Daemon {
     if (this.stopping && event.agent === 'gemini') return null;
     const gemini =
       event.agent === 'gemini'
-        ? await this.sessions.gemini.handle(event, this.turns, this.resetGeminiTurn)
+        ? await this.sessions.gemini.handle(
+            event,
+            this.turns,
+            this.resetGeminiTurn,
+            this.cancelReply,
+          )
         : undefined;
     if (event.agent === 'gemini') {
       if (!gemini) return null;
@@ -762,14 +764,7 @@ export class Daemon {
         );
       }
       if (gemini.lateStop) {
-        if (!this.sessions.gemini.ownsTranscript(session)) return null;
-        const { id } = session;
-        if (!this.pendingGeminiReplies.has(id) && !this.store.recoveredGeminiReply(id)) return null;
-        if (!gemini.lateStop.canceled) this.recoverReplies(id, event.at);
-        else if (cancelGeminiReply(this.store, session, event.at)) {
-          changesChanged(this.notifier, this.store, id);
-          gitChanged(this.notifier, this.store, id);
-        }
+        this.recoverReplies(session.id, event.at);
         return null;
       }
       if (!gemini.turn) {
