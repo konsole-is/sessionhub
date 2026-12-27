@@ -15,6 +15,7 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import { createdItems } from './artifact-links.ts';
 import {
   codexReviewsItself,
+  commentIdOf,
   geminiTurnsFromEnd,
   transcriptEntries,
   type TranscriptMessage,
@@ -196,12 +197,6 @@ function isAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
-}
-
-/** The thread id in a prompt that sessionhub typed for a comment. */
-function commentIdOf(prompt: string): number | null {
-  const id = prompt.match(/^\[sessionhub comment (-?\d+) /)?.[1];
-  return id === undefined ? null : Number(id);
 }
 
 function truncate(text: string, length: number): string {
@@ -1373,7 +1368,12 @@ export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedA
     if (prompt.at > stoppedAt) continue;
     const id = commentIdOf(prompt.text);
     const reply = replies.find((r) => r.commentId === id && r.promptAt === prompt.at);
-    return !!reply && !reply.stopped && store.reviseGeminiReply(session.id, reply, null);
+    return (
+      !!reply &&
+      !reply.withdrawn &&
+      !reply.stopped &&
+      store.reviseGeminiReply(session.id, reply, null)
+    );
   }
   return false;
 }
@@ -1406,7 +1406,33 @@ export function recoverGeminiReplies(
       openReplies.delete(key);
       const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
       if (latest) result.needsIdle = true;
-      if (!previous.stopped && canceled(prompt.at, nextPromptAt))
+      if (previous.withdrawn) {
+        const request = store.getMessage(previous.requestId);
+        if (
+          !request ||
+          store.getThread(request.threadId)?.sessionId !== session.id ||
+          (!latest && canceled(prompt.at, nextPromptAt))
+        ) {
+          store.setRecoveredGeminiReply(session.id, null, previous.messageId);
+        } else if (latest || !answer || answer.at <= request.at) result.needsIdle = true;
+        else {
+          store.transaction(() => {
+            const messageId = saveTranscriptReply(
+              store,
+              request,
+              previous.commentId,
+              'gemini',
+              answer,
+            );
+            store.setRecoveredGeminiReply(
+              session.id,
+              { ...previous, withdrawn: false, messageId, nextPromptAt, latest },
+              previous.messageId,
+            );
+          });
+          result.saved = true;
+        }
+      } else if (!previous.stopped && canceled(prompt.at, nextPromptAt))
         result.saved = store.reviseGeminiReply(session.id, previous, null) || result.saved;
       else if ((!latest || stopped || idle) && (answer || (interrupted && !previous.stopped)))
         result.saved =
@@ -1446,6 +1472,7 @@ export function recoverGeminiReplies(
             latest,
             stopped: latest && stopped,
             commentId: id,
+            requestId: request.id,
             promptAt: prompt.at,
             ...(!latest && { nextPromptAt }),
             messageId,

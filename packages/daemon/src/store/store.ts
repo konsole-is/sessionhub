@@ -96,6 +96,8 @@ export type PendingComment =
 
 export interface RecoveredGeminiReply {
   commentId: number;
+  requestId: number;
+  withdrawn?: boolean;
   promptAt: number;
   nextPromptAt?: number;
   messageId: number;
@@ -1988,7 +1990,13 @@ export class Store {
           messageId,
         );
       } else {
-        this.setRecoveredGeminiReply(sessionId, null, messageId);
+        // A cancellation can arrive before its prompt appears in the transcript.
+        const reversible = !answered && reply.nextPromptAt === undefined;
+        this.setRecoveredGeminiReply(
+          sessionId,
+          reversible ? { ...reply, withdrawn: true } : null,
+          messageId,
+        );
         this.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
         if (commentId < 0 && !answered)
           this.db
@@ -2004,14 +2012,17 @@ export class Store {
   addAgentReply(
     commentId: number,
     reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
+    promptAt?: number,
   ): number {
     return this.transaction(() => {
-      if (!reply.fromTranscript) {
+      if (promptAt !== undefined) {
         const thread = this.getThread(reply.threadId);
         if (thread) {
           const previous = this.recoveredGeminiReplies(thread.sessionId).find(
             (r) =>
               r.commentId === commentId &&
+              r.promptAt === promptAt &&
+              !r.withdrawn &&
               !r.stopped &&
               (commentId < 0 ||
                 (r.latest && r.messageId === lastPublicMessage(thread.messages)?.id)),

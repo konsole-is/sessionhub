@@ -3501,3 +3501,78 @@ it.each(['reply', 'comment', 'partial'])(
     ]);
   },
 );
+
+it.each(['resolved', 'follow-up', 'restart'])(
+  'preserves a completed reply when a later cancellation precedes its prompt (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, finalAnswer]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    if (mode !== 'follow-up') daemon.store.updateThread(threadId, { resolved: true });
+    else
+      daemon.store.addMessage({
+        threadId,
+        author: 'you',
+        authorName: 'You',
+        body: 'More.',
+        at: 1150,
+      });
+    await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1300);
+    await a.status('a');
+    if (mode === 'restart') {
+      rpc.close();
+      await daemon.stop();
+    }
+    writeGeminiTurns(file, [
+      prompt,
+      finalAnswer,
+      { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 },
+    ]);
+    if (mode === 'restart') {
+      await boot();
+      await waitFor(() => !a.session().needsReopen);
+      const again = await waitForLaunch(a.id);
+      await again.status('a');
+    } else await a.status('a');
+    expect(messages()).toEqual([
+      'Explain.',
+      'Final answer.',
+      ...(mode === 'follow-up' ? ['More.'] : []),
+    ]);
+    expect(daemon.store.getThread(threadId)!.resolved).toBe(mode !== 'follow-up');
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(mode === 'follow-up' ? 1 : 0);
+  },
+);
+
+it.each([false, true])(
+  'preserves a completed reply when a later prompt adds a direct reply (private %s)',
+  async (privateReply) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, threadId, ownerId, messages } = pendingGeminiComment(a.id, privateReply);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [prompt, finalAnswer]);
+    await a.status('fork');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    writeGeminiTurns(file, [
+      prompt,
+      finalAnswer,
+      { ...prompt, content: '<USER_REQUEST>Add detail</USER_REQUEST>' },
+    ]);
+    await a.status('a', { agent_state: 'working' });
+    await daemon.threads.agentReply(
+      a.id,
+      privateReply ? -ownerId : threadId,
+      'More detail.',
+      false,
+    );
+    await stop('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.', 'More detail.']);
+  },
+);

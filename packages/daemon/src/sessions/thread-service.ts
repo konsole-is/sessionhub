@@ -14,6 +14,7 @@ import {
 } from '@sessionhub/protocol';
 
 import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
+import { commentIdOf, geminiTurnsFromEnd } from '../agents/transcript.ts';
 import { lastHostText, type ManualRequest, type ReviewService } from '../review/review-service.ts';
 import { entryRevision, type DueEntry } from '../review/waiting.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
@@ -888,7 +889,18 @@ export class ThreadService {
     const quote = message
       ? thread.messages.find((m) => m.id === message.quoteId)
       : lastHostText(thread.messages, request?.id);
-    return { thread, quote };
+    const session = this.sessions.get(sessionId);
+    let promptAt: number | undefined;
+    if (
+      session.agent === 'gemini' &&
+      session.transcriptPath &&
+      this.sessions.gemini.ownsTranscript(session) &&
+      this.store.recoveredGeminiReplies(sessionId).some((r) => r.commentId === commentId)
+    ) {
+      const [current] = geminiTurnsFromEnd(session.transcriptPath);
+      if (current && commentIdOf(current.prompt.text) === commentId) promptAt = current.prompt.at;
+    }
+    return { thread, quote, promptAt, session };
   }
 
   /**
@@ -896,7 +908,7 @@ export class ThreadService {
    * through ask_owner. A question about a fix pauses it. A private question leaves it alone.
    */
   askOwner(sessionId: string, commentId: number, question: string): void {
-    const { thread, quote } = this.replyContext(sessionId, commentId);
+    const { thread, quote, promptAt, session } = this.replyContext(sessionId, commentId);
     const threadId = thread.id;
     const key = thread.host ? this.reviews.keyOf(thread.host.prUrl) : null;
     if (!thread.host || !key)
@@ -912,15 +924,18 @@ export class ThreadService {
       previous.question === question
     )
       return;
-    const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
     this.store.transaction(() => {
-      this.store.addAgentReply(commentId, {
-        threadId,
-        authorName: name,
-        body: question,
-        quoteId: quote?.id,
-      });
+      this.store.addAgentReply(
+        commentId,
+        {
+          threadId,
+          authorName: name,
+          body: question,
+          quoteId: quote?.id,
+        },
+        promptAt,
+      );
       // A terminal answer deletes the question, but its timestamp can still be on a card.
       const last = Number(this.store.value('lastHostQuestionAt'));
       const at = Math.max(Date.now(), last + 1, (previous?.askedAt ?? 0) + 1);
@@ -1183,16 +1198,19 @@ export class ThreadService {
     text: string,
     resolve: boolean,
   ): Promise<string> {
-    const { thread, quote } = this.replyContext(sessionId, commentId);
+    const { thread, quote, promptAt, session } = this.replyContext(sessionId, commentId);
     const threadId = thread.id;
-    const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
-    const replyId = this.store.addAgentReply(commentId, {
-      threadId,
-      authorName: name,
-      body: text,
-      quoteId: quote?.id,
-    });
+    const replyId = this.store.addAgentReply(
+      commentId,
+      {
+        threadId,
+        authorName: name,
+        body: text,
+        quoteId: quote?.id,
+      },
+      promptAt,
+    );
     const host = thread.host;
     const entry = host?.entry;
     const key = host ? this.reviews.keyOf(host.prUrl) : null;

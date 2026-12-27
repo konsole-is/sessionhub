@@ -55,6 +55,12 @@ function textOf(content: unknown, type = 'text'): string {
     .join('\n');
 }
 
+/** The thread id in a prompt that sessionhub typed for a comment. */
+export function commentIdOf(prompt: string): number | null {
+  const id = prompt.match(/^\[sessionhub comment (-?\d+) /)?.[1];
+  return id === undefined ? null : Number(id);
+}
+
 function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
   const { source, type, content, created_at, status } = entry;
   if (status !== 'DONE' || typeof content !== 'string' || typeof created_at !== 'string') return;
