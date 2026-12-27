@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HostReviewThread } from '@sessionhub/protocol';
 import { memoryStore, reviewRecord as baseRecord, sessionRecord } from '../../test/helpers.ts';
 import { openDatabase } from './db.ts';
@@ -248,7 +248,8 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
         ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
-        PRAGMA user_version = ${version - 18};`,
+        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread;
+        PRAGMA user_version = ${version - 19};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -276,7 +277,8 @@ it('keeps only pending questions as open discussions across an upgrade and resta
        ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
        DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
-       PRAGMA user_version = ${version - 11};`,
+       DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread;
+       PRAGMA user_version = ${version - 12};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')
@@ -298,4 +300,18 @@ it('keeps only pending questions as open discussions across an upgrade and resta
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+it.each([
+  ['the agent replies among comments', (store: Store) => store.postedAgentReplies(['IC_1'])],
+  ['the copies of a review thread', (store: Store) => store.hostThreadCopies('PRRT_1')],
+  ['what sessionhub posted in a review thread', (store: Store) => store.postedHostIds('PRRT_1')],
+])('finds %s without a read of every row', (_, find) => {
+  const store = memoryStore();
+  const prepare = vi.spyOn(store.db, 'prepare');
+  find(store);
+  const [sql] = prepare.mock.calls[0]!;
+  const plan = store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all();
+  const scans = plan.map((step) => String(step.detail)).filter((step) => /^SCAN [mt]/.test(step));
+  expect(scans).toEqual([]);
 });
