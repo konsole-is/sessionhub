@@ -118,6 +118,14 @@ export const changesByFolder =
       };
     if (!roots) return view;
     for (const root of roots) await before(root, mode ?? 'summary');
-    const workspaces = current().workspaces.filter(({ root }) => roots.includes(root));
+    const workspaces = current()
+      .workspaces.filter(({ root }) => roots.includes(root))
+      .map(({ detailsPending, ...folder }): Workspace => {
+        if (!detailsPending) return folder;
+        if (mode === 'details') return { ...folder, detailsPending: false };
+        // Only the details know what landed.
+        const changes = folder.changes.map((item) => ({ ...item, kind: 'explained' as const }));
+        return { ...folder, changes, detailsPending };
+      });
     return { sessionId: view.sessionId, workspaces, threads: [] };
   };

@@ -22,7 +22,7 @@ export class FolderReads {
     this.preferred = roots;
   }
 
-  /** Runs `read` when its turn comes. An abort of `signal` rejects, and gives its place away. */
+  /** Runs `read` when its turn comes. An abort of `signal` rejects at once. */
   run<T>(
     { root, details, signal }: { root: string; details: boolean; signal: AbortSignal },
     read: () => Promise<T>,
@@ -30,13 +30,13 @@ export class FolderReads {
     return new Promise<T>((resolve, reject) => {
       const leave = () => {
         signal.removeEventListener('abort', onAbort);
-        this.waiting = this.waiting.filter((other) => other !== entry);
         this.running = this.running.filter((other) => other !== entry);
         this.next();
       };
       const onAbort = () => {
         reject(signal.reason as Error);
-        leave();
+        // A read that runs keeps its place: an abort does not stop the work of the daemon.
+        this.waiting = this.waiting.filter((other) => other !== entry);
       };
       const entry: Read = {
         root,

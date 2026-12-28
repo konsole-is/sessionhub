@@ -352,7 +352,7 @@ interface GroupProps {
   error: Error | null;
   /** The tab opens at this folder. */
   expected: boolean;
-  /** Loads the files of the folder before the others. */
+  /** Loads the files of the folder before the others, now and after each change. */
   onShow: () => void;
   /** Opens the file to read next once the folder loads. With `enter`, the focus moves to its row. */
   onOpenWhenLoaded: (enter: boolean) => void;
@@ -566,18 +566,20 @@ function PullRequestSection(props: GroupProps) {
   if (props.hidden) return null;
   const next = nextInFolder(workspace);
   const onToggle = () => {
-    if (pending && !open) props.onShow();
+    if (!open) props.onShow();
     setOpen(!open);
   };
   const onTitle = () => {
     if (open) return setOpen(false);
     setOpen(true);
+    props.onShow();
     if (pending) props.onOpenWhenLoaded(false);
     if (next) onSelect({ root: workspace.root, path: next.path });
   };
   const onEnter = () => {
     setOpen(true);
     setReveal((count) => count + 1);
+    props.onShow();
     if (pending) props.onOpenWhenLoaded(true);
     if (next) props.onEnter({ root: workspace.root, path: next.path });
   };
@@ -755,6 +757,7 @@ function FolderSection(props: GroupProps) {
     return (
       <section>
         <BranchLine workspace={workspace} showName={showName} />
+        {props.error && <ErrorText error={props.error.message} />}
         <p className={styles.muted}>
           {workspace.isGit ? 'No changes against the base branch.' : 'Not a git repository.'}
         </p>
@@ -838,7 +841,7 @@ export function FileNav({
   workspaces,
   threads,
   selected,
-  onSelect,
+  onSelect: openFile,
   onOpenThread,
   threadBadge = openComments,
   fileBadge,
@@ -899,21 +902,34 @@ export function FileNav({
       ?.querySelector('[data-file-key][aria-current="true"]')
       ?.scrollIntoView({ block: 'nearest' });
   }, [reveal]);
+  // The folder whose next file opens when its files arrive, unless the owner goes elsewhere first.
+  const openNext = useRef<{
+    root: string;
+    enter: boolean;
+    /** The file on screen, or null until the tab opens at one. */
+    from: string | null;
+    reveal: number;
+  } | null>(null);
+  const onSelect = (file: FileRef) => {
+    openNext.current = null;
+    openFile(file);
+  };
   const onEnter = (file: FileRef) => {
     focusRow.current = fileKey(file.root, file.path);
     onSelect(file);
   };
   const selectedKey = selected && fileKey(selected.root, selected.path);
-  // The folder whose next file opens when its files arrive, unless another file opens before that.
-  const openNext = useRef<{ root: string; enter: boolean; from: string | null } | null>(null);
   useEffect(() => {
-    if (!openNext.current) return;
-    const { root, enter, from } = openNext.current;
+    const waits = openNext.current;
+    if (!waits) return;
+    waits.from ??= selectedKey;
+    const { root, enter } = waits;
     const workspace = workspaces.find((candidate) => candidate.root === root);
-    if (workspace?.filesPending && (from === null || from === selectedKey)) return;
+    const stays = waits.from === selectedKey && waits.reveal === reveal;
+    if (stays && workspace?.filesPending) return;
     openNext.current = null;
     const next = workspace && nextInFolder(workspace);
-    if (!next || (from !== null && from !== selectedKey)) return;
+    if (!next || !stays) return;
     if (enter) onEnter({ root, path: next.path });
     else onSelect({ root, path: next.path });
   });
@@ -994,7 +1010,7 @@ export function FileNav({
       expected: expected === workspace.root,
       onShow: () => onShow([workspace.root]),
       onOpenWhenLoaded: (enter) => {
-        openNext.current = { root: workspace.root, enter, from: selectedKey };
+        openNext.current = { root: workspace.root, enter, from: selectedKey, reveal };
         onShow([workspace.root]);
       },
       ...(fileBadge ? { fileBadge } : {}),

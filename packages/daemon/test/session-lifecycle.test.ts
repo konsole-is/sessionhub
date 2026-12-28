@@ -38,7 +38,7 @@ describe('the life of a session', () => {
     expect(child.cwd).toBe(join(repo, 'web'));
   });
 
-  it('tells the Changes view of the parent when a file of a child is marked reviewed', async () => {
+  it('tells the Changes view of the parent which folder has a file that is marked reviewed', async () => {
     const parent = await client.request('sessions.create', { cwd: repo });
     const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
     const changed = vi.spyOn(daemon.notifier, 'changed');
@@ -48,7 +48,8 @@ describe('the life of a session', () => {
       path: 'a.txt',
       reviewed: true,
     });
-    expect(changed).toHaveBeenCalledWith('changes', parent.id);
+    expect(changed).toHaveBeenCalledWith('changes', child.id, repo);
+    expect(changed).toHaveBeenCalledWith('changes', parent.id, repo);
   });
 
   it('tells the Worktrees tab of a session and its parent when a shell starts or ends', async () => {
