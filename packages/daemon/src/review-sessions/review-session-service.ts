@@ -1340,8 +1340,9 @@ export class ReviewSessionService {
   }
 
   /**
-   * How many Submits, public replies and changed threads of the review session `sessionId` ended since the daemon
-   * started. A read of the host from before this count changed can be older than what they stored.
+   * How many Submits, public replies and changed threads of the review session `sessionId` ended
+   * since the daemon started. A read of the host from before this count changed can be older than
+   * what they stored.
    */
   writes(sessionId: string): number {
     return this.finishedWrites.get(sessionId) ?? 0;
