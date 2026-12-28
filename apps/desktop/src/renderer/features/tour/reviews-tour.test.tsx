@@ -80,7 +80,7 @@ describe('the reviews tour', () => {
     await user.click(await file.findByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(part('review-submit')).toHaveTextContent(
-        'Will be sent: 1 line comment. 4 suggestions to decide.',
+        'Will be sent: 2 line comments. 4 suggestions to decide.',
       ),
     );
     expect(refused).toEqual([]);
@@ -123,7 +123,7 @@ describe('the reviews tour', () => {
     await user.click(page.getByRole('button', { name: 'Add to review' }));
     await waitFor(() =>
       expect(part('review-submit')).toHaveTextContent(
-        'Will be sent: your overall comment. 3 suggestions to decide.',
+        'Will be sent: your overall comment and 1 line comment. 3 suggestions to decide.',
       ),
     );
     expect(refused).toEqual([]);
@@ -153,6 +153,21 @@ describe('the reviews tour', () => {
       'Round this down.',
     );
     expect(layer().dataset.tourLayer).toBe('shown');
+    expect(refused).toEqual([]);
+  });
+
+  it('can send the review before any decision on a suggestion', async () => {
+    const user = userEvent.setup();
+    const { refused } = show('submit');
+    await found();
+    expect(part('review-submit')).toHaveTextContent(
+      'Will be sent: 1 line comment. 4 suggestions to decide.',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Request changes/ }));
+    await waitFor(() =>
+      expect(part('review-submit')).toHaveTextContent(/^Your review is on GitHub/),
+    );
     expect(refused).toEqual([]);
   });
 
