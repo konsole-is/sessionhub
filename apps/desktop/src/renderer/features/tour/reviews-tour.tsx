@@ -1,4 +1,5 @@
 import type { ReviewEntry } from '@sessionhub/protocol';
+import { Icon } from '../../components/Icon.tsx';
 import type { CommentKind } from '../changes/threads.ts';
 import { SENT_REVIEW } from './demo/delivery-review.ts';
 import { DELIVERY_REVIEW, GIFT_REVIEW } from './demo/reviews-story.ts';
@@ -23,12 +24,25 @@ const Kind = ({ kind }: { kind: CommentKind }) => (
   <span className={styles.kind} data-comment-kind={kind} />
 );
 
-const answers: Pick<TourStop, 'id' | 'place' | 'target' | 'corner' | 'title'> = {
-  id: 'answers',
+const concerns: Omit<TourStop, 'text'> = {
+  id: 'concerns',
   place: inReview('reviews', { kind: 'sent', id: SENT_REVIEW }, DELIVERY_REVIEW),
   target: 'session-reviews',
-  corner: 'left',
-  title: 'See what the author answers',
+  corner: 'right',
+  title: 'Follow your concerns',
+  legend: [
+    {
+      mark: <Kind kind="suggestion" />,
+      label: 'Needs you',
+      text: 'The author asks or is done. You get a notification.',
+    },
+    { mark: <Kind kind="host" />, label: 'Waiting', text: 'It is the turn of the author.' },
+    {
+      mark: <Icon name="check" size={14} />,
+      label: 'Settled',
+      text: 'The agent found the fix, or you settled it.',
+    },
+  ],
 };
 
 /** The tour for a user whose default agent is `defaultAgent`. Only Claude Code can review. */
@@ -94,12 +108,12 @@ export const reviewsTour = (defaultAgent: string): Tour => ({
     },
     defaultAgent === 'claude'
       ? {
-          ...answers,
-          text: 'sessionhub notifies you when the author answers, and marks what is new. After new commits, Changes can show only the files that changed since your review.',
+          ...concerns,
+          text: 'The agent checks your concerns after each change. When all are settled, sessionhub can approve for you.',
         }
       : {
-          ...answers,
-          text: 'sessionhub notifies you when the author answers, and marks what is new. To start a review of your own, first make Claude Code the default agent.',
+          ...concerns,
+          text: 'The agent checks your concerns after each change. To start a review of your own, first make Claude Code the default agent.',
           action: { label: 'Open this setting', settings: 'agents' },
         },
   ],

@@ -105,7 +105,7 @@ describe('the reviews tour', () => {
   });
 
   it('has no way out of the Reviews tab', async () => {
-    show('answers');
+    show('concerns');
     await found();
     await waitFor(() => expect(entry().getAllByRole('article')).not.toHaveLength(0));
     expect(
@@ -156,12 +156,39 @@ describe('the reviews tour', () => {
     expect(refused).toEqual([]);
   });
 
-  it('shows the new answer of the author', async () => {
-    show('answers');
+  it('opens the concern that needs the user, with the new answer and what the agent says', async () => {
+    show('concerns');
     expect(
-      await screen.findByText('Good catch. It now uses the language of the shopper.'),
+      await screen.findByText('Two dates do not fit on a phone. Is the last date enough?'),
     ).toBeInTheDocument();
     expect(entry().getByText('New')).toBeInTheDocument();
+    expect(entry().getByText(/^Sam asks if one date is enough/)).toBeInTheDocument();
+    expect(
+      entry().getByRole('region', { name: 'Suggested reply to sam, not sent' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows one concern in each group of the last stop', async () => {
+    show('concerns');
+    await found();
+    const groups = await entry().findByRole('radiogroup', { name: 'Show concerns' });
+    for (const name of [/^Needs you\s*1$/, /^Waiting for sam\s*1$/, /^Settled\s*1$/])
+      expect(within(groups).getByRole('radio', { name })).toBeInTheDocument();
+  });
+
+  it('shows in the sidebar that the sent review waits for the author', async () => {
+    const user = userEvent.setup();
+    const { refused } = show('suggestions');
+    await found();
+    const comment = await openComment(user, /^gift-card.*To decide.*address/);
+    await user.click(comment.getByRole('button', { name: 'Add to review' }));
+    await user.click(within(layer()).getByRole('button', { name: 'Next' }));
+    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Request changes/ }));
+    await waitFor(() =>
+      expect(part('sidebar-reviews')).toHaveTextContent('acme/storefront · Waiting for the author'),
+    );
+    expect(refused).toEqual([]);
   });
 
   it('leads a user whose default agent cannot review to that setting', async () => {
