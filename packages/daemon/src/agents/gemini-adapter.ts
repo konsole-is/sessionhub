@@ -43,7 +43,7 @@ interface Launch {
   marker?: string;
   generation: number;
   turnRevision: number;
-  claim?: { conversationId: string; pending: boolean };
+  claim?: { conversationId: string; pending: boolean; toolConfirmationPending: boolean };
   status?: GeminiStatus;
   staleIdle?: GeminiStatus;
   activitySinceIdle?: boolean;
@@ -161,6 +161,17 @@ export class GeminiAdapter {
     return this.launches.has(terminalId);
   }
 
+  /** A permission dialog can take keys before the visible conversation is identified. */
+  permissionPending(terminalId: string) {
+    const launch = this.launches.get(terminalId);
+    if (!launch) return false;
+    return (
+      launch.claim?.toolConfirmationPending ||
+      launch.status?.toolConfirmationPending ||
+      this.store.getSession(launch.sessionId)?.attentionKind === 'permission'
+    );
+  }
+
   ownsSession(sessionId: string) {
     return this.has(this.sessions.agentTerminal(sessionId)?.id ?? '');
   }
@@ -199,7 +210,7 @@ export class GeminiAdapter {
     const { sessionId: _id, launchId: _launchId, ...status } = parsed.data;
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (launch.status?.conversationId !== conversationId) delete launch.status;
-    const claim = { conversationId, pending: true };
+    const claim = { conversationId, pending: true, toolConfirmationPending };
     launch.claim = claim;
     for (const [terminalId, other] of this.launches) {
       if (

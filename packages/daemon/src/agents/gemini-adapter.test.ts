@@ -1078,6 +1078,36 @@ it.each([false, true])(
   },
 );
 
+it.each(['during refresh', 'in a fork'])(
+  'blocks a saved prompt on a Gemini permission report %s',
+  async (when) => {
+    const a = await start();
+    await a.status('a');
+    const pending = { agent_state: 'tool_use', tool_confirmation_pending: true };
+    const write = vi.spyOn(daemon.host, 'write');
+    const send = () => daemon.sessions.sendPrompt(a.id, 'Run the tests', true);
+    let submitted;
+    if (when === 'during refresh') {
+      await delayRefresh(
+        () => a.status('a', pending),
+        async () => {
+          submitted = await send();
+        },
+      );
+      expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+    } else {
+      await a.status('fork', pending);
+      submitted = await send();
+      expect(a.session()).toMatchObject({ agentSessionId: 'a', attention: null });
+    }
+    expect(submitted).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    await a.status('a');
+    expect(await daemon.sessions.sendPrompt(a.id, 'Try again', false)).toBe(true);
+    expect(write.mock.calls).toEqual([[a.terminal.id, 'Try again']]);
+  },
+);
+
 it('leaves a saved prompt unsubmitted when Gemini requests permission before Enter', async () => {
   const a = await start();
   await a.status('a');
