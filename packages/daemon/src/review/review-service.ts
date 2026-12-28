@@ -835,7 +835,7 @@ export class ReviewService {
       session.state !== 'archived' &&
       session.state !== 'waiting' &&
       session.attentionKind !== 'overdue' &&
-      (session.state === 'ended' || session.needsReopen)
+      (session.state === 'ended' || (session.needsReopen && session.attentionKind !== 'question'))
     )
       this.store.updateSession(session.id, look);
     else return;

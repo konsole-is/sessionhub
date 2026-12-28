@@ -143,6 +143,7 @@ export interface ClaudeAdapterOptions {
   notifier: Notifier;
   savedCopiesDir: string;
   isCodex?: (agent: string) => boolean;
+  isGemini?: (session: SessionRecord) => boolean;
   shutdown?: (
     sessionId: string,
     event: HookEventParams,
@@ -267,6 +268,7 @@ export class ClaudeAdapter {
   private turnUpdated = false;
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
+  private readonly isGemini: ClaudeAdapterOptions['isGemini'];
   private readonly shutdown: ClaudeAdapterOptions['shutdown'];
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, Map<string | null, PendingTool>>();
@@ -290,6 +292,7 @@ export class ClaudeAdapter {
 
   constructor(options: ClaudeAdapterOptions) {
     this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
+    this.isGemini = options.isGemini;
     this.shutdown = options.shutdown;
     this.store = options.store;
     this.notifier = options.notifier;
@@ -1253,7 +1256,7 @@ export class ClaudeAdapter {
       if (hosted) {
         const codex = hosted.usesCodex ?? this.isCodex(hosted.agent);
         if (event.agent === 'codex') return codex && !hosted.outside ? hosted : null;
-        return codex ? null : hosted;
+        return codex || this.isGemini?.(hosted) ? null : hosted;
       }
       if (event.agent === 'codex') return null;
     }
