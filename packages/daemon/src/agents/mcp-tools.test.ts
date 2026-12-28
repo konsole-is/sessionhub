@@ -20,7 +20,7 @@ import {
   type PullRequestStatus,
 } from '@sessionhub/protocol';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { waitTimeout } from '../../../../test/timeouts.ts';
+import { manyGitCommands, waitTimeout } from '../../../../test/timeouts.ts';
 import { ProjectFiles } from '../projects/project-files.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
@@ -2041,7 +2041,7 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).toBeNull();
   });
 
-  it('checks many folders of a session and names only the dirty one', async () => {
+  it('checks many folders of a session and names only the dirty one', manyGitCommands, async () => {
     const { store, tools } = setup();
     const folders = Array.from({ length: 20 }, () => repo());
     writeFileSync(join(folders[13]!, 'dirty.txt'), 'x\n');
