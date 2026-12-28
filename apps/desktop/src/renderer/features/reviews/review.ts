@@ -56,7 +56,9 @@ export function nextToDecide(view: ReviewView, current: DraftEntry | null): Draf
 
 /** The suggestions that a Submit takes out of the review: also the outdated ones. */
 export const droppedCount = (view: ReviewView) =>
-  (suggestedOverall(view) ? 1 : 0) +
+  (view.overall?.proposed ? 1 : 0) +
+  // An older daemon sends the proposed text.
+  (view.overall !== undefined && view.proposedReview ? 1 : 0) +
   view.comments.filter(({ state }) => state === 'proposed').length;
 
 /** True while the review has a text that did not go out. */
