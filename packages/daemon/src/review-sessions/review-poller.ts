@@ -425,7 +425,7 @@ export class ReviewPoller {
       const threads =
         this.reviews.writes(sessionId) === start.writes
           ? hostThreads
-          : withStoredWrites(hostThreads, current);
+          : withStoredWrites(hostThreads, review, current);
       this.store.updateReview(sessionId, {
         head,
         base,
@@ -508,15 +508,18 @@ function atPinnedLines(threads: HostReviewThread[], pinned: ReviewRecord): HostR
   });
 }
 
-/** `threads` with the stored replies and resolved states, which a read from before a write lacks. */
-function withStoredWrites(threads: HostReviewThread[], stored: ReviewRecord) {
+/** `threads` of a read with the replies and resolved states stored since its start, `before`. */
+function withStoredWrites(threads: HostReviewThread[], before: ReviewRecord, stored: ReviewRecord) {
   const byId = new Map(stored.hostThreads.map((thread) => [thread.id, thread]));
+  const atStart = new Map(before.hostThreads.map((thread) => [thread.id, thread]));
   return threads.map((thread) => {
     const kept = byId.get(thread.id);
     if (!kept) return thread;
     const has = new Set(thread.comments.map(({ id }) => id));
     const missing = kept.comments.filter(({ id }) => !has.has(id));
-    const { resolved, resolvedBy = null } = kept.resolved === thread.resolved ? thread : kept;
+    const old = atStart.get(thread.id);
+    const isWritten = kept.resolved !== old?.resolved || kept.resolvedBy !== old.resolvedBy;
+    const { resolved, resolvedBy = null } = isWritten ? kept : thread;
     return { ...thread, resolved, resolvedBy, comments: [...thread.comments, ...missing] };
   });
 }
