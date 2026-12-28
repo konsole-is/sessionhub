@@ -38,11 +38,7 @@ function validEntry(entry: GitAlert['entry']): boolean {
 }
 
 function validReviewEntry(entry: ReviewEntry): boolean {
-  return (
-    entry?.kind === 'yours' ||
-    entry?.kind === 'others' ||
-    (entry?.kind === 'sent' && typeof entry.id === 'string')
-  );
+  return entry?.kind === 'others' || (entry?.kind === 'sent' && typeof entry.id === 'string');
 }
 
 function valid(n: Notice): boolean {

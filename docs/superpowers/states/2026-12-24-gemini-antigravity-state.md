@@ -145,6 +145,8 @@ The local preparation branch fix/gemini-antigravity--guard-input holds 5cac552f 
 
 Sibling session 9a03bd1b-6901-4166-94a0-513cbcd200d0 started from 8b8e4de0. Its review needs to distinguish server checks from wrapped clients and account for process scans that finish during Archive. It also needs to check saved prompts before the first scan and restore automatic delivery when Claude or Codex resumes. The daemon rejects malformed approval status, but the CLI still treats explicit null values as omitted fields.
 
+All 12 checks passed on #565 at db81bc94. The branch now includes main through cddbb998, including review drafts, the read_explanations tool and child session reporting. On Linux, 831 focused tests passed and three were skipped after the merge. The fixes for #576 are still on the sibling branch.
+
 ## Pending snapshot
 
 1. The sibling session owns the fixes and PR for #576. Use feature-dev-workflow:fanning-out-with-worktrees to review the PR against #576 and check the code. Wait for clean reviews and green CI on the latest commit before merging into feat/gemini-antigravity. Then close #576.

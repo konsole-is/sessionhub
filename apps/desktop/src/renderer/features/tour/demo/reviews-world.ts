@@ -8,6 +8,7 @@ import {
   type ReviewView,
   type Terminal,
 } from '@sessionhub/protocol';
+import { undecided } from '../../reviews/review.ts';
 import type { FakeBridge, FakeHandlers } from '../../../demo/fake-bridge.ts';
 import { deliveryFile, deliveryStatus, deliveryView } from './delivery-review.ts';
 import { giftFiles } from './gift-code.ts';
@@ -61,7 +62,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
     sessionId === DELIVERY_REVIEW ? delivery : { ...gift, threads: threads.list() };
   const change = (patch: Partial<ReviewView>) => {
     gift = { ...gift, ...patch };
-    const waiting = gift.comments.filter(({ state }) => state === 'proposed').length;
+    const waiting = undecided(gift).length;
     sessions = sessions.map((session) =>
       session.id === GIFT_REVIEW
         ? {
@@ -221,6 +222,15 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       });
       return null;
     },
+    'reviews.useProposedOverall': () => {
+      const { body, event, at, head, base } = gift.proposedReview!;
+      change({ overall: { body, event, by: 'agent', at, head, base }, proposedReview: null });
+      return null;
+    },
+    'reviews.discard': () => {
+      change({ overall: null, proposedReview: null, comments: [], suggestions: null });
+      return null;
+    },
     'reviews.reply': ({ target, body }) => {
       const added = hostComment(body);
       if (target.kind === 'thread')
@@ -250,7 +260,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({ concerns: concernsWith(id, settled ? 'settled' : 'waiting') });
       return null;
     },
-    'reviews.submit': ({ event, body, head }) => {
+    'reviews.submit': ({ event, body, head, undecided: dropped = [] }) => {
       const reviewId = `demo-sent-${++lastId}`;
       const drafts = gift.comments.filter(({ state }) => state === 'draft');
       const threadOf = ({ id }: ReviewComment) => `demo-thread-${id}`;
@@ -264,7 +274,9 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
         changedSinceReview: [],
         overall: null,
         proposedReview: null,
-        comments: gift.comments.filter(({ state }) => state === 'proposed'),
+        comments: gift.comments.filter(
+          ({ id, state }) => state === 'proposed' && !dropped.includes(id),
+        ),
         concerns: [
           ...gift.concerns!,
           ...started.map(

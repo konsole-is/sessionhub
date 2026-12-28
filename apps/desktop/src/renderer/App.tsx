@@ -432,7 +432,7 @@ export function App({
         setTab('reviews');
         setReviewTarget({
           sessionId: source.sessionId,
-          entry: { ...source.comments[0]!.entry },
+          entry: { ...source.comments[0]!.entry, comment: source.comments[0]!.id },
           onOpened: () => {
             setReviewTarget(null);
             // The daemon says when the owner saw the last comment, but not again for a notice

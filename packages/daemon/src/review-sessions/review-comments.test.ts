@@ -451,6 +451,21 @@ describe('drafts and comment actions', manyGitCommands, () => {
     const set = (body: string, more: { proposal?: number; head?: string; base?: string } = {}) =>
       env.client.request('reviews.setOverall', { sessionId: session.id, body, ...more });
 
+    it('counts as a suggestion to decide while the owner has no text of their own', async () => {
+      const attention = async () =>
+        (await env.client.request('sessions.list', {})).find(({ id }) => id === session.id)!
+          .attention;
+      env.daemon.store.updateSession(session.id, { state: 'idle' });
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(5, 'Too slow.'));
+      expect(await attention()).toBe('1 suggestion to decide');
+      await set('Mine.');
+      expect(await attention()).toBeNull();
+      await set('');
+      expect(await attention()).toBe('1 suggestion to decide');
+      env.daemon.store.updateReview(session.id, { base: 'newer' });
+      expect(await attention()).toBeNull();
+    });
+
     it('keeps the text and the verdict of a proposal that the owner changed', async () => {
       await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(5, 'Too slow.'));
       await set('Too slow for large exports.', { proposal: 5 });

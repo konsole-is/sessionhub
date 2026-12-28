@@ -38,9 +38,7 @@ test('the empty Reviews section offers its tour once, and the tour knows the def
       if (title !== 'Send your review') continue;
       await page.getByRole('button', { name: 'Submit review…' }).click();
       await page.getByRole('menuitem', { name: /Request changes/ }).click();
-      await expect(
-        page.getByRole('article', { name: /^Changes requested/ }).getByText('Changes requested'),
-      ).toBeVisible();
+      await expect(page.getByText(/^Your review is on GitHub/)).toBeVisible();
     }
 
     await page.getByRole('button', { name: 'Open this setting' }).click();

@@ -9,7 +9,13 @@ import {
   thread,
   workspace,
 } from '../../test/changes.ts';
-import { hostComment, hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
+import {
+  hostComment,
+  hostThread,
+  reviewComment,
+  reviewPullRequest,
+  reviewView,
+} from '../../test/reviews.ts';
 import { ReviewView } from './ReviewView.tsx';
 
 const question: Thread = thread({
@@ -67,8 +73,14 @@ const full: View = reviewView({
     }),
     reviewComment({ id: 3, toLine: 21, outdated: true, body: 'Log the error here.' }),
   ],
-  reviewedHead: 'aaaa000',
-  changedSinceReview: ['retry.go'],
+  proposedReview: {
+    body: 'The retry loop is clear, but it has **no limit**. A restore that always fails then blocks the queue.',
+    event: 'request_changes',
+    at: 0,
+    head: '0123456789abcdef',
+    base: 'fedcba9876543210',
+  },
+  suggestions: { state: 'done', at: 0, found: 2 },
 });
 
 const bridgeFor = (view: View): StoryBridgeOptions => ({
@@ -95,8 +107,54 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Drafts, a proposal, a thread on GitHub and a private answer under their lines. */
+/** The new review: its list, with each comment, a thread on GitHub and a private answer under their lines. */
 export const WithComments: Story = {};
+
+/** The new review in a light theme. */
+export const InDaylight: Story = { parameters: { theme: 'daylight' } };
+
+/** The agent updated a comment after a discussion. */
+export const Discussed: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...full,
+      threads: [
+        thread({
+          id: 9,
+          about: { kind: 'comment', id: 2 },
+          appliedAt: 4,
+          messages: [
+            { ...question.messages[0]!, threadId: 9, body: 'Is a fixed number right here?' },
+            {
+              ...question.messages[1]!,
+              threadId: 9,
+              body: 'A limit on the **total time** fits better. The comment asks for that now.',
+            },
+          ],
+        }),
+      ],
+      comments: full.comments.map((comment) =>
+        comment.id === 2
+          ? { ...comment, body: 'Stop after a set time.', previous: comment.body, updatedAt: 4 }
+          : comment,
+      ),
+    }),
+  },
+};
+
+/** The agent reads the changes to suggest comments. */
+export const Reading: Story = {
+  parameters: {
+    bridge: bridgeFor(reviewView({ suggestions: { state: 'asked', at: 0, found: 0 } })),
+  },
+};
+
+/** The pull request merged: Submit and the request for suggestions are off. */
+export const Merged: Story = {
+  parameters: {
+    bridge: bridgeFor(reviewView({ pullRequest: reviewPullRequest({ state: 'merged' }) })),
+  },
+};
 
 /** A file renamed since the last review. The change has its old path too, but the button counts 1. */
 export const RenamedSinceReview: Story = {
@@ -119,11 +177,13 @@ export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
 
 const by = (login: string) => ({ login, bot: false });
 
-/** A concern that needs the owner, one that waits for the author, and a settled one. */
+/** After a sent review: a concern of each group, and a new review that is not sent. */
 export const WithConcerns: Story = {
   parameters: {
     bridge: bridgeFor({
       ...full,
+      reviewedHead: 'aaaa000',
+      changedSinceReview: ['retry.go'],
       host: { viewer: 'owner', comments: [], reviews: [], sentReviews: [] },
       hostThreads: [
         hostThread({

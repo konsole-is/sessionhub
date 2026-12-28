@@ -31,9 +31,6 @@
 .write:hover {
   color: var(--accent-hover);
 }
-.write[aria-current='true'] {
-  border-bottom-color: var(--accent);
-}
 /* The same plain number as in the filters of Git. */
 .count {
   margin-left: 3px;

@@ -1,7 +1,9 @@
+import type { KeyboardEvent } from 'react';
 import type { HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
 import { Badge } from '../../components/Badge.tsx';
 import conversation from '../git/Conversation.module.css';
 import git from '../git/Git.module.css';
+import { step } from '../git/git.ts';
 import { useRestartHint } from '../restart/hint.ts';
 import type { ConcernFilter } from './concernFilter.ts';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
@@ -12,6 +14,8 @@ import { concernThreads, groupName, groups, linesOfThread, newInThread, noteOf }
 import { useReviewState } from './reviewState.ts';
 import type { Rows } from './rows.ts';
 import styles from './Concerns.module.css';
+
+const filters = ['all', ...groups] as const;
 
 const filename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -137,17 +141,26 @@ export function ConcernsPage({
           : 'You did not send a review yet.'}
       </p>
     );
+  const onFilterKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = step(event, index, filters.length, 'ArrowLeft', 'ArrowRight');
+    if (next === null) return;
+    event.preventDefault();
+    filter.choose(filters[next]!);
+    event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
+  };
   return (
     <div className={conversation.conversation}>
       <div className={conversation.bar}>
         <div className={git.filters} role="radiogroup" aria-label="Show concerns">
-          {(['all', ...groups] as const).map((id) => (
+          {filters.map((id, index) => (
             <button
               key={id}
               type="button"
               role="radio"
               aria-checked={filter.chosen === id}
+              tabIndex={filter.chosen === id ? 0 : -1}
               onClick={() => filter.choose(id)}
+              onKeyDown={(event) => onFilterKey(event, index)}
             >
               {id === 'all' ? 'All' : groupName(view, id)}{' '}
               <span

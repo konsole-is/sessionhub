@@ -85,6 +85,29 @@ describe('ReviewService items', () => {
     expect(keys(reviews.gitView('other'))).toEqual(['github:acme/widgets#12']);
   });
 
+  it('keeps the items of a child that ended, and drops them once it is archived', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });
+    await reviews.poll(false);
+    store.updateSession('child', { state: 'ended' });
+    expect(reviews.gitView('parent').items).toMatchObject([
+      { key: 'github:acme/widgets#12', ownerSessionId: 'child' },
+    ]);
+    store.updateSession('child', { state: 'archived' });
+    expect(reviews.gitView('parent').items).toEqual([]);
+  });
+
+  it('gives an item that the parent registered too to the parent once the child is archived', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('parent', { kind: 'issue', title: '#12', url: ISSUE });
+    store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });
+    await reviews.poll(false);
+    store.updateSession('child', { state: 'archived' });
+    expect(reviews.gitView('parent').items).toMatchObject([
+      { key: 'github:acme/widgets#12', ownerSessionId: 'parent', sessionIds: ['parent'] },
+    ]);
+  });
+
   it('shows a mention that a read found to be a pull request no more', async () => {
     const { store, host, reviews } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
