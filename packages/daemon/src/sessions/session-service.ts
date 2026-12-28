@@ -426,7 +426,7 @@ export class SessionService {
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<
     string,
-    AgentLaunch & { group?: number; stateFile?: string | undefined }
+    AgentLaunch & { group?: number; stateFile?: string | undefined; child?: number }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
   private readonly uncheckedLaunches = new Set<string>();
@@ -2543,7 +2543,11 @@ export class SessionService {
     const launch = this.launches.get(terminalId);
     if (launch && !launch.stateFile && launch.group === undefined && /[\r\n]/.test(data)) {
       const group = this.host.foregroundGroup(terminalId);
-      if (group !== null) launch.group = group;
+      if (
+        group !== null &&
+        (group === this.host.pid(terminalId) || !startsMoreThanAgent(launch.command))
+      )
+        launch.group = group;
     }
     this.host.write(terminalId, data);
     // The keys that answer a dialog of the agent do not go into its input box.
@@ -2822,7 +2826,7 @@ export class SessionService {
     }
   }
 
-  private async scanGeminiJobs(ids: string[]) {
+  private async scanGeminiJobs(ids: string[], forPrompt = false) {
     const jobs = ids.flatMap((id) => {
       const terminal = this.store.getTerminal(id);
       const pid = this.host.pid(id);
@@ -2836,12 +2840,17 @@ export class SessionService {
         const found = this.checkGeminiJob(terminal.sessionId, rows, pid);
         result.set(terminal.id, found);
         const launch = this.launches.get(terminal.id);
-        if (
-          found === false &&
-          launch &&
-          !launch.stateFile &&
+        if (found !== false || !launch) continue;
+        if (launch.stateFile) {
+          // Git Bash keeps one marker across all the commands on a line.
+          if (!forPrompt || !startsMoreThanAgent(launch.command)) continue;
+          const children = rows.filter((row) => row.ppid === pid && !row.zombie);
+          if (children.length === 1) launch.child ??= children[0]!.pid;
+          if (children.length !== 1 || children[0]!.pid !== launch.child)
+            result.set(terminal.id, null);
+        } else if (
           launch.group === undefined &&
-          !startsMoreThanAgent(launch.command)
+          (forPrompt || !startsMoreThanAgent(launch.command))
         )
           launch.group = rows.find((row) => row.pid === pid)!.tpgid;
       }
@@ -2903,7 +2912,7 @@ export class SessionService {
     const canWrite = async () => {
       if (checkJob) {
         if (this.stopping || this.closing.has(sessionId)) return false;
-        const jobs = await this.scanGeminiJobs([id]);
+        const jobs = await this.scanGeminiJobs([id], !!prompt);
         if (jobs.get(id) !== false) return false;
       }
       return this.stillRuns(sessionId, id);

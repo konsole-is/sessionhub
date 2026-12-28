@@ -461,13 +461,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['a setup command', 'an unreadable group'])(
+  it.each(['a setup command', 'Enter during setup', 'an unreadable group'])(
     'accepts a saved prompt after the first check saw %s',
     async (first) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
       reopen('A');
       runWrapper('A', 'codex');
-      if (first === 'a setup command') {
+      if (first !== 'an unreadable group') {
         sessionService.launchOf('A')!.command = 'git fetch && codex';
         readProcesses.mockResolvedValueOnce([
           { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
@@ -475,6 +475,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         ]);
         sessionService['uncheckedLaunches'].add('term-A');
         await sessionService.expireStarts(Date.now());
+        if (first === 'Enter during setup') {
+          host.group = 15;
+          sessionService.ownerTypes('term-A', '\r');
+          host.group = 20;
+        }
       } else {
         vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(null);
         sessionService.ownerTypes('term-A', '\r');
@@ -482,6 +487,39 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       }
       expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
       expect(host.written.at(-1)).toEqual(['term-A', 'Run the tests']);
+    },
+  );
+
+  it.each(['Unix', 'Git Bash'])(
+    'keeps saved prompts with the first recipient in a compound profile on %s',
+    async (shell) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const launch = sessionService.launchOf('A')!;
+      launch.command = 'run-agent; cat';
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      try {
+        if (shell === 'Git Bash') {
+          const stateFile = join(dir, 'terminal.state');
+          writeFileSync(stateFile, 'agent');
+          Object.assign(launch, { stateFile });
+          vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        }
+        expect(await sessionService.sendPrompt('A', 'Finish', true)).toBe(true);
+        host.group = 30;
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+          { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'cat' },
+        ]);
+        expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+        expect(host.written).toEqual([
+          ['term-A', 'Finish'],
+          ['term-A', '\r'],
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
   );
 
