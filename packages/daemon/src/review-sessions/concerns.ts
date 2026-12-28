@@ -1,9 +1,4 @@
-import type {
-  ConcernGroup,
-  HostComment,
-  HostReviewThread,
-  ReviewConcern,
-} from '@sessionhub/protocol';
+import type { ConcernGroup, HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { shownAt } from './new-comments.ts';
 
@@ -35,18 +30,22 @@ export const markOf = (
   known: byOthers(thread, viewer).map(({ id }) => id),
 });
 
+/** The newest comment of the owner `viewer` in `thread`, with what came before and after it. */
+function aroundLastOwn(thread: HostReviewThread, viewer: string) {
+  const comments = published(thread).sort((a, b) => shownAt(a) - shownAt(b));
+  const at = comments.findLastIndex(({ author }) => author.login === viewer);
+  return { own: comments[at], before: comments.slice(0, at), after: comments.slice(at + 1) };
+}
+
 function groupOf(
   thread: HostReviewThread,
   viewer: string,
   mark: ConcernMark | undefined,
 ): ConcernGroup {
-  const others = byOthers(thread, viewer);
-  const later = others.filter(({ id }) => !mark?.known.includes(id));
-  const own = published(thread).filter(({ author }) => author.login === viewer);
-  const lastOwn = Math.max(...own.map(shownAt));
-  const isUnanswered = (comments: HostComment[]) =>
-    comments.some((comment) => shownAt(comment) >= lastOwn);
-  if (mark && later.length === 0) {
+  const isLater = ({ id }: { id: string }) => !mark?.known.includes(id);
+  const { after } = aroundLastOwn(thread, viewer);
+  const unanswered = byOthers({ ...thread, comments: after }, viewer);
+  if (mark && !byOthers(thread, viewer).some(isLater)) {
     const reopened = mark.resolved && !thread.resolved;
     if (mark.group === 'settled' && !reopened) return 'settled';
     if (mark.group === 'waiting' && mark.resolved === thread.resolved) return 'waiting';
@@ -56,9 +55,9 @@ function groupOf(
     if (thread.resolvedBy === undefined) return 'settled';
     if (thread.resolvedBy !== viewer) return 'needs_you';
     // Without a mark of the resolved thread, nothing says if a comment came after the resolve.
-    return mark?.resolved && isUnanswered(later) ? 'needs_you' : 'settled';
+    return mark?.resolved && unanswered.some(isLater) ? 'needs_you' : 'settled';
   }
-  return isUnanswered(others) ? 'needs_you' : 'waiting';
+  return unanswered.length > 0 ? 'needs_you' : 'waiting';
 }
 
 /** Whether the owner `viewer` started `thread`, and others can see it. */
@@ -66,8 +65,9 @@ export const isConcern = (thread: HostReviewThread, viewer: string | null) =>
   viewer !== null && published(thread)[0]?.author.login === viewer;
 
 /**
- * The marks of a review whose host threads become `threads`. A thread that someone else resolved
- * gets one when the owner answered in it on the host since the stored threads.
+ * The marks of a review whose host threads become `threads`. A mark of a resolved thread goes when
+ * someone reopened it. A thread that someone else resolved gets one when the owner answered in it
+ * on the host since the stored threads.
  */
 export function marksAfterRead(
   {
@@ -82,20 +82,16 @@ export function marksAfterRead(
   const marks = { ...concernMarks };
   for (const thread of threads) {
     const before = stored.get(thread.id);
-    if (!before?.resolved || !thread.resolved || !isConcern(thread, viewer)) continue;
+    const { resolvedBy } = before ?? {};
+    // Another person can resolve it again between two reads.
+    const isOther = resolvedBy !== undefined && resolvedBy !== thread.resolvedBy;
+    const reopened = !thread.resolved || (before?.resolved && isOther);
+    if (reopened && marks[thread.id]?.resolved) delete marks[thread.id];
+    if (reopened || !before?.resolved || !isConcern(thread, viewer)) continue;
     if (groupOf(thread, viewer, marks[thread.id]) !== 'needs_you') continue;
-    const had = new Set(published(before).map(({ id }) => id));
-    const own = published(thread).filter(({ author }) => author.login === viewer);
-    if (own.every(({ id }) => had.has(id))) continue;
-    const lastOwn = Math.max(...own.map(shownAt));
-    const at = thread.comments.findLastIndex(
-      (each) => own.includes(each) && shownAt(each) === lastOwn,
-    );
-    const comments = thread.comments.filter(
-      (comment, index) =>
-        shownAt(comment) < lastOwn || (shownAt(comment) === lastOwn && index < at),
-    );
-    marks[thread.id] = markOf({ ...thread, comments }, viewer, 'waiting');
+    const last = aroundLastOwn(thread, viewer);
+    if (!last.own || published(before).some(({ id }) => id === last.own?.id)) continue;
+    marks[thread.id] = markOf({ ...thread, comments: last.before }, viewer, 'waiting');
   }
   return marks;
 }
