@@ -16,7 +16,7 @@ export const END_TURN_CHOICES = `Use waiting_for "answer" with your question whe
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, update_review_comment, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, read_theme, propose_theme, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
+description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, read_explanations, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, update_review_comment, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, read_theme, propose_theme, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -80,9 +80,12 @@ To show the owner that you wait for them, also call end_turn (see below).
   request that crosses three components. A diagram goes stale, so draw few. Leave it out
   to keep the current one, and send an empty string to remove it.
 
-## explain_changes
+## read_explanations and explain_changes
 
-Call it when a piece of work is done, before you say it is done.
+Call \`explain_changes\` when a piece of work is done, before you say it is done. It replaces
+every change that sessionhub holds for the repository. To update them, call
+\`read_explanations\` first, edit what it returns, and send all of it back. Do not search
+transcripts for your earlier call.
 
 - One change is one idea that a reviewer can accept or reject alone: a bug fix, a
   new function with its callers, a rename. Do not split one idea over many changes,
