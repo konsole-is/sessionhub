@@ -3,6 +3,7 @@ import type { ChangeFile, DiffFile, Workspace } from '@sessionhub/protocol';
 import {
   change,
   changeFile,
+  changesByFolder,
   changesView,
   diffFile,
   fileContent,
@@ -113,5 +114,81 @@ export const ManyPullRequests: Story = {
   parameters: { bridge: bridgeFor([...merged, api, web, docs, operator, checks]) },
 };
 
+const inside = (name: string, title: string) => ({
+  ...folder(name, null, title, [['src/retry.ts', 12, 3]]),
+  branch: `feat/${name}`,
+  containedIn: checks.root,
+});
+
+/** Two branches that the branch of another folder contains share a folded heading. */
+export const ContainedBranches: Story = {
+  parameters: {
+    bridge: bridgeFor([
+      ...merged,
+      api,
+      checks,
+      inside('retry-limit', 'Limit the retries'),
+      inside('retry-delay', 'Wait before a retry'),
+    ]),
+  },
+};
+
 /** Without a pull request, the totals stand above the groups. */
 export const WithoutPullRequest: Story = { parameters: { bridge: bridgeFor([checks]) } };
+
+const never = new Promise<void>(() => {});
+
+/** The folders show at once. The first one arrived, the last one failed, and the others still load. */
+export const LoadingFolders: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        ...bridgeFor([]).handlers,
+        'changes.get': changesByFolder(
+          () => changesView({ workspaces: [...merged, api, web, docs, operator, checks] }),
+          (root) => {
+            if (root === checks.root) throw new Error('git could not read this folder');
+            if (root !== docs.root) return never;
+          },
+        ),
+      },
+    },
+  },
+};
+
+/** Before the first folder arrives, its section and the file show placeholders. */
+export const LoadingFirstFolder: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        'changes.get': changesByFolder(
+          () => changesView({ workspaces: [api, web, docs] }),
+          () => never,
+        ),
+      },
+    },
+  },
+};
+
+/** Without a pull request, the line of a folder that still loads is a button that loads it first. */
+export const LoadingFoldersWithoutPullRequest: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        ...bridgeFor([]).handlers,
+        'changes.get': changesByFolder(
+          () =>
+            changesView({
+              workspaces: [checks, ...[api, web].map((item) => ({ ...item, pullRequest: null }))],
+            }),
+          (root) => (root === checks.root ? undefined : never),
+        ),
+      },
+    },
+  },
+};
+
+/** Before the list of folders arrives. */
+export const LoadingList: Story = {
+  parameters: { bridge: { handlers: { 'changes.get': () => new Promise(() => {}) } } },
+};

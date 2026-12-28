@@ -19,13 +19,13 @@ export interface LinkedWorktree {
 }
 
 /**
- * The folder of the main worktree of the repository that `dir` is in, and its linked
- * worktrees, from `git worktree list`, without worktrees whose folder is gone. Null
+ * The folder and the commit of the main worktree of the repository that `dir` is in, and its
+ * linked worktrees, from `git worktree list`, without worktrees whose folder is gone. Null
  * outside a repository.
  */
 export async function linkedWorktrees(
   dir: string,
-): Promise<{ main: string; worktrees: LinkedWorktree[] } | null> {
+): Promise<{ main: string; mainHead: string | null; worktrees: LinkedWorktree[] } | null> {
   let common: string;
   let out: string;
   try {
@@ -62,7 +62,7 @@ export async function linkedWorktrees(
       locked: value('locked') !== undefined,
     });
   }
-  return { main, worktrees: found };
+  return { main, mainHead: valueOf(records[0]!, 'HEAD') ?? null, worktrees: found };
 }
 
 /** The private git folder of each linked worktree, by the real path of its folder. */
