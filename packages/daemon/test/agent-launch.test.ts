@@ -1048,16 +1048,44 @@ describe('starting agents and typing to them', () => {
         },
       );
 
-      it('archives a custom worktree when the profile only checks the agy server', async () => {
-        await useGeminiWorktree();
-        const command = 'agy server status >/dev/null; ' + fakeAgentCommand;
-        await setConfig({ agents: { work: { command, resume: null } }, defaultAgent: 'work' });
-        const { id, cwd } = await daemon.sessions.create({ cwd: repo });
-        expect(cwd).not.toBe(repo);
-        await launchArgs(id);
-        await daemon.sessions.archive(id, 'archive');
-        expect(existsSync(cwd)).toBe(false);
-      });
+      it.runIf(process.platform === 'linux').each([
+        ['stop', 'exec agy --server'],
+        ['archive', 'agy --server\nexit 0'],
+        ['restart', 'agy --server\nexit 0'],
+      ])(
+        'protects a Gemini worktree when a wrapper starts agy before %s',
+        async (first, script) => {
+          await useGeminiWorktree();
+          writeProgram(home, 'agy', 'echo indirect-ready\nread -r line');
+          writeProgram(home, 'start-custom', script);
+          await setConfig({ agents: { gemini: { command: 'start-custom', resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+          expect(cwd).not.toBe(repo);
+          const [agent] = daemon.sessions.terminals(id);
+          await waitFor(() => daemon.host.buffer(agent!.id).includes('indirect-ready'));
+          if (first === 'stop')
+            await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+          if (first === 'archive')
+            await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it.each(['work', 'gemini'])(
+        'archives a custom worktree when %s only checks the agy server',
+        async (agent) => {
+          await useGeminiWorktree();
+          const command = 'agy server status >/dev/null; ' + fakeAgentCommand;
+          await setConfig({ agents: { [agent]: { command, resume: null } }, defaultAgent: agent });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+          expect(cwd).not.toBe(repo);
+          await launchArgs(id);
+          await daemon.sessions.archive(id, 'archive');
+          expect(existsSync(cwd)).toBe(false);
+        },
+      );
 
       const resumeClaudeInShell = (id: string) =>
         client.request(

@@ -1215,6 +1215,7 @@ export class SessionService {
       return { id, family, scan: () => trackSessionPrograms(id, shells, family) };
     });
     const scans = await Promise.allSettled(remaining.map(({ scan }) => scan()));
+    await this.detectWrappedGemini(this.remainingPrograms.keys());
     await this.host.killAll();
     await Promise.all(
       remaining.map(async ({ id, family, scan }, index) => {
@@ -1242,6 +1243,26 @@ export class SessionService {
       this.remainingPrograms.set(sessionId, family);
     }
     return family;
+  }
+
+  private async detectWrappedGemini(sessionIds: Iterable<string>) {
+    const jobs = [];
+    for (const id of sessionIds) {
+      if (this.store.value(geminiKey(id)) !== 'custom') continue;
+      const terminal = this.agentTerminal(id);
+      if (!terminal) continue;
+      if (this.agyInForeground(terminal.id)) {
+        this.store.setValue(geminiKey(id), 'active');
+        continue;
+      }
+      const pid = this.host.pid(terminal.id);
+      if (pid) jobs.push({ id, pid });
+    }
+    if (!jobs.length) return;
+    const rows = await this.readProcesses();
+    for (const { id, pid } of jobs) {
+      if (runsAntigravity(rows, pid)) this.store.setValue(geminiKey(id), 'active');
+    }
   }
 
   private geminiConversation(session: SessionRecord) {
@@ -1291,19 +1312,23 @@ export class SessionService {
   ): Promise<boolean> {
     let session = this.get(sessionId);
     if (eligible && !eligible(session)) return false;
-    const native = this.geminiConversation(session);
+    let native = this.geminiConversation(session);
     if (native === 'active' && reason === 'Ended') {
       this.detachGemini(sessionId);
       return false;
     }
-    const recheck =
-      native === 'stopped' && this.archiving.has(sessionId) && this.usesSessionWorktree(session);
-    const current = native === 'active' || recheck ? this.gemini.stopCheck(sessionId) : undefined;
     const terminals = this.store.terminalsOf(sessionId);
     const programs = this.family(sessionId);
     const scanned = Promise.withResolvers<StopScan>();
     this.closing.set(sessionId, scanned.promise);
     try {
+      if (!native && session.agent === 'gemini' && reason === 'Stopped') {
+        await this.detectWrappedGemini([sessionId]);
+        native = this.geminiConversation(session);
+      }
+      const recheck =
+        native === 'stopped' && this.archiving.has(sessionId) && this.usesSessionWorktree(session);
+      const current = native === 'active' || recheck ? this.gemini.stopCheck(sessionId) : undefined;
       const stopPrograms = await trackSessionPrograms(
         sessionId,
         this.shellIdentities(terminals),
