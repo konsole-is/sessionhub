@@ -188,6 +188,16 @@ describe('the review poller', manyGitCommands, () => {
       expect((await get()).changedSinceReview).toEqual([]);
     });
 
+    it('counts every file as changed after a review that arrives with the new base branch', async () => {
+      const { first, head } = await twoCommits();
+      answer(head, { baseRefName: 'develop', baseRefOid: first, ...ownReview(head) });
+      await env.daemon.reviewPoller.poll();
+      expect((await get()).changedSinceReview).toEqual(['fresh.txt']);
+      answer(head, ownReview(head));
+      await env.daemon.reviewPoller.poll();
+      expect((await get()).changedSinceReview).toContain('added.txt');
+    });
+
     it('keeps the base of a review that sessionhub sent when the base changes before the next read', async () => {
       const { first, head } = await twoCommits();
       const develop = { baseRefName: 'develop', baseRefOid: first };
@@ -502,6 +512,19 @@ describe('the review poller', manyGitCommands, () => {
     await env.daemon.reviewPoller.poll();
     expect((await get()).changedSinceReview).toEqual([]);
     expect(env.daemon.store.review(session.id)?.reviewedBase).toBe(baseTip);
+  });
+
+  it('takes the base of a review of an unread commit also when the pull request closed after it', async () => {
+    const { fork, git, dir, baseTip } = env.repo;
+    git(fork, 'fetch', '-q', dir, baseTip);
+    git(fork, 'merge', '-q', '-m', 'merge the base', baseTip);
+    const merged = git(fork, 'rev-parse', 'HEAD');
+    git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+    answer(merged, { state: 'CLOSED', ...ownReview(merged) });
+    await env.daemon.reviewPoller.poll();
+    answer(merged, ownReview(merged));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).changedSinceReview).toEqual([]);
   });
 
   it('waits with a review of an unread commit until it has the base of that read', async () => {
