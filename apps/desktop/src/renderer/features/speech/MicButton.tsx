@@ -1,5 +1,6 @@
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
+import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { type SpeechTarget, useSpeech, type SpeechView } from './useSpeech.tsx';
 import styles from './Speech.module.css';
 
@@ -20,14 +21,13 @@ function buttonState(view: SpeechView): ButtonState {
 
 export function MicButton({
   target,
-  shortcut,
   disabled = false,
 }: {
   target: SpeechTarget;
-  shortcut?: string;
   disabled?: boolean;
 }) {
   const speech = useSpeech();
+  const shortcut = useShortcuts().label('pushToTalk');
   if (!speech) return null;
   const state = speech.target === target ? buttonState(speech.view) : 'idle';
   const open = state === 'listening' || state === 'downloading';

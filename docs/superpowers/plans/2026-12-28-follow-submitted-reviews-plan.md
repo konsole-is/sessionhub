@@ -58,7 +58,7 @@ export interface ReviewConcern {
 }
 ```
 
-`assess_review` takes `head`, `concerns: [{ id, decision: 'settled' | 'waiting' | 'ask_owner', note, fix?, suggested_reply? }]`, `outcome: 'approve' | 'ask_owner' | 'review_again' | 'wait'`, `reason`, `author_done`, and from #555 `comments: [{ id, points: [{ text, quote }] }]` with `answers` and `commits` on a concern.
+`assess_review` takes `head`, `base_branch` and `base` (the merge base), which the message to the agent names, and refuses the answer when one of them is not the pinned one. It also takes `concerns: [{ id, decision: 'settled' | 'waiting' | 'ask_owner', note, fix?, suggested_reply? }]`, `outcome: 'approve' | 'ask_owner' | 'review_again' | 'wait'`, `reason`, `author_done`, and from #555 `comments: [{ id, points: [{ text, quote }] }]` with `answers` and `commits` on a concern.
 
 `config.reviews.follow` holds `instructions`, `reminder`, `approve: boolean` (the last choice of Submit), `approveWithoutReview: boolean` and `remind: boolean`.
 

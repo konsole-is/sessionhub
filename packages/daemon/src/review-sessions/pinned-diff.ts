@@ -38,13 +38,16 @@ export interface Pins {
  * The paths of the files that the pull request changes in another way from `after.base` to
  * `after.head` than from `before.base` to `before.head`, with the old path of each renamed one. A
  * change that only the base made to a text file does not count, unless it touches or makes a change
- * of the pull request. A deleted or binary file, or one that is too large to show, counts whenever
- * its content on either side changed. Rejects for a value that is no full commit id, and when git fails.
+ * of the pull request. A deleted or binary file, a file that is too large to show, or one of more
+ * than MAX_FILE_DIFF bytes counts whenever its content on either side changed. So does a file that
+ * it cannot compare for lack of a temporary folder: it then calls `onUnsure`, and a later call can
+ * leave the file out. Rejects for a value that is no full commit id, and when git fails.
  */
 export async function pinnedDiffChanges(
   mainCheckout: string,
   before: Pins,
   after: Pins,
+  onUnsure: () => void = () => {},
 ): Promise<Set<string>> {
   const [old, now] = [
     await changedBlobs(mainCheckout, before),
@@ -55,7 +58,14 @@ export async function pinnedDiffChanges(
   for (const path of new Set([...old.keys(), ...now.keys()])) {
     const [was, is] = [old.get(path), now.get(path)];
     if (was && is && sameBlobs(was, is)) continue;
-    if (was && is && (await mergesInto(mainCheckout, was, is))) {
+    const merges =
+      was &&
+      is &&
+      (await mergesInto(mainCheckout, was, is).catch(() => {
+        onUnsure();
+        return false;
+      }));
+    if (merges) {
       shown ??= [
         await pinnedDiff(mainCheckout, before.base, before.head),
         await pinnedDiff(mainCheckout, after.base, after.head),
@@ -149,8 +159,8 @@ async function changedBlobs(mainCheckout: string, pins: Pins): Promise<Map<strin
 }
 
 /**
- * The merge base at the owner's newest review: the stored one, or else the merge base with the
- * pinned base. Null before the first review, and when git cannot read the commit of the review.
+ * The merge base at the owner's newest review, from the stored base, or else from the pinned one.
+ * Null before the first review, and when git cannot read the commit of the review.
  */
 export async function reviewedBaseOf(review: {
   mainCheckout: string;
@@ -159,7 +169,7 @@ export async function reviewedBaseOf(review: {
   reviewedBase: string | null;
 }): Promise<string | null> {
   if (review.reviewedHead === null) return null;
-  return review.reviewedBase ?? mergeBase(review.mainCheckout, review.reviewedHead, review.base);
+  return mergeBase(review.mainCheckout, review.reviewedHead, review.reviewedBase ?? review.base);
 }
 
 /** The content of the file at `path` in the commit `commit`, or null when it has no such file. */
