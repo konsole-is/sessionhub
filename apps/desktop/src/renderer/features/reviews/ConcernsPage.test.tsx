@@ -118,6 +118,14 @@ describe('the list of concerns', () => {
     expect(await screen.findByText(/You raised no concern on this pull request/)).toBeVisible();
   });
 
+  it('gives the reason of the agent also when no concern is left', async () => {
+    const advice = { outcome: 'approve' as const, reason: 'Nothing is open.', at: 1 };
+    show(reviewView({ host, concerns: [], advice }));
+    const region = await screen.findByRole('region', { name: 'Ready to approve' });
+    expect(region).toHaveTextContent('Nothing is open.');
+    expect(screen.getByText(/You raised no concern on a line/)).toBeVisible();
+  });
+
   it('says to restart a daemon that does not list them, and shows the threads elsewhere', async () => {
     const { concerns: _, ...older } = reviewView({
       host,
@@ -402,6 +410,16 @@ describe('what the agent found', () => {
     await user.click(inside.getByRole('button', { name: 'Edit first' }));
     expect(inside.getByRole('textbox', { name: 'Reply on GitHub' })).toHaveValue(
       `Thanks.\n\n${reply}`,
+    );
+  });
+
+  it('clears the public field after the owner posts the suggested reply from there', async () => {
+    const { user, request, inside } = await open(found({ suggestedReply: reply }));
+    await user.click(inside.getByRole('button', { name: 'Edit first' }));
+    await user.click(inside.getByRole('button', { name: 'Post' }));
+    expect(request).toHaveBeenCalledWith('reviews.reply', expect.objectContaining({ body: reply }));
+    await waitFor(() =>
+      expect(inside.getByRole('textbox', { name: 'Reply on GitHub' })).toHaveValue(''),
     );
   });
 
