@@ -58,6 +58,12 @@ describe('concernsOf', () => {
     expect(group(thread([asked, late, comment('owner', 3)]))).toBe('needs_you');
   });
 
+  it('goes by the order in the thread when two comments came in the same second', () => {
+    const own = comment('owner', 2);
+    expect(group(thread([asked, answer, own]))).toBe('waiting');
+    expect(group(thread([asked, own, answer]))).toBe('needs_you');
+  });
+
   it('does not take a comment of a bot, or one that is not submitted, for an answer', () => {
     const bot = comment('ci', 2, { author: { login: 'ci', bot: true } });
     expect(group(thread([asked, bot]))).toBe('waiting');
@@ -152,6 +158,24 @@ describe('marksAfterRead', () => {
   it('does not count an answer when someone resolved the thread again since', () => {
     const before = thread([asked], { resolved: true, resolvedBy: 'owner' });
     expect(after(before, thread([asked, comment('owner', 3)], byMona))).toEqual({});
+  });
+
+  it.each(['waiting', 'settled'] as const)(
+    'needs the owner when a %s concern is reopened and resolved again',
+    (decision) => {
+      const resolved = thread([asked], byMona);
+      const marks = { T1: markOf(resolved, 'owner', decision) };
+      const reopened = after(resolved, thread([asked]), marks);
+      expect(group(resolved, after(thread([asked]), resolved, reopened))).toBe('needs_you');
+      const byLee = thread([asked], { resolved: true, resolvedBy: 'lee' });
+      expect(group(byLee, after(resolved, byLee, marks))).toBe('needs_you');
+    },
+  );
+
+  it('keeps a decision about data that did not say who resolved the thread', () => {
+    const { resolvedBy: _, ...old } = thread([asked], { resolved: true });
+    const marks = { T1: markOf(old, 'owner', 'settled') };
+    expect(after(old, thread([asked], byMona), marks)).toEqual(marks);
   });
 
   it('keeps a decision of the owner', () => {
