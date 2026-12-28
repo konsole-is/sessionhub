@@ -1,4 +1,3 @@
-import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { MicButton } from './MicButton.tsx';
 import { SpeechOverlay } from './SpeechOverlay.tsx';
 import styles from './Speech.module.css';
@@ -15,11 +14,10 @@ export function SpeechControls({
   sessionId: string;
   microphone?: boolean;
 }) {
-  const shortcut = useShortcuts().label('pushToTalk');
   return (
     <span className={styles.controls}>
       <SpeechOverlay target={sessionId} />
-      {microphone && <MicButton shortcut={shortcut} target={sessionId} />}
+      {microphone && <MicButton target={sessionId} />}
     </span>
   );
 }

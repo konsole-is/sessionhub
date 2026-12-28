@@ -340,7 +340,12 @@ export const toolSchemas = {
       .int()
       .refine((id) => id !== 0),
     text: z.string().min(1),
-    resolved: z.boolean().optional().describe('True when the reply settles the comment.'),
+    resolved: z
+      .boolean()
+      .optional()
+      .describe(
+        'True when the reply settles the comment. In a private discussion, true closes it: use it when the owner has nothing left to decide or to read.',
+      ),
   }),
   propose_review_comments: z.object({
     comments: z

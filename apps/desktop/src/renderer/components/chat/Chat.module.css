@@ -88,6 +88,10 @@
   font-size: var(--text-sm);
 }
 
+.replyStatus:first-child {
+  margin-top: var(--space-4);
+}
+
 .replyStatus::before {
   content: '';
   flex: none;
