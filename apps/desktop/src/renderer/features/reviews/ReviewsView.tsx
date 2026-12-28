@@ -4,6 +4,7 @@ import { useReview } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useParts } from '../../keys/useParts.ts';
 import git from '../git/Git.module.css';
+import { useConcernFilter } from './concernFilter.ts';
 import { ConcernsPage } from './ConcernsPage.tsx';
 import { OtherComments } from './OtherComments.tsx';
 import type { OpenFile } from './Place.tsx';
@@ -12,6 +13,7 @@ import {
   concernThreads,
   countOf,
   newFromOthers,
+  newInItem,
   newInThread,
   otherItemId,
   otherItems,
@@ -102,15 +104,20 @@ export function ReviewsView({
   const items = view ? otherItems(view) : [];
   const freshRows = new Set<string>();
   const rows = useRows((id) => freshRows.has(id));
+  const filter = useConcernFilter();
   const unseen =
     !view || !visible
       ? []
       : page === 'others'
-        ? newFromOthers(view)
+        ? items
+            .filter((item) => !rows.isFolded(otherItemId(item)))
+            .flatMap((item) => newInItem(view, item))
         : page === 'concerns' || page === 'sent'
           ? concernThreads(view)
               .filter(({ thread }) => rows.isOpen(thread.id))
-              .filter(({ thread }) => page === 'concerns' || rows.isOpen(thread.reviewId ?? ''))
+              .filter(({ concern, thread }) =>
+                page === 'concerns' ? filter.shows(concern) : rows.isOpen(thread.reviewId ?? ''),
+              )
               .flatMap(({ thread }) => newInThread(view, thread))
           : [];
   const fresh = useNewComments(sessionId, visible ? page : null, unseen);
@@ -133,6 +140,10 @@ export function ReviewsView({
     const target = pageOf(now, entry);
     show(target.page);
     rows.openAll(target.open);
+    const isHidden = now.concerns?.some(
+      (concern) => target.open.includes(concern.id) && !filter.shows(concern),
+    );
+    if (isHidden) filter.choose('all');
   };
   if (view && page === null)
     show(concernThreads(view).length > 0 || view.host?.sentReviews.length ? 'concerns' : 'yours');
@@ -203,7 +214,7 @@ export function ReviewsView({
                   hidden={page !== id}
                 >
                   {id === 'concerns' ? (
-                    <ConcernsPage rows={rows} onOpenFile={onOpenFile} />
+                    <ConcernsPage rows={rows} filter={filter} onOpenFile={onOpenFile} />
                   ) : id === 'sent' ? (
                     <SentReviews rows={rows} awaited={awaited} onOpenFile={onOpenFile} />
                   ) : (

@@ -1,4 +1,9 @@
-import type { ConcernGroup, HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
+import type {
+  ConcernGroup,
+  HostComment,
+  HostReviewThread,
+  ReviewConcern,
+} from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { shownAt } from './new-comments.ts';
 
@@ -36,7 +41,12 @@ function groupOf(
   mark: ConcernMark | undefined,
 ): ConcernGroup {
   const others = byOthers(thread, viewer);
-  if (mark && others.every(({ id }) => mark.known.includes(id))) {
+  const later = others.filter(({ id }) => !mark?.known.includes(id));
+  const own = published(thread).filter(({ author }) => author.login === viewer);
+  const lastOwn = Math.max(...own.map(shownAt));
+  const isUnanswered = (comments: HostComment[]) =>
+    comments.some((comment) => shownAt(comment) >= lastOwn);
+  if (mark && later.length === 0) {
     const reopened = mark.resolved && !thread.resolved;
     if (mark.group === 'settled' && !reopened) return 'settled';
     if (mark.group === 'waiting' && mark.resolved === thread.resolved) return 'waiting';
@@ -44,11 +54,11 @@ function groupOf(
   if (thread.resolved) {
     // Data from before sessionhub read who resolved a thread. The next read of the host adds it.
     if (thread.resolvedBy === undefined) return 'settled';
-    return thread.resolvedBy === viewer ? 'settled' : 'needs_you';
+    if (thread.resolvedBy !== viewer) return 'needs_you';
+    // Without a mark of the resolved thread, nothing says if a comment came after the resolve.
+    return mark?.resolved && isUnanswered(later) ? 'needs_you' : 'settled';
   }
-  const own = published(thread).filter(({ author }) => author.login === viewer);
-  const lastOwn = Math.max(...own.map(shownAt));
-  return others.some((comment) => shownAt(comment) >= lastOwn) ? 'needs_you' : 'waiting';
+  return isUnanswered(others) ? 'needs_you' : 'waiting';
 }
 
 /** Whether the owner `viewer` started `thread`, and others can see it. */
