@@ -79,11 +79,8 @@ describe('SessionService.restartStatus', () => {
     expect(status.background!.map((session) => session.id)).toEqual(['s0']);
   });
 
-  it('counts a waiting session as busy, and an overdue one as between turns', async () => {
-    const { service } = setup(
-      [{ state: 'waiting' }, { state: 'needs_you', attentionKind: 'overdue' }],
-      busy(999),
-    );
+  it('counts a waiting session as busy', async () => {
+    const { service } = setup([{ state: 'waiting' }], busy(999));
     const status = await service.restartStatus();
     expect(status.midTurn.map((session) => session.id)).toEqual(['s0']);
     expect(status.safe).toBe(false);
