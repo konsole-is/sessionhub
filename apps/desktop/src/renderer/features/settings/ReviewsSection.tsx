@@ -44,6 +44,7 @@ const followExample: FollowUp = {
       ],
     },
   ],
+  toRead: [],
   comments: [],
 };
 

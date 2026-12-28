@@ -115,7 +115,7 @@ describe('the list of concerns', () => {
     await user.click(await screen.findByRole('tab', { name: 'Your concerns' }));
     expect(screen.getByText('You did not send a review yet.')).toBeVisible();
     await change(reviewView({ host, concerns: [] }));
-    expect(await screen.findByText(/You raised no concern on a line/)).toBeVisible();
+    expect(await screen.findByText(/You raised no concern on this pull request/)).toBeVisible();
   });
 
   it('says to restart a daemon that does not list them, and shows the threads elsewhere', async () => {

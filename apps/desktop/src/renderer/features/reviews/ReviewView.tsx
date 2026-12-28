@@ -53,6 +53,7 @@ import { NewReviewList } from './NewReviewList.tsx';
 import { OverallPage } from './OverallPage.tsx';
 import {
   codeThreads,
+  concernItems,
   concernThreads,
   countOf,
   linesOfThread,
@@ -98,9 +99,18 @@ const conversations = {
 };
 
 /** Lists the concerns that need the owner above the files. It starts folded. */
-function NeedsYou({ view, onOpen }: { view: View; onOpen: (thread: HostReviewThread) => void }) {
+function NeedsYou({
+  view,
+  onOpen,
+  onOpenPoint,
+}: {
+  view: View;
+  onOpen: (thread: HostReviewThread) => void;
+  /** Opens the concern `id`, which is not on a line. */
+  onOpenPoint: (id: string) => void;
+}) {
   const [listed, setListed] = useState(false);
-  const waiting = concernThreads(view).filter(({ concern }) => concern.group === 'needs_you');
+  const waiting = concernItems(view).filter(({ concern }) => concern.group === 'needs_you');
   if (waiting.length === 0) return null;
   return (
     <div className={changesStyles.openComments} data-part>
@@ -116,16 +126,20 @@ function NeedsYou({ view, onOpen }: { view: View; onOpen: (thread: HostReviewThr
       </button>
       {listed && (
         <ul className={concernStyles.needsYou}>
-          {waiting.map(({ thread }) => (
-            <li key={thread.id}>
+          {waiting.map(({ concern: { id }, thread, point }) => (
+            <li key={id}>
               <button
                 type="button"
                 className={changesStyles.commentLink}
-                onClick={() => onOpen(thread)}
+                onClick={() => (thread ? onOpen(thread) : onOpenPoint(id))}
               >
-                <span className={concernStyles.preview}>{thread.comments[0]?.body}</span>
+                <span className={concernStyles.preview}>
+                  {thread ? thread.comments[0]?.body : point.text}
+                </span>
                 <span className={changesStyles.navCount}>
-                  {[basename(thread.path), linesOfThread(thread)].filter(Boolean).join(' · ')}
+                  {thread
+                    ? [basename(thread.path), linesOfThread(thread)].filter(Boolean).join(' · ')
+                    : 'Whole pull request'}
                 </span>
               </button>
             </li>
@@ -806,7 +820,11 @@ export function ReviewView({
                       ) : (
                         <>
                           <Advice view={view} />
-                          <NeedsYou view={view} onOpen={openHostThread} />
+                          <NeedsYou
+                            view={view}
+                            onOpen={openHostThread}
+                            onOpenPoint={(id) => onOpenReviews?.({ kind: 'concerns', ids: [id] })}
+                          />
                         </>
                       )}
                       {changed !== null && (

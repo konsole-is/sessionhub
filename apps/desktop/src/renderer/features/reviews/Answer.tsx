@@ -14,6 +14,8 @@ import { useReviewState } from './reviewState.ts';
 import styles from './Concerns.module.css';
 
 export const PUBLIC_HINT = 'Everyone on the pull request can see this. It goes out at once.';
+const POINT_HINT =
+  'GitHub has no thread for a comment on the whole pull request, so this goes out as a new comment that quotes you.';
 
 /**
  * Answers something on GitHub: with a private question to the agent, or with a reply that goes
@@ -90,7 +92,7 @@ export function Answer({
           onChange={setText}
           placeholder="Reply on GitHub"
           sendLabel="Post"
-          hint={PUBLIC_HINT}
+          hint={target.kind === 'point' ? POINT_HINT : PUBLIC_HINT}
           onSend={(body) => {
             onPost?.();
             return request('reviews.reply', { sessionId: view.sessionId, target, body });

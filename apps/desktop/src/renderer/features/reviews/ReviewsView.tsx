@@ -10,6 +10,7 @@ import { OtherComments } from './OtherComments.tsx';
 import type { OpenFile } from './Place.tsx';
 import { ReviewContext, type ReviewState } from './reviewState.ts';
 import {
+  concernPoints,
   concernThreads,
   countOf,
   isUnsent,
@@ -57,8 +58,11 @@ function pageOf(view: View, entry: ReviewsPage): { page: Page; open: string[] } 
   if (!view.concerns) return { page: 'others', open: [] };
   const threads = concernThreads(view).filter(({ thread }) => thread.reviewId === entry.id);
   const fresh = threads.filter(({ thread }) => newInThread(view, thread).length > 0);
+  const points = concernPoints(view).filter(({ point }) => point.commentId === entry.id);
   const due =
-    fresh.length > 0 ? fresh : threads.filter(({ concern }) => concern.group === 'needs_you');
+    fresh.length > 0
+      ? fresh
+      : [...points, ...threads].filter(({ concern }) => concern.group === 'needs_you');
   return due.length > 0
     ? { page: 'concerns', open: due.map(({ concern }) => concern.id) }
     : { page: 'sent', open: [entry.id] };
@@ -208,7 +212,11 @@ export function ReviewsView({
                   ) : id === 'sent' ? (
                     <SentReviews rows={rows} onOpenFile={onOpenFile} />
                   ) : (
-                    <OtherComments rows={rows} onOpenFile={onOpenFile} />
+                    <OtherComments
+                      rows={rows}
+                      onOpenFile={onOpenFile}
+                      onOpenConcern={(concern) => open(view, { kind: 'concerns', ids: [concern] })}
+                    />
                   )}
                 </div>
               ))}

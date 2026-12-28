@@ -1,7 +1,12 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RpcError, type HostReviewThread, type ReviewView as View } from '@sessionhub/protocol';
+import {
+  RpcError,
+  type HostReviewThread,
+  type ReviewPoint,
+  type ReviewView as View,
+} from '@sessionhub/protocol';
 import type { Move } from '../../keys/focus-map.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
@@ -260,6 +265,28 @@ describe('ReviewView files', () => {
       await user.click(screen.getByRole('button', { name: /Add a limit.*retry.go · lines 4-6/ }));
       expect(within(region).getByRole('textbox')).toBeVisible();
       await waitFor(() => expect(scrolled.mock.contexts).toContain(region));
+    });
+
+    it('leads from the list to a concern about the whole pull request in Reviews', async () => {
+      const point: ReviewPoint = {
+        id: 'P1',
+        commentId: 'IC_1',
+        text: 'Move the retry to the queue.',
+        quote: 'Move the retry to the queue.',
+        by: 'agent',
+        since: [],
+      };
+      const onOpenReviews = vi.fn();
+      bridge({
+        ...view,
+        concerns: [{ id: 'P1', kind: 'point', group: 'needs_you' }, ...view.concerns!],
+        points: [point],
+      });
+      renderWithQueries(<ReviewView sessionId="s1" agent="Claude" onOpenReviews={onOpenReviews} />);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: '2 concerns need you' }));
+      await user.click(screen.getByRole('button', { name: /Move the retry.*Whole pull request/ }));
+      expect(onOpenReviews).toHaveBeenCalledWith({ kind: 'concerns', ids: ['P1'] });
     });
 
     it('marks each line of a concern, the ones that need the owner before the rest', async () => {

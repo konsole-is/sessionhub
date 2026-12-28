@@ -8,8 +8,17 @@ import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
 import { Advice } from './Finding.tsx';
 import { ThreadTalk, useDecisions } from './HostThread.tsx';
 import { OpenThread, type OpenFile } from './Place.tsx';
+import { PointCard } from './PointCard.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
-import { concernThreads, groupName, groups, linesOfThread, newInThread, noteOf } from './review.ts';
+import {
+  concernItems,
+  groupName,
+  groups,
+  linesOfThread,
+  newInThread,
+  noteOf,
+  type ConcernItem,
+} from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import type { Rows } from './rows.ts';
 import styles from './Concerns.module.css';
@@ -108,6 +117,21 @@ export function ConcernRow({
   );
 }
 
+/** A concern as a row: a thread, or a point of a comment on the whole pull request. */
+export function ConcernItemRow({
+  item,
+  ...rest
+}: {
+  item: ConcernItem;
+  rows: Rows;
+  onAct?: () => void;
+  onOpenFile: OpenFile;
+}) {
+  if (item.thread) return <ConcernRow concern={item.concern} thread={item.thread} {...rest} />;
+  const { onOpenFile: _, ...props } = rest;
+  return <PointCard concern={item.concern} point={item.point} {...props} />;
+}
+
 /** Every concern of the owner, with whose turn it is. */
 export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: OpenFile }) {
   const { view } = useReviewState();
@@ -115,7 +139,7 @@ export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: Ope
   const [chosen, setChosen] = useState<ConcernGroup | 'all'>('all');
   // A concern keeps its place after the owner acted on it, until they choose a filter.
   const [acted, setActed] = useState<ReadonlyMap<string, ConcernGroup>>(new Map());
-  const all = concernThreads(view);
+  const all = concernItems(view);
   const placeOf = ({ concern }: (typeof all)[number]) =>
     concern.group === 'needs_you' ? concern.group : (acted.get(concern.id) ?? concern.group);
   const shown = groups
@@ -131,7 +155,7 @@ export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: Ope
     return (
       <p className={styles.dim}>
         {view.host?.sentReviews.length
-          ? 'You raised no concern on a line of this pull request.'
+          ? 'You raised no concern on this pull request.'
           : 'You did not send a review yet.'}
       </p>
     );
@@ -167,13 +191,12 @@ export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: Ope
       </div>
       {shown.length === 0 && <p className={styles.dim}>No concern is in this group.</p>}
       <ol className={conversation.list} aria-label="Your concerns">
-        {shown.map(({ concern, thread }) => (
-          <li key={concern.id}>
-            <ConcernRow
-              concern={concern}
-              thread={thread}
+        {shown.map((item) => (
+          <li key={item.concern.id}>
+            <ConcernItemRow
+              item={item}
               rows={rows}
-              onAct={() => setActed((now) => new Map(now).set(concern.id, concern.group))}
+              onAct={() => setActed((now) => new Map(now).set(item.concern.id, item.concern.group))}
               onOpenFile={onOpenFile}
             />
           </li>
