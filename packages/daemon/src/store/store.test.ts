@@ -417,7 +417,8 @@ describe('Store', () => {
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
-       DROP TABLE told_reviews; PRAGMA user_version = ${version - 20};`);
+       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks;
+       PRAGMA user_version = ${version - 21};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -567,7 +568,9 @@ describe('openDatabase', () => {
     store.insertSession(sessionRecord({ id: 'asking' }));
     const question = { state: 'needs_you', attention: 'Push?', attentionKind: 'question' } as const;
     store.updateSession('asking', question);
-    store.db.exec(`DROP TABLE told_reviews; PRAGMA user_version = ${version - 2}`);
+    store.db.exec(
+      `DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; PRAGMA user_version = ${version - 3}`,
+    );
     store.db.close();
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('expired')).toMatchObject({
@@ -892,7 +895,8 @@ describe('Store projects', () => {
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
-       DROP TABLE told_reviews; PRAGMA user_version = ${version - 21}`);
+       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks;
+       PRAGMA user_version = ${version - 22}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

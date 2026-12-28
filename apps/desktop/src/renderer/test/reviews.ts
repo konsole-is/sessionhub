@@ -1,4 +1,5 @@
 import type {
+  ConcernGroup,
   HostComment,
   HostReview,
   HostReviewThread,
@@ -87,6 +88,7 @@ export const reviewView = (patch: Partial<ReviewView> = {}): ReviewView => ({
   workspace: workspace({ baseRef: 'origin/main' }),
   threads: [],
   hostThreads: [],
+  concerns: [],
   comments: [],
   proposedOnce: false,
   pendingReview: false,
@@ -95,4 +97,12 @@ export const reviewView = (patch: Partial<ReviewView> = {}): ReviewView => ({
   suggestions: null,
   host: { viewer: 'owner', comments: [], reviews: [], sentReviews: [] },
   ...patch,
+});
+
+/** Threads that the owner started, each with whose turn it is, as the parts of a review. */
+export const concerns = (
+  ...all: Array<[thread: HostReviewThread, group: ConcernGroup]>
+): Pick<ReviewView, 'hostThreads' | 'concerns'> => ({
+  hostThreads: all.map(([thread]) => thread),
+  concerns: all.map(([{ id }, group]) => ({ id, kind: 'thread', group })),
 });

@@ -1067,6 +1067,8 @@ export class Daemon {
       'reviews.readCommitFile': ({ sessionId, path, commit }) =>
         this.reviewSessions.readCommitFile(sessionId, path, commit),
       'reviews.reply': (params) => this.reviewSessions.reply(params),
+      'reviews.resolveThread': (params) => this.reviewSessions.resolveThread(params),
+      'reviews.settle': (params) => this.reviewSessions.settle(params),
       'reviews.newComments': ({ sessionIds }) => this.reviewSessions.newComments(sessionIds),
       'reviews.markSeen': ({ sessionId, ids }) => this.reviewSessions.markSeen(sessionId, ids),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),

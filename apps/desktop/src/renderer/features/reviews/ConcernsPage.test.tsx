@@ -1,0 +1,321 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { HostReviewThread, Message, ReviewView as View } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
+import { thread } from '../../test/changes.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { concerns, hostComment, hostThread, reviewView, sentReview } from '../../test/reviews.ts';
+import { ReviewsView } from './ReviewsView.tsx';
+
+type Handlers = Parameters<typeof installBridge>[0];
+const by = (login: string) => ({ login, bot: false });
+const mine = (id: string, body: string, patch: Partial<HostReviewThread> = {}) =>
+  hostThread({
+    id,
+    reviewId: 'PRR_1',
+    originalLine: 20,
+    comments: [hostComment({ id: `${id}-1`, author: by('owner'), body })],
+    ...patch,
+  });
+const answered = (id: string, body: string, patch: Partial<HostReviewThread> = {}) =>
+  mine(id, body, {
+    comments: [
+      ...mine(id, body).comments,
+      hostComment({ id: `${id}-2`, body: 'Done in the last push.' }),
+    ],
+    ...patch,
+  });
+const host = { viewer: 'owner', comments: [], reviews: [], sentReviews: [sentReview()] };
+const file = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n';
+
+const show = (view: View, handlers: Handlers = {}) => {
+  let now = view;
+  const { request } = installBridge({
+    'reviews.get': () => now,
+    'reviews.readCommitFile': () => ({ content: file, gone: false }),
+    'reviews.markSeen': () => null,
+    'reviews.reply': () => null,
+    'reviews.resolveThread': () => null,
+    'reviews.settle': () => null,
+    'threads.create': () => thread(),
+    ...handlers,
+  });
+  const onOpenFile = vi.fn();
+  const result = renderWithQueries(
+    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={onOpenFile} />,
+  );
+  const change = async (next: View) => {
+    now = next;
+    await result.client.invalidateQueries();
+  };
+  return { ...result, request, onOpenFile, change, user: userEvent.setup() };
+};
+const row = (name: RegExp) => screen.findByRole('article', { name });
+const toggle = (article: HTMLElement) => article.querySelector<HTMLElement>('[aria-expanded]')!;
+const texts = () => screen.getAllByRole('article').map((article) => toggle(article).textContent);
+const say = (id: number, author: 'you' | 'agent', body: string): Message => ({
+  id,
+  threadId: 9,
+  author,
+  authorName: author,
+  body,
+  at: id,
+  postedToHost: false,
+  fromTranscript: false,
+});
+
+describe('the list of concerns', () => {
+  const three = reviewView({
+    host,
+    ...concerns(
+      [mine('T1', 'Name the constant.', { line: 4 }), 'waiting'],
+      [mine('T2', 'Log it.', { line: 5, resolved: true, resolvedBy: 'owner' }), 'settled'],
+      [answered('T3', 'Add a limit.', { startLine: 5, line: 7 }), 'needs_you'],
+    ),
+  });
+
+  it('opens first after a sent review, with the ones that need the owner on top', async () => {
+    show(three);
+    const tab = await screen.findByRole('tab', { name: 'Your concerns 1 concern needs you' });
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    expect(texts()).toEqual([
+      expect.stringMatching(/Add a limit.*retry.go · lines 5-7 · dana replied.*Needs you/),
+      expect.stringMatching(/Name the constant.*line 4 · no reply yet/),
+      expect.stringMatching(/Log it.*line 5 · resolved by you.*Settled/),
+    ]);
+  });
+
+  it('counts each group, and shows only the chosen one', async () => {
+    const { user } = show(three);
+    const filters = within(await screen.findByRole('radiogroup', { name: 'Show concerns' }));
+    expect(filters.getAllByRole('radio').map((radio) => radio.textContent)).toEqual([
+      'All 3',
+      'Needs you 1',
+      'Waiting for dana 1',
+      'Settled 1',
+    ]);
+    await user.click(filters.getByRole('radio', { name: /Waiting for dana/ }));
+    expect(texts()).toEqual([expect.stringContaining('Name the constant.')]);
+  });
+
+  it('shows the full text of a long comment', async () => {
+    const long = 'If ten workers fail together, they all try again together. '.repeat(20).trim();
+    show(reviewView({ host, ...concerns([mine('T1', long), 'waiting']) }));
+    expect(await screen.findByText(long)).toBeVisible();
+  });
+
+  it('says so when no review went out, and when one has no concern', async () => {
+    const { user, change } = show(reviewView({ concerns: [] }));
+    await user.click(await screen.findByRole('tab', { name: 'Your concerns' }));
+    expect(screen.getByText('You did not send a review yet.')).toBeVisible();
+    await change(reviewView({ host, concerns: [] }));
+    expect(await screen.findByText(/You raised no concern on a line/)).toBeVisible();
+  });
+
+  it('says to restart a daemon that does not list them, and shows the threads elsewhere', async () => {
+    const { concerns: _, ...older } = reviewView({
+      host,
+      hostThreads: [mine('T1', 'Add a limit.')],
+    });
+    const { user } = show(older);
+    expect(await screen.findByText(/does not list your concerns/)).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Everyone else' }));
+    expect(screen.getByText('Add a limit.')).toBeVisible();
+  });
+});
+
+describe('an open concern', () => {
+  it('opens in place with its replies, and leads to its lines', async () => {
+    const { user, onOpenFile } = show(
+      reviewView({ host, ...concerns([answered('T1', 'Add a limit.'), 'needs_you']) }),
+    );
+    const article = await row(/Your comment on retry.go, line 20/);
+    await user.click(toggle(article));
+    expect(within(article).getByText('Done in the last push.')).toBeVisible();
+    expect(article).toHaveTextContent('Unresolved on GitHub');
+    expect(article.querySelector('table')).toBeNull();
+    await user.click(within(article).getByRole('button', { name: 'Open in Changes' }));
+    expect(onOpenFile).toHaveBeenCalledWith('retry.go', 20);
+  });
+
+  it('shows the code of the reviewed commit when Changes no longer has its lines', async () => {
+    const lost = mine('T1', 'Add a limit.', { line: null, originalLine: 3, outdated: true });
+    const { user, request } = show(reviewView({ host, ...concerns([lost, 'waiting']) }));
+    const article = await row(/Your comment on retry.go, line 3/);
+    await user.click(toggle(article));
+    await waitFor(() =>
+      expect(article.querySelector('tr[data-comment-kind]')).toHaveTextContent('3three'),
+    );
+    expect(request).toHaveBeenCalledWith('reviews.readCommitFile', {
+      sessionId: 's1',
+      path: 'retry.go',
+      commit: 'c'.repeat(40),
+    });
+  });
+
+  it.each([
+    ['its commit is gone', {}, { content: null, gone: true }, /commit of this review is gone/],
+    ['its file is not there', {}, { content: null, gone: false }, /does not have these lines/],
+    ['its lines were removed', { oldSide: true }, { content: file, gone: false }, /removed/],
+  ])('says why it has no code when %s', async (_, patch, answer, reason) => {
+    const { user } = show(
+      reviewView({
+        host,
+        ...concerns([mine('T1', 'Add a limit.', { line: null, ...patch }), 'waiting']),
+      }),
+      { 'reviews.readCommitFile': () => answer },
+    );
+    const article = await row(/Your comment/);
+    await user.click(toggle(article));
+    expect(await within(article).findByText(reason)).toBeVisible();
+    expect(article.querySelector('table')).toBeNull();
+  });
+
+  it('keeps the text of each side, and tells of an answer behind the public side', async () => {
+    const about = { kind: 'hostThread', id: 'T1' } as const;
+    const view = reviewView({ host, ...concerns([mine('T1', 'Add a limit.'), 'waiting']) });
+    const { user, request, change } = show(view);
+    const article = await row(/Your comment/);
+    const card = within(article);
+    await user.click(toggle(article));
+    await user.type(card.getByRole('textbox', { name: 'Ask Claude about this' }), 'Fixed?{Enter}');
+    expect(request).toHaveBeenCalledWith(
+      'threads.create',
+      expect.objectContaining({ about, body: 'Fixed?' }),
+    );
+    await user.type(card.getByRole('textbox'), 'Half a question');
+    await user.click(card.getByRole('tab', { name: 'GitHub · Public' }));
+    const reply = card.getByRole('textbox', { name: 'Reply on GitHub' });
+    await user.type(reply, 'Half a reply');
+    await change({
+      ...view,
+      threads: [
+        thread({ id: 9, about, messages: [say(1, 'you', 'Fixed?'), say(2, 'agent', 'Yes.')] }),
+      ],
+    });
+    await user.click(await card.findByRole('tab', { name: /Claude · Private.*New reply/ }));
+    expect(card.getByText('Yes.')).toBeVisible();
+    expect(card.getByRole('textbox')).toHaveValue('Half a question');
+    await user.click(toggle(article));
+    expect(card.queryByRole('textbox')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Everyone else' }));
+    await user.click(screen.getByRole('tab', { name: /^Your concerns/ }));
+    await user.click(toggle(article));
+    await user.click(card.getByRole('tab', { name: 'GitHub · Public' }));
+    expect(reply).toHaveValue('Half a reply');
+  });
+});
+
+describe('a decision on a concern', () => {
+  const resolved = { resolved: true, resolvedBy: 'dana' };
+  it.each([
+    [
+      'Resolve',
+      'an open one',
+      {},
+      'needs_you',
+      'resolveThread',
+      { threadId: 'T1', resolved: true },
+    ],
+    [
+      'Settle',
+      'one that the author resolved',
+      resolved,
+      'needs_you',
+      'settle',
+      { id: 'T1', settled: true },
+    ],
+    [
+      'Reopen',
+      'one that the author resolved',
+      resolved,
+      'needs_you',
+      'resolveThread',
+      { threadId: 'T1', resolved: false },
+    ],
+    [
+      'Reopen',
+      'a settled and resolved one',
+      resolved,
+      'settled',
+      'resolveThread',
+      { threadId: 'T1', resolved: false },
+    ],
+    [
+      'Reopen',
+      'one settled only in sessionhub',
+      {},
+      'settled',
+      'settle',
+      { id: 'T1', settled: false },
+    ],
+  ] as const)('sends %s for %s', async (name, _, patch, group, method, params) => {
+    const { user, request } = show(
+      reviewView({ host, ...concerns([answered('T1', 'Add a limit.', patch), group]) }),
+    );
+    const article = await row(/Your comment/);
+    await user.click(toggle(article));
+    await user.click(within(article).getByRole('button', { name }));
+    expect(request).toHaveBeenCalledWith(`reviews.${method}`, { sessionId: 's1', ...params });
+  });
+
+  it('offers no second way to settle a settled one', async () => {
+    const { user } = show(
+      reviewView({ host, ...concerns([answered('T1', 'Add a limit.', resolved), 'settled']) }),
+    );
+    const article = await row(/Your comment/);
+    await user.click(toggle(article));
+    expect(within(article).queryByRole('button', { name: /^(Settle|Resolve)$/ })).toBeNull();
+  });
+
+  it('says why GitHub refused it', async () => {
+    const { user } = show(
+      reviewView({ host, ...concerns([answered('T1', 'Add a limit.'), 'needs_you']) }),
+      {
+        'reviews.resolveThread': () => {
+          throw new Error('GitHub is not reachable.');
+        },
+      },
+    );
+    const article = await row(/Your comment/);
+    await user.click(toggle(article));
+    await user.click(within(article).getByRole('button', { name: 'Resolve' }));
+    expect(await within(article).findByRole('alert')).toHaveTextContent('GitHub is not reachable.');
+  });
+
+  it('keeps the texts in a row that a filter hides', async () => {
+    const { user } = show(
+      reviewView({ host, ...concerns([mine('T1', 'Add a limit.'), 'waiting']) }),
+    );
+    await user.click(toggle(await row(/Your comment/)));
+    await user.type(screen.getByRole('textbox'), 'Half a question');
+    await user.click(screen.getByRole('radio', { name: /Settled/ }));
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.getByText('No concern is in this group.')).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: /All/ }));
+    expect(screen.getByRole('textbox')).toHaveValue('Half a question');
+  });
+
+  it('keeps the row open and in its place, until the owner chooses a filter', async () => {
+    const first = answered('T1', 'Add a limit.');
+    const second = answered('T2', 'Name the constant.', { line: 21 });
+    const { user, change } = show(
+      reviewView({ host, ...concerns([first, 'needs_you'], [second, 'needs_you']) }),
+    );
+    const needsYou = await screen.findByRole('radio', { name: /Needs you/ });
+    await user.click(needsYou);
+    const article = await row(/line 20/);
+    await user.click(toggle(article));
+    await user.click(within(article).getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(within(article).getByRole('textbox'), 'Not yet.{Enter}');
+    await change(reviewView({ host, ...concerns([first, 'waiting'], [second, 'needs_you']) }));
+    await waitFor(() => expect(needsYou).toHaveTextContent('Needs you 1'));
+    expect(within(article).getByText(/Waiting for dana/)).toBeVisible();
+    expect(screen.getAllByRole('article')).toEqual([article, await row(/line 21/)]);
+    await user.type(within(article).getByRole('textbox'), 'One more thing.{Enter}');
+    expect(screen.getAllByRole('article')).toEqual([article, await row(/line 21/)]);
+    await user.click(needsYou);
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+  });
+});

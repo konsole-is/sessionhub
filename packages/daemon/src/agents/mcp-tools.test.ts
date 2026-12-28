@@ -2328,6 +2328,7 @@ describe('propose_review_comments', () => {
       seenComments: [],
       notifiedComments: [],
       endedAt: null,
+      concernMarks: {},
       createdAt: 1,
     });
     const propose = (comments: unknown[]) =>

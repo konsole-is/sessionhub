@@ -1,20 +1,18 @@
-import type { HostReview, HostReviewThread } from '@sessionhub/protocol';
+import type { HostReview } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
-import { Button } from '../../components/Button.tsx';
-import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural, when } from '../../components/format.ts';
-import { Icon } from '../../components/Icon.tsx';
+import conversation from '../git/Conversation.module.css';
 import { Markdown } from '../overview/Markdown.tsx';
 import { Answer } from './Answer.tsx';
-import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
-import { NewMark } from './NewMark.tsx';
-import { OpenThread, Place, type Lines, type OpenFile } from './Place.tsx';
-import { lineLabel } from './ReviewComments.tsx';
-import { sentThreads, stateOf } from './review.ts';
+import { ConcernRow } from './ConcernsPage.tsx';
+import type { OpenFile } from './Place.tsx';
+import { ReviewRow } from './ReviewRow.tsx';
+import { concernThreads } from './review.ts';
 import { useReviewState } from './reviewState.ts';
-import styles from './ReviewsView.module.css';
+import type { Rows } from './rows.ts';
+import styles from './Concerns.module.css';
 
 export const verdictLabels: Record<HostReview['state'], string> = {
   approved: 'Approved',
@@ -36,145 +34,101 @@ export const Verdict = ({ state }: { state: HostReview['state'] }) => (
   <Badge tone={verdictTones[state]}>{verdictLabels[state]}</Badge>
 );
 
-const states = {
-  resolved: <Badge tone="done">Resolved</Badge>,
-  answered: <Badge tone="accent">Answered</Badge>,
-  open: <Badge>No reply yet</Badge>,
-};
-
-/** A line comment that went out, under the code that it was written on, with its answers. */
-function SentComment({
-  thread,
-  commit,
+/** A review that the owner sent, as a row that opens to its overall comment and its concerns. */
+function SentReview({
+  review,
+  rows,
   onOpenFile,
 }: {
-  thread: HostReviewThread;
-  /** The commit of the review, or null when the host does not have it. */
-  commit: string | null;
+  review: HostReview;
+  rows: Rows;
   onOpenFile: OpenFile;
 }) {
   const { view } = useReviewState();
-  const line = thread.originalLine ?? thread.line;
-  const at: Lines = {
-    path: thread.path,
-    fromLine: thread.originalStartLine ?? null,
-    toLine: line,
-  };
-  const place = line === null ? '' : `, ${lineLabel(at).toLowerCase()}`;
+  const browser = useAction();
+  const { id, url, body, state, submittedAt } = review;
+  const concerns = concernThreads(view).filter(({ thread }) => thread.reviewId === id);
+  const settled = concerns.filter(({ concern }) => concern.group === 'settled').length;
+  const meta = [
+    when(submittedAt),
+    ...(concerns.length > 0 ? [`${plural(concerns.length, 'concern')}, ${settled} settled`] : []),
+  ].join(' · ');
   return (
-    <article
-      className={styles.card}
-      aria-label={`Comment on ${thread.path}${place}`}
-      data-part
-      data-part-self
-      tabIndex={-1}
+    <ReviewRow
+      label={`${verdictLabels[state]}, ${when(submittedAt)}`}
+      icon="pullRequest"
+      kind="Review"
+      text={verdictLabels[state]}
+      meta={meta}
+      status={
+        <>
+          <Verdict state={state} /> {meta}
+        </>
+      }
+      action={null}
+      error={browser.error}
+      open={rows.isOpen(id)}
+      onOpen={(open) => rows.setOpen(id, open)}
     >
-      <header className={styles.cardHead}>
-        <Place at={at} />
-        {states[stateOf(thread)]}
-        {thread.outdated && <Badge>Outdated</Badge>}
-        <OpenThread thread={thread} onOpenFile={onOpenFile} />
-      </header>
-      {line !== null &&
-        (thread.oldSide ? (
-          <p className={styles.noCode}>This comment is on lines that the pull request removed.</p>
-        ) : commit === null ? (
-          <p className={styles.noCode}>{COMMIT_GONE}</p>
-        ) : (
-          <CommitExcerpt
-            view={view}
-            commit={commit}
-            path={thread.path}
-            from={at.fromLine ?? line}
-            to={line}
-          />
-        ))}
-      <div className={styles.comment} data-comment-kind="review">
-        {thread.comments.map((comment, index) => (
-          <div key={comment.id} className={styles.message}>
-            {index > 0 && (
-              <p className={styles.who}>
-                <b>{comment.author.login}</b> {when(comment.createdAt)} <NewMark id={comment.id} />{' '}
-                {comment.pending && <Badge>Not submitted</Badge>}
-              </p>
-            )}
-            <Markdown breaks text={comment.body} />
-          </div>
-        ))}
-        <Answer
-          about={{ kind: 'hostThread', id: thread.id }}
-          target={{ kind: 'thread', threadId: thread.id }}
-        />
-      </div>
-    </article>
+      {url && (
+        <div className={conversation.meta}>
+          <button
+            type="button"
+            aria-disabled={browser.busy}
+            onClick={() => void browser.run(() => bridge().openUrl(url))}
+          >
+            Open on GitHub ↗
+          </button>
+        </div>
+      )}
+      {concerns.length > 0 && (
+        <ol
+          className={`${conversation.list} ${conversation.threads}`}
+          aria-label="Concerns of this review"
+        >
+          {concerns.map(({ concern, thread }) => (
+            <li key={concern.id}>
+              <ConcernRow concern={concern} thread={thread} rows={rows} onOpenFile={onOpenFile} />
+            </li>
+          ))}
+        </ol>
+      )}
+      <section className={conversation.discussion} aria-label="Overall comment">
+        {body.trim() ? <Markdown breaks text={body} /> : <p>This review has no overall comment.</p>}
+      </section>
+      {body.trim() && (
+        <Answer about={{ kind: 'hostReview', id }} target={{ kind: 'comment', commentId: id }} />
+      )}
+    </ReviewRow>
   );
 }
 
-/** A review that the owner sent, with what became of each comment. */
-export function SentReview({ id, onOpenFile }: { id: string; onOpenFile: OpenFile }) {
+/** The reviews that the owner sent, newest first. `awaited` is one that just went out. */
+export function SentReviews({
+  rows,
+  awaited,
+  onOpenFile,
+}: {
+  rows: Rows;
+  awaited: string | null;
+  onOpenFile: OpenFile;
+}) {
   const { view } = useReviewState();
-  const browser = useAction();
-  const review = view.host?.sentReviews.find((each) => each.id === id);
-  if (!review)
-    return (
-      <p className={styles.empty} role="status">
-        Your review is on GitHub. It shows here after the next read of the pull request.
-      </p>
-    );
-  const { url } = review;
-  const threads = sentThreads(view, id);
-  const resolved = threads.filter((thread) => thread.resolved).length;
+  const sent = [...(view.host?.sentReviews ?? [])].reverse();
+  const missing = awaited !== null && !sent.some(({ id }) => id === awaited);
   return (
-    <div className={styles.page}>
-      <section aria-label="Overall comment" tabIndex={-1}>
-        <div className={styles.sectionHead}>
-          <h3>Your review</h3>
-          <Verdict state={review.state} />
-          <span className={styles.dim}>{when(review.submittedAt)}</span>
-          {url && (
-            <Button
-              className={styles.end}
-              size="sm"
-              variant="ghost"
-              disabled={browser.busy}
-              onClick={() => void browser.run(() => bridge().openUrl(url))}
-            >
-              <Icon name="external" size={13} />
-              Open on GitHub
-            </Button>
-          )}
-        </div>
-        <ErrorText error={browser.error} />
-        {review.body.trim() ? (
-          <>
-            <Markdown breaks className={styles.prose!} text={review.body} />
-            <Answer
-              about={{ kind: 'hostReview', id }}
-              target={{ kind: 'comment', commentId: id }}
-            />
-          </>
-        ) : (
-          <p className={styles.dim}>This review has no overall comment.</p>
-        )}
-      </section>
-      {threads.length > 0 && (
-        <section aria-label="Line comments" className={styles.list} tabIndex={-1}>
-          <div className={styles.sectionHead}>
-            <h3>Line comments</h3>
-            <span className={styles.dim}>
-              {plural(threads.length, 'comment')} · {resolved} resolved
-            </span>
-          </div>
-          {threads.map((thread) => (
-            <SentComment
-              key={thread.id}
-              thread={thread}
-              commit={review.commitOid ?? null}
-              onOpenFile={onOpenFile}
-            />
-          ))}
-        </section>
+    <div className={conversation.conversation}>
+      {missing && (
+        <p className={styles.dim} role="status">
+          Your review is on GitHub. It shows here after the next read of the pull request.
+        </p>
       )}
+      {!missing && sent.length === 0 && (
+        <p className={styles.dim}>You did not send a review yet.</p>
+      )}
+      {sent.map((review) => (
+        <SentReview key={review.id} review={review} rows={rows} onOpenFile={onOpenFile} />
+      ))}
     </div>
   );
 }

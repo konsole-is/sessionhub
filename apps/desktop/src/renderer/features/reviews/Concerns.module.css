@@ -1,0 +1,90 @@
+.pane {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-5);
+}
+.pane > * + * {
+  margin-top: var(--space-4);
+}
+.tabRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border-bottom: var(--border-width) var(--border-style) var(--border);
+}
+.tabRow > [role='tablist'] {
+  flex: 1;
+  border-bottom: 0;
+}
+/* The size of a tab, so that its text stands on the same line. */
+.write {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.write:hover {
+  color: var(--accent-hover);
+}
+.write[aria-current='true'] {
+  border-bottom-color: var(--accent);
+}
+/* The same plain number as in the filters of Git. */
+.count {
+  margin-left: 3px;
+  color: var(--attention-text);
+  font-weight: 600;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.wrap {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+}
+.dim {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+.block {
+  /* The line of a thread stays in view above it, below the header of the file. */
+  scroll-margin-top: 120px;
+}
+/* A folded thread shows its full text, on a line of its own when it is long. */
+.folded {
+  flex: 1 1 32ch;
+  min-width: 0;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+.decisions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.needsYou {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.preview {
+  grid-column: 1 / -1;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.panel > * + * {
+  margin-top: var(--space-4);
+}

@@ -454,6 +454,7 @@ const migrations: string[] = [
     approval_ids TEXT NOT NULL,
     approved INTEGER NOT NULL
   );`,
+  `ALTER TABLE reviews ADD COLUMN concern_marks TEXT;`,
 ];
 
 export type Database = DatabaseSync;

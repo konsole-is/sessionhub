@@ -17,7 +17,7 @@ export interface NewComment {
 }
 
 /** When others could first see `comment`. */
-const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>) =>
+export const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>) =>
   comment.publishedAt ?? comment.createdAt;
 
 /**

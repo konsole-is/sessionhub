@@ -9,6 +9,8 @@ export interface ReviewState {
   setEditing: (id: number | null) => void;
   /** The name of the agent of the session, as the texts show it. */
   agent: string;
+  /** The ids of the threads on GitHub to open in Changes. A new set asks again. */
+  openThreads?: ReadonlySet<string> | undefined;
   /** The ids of the comments that show as new. */
   fresh?: ReadonlySet<string>;
 }
