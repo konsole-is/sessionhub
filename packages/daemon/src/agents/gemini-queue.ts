@@ -586,6 +586,14 @@ export class GeminiQueue {
       let sent = !!receipt;
       if (!sent) {
         if (attempted && !expected) return;
+        if (attempted && !message.transcript) {
+          this.store.addActivity(
+            sessionId,
+            'Sessionhub could not identify the original Gemini transcript, so it did not resend the message. Check the conversation.',
+            'attention',
+          );
+          return;
+        }
         if (this.awaitingRefresh(message)) return;
         const signal = options?.signal ? AbortSignal.any([options.signal, runSignal]) : runSignal;
         let ready: boolean;

@@ -1571,6 +1571,7 @@ describe('AutoFix', () => {
       threads,
     }: Awaited<ReturnType<typeof setup>>) {
       const transcriptPath = join(mkdtempSync(join(tmpdir(), 'feedback-')), 'transcript.jsonl');
+      writeFileSync(transcriptPath, '');
       const status = {
         conversationId: 'original',
         transcriptPath,

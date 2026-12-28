@@ -186,6 +186,7 @@ describe('change notes', () => {
         transcriptPath: join(mkdtempSync(join(tmpdir(), 'note-')), 'log'),
         searchPath: '/bin',
       };
+      writeFileSync(status.transcriptPath, '');
       const send = vi.fn(async (_item: { id: string; text: string }) => true);
       const open = () => new GeminiQueue(store, () => status, vi.fn(), process.env, send);
       const queue = open();
