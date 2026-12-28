@@ -156,6 +156,22 @@ export const Merged: Story = {
   },
 };
 
+/** A file renamed since the last review. The change has its old path too, but the button counts 1. */
+export const RenamedSinceReview: Story = {
+  parameters: {
+    bridge: bridgeFor(
+      reviewView({
+        workspace: workspace({
+          diff: [diffFile(), diffFile({ path: 'clock.go', oldPath: 'time.go', status: 'renamed' })],
+          changes: [change([changeFile(), changeFile({ path: 'clock.go' })])],
+        }),
+        reviewedHead: 'aaaa000',
+        changedSinceReview: ['time.go', 'clock.go'],
+      }),
+    ),
+  },
+};
+
 /** The first look: no comments yet, and no earlier review. */
 export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
 

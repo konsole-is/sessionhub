@@ -387,6 +387,25 @@ describe('toSnapshot detail', () => {
       expect(detail.reviews.map((each) => [each.id, each.commitOid])).toEqual([['R_1', 'c1']]);
     });
 
+    it('gives the ids of all submitted reviews of the owner, also of one that holds only a reply', () => {
+      const { detail, viewerReviewIds } = toSnapshot(
+        {
+          ...prNode(),
+          reviews: {
+            nodes: [
+              review('R_1', 'COMMENTED', 'c1', '2026-12-13T10:00:00Z', true, 'First pass.'),
+              review('R_2', 'COMMENTED', 'c1', '2026-12-13T11:00:00Z', true),
+              review('R_3', 'APPROVED', 'c1', '2026-12-13T12:00:00Z', false),
+              review('R_4', 'PENDING', 'c1', '2026-12-13T13:00:00Z', true),
+            ],
+          },
+        } as PullRequestNode,
+        1,
+      );
+      expect(viewerReviewIds).toEqual(['R_1', 'R_2']);
+      expect(detail.viewerReviews?.map(({ id }) => id)).toEqual(['R_1']);
+    });
+
     it('says when the owner has a review that is not submitted', () => {
       expect(
         read([review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', true)]).viewerHasPendingReview,

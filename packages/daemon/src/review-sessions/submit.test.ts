@@ -76,7 +76,7 @@ describe('reviews.submit', manyGitCommands, () => {
     expect(view.reviewedHead).toBe(env.repo.head);
     expect(env.daemon.store.review(session.id)).toMatchObject({
       reviewedBase: env.repo.mergeBase,
-      sentReview: result.reviewId,
+      coveredReview: result.reviewId,
     });
     expect(view.pendingReview).toBe(false);
   });
