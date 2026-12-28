@@ -20,9 +20,8 @@ function rank(workspace: Workspace): number {
 }
 
 /**
- * The folders in the order that the file list shows them: open pull requests by number, then
- * work without a pull request, then branches that another folder contains, then merged and closed
- * ones. Without headings, the order stays.
+ * The folders in the order of the file list: open pull requests by number, other open work, branches
+ * that another folder contains, then merged and closed ones. Without headings, the order stays.
  */
 export function inReviewOrder(workspaces: Workspace[]): Workspace[] {
   if (!hasHeadings(workspaces)) return workspaces;
@@ -54,9 +53,6 @@ export const underClosedHeadings = (workspaces: Workspace[]) => [
   ...underFinishedHeading(workspaces),
 ];
 
-/**
- * Whether the file list has a heading for each folder: true once one of them has a pull request, or
- * several are in other branches.
- */
+/** Whether each folder has a heading: one has a pull request, or several are in other branches. */
 export const hasHeadings = (workspaces: Workspace[]) =>
   hasPullRequests(workspaces) || underContainedHeading(workspaces).length > 0;
