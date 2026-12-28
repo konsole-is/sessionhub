@@ -37,7 +37,7 @@ const folder = (
     ...patch,
   });
 
-/** Renders the tab for `folders`. The files of a folder arrive when the test calls `arrive`. */
+/** Renders the tab. `arrive('api')` sends the files of api, and `arrive('api details')` the rest. */
 function show(
   folders: Workspace[],
   { focus = null as ThreadFocus | null, held = true, threads = [] as Thread[] } = {},
@@ -54,7 +54,7 @@ function show(
       () => changesView({ workspaces: current, threads }),
       (root, mode) => {
         if (mode === 'summary') asked.push(root.replace('/work/', ''));
-        return held ? gate(root).promise : undefined;
+        return held ? gate(mode === 'details' ? `${root} details` : root).promise : undefined;
       },
     ),
     'files.read': () => ({ content: fileContent }),
@@ -69,6 +69,10 @@ function show(
   return {
     ...rendered,
     asked,
+    hold: (...names: string[]) => {
+      held = true;
+      for (const name of names) gates.delete(`/work/${name}`);
+    },
     arrive: (name: string) => settle(() => gate(`/work/${name}`).resolve()),
     fail: (name: string) =>
       settle(() => gate(`/work/${name}`).reject(new Error(`cannot read ${name}`))),
@@ -81,6 +85,11 @@ function show(
 
 const heading = (name: string) => screen.findByRole('button', { name: `PR ${name}` });
 const section = async (name: string) => (await heading(name)).closest('section')!;
+/** The folders in the order of the file list. */
+const folders = () =>
+  [...document.querySelectorAll('section p[title]')].map((line) =>
+    line.getAttribute('title')!.replace('/work/', ''),
+  );
 const row = (name: string) => screen.queryByRole('button', { name: new RegExp(`^${name}\\.go`) });
 const titles = () =>
   [...document.querySelectorAll('section [data-group-title]')]
@@ -138,6 +147,25 @@ describe('ChangesView, one folder at a time', () => {
     const { arrive } = show([folder('api', 1, { changes: [change(two)] }), folder('web', 2)]);
     await arrive('api');
     await userEvent.click(await heading('web'));
+    await userEvent.click(row('other')!);
+    await arrive('web');
+    expect(row('other')).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('opens a folder that the owner clicked before any file showed', async () => {
+    const { arrive } = show([folder('api', 1), folder('web', 2)]);
+    await userEvent.click(await heading('web'));
+    await arrive('api');
+    expect(row('api')).toHaveAttribute('aria-current', 'true');
+    await arrive('web');
+    await waitFor(() => expect(row('web')).toHaveAttribute('aria-current', 'true'));
+  });
+
+  it('leaves the file that the owner picked after a click before any file showed', async () => {
+    const two = [changeFile({ path: 'api.go' }), changeFile({ path: 'other.go' })];
+    const { arrive } = show([folder('api', 1, { changes: [change(two)] }), folder('web', 2)]);
+    await userEvent.click(await heading('web'));
+    await arrive('api');
     await userEvent.click(row('other')!);
     await arrive('web');
     expect(row('other')).toHaveAttribute('aria-current', 'true');
@@ -233,12 +261,72 @@ describe('ChangesView, one folder at a time', () => {
     await heading('api');
     await arrive('api');
     await arrive('done');
-    const folders = () =>
-      [...document.querySelectorAll('section p[title]')].map((line) => line.getAttribute('title'));
-    expect(folders()).toEqual(['/work/api', '/work/done', '/work/open']);
+    expect(folders()).toEqual(['api', 'done', 'open']);
     await arrive('open');
-    await waitFor(() => expect(folders()).toEqual(['/work/api', '/work/open', '/work/done']));
+    await waitFor(() => expect(folders()).toEqual(['api', 'open', 'done']));
     expect(titles()[0]).toBe('PR api');
+  });
+
+  it('moves landed branches one time, after the details of every folder, also when they reload', async () => {
+    const landed = (name: string) =>
+      folder(name, 0, {
+        pullRequest: null,
+        isGit: true,
+        detailsPending: true,
+        changes: [{ ...change([changeFile({ path: `${name}.go` })]), kind: 'landed' }],
+      });
+    const all = [
+      folder('api', 1),
+      landed('done'),
+      folder('open', 0, { pullRequest: null }),
+      landed('old'),
+      folder('last', 0, { pullRequest: null }),
+    ];
+    const { arrive, hold, change: update } = show(all);
+    await heading('api');
+    for (const name of ['api', 'done', 'open', 'old', 'last']) await arrive(name);
+    await arrive('done details');
+    expect(folders()).toEqual(['api', 'done', 'open', 'old', 'last']);
+    await arrive('old details');
+    expect(folders()).toEqual(['api', 'open', 'last', 'done', 'old']);
+    hold('done details', 'old details');
+    update(all);
+    await arrive('api');
+    expect(folders()).toEqual(['api', 'open', 'last', 'done', 'old']);
+  });
+
+  it('reloads a section that the owner opened after it loaded before the closed ones', async () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const all = names.map((name, index) => folder(name, index + 1));
+    const { asked, arrive, hold, change: update } = show(all, { held: false });
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    await waitFor(() => expect(asked).toHaveLength(7));
+    await userEvent.click(await screen.findByRole('button', { name: 'Unfold PR g' }));
+    hold();
+    update(all);
+    await waitFor(() => expect(asked).toHaveLength(11));
+    await arrive('a');
+    expect(asked.at(-1)).toBe('g');
+  });
+
+  it('reloads only the folder that a change names', async () => {
+    const { asked, client } = show([folder('api', 1), folder('web', 2)], { held: false });
+    await waitFor(() => expect(asked).toEqual(['api', 'web']));
+    await waitFor(() => expect(row('api')).toBeVisible());
+    act(() => invalidateTopic(client, 'changes', 's1', '/work/web'));
+    await waitFor(() => expect(asked).toEqual(['api', 'web', 'web']));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked).toEqual(['api', 'web', 'web']);
+  });
+
+  it('shows why a folder without changes did not load again', async () => {
+    const empty = folder('api', 0, { pullRequest: null, isGit: true, diff: [], changes: [] });
+    const { hold, fail, change: update } = show([empty], { held: false });
+    await screen.findByText('No changes against the base branch.');
+    hold('api');
+    update([empty]);
+    await fail('api');
+    expect(await screen.findByText('cannot read api')).toBeVisible();
   });
 
   it('reads every folder at once from a daemon that cannot read one alone', async () => {

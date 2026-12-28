@@ -12,11 +12,8 @@ export const isFinished = ({ pullRequest }: Workspace) =>
 export const isLanded = ({ isGit, filesPending, changes }: Workspace) =>
   isGit && !filesPending && changes.every((change) => change.kind === 'landed');
 
-/** The folders with finished work at the end, as the daemon sorts them when it reads every file. */
-export function openWorkFirst(workspaces: Workspace[]): Workspace[] {
-  const last = (workspace: Workspace) => Number(isFinished(workspace) || isLanded(workspace));
-  return [...workspaces].sort((a, b) => last(a) - last(b));
-}
+/** Whether nothing is left to do in a folder, so that it goes after the open work. */
+export const isDone = (workspace: Workspace) => isFinished(workspace) || isLanded(workspace);
 
 function rank(workspace: Workspace): number {
   if (!workspace.pullRequest) return 1;

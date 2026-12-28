@@ -17,7 +17,7 @@ import {
   type Topic,
   type Workspace,
 } from '@sessionhub/protocol';
-import { openWorkFirst } from '../features/changes/review-order.ts';
+import { isDone } from '../features/changes/review-order.ts';
 import { bridge, request } from './bridge.ts';
 import { FolderReads } from './folder-reads.ts';
 import {
@@ -177,6 +177,7 @@ const folderResults = (results: Array<UseQueryResult<Workspace>>): FolderResults
 });
 
 const noFolders: Workspace[] = [];
+const noRoots: ReadonlySet<string> = new Set();
 
 /**
  * The changes of a session. The list of folders comes first, and each folder of it loads on its
@@ -246,8 +247,11 @@ export function useChanges(
   });
 
   const whole = wholeDetails.data ?? list.data;
-  const data = useMemo(() => {
-    if (!whole || pending.length === 0) return whole;
+  // The folders at the end of the list, from the last time that all details were there. The order
+  // changes only then, so that no section moves while the owner aims at it.
+  const [last, setLast] = useState(noRoots);
+  const { workspaces, done } = useMemo(() => {
+    if (!whole || pending.length === 0) return { workspaces: whole?.workspaces, done: null };
     const files = new Map(
       pending.map(({ root }, index) => [root, details.data[index] ?? summaries.data[index]]),
     );
@@ -256,14 +260,22 @@ export function useChanges(
       // The list has the newest state of the pull request.
       return loaded ? { ...loaded, pullRequest: workspace.pullRequest ?? null } : workspace;
     });
-    // One move when the last folder arrives, so that no section moves while the owner aims at it.
-    const complete = pending.every(
-      ({ root }, index) => waiting.has(root) || summaries.data[index] || summaries.error[index],
-    );
-    return { ...whole, workspaces: complete ? openWorkFirst(workspaces) : workspaces };
+    const complete = pending.every(({ root }, index) => {
+      if (waiting.has(root) || summaries.error[index] || details.error[index]) return true;
+      const loaded = files.get(root);
+      return !!loaded && !loaded.detailsPending;
+    });
+    const done = complete ? new Set(workspaces.filter(isDone).map(({ root }) => root)) : null;
+    return { workspaces, done };
     // `pending` and `waiting` come from `whole`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [whole, summaries.data, summaries.error, details.data]);
+  }, [whole, summaries.data, summaries.error, details.data, details.error]);
+  if (done && done !== last) setLast(done);
+  const data = useMemo(() => {
+    if (!whole || !workspaces) return whole;
+    const place = ({ root }: Workspace) => Number(last.has(root));
+    return { ...whole, workspaces: [...workspaces].sort((a, b) => place(a) - place(b)) };
+  }, [whole, workspaces, last]);
 
   const index = (root: string) => pending.findIndex((workspace) => workspace.root === root);
   const settled = (!list.isStale || !!list.error) && !list.isFetching;
@@ -569,7 +581,14 @@ export function invalidateTopic(
   client: QueryClient,
   topic: Topic,
   sessionId?: string | null,
+  root?: string,
 ): void {
+  // Only the reviewed marks on the files of that folder changed.
+  if (topic === 'changes' && sessionId && root !== undefined) {
+    void client.invalidateQueries({ queryKey: keys.changesFolder(sessionId, root) });
+    void client.invalidateQueries({ queryKey: keys.review(sessionId) });
+    return;
+  }
   if (topic === 'overview' || (topic === 'sessions' && !sessionId))
     cancelOpeningOverview(client, sessionId);
   if (topic === 'sessions') {
@@ -604,8 +623,8 @@ export function invalidateTopic(
 
 /** Keeps every query current: the daemon pushes a notice when data changes. */
 export function connectQueries(client: QueryClient): () => void {
-  const offChanged = bridge().on('changed', ({ topic, sessionId }) =>
-    invalidateTopic(client, topic, sessionId),
+  const offChanged = bridge().on('changed', ({ topic, sessionId, root }) =>
+    invalidateTopic(client, topic, sessionId, root),
   );
   const offConnection = bridge().onConnection((state) => {
     if (state === 'connected') {

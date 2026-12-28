@@ -63,7 +63,7 @@ import {
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
-import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
+import { Notifier, overviewChanged, reviewedChanged } from './notifier.ts';
 import { readProcesses, type ProcessRow } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
@@ -1052,7 +1052,7 @@ export class Daemon {
       ),
       'files.setReviewed': async (params) => {
         await this.reviewSessions.setReviewed(params);
-        changesChanged(this.notifier, this.store, params.sessionId);
+        reviewedChanged(this.notifier, this.store, params.sessionId, params.root);
         return null;
       },
       'threads.create': (params) => this.threads.create(params),

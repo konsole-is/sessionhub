@@ -53,8 +53,8 @@ describe('FolderReads', () => {
     expect(started.at(-1)).toBe('b details');
   });
 
-  it('gives the place of an aborted read to the next one', async () => {
-    const { started, add } = reads();
+  it('drops an aborted read that waits, and counts one that runs until it ends', async () => {
+    const { started, add, end } = reads();
     const [first] = ['a', 'b', 'c', 'd'].map((root) => add(root));
     const waiting = add('e');
     void add('f');
@@ -62,6 +62,8 @@ describe('FolderReads', () => {
     await expect(waiting.result).rejects.toThrow('left');
     first!.abort();
     await expect(first!.result).rejects.toThrow('left');
+    expect(started).toEqual(['a', 'b', 'c', 'd']);
+    await end('a');
     expect(started).toEqual(['a', 'b', 'c', 'd', 'f']);
   });
 
