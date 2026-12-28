@@ -5,8 +5,8 @@ import { concernsOf, concernThreads } from './concerns.ts';
 import {
   isAnswered,
   isReminded,
-  lastOwn,
   lastReviewAt,
+  ownKey,
   requestedAt,
   type Reminder,
 } from './following.ts';
@@ -26,8 +26,8 @@ function untouched(review: ReviewRecord, moment: Moment): OpenPoint[] {
     if (group !== 'waiting' || found?.decision !== 'waiting' || found.fix) return [];
     const thread = threads.get(id);
     if (thread) {
-      const own = lastOwn(thread, viewer);
-      if (thread.resolved || isAnswered(thread, viewer) || own?.id !== found.own) return [];
+      if (thread.resolved || isAnswered(thread, viewer) || ownKey(thread, viewer) !== found.own)
+        return [];
       const [first] = thread.comments;
       const { path, startLine, line } = thread;
       return [{ path, from: startLine, to: line, words: first!.body, url: first!.url ?? null }];
