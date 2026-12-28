@@ -336,6 +336,12 @@ export class GeminiAdapter {
     if (!launch) return;
     if (!launch.turn && launch.activitySinceIdle) launch.activitySinceIdle = false;
     invalidateIdle(launch);
+    const { sessionId } = launch;
+    if (
+      this.store.getSession(sessionId)?.attentionKind === 'question' &&
+      this.current(sessionId) === launch
+    )
+      this.update(sessionId, { state: 'working', attention: null });
   }
 
   async deliver(delivery: GeminiDelivery) {

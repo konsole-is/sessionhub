@@ -94,8 +94,8 @@ describe('PromptBar', () => {
     await user.keyboard(keys);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(`Could not ${action} the prompt`);
-    expect(alert).toHaveTextContent(/permission request/);
-    if (action === 'send') expect(alert).toHaveTextContent(/draft before trying again/);
+    expect(alert).toHaveTextContent(/terminal.*permission request/);
+    expect(alert).toHaveTextContent(/draft before trying again/);
     expect(alert).not.toHaveTextContent('The agent does not run.');
     expect(onClose).not.toHaveBeenCalled();
   });

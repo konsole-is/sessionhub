@@ -3258,6 +3258,62 @@ it('keeps a Gemini question open until the owner submits to the bound terminal',
   expect(a.session()).toMatchObject({ state: 'working', attention: null });
 });
 
+it('keeps a Gemini question open after a saved draft and a prompt sent in a fork', async () => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  expect(await daemon.sessions.sendPrompt(a.id, 'Use release', false)).toBe(true);
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+  await a.status('fork');
+  expect(await daemon.sessions.sendPrompt(a.id, 'Other conversation', true)).toBe(true);
+  await a.status('a');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+});
+
+async function submitSavedAnswer(sessionId: string, beforeEnter: () => Promise<unknown>) {
+  const typed = Promise.withResolvers<void>();
+  const write = daemon.host.write.bind(daemon.host);
+  vi.spyOn(daemon.host, 'write').mockImplementationOnce((id, data) => {
+    write(id, data);
+    typed.resolve();
+  });
+  const sent = daemon.sessions.sendPrompt(sessionId, 'Use release', true);
+  await typed.promise;
+  return delayRefresh(() => sent, beforeEnter);
+}
+
+it('keeps the original question when Gemini switches to a fork before Enter', async () => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  expect(await submitSavedAnswer(a.id, () => a.status('fork'))).toBe(true);
+  await a.status('a');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+});
+
+it.skipIf(process.platform === 'win32')(
+  'does not retry a choice while a saved answer waits for Enter',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const file = join(home, 'a.jsonl');
+    writeFileSync(file, '');
+    const queue = daemon.sessions.geminiMessages;
+    vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    await queue.settle();
+    const sent = await submitSavedAnswer(a.id, async () => {
+      queue.retry(a.id, queue.pending(a.id)!.id);
+      await queue.settle();
+    });
+    expect(sent).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('');
+    expect(queue.pending(a.id)).toBeUndefined();
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
+
 it.skipIf(process.platform === 'win32')(
   'preserves an identical new Gemini question while checking the selected answer',
   async () => {

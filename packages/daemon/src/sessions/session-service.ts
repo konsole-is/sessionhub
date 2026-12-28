@@ -2487,13 +2487,7 @@ export class SessionService {
     }
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
-      if (this.drafts.typed(terminalId, data)) {
-        this.ownerSubmitted(terminalId);
-        if (session.attentionKind === 'question' && this.gemini.current(session.id)) {
-          this.store.updateSession(session.id, { state: 'working', attention: null });
-          this.notifier.changed('sessions');
-        }
-      }
+      if (this.drafts.typed(terminalId, data)) this.ownerSubmitted(terminalId);
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
     this.host.write(terminalId, data);
@@ -2865,7 +2859,10 @@ export class SessionService {
     await this.refreshAgents();
     const typed = this.queueTyping(sessionId, text, submit);
     if (!typed) return false;
-    if (submit) {
+    if (
+      submit &&
+      !(this.gemini.ownsSession(sessionId) && this.get(sessionId).attentionKind === 'question')
+    ) {
       this.store.updateSession(sessionId, { state: 'working', attention: null });
       this.notifier.changed('sessions');
     }
@@ -2877,7 +2874,9 @@ export class SessionService {
    * Returns false if the answer could not be queued. A second answer is refused.
    */
   async chooseOption(sessionId: string, option: number): Promise<boolean> {
-    const questionId = this.gemini.ownsSession(sessionId)
+    const terminalId = this.agentTerminal(sessionId)?.id;
+    if (!terminalId) return false;
+    const questionId = this.gemini.has(terminalId)
       ? this.geminiMessages.questionId(sessionId)
       : undefined;
     await this.refreshAgents();
@@ -2887,7 +2886,7 @@ export class SessionService {
     if (text === undefined) return false;
     if (questionId || this.gemini.ownsSession(sessionId)) {
       const launch = this.gemini.current(sessionId);
-      if (!launch || !questionId) return false;
+      if (!launch || !questionId || this.agentTerminal(sessionId)?.id !== terminalId) return false;
       const revision = launch.turnRevision;
       const ready = () => {
         const current = this.store.getSession(sessionId);
@@ -2896,6 +2895,7 @@ export class SessionService {
           current.attentionKind === 'question' &&
           current.attentionOptions?.[option] === text &&
           this.geminiMessages.questionId(sessionId) === questionId &&
+          !this.heldKeys.has(terminalId) &&
           !launch.turn &&
           launch.turnRevision === revision &&
           this.gemini.current(sessionId) === launch &&
