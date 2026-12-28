@@ -635,7 +635,7 @@ export class ReviewSessionService {
       agentRuns: this.sessions.agentRunning(sessionId),
       now: Date.now(),
       unsent: {
-        comments: drafts + (review.overall?.body ? 1 : 0),
+        comments: drafts + (review.overall?.body && !review.overall.proposed ? 1 : 0),
         suggestions: this.waitingSuggestions(sessionId, review),
       },
     };

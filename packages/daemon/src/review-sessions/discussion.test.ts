@@ -502,6 +502,15 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
       expect(await attention()).toBe('1 suggestion to decide');
     });
 
+    it('holds the approval back as one suggestion, and as one comment after a save', async () => {
+      const unsent = () => env.daemon.reviewSessions.momentOf(session.id).unsent;
+      await propose();
+      await discuss({ kind: 'overall' });
+      expect(unsent()).toEqual({ comments: 0, suggestions: 1 });
+      await setOverall('Two concerns.');
+      expect(unsent()).toEqual({ comments: 1, suggestions: 0 });
+    });
+
     it('joins the review with a save, and keeps its author and its verdict', async () => {
       await propose();
       const thread = await discuss({ kind: 'overall' });
