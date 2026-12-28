@@ -191,3 +191,39 @@ it('opens the overall comment of a sent review that has nothing to act on', asyn
   expect(await screen.findByText('Looks good.')).toBeVisible();
   expect(await tab(/^Reviews you sent/)).toHaveAttribute('aria-selected', 'true');
 });
+
+it('opens the concern of an answer whose review GitHub did not list', async () => {
+  const listed = view(['answer'], 'needs_you');
+  installBridge({
+    'reviews.get': () => ({ ...listed, host: { ...listed.host!, sentReviews: [] } }),
+    'reviews.markSeen': () => null,
+  });
+  renderWithQueries(
+    <ReviewsView
+      sessionId="s1"
+      agent="Claude"
+      asked={{ kind: 'others' }}
+      onOpenFile={() => {}}
+      onWrite={() => {}}
+    />,
+  );
+  expect(await concern()).toHaveAttribute('aria-expanded', 'true');
+});
+
+it('moves between the tabs and between the filters with the arrow keys', async () => {
+  const { user } = show();
+  const concerns = await tab(/^Your concerns/);
+  concerns.focus();
+  await user.keyboard('{ArrowRight}');
+  const sent = await tab(/^Reviews you sent/);
+  expect(sent).toHaveFocus();
+  expect(sent).toHaveAttribute('aria-selected', 'true');
+  await user.keyboard('{ArrowLeft}');
+  expect(concerns).toHaveFocus();
+  const filters = within(screen.getByRole('radiogroup', { name: 'Show concerns' }));
+  filters.getByRole('radio', { name: /^All/ }).focus();
+  await user.keyboard('{ArrowRight}');
+  const next = filters.getAllByRole('radio')[1];
+  expect(next).toHaveFocus();
+  expect(next).toBeChecked();
+});
