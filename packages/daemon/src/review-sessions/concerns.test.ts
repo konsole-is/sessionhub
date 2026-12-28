@@ -92,6 +92,16 @@ describe('concernsOf', () => {
       expect(group(thread([asked, answer, comment('mona', 4)]), settled(before))).toBe('needs_you');
     });
 
+    it('needs the owner when someone else writes in it after the owner resolved it', () => {
+      const resolved = { resolved: true, resolvedBy: 'owner' };
+      const marks = settled(thread([asked, answer], resolved));
+      const later = [asked, answer, comment('mona', 4)];
+      expect(group(thread(later, resolved), marks)).toBe('needs_you');
+      expect(group(thread([...later, comment('owner', 5)], resolved), marks)).toBe('settled');
+      const open = settled(thread([asked, answer]));
+      expect(group(thread(later, resolved), open)).toBe('settled');
+    });
+
     it('stays settled when it is resolved, and opens when it is reopened', () => {
       const open = thread([asked]);
       const resolved = thread([asked], { resolved: true, resolvedBy: 'mona' });
