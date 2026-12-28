@@ -35,6 +35,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #517  | fix/gemini-antigravity--terminal-replies     | ../gemini-antigravity--terminal-replies    | #531                          | self-merged |
 | #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
 | #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
+| #429  | fix/gemini-antigravity--pending-answers      | ../gemini-antigravity--pending-answers     |                               | local       |
 
 ## Contracts
 
@@ -117,10 +118,17 @@ PR #534 merged into feat/gemini-antigravity at e25473ca. The merged code matches
 
 Copilot recommended approval. Eleven of twelve checks passed. Both changed daemon suites passed on macOS, where an unrelated desktop test timed out waiting for a Mermaid diagram. The owner requested a merge without a rerun. Independent session 7b2fad20-e330-4079-845e-15f769226042 is investigating the Markdown test.
 
+Integration review round 5 compared 8466579d with main at 82c3c11e. On Linux, 9,142 tests passed and 51 were skipped. Line coverage was 91.3%. Type checks, lint, formatting, ShellCheck, all six daemon workflows, 15 process checks and 35 desktop checks passed. The headless desktop run skipped one tray test. Antigravity 1.6.4 reported that the isolated profile was signed out. Its MCP list showed Sessionhub after two setup runs and no longer listed it after removal.
+
+The review found five issues and declined none. A Claude hook from a retained shell can claim a native Gemini session. A clean exit before the first status can leave Gemini starting indefinitely. A review can replace a detached question, and a queued choice can outlive the question it answers. The saved prompt bar can suggest that a running agent stopped when an approval interrupted submission. The follow-up starts at e25473ca.
+
+Local commits d15306ec and 806415bc address all five findings. Tests reproduced the failures before the changes. On Linux, 418 daemon tests, 139 desktop tests, 121 focused Gemini tests and six daemon workflows passed. Type checks, lint, formatting and ShellCheck passed. The review found no remaining issue with those five cases. The new tests use a stand-in client.
+
 ## Pending snapshot
 
-1. Repeat the integration checkpoint and local review on the combined feature branch.
-2. After the checkpoint and review pass, open the integration PR for #429. Leave the final merge to the owner.
+1. The round 5 follow-up is local on fix/gemini-antigravity--pending-answers. Automatic approval review blocked publishing the findings to GitHub. Wait for the owner's approval before publishing the issue and follow-up PR.
+2. After the follow-up merges, repeat the integration checkpoint and local review.
+3. After the checkpoint and review pass, open the integration PR for #429. Leave the final merge to the owner.
 
 ## Resume checklist
 
