@@ -7,7 +7,13 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import { isAutoFixNote, type HostItem, type HostItemLink, type Thread } from '@sessionhub/protocol';
+import {
+  isAutoFixNote,
+  type HostItem,
+  type HostItemLink,
+  type Thread,
+  type WaitingEntry,
+} from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -25,6 +31,7 @@ import { conversation, type ConversationFilter } from './conversation.ts';
 import {
   actionRows,
   banner,
+  fixedConflict,
   itemState,
   itemTabLabels,
   itemTabs,
@@ -408,11 +415,35 @@ function Conflicts({
 }) {
   const files = item.pullRequest?.conflictFiles;
   const entry = { kind: 'conflict' as const, id: 'conflict' };
-  const waiting = item.waiting.find((other) => other.kind === 'conflict');
+  const isConflict = (other: WaitingEntry) => other.kind === 'conflict';
+  const waiting = item.waiting.find(isConflict);
+  const owed = waiting ? undefined : item.withAgent?.find(isConflict);
+  const open = waiting ?? owed;
+  const fixed = open ? undefined : fixedConflict(item);
+  const accept = useAction();
   const thread = askedThread(threads, item, entry);
   return (
     <div className={styles.panel}>
       <AutoFixNote note={thread?.messages.findLast(isAutoFixNote)} />
+      {fixed && (
+        <div className={styles.conflictFix}>
+          <span>Auto-fixed</span>
+          <Button
+            disabled={accept.busy}
+            size="sm"
+            variant="primary"
+            onClick={() =>
+              void accept.run(() =>
+                request('git.reviewFix', { key: item.key, id: fixed.id, reopen: false }),
+              )
+            }
+          >
+            <Icon name="check" size={13} />
+            Accept fix
+          </Button>
+          <ErrorText error={accept.error} />
+        </div>
+      )}
       {item.pullRequest?.mergeable === 'conflicting' && (
         <p>
           {item.pullRequest?.headRefName} conflicts with {item.pullRequest?.baseRefName}.{' '}
@@ -433,8 +464,9 @@ function Conflicts({
         sessionId={sessionId}
         entry={entry}
         thread={thread}
-        discussion={waiting?.discussion ?? false}
-        question={waiting?.question ?? null}
+        discussion={open?.discussion ?? false}
+        question={open?.question ?? null}
+        withAgent={owed?.agent ?? null}
         waitingId={waiting?.id ?? null}
       />
     </div>

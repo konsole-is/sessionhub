@@ -864,6 +864,14 @@ section > .navBranch {
   padding: 4px var(--space-4) 14px;
 }
 
+.threadDetail > [role='status'] {
+  margin-block: var(--space-4);
+}
+
+.threadDetail > ol:has(+ [role='status']) > li:last-child {
+  margin-bottom: 0;
+}
+
 .thread > [role='alert'] {
   margin-inline: var(--space-4);
 }
