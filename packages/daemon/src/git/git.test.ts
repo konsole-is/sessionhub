@@ -39,6 +39,7 @@ import {
   untrackedFiles,
   withoutRepoFilters,
 } from './git.ts';
+import * as processes from '../processes/stop-tree.ts';
 import {
   gitThatCannotListConfig,
   gitThatHoldsFirstFetch,
@@ -375,6 +376,114 @@ describe('filesOnRef', () => {
     expect([
       ...(await filesOnRef(dir, 'main', [{ path: 'a.txt', status: 'modified' }], null, since)),
     ]).toEqual(['a.txt']);
+  });
+
+  /** `main` holds the edit of the branch feat/b to `name` together with a change of another line. */
+  function heldEdit(name: string) {
+    const { dir, git } = repo();
+    commit(git, dir, name, 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, name, 'ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, name, 'ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    git('switch', '-q', 'feat/b');
+    const landed = async (root = dir) => [
+      ...(await filesOnRef(root, 'main', [{ path: name, status: 'modified' }], null, since)),
+    ];
+    return { dir, git, landed };
+  }
+
+  it('compares an edit that several worktrees share one time', async () => {
+    const { dir, git, landed } = heldEdit('shared.txt');
+    const second = join(mkdtempSync(join(tmpdir(), 'sessionhub-git-')), 'second');
+    git('worktree', 'add', '-q', second, '-b', 'feat/c');
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      expect(await Promise.all([landed(dir), landed(second)])).toEqual([
+        ['shared.txt'],
+        ['shared.txt'],
+      ]);
+      expect(await landed(second)).toEqual(['shared.txt']);
+      expect(calls.mock.calls.filter(([, args]) => args.includes('merge-file'))).toHaveLength(1);
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  it('compares an edit again after a comparison that git could not finish', async () => {
+    const { landed } = heldEdit('unfinished.txt');
+    const spawnTree = processes.spawnTree;
+    const failure = vi
+      .spyOn(processes, 'spawnTree')
+      .mockImplementation((command, args, options) =>
+        spawnTree(
+          command,
+          args.includes('merge-file') ? ['rev-parse', '--verify', 'none'] : args,
+          options,
+        ),
+      );
+    try {
+      expect(await landed()).toEqual([]);
+    } finally {
+      failure.mockRestore();
+    }
+    expect(await landed()).toEqual(['unfinished.txt']);
+  });
+
+  it('lets a second worktree compare for itself when the comparison that it waits for fails', async () => {
+    const { dir, git, landed } = heldEdit('waiting.txt');
+    const second = join(mkdtempSync(join(tmpdir(), 'sessionhub-git-')), 'second');
+    git('worktree', 'add', '-q', second, '-b', 'feat/c');
+    const spawnTree = processes.spawnTree;
+    let failures = 0;
+    const failure = vi
+      .spyOn(processes, 'spawnTree')
+      .mockImplementation((command, args, options) => {
+        const fails = args.includes('merge-file') && failures++ === 0;
+        return spawnTree(command, fails ? ['rev-parse', '--verify', 'none'] : args, options);
+      });
+    try {
+      const results = await Promise.all([landed(dir), landed(second)]);
+      expect(results.flat()).toEqual(['waiting.txt']);
+    } finally {
+      failure.mockRestore();
+    }
+  });
+
+  it('compares an edit again after its line endings change with the attributes', async () => {
+    const { dir, landed } = heldEdit('endings.txt');
+    expect(await landed()).toEqual(['endings.txt']);
+    writeFileSync(join(dir, '.gitattributes'), 'endings.txt text eol=crlf\n');
+    expect(await landed()).toEqual([]);
+  });
+
+  it('compares an edit again after the older crlf attribute changes', async () => {
+    const { dir, git, landed } = heldEdit('older.txt');
+    git('config', 'core.autocrlf', 'true');
+    expect(await landed()).toEqual([]);
+    writeFileSync(join(dir, '.gitattributes'), 'older.txt crlf=input\n');
+    expect(await landed()).toEqual(['older.txt']);
+  });
+
+  it('compares an edit each time when a filter program converts the file', async () => {
+    const { dir, landed } = heldEdit('filtered.txt');
+    writeFileSync(join(dir, '.gitattributes'), 'filtered.txt filter=swap\n');
+    const home = mkdtempSync(join(tmpdir(), 'sessionhub-git-'));
+    const rules = join(home, 'rules.sed');
+    writeFileSync(rules, '');
+    writeFileSync(
+      join(home, 'config'),
+      `[filter "swap"]\n\tsmudge = "sed -f '${slashed(rules)}'"\n`,
+    );
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(home, 'config'));
+    try {
+      expect(await landed()).toEqual(['filtered.txt']);
+      writeFileSync(rules, 's/ONE/one/\n');
+      expect(await landed()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('compares the bytes of a file that is not UTF-8', async () => {
@@ -967,7 +1076,8 @@ describe('fetchBranch and the mirror', manyGitCommands, () => {
     'fetches only missing base blobs for partial matches (%s)',
     async (at) => {
       const { remote, agent, mirrors, fetch } = setupFetch();
-      const path = 'lines.txt';
+      // The daemon remembers a comparison by its path and contents, so each case has its own file.
+      const path = `lines-${at}.txt`;
       const original = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
       const partial = original.replace('one', 'ONE');
       commit(remote.git, remote.dir, path, original);
@@ -979,7 +1089,7 @@ describe('fetchBranch and the mirror', manyGitCommands, () => {
       const boundary = remote.git('rev-parse', 'HEAD');
       commit(remote.git, remote.dir, path, partial.replace('seven', 'SEVEN'));
       const merge = remote.git('rev-parse', 'HEAD');
-      const blob = remote.git('rev-parse', 'HEAD:lines.txt');
+      const blob = remote.git('rev-parse', `HEAD:${path}`);
       if (at === 'merge') commit(remote.git, remote.dir, path, original);
       if (at === 'history') {
         remote.git('rm', '-q', path);

@@ -12,6 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { DiffFile } from '@sessionhub/protocol';
@@ -19,6 +20,7 @@ import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 import { matchFetchUrl } from '../hosts/links.ts';
 import { pathFromGit, realPath } from '../fs/folders.ts';
+import { readRegularFileAsync } from '../fs/regular-file.ts';
 import { commandFor } from '../processes/command.ts';
 import { spawnTree, stopTree } from '../processes/stop-tree.ts';
 
@@ -1215,6 +1217,12 @@ export async function filesOnRef(
           historical.push({ file, hash });
       }
     }
+    const converts = !committed && candidates.length > 0;
+    const settings = converts ? await configEntries(root, '^core\\.(autocrlf|eol)$') : [];
+    const attributes = await diffAttributes(
+      root,
+      converts ? [...new Set(candidates.map(({ file }) => file.path))] : [],
+    );
     for (const batch of [candidates, historical]) {
       const remaining = batch.filter(({ file }) => !landed.has(file.path));
       if (committed && mirror && readEnv && remaining.length)
@@ -1226,15 +1234,18 @@ export async function filesOnRef(
         );
       for (const { file, hash } of remaining) {
         if (landed.has(file.path)) continue;
+        const attrs = attributes.get(file.path);
         if (
-          await holdsChange(
+          await holdsChange({
             root,
-            afterSquash ?? since,
-            file.path,
-            hash,
-            readEnv,
-            committed ? working.get(file.path) : undefined,
-          )
+            path: file.path,
+            base: original.hashes.get(file.path),
+            theirs: hash,
+            env: readEnv,
+            ...(committed
+              ? { committed: working.get(file.path) }
+              : { conversion: [settings, [...(attrs ?? [])]], filtered: hasFilter(attrs) }),
+          })
         )
           landed.add(file.path);
       }
@@ -1243,61 +1254,110 @@ export async function filesOnRef(
   return landed;
 }
 
+/** Whether the attributes of a file name a filter program that converts it. */
+function hasFilter(attributes: Map<string, string> | undefined): boolean {
+  return !['unspecified', 'unset'].includes(attributes?.get('filter') ?? 'unspecified');
+}
+
+interface HeldQuestion {
+  root: string;
+  path: string;
+  /** The blob that the work started from. */
+  base: string | undefined;
+  /** The blob that can hold the work. */
+  theirs: string;
+  /** Turns off repository filters, and includes the mirror objects for a mirrored tip. */
+  env: NodeJS.ProcessEnv | undefined;
+  /** The blob of committed work. Without it, the file in the checkout is the work. */
+  committed?: string | undefined;
+  /** What decides how a checkout converts a blob, such as its line endings. */
+  conversion?: unknown;
+  /** A filter program converts the file. */
+  filtered?: boolean;
+}
+
+/** Worktrees of one repository ask the same question about each file that they share. */
+const heldAnswers = new Map<string, Promise<boolean | null>>();
+const MAX_HELD_ANSWERS = 16_384;
+
 /**
- * True when applying the edits since `since` to `hash` leaves its text unchanged.
- * Supply `committedHash` for committed work, including paths outside a sparse checkout.
- * Otherwise compare the working file with checkout conversions applied to both blobs.
- * Disable repository filters in `env` and include the mirror objects for a mirrored tip.
+ * True when merging the work into `theirs` leaves its text unchanged. For a file in the
+ * checkout, both blobs get the checkout conversions first. False when git cannot tell. An
+ * answer is kept for the same contents, except that one and the answer for a filtered file.
  */
-async function holdsChange(
-  root: string,
-  since: string,
-  path: string,
-  hash: string,
-  env: NodeJS.ProcessEnv | undefined,
-  committedHash: string | undefined,
-): Promise<boolean> {
+async function holdsChange(question: HeldQuestion): Promise<boolean> {
+  const { root, path, base, theirs, committed, conversion, filtered } = question;
+  if (!base) return false;
+  let work: Buffer | null = null;
+  if (!committed) {
+    const file = await readRegularFileAsync(join(root, path), MAX_FILE_DIFF);
+    if (!file || file.truncated) return false;
+    work = file.bytes;
+  }
+  // The output of a filter program can change with files that git does not know.
+  if (filtered) return (await compareHeld(question, base, work).catch(() => null)) ?? false;
+  const content = committed ?? createHash('sha256').update(work!).digest('base64');
+  const key = JSON.stringify([path, base, theirs, !!committed, content, conversion]);
+  const shared = heldAnswers.get(key);
+  // Another checkout can fail for a reason of its own, so its failure is no answer here.
+  const known = shared && (await shared);
+  if (known != null) return known;
+  const answer = compareHeld(question, base, work).catch(() => null);
+  heldAnswers.set(key, answer);
+  if (heldAnswers.size > MAX_HELD_ANSWERS) heldAnswers.delete(heldAnswers.keys().next().value!);
+  const held = await answer;
+  if (held === null && heldAnswers.get(key) === answer) heldAnswers.delete(key);
+  return held ?? false;
+}
+
+/** The answer of `holdsChange`, or null when git fails. */
+async function compareHeld(
+  { root, path, theirs, env, committed }: HeldQuestion,
+  base: string,
+  work: Buffer | null,
+): Promise<boolean | null> {
   const read = (object: string) =>
     gitBytes(
       root,
-      committedHash
+      committed
         ? ['cat-file', 'blob', object]
         : ['cat-file', '--filters', `--path=${path}`, object],
       env,
     );
-  const base = await read(`${since}:${path}`);
-  const theirs = await read(hash);
-  if (!base || !theirs || base.includes(0) || theirs.includes(0)) return false;
-  const ours = committedHash ? await read(committedHash) : null;
-  if (committedHash && (!ours || ours.includes(0))) return false;
+  const from = await read(base);
+  const target = await read(theirs);
+  const ours = work ?? (await read(committed!));
+  if (!from || !target || !ours) return null;
+  if ([from, target, ours].some((bytes) => bytes.includes(0))) return false;
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-merge-'));
   try {
-    writeFileSync(join(dir, 'base'), base);
-    writeFileSync(join(dir, 'theirs'), theirs);
-    const source = ours ? join(dir, 'ours') : join(root, path);
-    if (ours) writeFileSync(source, ours);
-    const merged = await gitBytes(dir, [
-      'merge-file',
-      '-p',
-      '-q',
-      join(dir, 'theirs'),
-      join(dir, 'base'),
-      source,
-    ]);
-    return merged !== null && merged.equals(theirs);
+    writeFileSync(join(dir, 'base'), from);
+    writeFileSync(join(dir, 'theirs'), target);
+    writeFileSync(join(dir, 'ours'), ours);
+    const merged = await gitBytes(
+      dir,
+      ['merge-file', '-p', '-q', 'theirs', 'base', 'ours'],
+      undefined,
+      MERGE_CONFLICTS,
+    );
+    return merged && merged.equals(target);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+/** `git merge-file` exits with the number of conflicts, up to this many. */
+const MERGE_CONFLICTS = 127;
+
 /**
- * The output of git as bytes. Null when git fails, exits with a code other than 0, or
+ * The output of git as bytes. Null when git fails, exits with a code above `maxCode`, or
  * writes more than MAX_FILE_DIFF bytes.
  */
 function gitBytes(
   cwd: string,
   args: string[],
   env: NodeJS.ProcessEnv = gitEnv(),
+  maxCode = 0,
 ): Promise<Buffer | null> {
   return new Promise((resolve) => {
     const child = spawnGit([...NO_REPO_COMMANDS, ...args], cwd, env);
@@ -1311,15 +1371,18 @@ function gitBytes(
     child.stderr!.resume();
     child.on('error', () => resolve(null));
     child.on('close', (code) =>
-      resolve(code === 0 && length <= MAX_FILE_DIFF ? Buffer.concat(chunks) : null),
+      resolve(
+        code !== null && code <= maxCode && length <= MAX_FILE_DIFF ? Buffer.concat(chunks) : null,
+      ),
     );
   });
 }
 
 /**
  * The id of the text that comes out when the change from the blob `base` to the blob `theirs`
- * merges into the blob `ours`. Null when the two changes conflict or touch, for a binary blob,
- * and for a blob that git cannot read or that has more than MAX_FILE_DIFF bytes.
+ * merges into the blob `ours`. Null when the two changes conflict or touch, and for a
+ * blob that is binary, unreadable or of more than MAX_FILE_DIFF bytes. Rejects when no temporary
+ * file can be written.
  */
 export async function mergedBlob(
   root: string,
@@ -1331,14 +1394,15 @@ export async function mergedBlob(
     if (!content) return null;
     contents.push(content);
   }
-  const folder = mkdtempSync(join(tmpdir(), 'sessionhub-merge-'));
+  let folder: string | null = null;
   try {
-    const files = ['ours', 'base', 'theirs'].map((name) => join(folder, name));
+    const dir = (folder = mkdtempSync(join(tmpdir(), 'sessionhub-merge-')));
+    const files = ['ours', 'base', 'theirs'].map((name) => join(dir, name));
     files.forEach((file, index) => writeFileSync(file, contents[index]!, { mode: 0o600 }));
-    const merged = await gitBytes(folder, ['merge-file', '-p', '--quiet', ...files]);
+    const merged = await gitBytes(dir, ['merge-file', '-p', '--quiet', ...files]);
     return merged && blobHash(merged, blobs.ours.length);
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -1783,6 +1847,7 @@ export async function diffAttributes(
       '--stdin',
       'diff',
       'text',
+      'crlf',
       'eol',
       'filter',
       'working-tree-encoding',

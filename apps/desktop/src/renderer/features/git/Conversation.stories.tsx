@@ -339,6 +339,7 @@ function Preview({
           update((row) => ({
             ...row,
             waiting: row.waiting.filter((w) => (w.threadId ?? w.id) !== ref),
+            withAgent: row.withAgent?.filter((w) => (w.threadId ?? w.id) !== ref) ?? [],
           }));
           return null;
         },
@@ -424,8 +425,9 @@ function Preview({
           update((row) => ({
             ...row,
             autoFixed: row.autoFixed.filter((f) => (f.threadId ?? f.id) !== entry.id),
-            waiting: [
-              ...row.waiting.filter((w) => (w.threadId ?? w.id) !== entry.id),
+            waiting: row.waiting.filter((w) => (w.threadId ?? w.id) !== entry.id),
+            withAgent: [
+              ...(row.withAgent ?? []).filter((w) => (w.threadId ?? w.id) !== entry.id),
               {
                 kind: entry.kind,
                 threadId: entry.kind === 'thread' ? entry.id : null,
@@ -437,6 +439,7 @@ function Preview({
                 at: Date.now(),
                 author: null,
                 discussion: true,
+                agent: 'claude',
               },
             ],
           }));
