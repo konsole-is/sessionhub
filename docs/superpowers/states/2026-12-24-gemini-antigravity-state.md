@@ -35,7 +35,8 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #517  | fix/gemini-antigravity--terminal-replies     | ../gemini-antigravity--terminal-replies    | #531                          | self-merged |
 | #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
 | #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
-| #429  | fix/gemini-antigravity--pending-answers      | ../gemini-antigravity--pending-answers     |                               | local       |
+| #540  | fix/gemini-antigravity--keep-conversation    | ../sessionhub-2ad21ee5                     |                               | assigned    |
+| #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     |                               | assigned    |
 
 ## Contracts
 
@@ -124,10 +125,15 @@ The review found five issues and declined none. A Claude hook from a retained sh
 
 Local commits d15306ec and 806415bc address all five findings. Tests reproduced the failures before the changes. On Linux, 418 daemon tests, 139 desktop tests, 121 focused Gemini tests and six daemon workflows passed. Type checks, lint, formatting and ShellCheck passed. The review found no remaining issue with those five cases. The new tests use a stand-in client.
 
+The owner asked for sibling sessions to take the fixes through review. The preparation branch fix/gemini-antigravity--pending-answers in ../gemini-antigravity--pending-answers holds both commits. Applying the patches in either order to e25473ca reproduced the same nine tested files. Each sibling owns one patch and its PR into feat/gemini-antigravity.
+
+- #540 belongs to session 2ad21ee5-4468-4872-a087-2a21e2707b31. It starts with d15306ec for conversation ownership, early exits and detached questions.
+- #541 belongs to session 6c3160fe-eb6c-4079-80ec-1661720e46df. It starts with 806415bc for queued answers and saved prompts.
+
 ## Pending snapshot
 
-1. The round 5 follow-up is local on fix/gemini-antigravity--pending-answers. Automatic approval review blocked publishing the findings to GitHub. Wait for the owner's approval before publishing the issue and follow-up PR.
-2. After the follow-up merges, repeat the integration checkpoint and local review.
+1. Track #540 and #541 through Sessionhub. Each sibling verifies its patch and handles its own PR, review and CI. Keep the combined preparation branch local.
+2. After both PRs merge into feat/gemini-antigravity, update the worktree table and repeat the integration checkpoint and local review.
 3. After the checkpoint and review pass, open the integration PR for #429. Leave the final merge to the owner.
 
 ## Resume checklist
