@@ -18,6 +18,7 @@ import type {
 import {
   agentInstructionsText,
   addAgentArguments,
+  bashCommands,
   claudeCommand,
   codexCommand,
   codexHasPrompt,
@@ -274,6 +275,13 @@ function programName(path: string): string {
   return basename(path).replace(/^-/, '');
 }
 
+function isSetupCommand(command: string, program: string | null | undefined, agent: string) {
+  if (!program) return false;
+  const programs = bashCommands(command).map(({ words }) => programName(words[0] ?? ''));
+  const target = programs.findIndex((name) => [agent, 'claude', 'codex'].includes(name));
+  return target > 0 && programs.slice(0, target).includes(programName(program));
+}
+
 /** Shows only the fields of a session record that clients use. */
 export function publicSession(record: SessionRecord): Session {
   const {
@@ -429,6 +437,7 @@ export class SessionService {
     AgentLaunch & { group?: number; stateFile?: string | undefined; child?: number }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
+  private readonly geminiObservations = new WeakMap<AgentLaunch, symbol>();
   private readonly uncheckedLaunches = new Set<string>();
   private readonly geminiScans = new Map<Promise<unknown>, Set<string>>();
   /** The agents that did not report after their start, by session id. */
@@ -2541,12 +2550,19 @@ export class SessionService {
       return;
     }
     const launch = this.launches.get(terminalId);
-    if (launch && !launch.stateFile && launch.group === undefined && /[\r\n]/.test(data)) {
+    if (
+      launch &&
+      session &&
+      !launch.stateFile &&
+      launch.group === undefined &&
+      /[\r\n]/.test(data)
+    ) {
       const group = this.host.foregroundGroup(terminalId);
-      if (
-        group !== null &&
-        (group === this.host.pid(terminalId) || !startsMoreThanAgent(launch.command))
-      )
+      const foreground = this.host.foreground(terminalId);
+      if (group === this.host.pid(terminalId)) {
+        if (group && (!foreground || programName(foreground) === this.shellName()))
+          launch.group = group;
+      } else if (group && !isSetupCommand(launch.command, foreground, session.agent))
         launch.group = group;
     }
     this.host.write(terminalId, data);
@@ -2814,9 +2830,15 @@ export class SessionService {
   private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number) {
     const processes = antigravityProcesses(rows, shell);
     if (!processes) return null;
+    if (processes.length) this.noteGeminiJob(sessionId);
     if (processes.some((pid) => !isGeminiCheck(pid)))
       this.store.setValue(geminiKey(sessionId), 'active');
     return processes.length > 0;
+  }
+
+  private noteGeminiJob(sessionId: string) {
+    const launch = this.launchOf(sessionId);
+    if (launch) this.geminiObservations.set(launch, Symbol());
   }
 
   private async waitForGeminiScans(sessionId: string) {
@@ -2841,18 +2863,22 @@ export class SessionService {
         result.set(terminal.id, found);
         const launch = this.launches.get(terminal.id);
         if (found !== false || !launch) continue;
+        const shell = rows.find((row) => row.pid === pid)!;
+        const job = launch.stateFile
+          ? rows.find((row) => row.ppid === pid)
+          : rows.find((row) => row.pid === shell.tpgid);
+        if (isSetupCommand(launch.command, job?.name, this.get(terminal.sessionId).agent)) {
+          result.set(terminal.id, null);
+          continue;
+        }
         if (launch.stateFile) {
           // Git Bash keeps one marker across all the commands on a line.
-          if (!forPrompt || !startsMoreThanAgent(launch.command)) continue;
+          if (!startsMoreThanAgent(launch.command)) continue;
           const children = rows.filter((row) => row.ppid === pid && !row.zombie);
           if (children.length === 1) launch.child ??= children[0]!.pid;
-          if (children.length !== 1 || children[0]!.pid !== launch.child)
+          if (forPrompt && (children.length !== 1 || children[0]!.pid !== launch.child))
             result.set(terminal.id, null);
-        } else if (
-          launch.group === undefined &&
-          (forPrompt || !startsMoreThanAgent(launch.command))
-        )
-          launch.group = rows.find((row) => row.pid === pid)!.tpgid;
+        } else launch.group ??= shell.tpgid;
       }
       return result;
     });
@@ -2867,6 +2893,7 @@ export class SessionService {
   private agyInForeground(id: string): boolean {
     if (!isAgyExecutableName(basename(this.host.foreground(id) ?? ''))) return false;
     const terminal = this.store.getTerminal(id);
+    if (terminal) this.noteGeminiJob(terminal.sessionId);
     const group = this.host.foregroundGroup(id);
     if (terminal && (!group || !isGeminiCheck(group)))
       this.store.setValue(geminiKey(terminal.sessionId), 'active');
@@ -2900,10 +2927,12 @@ export class SessionService {
     }
     const id = this.agentTerminal(sessionId)!.id;
     const native = this.gemini.has(id);
+    const launch = this.launches.get(id);
+    const observed = launch && this.geminiObservations.get(launch);
     const blocked = () => {
       if (native) return !this.gemini.has(id) || this.gemini.blocksInput(id);
       if (this.agyInForeground(id)) return true;
-      if (ready) return false;
+      if (ready) return launch && this.geminiObservations.get(launch) !== observed;
       return this.store.value(geminiKey(sessionId)) === 'active' || !prompt?.current();
     };
     if (blocked()) return null;

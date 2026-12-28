@@ -391,6 +391,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     reopen('A');
     runWrapper('A', 'cat');
     host.group = host.pid();
+    vi.spyOn(host, 'foreground').mockReturnValueOnce(sessionService.shellName());
     sessionService.ownerTypes('term-A', 'cat\r');
     host.group = 20;
     expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
@@ -477,6 +478,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         await sessionService.expireStarts(Date.now());
         if (first === 'Enter during setup') {
           host.group = 15;
+          vi.spyOn(host, 'foreground').mockReturnValueOnce('git');
           sessionService.ownerTypes('term-A', '\r');
           host.group = 20;
         }
@@ -520,6 +522,63 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    },
+  );
+
+  it('does not pin a stale shell group when the agent already takes keys', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(host.pid());
+    sessionService.ownerTypes('term-A', '\r');
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written.at(-1)).toEqual(['term-A', 'Next task']);
+  });
+
+  it.each(['startup', 'manual Enter'])(
+    'refuses a first saved prompt for the next command after %s identified the agent',
+    async (source) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = 'run-agent; cat';
+      if (source === 'startup') {
+        sessionService['uncheckedLaunches'].add('term-A');
+        await sessionService.expireStarts(Date.now());
+      } else sessionService.ownerTypes('term-A', '\r');
+      host.group = 30;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+      expect(host.written.some(([, text]) => text === 'Private draft')).toBe(false);
+    },
+  );
+
+  it.each(['before text', 'before Enter'])(
+    'denies an old message scan when a new one saw a wrapped Gemini client %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const rows = await readProcesses();
+      const started = Promise.withResolvers<void>();
+      const first = Promise.withResolvers<typeof rows>();
+      if (when === 'before Enter') readProcesses.mockResolvedValueOnce(rows);
+      readProcesses.mockImplementationOnce(() => {
+        started.resolve();
+        return first.promise;
+      });
+      const sent = sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await started.promise;
+      runWrapper('A', 'agy');
+      await sessionService.refreshAutoFixTargets(['A']);
+      first.resolve(rows);
+      expect(await sent).toBe(false);
+      expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'review']]);
     },
   );
 
