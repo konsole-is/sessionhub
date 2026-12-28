@@ -289,6 +289,10 @@
   background: var(--surface);
 }
 
+.navFinished + .navFinished > .navGroupHead {
+  border-top: 0;
+}
+
 .navSectionIcon {
   display: inline-grid;
   flex: none;
