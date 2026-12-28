@@ -8,15 +8,14 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { PROJECT_RULE, type Config, type Notifications } from '@sessionhub/protocol';
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { writeProgram } from './fake-program.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine } from './helpers.ts';
-import { fakeClaude, waitFor, waitForAgentArgs } from './review-daemon.ts';
-import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
+import { fakeClaude, waitFor, waitForAgentArgs, waitForAgentOutput } from './review-daemon.ts';
 import {
   agentChain,
   client,
@@ -53,10 +52,10 @@ describe('starting agents and typing to them', () => {
     });
     const attached = await client.request('terminals.attach', { terminalId: terminal!.id });
     const output = () => attached.buffer + events.map(({ data }) => data).join('');
-    await waitFor(() => output().includes('fake agent ready'));
+    await waitForAgentOutput(output, 'fake agent ready');
 
     await client.request('terminals.write', { terminalId: terminal!.id, data: 'hello\r' });
-    await waitFor(() => output().includes('got: hello'));
+    await waitForAgentOutput(output, 'got: hello');
     // Each output starts where the buffer and the outputs before it end.
     let position = attached.end;
     expect(attached.generation).toBeTypeOf('number');
@@ -638,10 +637,10 @@ describe('starting agents and typing to them', () => {
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
     const show = async (line: string) => {
       await client.request('terminals.write', { terminalId: terminal!.id, data: `${line}\r` });
-      await waitFor(() => daemon.host.buffer(terminal!.id).includes(`got: ${line}`));
+      await waitForAgentOutput(() => daemon.host.buffer(terminal!.id), `got: ${line}`);
     };
     const answer = () => client.request('sessions.answer', { sessionId: session.id, allow: true });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    await waitForAgentOutput(() => daemon.host.buffer(terminal!.id), 'fake agent ready');
 
     const waitOnPermission = () =>
       daemon.store.updateSession(session.id, {
@@ -682,7 +681,7 @@ describe('starting agents and typing to them', () => {
   it('types the answer option that the owner picked into the agent, once', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    await waitForAgentOutput(() => daemon.host.buffer(terminal!.id), 'fake agent ready');
     const choose = (option: number) =>
       client.request('sessions.choose', { sessionId: session.id, option });
     const ask = (attentionKind: 'question' | 'review') =>
@@ -700,7 +699,7 @@ describe('starting agents and typing to them', () => {
     expect(await choose(2)).toBe(false);
     expect(await choose(-1)).toBe(false);
     expect(await choose(1)).toBe(true);
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('got: Deny'));
+    await waitForAgentOutput(() => daemon.host.buffer(terminal!.id), 'got: Deny');
     expect(daemon.sessions.get(session.id)).toMatchObject({
       state: 'working',
       attention: null,
@@ -718,9 +717,9 @@ describe('starting agents and typing to them', () => {
   });
 
   it('types a saved prompt into the agent, and presses Enter only when asked to', async () => {
-    const session = await client.request('sessions.create', { cwd: repo });
-    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    const { session, terminal } = await startSession();
+    const writes = vi.spyOn(daemon.host, 'write');
+    onTestFinished(() => writes.mockRestore());
     const send = (text: string, submit: boolean) =>
       client.request('sessions.sendPrompt', { sessionId: session.id, text, submit });
 
@@ -730,14 +729,18 @@ describe('starting agents and typing to them', () => {
       attentionKind: 'question',
     });
     expect(await send('draft order', false)).toBe(true);
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('draft order'));
-    await new Promise((resolve) => setTimeout(resolve, 3 * SUBMIT_DELAY_MS));
-    expect(daemon.host.buffer(terminal!.id)).not.toContain('got: draft order');
+    // The terminal can withhold the draft echo until Enter. The RPC waits for the write.
+    expect(writes.mock.calls).toEqual([[terminal.id, 'draft order']]);
     expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'needs_you' });
 
     // The Enter submits what the input holds: the draft and the prompt.
     expect(await send(' and ship it', true)).toBe(true);
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('got: draft order and ship it'));
+    expect(writes.mock.calls).toEqual([
+      [terminal.id, 'draft order'],
+      [terminal.id, ' and ship it'],
+      [terminal.id, '\r'],
+    ]);
+    await waitForAgentOutput(() => daemon.host.buffer(terminal.id), 'got: draft order and ship it');
     expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'working', attention: null });
 
     await daemon.sessions.stop(session.id);
@@ -745,18 +748,10 @@ describe('starting agents and typing to them', () => {
   });
 
   it('answers a saved prompt only after the message queued before it and the prompt are typed', async () => {
-    const session = await client.request('sessions.create', { cwd: repo });
-    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    const { session, terminal } = await startSession();
 
-    const writes: string[] = [];
-    const write = daemon.host.write.bind(daemon.host);
-    vi.spyOn(daemon.host, 'write').mockImplementation((id, data) => {
-      writes.push(data);
-      write(id, data);
-    });
-    // sendToAgent reads the agent state that refreshAgents keeps, as its callers do.
-    await daemon.sessions.refreshAgents();
+    const writes = vi.spyOn(daemon.host, 'write');
+    onTestFinished(() => writes.mockRestore());
     expect(
       daemon.sessions.sendToAgent(session.id, 'queued comment', {
         label: { from: 'sessionhub', purpose: 'test' },
@@ -769,33 +764,43 @@ describe('starting agents and typing to them', () => {
         submit: false,
       }),
     ).toBe(true);
-    expect(writes).toEqual(['queued comment', '\r', 'draft order']);
-    vi.restoreAllMocks();
+    expect(writes.mock.calls).toEqual([
+      [terminal.id, 'queued comment'],
+      [terminal.id, '\r'],
+      [terminal.id, 'draft order'],
+    ]);
   });
 
   it('keeps a question that comes while a submitted saved prompt is still typing', async () => {
-    const session = await client.request('sessions.create', { cwd: repo });
-    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    const { session, terminal } = await startSession();
 
+    const written = Promise.withResolvers<void>();
+    const write = daemon.host.write.bind(daemon.host);
+    const writes = vi.spyOn(daemon.host, 'write').mockImplementationOnce((id, data) => {
+      write(id, data);
+      written.resolve();
+    });
+    onTestFinished(() => writes.mockRestore());
     const sent = daemon.sessions.sendPrompt(session.id, 'ship it', true);
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('ship it'));
+    await Promise.race([written.promise, sent]);
+    expect(writes.mock.calls).toEqual([[terminal.id, 'ship it']]);
     daemon.store.updateSession(session.id, {
       state: 'needs_you',
       attention: 'Which branch?',
       attentionKind: 'question',
     });
     expect(await sent).toBe(true);
+    expect(writes).toHaveBeenLastCalledWith(terminal.id, '\r');
     expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'needs_you' });
   });
 
   it('answers a permission prompt whose choices stand inside a box', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    await waitForAgentOutput(() => daemon.host.buffer(terminal!.id), 'fake agent ready');
     for (const line of ['│ Do you want to proceed? │', '│ ❯ 1. Yes │']) {
       await client.request('terminals.write', { terminalId: terminal!.id, data: `${line}\r` });
-      await waitFor(() => daemon.host.buffer(terminal!.id).includes(`got: ${line}`));
+      await waitForAgentOutput(() => daemon.host.buffer(terminal!.id), `got: ${line}`);
     }
     daemon.store.updateSession(session.id, {
       state: 'needs_you',
@@ -922,7 +927,7 @@ describe('starting agents and typing to them', () => {
         agents: { codex: { command, resume: `${command} --resume {id} --edit-input` } },
       });
       const session = await client.request('sessions.create', { cwd: repo, agent: 'codex' });
-      await waitFor(() => output(session.id).includes('fake agent ready'));
+      await waitForAgentOutput(() => output(session.id), 'fake agent ready');
       await checkIn(session.id, searchPath);
       return session.id;
     };
@@ -932,7 +937,7 @@ describe('starting agents and typing to them', () => {
         ...(state === 'waiting' ? { attention: 'CI on #5', waitingSince: Date.now() } : {}),
       });
       await restartDaemon();
-      await waitFor(() => output(id).includes('fake agent ready'));
+      await waitForAgentOutput(() => output(id), 'fake agent ready');
     };
 
     it('takes a message in its queue after a restart, and keeps its wait', async () => {
@@ -969,7 +974,7 @@ describe('starting agents and typing to them', () => {
       await client.request('sessions.stop', { sessionId: id });
       await client.request('sessions.reopen', { sessionId: id });
       // On Windows the session can turn idle before the process that agentChain looks for exists.
-      await waitFor(() => output(id).includes('fake agent ready'));
+      await waitForAgentOutput(() => output(id), 'fake agent ready');
       await waitFor(() => daemon.sessions.get(id).state === 'idle');
       await checkIn(id, process.env.PATH);
       expect(daemon.sessions.get(id).hooksSeen).toBe(true);

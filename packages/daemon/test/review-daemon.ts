@@ -10,7 +10,7 @@ import { stripAnsi } from '../src/pty/scrollback.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { testRepoWithPullRequest } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost } from './fake-code-host.ts';
-import { fakeAgentCommand, testDaemonPaths } from './helpers.ts';
+import { fakeAgentCommand, oneLine, testDaemonPaths } from './helpers.ts';
 
 export function fakeClaude(home: string): string {
   const program = join(home, 'claude');
@@ -93,17 +93,27 @@ export async function reviewDaemon() {
   };
 }
 
-/** Resolves once `check` holds, and rejects after `timeoutMs`. */
-export function waitFor(check: () => boolean, timeoutMs = waitTimeout): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const started = Date.now();
-    const tick = () => {
-      if (check()) resolve();
-      else if (Date.now() - started > timeoutMs) reject(new Error('timed out'));
-      else setTimeout(tick, 20);
-    };
-    tick();
-  });
+/** Rejects if the check throws or the condition still fails after the time limit. */
+export async function waitFor(
+  check: () => boolean,
+  timeoutMs = waitTimeout,
+  describe = () => 'the condition',
+): Promise<void> {
+  const started = performance.now();
+  while (!check()) {
+    if (performance.now() - started >= timeoutMs)
+      throw new Error(`Timed out after ${timeoutMs} ms waiting for ${describe()}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** Matches text across terminal rows and reports the last output on timeout. */
+export function waitForAgentOutput(buffer: () => string, text: string, timeoutMs = waitTimeout) {
+  return waitFor(
+    () => oneLine(buffer()).includes(text),
+    timeoutMs,
+    () => `${JSON.stringify(text)}. Last output was ${JSON.stringify(buffer().slice(-500))}`,
+  );
 }
 
 /** Waits for the fake agent's latest argument list, even if the terminal splits it across reads or rows. */
