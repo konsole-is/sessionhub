@@ -104,8 +104,10 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
     (comment) => comment.replyTo === thread.id && comment.state === 'draft',
   );
   const done = concern ? concern.group === 'settled' : thread.resolved;
-  // Until the owner folds or opens it, a thread that ends while it is open stays open.
+  // A thread that ends while it is open stays open. Only the owner folds one that goes on.
   const [open, setOpen] = useState(!done || drafted);
+  const [folded, setFolded] = useState(false);
+  if (!open && !folded && (!done || drafted)) setOpen(true);
   const [asked, setAsked] = useState<typeof openThreads>(undefined);
   if (openThreads !== asked) {
     setAsked(openThreads);
@@ -135,7 +137,10 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
           type="button"
           className={changes.threadToggle}
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            setOpen(!open);
+            setFolded(open);
+          }}
         >
           <span className={changes.threadKind}>
             <Icon name={own ? 'pullRequest' : 'file'} size={15} />
