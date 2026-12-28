@@ -1217,9 +1217,7 @@ export async function filesOnRef(
       }
     }
     const converts = !committed && candidates.length > 0;
-    const settings = converts
-      ? await configEntries(root, '^(core\\.(autocrlf|eol)$|filter\\.)')
-      : [];
+    const settings = converts ? await configEntries(root, '^core\\.(autocrlf|eol)$') : [];
     const attributes = await diffAttributes(
       root,
       converts ? [...new Set(candidates.map(({ file }) => file.path))] : [],
@@ -1235,6 +1233,7 @@ export async function filesOnRef(
         );
       for (const { file, hash } of remaining) {
         if (landed.has(file.path)) continue;
+        const attrs = attributes.get(file.path);
         if (
           await holdsChange({
             root,
@@ -1244,7 +1243,7 @@ export async function filesOnRef(
             env: readEnv,
             ...(committed
               ? { committed: working.get(file.path) }
-              : { conversion: [settings, [...(attributes.get(file.path) ?? [])]] }),
+              : { conversion: [settings, [...(attrs ?? [])]], filtered: hasFilter(attrs) }),
           })
         )
           landed.add(file.path);
@@ -1252,6 +1251,11 @@ export async function filesOnRef(
     }
   }
   return landed;
+}
+
+/** Whether the attributes of a file name a filter program that converts it. */
+function hasFilter(attributes: Map<string, string> | undefined): boolean {
+  return !['unspecified', 'unset'].includes(attributes?.get('filter') ?? 'unspecified');
 }
 
 interface HeldQuestion {
@@ -1265,8 +1269,10 @@ interface HeldQuestion {
   env: NodeJS.ProcessEnv | undefined;
   /** The blob of committed work. Without it, the file in the checkout is the work. */
   committed?: string | undefined;
-  /** What decides how a checkout converts a blob: its attributes, line endings and filters. */
+  /** What decides how a checkout converts a blob, such as its line endings. */
   conversion?: unknown;
+  /** A filter program converts the file. */
+  filtered?: boolean;
 }
 
 /** Worktrees of one repository ask the same question about each file that they share. */
@@ -1275,11 +1281,11 @@ const MAX_HELD_ANSWERS = 16_384;
 
 /**
  * True when merging the work into `theirs` leaves its text unchanged. For a file in the
- * checkout, both blobs get the checkout conversions first. An answer is kept for the next
- * call with the same contents. False, and not kept, when git cannot tell.
+ * checkout, both blobs get the checkout conversions first. False when git cannot tell. An
+ * answer is kept for the same contents, except that one and the answer for a filtered file.
  */
 async function holdsChange(question: HeldQuestion): Promise<boolean> {
-  const { root, path, base, theirs, committed, conversion } = question;
+  const { root, path, base, theirs, committed, conversion, filtered } = question;
   if (!base) return false;
   let work: Buffer | null = null;
   if (!committed) {
@@ -1287,6 +1293,8 @@ async function holdsChange(question: HeldQuestion): Promise<boolean> {
     if (!file || file.truncated) return false;
     work = file.bytes;
   }
+  // The output of a filter program can change with files that git does not know.
+  if (filtered) return (await compareHeld(question, base, work).catch(() => null)) ?? false;
   const content = committed ?? createHash('sha256').update(work!).digest('base64');
   const key = JSON.stringify([path, base, theirs, !!committed, content, conversion]);
   const shared = heldAnswers.get(key);
@@ -1787,6 +1795,7 @@ export async function diffAttributes(
       '--stdin',
       'diff',
       'text',
+      'crlf',
       'eol',
       'filter',
       'working-tree-encoding',

@@ -458,15 +458,28 @@ describe('filesOnRef', () => {
     expect(await landed()).toEqual([]);
   });
 
-  it('compares an edit again after a filter of the user changes', async () => {
+  it('compares an edit again after the older crlf attribute changes', async () => {
+    const { dir, git, landed } = heldEdit('older.txt');
+    git('config', 'core.autocrlf', 'true');
+    expect(await landed()).toEqual([]);
+    writeFileSync(join(dir, '.gitattributes'), 'older.txt crlf=input\n');
+    expect(await landed()).toEqual(['older.txt']);
+  });
+
+  it('compares an edit each time when a filter program converts the file', async () => {
     const { dir, landed } = heldEdit('filtered.txt');
     writeFileSync(join(dir, '.gitattributes'), 'filtered.txt filter=swap\n');
-    const config = join(mkdtempSync(join(tmpdir(), 'sessionhub-git-')), 'config');
-    writeFileSync(config, '[filter "swap"]\n\tsmudge = cat\n');
-    vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+    const home = mkdtempSync(join(tmpdir(), 'sessionhub-git-'));
+    const rules = join(home, 'rules.sed');
+    writeFileSync(rules, '');
+    writeFileSync(
+      join(home, 'config'),
+      `[filter "swap"]\n\tsmudge = "sed -f '${slashed(rules)}'"\n`,
+    );
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(home, 'config'));
     try {
       expect(await landed()).toEqual(['filtered.txt']);
-      writeFileSync(config, '[filter "swap"]\n\tsmudge = sed s/ONE/one/\n');
+      writeFileSync(rules, 's/ONE/one/\n');
       expect(await landed()).toEqual([]);
     } finally {
       vi.unstubAllEnvs();

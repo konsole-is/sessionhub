@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import type { Config, PullRequestStatus, Worktree, WorktreeRemoval } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { fillTemplate } from '../config.ts';
-import { git, gitEntryAbove, uncommittedFiles } from '../git/git.ts';
+import { git, repoRoot, uncommittedFiles } from '../git/git.ts';
 import {
   queryKey,
   type BranchQuery,
@@ -202,7 +202,7 @@ export class WorktreeService {
     const claimed: Claimed[] = [];
     for (const folder of folders) {
       // The list of one checkout names every other checkout of its repository.
-      if (seen.has(gitEntryAbove(folder.path) ?? folder.path)) continue;
+      if (seen.has(folder.path) || seen.has((await repoRoot(folder.path)) ?? '')) continue;
       const found = await linkedWorktrees(folder.path);
       if (!found || seen.has(found.main)) continue;
       seen.add(found.main);
