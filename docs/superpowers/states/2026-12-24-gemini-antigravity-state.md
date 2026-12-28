@@ -36,7 +36,8 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
 | #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
 | #540  | fix/gemini-antigravity--keep-conversation    | ../sessionhub-2ad21ee5                     | #544                          | self-merged |
-| #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     | #547                          | open        |
+| #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     | #547                          | self-merged |
+| #576  | fix/gemini-antigravity--protect-client       | ../sessionhub-9a03bd1b                     |                               | in progress |
 
 ## Contracts
 
@@ -132,11 +133,22 @@ The owner asked for sibling sessions to take the fixes through review. The prepa
 
 PR #544 merged at a9531882. Draft #565 takes the feature branch to main and links to #429. The merge of main at dbe8575f keeps the database upgrade from #560 ahead of the Gemini migrations. A private question or fix waits for the agent once the sender confirms delivery. A canceled turn gives the discussion back to the owner.
 
+PR #547 merged at 8701cef7 after all 12 checks passed on ca37afe3. Both commits have the same tree. Issue #541 is closed. An answer in the original conversation prevents a queued choice from sending again. A draft, a reply in a fork or a failed Enter leaves the question open. A replacement question keeps its own choices.
+
+The branch includes main through df0afef1. A database created by that commit kept its review marks, approvals and discussion ownership when it upgraded from schema 41 to 44. On Linux, two Antigravity 1.6.4 clients waited for workspace trust. Stop and Archive kept both clients and worktrees. Cancellation with two active conversations and native macOS and Windows delivery and shutdown still need live checks.
+
+Integration review round 6 compared 8701cef7 with main at df0afef1. On Linux, 9,419 tests passed and 51 were skipped. Line coverage was 91.52%. All six daemon workflows, type checks, lint, formatting and ShellCheck passed.
+
+The review found four issues and declined none. Archive can lose track of a wrapped client after it exits. A click can answer a newer question. A saved prompt can reach a replacement job, and an invalid status can let it reach an approval dialog in a fork. The follow-up for #576 starts at 8701cef7. Draft #565 links to it.
+
+The local preparation branch fix/gemini-antigravity--guard-input holds 5cac552f and 8b8e4de0. On 8b8e4de0, 122 focused tests, six daemon workflows and static checks passed. The Gemini workflow uses a stand-in client.
+
+Sibling session 9a03bd1b-6901-4166-94a0-513cbcd200d0 started from 8b8e4de0. Its review needs to distinguish server checks from wrapped clients and account for process scans that finish during Archive. It also needs to check saved prompts before the first scan and restore automatic delivery when Claude or Codex resumes. The daemon rejects malformed approval status, but the CLI still treats explicit null values as omitted fields.
+
 ## Pending snapshot
 
-1. The sibling session for #541 owns PR #547. Keep the combined preparation branch local.
-2. Once #547 lands on feat/gemini-antigravity, repeat the integration checkpoint and local review on the combined head.
-3. Update #565 with the checks and remaining platform limits before marking it ready. Leave the final merge to the owner.
+1. The sibling session owns the fixes and PR for #576. Use feature-dev-workflow:fanning-out-with-worktrees to review the PR against #576 and check the code. Wait for clean reviews and green CI on the latest commit before merging into feat/gemini-antigravity. Then close #576.
+2. Use feature-dev-workflow:reviewing-feature-progress and feature-dev-workflow:local-review-loop on the combined branch against main. After a clean review and green checks, use feature-dev-workflow:opening-a-pull-request to update #565 and mark it ready. Keep the remaining platform limits in #565 and leave the final merge to the owner.
 
 ## Resume checklist
 
