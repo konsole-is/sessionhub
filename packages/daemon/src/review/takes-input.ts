@@ -38,7 +38,6 @@ export function takesInput(session: SessionRecord, sendWhen: 'idle' | 'now'): bo
       return (
         session.attentionKind === 'question' ||
         session.attentionKind === 'review' ||
-        session.attentionKind === 'overdue' ||
         session.attentionKind === 'checkout'
       );
     default:

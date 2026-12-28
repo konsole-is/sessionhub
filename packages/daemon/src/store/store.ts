@@ -117,6 +117,13 @@ export interface HostItemRecord {
 }
 
 /** The last CI result of one pull request. */
+/** What the session that owns an open pull request was told of its approvals. */
+export interface ToldReview {
+  approvalIds: string[];
+  /** Whether the code host counted the review as complete. */
+  approved: boolean;
+}
+
 export interface CiResultRecord {
   /** The item key of the pull request. */
   key: string;
@@ -1171,6 +1178,7 @@ export class Store {
       'host_discussions',
       'host_alerts',
       'ci_results',
+      'told_reviews',
     ];
     const removes = tables.map((table) => this.db.prepare(`DELETE FROM ${table} WHERE key = ?`));
     this.transaction(() => {
@@ -1472,6 +1480,25 @@ export class Store {
   /** Forgets the CI result of the pull request `key`, so that the next one counts as new. */
   removeCiResult(key: string): void {
     this.db.prepare('DELETE FROM ci_results WHERE key = ?').run(key);
+  }
+
+  /** What the session of the pull request `key` knows of its review, or null when nothing is kept. */
+  toldReview(key: string): ToldReview | null {
+    const row = this.db.prepare('SELECT * FROM told_reviews WHERE key = ?').get(key) as
+      Row | undefined;
+    return row
+      ? { approvalIds: json<string[]>(row.approval_ids, []), approved: row.approved === 1 }
+      : null;
+  }
+
+  setToldReview(key: string, told: ToldReview | null): void {
+    if (!told) this.db.prepare('DELETE FROM told_reviews WHERE key = ?').run(key);
+    else
+      this.db
+        .prepare(
+          'INSERT OR REPLACE INTO told_reviews (key, approval_ids, approved) VALUES (?, ?, ?)',
+        )
+        .run(key, JSON.stringify(told.approvalIds), Number(told.approved));
   }
 
   dueCiResults(): CiResultRecord[] {

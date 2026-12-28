@@ -363,7 +363,7 @@ describe('ClaudeAdapter', () => {
           state,
           agentSessionId: 'original',
           ...(state === 'needs_you'
-            ? { attentionKind: 'overdue' as const, attention: 'Waited an hour' }
+            ? { attentionKind: 'review' as const, attention: 'New comment' }
             : {}),
         }),
       );
@@ -2423,21 +2423,12 @@ describe('ClaudeAdapter at the end of a turn', () => {
     });
   });
 
-  it('ends a wait, also one that ran out, when a typed message starts a new turn', () => {
+  it('ends a wait when a typed message starts a new turn', () => {
     const { store, adapter, turns } = turnSetup();
     turns.noteCall('hosted', 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #120' });
     adapter.handle(hook('Stop', {}, env));
     adapter.handle(hook('UserPromptSubmit', { prompt: 'Auto-fix: 1 new entry' }, env));
     const cleared = { state: 'working', attention: null, attentionKind: null, waitingSince: null };
-    expect(store.getSession('hosted')).toMatchObject(cleared);
-    turns.noteCall('hosted', 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #120' });
-    adapter.handle(hook('Stop', {}, env));
-    store.updateSession('hosted', {
-      state: 'needs_you',
-      attention: 'Waited an hour on CI on #120 without news',
-      attentionKind: 'overdue',
-    });
-    adapter.handle(hook('UserPromptSubmit', { prompt: 'Auto-fix: 1 new entry' }, env));
     expect(store.getSession('hosted')).toMatchObject(cleared);
   });
 
