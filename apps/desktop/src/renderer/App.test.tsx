@@ -9,7 +9,7 @@ import { change, changeFile, changesView, fileContent, thread, workspace } from 
 import { projectStep, projectView, session } from './test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
-import { hostComment, hostThread, reviewView, sentReview } from './test/reviews.ts';
+import { concerns, hostComment, hostThread, reviewView, sentReview } from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
@@ -3125,6 +3125,29 @@ describe('App alerts', () => {
       'aria-selected',
       'true',
     );
+  });
+  it('opens the thread of the comment that a review notice names', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
+    const thread = hostThread({
+      reviewId: 'PRR_old',
+      comments: [
+        hostComment({ id: 'q', author: { login: 'owner', bot: false }, body: 'Why?' }),
+        hostComment({ id: 'a', body: 'It is the default.' }),
+      ],
+    });
+    const { alerts } = setup([session({ id: 's2', title: 'Review Renew', review })], {
+      'reviews.get': ({ sessionId }) =>
+        reviewView({
+          sessionId,
+          newComments: ['a', 'IC_1'],
+          ...concerns([thread, 'needs_you']),
+          host: { viewer: 'owner', reviews: [], comments: [hostComment()], sentReviews: [] },
+        }),
+    });
+    await screen.findByRole('heading', { name: 'Review Renew' });
+    const comments = [{ id: 'a', entry: { kind: 'others' as const } }];
+    act(() => alerts.open({ kind: 'review', sessionId: 's2', comments }, 'notice-1'));
+    expect(await screen.findByText('It is the default.')).toBeVisible();
   });
   it.each([
     ['reads', ['other'], true],

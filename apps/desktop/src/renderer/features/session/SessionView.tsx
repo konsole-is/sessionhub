@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type Ref } from 'react';
-import type { ReviewEntry, Session } from '@sessionhub/protocol';
+import type { Session } from '@sessionhub/protocol';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { AskedDot } from '../../components/AskedDot.tsx';
@@ -28,7 +28,7 @@ export type Tab = 'terminal' | 'overview' | 'changes' | 'git' | 'review' | 'revi
 
 /** An entry of the Reviews tab to open. `onOpened` runs once it shows. */
 export interface ReviewTarget {
-  entry: ReviewEntry;
+  entry: ReviewsPage;
   onOpened: () => void;
 }
 

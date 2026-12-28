@@ -24,7 +24,7 @@ status: in-progress
 | #550  | 1         | feat/follow-submitted-reviews | ../sessionhub-69e53f29 | #561 | merged      |
 | #551  | 2         | feat/review-ends              | ../sessionhub-69e53f29 | #562 | merged      |
 | #552  | 3         | feat/review-concerns          | ../sessionhub-69e53f29 | #571 | merged      |
-| #553  | 4         | feat/write-review-in-changes  | ../sessionhub-69e53f29 |      | in-review   |
+| #553  | 4         | feat/write-review-in-changes  | ../sessionhub-69e53f29 | #572 | in-review   |
 | #554  | 5         |                               |                        |      | not-started |
 | #555  | 6         |                               |                        |      | not-started |
 | #556  | 7         |                               |                        |      | not-started |
