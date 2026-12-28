@@ -3291,24 +3291,42 @@ it('keeps the original question when Gemini switches to a fork before Enter', as
   expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
 });
 
-it.skipIf(process.platform === 'win32')(
-  'does not retry a choice while a saved answer waits for Enter',
-  async () => {
+it.skipIf(process.platform === 'win32').each(['a', 'fork'])(
+  'holds a retry until the saved answer reaches conversation %s',
+  async (conversation) => {
     const a = await start();
     await a.status('a');
     await askWhichBranch();
     const file = join(home, 'a.jsonl');
     writeFileSync(file, '');
     const queue = daemon.sessions.geminiMessages;
-    vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+    const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
     expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
     await queue.settle();
+    const { id } = queue.pending(a.id)!;
     const sent = await submitSavedAnswer(a.id, async () => {
-      queue.retry(a.id, queue.pending(a.id)!.id);
-      await queue.settle();
+      queue.retry(a.id, id);
+      if (conversation === 'fork') await a.status('fork');
     });
+    await queue.settle();
     expect(sent).toBe(true);
     expect(readFileSync(file, 'utf8')).toBe('');
+    if (conversation === 'fork') {
+      expect(queue.pending(a.id)).toMatchObject({ id, state: 'uncertain' });
+      expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+      const [{ text }] = send.mock.calls[0]!;
+      writeFileSync(
+        file,
+        JSON.stringify({
+          type: 'USER_INPUT',
+          source: 'USER_EXPLICIT',
+          status: 'DONE',
+          content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+        }) + '\n',
+      );
+      await a.status('a');
+      await queue.settle();
+    }
     expect(queue.pending(a.id)).toBeUndefined();
     expect(a.session()).toMatchObject({ state: 'working', attention: null });
   },

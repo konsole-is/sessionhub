@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { readRegularFile, type FileIdentity } from '../fs/regular-file.ts';
 import { randomUUID } from 'node:crypto';
+import { aborted } from 'node:util';
 import { RpcError, type Overview } from '@sessionhub/protocol';
 import type { SendOptions } from '../sessions/session-service.ts';
 import type { PendingComment, Store } from '../store/store.ts';
@@ -581,6 +582,11 @@ export class GeminiQueue {
       if (!sent) {
         if (attempted && !expected) return;
         if (this.awaitingRefresh(message)) return;
+        const prompt = options?.pendingPrompt?.();
+        if (prompt) {
+          await Promise.race([prompt, aborted(runSignal, prompt)]);
+          continue;
+        }
         const signal = options?.signal ? AbortSignal.any([options.signal, runSignal]) : runSignal;
         let ready: boolean;
         try {

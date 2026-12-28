@@ -310,6 +310,7 @@ export interface SendOptions {
   commentId?: number;
   localComment?: string;
   questionId?: string;
+  pendingPrompt?: () => Promise<void> | undefined;
   manualFixBody?: string;
   autoFixRequests?: () => Array<{ id: number; pending: PendingComment }>;
   discussion?: { key: string; ref: string };
@@ -2895,18 +2896,18 @@ export class SessionService {
           current.attentionKind === 'question' &&
           current.attentionOptions?.[option] === text &&
           this.geminiMessages.questionId(sessionId) === questionId &&
-          !this.heldKeys.has(terminalId) &&
           !launch.turn &&
           launch.turnRevision === revision &&
           this.gemini.current(sessionId) === launch &&
           !!this.geminiDeliveryStatus(sessionId)
         );
       };
-      if (!ready()) return false;
+      if (this.heldKeys.has(terminalId) || !ready()) return false;
       return this.sendToAgent(sessionId, text, {
         label: { from: 'owner', purpose: 'answer' },
         ready,
         questionId,
+        pendingPrompt: () => this.typing.get(terminalId),
       });
     } else if (!this.queueTyping(sessionId, text, true)) return false;
     this.store.updateSession(sessionId, { state: 'working', attention: null });
