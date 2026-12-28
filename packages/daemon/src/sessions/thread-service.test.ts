@@ -34,7 +34,7 @@ class FakeHost extends EventEmitter {
   }
 
   group = 20;
-  foregroundGroup(): number {
+  foregroundGroup(): number | null {
     return this.group;
   }
 
@@ -320,7 +320,107 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.isAlive('term-A')).toBe(true);
   });
 
-  it.each(['before typing', 'before Enter', 'in a new job', 'during refresh'])(
+  it('keeps an earlier observation of Gemini when Reopen replaces the terminal', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    const rows = await readProcesses();
+    const scan = Promise.withResolvers<typeof rows>();
+    const started = Promise.withResolvers<void>();
+    readProcesses.mockImplementationOnce(() => {
+      started.resolve();
+      return scan.promise;
+    });
+    const checking = sessionService.refreshAutoFixTargets(['A']);
+    await started.promise;
+    host.exited.add('term-A');
+    const refresh = host.refreshForeground.bind(host);
+    vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+      await refresh();
+      await checking;
+    });
+    const retry = sessionService.reopen('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    scan.resolve(rows);
+    await checking;
+    await expect(retry).rejects.toThrow(/Antigravity/);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['agy', 'missing job', 'new question', 'duplicate'])(
+    'reports whether the answer reached the question after the live check (%s)',
+    async (change) => {
+      const { sessionService, store, reopen, runWrapper, host, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runWrapper('A', change === 'agy' ? 'agy' : 'claude');
+      store.updateSession('A', {
+        state: 'needs_you',
+        attention: 'Which branch?',
+        attentionKind: 'question',
+        attentionOptions: ['trunk', 'release'],
+      });
+      if (change === 'missing job') readProcesses.mockResolvedValueOnce([]);
+      if (change === 'new question') {
+        const rows = await readProcesses();
+        readProcesses.mockImplementationOnce(async () => {
+          store.updateSession('A', { attention: 'Where should I push?' });
+          return rows;
+        });
+      }
+      const answer = () => sessionService.chooseOption('A', 1);
+      if (change === 'duplicate') {
+        expect(await Promise.all([answer(), answer()])).toEqual([true, false]);
+        expect(host.written).toEqual([
+          ['term-A', 'release'],
+          ['term-A', '\r'],
+        ]);
+        expect(sessionService.get('A').state).toBe('working');
+      } else {
+        expect(await answer()).toBe(false);
+        expect(host.written).toEqual([]);
+        expect(sessionService.get('A').state).toBe('needs_you');
+      }
+    },
+  );
+
+  it('refuses a saved prompt when the owner started a new job before the first scan', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'cat');
+    host.group = host.pid();
+    sessionService.ownerTypes('term-A', 'cat\r');
+    host.group = 20;
+    expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+    expect(host.written).toEqual([['term-A', 'cat\r']]);
+  });
+
+  it('does not send Enter when Git Bash starts another job after the draft', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+    const stateFile = join(dir, 'terminal.state');
+    try {
+      writeFileSync(stateFile, 'agent');
+      Object.assign(sessionService.launchOf('A')!, { stateFile });
+      vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+      const write = host.write.bind(host);
+      vi.spyOn(host, 'write').mockImplementationOnce((id, data) => {
+        write(id, data);
+        writeFileSync(stateFile, 'busy');
+      });
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private draft']]);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['before typing', 'before Enter', 'in a new job', 'during refresh', 'after exit'])(
     'protects a saved prompt when the client changes %s',
     async (when) => {
       const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
@@ -328,7 +428,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       runWrapper('A', 'claude');
       await sessionService.refreshAutoFixTargets(['A']);
       const typed = when === 'before Enter' || when === 'in a new job';
-      if (when === 'during refresh')
+      if (when === 'after exit') host.group = 30;
+      else if (when === 'during refresh')
         vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
           host.group = 30;
         });
