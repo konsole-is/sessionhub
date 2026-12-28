@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -112,6 +112,23 @@ require('node:fs').writeFileSync('transcript.jsonl',${JSON.stringify(input(optio
     writeFileSync(options.program, '#!/bin/sh\nexec sleep 60\n', { mode: 0o700 });
     expect(await sendToGemini({ ...options, timeoutMs: 100 })).toBe(false);
   });
+});
+
+it('allows Gemini delivery through a Windows junction only for the same executable', () => {
+  const { cwd } = example();
+  const other = example().cwd;
+  const alias = join(other, 'Tools');
+  writeFileSync(join(cwd, 'agy.exe'), '');
+  writeFileSync(join(other, 'agy.exe'), '');
+  symlinkSync(cwd, alias, 'junction');
+  const { platform } = process;
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    expect(supportsGeminiMessages(alias, cwd)).toBe(true);
+    expect(supportsGeminiMessages(alias, other)).toBe(false);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+  }
 });
 
 it.skipIf(process.platform === 'win32')(
