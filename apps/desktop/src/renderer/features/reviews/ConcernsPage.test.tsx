@@ -289,6 +289,19 @@ describe('a decision on a concern', () => {
     expect(await within(article).findByRole('alert')).toHaveTextContent('GitHub is not reachable.');
   });
 
+  it('keeps the texts in a row that a filter hides', async () => {
+    const { user } = show(
+      reviewView({ host, ...concerns([mine('T1', 'Add a limit.'), 'waiting']) }),
+    );
+    await user.click(toggle(await row(/Your comment/)));
+    await user.type(screen.getByRole('textbox'), 'Half a question');
+    await user.click(screen.getByRole('radio', { name: /Settled/ }));
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.getByText('No concern is in this group.')).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: /All/ }));
+    expect(screen.getByRole('textbox')).toHaveValue('Half a question');
+  });
+
   it('keeps the row open and in its place, until the owner chooses a filter', async () => {
     const first = answered('T1', 'Add a limit.');
     const second = answered('T2', 'Name the constant.', { line: 21 });
@@ -304,6 +317,8 @@ describe('a decision on a concern', () => {
     await change(reviewView({ host, ...concerns([first, 'waiting'], [second, 'needs_you']) }));
     await waitFor(() => expect(needsYou).toHaveTextContent('Needs you 1'));
     expect(within(article).getByText(/Waiting for dana/)).toBeVisible();
+    expect(screen.getAllByRole('article')).toEqual([article, await row(/line 21/)]);
+    await user.type(within(article).getByRole('textbox'), 'One more thing.{Enter}');
     expect(screen.getAllByRole('article')).toEqual([article, await row(/line 21/)]);
     await user.click(needsYou);
     expect(screen.getAllByRole('article')).toHaveLength(1);

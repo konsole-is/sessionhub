@@ -622,6 +622,43 @@ describe('the review poller', manyGitCommands, () => {
     expect(view.reviewedHead).toBeNull();
   });
 
+  it('keeps a thread that the owner resolved during the read of a new head', async () => {
+    const thread = (line: number) => ({
+      reviewThreads: {
+        nodes: [
+          {
+            id: 'PRRT_1',
+            isResolved: false,
+            resolvedBy: null,
+            isOutdated: false,
+            path: 'changed.txt',
+            line,
+            startLine: null,
+            comments: { nodes: [] },
+          },
+        ],
+      },
+    });
+    answer(env.repo.head, thread(2));
+    await env.daemon.reviewPoller.poll();
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head, thread(3));
+    const fetchItems = env.host.fetchItems.bind(env.host);
+    vi.spyOn(env.host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const read = await fetchItems(refs);
+      await env.client.request('reviews.resolveThread', {
+        sessionId: session.id,
+        threadId: 'PRRT_1',
+        resolved: true,
+      });
+      return read;
+    });
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.head).toBe(head);
+    expect(view.hostThreads).toMatchObject([{ resolved: true, resolvedBy: 'owner', line: 3 }]);
+  });
+
   it('takes the commit of the newest review of the owner, and lists the files changed since', async () => {
     const head = push({ 'added.txt': 'new\nmore\n' });
     answer(head, ownReview(env.repo.head));

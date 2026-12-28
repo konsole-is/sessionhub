@@ -48,17 +48,25 @@ function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boo
   return mark.resolved === thread.resolved;
 }
 
-/** The group of `thread` by its comments and its state on the host alone. */
-function plainGroup(thread: HostReviewThread, viewer: string): ConcernGroup {
+/** The group of `thread` by its comments, its state on the host and the last decision `mark`. */
+function plainGroup(
+  thread: HostReviewThread,
+  viewer: string,
+  mark: ConcernMark | undefined,
+): ConcernGroup {
+  const own = lastOwn(thread, viewer);
+  const unanswered = byOthers(thread, viewer).filter(
+    (each) => !own || shownAt(each) >= shownAt(own),
+  );
   if (thread.resolved) {
     // Data from before sessionhub read who resolved a thread. The next read of the host adds it.
     if (thread.resolvedBy === undefined) return 'settled';
-    return thread.resolvedBy === viewer ? 'settled' : 'needs_you';
+    if (thread.resolvedBy !== viewer) return 'needs_you';
+    // Without a mark of the resolved thread, nothing says if a comment came after the resolve.
+    const isLater = mark?.resolved && unanswered.some(({ id }) => !mark.known.includes(id));
+    return isLater ? 'needs_you' : 'settled';
   }
-  const own = lastOwn(thread, viewer);
-  return byOthers(thread, viewer).some((each) => !own || shownAt(each) >= shownAt(own))
-    ? 'needs_you'
-    : 'waiting';
+  return unanswered.length > 0 ? 'needs_you' : 'waiting';
 }
 
 /** The group that the assessment `found` gives, while the author is `done` or not. */
@@ -136,7 +144,7 @@ export function concernsOf(
       };
     }
     if (decided) return { ...concern, group: decided.group };
-    const group = plainGroup(thread, viewer);
+    const group = plainGroup(thread, viewer, mark);
     return { ...concern, group, ...(group === 'settled' ? { settledBy: 'you' } : {}) };
   });
 }
