@@ -26,7 +26,6 @@ import {
   modelTemplate,
   RpcError,
   resolveWorktreeSettings,
-  WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { geminiIdle, geminiServerRunning, stopGemini } from '../agents/gemini-stop.ts';
@@ -170,8 +169,8 @@ const awaitsReport = ({ hooksSeen, state, attentionKind }: Session): boolean =>
   (state === 'starting' ||
     state === 'idle' ||
     state === 'waiting' ||
-    // A review, or a wait that took too long, can ask for the owner before the agent reports.
-    (state === 'needs_you' && (attentionKind === 'review' || attentionKind === 'overdue')));
+    // A review can ask for the owner before the agent reports.
+    (state === 'needs_you' && attentionKind === 'review'));
 
 /** An agent that must report after its start. */
 interface UnreportedStart {
@@ -1217,6 +1216,9 @@ export class SessionService {
       return { id, family, scan: () => trackSessionPrograms(id, shells, family) };
     });
     const scans = await Promise.allSettled(remaining.map(({ scan }) => scan()));
+    await this.detectWrappedGemini(this.remainingPrograms.keys());
+    for (const exit of this.geminiExits.values()) exit.close();
+    this.geminiExits.clear();
     await this.host.killAll();
     await Promise.all(
       remaining.map(async ({ id, family, scan }, index) => {
@@ -1231,8 +1233,6 @@ export class SessionService {
         }
       }),
     );
-    for (const exit of this.geminiExits.values()) exit.close();
-    this.geminiExits.clear();
   }
 
   private shellIdentities(terminals: TerminalRecord[]) {
@@ -1246,6 +1246,26 @@ export class SessionService {
       this.remainingPrograms.set(sessionId, family);
     }
     return family;
+  }
+
+  private async detectWrappedGemini(sessionIds: Iterable<string>) {
+    const jobs = [];
+    for (const id of sessionIds) {
+      if (this.store.value(geminiKey(id)) === 'active') continue;
+      const terminal = this.agentTerminal(id);
+      if (!terminal) continue;
+      if (this.agyInForeground(terminal.id)) {
+        this.store.setValue(geminiKey(id), 'active');
+        continue;
+      }
+      const pid = this.host.pid(terminal.id);
+      if (pid) jobs.push({ id, pid });
+    }
+    if (!jobs.length) return;
+    const rows = await this.readProcesses();
+    for (const { id, pid } of jobs) {
+      if (runsAntigravity(rows, pid)) this.store.setValue(geminiKey(id), 'active');
+    }
   }
 
   private geminiConversation(session: SessionRecord) {
@@ -1295,19 +1315,23 @@ export class SessionService {
   ): Promise<boolean> {
     let session = this.get(sessionId);
     if (eligible && !eligible(session)) return false;
-    const native = this.geminiConversation(session);
+    let native = this.geminiConversation(session);
     if (native === 'active' && reason === 'Ended') {
       this.detachGemini(sessionId);
       return false;
     }
-    const recheck =
-      native === 'stopped' && this.archiving.has(sessionId) && this.usesSessionWorktree(session);
-    const current = native === 'active' || recheck ? this.gemini.stopCheck(sessionId) : undefined;
     const terminals = this.store.terminalsOf(sessionId);
     const programs = this.family(sessionId);
     const scanned = Promise.withResolvers<StopScan>();
     this.closing.set(sessionId, scanned.promise);
     try {
+      if (!native && reason === 'Stopped') {
+        await this.detectWrappedGemini([sessionId]);
+        native = this.geminiConversation(session);
+      }
+      const recheck =
+        native === 'stopped' && this.archiving.has(sessionId) && this.usesSessionWorktree(session);
+      const current = native === 'active' || recheck ? this.gemini.stopCheck(sessionId) : undefined;
       const stopPrograms = await trackSessionPrograms(
         sessionId,
         this.shellIdentities(terminals),
@@ -1365,6 +1389,9 @@ export class SessionService {
     if (reason === 'Stopped' && done && done.clearedAt === null && state !== 'archived')
       this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
+    // What the agent did not answer waits for the owner again, also in the Git tab of each
+    // other session that lists the pull request.
+    this.notifier.changed('git');
     if (
       native &&
       this.archiving.has(sessionId) &&
@@ -1971,6 +1998,8 @@ export class SessionService {
         verifyCheckout();
         if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
         if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
+        // The new agent can start with no hook, and it does not know what the old one owed.
+        if (this.store.stopDiscussionWaits(sessionId).length > 0) this.notifier.changed('git');
         this.store.updateSession(sessionId, {
           outside: false,
           usesCodex: codex,
@@ -2493,12 +2522,12 @@ export class SessionService {
       held.push(data);
       return;
     }
+    this.host.write(terminalId, data);
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
       if (this.drafts.typed(terminalId, data)) this.ownerSubmitted(terminalId);
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
-    this.host.write(terminalId, data);
   }
 
   /**
@@ -2970,12 +2999,10 @@ export class SessionService {
     const records = this.store.listSessions().filter((session) => !session.outside);
     const sessions = records.map(publicSession);
     const live = sessions.filter(isLive);
-    // A session that waits on a question that it asked with end_turn, or whose wait on
-    // outside work ran out, ended its turn.
+    // A session that waits on a question that it asked with end_turn ended its turn.
     const betweenTurns = (session: Session) =>
       session.state === 'idle' ||
-      (session.state === 'needs_you' &&
-        (session.attentionKind === 'question' || session.attentionKind === 'overdue'));
+      (session.state === 'needs_you' && session.attentionKind === 'question');
     // A restart kills the watcher of a waiting session, so it counts as busy.
     const midTurn = live.filter(
       (session) =>
@@ -3023,41 +3050,6 @@ export class SessionService {
   }
 
   /**
-   * Shows each session whose wait on outside work started WAIT_MS or more before `now` as
-   * needing the owner, because its agent did not set the wait again. A session keeps waiting
-   * while one of its child sessions is busy, or while `keep` returns true for it. Returns how
-   * many.
-   */
-  expireWaits(now: number, keep?: (sessionId: string) => boolean): number {
-    let expired = 0;
-    for (const session of this.store.listSessions()) {
-      if (session.state !== 'waiting' || session.waitingSince == null) continue;
-      if (now - session.waitingSince < WAIT_MS || keep?.(session.id)) continue;
-      if (this.hasBusyChild(session.id)) continue;
-      const text = `Waited an hour on ${session.attention ?? 'outside work'} without news`;
-      this.store.updateSession(session.id, {
-        state: 'needs_you',
-        attention: text,
-        attentionKind: 'overdue',
-      });
-      this.store.addActivity(session.id, text, 'attention', now);
-      expired++;
-    }
-    if (expired > 0) this.notifier.changed('sessions');
-    return expired;
-  }
-
-  /**
-   * Whether a child session of `sessionId` starts, works, waits, or waits for the owner. The
-   * parent then waits on its child, and the child's own state tells the owner what happens.
-   */
-  private hasBusyChild(sessionId: string): boolean {
-    return this.store
-      .childrenOf(sessionId)
-      .some((child) => ['starting', 'working', 'waiting', 'needs_you'].includes(child.state));
-  }
-
-  /**
    * Marks unfinished hosted sessions for reopening and returns the interrupted conversations.
    * A completed session keeps its report until the owner starts another turn.
    */
@@ -3086,12 +3078,10 @@ export class SessionService {
       }
       if (session.state === 'working' && session.agentSessionId)
         interrupted.set(session.id, session.agentSessionId);
-      // Keep the wait or overdue reminder when the same conversation can resume.
+      // Keep the wait when the same conversation can resume.
       if (
         (session.state === 'waiting' ||
-          (session.state === 'needs_you' &&
-            (session.attentionKind === 'overdue' ||
-              (native && session.attentionKind === 'question')))) &&
+          (native && session.state === 'needs_you' && session.attentionKind === 'question')) &&
         session.agentSessionId &&
         this.agentConfig(session.agent)?.resume
       ) {
@@ -3678,9 +3668,10 @@ export class SessionService {
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
       if (launched && !launch.gemini) {
-        if (isAgyCommand(launch.command, this.shellName()))
-          this.store.setValue(geminiKey(session.id), 'active');
-        else if (session.agent === 'gemini') this.store.setValue(geminiKey(session.id), 'custom');
+        this.store.setValue(
+          geminiKey(session.id),
+          isAgyCommand(launch.command, this.shellName()) ? 'active' : 'custom',
+        );
       }
       this.startDeadline.signal.throwIfAborted();
       if (
@@ -3845,9 +3836,9 @@ export class SessionService {
           rejectControlCharacters(resolve(this.shellStateDir), 'runtime folder');
           const exit = watchGeminiExit(this.shellStateDir, record.id, () => {
             this.gemini.detach(record.id);
+            if (this.stopping) return;
             if (
               this.agentTerminal(record.sessionId)?.id === record.id &&
-              !this.stopping &&
               !this.isStopping(record.sessionId)
             )
               this.detachGemini(record.sessionId);

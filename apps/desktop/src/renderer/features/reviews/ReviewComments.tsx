@@ -1,29 +1,22 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  RpcError,
-  type HostReviewThread,
-  type ReviewComment,
-  type ReviewView,
-} from '@sessionhub/protocol';
+import { RpcError, type ReviewComment, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys, useFile } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { plural } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { DraftSpeech } from '../speech/DraftSpeech.tsx';
-import { Answer } from './Answer.tsx';
+import { HostThreadBlock } from './HostThread.tsx';
 import { Discussion, DiscussButton, UpdatedNote } from './Discussion.tsx';
-import { NewMark } from './NewMark.tsx';
-import { OpenThread, type OpenFile } from './Place.tsx';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { useUnsavedField } from './unsaved.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { splitLines } from '../changes/rows.ts';
 import { rangeLabel } from '../changes/ThreadBlock.tsx';
+import changes from '../changes/Changes.module.css';
 import styles from './ReviewView.module.css';
 
 /** The comments of the review that show under their lines: no rejected, sent or reply ones. */
@@ -244,114 +237,28 @@ export function CommentBlock({ comment }: { comment: ReviewComment }) {
       : 'Comment in your review';
   const place = comment.toLine !== null && !comment.replyTo ? lineLabel(comment) : null;
   return (
-    <div
-      className={proposed ? styles.proposal : styles.draft}
-      data-outdated={comment.outdated}
+    <section
+      className={`${changes.thread} ${comment.outdated ? styles.outdated : ''}`}
+      data-collapsed={false}
+      data-comment-kind={proposed ? 'suggestion' : 'review'}
       role="group"
       aria-label={place ? `${name}, ${place}` : name}
       data-part
       data-part-self
       tabIndex={-1}
     >
-      <div className={styles.blockHeader}>
-        <span>{proposed ? `Suggested by ${agent}` : name}</span>
-        {place && <span className={styles.muted}>· {place}</span>}
+      <div className={changes.threadHeader}>
+        <span className={changes.threadKind}>
+          <Icon name={proposed ? 'list' : 'pullRequest'} size={15} />
+          {proposed ? `Suggested by ${agent}` : name}
+        </span>
+        {place && <span>· {place.toLowerCase()}</span>}
         {comment.outdated && <Badge tone="attention">Outdated: the code changed</Badge>}
       </div>
-      <CommentContent comment={comment} />
-    </div>
-  );
-}
-
-/**
- * A review thread that exists on GitHub, with the draft replies that go out with the next Submit.
- * A resolved thread without a draft reply shows as one line until it is opened. With
- * `onOpenFile`, the thread is away from its code: it names its lines, and starts as one
- * line also when it is open on GitHub. A thread with a new comment starts open.
- */
-export function HostThreadBlock({
-  thread,
-  onOpenFile,
-}: {
-  thread: HostReviewThread;
-  onOpenFile?: OpenFile;
-}) {
-  const { view, fresh } = useReviewState();
-  const replies = view.comments.filter(
-    (comment) => comment.replyTo === thread.id && comment.state === 'draft',
-  );
-  const first = thread.comments[0];
-  const away = onOpenFile !== undefined;
-  const line = thread.line ?? thread.originalLine ?? null;
-  const start = thread.line === null ? thread.originalStartLine : thread.startLine;
-  const range = line === null ? '' : `, ${lineLabel({ fromLine: start ?? null, toLine: line })}`;
-  const place = `on ${thread.path}${range.toLowerCase()}`;
-  const hasNew = thread.comments.some(({ id }) => fresh?.has(id));
-  // Until the owner chooses, a thread with a new comment is open.
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const opened = chosen ?? hasNew;
-  const folds = (thread.resolved || away) && replies.length === 0;
-  const folded = folds && !opened;
-  // Folded after it was open, the thread keeps the texts in its fields.
-  const [shown, setShown] = useState(!folded);
-  if (!folded && !shown) setShown(true);
-  return (
-    <div
-      className={styles.hostThread}
-      data-host-thread
-      data-resolved={thread.resolved}
-      role="group"
-      aria-label={away ? `Thread ${place}` : 'Thread on GitHub'}
-      data-part
-      data-part-self
-      tabIndex={-1}
-    >
-      {folds ? (
-        <button
-          type="button"
-          className={styles.threadToggle}
-          aria-expanded={!folded}
-          onClick={() => setChosen(!opened)}
-        >
-          {thread.resolved && <Badge tone="done">resolved</Badge>}
-          {thread.outdated && <Badge>outdated</Badge>}
-          {folded && hasNew && <Badge tone="attention">New</Badge>}
-          <span className={styles.author}>{first?.author.login}</span>
-          {away && <span className={styles.place}>{place}</span>}
-          <span className={styles.excerpt}>{folded && first?.body}</span>
-          <span>{plural(thread.comments.length, 'comment')}</span>
-          <Icon name={folded ? 'chevron' : 'up'} size={14} />
-        </button>
-      ) : (
-        <div className={styles.blockHeader}>
-          <span>{away ? place : 'On GitHub'}</span>
-          {thread.outdated && <Badge>outdated</Badge>}
-          {thread.resolved && <Badge tone="done">resolved</Badge>}
-        </div>
-      )}
-      {shown && (
-        <div hidden={folded}>
-          {thread.comments.map((comment) => (
-            <div key={comment.id} className={styles.hostComment}>
-              <span className={styles.author}>{comment.author.login}</span>{' '}
-              <NewMark id={comment.id} />
-              {comment.pending && <Badge>Not submitted</Badge>}
-              <Markdown breaks className={styles.text!} text={comment.body} />
-            </div>
-          ))}
-          {replies.map((reply) => (
-            <CommentBlock key={reply.id} comment={reply} />
-          ))}
-          {onOpenFile && <OpenThread thread={thread} onOpenFile={onOpenFile} />}
-          <Answer
-            about={{ kind: 'hostThread', id: thread.id }}
-            target={{ kind: 'thread', threadId: thread.id }}
-            // A thread that someone resolves while the owner writes stays open.
-            onOpen={() => setChosen(true)}
-          />
-        </div>
-      )}
-    </div>
+      <div className={changes.threadDetail}>
+        <CommentContent comment={comment} />
+      </div>
+    </section>
   );
 }
 

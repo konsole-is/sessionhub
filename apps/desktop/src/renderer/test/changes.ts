@@ -4,6 +4,7 @@ import type {
   ChangesView,
   DiffFile,
   Hunk,
+  ParamsOf,
   Thread,
   Workspace,
 } from '@sessionhub/protocol';
@@ -94,3 +95,37 @@ export const changesView = (patch: Partial<ChangesView> = {}): ChangesView => ({
   threads: [],
   ...patch,
 });
+
+/**
+ * Answers `changes.get` as the daemon does: a list of folders without files, then each folder
+ * alone. `before` runs before the files of a folder leave, so it can wait or throw.
+ */
+export const changesByFolder =
+  (
+    current: () => ChangesView,
+    before: (root: string, mode: 'summary' | 'details') => Promise<void> | void = () => {},
+  ) =>
+  async ({ mode, roots }: ParamsOf<'changes.get'>): Promise<ChangesView> => {
+    const view = current();
+    if (mode === 'folders')
+      return {
+        ...view,
+        workspaces: view.workspaces.map((folder) =>
+          folder.isGit
+            ? { ...folder, filesPending: true, base: null, baseRef: null, diff: [], changes: [] }
+            : folder,
+        ),
+      };
+    if (!roots) return view;
+    for (const root of roots) await before(root, mode ?? 'summary');
+    const workspaces = current()
+      .workspaces.filter(({ root }) => roots.includes(root))
+      .map(({ detailsPending, ...folder }): Workspace => {
+        if (!detailsPending) return folder;
+        if (mode === 'details') return { ...folder, detailsPending: false };
+        // Only the details know what landed.
+        const changes = folder.changes.map((item) => ({ ...item, kind: 'explained' as const }));
+        return { ...folder, changes, detailsPending };
+      });
+    return { sessionId: view.sessionId, workspaces, threads: [] };
+  };

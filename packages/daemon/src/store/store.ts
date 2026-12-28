@@ -42,6 +42,7 @@ import type {
   SuggestionRequest,
 } from '@sessionhub/protocol';
 import type { ProjectEvent, ProjectEventBody, ProjectState } from '../projects/project-events.ts';
+import type { ConcernMarks } from '../review-sessions/concerns.ts';
 import { json, type Database } from './db.ts';
 import { TableCache, type RowSource } from './table-cache.ts';
 
@@ -138,6 +139,11 @@ interface OpenQuestion {
 }
 
 /** A question of a session that a reply of the owner on the code host can answer. */
+export interface DiscussionWait {
+  sessionId: string;
+  stopped: boolean;
+}
+
 export interface AnswerableQuestion {
   askedAt: number;
   text: string;
@@ -170,6 +176,13 @@ export interface HostItemRecord {
 }
 
 /** The last CI result of one pull request. */
+/** What the session that owns an open pull request was told of its approvals. */
+export interface ToldReview {
+  approvalIds: string[];
+  /** Whether the code host counted the review as complete. */
+  approved: boolean;
+}
+
 export interface CiResultRecord {
   /** The item key of the pull request. */
   key: string;
@@ -249,6 +262,16 @@ export interface ReviewRecord {
   base: string;
   /** The commit of the owner's newest submitted review, or null before the first. */
   reviewedHead: string | null;
+  /**
+   * The merge base at that review, or null while it is unknown. While git lacks `reviewedHead`,
+   * it is the tip of the base branch at that review.
+   */
+  reviewedBase: string | null;
+  /**
+   * The id on the host of the newest review of the owner that `reviewedHead` covers, also one of
+   * only replies. Null before the first, and while sessionhub does not know it.
+   */
+  coveredReview: string | null;
   state: PullRequestStatus['state'];
   isOwn: boolean;
   proposedOnce: boolean;
@@ -265,6 +288,10 @@ export interface ReviewRecord {
   seenComments: string[];
   /** The ids of the comments on the host that a notification covered. */
   notifiedComments: string[];
+  /** When sessionhub found the pull request merged or closed. Null while it is open. */
+  endedAt: number | null;
+  /** What the owner decided about their concerns. */
+  concernMarks: ConcernMarks;
   createdAt: number;
 }
 
@@ -299,6 +326,8 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   notifiedHead: 'notified_head',
   base: 'base',
   reviewedHead: 'reviewed_head',
+  reviewedBase: 'reviewed_base',
+  coveredReview: 'covered_review',
   state: 'state',
   isOwn: 'is_own',
   proposedOnce: 'proposed_once',
@@ -311,6 +340,8 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   proposedReview: 'proposed_review',
   overall: 'overall',
   suggestions: 'suggestions',
+  endedAt: 'ended_at',
+  concernMarks: 'concern_marks',
   createdAt: 'created_at',
 };
 
@@ -348,6 +379,8 @@ function toReview(row: Row): ReviewRecord {
     notifiedHead: (row.notified_head as string | null) ?? (row.head as string),
     base: row.base as string,
     reviewedHead: (row.reviewed_head as string | null) ?? null,
+    reviewedBase: (row.reviewed_base as string | null) ?? null,
+    coveredReview: (row.covered_review as string | null) ?? null,
     state: row.state as PullRequestStatus['state'],
     isOwn: row.is_own === 1,
     proposedOnce: row.proposed_once === 1,
@@ -360,6 +393,8 @@ function toReview(row: Row): ReviewRecord {
     proposedReview: json<ProposedReview | null>(row.proposed_review, null),
     overall: json<ReviewOverall | null>(row.overall, null),
     suggestions: json<SuggestionRequest | null>(row.suggestions, null),
+    endedAt: (row.ended_at as number | null) ?? null,
+    concernMarks: json<ConcernMarks>(row.concern_marks, {}),
     createdAt: row.created_at as number,
   };
 }
@@ -405,7 +440,8 @@ function toReviewComment(row: Row): ReviewCommentRecord {
  * if it has them. Name the session columns as `s.<column>`.
  */
 const SESSION_ROWS = `SELECT s.*, r.slug AS review_slug, r.number AS review_number,
-  r.title AS review_title, r.author AS review_author, ps.project_id AS project_id
+  r.title AS review_title, r.author AS review_author, r.state AS review_state,
+  ps.project_id AS project_id
   FROM sessions s LEFT JOIN reviews r ON r.session_id = s.id
   LEFT JOIN project_sessions ps ON ps.session_id = s.id`;
 
@@ -462,6 +498,9 @@ function toSession(row: Row): SessionRecord {
             number: row.review_number as number,
             title: row.review_title as string,
             author: row.review_author as string,
+            ...(row.review_state === 'merged' || row.review_state === 'closed'
+              ? { ended: row.review_state }
+              : {}),
           } satisfies SessionReview)
         : null,
     projectId: str(row.project_id),
@@ -1218,6 +1257,7 @@ export class Store {
       'host_discussions',
       'host_alerts',
       'ci_results',
+      'told_reviews',
     ];
     const removes = tables.map((table) => this.db.prepare(`DELETE FROM ${table} WHERE key = ?`));
     this.transaction(() => {
@@ -1291,11 +1331,35 @@ export class Store {
     return skipped ? sends.all : sends.sent;
   }
 
-  /** The ref is a review thread, comment or review id, or "conflict". */
-  openDiscussion(key: string, ref: string, at: number): void {
+  /**
+   * Opens a discussion, or keeps an open one with the time it opened. The ref is a review
+   * thread, comment or review id, or "conflict". `waitsFor` is the session that owes the owner
+   * an answer, or null when it is the turn of the owner.
+   */
+  openDiscussion(key: string, ref: string, at: number, waitsFor: string | null = null): void {
     this.db
-      .prepare('INSERT OR IGNORE INTO host_discussions (key, ref, opened_at) VALUES (?, ?, ?)')
-      .run(key, ref, at);
+      .prepare(
+        `INSERT INTO host_discussions (key, ref, opened_at, waits_for) VALUES (?, ?, ?, ?)
+         ON CONFLICT (key, ref) DO UPDATE SET waits_for = excluded.waits_for, stopped = 0`,
+      )
+      .run(key, ref, at, waitsFor);
+  }
+
+  /** Changes whose turn it is in an open discussion. Does nothing when none is open. */
+  setDiscussionWait(key: string, ref: string, waitsFor: string | null, stopped = false): void {
+    this.db
+      .prepare('UPDATE host_discussions SET waits_for = ?, stopped = ? WHERE key = ? AND ref = ?')
+      .run(waitsFor, Number(stopped), key, ref);
+  }
+
+  /** Marks each discussion that waits for the session as stopped, and returns the item keys. */
+  stopDiscussionWaits(sessionId: string): string[] {
+    const rows = this.db
+      .prepare(
+        'UPDATE host_discussions SET stopped = 1 WHERE waits_for = ? AND stopped = 0 RETURNING key',
+      )
+      .all(sessionId) as Row[];
+    return [...new Set(rows.map((row) => row.key as string))];
   }
 
   hasDiscussion(key: string, ref: string): boolean {
@@ -1304,15 +1368,30 @@ export class Store {
 
   /** The time each open discussion started, by item key and then by ref. */
   hostDiscussions(): ReadonlyMap<string, ReadonlyMap<string, number>> {
-    return this.cache.read('host_discussions', 'hostDiscussions', () => {
-      const discussions = new Map<string, Map<string, number>>();
+    return this.discussions().open;
+  }
+
+  /**
+   * The session that owes the owner an answer in each open discussion, by item key and then by
+   * ref. `stopped` is true when its turn ended without the answer.
+   */
+  discussionWaits(): ReadonlyMap<string, ReadonlyMap<string, Readonly<DiscussionWait>>> {
+    return this.discussions().waits;
+  }
+
+  private discussions() {
+    return this.cache.read('host_discussions', 'discussions', () => {
+      const open = new Map<string, Map<string, number>>();
+      const waits = new Map<string, Map<string, DiscussionWait>>();
       for (const row of this.db.prepare('SELECT * FROM host_discussions').all() as Row[]) {
         const key = row.key as string;
-        const item = discussions.get(key) ?? new Map<string, number>();
-        item.set(row.ref as string, row.opened_at as number);
-        discussions.set(key, item);
+        const ref = row.ref as string;
+        open.set(key, (open.get(key) ?? new Map()).set(ref, row.opened_at as number));
+        if (row.waits_for === null) continue;
+        const wait = { sessionId: row.waits_for as string, stopped: row.stopped === 1 };
+        waits.set(key, (waits.get(key) ?? new Map()).set(ref, wait));
       }
-      return discussions;
+      return { open, waits };
     });
   }
 
@@ -1508,6 +1587,25 @@ export class Store {
   /** Forgets the CI result of the pull request `key`, so that the next one counts as new. */
   removeCiResult(key: string): void {
     this.db.prepare('DELETE FROM ci_results WHERE key = ?').run(key);
+  }
+
+  /** What the session of the pull request `key` knows of its review, or null when nothing is kept. */
+  toldReview(key: string): ToldReview | null {
+    const row = this.db.prepare('SELECT * FROM told_reviews WHERE key = ?').get(key) as
+      Row | undefined;
+    return row
+      ? { approvalIds: json<string[]>(row.approval_ids, []), approved: row.approved === 1 }
+      : null;
+  }
+
+  setToldReview(key: string, told: ToldReview | null): void {
+    if (!told) this.db.prepare('DELETE FROM told_reviews WHERE key = ?').run(key);
+    else
+      this.db
+        .prepare(
+          'INSERT OR REPLACE INTO told_reviews (key, approval_ids, approved) VALUES (?, ?, ?)',
+        )
+        .run(key, JSON.stringify(told.approvalIds), Number(told.approved));
   }
 
   dueCiResults(): CiResultRecord[] {

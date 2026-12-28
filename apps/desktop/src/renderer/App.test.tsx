@@ -2483,6 +2483,33 @@ describe('App push to talk', () => {
     await act(async () => {});
     expect(speech.speech.requestMicrophone).not.toHaveBeenCalled();
   });
+
+  it('dictates into the focused draft while Alt+V is held, and leaves the terminal alone', async () => {
+    const { speech, request } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => defaultConfig(),
+      'git.get': () => ({ items: [prItem(5)], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    await user.click(await screen.findByRole('button', { name: 'Comment on GitHub' }));
+    const draft = screen.getByRole('textbox', { name: 'Comment on GitHub' });
+    await user.type(draft, 'First');
+    expect(fireEvent.keyDown(draft, altV)).toBe(false);
+    await waitFor(() => expect(speech.speech.start).toHaveBeenCalled());
+    await act(async () => speech.ready());
+    await screen.findByText('Listening');
+    expect(fireEvent.keyDown(draft, { ...altV, repeat: true })).toBe(false);
+    expect(speech.speech.start).toHaveBeenCalledTimes(1);
+    fireEvent.keyUp(draft, { key: 'v', code: 'KeyV' });
+    expect(speech.speech.stop).toHaveBeenCalled();
+    act(() => speech.emit({ type: 'final', text: 'rename it' }));
+    expect(draft).toHaveValue('First rename it');
+    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    expect(callsOf(request, 'terminals.write')).toEqual([]);
+    expect(callsOf(request, 'git.reply')).toEqual([]);
+  });
 });
 
 describe('App alerts', () => {
@@ -3088,15 +3115,14 @@ describe('App alerts', () => {
         'notice-1',
       ),
     );
-    const sent = () => screen.findByRole('button', { name: /^Changes requested/ });
-    await waitFor(async () => expect(await sent()).toHaveAttribute('aria-current', 'true'));
+    expect(await screen.findByText('The loop has no limit.')).toBeVisible();
     expect(alerts.mark).not.toHaveBeenCalled();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: /^New review/ }));
+    await user.click(screen.getByRole('tab', { name: 'Everyone else' }));
     await user.click(screen.getByRole('tab', { name: 'Terminal' }));
-    await user.click(screen.getByRole('tab', { name: /^Reviews/ }));
-    expect(await screen.findByRole('button', { name: /^New review/ })).toHaveAttribute(
-      'aria-current',
+    await user.click(screen.getByRole('tab', { name: 'Reviews' }));
+    expect(await screen.findByRole('tab', { name: 'Everyone else' })).toHaveAttribute(
+      'aria-selected',
       'true',
     );
   });
@@ -5240,7 +5266,7 @@ describe('App: starting a session', () => {
     );
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
-    await user.click(await screen.findByRole('button', { name: /^Other comments/ }));
+    await user.click(await screen.findByRole('tab', { name: 'Everyone else' }));
     await chooseReview(bridge);
     await screen.findByText('Preparing the session');
     newComments = ['IC_1'];

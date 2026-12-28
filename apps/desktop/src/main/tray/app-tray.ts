@@ -44,7 +44,7 @@ const dotColors: Partial<Record<SessionState, Color>> = {
 };
 
 /** The dot of a state, as the sidebar shows it: a ring for a session that waits on other work. */
-function drawDot(state: SessionState): NativeImage {
+function drawDot(state: SessionState, done: boolean): NativeImage {
   const [red, green, blue] = dotColors[state] ?? [0x8d, 0x8d, 0x95];
   const size = 48;
   const pixels = Buffer.alloc(size * size * 4);
@@ -52,7 +52,9 @@ function drawDot(state: SessionState): NativeImage {
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const distance = Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2);
-      const alpha = cover(18 - distance) * (state === 'waiting' ? cover(distance - 10) : 1);
+      const alpha = done
+        ? Math.max(cover(14 - distance), 0.4 * cover(23 - distance))
+        : cover(18 - distance) * (state === 'waiting' ? cover(distance - 10) : 1);
       // The bitmap holds blue, green, red and alpha, with the colors multiplied by alpha.
       pixels.set(
         [blue * alpha, green * alpha, red * alpha, 255 * alpha].map(Math.round),
@@ -67,7 +69,7 @@ export class AppTray {
   private tray: Tray | null = null;
   private wanted = false;
   private shown = '';
-  private readonly dots = new Map<SessionState, NativeImage>();
+  private readonly dots = new Map<string, NativeImage>();
   private readonly actions: TrayActions;
   private view: TrayView;
 
@@ -118,15 +120,18 @@ export class AppTray {
     if (mac) this.tray.setTitle(waiting > 0 ? String(waiting) : '');
     this.tray.setToolTip(`sessionhub: ${summary}`);
     this.tray.setContextMenu(
-      Menu.buildFromTemplate(trayMenu(this.view, this.actions, (state) => this.dot(state))),
+      Menu.buildFromTemplate(
+        trayMenu(this.view, this.actions, (state, done) => this.dot(state, done)),
+      ),
     );
   }
 
-  private dot(state: SessionState): NativeImage {
-    const known = this.dots.get(state);
+  private dot(state: SessionState, done: boolean): NativeImage {
+    const key = done ? 'done' : state;
+    const known = this.dots.get(key);
     if (known) return known;
-    const dot = drawDot(state);
-    this.dots.set(state, dot);
+    const dot = drawDot(state, done);
+    this.dots.set(key, dot);
     return dot;
   }
 }

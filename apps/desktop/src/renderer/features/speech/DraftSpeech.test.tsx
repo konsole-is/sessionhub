@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
@@ -12,9 +12,14 @@ import { SpeechContext, useSpeechController } from './useSpeech.tsx';
 
 vi.mock('./recorder.ts', () => ({ openRecorder: vi.fn() }));
 
-function setup(post: () => Promise<null> = async () => null) {
+const altV = { key: 'v', code: 'KeyV', altKey: true };
+
+function setup(
+  post: () => Promise<null> = async () => null,
+  shortcuts: Record<string, string | null> = {},
+) {
   const { speech, request } = installBridge({
-    'config.get': () => defaultConfig(),
+    'config.get': () => ({ ...defaultConfig(), shortcuts }),
     'git.reply': post,
   });
   const close = vi.fn((done?: () => void) => done?.());
@@ -49,6 +54,7 @@ function setup(post: () => Promise<null> = async () => null) {
   const stop = () => user.click(screen.getByRole('button', { name: 'Stop listening' }));
   const finish = () => act(() => speech.emit({ type: 'final', text: 'um, hello' }));
   return {
+    speech: speech.speech,
     listen,
     stop,
     finish,
@@ -152,4 +158,55 @@ it('blocks dictation only in the pending Git comment and restores it for later e
   await s.stop();
   s.finish();
   expect(draft).toHaveValue('First next hello');
+});
+
+it('starts listening for the field that has the focus when the shortcut goes down', async () => {
+  const s = setup();
+  await s.user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
+  const draft = screen.getByRole('textbox', { name: 'Comment on GitHub' });
+  expect(fireEvent.keyDown(draft, altV)).toBe(false);
+  const controls = within(draft.closest<HTMLElement>('[data-composer]')!);
+  expect(controls.getByRole('button', { name: 'Stop listening' })).toBeInTheDocument();
+  await waitFor(() => expect(s.speech.start).toHaveBeenCalledTimes(1));
+});
+
+it('ignores the shortcut in a field while another field listens', async () => {
+  const s = setup();
+  await s.user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
+  await s.listen();
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Comment on GitHub' }), altV);
+  expect(s.speech.start).toHaveBeenCalledTimes(1);
+  expect(s.close).not.toHaveBeenCalled();
+  await s.stop();
+  s.finish();
+  expect(screen.getByRole('textbox', { name: 'Private' })).toHaveValue('hello');
+});
+
+it('does not listen on the shortcut while the comment is being sent', async () => {
+  const s = setup(() => new Promise(() => {}));
+  await s.user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
+  const draft = screen.getByRole('textbox', { name: 'Comment on GitHub' });
+  await s.user.type(draft, 'First{Enter}');
+  fireEvent.keyDown(draft, altV);
+  await act(async () => {});
+  expect(s.speech.requestMicrophone).not.toHaveBeenCalled();
+});
+
+it('leaves the key to the field when an input method composes', async () => {
+  const s = setup();
+  const draft = screen.getByRole('textbox', { name: 'Private' });
+  expect(fireEvent.keyDown(draft, { ...altV, isComposing: true })).toBe(true);
+  await act(async () => {});
+  expect(s.speech.requestMicrophone).not.toHaveBeenCalled();
+});
+
+it('follows a changed shortcut and names it on the microphone button', async () => {
+  const s = setup(undefined, { pushToTalk: 'Mod+Shift+M' });
+  await screen.findByTitle('Start listening (Ctrl Shift M)');
+  const draft = screen.getByRole('textbox', { name: 'Private' });
+  expect(fireEvent.keyDown(draft, altV)).toBe(true);
+  expect(s.speech.requestMicrophone).not.toHaveBeenCalled();
+  const changed = { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true };
+  expect(fireEvent.keyDown(draft, changed)).toBe(false);
+  await waitFor(() => expect(s.speech.start).toHaveBeenCalled());
 });

@@ -1112,23 +1112,12 @@ describe('ReviewService CI results', () => {
     expect(store.getSession('own')!.state).toBe('needs_you');
   });
 
-  it('says that no checks run on a merged pull request whose last read had running checks', async () => {
-    const { reviews, poll } = ciSetup();
-    await poll(ciRead(running, 'c3', 'MERGED'));
-    expect(reviews.ciRunning('own')).toBe(false);
-  });
-
   it('lists a pull request that merges while CI results are off for the cleanup of its logs', async () => {
     const { reviews, poll } = ciSetup(false);
     await poll(ciRead(failing));
     await poll(ciRead(failing, 'c3', 'MERGED'));
     expect(reviews.takeEndedCi()).toEqual([
-      {
-        sessionId: 'own',
-        ref: expect.objectContaining({ number: 5 }),
-        state: 'merged',
-        seenOpen: true,
-      },
+      { sessionId: 'own', ref: expect.objectContaining({ number: 5 }) },
     ]);
   });
 
@@ -1227,25 +1216,6 @@ describe('ReviewService CI results', () => {
     await poll(ciRead(failing));
     reviews.baselineCi();
     expect(store.ciResult(KEY)).toMatchObject({ commit: 'c3', outcome: 'failed', status: 'sent' });
-  });
-
-  it('says that checks run only while a check on the head commit of a pull request of the session runs', async () => {
-    const { reviews, poll } = ciSetup();
-    await poll(ciRead(running));
-    expect(reviews.ciRunning('own')).toBe(true);
-    expect(reviews.ciRunning('nobody')).toBe(false);
-    await poll(ciRead(passing));
-    expect(reviews.ciRunning('own')).toBe(false);
-  });
-
-  it('starts the hour of a waiting owning session again when its checks stop running', async () => {
-    const { store, poll } = ciSetup();
-    store.updateSession('own', { state: 'waiting', attention: 'CI on #5', waitingSince: 1000 });
-    await poll(ciRead(running));
-    expect(store.getSession('own')!.waitingSince).toBe(1000);
-    const before = Date.now();
-    await poll(ciRead(passing));
-    expect(store.getSession('own')!.waitingSince).toBeGreaterThanOrEqual(before);
   });
 });
 

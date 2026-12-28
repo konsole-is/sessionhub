@@ -79,7 +79,7 @@ export function stateOf(node: StateNode): PullRequestState {
 
 const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields}`;
 const page = 'pageInfo { hasNextPage endCursor }';
-const threadFields = `id isResolved isOutdated path line startLine originalLine originalStartLine diffSide
+const threadFields = `id isResolved resolvedBy { login } isOutdated path line startLine originalLine originalStartLine diffSide
   comments(first: 50) { ${page} nodes { ${commentFields} state } }
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
@@ -88,7 +88,7 @@ const fields = `
   body updatedAt mergeable ${userFields}
   baseRef { branchProtectionRule { requiredApprovingReviewCount }
     rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } }
-  latestOpinionatedReviews(first: 100) { nodes { state author { login } } }
+  latestOpinionatedReviews(first: 100) { nodes { id state author { login } } }
   commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
     __typename
     ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { slug } } }
@@ -172,6 +172,7 @@ interface PageInfo {
 export interface ThreadNode {
   id: string;
   isResolved: boolean;
+  resolvedBy?: { login: string } | null;
   isOutdated: boolean;
   path: string;
   line: number | null;
@@ -208,7 +209,9 @@ export interface PullRequestNode {
     branchProtectionRule: { requiredApprovingReviewCount: number | null } | null;
     rules?: { nodes: Array<{ parameters: { requiredApprovingReviewCount?: number } | null }> };
   } | null;
-  latestOpinionatedReviews?: { nodes: Array<{ state: string; author: UserNode | null }> };
+  latestOpinionatedReviews?: {
+    nodes: Array<{ id: string; state: string; author: UserNode | null }>;
+  };
   history?: {
     totalCount: number;
     nodes: Array<{
@@ -433,6 +436,7 @@ export function toSnapshot(
     originalLine: thread.originalLine ?? null,
     ...(thread.diffSide === 'LEFT' ? { oldSide: true } : {}),
     resolved: thread.isResolved,
+    ...(thread.resolvedBy === undefined ? {} : { resolvedBy: thread.resolvedBy?.login ?? null }),
     outdated: thread.isOutdated,
     comments: thread.comments.nodes.map(toComment),
     reviewId: thread.reviewOf?.nodes[0]?.pullRequestReview?.id ?? null,
@@ -441,22 +445,26 @@ export function toSnapshot(
   const history = node.history?.nodes ?? [];
   const closing = (node.closingIssuesReferences?.nodes ?? []).map((issue) => toLink(issue, true));
   const allReviews = node.reviews?.nodes ?? [];
+  const approvals = (node.latestOpinionatedReviews?.nodes ?? []).filter(
+    (review) => review.state === 'APPROVED',
+  );
   const ownReviews = allReviews.filter((review) => review.viewerDidAuthor === true);
   // GitHub makes a review of each direct reply. It has no text and starts no thread.
   const startsThread = new Set(threads.map((thread) => thread.reviewId));
   // Many direct replies can push an older review out of `ownReviews`.
   const everyOwn = new Map(
-    [...ownReviews, ...(node.ownReviews?.nodes ?? [])].map((review) => [review.id, review]),
+    [...allReviews, ...(node.ownReviews?.nodes ?? [])]
+      // The login of the query can be the one of an earlier account.
+      .filter((review) => review.viewerDidAuthor === true)
+      .map((review) => [review.id, review]),
   );
-  const viewerReviews = [...everyOwn.values()]
-    .filter(
-      (review) =>
-        review.state !== 'PENDING' &&
-        review.submittedAt &&
-        (review.state !== 'COMMENTED' || review.body.trim() !== '' || startsThread.has(review.id)),
-    )
+  const submitted = [...everyOwn.values()]
+    .filter((review) => review.state !== 'PENDING' && review.submittedAt)
     .map(toReview)
     .sort((a, b) => a.submittedAt - b.submittedAt);
+  const viewerReviews = submitted.filter(
+    ({ id, state, body }) => state !== 'commented' || body.trim() !== '' || startsThread.has(id),
+  );
   return {
     kind: 'pr',
     title: node.title,
@@ -481,9 +489,8 @@ export function toSnapshot(
       updatedAt: node.updatedAt ? Date.parse(node.updatedAt) : 0,
       body: node.body ?? '',
       reviewDecision,
-      approvals: (node.latestOpinionatedReviews?.nodes ?? []).filter(
-        (review) => review.state === 'APPROVED',
-      ).length,
+      approvals: approvals.length,
+      approvalIds: approvals.map((review) => review.id),
       requiredApprovals: requiredApprovals(node),
       mergeable:
         node.mergeable === 'MERGEABLE'
@@ -514,5 +521,6 @@ export function toSnapshot(
       threads,
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },
+    viewerReviewIds: submitted.map(({ id }) => id),
   };
 }

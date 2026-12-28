@@ -16,6 +16,7 @@ import {
   type Config,
   type Notifications,
 } from '@sessionhub/protocol';
+import * as geminiExit from '../src/agents/gemini-exit.ts';
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
@@ -919,6 +920,8 @@ describe('starting agents and typing to them', () => {
 
       it.each([
         "sh -c 'exec codex' agy",
+        'false && agy --server; codex',
+        'true || agy --server; codex',
         'outer() { { inner() { codex; }; }; agy --server; }; codex',
         'CODEX_HOME=~/agy codex',
         '(builtin exec -a agy codex)',
@@ -941,6 +944,8 @@ describe('starting agents and typing to them', () => {
         await setConfig({ agents: { codex: { command, resume: null } } });
         const { id } = await daemon.sessions.create({ cwd: repo, agent: 'codex' });
         await expectParentMessage(id);
+        await daemon.sessions.refreshAutoFixTargets([id]);
+        expect(daemon.sessions.canAutoFix(id)).toBe(true);
       });
 
       const failServerStart = ({ holdStderr = false, exitCode = 1 } = {}) => {
@@ -1044,30 +1049,47 @@ describe('starting agents and typing to them', () => {
         },
       );
 
-      it('archives a custom worktree when the profile only checks the agy server', async () => {
-        await useGeminiWorktree();
-        const command = 'agy server status >/dev/null; ' + fakeAgentCommand;
-        await setConfig({ agents: { work: { command, resume: null } }, defaultAgent: 'work' });
-        const { id, cwd } = await daemon.sessions.create({ cwd: repo });
-        expect(cwd).not.toBe(repo);
-        await launchArgs(id);
-        await daemon.sessions.archive(id, 'archive');
-        expect(existsSync(cwd)).toBe(false);
-      });
+      it.runIf(process.platform === 'linux').each([
+        ['gemini', 'stop', 'exec agy --server'],
+        ['gemini', 'archive', 'agy --server\nexit 0'],
+        ['gemini', 'restart', 'agy --server\nexit 0'],
+        ['work', 'stop', 'exec agy --server'],
+        ['work', 'archive', 'agy --server\nexit 0'],
+        ['work', 'restart', 'agy --server\nexit 0'],
+      ])(
+        'protects the worktree for profile %s when a wrapper starts agy before %s',
+        async (profile, first, script) => {
+          await useGeminiWorktree();
+          writeProgram(home, 'agy', 'echo indirect-ready\nread -r line');
+          writeProgram(home, 'start-custom', script);
+          await setConfig({ agents: { [profile]: { command: 'start-custom', resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent: profile });
+          expect(cwd).not.toBe(repo);
+          const [agent] = daemon.sessions.terminals(id);
+          await waitFor(() => daemon.host.buffer(agent!.id).includes('indirect-ready'));
+          if (first === 'stop')
+            await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+          if (first === 'archive')
+            await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
 
-      it('closes the Gemini exit watcher even if the terminal has not reported its exit at shutdown', async () => {
-        await useGemini();
-        const { id } = await daemon.sessions.create({ cwd: repo });
-        await launchArgs(id);
-        const terminal = daemon.sessions.agentTerminal(id)!;
-        const marker = join(paths.runtimeDir, 'shells', terminal.id + '.agy');
-        expect(existsSync(marker)).toBe(true);
-
-        daemon.host.removeAllListeners('exit');
-        client.close();
-        await daemon.stop();
-        expect(existsSync(marker)).toBe(false);
-      });
+      it.each(['work', 'gemini'])(
+        'archives a custom worktree when %s only checks the agy server',
+        async (agent) => {
+          await useGeminiWorktree();
+          const command = 'agy server status >/dev/null; ' + fakeAgentCommand;
+          await setConfig({ agents: { [agent]: { command, resume: null } }, defaultAgent: agent });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+          expect(cwd).not.toBe(repo);
+          await launchArgs(id);
+          await daemon.sessions.archive(id, 'archive');
+          expect(existsSync(cwd)).toBe(false);
+        },
+      );
 
       const resumeClaudeInShell = (id: string) =>
         client.request(
@@ -1116,6 +1138,30 @@ describe('starting agents and typing to them', () => {
           state: 'idle',
           geminiUnconfirmed: true,
         });
+      });
+
+      it('closes Gemini exit watchers before killing terminals and ignores a late exit', async ({
+        onTestFinished,
+      }) => {
+        await useGemini();
+        const watch = vi.spyOn(geminiExit, 'watchGeminiExit');
+        onTestFinished(() => watch.mockRestore());
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await launchArgs(id);
+        const [dir, terminalId, lateExit] = watch.mock.calls[0]!;
+        const marker = join(dir, terminalId + '.agy');
+        expect(existsSync(marker)).toBe(true);
+
+        const killAll = daemon.host.killAll.bind(daemon.host);
+        let markerAtKill: boolean | undefined;
+        vi.spyOn(daemon.host, 'killAll').mockImplementation(() => {
+          markerAtKill = existsSync(marker);
+          return killAll();
+        });
+        client.close();
+        await daemon.stop();
+        expect.soft(markerAtKill).toBe(false);
+        expect(lateExit).not.toThrow();
       });
 
       const failedGeminiReconnect = async () => {

@@ -52,6 +52,11 @@ export interface PullRequestSnapshot {
   /** The summary that the Overview and the Worktrees tab show. */
   status: PullRequestStatus;
   detail: PullRequestDetail;
+  /**
+   * The ids of every submitted review of the owner, oldest first. `detail.viewerReviews` leaves
+   * out the ones that hold nothing to show, such as a direct reply.
+   */
+  viewerReviewIds: string[];
 }
 
 /** What the daemon knows of an issue after a read. */

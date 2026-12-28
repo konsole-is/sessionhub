@@ -12,6 +12,7 @@ import type {
   SuggestionRequest,
   Thread,
   Workspace,
+  HostReviewThread,
 } from '@sessionhub/protocol';
 import {
   RpcError,
@@ -57,9 +58,17 @@ import {
 } from '../store/store.ts';
 import { newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
+import { concernsOf, isConcern, markOf, type ConcernMark } from './concerns.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import type { ProposalRow } from './proposals.ts';
-import { diffLinesRefusal, fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
+import {
+  diffLinesRefusal,
+  fileAt,
+  pinnedDiff,
+  pinnedDiffChanges,
+  reviewedBaseOf,
+  reviewRefs,
+} from './pinned-diff.ts';
 import { realPath } from '../fs/folders.ts';
 
 /** How long the fetch of a pull request may take before its start fails. */
@@ -116,9 +125,13 @@ export class ReviewSessionService {
   private readonly starting = new Map<string, Promise<Session>>();
   /** When a fetch of a commit of a review last failed, by "session id commit". */
   private readonly missing = new Map<string, number>();
+  /** The last answer of `changedSinceReview`, by session id, with the commits that it compared. */
+  private readonly sinceReview = new Map<string, { commits: string; files: string[] }>();
   /** The first post of each public reply whose answer from the host is unknown. */
   private readonly unsure = new Map<string, FirstPost>();
   private readonly finishedWrites = new Map<string, number>();
+  /** The number of the last write that resolved or reopened a thread, by session and thread id. */
+  private readonly resolveWrites = new Map<string, number>();
   /** What the apps last heard that each session waits for, by session id. */
   private readonly shownWaiting = new Map<string, string | null>();
 
@@ -289,6 +302,8 @@ export class ReviewSessionService {
               notifiedHead: fetched.head,
               base,
               reviewedHead: null,
+              reviewedBase: null,
+              coveredReview: null,
               proposedOnce: false,
               pendingReview: false,
               proposedReview: null,
@@ -299,6 +314,8 @@ export class ReviewSessionService {
               newSince: Date.now(),
               seenComments: [],
               notifiedComments: [],
+              endedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : null,
+              concernMarks: {},
               createdAt: Date.now(),
             });
           } catch (error) {
@@ -414,6 +431,7 @@ export class ReviewSessionService {
         : stoppedRequest(review.suggestions),
       host: review.hostData,
       newComments: newComments(review).map((comment) => comment.id),
+      concerns: concernsOf(review),
     };
   }
 
@@ -530,7 +548,8 @@ export class ReviewSessionService {
   /** What a review session waits for from the owner, in words, or null when nothing waits. */
   private waitingFor(sessionId: string): string | null {
     const review = this.store.review(sessionId);
-    const suggestions = this.waitingSuggestions(sessionId);
+    // Nothing can go out any more, so no suggestion waits for a decision.
+    const suggestions = review?.endedAt ? 0 : this.waitingSuggestions(sessionId);
     const comments = review ? newComments(review).filter(({ notifies }) => notifies).length : 0;
     const parts = [
       ...(suggestions > 0
@@ -661,20 +680,32 @@ export class ReviewSessionService {
   }
 
   /**
-   * The files that differ between the commit of the owner's newest review and the pinned head.
-   * Null before the first review, and when the main checkout lacks the commit. Call it only in
-   * a turn of the review.
+   * The files that the pull request changes in another way than at the commit of the owner's
+   * newest review. Null before the first review, and when the main checkout lacks the commit.
+   * Call it only in a turn of the review.
    */
   private async changedSinceReview(review: ReviewRecord): Promise<string[] | null> {
-    const { reviewedHead, head, mainCheckout } = review;
+    const { sessionId, reviewedHead, head, base, mainCheckout } = review;
     if (reviewedHead === null) return null;
-    if (reviewedHead === head) return [];
     if (!(await hasCommit(mainCheckout, reviewedHead))) return null;
-    await this.pinNow(review, reviewRefs(review.sessionId).reviewed, reviewedHead).catch(() => {});
+    await this.pinNow(review, reviewRefs(sessionId).reviewed, reviewedHead).catch(() => {});
+    const reviewedBase = await reviewedBaseOf(review);
+    if (reviewedBase === null) return null;
+    const commits = [reviewedBase, reviewedHead, base, head].join(' ');
+    const known = this.sinceReview.get(sessionId);
+    if (known?.commits === commits) return known.files;
+    let sure = true;
     try {
-      const files = await pinnedDiff(mainCheckout, reviewedHead, head);
-      // A rename since the review can be a delete and an add in the diff from the base.
-      return [...new Set(files.flatMap((file) => [file.path, file.oldPath ?? []].flat()))];
+      const files = [
+        ...(await pinnedDiffChanges(
+          mainCheckout,
+          { base: reviewedBase, head: reviewedHead },
+          { base, head },
+          () => (sure = false),
+        )),
+      ];
+      if (sure) this.sinceReview.set(sessionId, { commits, files });
+      return files;
     } catch {
       return null;
     }
@@ -715,6 +746,7 @@ export class ReviewSessionService {
     return this.inTurn(sessionId, async () => {
       const review = this.store.review(sessionId);
       if (review) await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
+      this.sinceReview.delete(sessionId);
     });
   }
 
@@ -886,13 +918,11 @@ export class ReviewSessionService {
           );
           // An app can report comments as seen while the reply is on its way.
           const { seenComments } = this.reviewOf(sessionId);
+          const answered = { ...thread, comments: withComment(thread.comments, comment) };
           this.store.updateReview(sessionId, {
-            seenComments: [
-              ...new Set([...seenComments, ...[...thread.comments, comment].map(({ id }) => id)]),
-            ],
-            hostThreads: hostThreads.map((each) =>
-              each === thread ? { ...each, comments: withComment(each.comments, comment) } : each,
-            ),
+            seenComments: [...new Set([...seenComments, ...answered.comments.map(({ id }) => id)])],
+            hostThreads: hostThreads.map((each) => (each === thread ? answered : each)),
+            ...this.marked(review, answered, 'waiting'),
           });
         } else {
           const answered =
@@ -921,6 +951,70 @@ export class ReviewSessionService {
         this.countWrite(sessionId);
       }
       this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /** The change that stores what the owner decided about the concern in `thread`. */
+  private marked(
+    { hostData: { viewer }, concernMarks }: ReviewRecord,
+    thread: HostReviewThread,
+    group: ConcernMark['group'],
+  ): Partial<ReviewRecord> {
+    if (viewer === null || !isConcern(thread, viewer)) return {};
+    return { concernMarks: { ...concernMarks, [thread.id]: markOf(thread, viewer, group) } };
+  }
+
+  /** Stores the decision of the owner about `thread`, whose comments they saw. */
+  private decided(review: ReviewRecord, thread: HostReviewThread, settled: boolean): void {
+    const { sessionId, hostThreads } = review;
+    const { seenComments } = this.reviewOf(sessionId);
+    this.store.updateReview(sessionId, {
+      hostThreads: hostThreads.map((each) => (each.id === thread.id ? thread : each)),
+      seenComments: [...new Set([...seenComments, ...thread.comments.map(({ id }) => id)])],
+      ...this.marked(review, thread, settled ? 'settled' : 'waiting'),
+    });
+    this.notifier.changed('reviews', sessionId);
+  }
+
+  /** Resolves or reopens a thread on the host, as `reviews.resolveThread` says. */
+  resolveThread({
+    sessionId,
+    threadId,
+    resolved,
+  }: ParamsOf<'reviews.resolveThread'>): Promise<ResultOf<'reviews.resolveThread'>> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      const thread = review.hostThreads.find((each) => each.id === threadId);
+      if (!thread) throw new RpcError(`the review has no host thread ${threadId}`, 'invalid');
+      const ref = this.hosts.parseUrl(review.url);
+      const host = ref ? this.hosts.get(ref) : null;
+      if (!host)
+        throw new RpcError(`sessionhub cannot reach the host of ${review.url}`, 'unavailable');
+      try {
+        await host.setResolved(threadId, resolved);
+        const resolvedBy = resolved ? (review.hostData.viewer ?? host.viewer()) : null;
+        this.decided(review, { ...thread, resolved, resolvedBy }, resolved);
+        this.resolveWrites.set(`${sessionId} ${threadId}`, this.writes(sessionId) + 1);
+      } finally {
+        this.countWrite(sessionId);
+      }
+      return null;
+    });
+  }
+
+  /** Settles or opens a concern in sessionhub only, as `reviews.settle` says. */
+  settle({
+    sessionId,
+    id,
+    settled,
+  }: ParamsOf<'reviews.settle'>): Promise<ResultOf<'reviews.settle'>> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      const thread = review.hostThreads.find((each) => each.id === id);
+      if (!thread || !isConcern(thread, review.hostData.viewer))
+        throw new RpcError(`the review has no concern ${id}`, 'invalid');
+      this.decided(review, thread, settled);
       return null;
     });
   }
@@ -1227,24 +1321,26 @@ export class ReviewSessionService {
     for (const comment of this.store.reviewComments(sessionId))
       if (comment.rejectedFrom !== null)
         this.store.updateReviewComment(comment.id, { rejectedFrom: null });
+    const text = typeof body === 'string' && body.trim() !== '';
     const discussion = this.store.discussionAbout(sessionId, { kind: 'overall' });
     // Without a text on the host, no page would show the discussion of it.
-    if (discussion && typeof body === 'string' && body.trim())
+    if (discussion && text)
       this.store.updateThread(discussion.id, { about: { kind: 'hostReview', id: reviewId } });
+    const repliesOnly =
+      event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     // A turn of the agent can open or close the request while the host takes the review.
     const { suggestions } = this.reviewOf(sessionId);
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
+      reviewedBase: review.base,
+      coveredReview: reviewId,
       pendingReview: false,
       proposedReview: null,
       overall: null,
       suggestions: suggestions?.state === 'asked' ? suggestions : null,
     });
     this.notifier.changed('reviews', sessionId);
-    const text = typeof body === 'string' && body.trim() !== '';
-    const repliesOnly =
-      event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     return { submitted: drafts.length, reviewId: repliesOnly ? null : reviewId };
   }
 
@@ -1263,11 +1359,17 @@ export class ReviewSessionService {
   }
 
   /**
-   * How many Submits and public replies of the review session `sessionId` ended since the daemon
-   * started. A read of the host from before this count changed can be older than what they stored.
+   * How many Submits, public replies and changed threads of the review session `sessionId` ended
+   * since the daemon started. A read of the host from before this count changed can be older than
+   * what they stored.
    */
   writes(sessionId: string): number {
     return this.finishedWrites.get(sessionId) ?? 0;
+  }
+
+  /** Whether sessionhub resolved or reopened the thread after `writes` had the value `count`. */
+  resolvedSince(sessionId: string, threadId: string, count: number): boolean {
+    return (this.resolveWrites.get(`${sessionId} ${threadId}`) ?? 0) > count;
   }
 
   /**

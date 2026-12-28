@@ -131,7 +131,7 @@ export class GeminiQueue {
     return this.store.value('gemini-question:' + sessionId) ?? sessionId;
   }
 
-  private confirmAnswer(sessionId: string, message: Message) {
+  private sessionAwaitingAnswer(sessionId: string, message: Message) {
     const session = this.store.getSession(sessionId);
     if (
       session?.state !== 'needs_you' ||
@@ -140,6 +140,12 @@ export class GeminiQueue {
       this.questionId(sessionId) !== message.questionId
     )
       return;
+    return session;
+  }
+
+  private confirmAnswer(sessionId: string, message: Message) {
+    const session = this.sessionAwaitingAnswer(sessionId, message);
+    if (!session) return;
     this.store.updateSession(sessionId, {
       state: session.needsReopen ? 'idle' : 'working',
       attention: null,
@@ -581,6 +587,14 @@ export class GeminiQueue {
       let sent = !!receipt;
       if (!sent) {
         if (attempted && !expected) return;
+        if (attempted && !message.transcript) {
+          this.store.addActivity(
+            sessionId,
+            'Sessionhub could not identify the original Gemini transcript, so it did not resend the message. Check the conversation.',
+            'attention',
+          );
+          return;
+        }
         if (this.awaitingRefresh(message)) return;
         const prompt = options?.pendingPrompt?.();
         if (prompt) {
@@ -611,6 +625,7 @@ export class GeminiQueue {
             if (
               this.expired(message) ||
               signal.aborted ||
+              (message.questionId && !this.sessionAwaitingAnswer(sessionId, message)) ||
               options?.ready?.() === false ||
               options?.canSubmit?.() === false
             )
@@ -718,7 +733,11 @@ export class GeminiQueue {
             this.recordReceipt(message.comment.id, request, deliveredAt);
           if (!listener && message.comment?.pending && pending())
             this.confirmComment?.(message.comment.id, message.comment.pending);
-          else options?.onSubmitted?.();
+          else if (!listener && comment?.discussion && comment.id < 0) {
+            const { key, ref } = comment.discussion;
+            if (this.canRetryComment(sessionId, comment))
+              this.store.setDiscussionWait(key, ref, sessionId);
+          } else options?.onSubmitted?.();
         } else if (local && !listener && this.store.getThread(local.id)?.sessionId === sessionId) {
           this.store.keepUnsentComment(local.id, local.body);
         } else if (attempted && feedback) {

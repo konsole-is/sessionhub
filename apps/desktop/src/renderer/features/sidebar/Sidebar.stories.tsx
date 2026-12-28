@@ -71,6 +71,7 @@ const sessions: Session[] = [
       number: 88,
       title: 'feat: dark theme tokens',
       author: 'kim',
+      ended: 'merged',
     },
   }),
 ];
@@ -152,8 +153,8 @@ export const LongText: Story = {
         title: 'Shared multi-user sessions with one plan that every agent reads',
         state: 'needs_you',
         attention:
-          "Waited an hour on Sub-session for #194 (pull request 216), and Copilot's review of it, without news",
-        attentionKind: 'overdue',
+          "Merge the pull request of the sub-session for #194 (#216), now that Copilot's review of it is clean?",
+        attentionKind: 'question',
         createdAt: 1,
       }),
       session({

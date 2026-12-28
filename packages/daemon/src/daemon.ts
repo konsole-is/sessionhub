@@ -82,7 +82,13 @@ import { geminiAvailability, geminiSearchPath, geminiSetup } from './install/gem
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
-import { changesChanged, gitChanged, Notifier, overviewChanged } from './notifier.ts';
+import {
+  changesChanged,
+  gitChanged,
+  Notifier,
+  overviewChanged,
+  reviewedChanged,
+} from './notifier.ts';
 import { readProcesses, type ProcessRow } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
@@ -104,8 +110,6 @@ async function processesByPid(): Promise<Map<number, ProcessRow>> {
 
 /** How often the daemon reads hook events that hooks spooled while it was busy. */
 const SPOOL_DRAIN_MS = 30_000;
-/** How often the daemon looks for waits on outside work that ran out. */
-const WAIT_CHECK_MS = 60_000;
 /** How often the daemon looks for agents that did not report after their start. */
 const START_CHECK_MS = 10_000;
 /** How often to look for permission requests that the owner answered in the terminal. */
@@ -197,8 +201,6 @@ export class Daemon {
   private resuming: Promise<void> = Promise.resolve();
   private spoolTimer: NodeJS.Timeout | null = null;
   private drainingSpool = false;
-  /** Looks once a minute for waits on outside work that ran out. */
-  private waitTimer: NodeJS.Timeout | null = null;
   private startTimer: NodeJS.Timeout | null = null;
   private answerTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
@@ -518,16 +520,6 @@ export class Daemon {
     this.resuming = this.sessions.resumeAfterStart(interrupted);
     this.spoolTimer = setInterval(() => void this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
-    // While sessionhub watches CI for the session, a long CI run is no reason to ask the owner.
-    this.waitTimer = setInterval(
-      () =>
-        this.sessions.expireWaits(
-          Date.now(),
-          (id) => this.config.reviews.ciResults && this.reviews.ciRunning(id),
-        ),
-      WAIT_CHECK_MS,
-    );
-    this.waitTimer.unref();
     this.startTimer = setInterval(
       () => void this.sessions.expireStarts(Date.now()),
       START_CHECK_MS,
@@ -563,7 +555,7 @@ export class Daemon {
         const key = JSON.stringify([attentionKind, attention, attentionOptions]);
         prompts.set(key, attentionKind === 'permission' ? null : (attention ?? ''));
       }
-      // A session whose wait is overdue can also have an agent that did not report.
+      // A session can have a prompt and also an agent that did not report.
       this.prompts.set(id, new Set([...(this.prompts.get(id) ?? []), ...prompts.keys()]));
       if (!previous || !this.config.reviews.notifications.enabled) continue;
       const before = previous.get(id);
@@ -608,7 +600,6 @@ export class Daemon {
       try {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
-        if (this.waitTimer) clearInterval(this.waitTimer);
         if (this.startTimer) clearInterval(this.startTimer);
         if (this.answerTimer) clearInterval(this.answerTimer);
         this.themes.stop();
@@ -764,7 +755,7 @@ export class Daemon {
         return;
       }
     }
-    const { saved, needsIdle } = recoverGeminiReplies(
+    const { saved, needsIdle, answeredPrivate } = recoverGeminiReplies(
       this.store,
       session,
       idle && typeof trigger !== 'number',
@@ -772,6 +763,7 @@ export class Daemon {
       typeof trigger === 'number' ? trigger : undefined,
       maxBytes,
     );
+    for (const threadId of answeredPrivate) this.threads.privateReplyRecovered(threadId);
     if (needsIdle) this.pendingGeminiReplies.set(id, snapshot);
     else this.pendingGeminiReplies.delete(id);
     if (saved) {
@@ -820,6 +812,8 @@ export class Daemon {
       if (!gemini) return null;
       const { session } = gemini;
       if (event.event !== 'Stop') {
+        if (gemini.turn?.prompt?.at === event.at)
+          this.threads.promptStarted(session.id, gemini.turn.prompt.text);
         await this.seeMainCheckout(session, arrivedAt);
         if (!gemini.takeInstructions()) return null;
         return injectGeminiInstructions(
@@ -831,6 +825,7 @@ export class Daemon {
         return null;
       }
       if (!gemini.turn) {
+        this.threads.turnEnded(session.id);
         this.projects.discussionEnded(session.id);
         this.reviewSessions.turnEnded(session.id, true);
         this.checkoutWatch.turnEnded(session.id);
@@ -950,6 +945,7 @@ export class Daemon {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
+        this.threads.turnEnded(session.id);
         return null;
       }
       if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
@@ -1055,17 +1051,23 @@ export class Daemon {
         this.toolTurns.set(session.id, turn);
       }
     }
-    if (session && event.event === 'UserPromptSubmit')
+    if (session && event.event === 'UserPromptSubmit') {
       this.reviewSessions.promptStarted(session.id, event.payload.prompt);
+      this.threads.promptStarted(session.id, event.payload.prompt);
+    }
     if (
       session &&
       (event.event === 'Interrupt' ||
         event.event === 'SessionEnd' ||
         (event.event === 'SessionStart' && event.payload.source !== 'compact'))
-    )
+    ) {
       this.reviewSessions.turnEnded(session.id, true);
-    if (session && spooled && event.event === 'Stop')
+      this.threads.turnEnded(session.id);
+    }
+    if (session && spooled && event.event === 'Stop') {
       this.reviewSessions.turnEnded(session.id, false);
+      this.threads.turnEnded(session.id);
+    }
     if (spooled && session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
       this.mcp.clearArtifactFollowUp(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
@@ -1188,7 +1190,11 @@ export class Daemon {
       ),
       'worktrees.remove': ({ sessionId, path }) =>
         this.worktrees.remove(this.sessions.get(sessionId), path),
-      'changes.get': ({ sessionId, mode }) => this.changes.view(this.sessions.get(sessionId), mode),
+      'changes.get': ({ sessionId, mode, roots }) => {
+        const session = this.sessions.get(sessionId);
+        if (roots && mode !== 'folders') return this.changes.folders(session, roots, mode);
+        return this.changes.view(session, mode);
+      },
       'changes.patch': ({ sessionId, root, path, version }) =>
         this.changes.patch(this.sessions.get(sessionId), root, path, version),
       'git.waiting': ({ keys }) =>
@@ -1260,7 +1266,7 @@ export class Daemon {
       ),
       'files.setReviewed': async (params) => {
         await this.reviewSessions.setReviewed(params);
-        changesChanged(this.notifier, this.store, params.sessionId);
+        reviewedChanged(this.notifier, this.store, params.sessionId, params.root);
         return null;
       },
       'threads.create': (params) => this.threads.create(params),
@@ -1283,6 +1289,8 @@ export class Daemon {
       'reviews.readCommitFile': ({ sessionId, path, commit }) =>
         this.reviewSessions.readCommitFile(sessionId, path, commit),
       'reviews.reply': (params) => this.reviewSessions.reply(params),
+      'reviews.resolveThread': (params) => this.reviewSessions.resolveThread(params),
+      'reviews.settle': (params) => this.reviewSessions.settle(params),
       'reviews.newComments': ({ sessionIds }) => this.reviewSessions.newComments(sessionIds),
       'reviews.markSeen': ({ sessionId, ids }) => this.reviewSessions.markSeen(sessionId, ids),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),

@@ -9,6 +9,7 @@ import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon } from '@sessionhub/protocol/node';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
+import { waitTimeout } from '../../../../test/timeouts.ts';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { RateLimitError } from '../hosts/code-host.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
@@ -1350,13 +1351,24 @@ for (const [shell, rc, setup] of [
       expect(a.args.slice(0, 3)).toEqual(['--account', 'local', '--server']);
       await a.status('a');
       expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
-      daemon.host.write(a.terminal.id, 'quit\r');
-      await waitFor(() => !daemon.sessions.agentRunning(a.id));
-      daemon.host.write(a.terminal.id, 'cat\r');
-      await waitFor(() => daemon.sessions.agentRunning(a.id));
+      const { host } = daemon;
+      const { id } = a.terminal;
+      const expectBusy = (busy: boolean) =>
+        vi.waitFor(
+          async () => {
+            await host.refreshForeground();
+            expect(host.runsJob(id), host.buffer(id)).toBe(busy);
+          },
+          { timeout: waitTimeout },
+        );
+      host.write(id, 'quit\r');
+      await expectBusy(false);
+      host.write(id, 'cat\r');
+      await expectBusy(true);
       await a.status('a');
       expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
     },
+    2 * waitTimeout,
   );
 }
 
@@ -2250,6 +2262,60 @@ it.each(['terminal', 'saved prompt'])(
     else expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(true);
     await a.status('a', { agent_state: 'working' });
     expect(a.session()).toMatchObject({ state: 'working', done: null });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'starts a turn only after a confirmed follow-up between Stop and idle without hooks',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    await stop('a');
+
+    const id = crypto.randomUUID();
+    const onAccepted = vi.fn();
+    const delivery = {
+      id,
+      program: 'agy',
+      cwd: cwd(),
+      env: shellEnv,
+      conversationId: 'a',
+      transcriptPath: join(home, 'a.jsonl'),
+      text: labelled('Follow up', { from: 'owner', purpose: 'comment' }, null, id),
+      onAccepted,
+    };
+    const gemini = daemon.sessions.gemini;
+    expect(await gemini.deliver({ ...delivery, signal: AbortSignal.abort() })).toBe(false);
+    expect(onAccepted).not.toHaveBeenCalled();
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+
+    expect(await gemini.deliver(delivery)).toBe(true);
+    expect(onAccepted).toHaveBeenCalledOnce();
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session()).toMatchObject({ state: 'working', done: null });
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Where next?' });
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Where next?' });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'keeps the current report when a follow-up is accepted before Stop',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    const sent = await daemon.sessions.deliverToAgent(a.id, 'Follow up', {
+      label: { from: 'owner', purpose: 'comment' },
+    });
+    expect(sent).toBe(true);
+    await stop('a');
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
   },
 );
 
@@ -3517,6 +3583,46 @@ async function askWhichBranch() {
   });
   await stop('a');
 }
+
+it('keeps the question and draft when the terminal rejects Enter', async () => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  daemon.sessions.ownerTypes(a.terminal.id, 'Use release');
+  vi.spyOn(daemon.host, 'write').mockImplementationOnce(() => {
+    throw new Error('Write failed');
+  });
+  const submit = () => daemon.sessions.ownerTypes(a.terminal.id, '\r');
+  expect(submit).toThrow('Write failed');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+  submit();
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+});
+
+it.skipIf(process.platform === 'win32')(
+  'does not retry an uncertain choice after a typed answer and before the next status',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    writeFileSync(join(home, 'a.jsonl'), '');
+    const queue = daemon.sessions.geminiMessages;
+    const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValue(false);
+    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    await queue.settle();
+    const { id } = queue.pending(a.id)!;
+
+    daemon.sessions.ownerTypes(a.terminal.id, 'Use release');
+    expect(a.session().attention).toBe('Which branch?');
+    daemon.sessions.ownerTypes(a.terminal.id, '\r');
+    queue.retry(a.id, id);
+    await queue.settle();
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(queue.pending(a.id)).toBeUndefined();
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
 
 it.skipIf(process.platform === 'win32')(
   'clears a saved Gemini question without an ID for an answer accepted after detach',
@@ -5385,6 +5491,23 @@ it('restores a withdrawn answer across a large tool result when the canceled pro
   expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
 });
 
+it('returns a review discussion to the owner on cancellation until Gemini starts the tagged request again', async () => {
+  const a = await start();
+  await a.status('a');
+  const { text, threadId } = pendingGeminiComment(a.id, true, true);
+  const review = daemon.store.getThread(threadId)!.host!;
+  const key = daemon.reviews.keyOf(review.prUrl)!;
+  daemon.store.openDiscussion(key, review.threadId, 1, a.id);
+  const stopped = () => daemon.store.discussionWaits().get(key)?.get(review.threadId)?.stopped;
+  await hook('a', 'PreInvocation', { lastUserInput: text });
+  await stop('a', { terminationReason: 'USER_CANCELED' });
+  expect(stopped()).toBe(true);
+  await invoke('a');
+  expect(stopped()).toBe(true);
+  await hook('a', 'PreInvocation', { lastUserInput: text });
+  expect(stopped()).toBe(false);
+});
+
 it('recovers a private Gemini answer on the same transcript without a Stop hook', async () => {
   const config = await rpc.request('config.get', {});
   await rpc.request('config.set', {
@@ -5416,6 +5539,8 @@ it('recovers a private Gemini answer on the same transcript without a Stop hook'
       fix: false,
     });
     const request = thread.messages.find((m) => m.author === 'you')!;
+    const discussion = () => daemon.reviews.gitView(a.id).items.find((item) => item.url === url)!;
+    expect(discussion().withAgent).toMatchObject([{ id: 'IC_1' }]);
     await a.status('a', { agent_state: 'working' });
     expect(daemon.store.getMessage(request.id)?.privateReplyPending).toBe(true);
     await a.status('a');
@@ -5424,6 +5549,10 @@ it('recovers a private Gemini answer on the same transcript without a Stop hook'
       daemon.store.getThread(thread.id)!.messages.filter((m) => m.author === 'agent'),
     ).toMatchObject([{ body: 'Final answer.', requestId: request.id, privateReplyPending: false }]);
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+    expect(discussion().withAgent).toEqual([]);
+    expect(discussion().waiting).toContainEqual(expect.objectContaining({ id: 'IC_1' }));
+    await daemon.threads.agentReply(a.id, -request.id, 'All done.', true);
+    expect(daemon.store.hasDiscussion(daemon.reviews.keyOf(url)!, 'IC_1')).toBe(false);
     expect(host.writes).toEqual([]);
   } finally {
     deliver.mockRestore();

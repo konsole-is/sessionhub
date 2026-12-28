@@ -58,6 +58,48 @@ describe('hooks and reports of agents', () => {
     );
   });
 
+  it('gives a private message back to the owner when the turn ends without a reply', async () => {
+    await daemon.stop();
+    await startDaemon({ hosts: new HostRegistry([new FakeCodeHost()]) });
+    const { session } = await startSession();
+    const url = 'https://github.com/acme/widgets/pull/2';
+    const key = 'github:acme/widgets#2';
+    const read = prRead();
+    const id = read.detail.comments.at(-1)!.id;
+    daemon.store.addArtifact(session.id, { kind: 'pr', title: '#2', url });
+    daemon.store.saveHostItem(key, {
+      kind: 'pr',
+      title: read.title,
+      detail: read.detail,
+      fetchedAt: Date.now(),
+      final: false,
+    });
+    const env = { sessionEnv: session.id };
+    const hook = (event: string, payload = {}) =>
+      client.request('hooks.event', hookEvent(event, payload, env));
+    const turn = async () => {
+      const item = (await client.request('git.get', { sessionId: session.id })).items[0]!;
+      const has = (entries: Array<{ id: string }> = []) => entries.some((e) => e.id === id);
+      return { owner: has(item.waiting), agent: has(item.withAgent) };
+    };
+    await hook('UserPromptSubmit', { prompt: 'Ship' });
+    const thread = await client.request('git.ask', {
+      key,
+      sessionId: session.id,
+      entry: { kind: 'comment', id },
+      body: 'Merge it.',
+      fix: false,
+    });
+    expect(await turn()).toEqual({ owner: false, agent: true });
+    await hook('Stop', { stop_hook_active: true });
+    expect(await turn()).toEqual({ owner: true, agent: false });
+    const prompt = `[sessionhub comment -${thread.messages.at(-1)!.id} · ${url} comment]\nMerge it.`;
+    await hook('UserPromptSubmit', { prompt });
+    expect(await turn()).toEqual({ owner: false, agent: true });
+    await hook('Interrupt');
+    expect(await turn()).toEqual({ owner: true, agent: false });
+  });
+
   it('keeps command arguments out of permission alerts and sends one per pending call', async () => {
     const { session } = await startSession();
     const alerts: SessionAlert[] = [];
@@ -233,12 +275,11 @@ describe('hooks and reports of agents', () => {
       await client.request('sessions.list', {});
     };
     await change({ state: 'needs_you', attentionKind: 'review', attention: 'New comment' });
-    await change({ attentionKind: 'overdue', attention: 'Waited an hour' });
-    await change({ title: 'Renamed' });
     await change({ attentionKind: 'question', attention: 'Push?' });
+    await change({ title: 'Renamed' });
     await change({ state: 'working', attention: null });
     await change({ state: 'needs_you', attentionKind: 'question', attention: 'Push?' });
-    expect(prompts).toEqual(['Waited an hour', 'Push?', 'Push?']);
+    expect(prompts).toEqual(['Push?', 'Push?']);
   });
 
   it('does not replay a prompt that arrived with notifications disabled', async () => {
@@ -533,7 +574,7 @@ describe('hooks and reports of agents', () => {
       };
       await review(1, 'Check the timeout.');
       expect(output()).not.toContain('[sessionhub checks');
-      expect(daemon.reviews.ciRunning(session.id)).toBe(true);
+      expect(daemon.store.ciResult('github:acme/widgets#5')).toBeNull();
       const finish = async () => {
         read.detail.checks[1]!.state = 'passed';
         await refresh();
@@ -1326,30 +1367,6 @@ describe('hooks and reports of agents', () => {
       expect((await shown(session.id)).attentionKind).toBe('startup');
     });
 
-    it('alerts once about a start while a wait is overdue, and keeps the reminder', async () => {
-      const alerts: SessionAlert[] = [];
-      client.on('session.alert', (alert) => alerts.push(alert));
-      const session = await start(fakeClaude(home));
-      const overdue = {
-        state: 'needs_you',
-        attention: 'Waited an hour on CI',
-        attentionKind: 'overdue',
-      } as const;
-      daemon.store.updateSession(session.id, overdue);
-      daemon.notifier.changed('sessions');
-      await timeRunsOut(session.id);
-      expect(await shown(session.id)).toMatchObject(overdue);
-      await vi.waitFor(() => expect(alerts).toHaveLength(2));
-      const passes = vi.spyOn(daemon.sessions, 'overdueStarts');
-      daemon.notifier.changed('sessions');
-      await vi.waitFor(() => expect(passes).toHaveBeenCalled());
-      await shown(session.id);
-      expect(alerts.map(({ body }) => body)).toEqual([
-        'Waited an hour on CI',
-        expect.stringContaining('trust prompt'),
-      ]);
-    });
-
     it('alerts about the start, not about a dialog of the agent before it', async () => {
       const alerts: SessionAlert[] = [];
       client.on('session.alert', (alert) => alerts.push(alert));
@@ -1634,10 +1651,13 @@ describe('hooks and reports of agents', () => {
 
   it('offers the Changes list and reads a selected patch from its version', async () => {
     const hello = await client.request('hello', { client: 'test' });
-    expect(hello.features).toContain('changes-summary');
+    expect(hello.features).toEqual(expect.arrayContaining(['changes-summary', 'changes-folders']));
     const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
     writeFileSync(join(repo, 'notes.md'), '# Notes\n');
-    const view = await client.request('changes.get', { sessionId, mode: 'summary' });
+    const list = await client.request('changes.get', { sessionId, mode: 'folders' });
+    expect(list.workspaces).toMatchObject([{ filesPending: true, diff: [] }]);
+    const roots = [list.workspaces[0]!.root];
+    const view = await client.request('changes.get', { sessionId, mode: 'summary', roots });
     const workspace = view.workspaces[0]!;
     const summary = workspace.diff.find((file) => file.path === 'notes.md')!;
     expect(summary).toMatchObject({ additions: 1, hunks: [], patchVersion: expect.any(String) });

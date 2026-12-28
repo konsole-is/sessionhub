@@ -189,13 +189,43 @@ const answered: View = reviewView({
       outdated: true,
       comments: [hostComment({ id: 'c3', author: by('owner'), body: 'Name the constant.' })],
     }),
+    hostThread({
+      id: 'T4',
+      reviewId: 'PRR_1',
+      startLine: 20,
+      line: 22,
+      resolved: true,
+      resolvedBy: 'dana',
+      comments: [
+        hostComment({
+          id: 'c4',
+          author: by('owner'),
+          body: 'The wait between two tries is fixed. If ten workers fail at the same time, they all try again at the same time. Please add a random part to it, and keep the total below the lease time.',
+        }),
+        hostComment({ id: 'c5', body: 'Done, up to 10 percent.' }),
+      ],
+    }),
     hostThread({ id: 'T3', reviewId: 'R_9', originalLine: 20 }),
+  ],
+  concerns: [
+    { id: 'T1', kind: 'thread', group: 'needs_you' },
+    { id: 'T2', kind: 'thread', group: 'waiting' },
+    { id: 'T4', kind: 'thread', group: 'settled' },
   ],
 });
 
-/** A review that went out: one comment with an answer, and one on code that changed. */
-export const Sent: Story = {
+/** Whose turn each concern is. Open one to read its thread and answer it. */
+export const Concerns: Story = { parameters: { bridge: bridgeFor(answered) } };
+
+/** A concern that needs the owner, open. */
+export const OpenConcern: Story = {
   args: { asked: { kind: 'sent', id: 'PRR_1' } },
+  parameters: { bridge: bridgeFor(answered) },
+};
+
+/** The reviews that went out. The asked one is open, because none of its concerns needs the owner. */
+export const Sent: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_2' } },
   parameters: { bridge: bridgeFor(answered) },
 };
 
@@ -205,7 +235,7 @@ export const Others: Story = {
   parameters: { bridge: bridgeFor(answered) },
 };
 
-/** Comments that arrived since the last visit: the counts in the list, and the marks. */
+/** Comments that arrived since the last visit: the count in the tab, and the marks. */
 export const NewComments: Story = {
   args: { asked: { kind: 'others' } },
   parameters: { bridge: bridgeFor({ ...answered, newComments: ['c2', 'IC_1'] }) },

@@ -1275,6 +1275,20 @@ it('skips unreachable loop bodies but checks the condition and later launches', 
   }
 });
 
+it.each(['sh', 'dash', 'ash'])('skips unreachable Gemini launches in %s chains', (shell) => {
+  for (const command of ['false && agy --server; codex', 'true || agy --server; codex']) {
+    expect(isAgyCommand(command, shell)).toBe(false);
+    expect(agyCommand(command, shell)).toBeUndefined();
+    expect(isAgyCommand(`${shell} -c '${command}'`)).toBe(false);
+  }
+  expect(agyCommand('true && false && HOME=/wrong agy || HOME=/right agy', shell)?.home).toBe(
+    '/right',
+  );
+  expect(isAgyCommand('false() { :; }; false && agy', shell)).toBe(true);
+  expect(isAgyCommand('alias false=true\nfalse && agy', shell)).toBe(true);
+  expect(isAgyCommand('test -n "$RUN" && agy', shell)).toBe(true);
+});
+
 it('skips the branch that a literal Bash condition rules out', () => {
   expect(agyCommand('false && agy; codex')).toBeUndefined();
   expect(agyCommand('true || agy; codex')).toBeUndefined();

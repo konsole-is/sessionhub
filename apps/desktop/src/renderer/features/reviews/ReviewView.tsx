@@ -40,17 +40,14 @@ import {
   type ThreadLook,
 } from '../changes/threads.ts';
 import changesStyles from '../changes/Changes.module.css';
-import {
-  ChangedCodeComments,
-  CommentBlock,
-  HostThreadBlock,
-  lineComments,
-} from './ReviewComments.tsx';
+import { ChangedCodeComments, CommentBlock, lineComments } from './ReviewComments.tsx';
 import { ReviewContext, useReviewState, type ReviewState } from './reviewState.ts';
 import { ReviewHeader } from './ReviewHeader.tsx';
-import { codeThreads } from './review.ts';
+import { HostThreadBlock, hostThreadElementId } from './HostThread.tsx';
+import { codeThreads, concernThreads, countOf, linesOfThread } from './review.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 import { useUnsavedField } from './unsaved.ts';
+import concernStyles from './Concerns.module.css';
 import styles from './ReviewView.module.css';
 
 const lineKey = (path: string, line: number) => `${path}:${line}`;
@@ -84,14 +81,61 @@ const conversations = {
   title: (count: number) => `${plural(count, 'open conversation')} with the agent`,
 };
 
-/** What waits in a file: the suggestions to decide, and the comments in the owner's review. */
-function FileCounts({ suggestions, review }: { suggestions: number; review: number }) {
+/** Lists the concerns that need the owner above the files. It starts folded. */
+function NeedsYou({ view, onOpen }: { view: View; onOpen: (thread: HostReviewThread) => void }) {
+  const [listed, setListed] = useState(false);
+  const waiting = concernThreads(view).filter(({ concern }) => concern.group === 'needs_you');
+  if (waiting.length === 0) return null;
+  return (
+    <div className={changesStyles.openComments} data-part>
+      <button
+        type="button"
+        className={changesStyles.navFile}
+        aria-expanded={listed}
+        onClick={() => setListed(!listed)}
+      >
+        <Icon name="comment" size={14} />
+        {countOf({ concerns: waiting.length }).label}
+        <Icon name={listed ? 'up' : 'down'} size={12} />
+      </button>
+      {listed && (
+        <ul className={concernStyles.needsYou}>
+          {waiting.map(({ thread }) => (
+            <li key={thread.id}>
+              <button
+                type="button"
+                className={changesStyles.commentLink}
+                onClick={() => onOpen(thread)}
+              >
+                <span className={concernStyles.preview}>{thread.comments[0]?.body}</span>
+                <span className={changesStyles.navCount}>
+                  {[basename(thread.path), linesOfThread(thread)].filter(Boolean).join(' · ')}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+interface FileCount {
+  concerns: number;
+  suggestions: number;
+  review: number;
+}
+const noCount: FileCount = { concerns: 0, suggestions: 0, review: 0 };
+
+/** What waits for the owner in a file, and the comments in the owner's review. */
+function FileCounts({ concerns, suggestions, review }: FileCount) {
+  const waiting = countOf({ concerns, suggestions });
   return (
     <>
-      {suggestions > 0 && (
-        <Badge tone="attention" label={`${plural(suggestions, 'suggestion')} to decide`}>
+      {waiting.count > 0 && (
+        <Badge tone="attention" label={waiting.label}>
           <Icon name="list" size={12} />
-          {suggestions}
+          {waiting.count}
         </Badge>
       )}
       {review > 0 && (
@@ -116,8 +160,11 @@ function marksByFile(view: View) {
     for (let line = from ?? to; line <= to; line++) lines.set(line, kind);
     files.set(path, lines);
   };
-  for (const thread of view.hostThreads)
-    if (!thread.resolved) mark(thread.path, thread.startLine, thread.line, 'host');
+  const groups = new Map(view.concerns?.map(({ id, group }) => [id, group]));
+  for (const thread of view.hostThreads) {
+    if (!thread.resolved && groups.get(thread.id) !== 'settled')
+      mark(thread.path, thread.startLine, thread.line, 'host');
+  }
   for (const thread of codeThreads(view))
     if (!thread.resolved && !thread.outdated)
       mark(thread.path, thread.fromLine, thread.toLine, 'private');
@@ -128,6 +175,9 @@ function marksByFile(view: View) {
       mark(thread.path, thread.startLine, thread.line, 'review');
   }
   const comments = lineComments(view).filter((comment) => !comment.outdated);
+  for (const thread of view.hostThreads)
+    if (groups.get(thread.id) === 'needs_you')
+      mark(thread.path, thread.startLine, thread.line, 'suggestion');
   for (const state of ['draft', 'proposed'] as const)
     for (const comment of comments)
       if (comment.state === state)
@@ -142,6 +192,9 @@ function marksByFile(view: View) {
 
 const outdatedMessage = 'New commits arrived on the pull request. Pick the lines again.';
 const markOutdatedMessage = 'New commits arrived on the pull request. Read the file again.';
+
+const pathsOf = (workspace: Workspace): string[] =>
+  workspace.changes.flatMap((change) => change.files.map((file) => file.path));
 
 /** The workspace with only the files that changed since the owner's last review. */
 function onlyChanged(workspace: Workspace, paths: string[]): Workspace {
@@ -328,9 +381,10 @@ export function ReviewView({
   const [changedOnly, setChangedOnly] = useState(false);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
-  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | { line: number } | null>(
-    null,
-  );
+  const [scrollTarget, setScrollTarget] = useState<
+    { threadId: number } | { line: number } | { hostThread: string } | null
+  >(null);
+  const [openThreads, setOpenThreads] = useState<ReadonlySet<string>>();
   const mainScroller = useRef<HTMLDivElement>(null);
   // Shift and an arrow move between the file list and the parts of the open file.
   const page = useRef<HTMLDivElement>(null);
@@ -354,10 +408,14 @@ export function ReviewView({
       const element =
         'threadId' in scrollTarget
           ? document.getElementById(`thread-${scrollTarget.threadId}`)
-          : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
-      if (element) element.scrollIntoView({ block: 'center' });
+          : 'hostThread' in scrollTarget
+            ? document.getElementById(hostThreadElementId(scrollTarget.hostThread))
+            : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
+      if (element)
+        element.scrollIntoView({ block: 'hostThread' in scrollTarget ? 'start' : 'center' });
       // A line that the diff folds shows in the whole file.
-      if (!element && 'line' in scrollTarget && mode === 'diff') {
+      const folds = 'line' in scrollTarget || 'hostThread' in scrollTarget;
+      if (!element && folds && tries >= 5 && mode === 'diff') {
         setMode('file');
         return;
       }
@@ -415,10 +473,16 @@ export function ReviewView({
   }, [view]);
 
   const counts = useMemo(() => {
-    const files = new Map<string, { suggestions: number; review: number }>();
+    const files = new Map<string, FileCount>();
+    if (view)
+      for (const { concern, thread } of concernThreads(view)) {
+        if (concern.group !== 'needs_you') continue;
+        const count = files.get(thread.path) ?? noCount;
+        files.set(thread.path, { ...count, concerns: count.concerns + 1 });
+      }
     for (const comment of view?.comments ?? []) {
       if (comment.state !== 'proposed' && comment.state !== 'draft') continue;
-      const count = files.get(comment.path) ?? { suggestions: 0, review: 0 };
+      const count = { ...(files.get(comment.path) ?? noCount) };
       if (comment.state === 'draft') count.review += 1;
       else if (!comment.outdated) count.suggestions += 1;
       files.set(comment.path, count);
@@ -438,9 +502,10 @@ export function ReviewView({
             editing,
             setEditing,
             agent,
+            openThreads,
           }
         : null,
-    [view, editing, agent],
+    [view, editing, agent, openThreads],
   );
 
   const look: ThreadLook | null = useMemo(
@@ -484,11 +549,12 @@ export function ReviewView({
     [head, base, queryClient, sessionId],
   );
 
-  const changed = view?.changedSinceReview ?? null;
-  const shown =
-    view && changedOnly && changed ? onlyChanged(view.workspace, changed) : view?.workspace;
-  const shownPaths =
-    shown?.changes.flatMap((change) => change.files.map((file) => file.path)) ?? [];
+  const changed =
+    view && view.changedSinceReview !== null
+      ? onlyChanged(view.workspace, view.changedSinceReview)
+      : null;
+  const shown = changedOnly && changed ? changed : view?.workspace;
+  const shownPaths = shown ? pathsOf(shown) : [];
   // The filter or a new head can take the open file away.
   const path =
     selected !== null && shownPaths.includes(selected) ? selected : (shownPaths[0] ?? null);
@@ -532,6 +598,10 @@ export function ReviewView({
     }
     setChangedOnly(false);
     setFocusedThread(thread?.id ?? null);
+    const here = view.hostThreads.filter(
+      ({ path, line }) => path === target && line !== null && line === focus.line,
+    );
+    if (here.length > 0) setOpenThreads(new Set(here.map(({ id }) => id)));
     setScrollTarget(
       thread ? { threadId: thread.id } : focus.line !== undefined ? { line: focus.line } : null,
     );
@@ -564,6 +634,15 @@ export function ReviewView({
     setSelected(next);
     setTestPath(null);
     setFocusedThread(null);
+  };
+
+  const openHostThread = (thread: HostReviewThread) => {
+    if (allFiles.some(({ file }) => file.path === thread.path)) {
+      selectFile(thread.path);
+      if (!shownPaths.includes(thread.path)) setChangedOnly(false);
+    }
+    setOpenThreads(new Set([thread.id]));
+    setScrollTarget({ hostThread: thread.id });
   };
 
   const openNext = () => {
@@ -608,6 +687,7 @@ export function ReviewView({
                     style={{ gridTemplateColumns: `${fileListWidth}px auto minmax(0, 1fr)` }}
                   >
                     <div className={styles.side} data-part-column>
+                      <NeedsYou view={view} onOpen={openHostThread} />
                       {changed !== null && (
                         <Button
                           size="sm"
@@ -616,7 +696,7 @@ export function ReviewView({
                           aria-pressed={changedOnly}
                           onClick={() => setChangedOnly(!changedOnly)}
                         >
-                          Changed since your review ({changed.length})
+                          Changed since your review ({new Set(pathsOf(changed)).size})
                         </Button>
                       )}
                       {changed === null && view.reviewedHead !== null && (

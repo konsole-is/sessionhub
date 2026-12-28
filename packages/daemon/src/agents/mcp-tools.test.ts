@@ -1171,8 +1171,7 @@ it('tells agents to leave a session idle after questions or exploration alone', 
 });
 
 describe('guidance on CI', () => {
-  const rule =
-    'When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.';
+  const rule = 'When your instructions say that sessionhub watches CI, do not watch it yourself.';
   const flat = (text: string) => text.replaceAll(/\s+/g, ' ');
 
   it('the skill names the CI rule where it describes a wait on outside work', () => {
@@ -2385,6 +2384,8 @@ describe('propose_review_comments', () => {
       notifiedHead: repo.head,
       base: repo.mergeBase,
       reviewedHead: null,
+      reviewedBase: null,
+      coveredReview: null,
       state: 'open',
       isOwn: false,
       proposedOnce: false,
@@ -2397,6 +2398,8 @@ describe('propose_review_comments', () => {
       newSince: 0,
       seenComments: [],
       notifiedComments: [],
+      endedAt: null,
+      concernMarks: {},
       createdAt: 1,
     });
     const propose = (comments: unknown[]) =>

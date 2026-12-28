@@ -38,7 +38,7 @@ describe('the life of a session', () => {
     expect(child.cwd).toBe(join(repo, 'web'));
   });
 
-  it('tells the Changes view of the parent when a file of a child is marked reviewed', async () => {
+  it('tells the Changes view of the parent which folder has a file that is marked reviewed', async () => {
     const parent = await client.request('sessions.create', { cwd: repo });
     const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
     const changed = vi.spyOn(daemon.notifier, 'changed');
@@ -48,7 +48,8 @@ describe('the life of a session', () => {
       path: 'a.txt',
       reviewed: true,
     });
-    expect(changed).toHaveBeenCalledWith('changes', parent.id);
+    expect(changed).toHaveBeenCalledWith('changes', child.id, repo);
+    expect(changed).toHaveBeenCalledWith('changes', parent.id, repo);
   });
 
   it('tells the Worktrees tab of a session and its parent when a shell starts or ends', async () => {
@@ -1386,7 +1387,7 @@ describe('the life of a session', () => {
     expect(daemon.sessions.get(session.id).hooksSeen).toBe(true);
   });
 
-  it.each(['idle', 'waiting', 'needs_you'] as const)(
+  it.each(['idle', 'waiting'] as const)(
     'keeps a resumed %s session out of Starting before its first hook',
     async (state) => {
       await setConfig({
@@ -1395,12 +1396,7 @@ describe('the life of a session', () => {
         },
       });
       const { session } = await startSession();
-      const wait =
-        state === 'waiting'
-          ? { attention: 'CI on #5', waitingSince: Date.now() }
-          : state === 'needs_you'
-            ? { attention: 'CI overdue', attentionKind: 'overdue' as const, waitingSince: null }
-            : {};
+      const wait = state === 'waiting' ? { attention: 'CI on #5', waitingSince: Date.now() } : {};
       daemon.store.updateSession(session.id, {
         state,
         agentSessionId: 'original',
@@ -1442,30 +1438,6 @@ describe('the life of a session', () => {
       expect(ciDelivery(current, 'idle')).toBe('send');
     },
   );
-
-  it('keeps an overdue alert when a wait expires during reopen', async () => {
-    daemon.store.insertSession(
-      sessionRecord({
-        id: 'expired',
-        agent: 'fake',
-        cwd: repo,
-        state: 'waiting',
-        attention: 'CI on #5',
-        waitingSince: 1,
-        needsReopen: true,
-      }),
-    );
-    vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
-      daemon.sessions.expireWaits(Date.now());
-    });
-    await daemon.sessions.resumeAfterStart();
-    expect(daemon.sessions.get('expired')).toMatchObject({
-      state: 'needs_you',
-      attentionKind: 'overdue',
-      waitingSince: null,
-      needsReopen: false,
-    });
-  });
 
   it('accepts a fresh conversation when the profile has no resume command', async () => {
     const { session } = await startSession();

@@ -361,20 +361,6 @@ describe('AutoFix', () => {
     expect(typed()).toContain('Rename it.');
   });
 
-  it('sends to a session whose wait on outside work ran out', async () => {
-    const { autoFix, settings, add, typed, store } = await setup();
-    settings.reviews.autoFix = true;
-    await autoFix.run();
-    store.updateSession('A', {
-      state: 'needs_you',
-      attention: 'Waited an hour on Review on #5 without news',
-      attentionKind: 'overdue',
-    });
-    await add(comment('IC_new', 'erin', 'Rename it.'));
-    await autoFix.run();
-    expect(typed()).toContain('Rename it.');
-  });
-
   it('sends to a session that asked the owner a question, and reminds it of the question', async () => {
     const { autoFix, settings, add, typed, store } = await setup();
     settings.reviews.autoFix = true;
@@ -1585,6 +1571,7 @@ describe('AutoFix', () => {
       threads,
     }: Awaited<ReturnType<typeof setup>>) {
       const transcriptPath = join(mkdtempSync(join(tmpdir(), 'feedback-')), 'transcript.jsonl');
+      writeFileSync(transcriptPath, '');
       const status = {
         conversationId: 'original',
         transcriptPath,
@@ -1851,9 +1838,8 @@ describe('AutoFix', () => {
           await answer();
         }
         expect(store.openHostQuestion(KEY, 'T_a')).toBeNull();
-        const entry = waiting().find((entry) => entry.threadId === 'T_a');
-        expect(entry?.question).toBeUndefined();
-        expect(entry?.discussion).toBe(true);
+        expect(store.hasDiscussion(KEY, 'T_a')).toBe(false);
+        expect(waiting().some((entry) => entry.threadId === 'T_a')).toBe(false);
         await new Promise((done) => setImmediate(done));
         expect(changed).toHaveBeenCalled();
         expect(store.getThread(threadId)?.fix).toBe(false);
@@ -1863,7 +1849,7 @@ describe('AutoFix', () => {
     );
 
     it('stays private when the session asked in a private discussion', async () => {
-      const { reply, got, typed, waits, threads, store, threadId, waiting } = await asked();
+      const { reply, got, typed, waits, threads, store, threadId } = await asked();
       const { messages } = await threads.reply(threadId, 'What would the metric cost?');
       const id = -messages.findLast((m) => m.privateReplyPending)!.id;
       threads.askOwner('A', id, 'Is 1 ms per call fine?');
@@ -1875,8 +1861,10 @@ describe('AutoFix', () => {
       expect(message).toContain('as if the owner typed it in the terminal');
       expect(message).not.toContain('make the change');
       expect(store.getThread(threadId)).toMatchObject({ fix: false });
-      expect(waits()).toBe(true);
-      expect(waiting().find((entry) => entry.threadId === 'T_a')?.question).toBeUndefined();
+      expect(waits()).toBe(false);
+      expect(store.discussionWaits().get(KEY)?.get('T_a')?.sessionId).toBe('A');
+      await threads.agentReply('A', id, 'I will add the metric.', true);
+      expect(store.hasDiscussion(KEY, 'T_a')).toBe(false);
     });
 
     it('is not a comment from between two closures of the same question', async () => {
@@ -1955,11 +1943,12 @@ describe('AutoFix', () => {
     });
 
     it('keeps the discussion open while a private message waits for a reply', async () => {
-      const { reply, got, waits, threads, threadId } = await asked();
+      const { reply, got, waits, threads, threadId, store } = await asked();
       await threads.reply(threadId, 'What would the metric cost?');
       await reply([own('C_1', 'Log only.')]);
       await got('Log only.');
-      expect(waits()).toBe(true);
+      expect(waits()).toBe(false);
+      expect(store.hasDiscussion(KEY, 'T_a')).toBe(true);
     });
 
     it('is not sent when it was there before auto-fix was turned on', async () => {
@@ -1995,7 +1984,7 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.kind)).not.toContain('conflict');
   });
 
-  it('keeps an edited comment open when the owner sends it to fix again', async () => {
+  it('shows an edited comment as fixed after the owner sends it to fix again', async () => {
     const { add, threads, typed, waiting, reviews } = await setup();
     const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
     await add(ask);
@@ -2013,9 +2002,7 @@ describe('AutoFix', () => {
     await send();
     await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
     await threads.agentReply('A', thread.id, 'Renamed to fetchWidgets.', true);
-    expect(waiting()).toContainEqual(expect.objectContaining({ id: 'IC_ask', discussion: true }));
-    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
-    reviews.resolveDiscussion(KEY, 'IC_ask');
+    expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([{ id: 'IC_ask' }]);
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
   });
 
@@ -2036,9 +2023,7 @@ describe('AutoFix', () => {
     await add({ ...ask, editedAt: Date.now() - 5_000 });
     await send();
     await threads.agentReply('A', thread.id, 'Still renamed.', true);
-    expect(waiting()).toContainEqual(expect.objectContaining({ id: 'IC_ask', discussion: true }));
-    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
-    reviews.resolveDiscussion(KEY, 'IC_ask');
+    expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([{ id: 'IC_ask' }]);
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
   });
 
@@ -2420,7 +2405,7 @@ describe('AutoFix', () => {
       'A',
       -thread.messages.find((m) => m.privateReplyPending)!.id,
       'Private.',
-      true,
+      false,
     );
     const opened = store.hasDiscussion(KEY, 'IC_manual');
     reviews.resolveDiscussion(KEY, 'IC_manual');

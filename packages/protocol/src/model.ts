@@ -9,9 +9,6 @@ export type SessionState =
   | 'ended'
   | 'archived';
 
-/** How long a wait on outside work lasts, unless the agent ends a later turn with one again. */
-export const WAIT_MS = 60 * 60 * 1000;
-
 export interface Session {
   id: string;
   title: string;
@@ -30,13 +27,12 @@ export interface Session {
   attention: string | null;
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
-   * a code host event, 'question' for a question that the agent asked, 'overdue' for a
-   * wait on outside work that ran out, 'checkout' for files that changed in the main
-   * checkout of a session in a linked worktree, and 'startup' for an agent that did not
-   * report in time after its start. Null whenever `attention` is null. An older daemon
-   * leaves it out.
+   * a code host event, 'question' for a question that the agent asked, 'checkout' for
+   * files that changed in the main checkout of a session in a linked worktree, and
+   * 'startup' for an agent that did not report in time after its start. Null whenever
+   * `attention` is null. An older daemon leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | 'question' | 'overdue' | 'checkout' | 'startup' | null;
+  attentionKind?: 'permission' | 'review' | 'question' | 'checkout' | 'startup' | null;
   /**
    * The short answers that the owner can pick with a button for a question of the agent.
    * Null when the attention has none. An older daemon leaves it out.
@@ -554,6 +550,8 @@ export interface HostReviewThread {
   /** True when the lines are on the old side of the diff, so the new file does not have them. */
   oldSide?: boolean;
   resolved: boolean;
+  /** The login of who resolved it, or null when the host does not say. Missing in older stored data. */
+  resolvedBy?: string | null;
   outdated: boolean;
   comments: HostComment[];
   /** The review that the first comment of the thread belongs to, or null for none. */
@@ -607,6 +605,8 @@ export interface PullRequestDetail {
   reviewDecision: ReviewDecision;
   /** The people whose latest review approves it. */
   approvals: number;
+  /** The ids of the reviews that `approvals` counts. Missing in older stored data. */
+  approvalIds?: string[];
   /** The approvals that the base branch requires, or null when the host does not say. */
   requiredApprovals: number | null;
   mergeable: 'clean' | 'conflicting' | 'unknown';
@@ -691,6 +691,12 @@ export interface WaitingEntry {
   askedAt?: number;
 }
 
+/** An open discussion in which a session owes the owner an answer. */
+export interface AgentWaitingEntry extends WaitingEntry {
+  /** The agent of that session, such as "codex". */
+  agent: string;
+}
+
 export interface SessionAlert {
   sessionId: string;
   /** The new comments that the alert is about, oldest first, each with its entry of Reviews. */
@@ -773,6 +779,11 @@ export interface HostItem {
   issue: IssueDetail | null;
   /** What waits for the owner, oldest first. Always empty for a linked item. */
   waiting: WaitingEntry[];
+  /**
+   * The open discussions in which a session owes the owner an answer, oldest first. They do
+   * not wait for the owner. An older daemon leaves it out.
+   */
+  withAgent?: AgentWaitingEntry[];
   /** What the session fixed on its own and the owner has not reviewed, oldest first. */
   autoFixed: AutoFixedEntry[];
   /** Set for a pull request after its first read. */
@@ -887,6 +898,10 @@ export interface Change {
 }
 
 export interface Workspace {
+  /** The list of folders came without files: `diff`, `changes`, `base` and `baseRef` are empty. */
+  filesPending?: boolean;
+  /** The root of another folder, whose branch has every commit of this one. Only in a list of folders. */
+  containedIn?: string;
   /** Roles, coverage and the landed group may change when the background checks finish. */
   detailsPending?: boolean;
   /** The session that works in this folder. Comments on it go to that session. */
@@ -965,7 +980,7 @@ export function lastPublicMessage({ messages, host }: Thread) {
       if (m.author !== 'agent' || m.privateReplyPending !== undefined) return false;
       if (!request) return true;
       if (m.requestId !== undefined) return m.requestId === request.id;
-      return m.id > request.id || (!host && !m.fromTranscript && m.at >= request.at);
+      return m.id > request.id || (!host && !m.fromTranscript && m.at > request.at);
     }) ?? request
   );
 }
@@ -1133,6 +1148,8 @@ export interface SessionReview {
   number: number;
   title: string;
   author: string;
+  /** How the pull request ended. Absent while it is open. */
+  ended?: 'merged' | 'closed';
 }
 
 /**
@@ -1196,7 +1213,10 @@ export interface ReviewView {
    * sessionhub. Null before the first one.
    */
   reviewedHead: string | null;
-  /** The files that changed since `reviewedHead`. Null without an earlier review, or when its commit is gone. */
+  /**
+   * The files that the pull request itself changed since `reviewedHead`, without what a merge of
+   * the base branch brought. Null without an earlier review, or when its commit is gone.
+   */
   changedSinceReview: string[] | null;
   /** Its root is the review worktree, and its files are the diff between `base` and `head`. */
   workspace: Workspace;
@@ -1236,6 +1256,19 @@ export interface ReviewView {
    * `reviews.markSeen`. An older daemon leaves it out.
    */
   newComments?: string[];
+  /** The concerns of the owner in all their sent reviews. An older daemon leaves it out. */
+  concerns?: ReviewConcern[];
+}
+
+/** Whose turn a concern is: the owner, the author of the pull request, or nobody any more. */
+export type ConcernGroup = 'needs_you' | 'waiting' | 'settled';
+
+/** Something that the owner asked for in a review, which the author must act on or answer. */
+export interface ReviewConcern {
+  /** The id of the host thread that holds it. */
+  id: string;
+  kind: 'thread';
+  group: ConcernGroup;
 }
 
 /** An entry of the list in the Reviews tab. `id` is the id of a sent review. */

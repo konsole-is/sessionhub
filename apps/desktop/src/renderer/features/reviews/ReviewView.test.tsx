@@ -1,13 +1,19 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
+import { RpcError, type HostReviewThread, type ReviewView as View } from '@sessionhub/protocol';
 import type { Move } from '../../keys/focus-map.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { changeFile, diffFile, fileContent, thread, workspace } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
+import {
+  concerns,
+  hostComment,
+  hostThread,
+  reviewComment,
+  reviewView,
+} from '../../test/reviews.ts';
 import { ReviewView } from './ReviewView.tsx';
 
 type Handlers = Parameters<typeof installBridge>[0];
@@ -178,20 +184,127 @@ describe('ReviewView files', () => {
     expect(toggle).toHaveTextContent('outdated');
   });
 
-  it('folds a resolved thread on GitHub to one line that opens', async () => {
+  it('folds a resolved thread of someone else, which opens again', async () => {
     bridge(
       reviewView({
         hostThreads: [hostThread({ resolved: true })],
       }),
     );
     show();
-    const thread = await screen.findByRole('group', { name: 'Thread on GitHub' });
-    expect(
-      within(thread).queryByRole('button', { name: /Reply or discuss/ }),
-    ).not.toBeInTheDocument();
-    const line = within(thread).getByRole('button', { name: /lee.*Why twenty retries.*1 comment/ });
+    const thread = await screen.findByRole('region', { name: 'Thread of lee, line 20' });
+    expect(within(thread).queryByRole('textbox')).not.toBeInTheDocument();
+    const line = within(thread).getByRole('button', { name: /lee.*resolved.*Why twenty retries/ });
     await userEvent.setup().click(line);
-    expect(within(thread).getByRole('button', { name: /Reply or discuss/ })).toBeVisible();
+    expect(within(thread).getByRole('textbox', { name: 'Ask Claude about this' })).toBeVisible();
+  });
+
+  describe('with concerns', () => {
+    const mine = (id: string, body: string, patch: Partial<HostReviewThread> = {}) =>
+      hostThread({
+        id,
+        comments: [hostComment({ id: `${id}-1`, author: { login: 'owner', bot: false }, body })],
+        ...patch,
+      });
+    const view = reviewView({
+      ...concerns(
+        [mine('T1', 'Add a limit.', { startLine: 4, line: 6 }), 'needs_you'],
+        [mine('T2', 'Name the constant.', { line: 20 }), 'waiting'],
+        [mine('T3', 'Log it.', { line: 21, resolved: true, resolvedBy: 'owner' }), 'settled'],
+      ),
+    });
+    const block = (name: string) => screen.findByRole('region', { name });
+    const toggle = (region: HTMLElement) => within(region).getAllByRole('button')[0]!;
+
+    it('opens each one that is not settled, and folds a settled one with its text', async () => {
+      bridge(view);
+      show();
+      const open = await block('Your comment, lines 4-6');
+      expect(toggle(open)).toHaveTextContent(/lines 4-6.*Needs you.*no reply yet/);
+      expect(toggle(open)).toHaveAttribute('aria-expanded', 'true');
+      const waits = await block('Your comment, line 20');
+      expect(toggle(waits)).toHaveTextContent('Waiting for dana');
+      expect(toggle(waits)).toHaveAttribute('aria-expanded', 'true');
+      const settled = await block('Your comment, line 21');
+      expect(toggle(settled)).toHaveTextContent(/Settled.*resolved by you.*Log it\./);
+      expect(toggle(settled)).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it.each([
+      ['opens a settled one that needs the owner again', false],
+      ['keeps it folded when the owner folded it', true],
+    ])('%s', async (_, folds) => {
+      let now = view;
+      bridge(view, { 'reviews.get': () => now });
+      const { client } = show();
+      const region = await block('Your comment, line 21');
+      if (folds) {
+        await userEvent.setup().click(toggle(region));
+        await userEvent.setup().click(toggle(region));
+      }
+      const [first, second, third] = view.concerns!;
+      now = { ...view, concerns: [first!, second!, { ...third!, group: 'needs_you' }] };
+      await client.invalidateQueries();
+      await waitFor(() => expect(toggle(region)).toHaveTextContent('Needs you'));
+      expect(toggle(region)).toHaveAttribute('aria-expanded', String(!folds));
+    });
+
+    it('stays open after the owner resolves it', async () => {
+      let now = view;
+      const { request } = bridge(view, {
+        'reviews.get': () => now,
+        'reviews.resolveThread': () => {
+          const [first, ...rest] = view.concerns!;
+          now = { ...view, concerns: [{ ...first!, group: 'settled' }, ...rest] };
+          return null;
+        },
+      });
+      const { client } = show();
+      const region = await block('Your comment, lines 4-6');
+      await userEvent.setup().click(within(region).getByRole('button', { name: 'Resolve' }));
+      expect(request).toHaveBeenCalledWith('reviews.resolveThread', {
+        sessionId: 's1',
+        threadId: 'T1',
+        resolved: true,
+      });
+      await client.invalidateQueries();
+      await waitFor(() => expect(toggle(region)).toHaveTextContent('Settled'));
+      expect(within(region).getByRole('textbox')).toBeVisible();
+    });
+
+    it('lists the ones that need the owner, folded, and opens one from there', async () => {
+      const scrolled = vi.fn();
+      Element.prototype.scrollIntoView = scrolled;
+      bridge(view);
+      show();
+      const user = userEvent.setup();
+      const region = await block('Your comment, lines 4-6');
+      await user.click(toggle(region));
+      expect(within(region).queryByRole('textbox')).not.toBeInTheDocument();
+      const list = screen.getByRole('button', { name: '1 concern needs you' });
+      expect(list).toHaveAttribute('aria-expanded', 'false');
+      await user.click(list);
+      await user.click(screen.getByRole('button', { name: /Add a limit.*retry.go · lines 4-6/ }));
+      expect(within(region).getByRole('textbox')).toBeVisible();
+      await waitFor(() => expect(scrolled.mock.contexts).toContain(region));
+    });
+
+    it('marks each line of a concern, the ones that need the owner before the rest', async () => {
+      bridge(view);
+      show();
+      const kind = (line: number) =>
+        screen
+          .getByRole('button', { name: `Select line ${line}` })
+          .closest('tr')!
+          .getAttribute('data-comment-kind');
+      await screen.findByRole('button', { name: 'Select line 5' });
+      expect([4, 5, 6, 20, 21].map(kind)).toEqual([
+        'suggestion',
+        'suggestion',
+        'suggestion',
+        'host',
+        null,
+      ]);
+    });
   });
 
   it('shows the text of a comment as Markdown', async () => {
@@ -248,6 +361,22 @@ describe('ReviewView files', () => {
       .click(screen.getByRole('button', { name: 'Changed since your review (1)' }));
     expect(within(nav).queryByText('retry.go')).not.toBeInTheDocument();
     expect(within(nav).getByText('clock.go')).toBeInTheDocument();
+  });
+});
+
+describe('ReviewView files changed since the review', () => {
+  it('counts only the files that the filter can show', async () => {
+    bridge(
+      reviewView({
+        reviewedHead: 'aaaa',
+        // The old path of a renamed file, and a file that left the pull request.
+        changedSinceReview: ['retry.go', 'old-retry.go', 'left.go'],
+      }),
+    );
+    show();
+    expect(
+      await screen.findByRole('button', { name: 'Changed since your review (1)' }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -446,7 +575,7 @@ describe('ReviewView comments', () => {
   it('names the one line of a draft that has no first line', async () => {
     bridge(reviewView({ comments: [reviewComment({ fromLine: null, toLine: 20 })] }));
     show();
-    expect(await screen.findByText('· Line 20')).toBeInTheDocument();
+    expect(await screen.findByText('· line 20')).toBeInTheDocument();
   });
 
   it('adds a draft comment on the selected lines at the pinned head', async () => {
@@ -477,12 +606,11 @@ describe('ReviewView comments', () => {
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
     await user.type(screen.getByRole('textbox', { name: 'Ask Claude about line 5' }), 'Too short');
     expect(submit).toHaveAttribute('aria-disabled', 'false');
-    await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
+    await user.click(screen.getAllByRole('tab', { name: 'GitHub · Public' })[0]!);
     expect(screen.getByRole('textbox', { name: 'Comment on line 5' })).toHaveValue('Too short');
     expect(submit).toHaveAttribute('aria-disabled', 'true');
     await user.click(screen.getByRole('button', { name: 'Close' }));
     expect(submit).toHaveAttribute('aria-disabled', 'false');
-    await user.click(screen.getByRole('button', { name: 'Reply or discuss' }));
     await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
     await user.type(screen.getByRole('textbox', { name: 'Reply on GitHub' }), 'It is the default.');
     expect(submit).toHaveAttribute('aria-disabled', 'false');
@@ -698,7 +826,6 @@ describe('ReviewView comments', () => {
     show();
     expect(await screen.findByText('Why twenty retries?')).toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Reply or discuss' }));
     await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
     await user.type(
       screen.getByRole('textbox', { name: 'Reply on GitHub' }),
@@ -719,8 +846,8 @@ describe('ReviewView comments', () => {
       }),
     );
     show();
-    const reply = await screen.findByText('It is the default.');
-    expect(reply.closest('[data-host-thread]')).not.toBeNull();
+    const host = await screen.findByRole('region', { name: /^Thread of lee/ });
+    expect(within(host).getByText('It is the default.')).toBeVisible();
   });
 
   it('asks about the whole pull request on the first file, without lines', async () => {
@@ -991,14 +1118,10 @@ describe('ReviewView comments on code that changed', () => {
     );
     show();
     const list = await region();
-    const block = within(list).getByText('Why twenty retries?').closest('[data-host-thread]')!;
-    expect(block).not.toBeNull();
+    const block = within(list).getByRole('region', { name: /^Thread of lee/ });
     expect(within(list).getByText(/no longer in the pull request/)).toBeInTheDocument();
-    expect(within(block as HTMLElement).getByText('Still true.')).toBeInTheDocument();
+    expect(within(block).getByText('Still true.')).toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(
-      within(block as HTMLElement).getByRole('button', { name: /Reply or discuss/ }),
-    );
     await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
     await user.type(screen.getByRole('textbox', { name: 'Reply on GitHub' }), 'More.{Enter}');
     expect(request).toHaveBeenCalledWith('reviews.reply', {

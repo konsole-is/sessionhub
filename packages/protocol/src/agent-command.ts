@@ -526,7 +526,10 @@ function scanAgy(
         }
         status = control === 'failed-exec' ? call.negated : test;
         if (!reached && status === runOn) status = undefined;
-        if (status !== undefined && (shell === 'bash' || control === 'failed-exec')) {
+        if (
+          status !== undefined &&
+          (shell === 'bash' || bourneShells.has(shell) || control === 'failed-exec')
+        ) {
           const skip = status ? '||' : '&&';
           while (i < end && [skip, '|', '|&'].includes(calls[i]!.separator ?? '')) i++;
         }
@@ -1000,7 +1003,10 @@ function scanAgy(
         visited.clear();
       }
     }
-    if (bashOrZsh(shell) && (program === 'alias' || program === 'unalias')) {
+    if (
+      (bashOrZsh(shell) || bourneShells.has(shell)) &&
+      (program === 'alias' || program === 'unalias')
+    ) {
       const conditional = conditionalCall || !!parsed.conditional;
       const global = shell === 'zsh' && option === '-g';
       if (shell === 'zsh' && option === '-s') return;

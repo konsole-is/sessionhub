@@ -1,15 +1,25 @@
-import { createContext, use, useLayoutEffect, useState } from 'react';
-import { useQuery, useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { createContext, use, useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import {
+  useQuery,
+  useQueries,
+  useQueryClient,
+  type QueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 import {
   RpcError,
   type DiffFile,
   type LauncherEntry,
+  type ParamsOf,
   type Project,
   type RequestedReviews,
   type ReviewCandidate,
   type Topic,
+  type Workspace,
 } from '@sessionhub/protocol';
+import { isDone } from '../features/changes/review-order.ts';
 import { bridge, request } from './bridge.ts';
+import { FolderReads } from './folder-reads.ts';
 import {
   changesFromOlderDaemon,
   configFromOlderDaemon,
@@ -20,6 +30,8 @@ export const keys = {
   sessions: ['sessions'] as const,
   overview: (sessionId: string) => ['overview', sessionId] as const,
   changes: (sessionId: string) => ['changes', sessionId] as const,
+  /** Starts as `changes`, so a change of the session reaches its folders too. */
+  changesFolder: (sessionId: string, root: string) => ['changes', sessionId, root] as const,
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
   worktrees: (sessionId: string) => ['worktrees', sessionId] as const,
   git: (sessionId: string) => ['git', sessionId] as const,
@@ -96,41 +108,215 @@ export const useWorktrees = (sessionId: string, active: boolean) =>
     refetchInterval: 30_000,
   });
 
-/** Terminal links share the file list without starting the background checks. */
-export const changesQuery = (sessionId: string) => ({
+/** Terminal links can reuse a list for five seconds between lookups. */
+const CHANGES_GC_MS = 5000;
+
+/** The folders of a session. From a daemon that cannot read one folder at a time, also their files. */
+const changesQuery = (sessionId: string) => ({
   queryKey: keys.changes(sessionId),
-  // Terminal links can reuse a list for five seconds between lookups.
-  gcTime: 5000,
+  gcTime: CHANGES_GC_MS,
   queryFn: async () => {
     const { features } = await bridge().daemonInfo();
-    const params = features.includes('changes-summary')
-      ? { sessionId, mode: 'summary' as const }
-      : { sessionId };
+    const params: ParamsOf<'changes.get'> = { sessionId };
+    if (features.includes('changes-folders')) params.mode = 'folders';
+    else if (features.includes('changes-summary')) params.mode = 'summary';
     return changesFromOlderDaemon(await request('changes.get', params));
   },
 });
 
-/** Hidden tabs keep their data and refetch stale entries when they become active again. */
-export const useChanges = (sessionId: string, active = true) => {
+const readFolder = async (sessionId: string, root: string, mode: 'summary' | 'details') => {
+  const { workspaces } = await request('changes.get', { sessionId, mode, roots: [root] });
+  const workspace = workspaces.find((candidate) => candidate.root === root);
+  if (!workspace) throw new RpcError(`${root} is not a folder of this session`, 'invalid');
+  return workspace;
+};
+
+const folderQuery = (sessionId: string, root: string) => ({
+  queryKey: keys.changesFolder(sessionId, root),
+  gcTime: CHANGES_GC_MS,
+  queryFn: () => readFolder(sessionId, root, 'summary'),
+});
+
+/** The folders at `roots` that load, with their files as of at most `staleTime` ms ago. */
+export async function fetchFolders(
+  client: QueryClient,
+  sessionId: string,
+  roots: string[],
+  staleTime: number,
+): Promise<Workspace[]> {
+  const { features } = await bridge().daemonInfo();
+  if (features.includes('changes-folders')) {
+    const folders = await Promise.allSettled(
+      roots.map((root) => client.fetchQuery({ ...folderQuery(sessionId, root), staleTime })),
+    );
+    return folders.flatMap((folder) => (folder.status === 'fulfilled' ? [folder.value] : []));
+  }
+  const { workspaces } = await client.fetchQuery({ ...changesQuery(sessionId), staleTime });
+  return workspaces.filter((workspace) => roots.includes(workspace.root));
+}
+
+const folderReads = new WeakMap<QueryClient, FolderReads>();
+
+function readsOf(client: QueryClient): FolderReads {
+  let reads = folderReads.get(client);
+  if (!reads) folderReads.set(client, (reads = new FolderReads()));
+  return reads;
+}
+
+interface FolderResults {
+  data: Array<Workspace | undefined>;
+  updatedAt: number[];
+  error: Array<Error | null>;
+  settled: boolean[];
+}
+
+const folderResults = (results: Array<UseQueryResult<Workspace>>): FolderResults => ({
+  data: results.map(({ data }) => data),
+  updatedAt: results.map(({ dataUpdatedAt }) => dataUpdatedAt),
+  error: results.map(({ error }) => error),
+  settled: results.map(
+    ({ data, isStale, isFetching, error }) =>
+      !isFetching && (!!error || (data !== undefined && !isStale)),
+  ),
+});
+
+const noFolders: Workspace[] = [];
+const noRoots: ReadonlySet<string> = new Set();
+
+/**
+ * The changes of a session. The list of folders comes first, and each folder of it loads on its
+ * own: it has `filesPending` until its files arrive. The folders at `urgent` load first. The
+ * folders that `waits` picks load only when `urgent` names them. Hidden tabs keep their data and
+ * refetch stale entries when they become active again.
+ */
+export function useChanges(
+  sessionId: string,
+  active = true,
+  urgent: string[] = [],
+  waits: (workspaces: Workspace[]) => Workspace[] = () => noFolders,
+) {
   const client = useQueryClient();
-  const summary = useQuery({ ...changesQuery(sessionId), enabled: active });
-  const pending = summary.data?.workspaces.some((workspace) => workspace.detailsPending);
-  // A check that finishes after the next summary belongs to the old list.
-  const generation = client.getQueryState(keys.changes(sessionId))?.dataUpdateCount;
-  const details = useQuery({
-    queryKey: ['changeDetails', sessionId, generation],
+  const reads = readsOf(client);
+  const list = useQuery({ ...changesQuery(sessionId), enabled: active });
+  const pending = list.data?.workspaces.filter((workspace) => workspace.filesPending) ?? noFolders;
+  const waiting = new Set(waits(list.data?.workspaces ?? noFolders).map(({ root }) => root));
+  // Before the queries below start their reads.
+  useLayoutEffect(() => reads.prefer(urgent));
+  const summaries = useQueries({
+    queries: pending.map(({ root }) => {
+      const query = folderQuery(sessionId, root);
+      return {
+        ...query,
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          reads.run({ root, details: false, signal }, query.queryFn),
+        enabled:
+          active &&
+          (!waiting.has(root) ||
+            urgent.includes(root) ||
+            client.getQueryData(query.queryKey) !== undefined),
+      };
+    }),
+    combine: folderResults,
+  });
+  const details = useQueries({
+    queries: pending.map(({ root }, index) => ({
+      // A check that finishes after the next summary belongs to the old list.
+      queryKey: [
+        'changeDetails',
+        sessionId,
+        root,
+        client.getQueryState(keys.changesFolder(sessionId, root))?.dataUpdateCount,
+      ],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        reads.run({ root, details: true, signal }, () => readFolder(sessionId, root, 'details')),
+      enabled: active && !!summaries.data[index]?.detailsPending && summaries.settled[index]!,
+      gcTime: 0,
+    })),
+    combine: folderResults,
+  });
+  // A daemon that sends every folder at once also checks them at once.
+  const wholeDetails = useQuery({
+    queryKey: [
+      'changeDetails',
+      sessionId,
+      client.getQueryState(keys.changes(sessionId))?.dataUpdateCount,
+    ],
     queryFn: () => request('changes.get', { sessionId, mode: 'details' }),
-    enabled: active && !!pending && !summary.isFetching,
+    enabled:
+      active &&
+      pending.length === 0 &&
+      !!list.data?.workspaces.some((workspace) => workspace.detailsPending) &&
+      !list.isFetching,
     gcTime: 0,
   });
+
+  const whole = wholeDetails.data ?? list.data;
+  // The folders at the end of the list, from the last time that all details were there. The order
+  // changes only then, so that no section moves while the owner aims at it.
+  const [last, setLast] = useState(noRoots);
+  const { workspaces, done } = useMemo(() => {
+    if (!whole || pending.length === 0) return { workspaces: whole?.workspaces, done: null };
+    const files = new Map(
+      pending.map(({ root }, index) => [root, details.data[index] ?? summaries.data[index]]),
+    );
+    const workspaces = whole.workspaces.map((workspace) => {
+      const loaded = files.get(workspace.root);
+      if (!loaded) return workspace;
+      // The list has the newest state of the pull request, and only the list compares the folders.
+      const { pullRequest = null, containedIn } = workspace;
+      return { ...loaded, pullRequest, ...(containedIn ? { containedIn } : {}) };
+    });
+    const complete = pending.every(({ root }, index) => {
+      if (waiting.has(root)) return true;
+      // While a folder reloads, its old files are still here.
+      if (!summaries.settled[index]) return false;
+      if (summaries.error[index] || details.error[index]) return true;
+      const loaded = files.get(root);
+      return !!loaded && !loaded.detailsPending;
+    });
+    const done = complete ? new Set(workspaces.filter(isDone).map(({ root }) => root)) : null;
+    return { workspaces, done };
+    // `pending` and `waiting` come from `whole`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [whole, summaries, details]);
+  if (done && done !== last) setLast(done);
+  const data = useMemo(() => {
+    if (!whole || !workspaces) return whole;
+    const place = ({ root }: Workspace) => Number(last.has(root));
+    return { ...whole, workspaces: [...workspaces].sort((a, b) => place(a) - place(b)) };
+  }, [whole, workspaces, last]);
+
+  const index = (root: string) => pending.findIndex((workspace) => workspace.root === root);
+  const settled = (!list.isStale || !!list.error) && !list.isFetching;
   return {
-    data: details.data ?? summary.data,
-    summary: summary.data,
-    error: summary.error ?? details.error,
-    isStale: summary.isStale,
-    isFetching: summary.isFetching,
+    data,
+    error: list.error ?? wholeDetails.error,
+    /** The error of a folder that loads on its own. */
+    folderError: (root: string): Error | null =>
+      summaries.error[index(root)] ?? details.error[index(root)] ?? null,
+    /** Whether the folder at `root`, or without one the list, is as new as the daemon can tell. */
+    isSettled: (root?: string): boolean =>
+      settled && (root === undefined || (summaries.settled[index(root)] ?? true)),
+    /**
+     * Whether the folder at `root` on screen is the newest one that arrived. A read can finish a
+     * frame before React renders it.
+     */
+    isShown: useCallback(
+      (root: string | undefined): boolean => {
+        const shows = (queryKey: readonly unknown[], shownAt: number | undefined) => {
+          const state = client.getQueryState(queryKey);
+          return !state || (state.fetchStatus !== 'fetching' && state.dataUpdatedAt === shownAt);
+        };
+        if (!shows(keys.changes(sessionId), list.dataUpdatedAt)) return false;
+        const at = (
+          list.data?.workspaces.filter((workspace) => workspace.filesPending) ?? []
+        ).findIndex((workspace) => workspace.root === root);
+        return at < 0 || shows(keys.changesFolder(sessionId, root!), summaries.updatedAt[at]);
+      },
+      [client, sessionId, list.data, list.dataUpdatedAt, summaries.updatedAt],
+    ),
   };
-};
+}
 
 export function isFileTooLarge(error: Error | null, path: string) {
   return (
@@ -411,7 +597,14 @@ export function invalidateTopic(
   client: QueryClient,
   topic: Topic,
   sessionId?: string | null,
+  root?: string,
 ): void {
+  // Only the reviewed marks on the files of that folder changed.
+  if (topic === 'changes' && sessionId && root !== undefined) {
+    void client.invalidateQueries({ queryKey: keys.changesFolder(sessionId, root) });
+    void client.invalidateQueries({ queryKey: keys.review(sessionId) });
+    return;
+  }
   if (topic === 'overview' || (topic === 'sessions' && !sessionId))
     cancelOpeningOverview(client, sessionId);
   if (topic === 'sessions') {
@@ -446,8 +639,8 @@ export function invalidateTopic(
 
 /** Keeps every query current: the daemon pushes a notice when data changes. */
 export function connectQueries(client: QueryClient): () => void {
-  const offChanged = bridge().on('changed', ({ topic, sessionId }) =>
-    invalidateTopic(client, topic, sessionId),
+  const offChanged = bridge().on('changed', ({ topic, sessionId, root }) =>
+    invalidateTopic(client, topic, sessionId, root),
   );
   const offConnection = bridge().onConnection((state) => {
     if (state === 'connected') {

@@ -1,6 +1,7 @@
 import { delimiter, isAbsolute, join } from 'node:path';
-import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { realPath } from '../fs/folders.ts';
 import { matchingLinesFromEnd, type FileIdentity } from '../fs/regular-file.ts';
 import { commandFor } from '../processes/command.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
@@ -11,7 +12,7 @@ function agyFile(searchPath: string) {
   if (process.platform === 'win32') {
     const start = commandFor('agy', [], { env: { PATH: searchPath } });
     if (!start.options.windowsVerbatimArguments && /\.(exe|com)$/i.test(start.command))
-      return start.command;
+      return realPath(start.command);
     return;
   }
   for (const directory of searchPath.split(delimiter)) {
@@ -19,7 +20,7 @@ function agyFile(searchPath: string) {
     const file = join(directory, 'agy');
     try {
       accessSync(file, constants.X_OK);
-      if (statSync(file).isFile()) return realpathSync(file);
+      if (statSync(file).isFile()) return realPath(file);
     } catch {
       continue;
     }

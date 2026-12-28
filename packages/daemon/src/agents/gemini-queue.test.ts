@@ -10,7 +10,7 @@ import type { GeminiDelivery } from './gemini-inbox.ts';
 const sessionId = 'gemini-session';
 const label = { from: 'sessionhub', purpose: 'review' } as const;
 
-function setup() {
+function setup({ transcript = true } = {}) {
   const store = memoryStore();
   const cwd = mkdtempSync(join(tmpdir(), 'queue-'));
   store.insertSession(
@@ -21,6 +21,7 @@ function setup() {
     transcriptPath: join(cwd, 'transcript.jsonl'),
     searchPath: '/bin',
   };
+  if (transcript) writeFileSync(status.transcriptPath, '');
   let visible: typeof status | undefined = status;
   const send = vi.fn(async (_item: GeminiDelivery) => true);
   const open = (notify = () => {}) =>
@@ -50,7 +51,7 @@ describe('Gemini message queue', () => {
   });
 
   it('keeps a failed retry uncertain if the transcript cannot be checked', async () => {
-    const { queue, send } = setup();
+    const { queue, send } = setup({ transcript: false });
     send.mockResolvedValueOnce(false);
     const delivery = queue.enqueue(sessionId, 'first', { label });
     await queue.settle();
@@ -135,6 +136,48 @@ describe('Gemini message queue', () => {
     expect(onSubmitted).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    { action: 'dispatch', question: 'answered', expected: ['Earlier message'] },
+    { action: 'retry', question: 'answered', expected: [] },
+    { action: 'dispatch', question: 'replaced', expected: ['Earlier message'] },
+    { action: 'dispatch', question: 'unchanged', expected: ['Earlier message', 'main'] },
+  ])(
+    'checks the original question before choice $action ($question)',
+    async ({ action, question, expected }) => {
+      const { queue, store, send } = setup();
+      send.mockResolvedValueOnce(false);
+      const earlier =
+        action === 'dispatch' ? queue.enqueue(sessionId, 'Earlier message', { label }) : undefined;
+      await queue.settle();
+      store.updateSession(sessionId, {
+        state: 'needs_you',
+        attentionKind: 'question',
+        attention: 'Which branch?',
+        attentionOptions: ['main', 'release'],
+      });
+      queue.newQuestion(sessionId);
+      const choice = queue.enqueue(sessionId, 'main', {
+        label: { from: 'owner', purpose: 'answer' },
+        questionId: queue.questionId(sessionId),
+        ready: () => true,
+      });
+      await queue.settle();
+      if (question === 'answered')
+        store.updateSession(sessionId, { state: 'working', attention: null });
+      if (question === 'replaced') queue.newQuestion(sessionId);
+      send.mockClear();
+      queue.retry(sessionId, queue.pending(sessionId)!.id);
+      await queue.settle();
+      if (action === 'dispatch') expect(await earlier).toBe(true);
+      expect(await choice).toBe(question === 'unchanged');
+      const prompts = send.mock.calls.map(([delivery]) => delivery.text.split('\n')[0]);
+      expect(prompts).toEqual(expected);
+      expect(queue.pending(sessionId)).toBeUndefined();
+      if (question === 'replaced')
+        expect(store.getSession(sessionId)?.attention).toBe('Which branch?');
+    },
+  );
 
   it('does not silently retry after restarting the daemon', async () => {
     const { queue, send, open } = setup();
@@ -408,7 +451,7 @@ it('reconciles an accepted result by check identity when its log text changes', 
 });
 
 it('checks older transcript entries before resending an uncertain message', async () => {
-  const { queue, send, status } = setup();
+  const { queue, send, status } = setup({ transcript: false });
   send.mockResolvedValueOnce(false);
   const old = queue.enqueue(sessionId, 'test', { label });
   await queue.settle();
@@ -536,6 +579,46 @@ it('confirms an accepted line comment before checking the new review head', asyn
   expect(send).toHaveBeenCalledOnce();
   expect(restored.pending(sessionId)).toBeUndefined();
 });
+
+it.each([false, true])(
+  'only checks for a receipt if the original transcript was missing (restart %s)',
+  async (restart) => {
+    const { queue, send, status, open, store } = setup({ transcript: false });
+    send.mockResolvedValueOnce(false);
+    const delivery = queue.enqueue(sessionId, 'one', { label });
+    await queue.settle();
+    const [{ id, text }] = send.mock.calls[0]!;
+    const receipt = JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+    });
+    const file = status.transcriptPath;
+    writeFileSync(file, receipt + '\n');
+    renameSync(file, file + '.old');
+    writeFileSync(file, '{}\n');
+    if (restart) await queue.stop();
+    const active = restart ? open() : queue;
+    active.retry(sessionId, id);
+    await active.settle();
+    expect(send).toHaveBeenCalledOnce();
+    expect(active.pending(sessionId)).toMatchObject({ id, state: 'uncertain' });
+    expect(store.activityOf([sessionId])).toContainEqual(
+      expect.objectContaining({
+        tone: 'attention',
+        text: expect.stringContaining('did not resend'),
+      }),
+    );
+
+    writeFileSync(file, receipt + '\n');
+    active.retry(sessionId, id);
+    await active.settle();
+    expect(send).toHaveBeenCalledOnce();
+    expect(active.pending(sessionId)).toBeUndefined();
+    expect(await delivery).toBe(!restart);
+  },
+);
 
 it('refuses to retry when rotation removed the original transcript', async () => {
   const { queue, send, status } = setup();
@@ -826,6 +909,7 @@ it.each([true, false])(
     });
     await queue.stop();
     expect(await old).toBe(false);
+    expect(store.discussionWaits().get('repo')?.get('host')).toBeUndefined();
     if (closed) store.closeDiscussion('repo', 'host');
     switchTo('original');
     const restarted = open();
@@ -839,6 +923,9 @@ it.each([true, false])(
       closed ? ['follow-up'] : ['private', 'follow-up'],
     );
     if (closed) expect(store.getMessage(id)).toBeNull();
+    expect(store.discussionWaits().get('repo')?.get('host')).toEqual(
+      closed ? undefined : { sessionId, stopped: false },
+    );
     expect(restarted.pending(sessionId)).toBeUndefined();
   },
 );
