@@ -18,11 +18,13 @@ import type {
 import {
   agentInstructionsText,
   addAgentArguments,
+  bashCommands,
   claudeCommand,
   codexCommand,
   codexHasPrompt,
   DEFAULT_AGENTS,
   isAgyCommand,
+  isAgyExecutableName,
   modelTemplate,
   RpcError,
   resolveWorktreeSettings,
@@ -418,7 +420,7 @@ export class SessionService {
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
-  private readonly uncheckedLaunches = new Map<string, string>();
+  private readonly uncheckedLaunches = new Set<string>();
   /** The agents that did not report after their start, by session id. */
   private readonly unreported = new Map<string, UnreportedStart>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
@@ -607,10 +609,11 @@ export class SessionService {
    * because only an earlier call can tell the agent from a later job in its terminal.
    */
   async expireStarts(now: number): Promise<void> {
+    if (this.stopping) return;
     if (this.uncheckedLaunches.size) {
-      const starts = [...this.uncheckedLaunches.values()];
+      const starts = [...this.uncheckedLaunches];
       this.uncheckedLaunches.clear();
-      await this.detectWrappedGemini(starts, true);
+      await this.scanGeminiJobs(starts);
     }
     if (this.stopping || !this.unreported.size) return;
     await this.refreshAgents();
@@ -1256,7 +1259,7 @@ export class SessionService {
     return family;
   }
 
-  private async detectWrappedGemini(sessionIds: Iterable<string>, startup = false) {
+  private async detectWrappedGemini(sessionIds: Iterable<string>) {
     const jobs = [];
     for (const id of sessionIds) {
       if (this.store.value(geminiKey(id)) === 'active') continue;
@@ -1271,7 +1274,6 @@ export class SessionService {
     }
     if (!jobs.length) return;
     const rows = await this.readProcesses();
-    if (startup && this.stopping) return;
     for (const { id, pid } of jobs) {
       if (runsAntigravity(rows, pid)) this.store.setValue(geminiKey(id), 'active');
     }
@@ -2559,12 +2561,13 @@ export class SessionService {
 
   private blocksMessages(id: string): boolean {
     const launch = this.launches.get(id);
-    return !!(launch && isAgyCommand(launch.command, launch.shell)) || this.checkGeminiJob(id) === true;
+    return !!(launch && isAgyCommand(launch.command, launch.shell)) || this.agyInForeground(id);
   }
 
   /** Checks the live jobs of sessions with pending feedback before auto-fix records a send. */
   async refreshAutoFixTargets(sessionIds: Iterable<string>): Promise<void> {
     await this.refreshAgents();
+    if (this.stopping) return;
     const jobs = [];
     for (const sessionId of sessionIds) {
       const id = this.agentTerminal(sessionId)?.id;
@@ -2572,13 +2575,12 @@ export class SessionService {
       const launch = this.launches.get(id);
       if (!launch || this.gemini.has(id) || this.blocksMessages(id) || this.inboxes.has(id))
         continue;
-      jobs.push({ launch, id, pid: this.host.pid(id) });
+      jobs.push({ launch, id });
     }
     if (!jobs.length) return;
-    const rows = await this.readProcesses();
-    for (const { launch, id, pid } of jobs) {
-      if (pid && this.checkGeminiJob(id, { rows, pid }) === false)
-        this.blockedAutoFix.delete(launch);
+    const scans = await this.scanGeminiJobs(jobs.map((job) => job.id));
+    for (const { launch, id } of jobs) {
+      if (scans.get(id) === false) this.blockedAutoFix.delete(launch);
       else this.blockedAutoFix.add(launch);
     }
   }
@@ -2793,18 +2795,41 @@ export class SessionService {
     }
   }
 
-  private checkGeminiJob(id: string, job?: { rows: ProcessRow[]; pid: number }) {
-    const detected = job ? runsAntigravity(job.rows, job.pid) : this.agyInForeground(id);
-    if (detected && !this.stopping) {
-      const terminal = this.store.getTerminal(id);
-      if (terminal && this.store.value(geminiKey(terminal.sessionId)) === 'custom')
-        this.store.setValue(geminiKey(terminal.sessionId), 'active');
+  private rememberGemini(terminal: TerminalRecord) {
+    const key = geminiKey(terminal.sessionId);
+    if (this.store.value(key) === 'active') return;
+    const launch = this.launches.get(terminal.id);
+    if (launch && !isAgyCommand(launch.command, launch.shell)) {
+      const first = bashCommands(launch.command)[0]?.words[0];
+      if (first && isAgyExecutableName(basename(first))) return;
     }
-    return detected;
+    this.store.setValue(key, 'active');
+  }
+
+  private async scanGeminiJobs(ids: string[]) {
+    const jobs = ids.map((id) => ({
+      terminal: this.store.getTerminal(id),
+      pid: this.host.pid(id),
+    }));
+    const result = new Map<string, boolean | null>();
+    if (!jobs.length) return result;
+    return this.trackStop(async () => {
+      const rows = await this.readProcesses();
+      for (const { terminal, pid } of jobs) {
+        if (!terminal || !pid) continue;
+        const detected = runsAntigravity(rows, pid);
+        if (detected) this.rememberGemini(terminal);
+        result.set(terminal.id, detected);
+      }
+      return result;
+    });
   }
 
   private agyInForeground(id: string): boolean {
-    return /(?:^|[\\/])agy(?:\.exe|\.cmd)?$/i.test(this.host.foreground(id) ?? '');
+    if (!/(?:^|[\\/])agy(?:\.exe|\.cmd)?$/i.test(this.host.foreground(id) ?? '')) return false;
+    const terminal = this.store.getTerminal(id);
+    if (terminal) this.rememberGemini(terminal);
+    return true;
   }
 
   /** True when the agent still runs in the same terminal, from a fresh read. */
@@ -2833,14 +2858,18 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
-    if (this.gemini.blocksInput(id)) return null;
+    const blocked = () =>
+      this.gemini.has(id)
+        ? this.gemini.blocksInput(id)
+        : this.store.value(geminiKey(sessionId)) === 'active';
+    if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = ready && this.launches.has(id);
     const canWrite = async () => {
       if (checkJob) {
-        const pid = this.host.pid(id);
-        if (!pid || this.checkGeminiJob(id, { rows: await this.readProcesses(), pid }) !== false)
-          return false;
+        if (this.stopping) return false;
+        const jobs = await this.scanGeminiJobs([id]);
+        if (jobs.get(id) !== false) return false;
       }
       return this.stillRuns(sessionId, id);
     };
@@ -2849,9 +2878,8 @@ export class SessionService {
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
-      if ((waited || checkJob) && (!(await canWrite()) || this.gemini.blocksInput(id)))
-        return false;
-      if (ready && (this.checkGeminiJob(id) || !ready())) return false;
+      if ((waited || checkJob) && (!(await canWrite()) || blocked())) return false;
+      if (ready && (this.agyInForeground(id) || !ready())) return false;
       const input = toInputText(text);
       this.host.write(id, input);
       if (!submit) {
@@ -2862,11 +2890,11 @@ export class SessionService {
       this.heldKeys.set(id, []);
       await pause(SUBMIT_DELAY_MS);
       for (;;) {
-        if (!(await canWrite()) || (ready && this.checkGeminiJob(id))) {
+        if (!(await canWrite()) || (ready && this.agyInForeground(id))) {
           if (ready && this.launches.has(id)) this.drafts.typed(id, input);
           return false;
         }
-        if (this.gemini.blocksInput(id)) {
+        if (blocked()) {
           this.drafts.typed(id, input);
           return false;
         }
@@ -3689,7 +3717,7 @@ export class SessionService {
       if (launched && !launch.gemini) {
         const agy = isAgyCommand(launch.command, this.shellName());
         this.store.setValue(geminiKey(session.id), agy ? 'active' : 'custom');
-        if (!agy) this.uncheckedLaunches.set(record.id, session.id);
+        if (!agy) this.uncheckedLaunches.add(record.id);
       }
       this.startDeadline.signal.throwIfAborted();
       if (

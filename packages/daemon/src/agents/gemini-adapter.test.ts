@@ -1131,17 +1131,21 @@ it.each(['during refresh', 'in a fork'])(
   },
 );
 
-it('keeps blocking saved prompts after a malformed status during a fork approval', async () => {
-  const a = await start();
-  await a.status('a');
-  await a.status('fork', { agent_state: 'tool_use', tool_confirmation_pending: true });
-  await a.status('fork', { task_count: 'invalid' });
-  const write = vi.spyOn(daemon.host, 'write');
-  expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(false);
-  expect(write).not.toHaveBeenCalled();
-  await a.status('fork');
-  expect(await daemon.sessions.sendPrompt(a.id, 'Try again', false)).toBe(true);
-});
+it.each(['task count', 'conversation ID'])(
+  'keeps blocking saved prompts after a malformed %s during a fork approval',
+  async (field) => {
+    const a = await start();
+    await a.status('a');
+    await a.status('fork', { agent_state: 'tool_use', tool_confirmation_pending: true });
+    if (field === 'task count') await a.status('fork', { task_count: 'invalid' });
+    else await a.status('bad/id');
+    const write = vi.spyOn(daemon.host, 'write');
+    expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    await a.status('fork');
+    expect(await daemon.sessions.sendPrompt(a.id, 'Try again', false)).toBe(true);
+  },
+);
 
 it('does not press Enter after Gemini detaches during a saved prompt', async () => {
   const a = await start();

@@ -25,7 +25,7 @@ const launchSchema = z.object({
   launchId: z.string(),
 });
 const statusSchema = launchSchema.extend({
-  conversationId: z.string(),
+  conversationId: z.string().regex(/^\w[\w-]*$/),
   transcriptPath: z.string().refine(isAbsolute).nullable(),
   agentState: z.string().trim().min(1),
   taskCount: z.number().int().nonnegative(),
@@ -237,7 +237,6 @@ export class GeminiAdapter {
       return null;
     const session = this.store.getSession(id)!;
     if (
-      !/^\w[\w-]*$/.test(conversationId) ||
       (session.agentSessionId && session.agentSessionId !== conversationId) ||
       this.soleClaim(conversationId) !== launch
     )
