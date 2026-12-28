@@ -113,16 +113,41 @@ function familyOf(
   };
 }
 
+/** The first of `entries` in progress, else the first that waits for the owner. */
+function currentOf<T extends { state: PhaseState }>(entries: T[] = []): T | undefined {
+  return (
+    entries.find((entry) => entry.state === 'doing') ??
+    entries.find((entry) => entry.state === 'waiting')
+  );
+}
+
+/** The titles of the phase and the step that a session works on, each left out without one. */
+function progressFields(store: Store, session: SessionRecord) {
+  const phase = currentOf(store.getStatus(session.id)?.phases);
+  const step = currentOf(phase?.items);
+  return {
+    ...(phase ? { current_phase: phase.title } : {}),
+    ...(step ? { current_step: step.title } : {}),
+  };
+}
+
 /**
  * The `parent` and `children` fields of read_status, each left out when empty, so that an
- * agent finds the sessions that send_to_session reaches.
+ * agent finds the sessions that send_to_session reaches, and sees how far its children are.
  */
 function familyFields(store: Store, session: SessionRecord) {
   const { parent, children } = familyOf(store, session);
   const brief = ({ id, title, state }: SessionRecord) => ({ id, title, state });
   return {
     ...(parent ? { parent: brief(parent) } : {}),
-    ...(children.length > 0 ? { children: children.map(brief) } : {}),
+    ...(children.length > 0
+      ? {
+          children: children.map((child) => ({
+            ...brief(child),
+            ...progressFields(store, child),
+          })),
+        }
+      : {}),
   };
 }
 
