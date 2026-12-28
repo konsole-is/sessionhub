@@ -407,6 +407,19 @@ describe('ChangesView, one folder at a time', () => {
     expect(asked.slice(7)).toEqual(['g', 'a', 'b', 'c']);
   });
 
+  it('reloads a folder whose group the owner opened before the others, without any pull request', async () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const all = names.map((name) => folder(name, 0, { pullRequest: null }));
+    const { asked, hold, change: update } = show(all, { held: false });
+    await waitFor(() => expect(asked).toHaveLength(7));
+    await userEvent.click(await screen.findByRole('button', { name: 'Fold Group g' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Unfold Group g' }));
+    hold();
+    update(all);
+    await waitFor(() => expect(asked).toHaveLength(11));
+    expect(asked.slice(7)).toContain('g');
+  });
+
   it('reloads only the folder that a change names', async () => {
     const { asked, client } = show([folder('api', 1), folder('web', 2)], { held: false });
     await waitFor(() => expect(asked).toEqual(['api', 'web']));
