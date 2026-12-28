@@ -79,7 +79,7 @@ export function stateOf(node: StateNode): PullRequestState {
 
 const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields}`;
 const page = 'pageInfo { hasNextPage endCursor }';
-const threadFields = `id isResolved isOutdated path line startLine originalLine originalStartLine diffSide
+const threadFields = `id isResolved resolvedBy { login } isOutdated path line startLine originalLine originalStartLine diffSide
   comments(first: 50) { ${page} nodes { ${commentFields} state } }
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
@@ -172,6 +172,7 @@ interface PageInfo {
 export interface ThreadNode {
   id: string;
   isResolved: boolean;
+  resolvedBy?: { login: string } | null;
   isOutdated: boolean;
   path: string;
   line: number | null;
@@ -435,6 +436,7 @@ export function toSnapshot(
     originalLine: thread.originalLine ?? null,
     ...(thread.diffSide === 'LEFT' ? { oldSide: true } : {}),
     resolved: thread.isResolved,
+    ...(thread.resolvedBy === undefined ? {} : { resolvedBy: thread.resolvedBy?.login ?? null }),
     outdated: thread.isOutdated,
     comments: thread.comments.nodes.map(toComment),
     reviewId: thread.reviewOf?.nodes[0]?.pullRequestReview?.id ?? null,

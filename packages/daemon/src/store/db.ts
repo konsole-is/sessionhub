@@ -454,6 +454,7 @@ const migrations: string[] = [
     approval_ids TEXT NOT NULL,
     approved INTEGER NOT NULL
   );`,
+  `ALTER TABLE reviews ADD COLUMN concern_marks TEXT;`,
   `ALTER TABLE threads ADD COLUMN pending_fix TEXT;`,
   `ALTER TABLE threads RENAME COLUMN pending_fix TO pending_comment;
   ALTER TABLE messages ADD COLUMN pending_answer TEXT;`,

@@ -11,6 +11,7 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
+import { marksAfterRead } from './concerns.ts';
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs } from './pinned-diff.ts';
 import {
@@ -291,8 +292,10 @@ export class ReviewPoller {
         readIsNewer &&
         (sameHead || !open) &&
         JSON.stringify(threads) !== JSON.stringify(current.hostThreads)
-      )
+      ) {
         patch.hostThreads = threads;
+        patch.concernMarks = marksAfterRead(current, threads);
+      }
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
       const isNew = readIsNewer && newReview && !waits && hasNewReview(current, read, viewer);
@@ -419,13 +422,17 @@ export class ReviewPoller {
         return false;
       await this.reviews.pinNow(current, refs.base, base);
       await this.reviews.pinNow(current, refs.head, head);
+      const threads =
+        this.reviews.writes(sessionId) === start.writes
+          ? hostThreads
+          : withStoredWrites(hostThreads, current, (threadId) =>
+              this.reviews.resolvedSince(sessionId, threadId, start.writes),
+            );
       this.store.updateReview(sessionId, {
         head,
         base,
-        hostThreads:
-          this.reviews.writes(sessionId) === start.writes
-            ? hostThreads
-            : withStoredReplies(hostThreads, current),
+        hostThreads: threads,
+        concernMarks: marksAfterRead(current, threads),
         ...(baseTip ? { baseRefName } : {}),
       });
       this.reviews.tieDiscussionsNow(sessionId);
@@ -503,13 +510,20 @@ function atPinnedLines(threads: HostReviewThread[], pinned: ReviewRecord): HostR
   });
 }
 
-/** `threads` with each stored comment that a read from before a reply does not have. */
-function withStoredReplies(threads: HostReviewThread[], stored: ReviewRecord) {
-  const byId = new Map(stored.hostThreads.map((thread) => [thread.id, thread.comments]));
+/** `threads` of a read with the stored replies, and with the stored state where `isWritten`. */
+function withStoredWrites(
+  threads: HostReviewThread[],
+  stored: ReviewRecord,
+  isWritten: (threadId: string) => boolean,
+) {
+  const byId = new Map(stored.hostThreads.map((thread) => [thread.id, thread]));
   return threads.map((thread) => {
+    const kept = byId.get(thread.id);
+    if (!kept) return thread;
     const has = new Set(thread.comments.map(({ id }) => id));
-    const missing = (byId.get(thread.id) ?? []).filter(({ id }) => !has.has(id));
-    return missing.length > 0 ? { ...thread, comments: [...thread.comments, ...missing] } : thread;
+    const missing = kept.comments.filter(({ id }) => !has.has(id));
+    const { resolved, resolvedBy = null } = isWritten(thread.id) ? kept : thread;
+    return { ...thread, resolved, resolvedBy, comments: [...thread.comments, ...missing] };
   });
 }
 

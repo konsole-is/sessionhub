@@ -608,6 +608,81 @@ describe('the review poller', manyGitCommands, () => {
     expect(view.reviewedHead).toBeNull();
   });
 
+  it('keeps only what the owner resolved or reopened during the read of a new head', async () => {
+    const threads = (line: number, resolvedBy: string | null) => ({
+      reviewThreads: {
+        nodes: [null, resolvedBy, resolvedBy].map((login, index) => ({
+          id: `PRRT_${index + 1}`,
+          isResolved: login !== null,
+          resolvedBy: login && { login },
+          isOutdated: false,
+          path: 'changed.txt',
+          line,
+          startLine: null,
+          comments: { nodes: [] },
+        })),
+      },
+    });
+    answer(env.repo.head, threads(2, null));
+    await env.daemon.reviewPoller.poll();
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head, threads(3, 'mona'));
+    const fetchItems = env.host.fetchItems.bind(env.host);
+    vi.spyOn(env.host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const read = await fetchItems(refs);
+      const resolve = (threadId: string, resolved: boolean) =>
+        env.client.request('reviews.resolveThread', { sessionId: session.id, threadId, resolved });
+      await resolve('PRRT_1', true);
+      await resolve('PRRT_2', true);
+      await resolve('PRRT_2', false);
+      return read;
+    });
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.head).toBe(head);
+    expect(view.hostThreads).toMatchObject([
+      { resolved: true, resolvedBy: 'owner', line: 3 },
+      { resolved: false, resolvedBy: null, line: 3 },
+      { resolved: true, resolvedBy: 'mona', line: 3 },
+    ]);
+  });
+
+  it.each([
+    ['the same head', false],
+    ['a new head', true],
+  ])('waits for the author after the owner answered on the host, at %s', async (_, moves) => {
+    const comment = (login: string, minute: number) => ({
+      id: `${login}-${minute}`,
+      body: 'A comment.',
+      createdAt: `2026-12-17T10:0${minute}:00Z`,
+      state: 'SUBMITTED',
+      author: { login, __typename: 'User' },
+    });
+    const read = async (head: string, ...nodes: unknown[]) => {
+      const thread = {
+        id: 'PRRT_1',
+        isResolved: true,
+        resolvedBy: { login: 'mona' },
+        isOutdated: false,
+        path: 'changed.txt',
+        line: 2,
+        startLine: null,
+        comments: { nodes },
+      };
+      answer(head, { reviewThreads: { nodes: [thread] } });
+      await env.daemon.reviewPoller.poll();
+      return (await get()).concerns?.[0]?.group;
+    };
+    const { head } = env.repo;
+    const [asked, fixed, answered] = [comment('owner', 1), comment('mona', 2), comment('owner', 3)];
+    expect(await read(head, asked, fixed)).toBe('needs_you');
+    const next = moves ? push({ 'added.txt': 'new\nmore\n' }) : head;
+    expect(await read(next, asked, fixed, answered)).toBe('waiting');
+    expect(await read(next, asked, fixed, answered, comment('mona', 4))).toBe('needs_you');
+    const all = [asked, fixed, answered, comment('mona', 4), comment('owner', 5)];
+    expect(await read(next, ...all)).toBe('waiting');
+  });
+
   it('takes the commit of the newest review of the owner, and lists the files changed since', async () => {
     const head = push({ 'added.txt': 'new\nmore\n' });
     answer(head, ownReview(env.repo.head));

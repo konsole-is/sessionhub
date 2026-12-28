@@ -31,7 +31,7 @@ function storeWithReview() {
 }
 
 describe('the reviews of the store', () => {
-  it('keeps the reviewed commit and the session that owes a reply when adding comment recovery', () => {
+  it('keeps review marks and discussion ownership when adding comment recovery', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sessionhub-discussion-'));
     const file = join(dir, 'db.sqlite');
     const old = new Store(openDatabase(file));
@@ -41,6 +41,7 @@ describe('the reviews of the store', () => {
       reviewedHead: head,
       reviewedBase: 'c'.repeat(40),
       coveredReview: 'R_1',
+      concernMarks: { T1: { group: 'waiting', resolved: false, known: ['C1'] } },
     });
     old.insertReview(review);
     old.openDiscussion('pr', 'T1', 42, 'A');
@@ -333,7 +334,8 @@ describe('the migration of the heads of private threads', () => {
         DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
         ALTER TABLE reviews DROP COLUMN ended_at;
         ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-        DROP TABLE told_reviews; PRAGMA user_version = ${version - 27};`,
+        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks;
+        PRAGMA user_version = ${version - 28};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -386,7 +388,8 @@ it('takes the newest listed review of the reviewed commit, else the newest one, 
       `ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       DROP TABLE told_reviews; PRAGMA user_version = ${version - 7};`,
+       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks;
+       PRAGMA user_version = ${version - 8};`,
     );
     old.db.close();
     const upgraded = new Store(openDatabase(file));
@@ -416,7 +419,8 @@ it('sets the end of a merged review once in an upgrade, and keeps it across a re
     old.db.exec(
       `ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       DROP TABLE told_reviews; PRAGMA user_version = ${version - 6};`,
+       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks;
+       PRAGMA user_version = ${version - 7};`,
     );
     old.db.close();
     const before = Math.floor(Date.now() / 1000) * 1000;
@@ -450,7 +454,8 @@ it('keeps only pending questions as open discussions across an upgrade and resta
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       DROP TABLE told_reviews; PRAGMA user_version = ${version - 20};`,
+       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks;
+       PRAGMA user_version = ${version - 21};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')

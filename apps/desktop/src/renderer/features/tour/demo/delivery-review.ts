@@ -121,6 +121,10 @@ export function deliveryView(now: number): ReviewView {
         'Do we want to show the first parcel too, when they arrive on different days?',
       ),
     ],
+    concerns: [
+      { id: 'demo-language', kind: 'thread', group: 'needs_you' },
+      { id: 'demo-parcels', kind: 'thread', group: 'waiting' },
+    ],
     comments: [],
     proposedOnce: false,
     pendingReview: false,

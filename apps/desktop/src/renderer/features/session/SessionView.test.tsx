@@ -227,7 +227,7 @@ describe('SessionView', () => {
       expect(
         await screen.findByRole('tab', { name: /Reviews.*1 suggestion to decide/ }),
       ).toHaveAttribute('aria-selected', 'true');
-      expect(await screen.findByRole('navigation', { name: 'Reviews' })).toBeVisible();
+      expect(await screen.findByRole('tablist', { name: 'Reviews' })).toBeVisible();
     });
 
     it('shows the review view for the Changes tab, as its shortcut asks', async () => {

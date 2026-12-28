@@ -42,6 +42,7 @@ import type {
   SuggestionRequest,
 } from '@sessionhub/protocol';
 import type { ProjectEvent, ProjectEventBody, ProjectState } from '../projects/project-events.ts';
+import type { ConcernMarks } from '../review-sessions/concerns.ts';
 import { json, type Database } from './db.ts';
 import { TableCache, type RowSource } from './table-cache.ts';
 
@@ -289,6 +290,8 @@ export interface ReviewRecord {
   notifiedComments: string[];
   /** When sessionhub found the pull request merged or closed. Null while it is open. */
   endedAt: number | null;
+  /** What the owner decided about their concerns. */
+  concernMarks: ConcernMarks;
   createdAt: number;
 }
 
@@ -338,6 +341,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   overall: 'overall',
   suggestions: 'suggestions',
   endedAt: 'ended_at',
+  concernMarks: 'concern_marks',
   createdAt: 'created_at',
 };
 
@@ -390,6 +394,7 @@ function toReview(row: Row): ReviewRecord {
     overall: json<ReviewOverall | null>(row.overall, null),
     suggestions: json<SuggestionRequest | null>(row.suggestions, null),
     endedAt: (row.ended_at as number | null) ?? null,
+    concernMarks: json<ConcernMarks>(row.concern_marks, {}),
     createdAt: row.created_at as number,
   };
 }
