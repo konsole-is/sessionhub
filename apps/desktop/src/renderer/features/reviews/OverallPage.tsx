@@ -65,7 +65,12 @@ export function OverallPage() {
       setChanging(false);
     }
   };
-  const save = (body: string, replaces: string, at: Pick<Start, 'head' | 'base' | 'proposal'>) =>
+  const save = (
+    body: string,
+    replaces: string,
+    at: Pick<Start, 'head' | 'base' | 'proposal'>,
+    stays = false,
+  ) =>
     change(() =>
       request('reviews.setOverall', {
         sessionId,
@@ -74,6 +79,7 @@ export function OverallPage() {
         head: at.head,
         base: at.base,
         ...(at.proposal !== undefined ? { proposal: at.proposal } : {}),
+        ...(stays ? { proposed: true } : {}),
       }),
     );
   const take = (proposal: number) =>
@@ -89,14 +95,18 @@ export function OverallPage() {
 
   const overall = overallOf(view);
   const suggested = suggestedOverall(view);
+  // The daemon keeps a suggestion that the owner discussed as the overall comment.
+  const discussed = view.overall?.proposed ? view.overall : null;
+  const kept = overall ?? discussed;
+  const proposal = discussed ? undefined : suggested?.at;
   const shown = overall ?? suggested;
   if (editing && !shown && !edited) setEditing(null);
   const isNew = !editing && (typed !== null || !shown);
   const waits = editing?.proposal !== undefined && !!view.proposedReview;
-  const newer = view.overall === undefined || !(overall || typed) ? null : view.proposedReview;
+  const newer = view.overall === undefined || !(kept || typed) ? null : view.proposedReview;
   const canWrite = view.overall !== undefined;
   const busy = act.busy || changing;
-  const previous = overall?.previous;
+  const previous = kept?.previous;
   return (
     <section ref={page} className={styles.overall} aria-label="Overall comment" tabIndex={-1}>
       <h3>Overall comment</h3>
@@ -141,10 +151,7 @@ export function OverallPage() {
                     variant="ghost"
                     aria-disabled={busy}
                     onClick={() =>
-                      !busy &&
-                      run(() =>
-                        save('', overall?.body ?? '', { head, base, proposal: suggested?.at }),
-                      )
+                      !busy && run(() => save('', kept?.body ?? '', { head, base, proposal }))
                     }
                   >
                     {suggested ? 'Reject' : 'Remove'}
@@ -153,9 +160,7 @@ export function OverallPage() {
                     size="sm"
                     variant="ghost"
                     aria-disabled={busy}
-                    onClick={() =>
-                      !busy && setEditing({ body: shown.body, head, base, proposal: suggested?.at })
-                    }
+                    onClick={() => !busy && setEditing({ body: shown.body, head, base, proposal })}
                   >
                     Edit
                   </Button>
@@ -164,7 +169,18 @@ export function OverallPage() {
                       size="sm"
                       variant="primary"
                       aria-disabled={busy}
-                      onClick={() => !busy && run(() => take(suggested.at))}
+                      onClick={() =>
+                        !busy &&
+                        run(() =>
+                          discussed
+                            ? save(discussed.body, discussed.body, {
+                                head: discussed.head,
+                                base: discussed.base,
+                                proposal: undefined,
+                              })
+                            : take(suggested.at),
+                        )
+                      }
                     >
                       Add to review
                     </Button>
@@ -176,8 +192,8 @@ export function OverallPage() {
             {editing ? (
               <EditField
                 label="Overall comment"
-                value={overall?.body ?? (waits ? editing.body : '')}
-                saveLabel={editing.proposal === undefined ? 'Save' : 'Add to review'}
+                value={kept?.body ?? (waits ? editing.body : '')}
+                saveLabel={editing.proposal === undefined && !discussed ? 'Save' : 'Add to review'}
                 onDirty={setEdited}
                 onSave={(body, replaces) => save(body, replaces, editing)}
                 onClose={() => setEditing(null)}
@@ -189,11 +205,12 @@ export function OverallPage() {
                   <UpdatedNote
                     previous={previous.body}
                     onRestore={() =>
-                      save(previous.body, overall.body, {
-                        head: overall.head,
-                        base: overall.base,
-                        proposal: undefined,
-                      })
+                      save(
+                        previous.body,
+                        kept.body,
+                        { head: kept.head, base: kept.base, proposal: undefined },
+                        !!discussed,
+                      )
                     }
                   />
                 )}

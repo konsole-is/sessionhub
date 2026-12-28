@@ -10,6 +10,7 @@ import { DraftSpeech } from '../speech/DraftSpeech.tsx';
 import { HostThreadBlock } from './HostThread.tsx';
 import { DraftThread } from './DraftThread.tsx';
 import { UpdatedNote } from './Discussion.tsx';
+import { editName } from './keptTexts.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { useUnsavedField } from './unsaved.ts';
 import { Markdown } from '../overview/Markdown.tsx';
@@ -18,17 +19,15 @@ import { rangeLabel } from '../changes/ThreadBlock.tsx';
 import styles from './ReviewView.module.css';
 
 /**
- * The comments of the review that show under their lines: no sent or reply ones. An older daemon,
- * which sends no overall comment, cannot take a rejection back, so a rejected one does not show.
+ * True for a comment that is not sent. An older daemon, which sends no overall comment, cannot
+ * take a rejection back, so a rejected one does not show.
  */
+const isShown = (view: ReviewView, { state }: ReviewComment) =>
+  state === 'draft' || state === 'proposed' || (state === 'rejected' && view.overall !== undefined);
+
+/** The comments of the review that show under their lines. A reply shows in its thread. */
 export const lineComments = (view: ReviewView) =>
-  view.comments.filter(
-    ({ replyTo, state }) =>
-      replyTo === null &&
-      (state === 'draft' ||
-        state === 'proposed' ||
-        (state === 'rejected' && view.overall !== undefined)),
-  );
+  view.comments.filter((comment) => comment.replyTo === null && isShown(view, comment));
 
 /**
  * The field that edits the text of a comment, with the microphone. `value` is the text as the
@@ -40,6 +39,7 @@ export function EditField({
   saveLabel = 'Save',
   placeholder,
   cancelable = true,
+  keepAs,
   onDirty,
   onSave,
   onClose,
@@ -49,6 +49,8 @@ export function EditField({
   saveLabel?: string;
   placeholder?: string;
   cancelable?: boolean;
+  /** The name in `KeptTexts` that keeps the text. Drop it in `onClose`. */
+  keepAs?: string;
   /** Called when the field starts or stops to hold a text that is not saved. */
   onDirty?: (dirty: boolean) => void;
   /** `replaces` is the newest text that the owner saw. */
@@ -56,8 +58,10 @@ export function EditField({
   /** Called after a save, and on Cancel. */
   onClose: () => void;
 }) {
-  const [start, setStart] = useState(value);
-  const [body, setBody] = useState(value);
+  const { view, texts } = useReviewState();
+  const [kept] = useState(() => (keepAs === undefined ? undefined : texts?.read(keepAs)));
+  const [start, setStart] = useState(kept?.start ?? value);
+  const [body, setBody] = useState(kept?.body ?? value);
   const [dictating, setDictating] = useState(false);
   const save = useAction();
   const changed = value !== start && value !== body.trim();
@@ -67,7 +71,10 @@ export function EditField({
   }
   const field = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const { view } = useReviewState();
+  const keep = texts?.keep;
+  useEffect(() => {
+    if (keepAs !== undefined) keep?.(keepAs, body === start ? null : { start, body });
+  }, [keepAs, keep, start, body]);
   const dirty = save.busy || dictating || body !== start;
   useUnsavedField(view.sessionId, dirty);
   useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
@@ -177,7 +184,7 @@ export const commentElementId = (id: number) => `review-comment-${id}`;
  * one line, so that they can take it back until the next Submit.
  */
 export function CommentBlock({ comment }: { comment: ReviewComment }) {
-  const { view, editing, setEditing } = useReviewState();
+  const { view, editing, setEditing, texts } = useReviewState();
   const act = useAction();
   const update = useUpdateComment(view.sessionId);
   const root = useRef<HTMLElement>(null);
@@ -196,7 +203,10 @@ export function CommentBlock({ comment }: { comment: ReviewComment }) {
       {label}
     </Button>
   );
-  const isEditing = editing === id && !leftOut;
+  // Stays open when the owner takes a change back, although no text is kept then.
+  const [reopened, setReopened] = useState(false);
+  if (!reopened && texts?.names.has(editName(id))) setReopened(true);
+  const isEditing = (editing === id || reopened) && !leftOut;
   const place = comment.toLine !== null && !isReply ? lineLabel(comment) : null;
   const name = proposed
     ? 'Suggested comment'
@@ -238,8 +248,13 @@ export function CommentBlock({ comment }: { comment: ReviewComment }) {
           value={body}
           // An edit also accepts a suggestion.
           saveLabel={proposed ? 'Add to review' : 'Save'}
+          keepAs={editName(id)}
           onSave={(text, replaces) => update(id, 'edit', { body: text, replaces })}
-          onClose={() => setEditing(null)}
+          onClose={() => {
+            texts?.keep(editName(id), null);
+            setReopened(false);
+            if (editing === id) setEditing(null);
+          }}
         />
       ) : (
         <>
@@ -257,7 +272,7 @@ export function CommentBlock({ comment }: { comment: ReviewComment }) {
 }
 
 /**
- * The drafts and proposals that no line shows: their file left the diff, was deleted or became
+ * The comments of the review that no line shows: their file left the diff, was deleted or became
  * binary, their line is past the end of the open file, or their thread on GitHub is gone. Also
  * the threads on GitHub on such a file, with their draft replies. Renders nothing
  * when there are none. Needs the FileSourceContext of the review, to count the lines of the
@@ -298,7 +313,7 @@ export function ChangedCodeComments({
   const lostThreads = view.hostThreads.filter((thread) => !showsLines(thread.path));
   const hostIds = new Set(view.hostThreads.map((thread) => thread.id));
   const lost = view.comments.filter((comment) => {
-    if (comment.state !== 'draft' && comment.state !== 'proposed') return false;
+    if (!isShown(view, comment)) return false;
     if (comment.replyTo !== null) return !hostIds.has(comment.replyTo);
     if (!showsLines(comment.path) || comment.toLine === null) return true;
     if (diffs.get(comment.path)?.status === 'deleted') return true;
