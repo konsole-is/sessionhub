@@ -9,7 +9,7 @@ sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: feature-branch
 integration_pr: null
-status: in-progress
+status: review
 ---
 
 # Gemini in Antigravity
@@ -32,6 +32,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    | #493                          | self-merged |
 | #504  | fix/gemini-antigravity--integration-guards   | ../gemini-antigravity--integration-guards  | #505                          | self-merged |
 | #508  | fix/gemini-antigravity--session-status       | ../gemini-antigravity--session-status      | #509                          | self-merged |
+| #517  | fix/gemini-antigravity--terminal-replies     | ../gemini-antigravity--terminal-replies    | #531                          | self-merged |
 
 ## Contracts
 
@@ -91,10 +92,20 @@ Integration review round 3 on 52e97350 against f969b906 found three issues. None
 - A comment answered after detach can stay unanswered in Sessionhub after a reconnect without a daemon restart.
 - A manual fix can receive its timestamp after Gemini records the prompt. Transcript collection then skips the reply.
 
+The follow-up for #517 fixes all three issues locally on fix/gemini-antigravity--terminal-replies. The branch starts at c7e479eb. Local review round 49 checked c5e8f41a. No findings were declined. Commit 25880b10 limits routine checks of earlier answers to the last 512 KB. Stop and reconnect still check the full transcript. Type checks, lint, formatting and all six daemon workflows passed. The Linux tests use a stand-in client. Native Windows and macOS checks remain open.
+
+The owner decided that a direct answer can count before confirmation only on a new GitHub thread. The manual fix must have created the thread, and the matching receipt must show that Gemini received the prompt by the time of the reply. Existing GitHub threads still wait for their own answer. Commit 627bad5f applies the decision and covers both paths after restart.
+
+The follow-up for #517 passed local review in round 55 at 7cee7d66. An earlier same-length edit followed by new rows can escape a routine scan if the old ending is unchanged. The base branch also skipped the correction, so I left that case for Stop or reconnect. All 217 focused cases, 322 related tests and 163 desktop tests passed. One related test was skipped. The wider run had 1,775 passes and one failure in the Ctrl+U test under TERM=dumb. That test passed with TERM=xterm-256color. Type checks, lint, formatting and all six daemon end-to-end tests passed on Linux. Native Windows and macOS checks remain open.
+
+PR #531 merged into the feature branch at 16211dac. Its tree matches the reviewed head 5f72d7e3. Issue #517 is closed. Gemini now recovers private answers after a missed Stop. The last review had no open issues. On Linux, 128 focused tests, six daemon workflows, type checks, lint and formatting passed.
+
+For #531 the owner requested a separate session for the unrelated macOS timeouts and a merge without a rerun. Eleven of twelve checks passed. The Gemini tests passed on macOS. A Git worktree cleanup test and two setup hooks timed out there. All three passed on Linux. A separate session is investigating the timeouts.
+
 ## Pending snapshot
 
-1. Confirm how to proceed after the third integration review. The recommended next step is one follow-up PR for all three findings with regression tests.
-2. Repeat the integration checkpoint after the fixes merge. Open the integration PR and leave the final merge to the owner.
+1. Repeat the integration checkpoint on the combined feature branch with #531. Use feature-dev-workflow:reviewing-feature-progress and feature-dev-workflow:local-review-loop.
+2. After the checkpoint and review pass, open the integration PR for #429. Leave the final merge to the owner.
 
 ## Resume checklist
 
