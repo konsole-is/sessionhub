@@ -2337,6 +2337,11 @@ export class SessionService {
       return status;
   }
 
+  /** Includes detached Antigravity sessions that never reported a conversation ID. */
+  isGeminiSession(session: SessionRecord): boolean {
+    return this.geminiConversation(session) !== null;
+  }
+
   isCodexSession(session: Session): boolean {
     return session.usesCodex ?? this.isCodex(session.agent);
   }
@@ -3843,8 +3848,7 @@ export class SessionService {
             if (
               this.agentTerminal(record.sessionId)?.id === record.id &&
               !this.stopping &&
-              !this.isStopping(record.sessionId) &&
-              this.get(record.sessionId).agentSessionId
+              !this.isStopping(record.sessionId)
             )
               this.detachGemini(record.sessionId);
             this.notifier.changed('terminals', record.sessionId);

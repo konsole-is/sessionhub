@@ -1069,6 +1069,38 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(marker)).toBe(false);
       });
 
+      const resumeClaudeInShell = (id: string) =>
+        client.request(
+          'hooks.event',
+          hookEvent(
+            'SessionStart',
+            {
+              source: 'resume',
+              session_id: 'claude-id',
+              transcript_path: join(home, 'claude.jsonl'),
+            },
+            {
+              sessionEnv: id,
+              ancestors: [900, 12345678, daemon.sessions.agentShellPid(id)!],
+              ancestorNames: ['sh', 'claude', 'bash'],
+            },
+          ),
+        );
+
+      it('keeps Claude in the retained shell from claiming an unidentified Gemini session', async () => {
+        await useGemini();
+        writeFileSync(join(home, 'attach-fail'), '');
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+        await resumeClaudeInShell(id);
+        expect(daemon.sessions.get(id)).toMatchObject({
+          needsReopen: true,
+          agentSessionId: null,
+          transcriptPath: null,
+        });
+        await expect(daemon.sessions.reopen(id)).rejects.toThrow(/conversation ID/);
+      });
+
       it('keeps the original shell available after a normal Gemini exit', async () => {
         await useGemini();
         const { id } = await daemon.sessions.create({ cwd: repo });
@@ -1079,6 +1111,11 @@ describe('starting agents and typing to them', () => {
         daemon.host.write(agent!.id, "echo 'shell-'ready\r");
         await waitFor(() => daemon.host.buffer(agent!.id).includes('shell-ready'));
         expect(daemon.sessions.terminals(id)[0]?.geminiFailed).toBeFalsy();
+        await waitFor(() => daemon.sessions.get(id).needsReopen);
+        expect(daemon.sessions.list().find((session) => session.id === id)).toMatchObject({
+          state: 'idle',
+          geminiUnconfirmed: true,
+        });
       });
 
       const failedGeminiReconnect = async () => {
@@ -1101,6 +1138,7 @@ describe('starting agents and typing to them', () => {
 
       it('allows Retry with the saved Gemini ID without replaying the prompt', async () => {
         const { id } = await failedGeminiReconnect();
+        await resumeClaudeInShell(id);
         await client.request('sessions.reopen', { sessionId: id });
         expect(await launchArgs(id)).toEqual([
           '--server',

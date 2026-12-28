@@ -33,8 +33,10 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #504  | fix/gemini-antigravity--integration-guards   | ../gemini-antigravity--integration-guards  | #505                          | self-merged |
 | #508  | fix/gemini-antigravity--session-status       | ../gemini-antigravity--session-status      | #509                          | self-merged |
 | #517  | fix/gemini-antigravity--terminal-replies     | ../gemini-antigravity--terminal-replies    | #531                          | self-merged |
-| #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | pending                       | review      |
-| #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | pending                       | review      |
+| #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
+| #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
+| #540  | fix/gemini-antigravity--keep-conversation    | ../sessionhub-2ad21ee5                     |                               | assigned    |
+| #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     |                               | assigned    |
 
 ## Contracts
 
@@ -113,10 +115,25 @@ The review found five issues. One follow-up covers them together.
 
 The preparation branch fix/gemini-antigravity--turn-boundaries in ../gemini-antigravity--turn-boundaries holds c4087b25 for #532. The delivery-checks branch combines it with 956ca5e5 for #533 at cb9f4d42.
 
+PR #534 merged into feat/gemini-antigravity at e25473ca. The merged code matches the reviewed head 813785ba. Issues #532 and #533 are closed. The last two tests found that a permission request can arrive while a foreground check waits or a fork is visible. Commit 992d58e1 blocks saved prompts in both cases. The full adapter run before those two extra cases passed 379 tests and skipped four. Nine related suites passed 677 tests and skipped five. On the final commit, 29 focused tests, all six daemon workflows, type checks, lint and formatting passed on Linux.
+
+Copilot recommended approval. Eleven of twelve checks passed. Both changed daemon suites passed on macOS, where an unrelated desktop test timed out waiting for a Mermaid diagram. The owner requested a merge without a rerun. Independent session 7b2fad20-e330-4079-845e-15f769226042 is investigating the Markdown test.
+
+Integration review round 5 compared 8466579d with main at 82c3c11e. On Linux, 9,142 tests passed and 51 were skipped. Line coverage was 91.3%. Type checks, lint, formatting, ShellCheck, all six daemon workflows, 15 process checks and 35 desktop checks passed. The headless desktop run skipped one tray test. Antigravity 1.6.4 reported that the isolated profile was signed out. Its MCP list showed Sessionhub after two setup runs and no longer listed it after removal.
+
+The review found five issues and declined none. A Claude hook from a retained shell can claim a native Gemini session. A clean exit before the first status can leave Gemini starting indefinitely. A review can replace a detached question, and a queued choice can outlive the question it answers. The saved prompt bar can suggest that a running agent stopped when an approval interrupted submission. The follow-up starts at e25473ca.
+
+Local commits d15306ec and 806415bc address all five findings. Tests reproduced the failures before the changes. On Linux, 418 daemon tests, 139 desktop tests, 121 focused Gemini tests and six daemon workflows passed. Type checks, lint, formatting and ShellCheck passed. The review found no remaining issue with those five cases. The new tests use a stand-in client.
+
+The owner asked for sibling sessions to take the fixes through review. The preparation branch fix/gemini-antigravity--pending-answers in ../gemini-antigravity--pending-answers holds both commits. Applying the patches in either order to e25473ca reproduced the same nine tested files. Each sibling owns one patch and its PR into feat/gemini-antigravity.
+
+- #540 belongs to session 2ad21ee5-4468-4872-a087-2a21e2707b31. It starts with d15306ec for conversation ownership, early exits and detached questions.
+- #541 belongs to session 6c3160fe-eb6c-4079-80ec-1661720e46df. It starts with 806415bc for queued answers and saved prompts.
+
 ## Pending snapshot
 
-1. Finish review and CI for the joint follow-up for #532 and #533. Merge into the feature branch when ready and close both issues.
-2. Repeat the integration checkpoint and local review on the combined feature branch.
+1. Track #540 and #541 through Sessionhub. Each sibling verifies its patch and handles its own PR, review and CI. Keep the combined preparation branch local.
+2. After both PRs merge into feat/gemini-antigravity, update the worktree table and repeat the integration checkpoint and local review.
 3. After the checkpoint and review pass, open the integration PR for #429. Leave the final merge to the owner.
 
 ## Resume checklist
