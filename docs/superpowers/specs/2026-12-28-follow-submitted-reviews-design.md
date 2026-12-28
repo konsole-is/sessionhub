@@ -186,7 +186,7 @@ The agent assesses all concerns first, because they can all be settled. If some 
 
 ### What the agent answers
 
-A new tool takes the head commit, one decision for each open thread, one outcome for the pull request, and a reason in plain words. The outcomes are:
+A new tool takes the head commit, the base branch and the merge base that sessionhub named in its message, one decision for each open thread, one outcome for the pull request, and a reason in plain words. The outcomes are:
 
 | Outcome       | When                                                               | What the owner gets                    |
 | ------------- | ------------------------------------------------------------------ | -------------------------------------- |
@@ -195,7 +195,7 @@ A new tool takes the head commit, one decision for each open thread, one outcome
 | Review again  | The pull request changed in a way that the owner did not review.   | What changed, and the files to look at |
 | Wait          | The author must still act.                                         | No notification                        |
 
-The tool refuses an answer about another head than the pinned one, or without a decision for each open thread. The refusal says what is missing.
+The tool refuses an answer when its head, its base branch or its merge base is not the pinned one, because a new base branch can change the diff without a push. It also refuses an answer without a decision for each open thread. The refusal says what is missing.
 
 When the agent decides that a thread is fixed, it names the commit or the lines. If the owner allowed approvals for this review, sessionhub then resolves the thread on GitHub, because some repositories block a merge while a thread is open. If not, the thread is settled in sessionhub only, and an approval by the owner resolves it on GitHub. If the account of the owner cannot resolve it, the thread is settled in sessionhub only.
 

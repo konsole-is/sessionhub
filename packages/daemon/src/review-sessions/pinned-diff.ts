@@ -38,8 +38,8 @@ export interface Pins {
  * The paths of the files that the pull request changes in another way from `after.base` to
  * `after.head` than from `before.base` to `before.head`, with the old path of each renamed one. A
  * change that only the base made to a text file does not count, unless it touches or makes a change
- * of the pull request. A deleted or binary file, or one that is too large to show, counts whenever
- * its content on either side changed. Rejects for a value that is no full commit id, and when git fails.
+ * of the pull request. A deleted or binary file, a file that is too large to show, or one of more
+ * than MAX_FILE_DIFF bytes counts whenever its content on either side changed. Rejects for a value that is no full commit id, and when git fails.
  */
 export async function pinnedDiffChanges(
   mainCheckout: string,

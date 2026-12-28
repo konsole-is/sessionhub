@@ -12,6 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { DiffFile } from '@sessionhub/protocol';
@@ -1318,8 +1319,8 @@ function gitBytes(
 
 /**
  * The id of the text that comes out when the change from the blob `base` to the blob `theirs`
- * merges into the blob `ours`. Null when the two changes conflict or touch, for a binary blob,
- * and for a blob that git cannot read or that has more than MAX_FILE_DIFF bytes.
+ * merges into the blob `ours`. Null when the two changes conflict or touch, or no temporary file
+ * can be written, and for a blob that is binary, unreadable or of more than MAX_FILE_DIFF bytes.
  */
 export async function mergedBlob(
   root: string,
@@ -1331,14 +1332,17 @@ export async function mergedBlob(
     if (!content) return null;
     contents.push(content);
   }
-  const folder = mkdtempSync(join(tmpdir(), 'sessionhub-merge-'));
+  let folder: string | null = null;
   try {
-    const files = ['ours', 'base', 'theirs'].map((name) => join(folder, name));
+    const dir = (folder = mkdtempSync(join(tmpdir(), 'sessionhub-merge-')));
+    const files = ['ours', 'base', 'theirs'].map((name) => join(dir, name));
     files.forEach((file, index) => writeFileSync(file, contents[index]!, { mode: 0o600 }));
-    const merged = await gitBytes(folder, ['merge-file', '-p', '--quiet', ...files]);
+    const merged = await gitBytes(dir, ['merge-file', '-p', '--quiet', ...files]);
     return merged && blobHash(merged, blobs.ours.length);
+  } catch {
+    return null;
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
   }
 }
 

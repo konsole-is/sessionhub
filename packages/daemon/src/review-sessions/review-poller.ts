@@ -241,6 +241,13 @@ export class ReviewPoller {
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
+    const baseTip = commit(detail.baseRefOid);
+    // After a merge, the base branch holds the pull request, so its tip gives no merge base.
+    const reviewTip =
+      newReview && open && baseTip && (await this.reviews.ensureCommit(review, baseTip))
+        ? baseTip
+        : null;
+    const newest = detail.viewerReviews?.at(-1);
     await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
       if (!current || this.superseded(review.sessionId, start)) return;
@@ -281,12 +288,23 @@ export class ReviewPoller {
             .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
             .catch(() => {});
       }
-      // The pins still have the base of the review here: `repin` and `retarget` run later.
-      const reviewedBase = await reviewedBaseOf(
-        patch.reviewedHead
-          ? { ...current, reviewedHead: patch.reviewedHead, reviewedBase: null }
+      // Submit stores the base of its own review, and the pins can have a newer one by now.
+      const reviewedAgain =
+        readIsNewer &&
+        reviewed !== null &&
+        reviewed === current.reviewedHead &&
+        !!newest &&
+        !current.hostData.sentReviews.some(({ id }) => id === newest.id) &&
+        !this.reviews.sentHere(current.sessionId, newest.id);
+      let reviewedBase = await reviewedBaseOf(
+        patch.reviewedHead || reviewedAgain
+          ? { ...current, reviewedHead: reviewed, reviewedBase: null }
           : current,
       );
+      // The pins are older than a review of a commit that the poller did not read before.
+      if (patch.reviewedHead && patch.reviewedHead !== current.head && reviewTip)
+        reviewedBase =
+          (await mergeBase(current.mainCheckout, patch.reviewedHead, reviewTip)) ?? reviewedBase;
       if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
@@ -294,7 +312,6 @@ export class ReviewPoller {
       this.notifier.changed('reviews', review.sessionId);
       if (patch.title !== undefined) this.notifier.changed('sessions');
     });
-    const baseTip = commit(detail.baseRefOid);
     if (open && head && head !== review.head)
       await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (open && head === review.head && baseTip)

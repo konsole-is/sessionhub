@@ -50,11 +50,11 @@ describe('the review poller', manyGitCommands, () => {
       );
   };
   /** A review of the owner at the commit `oid`. */
-  const ownReview = (oid: string, state = 'APPROVED') => ({
+  const ownReview = (oid: string, state = 'APPROVED', id = 'R_1') => ({
     reviews: {
       nodes: [
         {
-          id: 'R_1',
+          id,
           state,
           body: '',
           submittedAt: state === 'PENDING' ? null : '2026-12-17T10:00:00Z',
@@ -177,6 +177,31 @@ describe('the review poller', manyGitCommands, () => {
         'new-name.txt',
         'old-name.txt',
       ]);
+      answer(head, ownReview(head, 'APPROVED', 'R_2'));
+      await env.daemon.reviewPoller.poll();
+      expect((await get()).changedSinceReview).toEqual([]);
+    });
+
+    it('keeps the base of a review that sessionhub sent when the base changes before the next read', async () => {
+      const { first, head } = await twoCommits();
+      const develop = { baseRefName: 'develop', baseRefOid: first };
+      answer(head, develop);
+      await env.daemon.reviewPoller.poll();
+      const { base } = await get();
+      const { reviewId } = await env.client.request('reviews.submit', {
+        sessionId: session.id,
+        event: 'approve',
+        body: '',
+        head,
+        base,
+        overall: null,
+        proposal: null,
+        comments: [],
+      });
+      env.daemon.store.updateReview(session.id, { base: env.repo.mergeBase, baseRefName: 'main' });
+      answer(head, ownReview(head, 'APPROVED', reviewId!));
+      await env.daemon.reviewPoller.poll();
+      expect(env.daemon.store.review(session.id)?.reviewedBase).toBe(first);
     });
 
     it('outdates a proposal whose hunk a new base removed before it was stored', async () => {
@@ -429,6 +454,18 @@ describe('the review poller', manyGitCommands, () => {
     answer(head, ownReview(env.repo.head));
     await env.daemon.reviewPoller.poll();
     expect((await get()).changedSinceReview).toEqual(['added.txt']);
+  });
+
+  it('takes the base of a review at a commit that it did not read before', async () => {
+    const { fork, git, baseTip } = env.repo;
+    git(fork, 'fetch', '-q', env.repo.dir, baseTip);
+    git(fork, 'merge', '-q', '-m', 'merge the base', baseTip);
+    const merged = git(fork, 'rev-parse', 'HEAD');
+    git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+    answer(merged, ownReview(merged));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).changedSinceReview).toEqual([]);
+    expect(env.daemon.store.review(session.id)?.reviewedBase).toBe(baseTip);
   });
 
   it('keeps a newer review of sessionhub over an older one in a late read', async () => {

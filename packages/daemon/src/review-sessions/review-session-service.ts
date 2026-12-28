@@ -117,6 +117,8 @@ export class ReviewSessionService {
   private readonly fetchTimeoutMs: number;
   /** The review sessions whose Submit runs now. */
   private readonly submitting = new Set<string>();
+  /** The id of the last review that Submit sent, by session id. */
+  private readonly lastSent = new Map<string, string>();
   /** The last change of the comments of each review session, by session id, to queue the next. */
   private readonly turns = new Map<string, Promise<unknown>>();
   /** The starts that run now, by "slug#number". */
@@ -1230,6 +1232,7 @@ export class ReviewSessionService {
         draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
       ),
     });
+    this.lastSent.set(sessionId, reviewId);
     // The turn kept every comment as it was read, so these are the bodies that went out.
     for (const draft of drafts)
       this.store.updateReviewComment(draft.id, { state: 'submitted', hostReviewId: reviewId });
@@ -1270,6 +1273,14 @@ export class ReviewSessionService {
       const review = this.reviewOf(sessionId);
       if (this.behindHead(review)) await this.moveNow(review);
     });
+  }
+
+  /**
+   * True when `reviewId` is the last review that Submit sent from the session `sessionId` since
+   * the daemon started.
+   */
+  sentHere(sessionId: string, reviewId: string): boolean {
+    return this.lastSent.get(sessionId) === reviewId;
   }
 
   /**

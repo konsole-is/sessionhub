@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { diffCommitsText } from '../git/git.ts';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
@@ -194,6 +194,19 @@ describe('pinnedDiffChanges', manyGitCommands, () => {
       new Set(),
     );
     expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: again })).toEqual(
+      new Set(['long.txt']),
+    );
+  });
+
+  it('lists a file that it cannot compare for lack of a temporary folder', async () => {
+    const { dir, commitOn, head } = longFileRepo();
+    const base = commitOn(head, {});
+    const reviewed = { base, head: commitOn(base, { 5: 'of the pull request' }) };
+    const newBase = commitOn(base, { 35: 'of the base' });
+    const merged = commitOn(newBase, { 5: 'of the pull request', 35: 'of the base' });
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(name, join(dir, 'missing'));
+    onTestFinished(() => void vi.unstubAllEnvs());
+    expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: merged })).toEqual(
       new Set(['long.txt']),
     );
   });
