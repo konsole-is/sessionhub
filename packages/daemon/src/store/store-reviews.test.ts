@@ -294,8 +294,8 @@ it('takes the newest listed review as the covered one of a reviewed record from 
     }
     old.db.exec(
       `ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
-       ALTER TABLE reviews DROP COLUMN ended_at;
-       PRAGMA user_version = ${version - 2};`,
+       ALTER TABLE reviews DROP COLUMN ended_at; ALTER TABLE reviews DROP COLUMN concern_marks;
+       PRAGMA user_version = ${version - 3};`,
     );
     old.db.close();
     const upgraded = new Store(openDatabase(file));
