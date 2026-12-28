@@ -6,6 +6,7 @@ import type {
   ReviewPoint,
 } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
+import type { ConcernMark } from './concerns.ts';
 import { shownAt } from './new-comments.ts';
 
 const MINUTE = 60_000;
@@ -30,7 +31,7 @@ export interface Heard {
   baseRefName: string;
   /** The threads of the owner that someone answered or resolved, by id. */
   threads: Record<string, ThreadState>;
-  /** The id of the newest comment of the owner in each concern, by the id of the concern. */
+  /** The key of the newest comment of the owner in each concern, by the id of the concern. */
   own: Record<string, string>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
   comments: string[];
@@ -62,7 +63,7 @@ export interface ConcernAssessment extends ThreadState {
   suggestedReply?: string;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
-  /** The newest comment of the owner that the agent knew. */
+  /** The key of the newest comment of the owner that the agent knew. */
   own: string | null;
   /** `Following.code` then. */
   code: string;
@@ -185,6 +186,16 @@ export function authorComments({ author, hostData }: Pick<ReviewRecord, 'author'
   return [...comments, ...reviews].filter((each) => each.author.login === author);
 }
 
+/** The key of the newest comment of the owner `viewer` in `thread`, or null. */
+export function ownKey(thread: HostReviewThread, viewer: string): string | null {
+  const own = lastOwn(thread, viewer);
+  return own && commentKey(own);
+}
+
+/** Whether `now` is the key of the same comment as `before`, after an edit. */
+export const isRewritten = (before: string | null, now: string | null) =>
+  before !== null && now !== null && before !== now && keyedComment(before) === keyedComment(now);
+
 export const stateOfThread = (thread: HostReviewThread, viewer: string): ThreadState => ({
   replies: byOthers(thread, viewer).map(commentKey),
   resolved: thread.resolved,
@@ -197,23 +208,34 @@ export const sameState = (a: ThreadState, b: ThreadState) =>
   a.replies.length === b.replies.length &&
   a.replies.every((key, index) => key === b.replies[index]);
 
-/** The newest comment of the owner that belongs to a point, and what belongs to it after that. */
+/** The key of the owner's newest comment that belongs to a point, and what belongs to it since. */
 export function aroundLastOwnIn(
   { since }: Point,
   { hostData: { viewer, comments } }: Pick<ReviewRecord, 'hostData'>,
 ) {
-  const byOwner = new Set(
-    comments.filter(({ author }) => author.login === viewer).map(({ id }) => id),
+  const byOwner = new Map(
+    comments
+      .filter(({ author }) => author.login === viewer)
+      .map((comment) => [comment.id, commentKey(comment)]),
   );
   const at = since.findLastIndex((match) => match.kind === 'comment' && byOwner.has(match.id));
   const last = since[at];
-  return { own: last?.kind === 'comment' ? last.id : null, after: since.slice(at + 1) };
+  return {
+    own: last?.kind === 'comment' ? byOwner.get(last.id)! : null,
+    after: since.slice(at + 1),
+  };
 }
 
 /** Whether `found` is about `thread` as it is now, for the owner `viewer`. */
 export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
-  sameState(found, stateOfThread(thread, viewer)) &&
-  found.own === (lastOwn(thread, viewer)?.id ?? null);
+  sameState(found, stateOfThread(thread, viewer)) && found.own === ownKey(thread, viewer);
+
+/** Whether nobody but the owner changed `thread` since the decision `mark`. */
+export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boolean {
+  if (!byOthers(thread, viewer).every(({ id }) => mark.known.includes(id))) return false;
+  if (mark.group === 'settled') return !mark.resolved || thread.resolved;
+  return mark.resolved === thread.resolved;
+}
 
 /**
  * Whether the agent assesses each change of the pull request: from the first review on, or from
@@ -265,20 +287,22 @@ export function authorDone(
   const byAuthor = new Set(authorComments(review).map(({ id }) => id));
   const settled = (id: string, isCurrent: (found: ConcernAssessment) => boolean) => {
     const found = following.concerns[id];
-    return (
-      concernMarks[id]?.group === 'settled' || (found?.decision === 'settled' && isCurrent(found))
-    );
+    return found?.decision === 'settled' && isCurrent(found);
   };
   return (
-    threads.every(
-      (thread) =>
+    threads.every((thread) => {
+      const mark = concernMarks[thread.id];
+      return (
         thread.resolved ||
+        (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
         settled(thread.id, (found) => isAbout(found, thread, viewer)) ||
-        isAnswered(thread, viewer),
-    ) &&
+        isAnswered(thread, viewer)
+      );
+    }) &&
     points.every((point) => {
       const { own, after } = aroundLastOwnIn(point, review);
       return (
+        concernMarks[point.id]?.group === 'settled' ||
         settled(point.id, (found) => found.own === own) ||
         after.some((match) => match.kind === 'comment' && byAuthor.has(match.id))
       );

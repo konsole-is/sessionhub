@@ -6,12 +6,15 @@ import { concernParts, concernsOf, concernThreads, ownInConcerns } from './conce
 import {
   ASSESS_MS,
   authorDone,
+  awaitsAgent,
+  commentKey,
   isFollowed,
-  lastOwn,
   lastReviewAt,
+  ownKey,
   stateOfThread,
   type Approval,
   type Assessment,
+  type Point,
 } from './following.ts';
 import { newComments, shownAt, type NewComment } from './new-comments.ts';
 import { openPoints } from './points.ts';
@@ -65,10 +68,14 @@ function ownerAnswered(review: ReviewRecord, { at, authorAsks }: Assessment): bo
 
 /** What the owner must do about the whole pull request, or null while the author has to act. */
 export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
-  const { assessment, refused } = review.following;
+  const { following, head, base, baseRefName } = review;
+  const { assessment, refused } = following;
   if (!assessment || !isFollowed(review) || assessment.at <= lastReviewAt(review)) return null;
-  const { outcome, reason, at } = assessment;
+  const { outcome, reason, at, authorAsks } = assessment;
   if (outcome === 'wait') return null;
+  const asks = outcome === 'ask_owner' && authorAsks;
+  const isMoved =
+    assessment.head !== head || assessment.base !== base || assessment.baseRefName !== baseRefName;
   if (outcome === 'approve') {
     const wait = approvalWait(review, moment);
     if (wait === 'unfinished' || wait === 'pending')
@@ -76,13 +83,17 @@ export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | n
     if (wait === 'failed')
       return { outcome, reason: `sessionhub could not approve it: ${refused!.error}`, at };
     if (wait !== 'permission') return null;
+  } else if (
+    isMoved &&
+    !asks &&
+    (following.owedSince === null || awaitsAgent(following, moment.now))
+  ) {
+    return null;
   } else if (outcome === 'ask_owner' && ownerAnswered(review, assessment)) {
     return null;
-  } else if (
-    !(outcome === 'ask_owner' && assessment.authorAsks) &&
-    !authorDone(review, concernParts(review), moment.now)
-  )
+  } else if (!asks && !authorDone(review, concernParts(review), moment.now)) {
     return null;
+  }
   return { outcome, reason, at };
 }
 
@@ -92,6 +103,14 @@ export interface Attention {
   key: string;
   concern?: ReviewConcern;
   advice?: ReviewAdvice;
+}
+
+/** What belongs to `point`, each comment with the time of its last edit. */
+function matchKeys({ since }: Point, { hostData: { comments, reviews } }: ReviewRecord): string[] {
+  const keys = new Map([...comments, ...reviews].map((each) => [each.id, commentKey(each)]));
+  return since.map((match) =>
+    match.kind === 'commit' ? match.oid : (keys.get(match.id) ?? match.id),
+  );
 }
 
 /** What the agent found that needs the owner now. */
@@ -105,16 +124,17 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
     .map((concern) => {
       const { id } = concern;
       const thread = threads.get(id);
-      if (!thread) return { key: JSON.stringify([id, points.get(id)!.since.at(-1)]), concern };
+      if (!thread)
+        return { key: JSON.stringify([id, matchKeys(points.get(id)!, review)]), concern };
       const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
-      const own = lastOwn(thread, hostData.viewer!)?.id;
-      return { key: JSON.stringify([id, own, replies.at(-1), resolved]), concern };
+      const own = ownKey(thread, hostData.viewer!);
+      return { key: JSON.stringify([id, own, replies, resolved]), concern };
     });
   const advice = adviceOf(review, moment);
   // The questions on the concerns say it already.
   if (!advice || (advice.outcome === 'ask_owner' && calls.length > 0)) return calls;
   const { outcome } = advice;
-  const about = outcome === 'ask_owner' ? following.heard?.comments.at(-1) : review.head;
+  const about = outcome === 'ask_owner' ? following.heard?.comments : review.head;
   const key = JSON.stringify([
     outcome,
     lastReviewAt(review),
