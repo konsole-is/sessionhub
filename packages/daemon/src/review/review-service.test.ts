@@ -599,6 +599,26 @@ describe('ReviewService.poll', () => {
     expect(look('r')).toEqual({ state: 'idle', attention: true, attentionKind: 'review' });
   });
 
+  it('keeps a detached Gemini question and its choices when a review requests changes', async () => {
+    let decision: string | null = null;
+    const { store, github } = setup(() => ({
+      pr0: { pullRequest: { ...pullRequest(), reviewDecision: decision } },
+    }));
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    const question = {
+      state: 'needs_you' as const,
+      needsReopen: true,
+      attentionKind: 'question' as const,
+      attention: 'Which change first?',
+      attentionOptions: ['Parser', 'Launcher'],
+    };
+    store.updateSession('s', { ...question, agent: 'gemini', agentSessionId: 'original' });
+    decision = 'CHANGES_REQUESTED';
+    await github.poll(true);
+    expect(store.getSession('s')).toMatchObject(question);
+  });
+
   it('tells the Changes view of new threads after it stores them', async () => {
     const { store, github, notifier } = setup(oneThread);
     store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });

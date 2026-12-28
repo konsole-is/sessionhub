@@ -1245,7 +1245,7 @@ export class SessionService {
     return family;
   }
 
-  private geminiConversation(session: SessionRecord) {
+  geminiConversation(session: SessionRecord) {
     const state = this.store.value(geminiKey(session.id));
     if (state === 'custom') return null;
     if (state) return state;
@@ -3817,8 +3817,7 @@ export class SessionService {
             if (
               this.agentTerminal(record.sessionId)?.id === record.id &&
               !this.stopping &&
-              !this.isStopping(record.sessionId) &&
-              this.get(record.sessionId).agentSessionId
+              !this.isStopping(record.sessionId)
             )
               this.detachGemini(record.sessionId);
             this.notifier.changed('terminals', record.sessionId);

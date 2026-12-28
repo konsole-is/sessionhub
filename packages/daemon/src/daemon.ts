@@ -444,6 +444,7 @@ export class Daemon {
         return 'scanning';
       },
       isCodex: (agent) => this.sessions.isCodex(agent),
+      isGemini: (session) => this.sessions.geminiConversation(session) !== null,
       agentShellPid: (id) => this.sessions.agentShellPid(id),
       inboxOf: (session, event, hook) => {
         const launch = this.sessions.launchOf(session.id);
