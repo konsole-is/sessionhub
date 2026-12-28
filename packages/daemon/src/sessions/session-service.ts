@@ -309,6 +309,7 @@ export interface SendOptions {
   commentId?: number;
   localComment?: string;
   questionId?: string;
+  pendingPrompt?: () => Promise<void> | undefined;
   manualFixBody?: string;
   autoFixRequests?: () => Array<{ id: number; pending: PendingComment }>;
   discussion?: { key: string; ref: string };
@@ -2901,7 +2902,10 @@ export class SessionService {
     await this.refreshAgents();
     const typed = this.queueTyping(sessionId, text, submit, questionId);
     if (!typed) return false;
-    if (submit) {
+    if (
+      submit &&
+      !(this.gemini.ownsSession(sessionId) && this.get(sessionId).attentionKind === 'question')
+    ) {
       this.store.updateSession(sessionId, { state: 'working', attention: null });
       this.notifier.changed('sessions');
     }
@@ -2913,25 +2917,39 @@ export class SessionService {
    * Returns false if the answer could not be queued. A second answer is refused.
    */
   async chooseOption(sessionId: string, option: number): Promise<boolean> {
+    const terminalId = this.agentTerminal(sessionId)?.id;
+    if (!terminalId) return false;
+    const questionId = this.gemini.has(terminalId)
+      ? this.geminiMessages.questionId(sessionId)
+      : undefined;
     await this.refreshAgents();
     const session = this.get(sessionId);
     if (session.state !== 'needs_you' || session.attentionKind !== 'question') return false;
     const text = session.attentionOptions?.[option];
     if (text === undefined) return false;
-    if (this.gemini.ownsSession(sessionId)) {
+    if (questionId || this.gemini.ownsSession(sessionId)) {
       const launch = this.gemini.current(sessionId);
-      if (!launch) return false;
+      if (!launch || !questionId || this.agentTerminal(sessionId)?.id !== terminalId) return false;
       const revision = launch.turnRevision;
-      const ready = () =>
-        !launch.turn &&
-        launch.turnRevision === revision &&
-        this.gemini.current(sessionId) === launch &&
-        !!this.geminiDeliveryStatus(sessionId);
-      if (!ready()) return false;
+      const ready = () => {
+        const current = this.store.getSession(sessionId);
+        return (
+          current?.state === 'needs_you' &&
+          current.attentionKind === 'question' &&
+          current.attentionOptions?.[option] === text &&
+          this.geminiMessages.questionId(sessionId) === questionId &&
+          !launch.turn &&
+          launch.turnRevision === revision &&
+          this.gemini.current(sessionId) === launch &&
+          !!this.geminiDeliveryStatus(sessionId)
+        );
+      };
+      if (this.heldKeys.has(terminalId) || !ready()) return false;
       return this.sendToAgent(sessionId, text, {
         label: { from: 'owner', purpose: 'answer' },
         ready,
-        questionId: this.geminiMessages.questionId(sessionId),
+        questionId,
+        pendingPrompt: () => this.typing.get(terminalId),
       });
     } else if (!this.queueTyping(sessionId, text, true)) return false;
     this.store.updateSession(sessionId, { state: 'working', attention: null });

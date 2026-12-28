@@ -94,8 +94,8 @@ async function boot() {
 afterEach(async () => {
   rpc.close();
   await daemon.stop();
-  rmSync(paths.runtimeDir, { force: true, recursive: true });
-  rmSync(home, { force: true, recursive: true });
+  for (const path of [paths.runtimeDir, home])
+    rmSync(path, { force: true, recursive: true, maxRetries: 10 });
 });
 
 async function start() {
@@ -489,14 +489,26 @@ it.each(['USER_CANCELED', 'ERROR', 'idle before cancellation', 'private reply'])
   async (mode) => {
     const a = await start();
     await a.status('a');
+    expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
+    const report = (launch: typeof a, conversationId: string, agentState = 'idle') =>
+      rpc.request('gemini.status', {
+        sessionId: launch.id,
+        launchId: launch.terminal.id,
+        conversationId,
+        transcriptPath: join(home, conversationId + '.jsonl'),
+        agentState,
+        taskCount: 0,
+        toolConfirmationPending: false,
+        searchPath: env().PATH,
+      });
     const { prompt, text, messages } = pendingGeminiComment(a.id, mode === 'private reply');
     const file = join(home, 'a.jsonl');
     writeGeminiTurns(file, [prompt, progress]);
     await hook('a', 'PreInvocation', { lastUserInput: text, invocationNum: 0 }, 1100);
     if (mode === 'idle before cancellation' || mode === 'private reply') {
-      await a.status('fork');
-      await a.status('a', { agent_state: 'working' });
-      await a.status('a');
+      await report(a, 'fork');
+      await report(a, 'a', 'working');
+      await report(a, 'a');
     }
     await hook(
       'a',
@@ -504,18 +516,19 @@ it.each(['USER_CANCELED', 'ERROR', 'idle before cancellation', 'private reply'])
       { terminationReason: mode === 'ERROR' ? 'ERROR' : 'USER_CANCELED' },
       1101,
     );
-    await a.status('fork');
-    await a.status('a');
+    await report(a, 'fork');
+    await report(a, 'a');
     expect(messages()).toEqual(['Explain.']);
     expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
     await detachGemini(a);
     await daemon.sessions.reopen(a.id);
     const resumed = await waitForLaunch(a.id);
     await resumed.status('a');
+    expect(daemon.sessions.geminiStatus(resumed.id)?.conversationId).toBe('a');
     expect(messages()).toEqual(['Explain.']);
     writeGeminiTurns(file, [prompt, progress, prompt, finalAnswer]);
-    await resumed.status('fork');
-    await resumed.status('a');
+    await report(resumed, 'fork');
+    await report(resumed, 'a');
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
   },
 );
@@ -3271,6 +3284,176 @@ it.skipIf(process.platform === 'win32')(
     expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
     expect(a.session().attention).toBe('Which branch?');
     expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
+  },
+);
+
+it.skipIf(process.platform === 'win32').each(['saved prompt', 'terminal', 'retry'])(
+  'drops a queued Gemini choice after the owner answers first (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const file = join(home, 'a.jsonl');
+    writeFileSync(file, '');
+    const queue = daemon.sessions.geminiMessages;
+    vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+    if (source !== 'retry') {
+      daemon.sessions.sendToAgent(a.id, 'Earlier message', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await queue.settle();
+    }
+    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    await queue.settle();
+    const pending = queue.pending(a.id)!;
+    expect(pending.count).toBe(source === 'retry' ? 1 : 2);
+    if (source === 'terminal') daemon.sessions.ownerTypes(a.terminal.id, 'Use release\r');
+    else expect(await daemon.sessions.sendPrompt(a.id, 'Use release', true)).toBe(true);
+    queue.retry(a.id, pending.id);
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    const transcript = readFileSync(file, 'utf8');
+    if (source !== 'retry') expect(transcript).toContain('Earlier message');
+    expect(transcript).not.toContain('main');
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
+
+it('keeps a Gemini question open until the owner submits to the bound terminal', async () => {
+  const a = await start();
+  await a.status('a');
+  await detachGemini(a);
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a');
+  await askWhichBranch();
+  daemon.sessions.ownerTypes(a.terminal.id, 'Old terminal\r');
+  await resumed.status('fork');
+  daemon.sessions.ownerTypes(resumed.terminal.id, 'Other conversation\r');
+  await resumed.status('a');
+  daemon.sessions.ownerTypes(resumed.terminal.id, 'release');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+  daemon.sessions.ownerTypes(resumed.terminal.id, '\r');
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+});
+
+it('keeps a Gemini question open after a saved draft and a prompt sent in a fork', async () => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  expect(await daemon.sessions.sendPrompt(a.id, 'Use release', false)).toBe(true);
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+  await a.status('fork');
+  expect(await daemon.sessions.sendPrompt(a.id, 'Other conversation', true)).toBe(true);
+  await a.status('a');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+});
+
+async function submitSavedAnswer(sessionId: string, beforeEnter: () => Promise<unknown>) {
+  const typed = Promise.withResolvers<void>();
+  const write = daemon.host.write.bind(daemon.host);
+  vi.spyOn(daemon.host, 'write').mockImplementationOnce((id, data) => {
+    write(id, data);
+    typed.resolve();
+  });
+  const sent = daemon.sessions.sendPrompt(sessionId, 'Use release', true);
+  await typed.promise;
+  return delayRefresh(() => sent, beforeEnter);
+}
+
+it('keeps the original question when Gemini switches to a fork before Enter', async () => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  expect(await submitSavedAnswer(a.id, () => a.status('fork'))).toBe(true);
+  await a.status('a');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+});
+
+it.each(['during refresh', 'before Enter'])(
+  'keeps a replacement question that arrives %s for a saved prompt',
+  async (when) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const sent =
+      when === 'during refresh'
+        ? await delayRefresh(
+            () => daemon.sessions.sendPrompt(a.id, 'Use release', true),
+            askWhichBranch,
+          )
+        : await submitSavedAnswer(a.id, askWhichBranch);
+    expect(sent).toBe(true);
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'refuses a fresh choice while a saved answer waits for Enter',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const sent = await submitSavedAnswer(a.id, async () => {
+      expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
+    });
+    expect(sent).toBe(true);
+    expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
+  },
+);
+
+it.skipIf(process.platform === 'win32').each(['a', 'fork'])(
+  'holds a retry until the saved answer reaches conversation %s',
+  async (conversation) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const file = join(home, 'a.jsonl');
+    writeFileSync(file, '');
+    const queue = daemon.sessions.geminiMessages;
+    const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    await queue.settle();
+    const { id } = queue.pending(a.id)!;
+    const sent = await submitSavedAnswer(a.id, async () => {
+      queue.retry(a.id, id);
+      if (conversation === 'fork') await a.status('fork');
+    });
+    await queue.settle();
+    expect(sent).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('');
+    if (conversation === 'fork') {
+      expect(queue.pending(a.id)).toMatchObject({ id, state: 'uncertain' });
+      expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+      const [{ text }] = send.mock.calls[0]!;
+      writeFileSync(
+        file,
+        JSON.stringify({
+          type: 'USER_INPUT',
+          source: 'USER_EXPLICIT',
+          status: 'DONE',
+          content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+        }) + '\n',
+      );
+      await a.status('a');
+      await queue.settle();
+    }
+    expect(queue.pending(a.id)).toBeUndefined();
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'preserves an identical new Gemini question while checking the selected answer',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const queued = await delayRefresh(() => daemon.sessions.chooseOption(a.id, 0), askWhichBranch);
+    await daemon.sessions.geminiMessages.settle();
+    expect(queued).toBe(false);
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+    expect(existsSync(join(home, 'a.jsonl'))).toBe(false);
   },
 );
 
