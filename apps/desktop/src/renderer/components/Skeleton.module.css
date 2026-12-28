@@ -4,7 +4,7 @@
   max-width: 100%;
   height: 0.7em;
   border-radius: var(--radius-sm);
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--text) 13%, transparent);
   vertical-align: middle;
   opacity: 0;
   animation:

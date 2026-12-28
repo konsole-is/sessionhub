@@ -1,4 +1,4 @@
-import type { Workspace } from '@sessionhub/protocol';
+import type { Thread, Workspace } from '@sessionhub/protocol';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import {
   changesView,
   diffFile,
   fileContent,
+  thread,
   workspace,
 } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -37,7 +38,10 @@ const folder = (
   });
 
 /** Renders the tab for `folders`. The files of a folder arrive when the test calls `arrive`. */
-function show(folders: Workspace[], { focus = null as ThreadFocus | null, held = true } = {}) {
+function show(
+  folders: Workspace[],
+  { focus = null as ThreadFocus | null, held = true, threads = [] as Thread[] } = {},
+) {
   let current = folders;
   const gates = new Map<string, PromiseWithResolvers<void>>();
   const gate = (root: string) => {
@@ -47,7 +51,7 @@ function show(folders: Workspace[], { focus = null as ThreadFocus | null, held =
   const asked: string[] = [];
   installBridge({
     'changes.get': changesByFolder(
-      () => changesView({ workspaces: current }),
+      () => changesView({ workspaces: current, threads }),
       (root, mode) => {
         if (mode === 'summary') asked.push(root.replace('/work/', ''));
         return held ? gate(root).promise : undefined;
@@ -189,6 +193,22 @@ describe('ChangesView, one folder at a time', () => {
     await heading('web');
     await arrive('web');
     await waitFor(() => expect(row('web')).toHaveAttribute('aria-current', 'true'));
+  });
+
+  it('opens a comment on an unchanged test at its code file once the folder arrives', async () => {
+    const code = changeFile({
+      path: 'web.go',
+      tests: [{ testPath: 'web_test.go', notes: [], check: 'confirmed', checkedAt: 1 }],
+    });
+    const { arrive } = show([folder('api', 1), folder('web', 2, { changes: [change([code])] })], {
+      threads: [thread({ root: '/work/web', path: 'web_test.go' })],
+    });
+    await arrive('api');
+    await userEvent.click(await screen.findByRole('button', { name: /1 open comment/ }));
+    await userEvent.click(screen.getByTitle('web/web_test.go'));
+    expect(row('api')).toHaveAttribute('aria-current', 'true');
+    await arrive('web');
+    expect(await screen.findByRole('button', { name: /Back to web\.go/ })).toBeVisible();
   });
 
   it('keeps the files of a folder on screen while a change reloads it', async () => {

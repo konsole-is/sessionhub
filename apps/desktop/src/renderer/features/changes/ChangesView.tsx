@@ -245,6 +245,8 @@ export function ChangesView({
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
+  // A comment that the owner picked, whose folder still loads.
+  const [threadToOpen, setThreadToOpen] = useState<Thread | null>(null);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
   const [scrollTarget, setScrollTarget] = useState<
     { threadId: number } | { line: number; preview: boolean } | null
@@ -307,6 +309,14 @@ export function ChangesView({
     } else if (thread) {
       openThread(view, thread);
     }
+  }
+
+  const isLoading = (root: string) =>
+    !folderError(root) &&
+    !!view?.workspaces.some((workspace) => workspace.root === root && workspace.filesPending);
+  if (view && threadToOpen && !isLoading(threadToOpen.root)) {
+    setThreadToOpen(null);
+    openThread(view, threadToOpen);
   }
 
   useEffect(() => {
@@ -412,6 +422,7 @@ export function ChangesView({
     setTestPath(null);
     setFocusedThread(null);
     setScrollTarget(null);
+    setThreadToOpen(null);
   };
 
   // A changed test, open on its own, with the agent's notes and a way back to its code file.
@@ -524,7 +535,8 @@ export function ChangesView({
             onSelect={select}
             onOpenThread={(thread) => {
               remember?.();
-              openThread(view, thread);
+              want([thread.root]);
+              setThreadToOpen(thread);
             }}
             byPullRequest
             totals
