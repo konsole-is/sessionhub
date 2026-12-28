@@ -20,6 +20,7 @@ import {
   type FileDetails,
   type SummaryRequest,
 } from './file-summaries.ts';
+import { containedBranches } from './contained-branches.ts';
 import { expandHome } from '../config.ts';
 import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
 import { mergeHostCopies, type AgentRunning } from './thread-copies.ts';
@@ -91,13 +92,15 @@ function mtime(path: string): number | null {
   }
 }
 
+const pullRequestDone = ({ pullRequest }: Workspace) =>
+  pullRequest?.state === 'merged' || pullRequest?.state === 'closed';
+
 /**
  * Whether the work in a folder is finished: its pull request is merged or closed, or every
  * changed file is already on the base branch.
  */
 export function finished(workspace: Workspace): boolean {
-  const state = workspace.pullRequest?.state;
-  if (state === 'merged' || state === 'closed') return true;
+  if (pullRequestDone(workspace)) return true;
   return workspace.isGit && workspace.changes.every((change) => change.kind === 'landed');
 }
 
@@ -378,13 +381,39 @@ export class ChangesService {
     return this.summaries.patch(root, base, path, version);
   }
 
-  async view(session: SessionRecord, mode?: 'summary' | 'details'): Promise<ChangesView> {
+  /** The changes of the folders at `roots`, in that order, without the threads of the session. */
+  async folders(
+    session: SessionRecord,
+    roots: string[],
+    mode?: 'summary' | 'details',
+  ): Promise<ChangesView> {
     const limited = limiter(FOLDER_CONCURRENCY);
     const workspaces = await Promise.all(
-      (await this.roots(session)).map((ref) => limited(() => this.workspace(ref, mode))),
+      roots.map((root) =>
+        limited(async () => {
+          const ref = await this.rootAt(session, root);
+          if (!ref) throw new RpcError(`${root} is not a folder of this session`, 'invalid');
+          return this.workspace(ref, mode);
+        }),
+      ),
     );
+    return { sessionId: session.id, workspaces, threads: [] };
+  }
+
+  async view(
+    session: SessionRecord,
+    mode?: 'folders' | 'summary' | 'details',
+  ): Promise<ChangesView> {
+    const limited = limiter(FOLDER_CONCURRENCY);
+    const refs = await this.roots(session);
+    const workspaces =
+      mode === 'folders'
+        ? await this.folderList(refs)
+        : await Promise.all(refs.map((ref) => limited(() => this.workspace(ref, mode))));
     // Folders whose work is finished go last, so the open work stays at the top.
-    workspaces.sort((a, b) => Number(finished(a)) - Number(finished(b)));
+    const last = (workspace: Workspace) =>
+      Number(workspace.filesPending ? pullRequestDone(workspace) : finished(workspace));
+    workspaces.sort((a, b) => last(a) - last(b));
     // What the owner sent from the Git tab as a comment, review text or conflict is not on code,
     // and a discussion about a comment of a review shows with that comment.
     const all = [session, ...this.store.descendantsOf(session.id)].flatMap((owner) =>
@@ -601,23 +630,76 @@ export class ChangesService {
     return { base, files, landed, generated, moves, pending: false };
   }
 
-  private async workspace(ref: RootRef, mode?: 'summary' | 'details'): Promise<Workspace> {
-    const name = basename(ref.root);
-    if (!ref.isGit) {
+  /** The folders without their files. It costs a few git calls, however much changed in them. */
+  private async folderList(refs: RootRef[]): Promise<Workspace[]> {
+    const limited = limiter(FOLDER_CONCURRENCY);
+    const listed = await Promise.all(
+      refs.map((ref) =>
+        limited(async () => {
+          const found = ref.isGit
+            ? await folderPullRequest(this.store, ref.sessionId, ref.root)
+            : null;
+          const branch = found?.pr.baseRefName;
+          return {
+            workspace: await this.folder(ref, found),
+            mergesInto: found && branch ? { branch, slug: found.slug } : null,
+          };
+        }),
+      ),
+    );
+    const contained = await containedBranches(
+      listed
+        .filter(({ workspace }) => workspace.isGit && !pullRequestDone(workspace))
+        .map(({ workspace, mergesInto }) => ({
+          root: workspace.root,
+          branch: workspace.branch ?? null,
+          hasPullRequest: !!workspace.pullRequest,
+          mergesInto,
+        })),
+      this.mirrors,
+    );
+    return listed.map(({ workspace }) => {
+      const containedIn = contained.get(workspace.root);
       return {
-        sessionId: ref.sessionId,
-        root: ref.root,
-        name,
-        isGit: false,
-        base: null,
-        baseRef: null,
-        branch: null,
-        diff: [],
-        changes: [],
-        coverageAt: null,
-        coverageStale: false,
+        ...workspace,
+        ...(workspace.isGit ? { filesPending: true } : {}),
+        ...(containedIn ? { containedIn } : {}),
       };
-    }
+    });
+  }
+
+  private async folder(
+    ref: RootRef,
+    found: Awaited<ReturnType<typeof folderPullRequest>>,
+  ): Promise<Workspace> {
+    const folder = {
+      sessionId: ref.sessionId,
+      root: ref.root,
+      name: basename(ref.root),
+      isGit: ref.isGit,
+      base: null,
+      baseRef: null,
+      branch: null,
+      diff: [],
+      changes: [],
+      coverageAt: null,
+      coverageStale: false,
+    };
+    if (!ref.isGit) return folder;
+    return {
+      ...folder,
+      branch: await currentBranch(ref.root),
+      pullRequest: found && {
+        number: found.number,
+        url: found.url,
+        state: found.pr.state,
+        title: found.title,
+      },
+    };
+  }
+
+  private async workspace(ref: RootRef, mode?: 'summary' | 'details'): Promise<Workspace> {
+    if (!ref.isGit) return this.folder(ref, null);
     const found = await folderPullRequest(this.store, ref.sessionId, ref.root);
     const coverage = mode === 'summary' ? null : this.store.latestCoverage(ref.sessionId, ref.root);
     const request: SummaryRequest | undefined =
@@ -644,24 +726,14 @@ export class ChangesService {
     });
 
     return {
-      sessionId: ref.sessionId,
-      root: ref.root,
-      name,
-      isGit: true,
+      ...(await this.folder(ref, found)),
       ...(pending ? { detailsPending: true } : {}),
       base: base.commit,
       baseRef: base.ref,
-      branch: await currentBranch(ref.root),
       diff: files,
       changes,
       coverageAt: coverage?.at ?? null,
       coverageStale: coverageIsStale(ref.root, coverage),
-      pullRequest: found && {
-        number: found.number,
-        url: found.url,
-        state: found.pr.state,
-        title: found.title,
-      },
     };
   }
 }

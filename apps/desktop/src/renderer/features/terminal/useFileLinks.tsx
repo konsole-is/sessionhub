@@ -76,8 +76,9 @@ export function useFileLinks(sessionId: string): FileLinkSource {
         } catch {
           return [];
         }
-        if (!locations.some(Boolean)) return [];
-        const isChanged = await changedFiles(queryClient, sessionId);
+        const found = locations.filter((location) => location !== null);
+        if (found.length === 0) return [];
+        const isChanged = await changedFiles(queryClient, sessionId, found);
         return matches.flatMap((match, index) => {
           const location = locations[index];
           if (!location) return [];
@@ -95,7 +96,7 @@ export function useFileLinks(sessionId: string): FileLinkSource {
           return null;
         }
         if (!location) return null;
-        const isChanged = await changedFiles(queryClient, sessionId);
+        const isChanged = await changedFiles(queryClient, sessionId, [location]);
         return { ...location, line: file.line, changed: isChanged(location) };
       },
       open(link, at) {

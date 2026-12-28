@@ -886,6 +886,10 @@ export interface Change {
 }
 
 export interface Workspace {
+  /** The list of folders came without files: `diff`, `changes`, `base` and `baseRef` are empty. */
+  filesPending?: boolean;
+  /** The root of another folder, whose branch has every commit of this one. Only in a list of folders. */
+  containedIn?: string;
   /** Roles, coverage and the landed group may change when the background checks finish. */
   detailsPending?: boolean;
   /** The session that works in this folder. Comments on it go to that session. */
