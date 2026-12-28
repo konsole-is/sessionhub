@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as gitCommands from '../src/git/git.ts';
+import { isHeldOpen } from '../src/worktrees/folders-in-use.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
 import { slashed } from '../../../test/platform.ts';
@@ -642,24 +643,23 @@ describe('worktrees of archived sessions', () => {
               },
             }),
           );
-        const start = Promise.allSettled([
-          daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: other.id }),
-        ]);
+        const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: other.id });
         try {
           await Promise.race([ready.held, start]);
           expect(await settlesSoon(start)).toBe(false);
           expect(existsSync(path)).toBe(false);
+          // The fake process scan finds no processes even while Windows holds the folder open.
+          await waitFor(() => !isHeldOpen(created.path));
         } finally {
           spy.mockRestore();
           release();
         }
         await archived;
-        if (kept)
-          expect(await start).toMatchObject([{ status: 'fulfilled', value: { cwd: path } }]);
-        else {
-          expect(await start).toMatchObject([
-            { status: 'rejected', reason: { code: 'worktree_failed' } },
-          ]);
+        if (kept) {
+          expect((await start).cwd).toBe(path);
+          expect(readFileSync(join(created.path, 'draft.txt'), 'utf8')).toBe('draft\n');
+        } else {
+          await expect(start).rejects.toMatchObject({ code: 'worktree_failed' });
           expect(existsSync(created.path)).toBe(false);
         }
       },
