@@ -78,6 +78,13 @@ export function Discussion({
   useEffect(() => {
     if (name) keep?.(name, message ? { start: '', body: message } : null);
   }, [name, keep, message]);
+  const isKept = !!name && !!texts?.names.has(name);
+  const [wasKept, setWasKept] = useState(isKept);
+  if (isKept !== wasKept) {
+    setWasKept(isKept);
+    // The message went out from this field before it closed and came back.
+    if (!isKept && message) setMessage('');
+  }
   const send = async (body: string) => {
     await discuss(view, about, body);
     // The field can be gone by now, and it would offer the sent text again.
