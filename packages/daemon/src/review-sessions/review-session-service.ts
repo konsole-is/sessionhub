@@ -1200,6 +1200,16 @@ export class ReviewSessionService {
     this.notifier.changed('reviews', sessionId);
   }
 
+  private async setResolved(
+    host: CodeHost,
+    sessionId: string,
+    threadId: string,
+    resolved: boolean,
+  ): Promise<void> {
+    await host.setResolved(threadId, resolved);
+    this.resolveWrites.set(`${sessionId} ${threadId}`, this.writes(sessionId) + 1);
+  }
+
   /** Resolves or reopens a thread on the host, as `reviews.resolveThread` says. */
   resolveThread({
     sessionId,
@@ -1212,10 +1222,9 @@ export class ReviewSessionService {
       if (!thread) throw new RpcError(`the review has no host thread ${threadId}`, 'invalid');
       const host = this.hostOf(review);
       try {
-        await host.setResolved(threadId, resolved);
+        await this.setResolved(host, sessionId, threadId, resolved);
         const resolvedBy = resolved ? (review.hostData.viewer ?? host.viewer()) : null;
         this.decided(review, { ...thread, resolved, resolvedBy }, resolved);
-        this.resolveWrites.set(`${sessionId} ${threadId}`, this.writes(sessionId) + 1);
       } finally {
         this.countWrite(sessionId);
       }
@@ -1230,7 +1239,7 @@ export class ReviewSessionService {
   async resolveForAgent(sessionId: string, threadId: string): Promise<void> {
     const host = this.hostOf(this.reviewOf(sessionId));
     try {
-      await host.setResolved(threadId, true);
+      await this.setResolved(host, sessionId, threadId, true);
       const { hostThreads, hostData, following } = this.reviewOf(sessionId);
       const viewer = hostData.viewer ?? host.viewer();
       const now = hostThreads.map((thread) =>
