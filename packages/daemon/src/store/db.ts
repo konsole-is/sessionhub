@@ -431,8 +431,9 @@ const migrations: string[] = [
   `ALTER TABLE reviews ADD COLUMN reviewed_base TEXT;
   UPDATE reviews SET reviewed_base = base WHERE reviewed_head = head;
   ALTER TABLE reviews ADD COLUMN covered_review TEXT;
-  UPDATE reviews SET covered_review = json_extract(host_data, '$.sentReviews[#-1].id')
-    WHERE reviewed_head IS NOT NULL;`,
+  UPDATE reviews SET covered_review = (
+    SELECT json_extract(sent.value, '$.id') FROM json_each(host_data, '$.sentReviews') AS sent
+    WHERE json_extract(sent.value, '$.commitOid') = reviewed_head ORDER BY sent.key DESC LIMIT 1);`,
   `ALTER TABLE reviews ADD COLUMN ended_at INTEGER;
   UPDATE reviews SET ended_at = unixepoch() * 1000 WHERE state IN ('merged', 'closed');`,
   `ALTER TABLE reviews ADD COLUMN concern_marks TEXT;`,
