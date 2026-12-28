@@ -202,10 +202,10 @@ export interface ReviewRecord {
    */
   reviewedBase: string | null;
   /**
-   * The id on the host of the last review that Submit sent, or null once a read of the host
-   * listed it. It is also null for a review of only replies, which no read lists.
+   * The id on the host of the newest review of the owner that `reviewedHead` covers, also one of
+   * only replies. Null before the first, and in a record from before this field.
    */
-  sentReview: string | null;
+  coveredReview: string | null;
   state: PullRequestStatus['state'];
   isOwn: boolean;
   proposedOnce: boolean;
@@ -262,7 +262,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   base: 'base',
   reviewedHead: 'reviewed_head',
   reviewedBase: 'reviewed_base',
-  sentReview: 'sent_review',
+  coveredReview: 'covered_review',
   state: 'state',
   isOwn: 'is_own',
   proposedOnce: 'proposed_once',
@@ -316,7 +316,7 @@ function toReview(row: Row): ReviewRecord {
     base: row.base as string,
     reviewedHead: (row.reviewed_head as string | null) ?? null,
     reviewedBase: (row.reviewed_base as string | null) ?? null,
-    sentReview: (row.sent_review as string | null) ?? null,
+    coveredReview: (row.covered_review as string | null) ?? null,
     state: row.state as PullRequestStatus['state'],
     isOwn: row.is_own === 1,
     proposedOnce: row.proposed_once === 1,

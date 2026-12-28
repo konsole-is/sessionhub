@@ -55,23 +55,26 @@ describe('the review poller', manyGitCommands, () => {
         { owner: 'acme', repo: 'widgets' },
       );
   };
-  /** A review of the owner at the commit `oid`. */
-  const ownReview = (oid: string, state = 'APPROVED', id = 'R_1') => ({
+  /** Reviews of the owner, oldest first. GitHub gives also each earlier one with every read. */
+  const ownReviews = (...reviews: Array<{ oid: string; id?: string; state?: string }>) => ({
     reviews: {
-      nodes: [
-        {
+      nodes: reviews.map(({ oid, id = 'R_1', state = 'APPROVED' }, index) => {
+        const at = `2026-12-17T10:0${index}:00Z`;
+        return {
           id,
           state,
           body: '',
-          submittedAt: state === 'PENDING' ? null : '2026-12-17T10:00:00Z',
-          createdAt: '2026-12-17T10:00:00Z',
+          submittedAt: state === 'PENDING' ? null : at,
+          createdAt: at,
           commit: { oid },
           viewerDidAuthor: true,
           author: { login: 'owner', __typename: 'User' },
-        },
-      ],
+        };
+      }),
     },
   });
+  /** A review of the owner at the commit `oid`. */
+  const ownReview = (oid: string, state = 'APPROVED', id = 'R_1') => ownReviews({ oid, state, id });
   const get = () => env.client.request('reviews.get', { sessionId: session.id });
 
   /** The texts that the daemon typed into the agent of the review session. */
@@ -183,7 +186,7 @@ describe('the review poller', manyGitCommands, () => {
         'new-name.txt',
         'old-name.txt',
       ]);
-      answer(head, ownReview(head, 'APPROVED', 'R_2'));
+      answer(head, ownReviews({ oid: head }, { oid: head, id: 'R_2' }));
       await env.daemon.reviewPoller.poll();
       expect((await get()).changedSinceReview).toEqual([]);
     });
@@ -203,7 +206,10 @@ describe('the review poller', manyGitCommands, () => {
       answer(head, { baseRefOid: first, ...ownReview(head) });
       await env.daemon.reviewPoller.poll();
       expect(await get()).toMatchObject({ base: first, changedSinceReview: ['fresh.txt'] });
-      answer(head, { baseRefOid: first, ...ownReview(head, 'APPROVED', 'R_2') });
+      answer(head, {
+        baseRefOid: first,
+        ...ownReviews({ oid: head }, { oid: head, id: 'R_2' }),
+      });
       await env.daemon.reviewPoller.poll();
       expect((await get()).changedSinceReview).toEqual([]);
     });
@@ -564,13 +570,15 @@ describe('the review poller', manyGitCommands, () => {
       git(fork, 'commit', '-q', '-m', 'long');
       return git(fork, 'rev-parse', 'HEAD');
     };
+    const sent: Array<{ oid: string; id: string }> = [];
     const read = async (base: string, head: string, reviewed: string) => {
+      if (sent.at(-1)?.oid !== reviewed) sent.push({ oid: reviewed, id: `R_${reviewed}` });
       git(fork, 'push', '-q', '-f', 'origin', `${base}:refs/heads/develop`);
       git(fork, 'push', '-q', '-f', 'origin', `${head}:refs/pull/1/head`);
       answer(head, {
         baseRefName: 'develop',
         baseRefOid: base,
-        ...ownReview(reviewed, 'APPROVED', `R_${reviewed}`),
+        ...ownReviews(...sent),
       });
       await env.daemon.reviewPoller.poll();
     };
@@ -618,7 +626,9 @@ describe('the review poller', manyGitCommands, () => {
     git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
     answer(merged, { ...ownReview(merged), baseRefOid: '0123456789'.repeat(4) });
     await env.daemon.reviewPoller.poll();
-    expect((await get()).reviewedHead).toBeNull();
+    const waiting = await get();
+    expect(waiting.reviewedHead).toBeNull();
+    expect(waiting.host?.sentReviews.map(({ id }) => id)).toEqual(['R_1']);
     answer(merged, ownReview(merged));
     await env.daemon.reviewPoller.poll();
     expect((await get()).changedSinceReview).toEqual([]);
@@ -691,18 +701,54 @@ describe('the review poller', manyGitCommands, () => {
     answer(head, ownReview(mergeBase, 'APPROVED', 'R_old'));
     await env.daemon.reviewPoller.poll();
     expect((await get()).reviewedHead).toBe(head);
-    answer(head, ownReview(head, 'APPROVED', reviewId!));
+    const listed = [
+      { oid: mergeBase, id: 'R_old' },
+      { oid: head, id: reviewId! },
+    ];
+    answer(head, ownReviews(...listed));
     await env.daemon.reviewPoller.poll();
-    answer(head, ownReview(mergeBase, 'APPROVED', 'R_new'));
+    expect((await get()).reviewedHead).toBe(head);
+    answer(head, ownReviews(...listed, { oid: mergeBase, id: 'R_new' }));
     await env.daemon.reviewPoller.poll();
     expect((await get()).reviewedHead).toBe(mergeBase);
   });
 
-  it('takes a review on GitHub after a Submit of only replies, which GitHub lists as no review', async () => {
+  it('takes a review on GitHub after a Submit whose only comment is deleted', async () => {
+    const { head, mergeBase } = env.repo;
+    draft();
+    const { reviewId } = await submit({ event: 'comment', body: '' });
+    answer(
+      head,
+      ownReviews({ oid: head, id: reviewId!, state: 'COMMENTED' }, { oid: mergeBase, id: 'R_new' }),
+    );
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(mergeBase);
+  });
+
+  it('takes a review on GitHub after a Submit of only replies, and none from before it', async () => {
     const { head, mergeBase } = env.repo;
     draft({ replyTo: 'PRRT_1', toLine: null, body: 'Agreed.' });
     expect(await submit({ event: 'comment', body: '' })).toMatchObject({ reviewId: null });
-    answer(head, ownReview(mergeBase, 'APPROVED', 'R_new'));
+    const listed = [
+      { oid: mergeBase, id: 'R_old' },
+      { oid: head, id: env.daemon.store.review(session.id)!.coveredReview!, state: 'COMMENTED' },
+    ];
+    answer(head, ownReviews(...listed));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(head);
+    answer(head, ownReviews(...listed, { oid: mergeBase, id: 'R_new' }));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(mergeBase);
+  });
+
+  it('takes only a newer review in a record from before the covered review was stored', async () => {
+    const { head, mergeBase } = env.repo;
+    answer(mergeBase, ownReview(mergeBase));
+    await env.daemon.reviewPoller.poll();
+    env.daemon.store.updateReview(session.id, { coveredReview: null, reviewedHead: head });
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(head);
+    answer(head, ownReviews({ oid: mergeBase }, { oid: mergeBase, id: 'R_2' }));
     await env.daemon.reviewPoller.poll();
     expect((await get()).reviewedHead).toBe(mergeBase);
   });
@@ -712,10 +758,11 @@ describe('the review poller', manyGitCommands, () => {
     const next = push({ 'fresh.txt': 'fresh\n' });
     answer(next, ownReview(next));
     await env.daemon.reviewPoller.poll();
-    answer(head, ownReview(head, 'APPROVED', 'R_2'));
+    const both = ownReviews({ oid: next }, { oid: head, id: 'R_2' });
+    answer(head, both);
     await env.daemon.reviewPoller.poll();
     expect(await get()).toMatchObject({ head, reviewedHead: head, changedSinceReview: [] });
-    answer(next, ownReview(head, 'APPROVED', 'R_2'));
+    answer(next, both);
     await env.daemon.reviewPoller.poll();
     expect((await get()).changedSinceReview).toEqual(['fresh.txt']);
   });
