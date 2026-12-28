@@ -88,7 +88,7 @@ const fields = `
   body updatedAt mergeable ${userFields}
   baseRef { branchProtectionRule { requiredApprovingReviewCount }
     rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } }
-  latestOpinionatedReviews(first: 100) { nodes { state author { login } } }
+  latestOpinionatedReviews(first: 100) { nodes { id state author { login } } }
   commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
     __typename
     ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { slug } } }
@@ -215,7 +215,9 @@ export interface PullRequestNode {
     branchProtectionRule: { requiredApprovingReviewCount: number | null } | null;
     rules?: { nodes: Array<{ parameters: { requiredApprovingReviewCount?: number } | null }> };
   } | null;
-  latestOpinionatedReviews?: { nodes: Array<{ state: string; author: UserNode | null }> };
+  latestOpinionatedReviews?: {
+    nodes: Array<{ id: string; state: string; author: UserNode | null }>;
+  };
   history?: {
     totalCount: number;
     nodes: Array<{
@@ -472,6 +474,9 @@ export function toSnapshot(
   const readyAt = node.reviewEvents?.nodes.findLast(
     (each) => each.__typename === 'ReadyForReviewEvent',
   )?.createdAt;
+  const approvals = (node.latestOpinionatedReviews?.nodes ?? []).filter(
+    (review) => review.state === 'APPROVED',
+  );
   const ownReviews = allReviews.filter((review) => review.viewerDidAuthor === true);
   // GitHub makes a review of each direct reply. It has no text and starts no thread.
   const startsThread = new Set(threads.map((thread) => thread.reviewId));
@@ -513,9 +518,8 @@ export function toSnapshot(
       updatedAt: node.updatedAt ? Date.parse(node.updatedAt) : 0,
       body: node.body ?? '',
       reviewDecision,
-      approvals: (node.latestOpinionatedReviews?.nodes ?? []).filter(
-        (review) => review.state === 'APPROVED',
-      ).length,
+      approvals: approvals.length,
+      approvalIds: approvals.map((review) => review.id),
       requiredApprovals: requiredApprovals(node),
       mergeable:
         node.mergeable === 'MERGEABLE'

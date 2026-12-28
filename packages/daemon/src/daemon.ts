@@ -86,8 +86,6 @@ async function processesByPid(): Promise<Map<number, ProcessRow>> {
 
 /** How often the daemon reads hook events that hooks spooled while it was busy. */
 const SPOOL_DRAIN_MS = 30_000;
-/** How often the daemon looks for waits on outside work that ran out. */
-const WAIT_CHECK_MS = 60_000;
 /** How often the daemon looks for agents that did not report after their start. */
 const START_CHECK_MS = 10_000;
 /** How often to look for permission requests that the owner answered in the terminal. */
@@ -170,8 +168,6 @@ export class Daemon {
   private resuming: Promise<void> = Promise.resolve();
   private spoolTimer: NodeJS.Timeout | null = null;
   private drainingSpool = false;
-  /** Looks once a minute for waits on outside work that ran out. */
-  private waitTimer: NodeJS.Timeout | null = null;
   private startTimer: NodeJS.Timeout | null = null;
   private answerTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
@@ -466,16 +462,6 @@ export class Daemon {
     this.resuming = this.sessions.resumeAfterStart(interrupted);
     this.spoolTimer = setInterval(() => void this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
-    // While sessionhub watches CI for the session, a long CI run is no reason to ask the owner.
-    this.waitTimer = setInterval(
-      () =>
-        this.sessions.expireWaits(
-          Date.now(),
-          (id) => this.config.reviews.ciResults && this.reviews.ciRunning(id),
-        ),
-      WAIT_CHECK_MS,
-    );
-    this.waitTimer.unref();
     this.startTimer = setInterval(
       () => void this.sessions.expireStarts(Date.now()),
       START_CHECK_MS,
@@ -511,7 +497,7 @@ export class Daemon {
         const key = JSON.stringify([attentionKind, attention, attentionOptions]);
         prompts.set(key, attentionKind === 'permission' ? null : (attention ?? ''));
       }
-      // A session whose wait is overdue can also have an agent that did not report.
+      // A session can have a prompt and also an agent that did not report.
       this.prompts.set(id, new Set([...(this.prompts.get(id) ?? []), ...prompts.keys()]));
       if (!previous || !this.config.reviews.notifications.enabled) continue;
       const before = previous.get(id);
@@ -556,7 +542,6 @@ export class Daemon {
       try {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
-        if (this.waitTimer) clearInterval(this.waitTimer);
         if (this.startTimer) clearInterval(this.startTimer);
         if (this.answerTimer) clearInterval(this.answerTimer);
         this.themes.stop();
