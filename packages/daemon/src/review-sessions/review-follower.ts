@@ -526,20 +526,18 @@ function followed(
           author: nameOf(viewer!),
           body: hasQuote(quote, text) ? quote : `${text} The words: "${quote}"`,
         },
-        ...talk.slice(-5).map(({ author, body }) => ({ author: nameOf(author.login), body })),
+        ...talk.map(({ author, body }) => ({ author: nameOf(author.login), body })),
       ],
     };
   }
   const comments = published(thread!).filter(({ author }) => !author.bot);
-  // The start and the newest ones say what a long thread is about.
-  const shown = comments.length > 6 ? [comments[0]!, ...comments.slice(-5)] : comments;
   const { resolved, resolvedBy } = thread!;
   return {
     id,
     place,
     state: resolved ? `resolved${resolvedBy ? ` by ${resolvedBy}` : ''}` : 'not resolved',
     earlier,
-    comments: shown.map(({ author, body }) => ({
+    comments: comments.map(({ author, body }) => ({
       author: nameOf(author.login),
       body,
     })),
@@ -567,6 +565,10 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
       return `The owner changed the concern ${event.pointId}: look at it again.`;
     case 'settled':
       return 'The owner settled or removed the last open concern.';
+    case 'rewritten': {
+      const isThread = hostThreads.some(({ id }) => id === event.concernId);
+      return `The owner rewrote their comment ${isThread ? 'in the thread' : 'about the concern'} ${event.concernId}. Your decision was about the earlier text.`;
+    }
     case 'dismissed':
       return 'The review of the owner was dismissed, so it does not count any more.';
     case 'request':

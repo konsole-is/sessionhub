@@ -235,6 +235,9 @@ export interface FollowUp {
   comments: Array<{ id: string; author: string; body: string }>;
 }
 
+/** The most characters of the owner's instructions, so that a message has room for the rest. */
+export const FOLLOW_INSTRUCTIONS_LIMIT = 4000;
+
 /** The most characters of a message, so that the input box of an agent takes it whole. */
 const FOLLOW_LIMIT = 8000;
 
@@ -250,11 +253,14 @@ interface Cut {
 
 /** The most first. A message uses the first one that fits. */
 const CUTS: Cut[] = [
-  ...[4000, 1000, 300, 80].map((most) => ({ most, talk: Infinity, rows: Infinity })),
+  ...[4000, 1000, 300].map((most) => ({ most, talk: Infinity, rows: Infinity })),
+  { most: 300, talk: 6, rows: Infinity },
+  { most: 80, talk: 6, rows: Infinity },
   { most: 80, talk: 2, rows: Infinity },
   { most: 80, talk: 0, rows: Infinity },
   { most: 80, talk: 0, rows: 30 },
   { most: 80, talk: 0, rows: 10 },
+  { most: 80, talk: 0, rows: 0 },
 ];
 
 /** The lines of the first `most` of `items`, and the line that `rest` gives for the others. */

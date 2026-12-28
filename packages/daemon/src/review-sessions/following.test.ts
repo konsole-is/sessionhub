@@ -81,7 +81,7 @@ const decided = (
       decision,
       note: 'Capped at 5.',
       authorAsks: false,
-      own: 'owner-1',
+      own: 'owner-1@',
       code: '',
       at: 10,
       ...patch,
@@ -286,6 +286,17 @@ describe('when the author is done', () => {
     const asksMore = thread([asked, comment('owner', 20)], { id: 'T2' });
     expect(group({}, settled, later, [other, asksMore])).toBe('waiting');
   });
+
+  it('counts what the owner settled only until someone answers in it', () => {
+    const later = NOW + 30 * MINUTE;
+    const second = thread([asked], { id: 'T2' });
+    const marked = { concernMarks: { T2: markOf(second, 'owner', 'settled') } };
+    const first = (at: HostReviewThread) =>
+      concern(review([other, at], waits, marked), true, later)?.group;
+    expect(first(second)).toBe('needs_you');
+    const asksMore = thread([asked, answer, comment('owner', 20)], { id: 'T2' });
+    expect(first(asksMore)).toBe('waiting');
+  });
 });
 
 describe('what needs the owner', () => {
@@ -347,6 +358,26 @@ describe('what needs the owner', () => {
     expect(calls(again, NOW + 30 * MINUTE)).toEqual(['review_again']);
   });
 
+  it('waits for the assessment of other commits, but not with a question of the author', () => {
+    const moved = { head: 'c'.repeat(40) };
+    const later = NOW + 30 * MINUTE;
+    const shown = (assessment: Assessment, owedSince: number | null) =>
+      calls(review([], { assessment, owedSince, headAt: NOW }, moved), later);
+    for (const outcome of ['review_again', 'ask_owner'] as const) {
+      expect(shown(said(outcome), null)).toEqual([]);
+      expect(shown(said(outcome), later - 9 * MINUTE)).toEqual([]);
+      expect(shown(said(outcome), later - 10 * MINUTE)).toEqual([outcome]);
+    }
+    expect(shown(said('ask_owner', { authorAsks: true }), null)).toEqual(['ask_owner']);
+  });
+
+  it('is no approval once the owner opened a settled concern again', () => {
+    const settled = { ...decided(thread(), 'settled'), assessment: said('approve') };
+    expect(calls(review([thread()], settled))).toEqual(['approve']);
+    const open = { T1: { ...markOf(thread(), 'owner', 'waiting'), at: 20 } };
+    expect(calls(review([thread()], settled, { concernMarks: open }))).toEqual([]);
+  });
+
   it('is an approval at once, for the assessed commits only', () => {
     const ready = { assessment: said('approve') };
     expect(calls(review([], ready))).toEqual(['approve']);
@@ -362,6 +393,25 @@ describe('what needs the owner', () => {
     const ready = { assessment: said('approve') };
     expect(calls(review([], ready, {}, { sentReviews: [sent(11)] }))).toEqual([]);
     expect(calls(review([], ready, { endedAt: 5 }))).toEqual([]);
+  });
+
+  it('has another key after an edit of any answer or comment of the author', () => {
+    const later = comment('mona', 5);
+    const edited = { ...answer, editedAt: 9 };
+    const key = (record: ReviewRecord) =>
+      attentionOf(record, { agentRuns: true, now: NOW + 30 * MINUTE, unsent })[0]?.key;
+    const inThread = (comments: HostComment[]) => {
+      const at = thread([asked, ...comments]);
+      return key(review([at], decided(at, 'ask_owner')));
+    };
+    expect(inThread([edited, later])).not.toBe(inThread([answer, later]));
+    const onWhole = (comments: HostComment[]) => {
+      const heard = heardOf(review([], {}, {}, { comments }));
+      const assessment = said('ask_owner', { authorAsks: true });
+      return key(review([], { heard, assessment }));
+    };
+    expect(onWhole([edited, later])).not.toBe(onWhole([answer, later]));
+    expect(onWhole([answer, later])).toBe(onWhole([answer, later]));
   });
 
   it('keeps its key when another assessment finds the same', () => {
@@ -416,6 +466,23 @@ describe('reviewEvents', () => {
     expect(kinds(review([theirs]), review([thread([comment('lee', 1), answer])]))).toEqual([]);
   });
 
+  it('finds an edit of the comment that the assessment of a concern is about', () => {
+    const heard = heardOf(review([thread()]));
+    const rewritten = thread([{ ...asked, editedAt: 5 }]);
+    expect(reviewEvents(heard, review([rewritten]))).toEqual([]);
+    const settled = decided(thread(), 'settled');
+    expect(reviewEvents(heard, review([rewritten], settled))).toEqual([
+      { kind: 'rewritten', concernId: 'T1' },
+    ]);
+    const owed = { ...settled, owedSince: NOW - MINUTE };
+    expect(concern(review([rewritten], owed))).toMatchObject({ group: 'settled', checking: true });
+    expect(concern(review([rewritten], settled))).toEqual({
+      id: 'T1',
+      kind: 'thread',
+      group: 'waiting',
+    });
+  });
+
   it('finds no event in what the owner reopened from sessionhub', () => {
     const resolved = thread([asked], { resolved: true, resolvedBy: 'mona' });
     const mark = markOf(thread(), 'owner', 'waiting');
@@ -465,6 +532,19 @@ describe('reviewEvents', () => {
       sentReviews: [sent(1, { state: 'dismissed' }), sent(3)],
     };
     expect(reviewEvents(null, review([], {}, {}, before))).toEqual([]);
+    const answered = (patch: Partial<HostComment>, more: HostComment[] = []) =>
+      reviewEvents(
+        null,
+        review([thread([asked, { ...answer, ...patch }, ...more])], {}, {}, before),
+      ).map(({ kind }) => kind);
+    expect(answered({})).toEqual([]);
+    expect(answered({ editedAt: 5 })).toEqual(['first', 'edited']);
+    expect(answered({}, [comment('mona', 5)])).toEqual(['first', 'answered']);
+    const rewritten = { ...before, comments: [{ ...answer, editedAt: 5 }] };
+    expect(reviewEvents(null, review([], {}, {}, rewritten)).map(({ kind }) => kind)).toEqual([
+      'first',
+      'comment',
+    ]);
   });
 });
 
@@ -600,6 +680,31 @@ describe('a point of a comment of the owner', () => {
         ),
       ),
     ).not.toBe(first);
+  });
+
+  it('is checked again, and can notify again, after an edit of a comment about it', () => {
+    const since = ['IC2', 'IC3'].map((id) => ({ kind: 'comment' as const, id }));
+    const reply = comment('owner', 30, { id: 'IC3' });
+    const asks = (comments: HostComment[], patch: Partial<Following> = {}) =>
+      withPoint(
+        {
+          ...found({ decision: 'ask_owner', authorAsks: true, replies: ['IC2@'], own: 'IC3@' }),
+          points: [point({ since })],
+          ...patch,
+        },
+        [request, ...comments],
+      );
+    const rewritten = asks([later, { ...reply, editedAt: 40 }]);
+    const heard = heardOf(asks([later, reply]));
+    expect(reviewEvents(heard, rewritten)).toEqual([{ kind: 'rewritten', concernId: 'P1' }]);
+    expect(concern(rewritten, false)).toEqual({ id: 'P1', kind: 'point', group: 'waiting' });
+    const key = (comments: HostComment[], replies: string[]) => {
+      const now = found({ decision: 'ask_owner', authorAsks: true, replies, own: 'IC3@' });
+      return attentionOf(asks(comments, now), { agentRuns: true, now: NOW, unsent })[0]?.key;
+    };
+    const first = key([later, reply], ['IC2@']);
+    expect(first).toBeDefined();
+    expect(key([{ ...later, editedAt: 40 }, reply], ['IC2@40'])).not.toBe(first);
   });
 
   it('makes an event of a new, an edited and a marked comment, and of the last removed point', () => {

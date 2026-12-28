@@ -40,7 +40,7 @@ export function followedReview() {
     id,
     body,
     createdAt: new Date((clock += 1000)).toISOString(),
-    lastEditedAt: null,
+    lastEditedAt: null as string | null,
     author: { login, __typename: 'User' },
   });
   const thread = (

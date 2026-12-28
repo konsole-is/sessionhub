@@ -77,6 +77,10 @@ describe('configSchema instructions after a review', () => {
     expect(read({ autoFix: true })).toBe(DEFAULT_FOLLOW_INSTRUCTIONS);
     expect(read({ follow: {} })).toBe(DEFAULT_FOLLOW_INSTRUCTIONS);
     expect(read({ follow: { instructions: '' } })).toBe('');
+    expect(read({ follow: { instructions: 'x'.repeat(4000) } })).toHaveLength(4000);
+    expect(() => read({ follow: { instructions: 'x'.repeat(4001) } })).toThrow(
+      'the instructions must not be longer than 4000 characters',
+    );
   });
 });
 
