@@ -5,9 +5,9 @@ import {
   authorDone,
   awaitsAgent,
   byOthers,
-  isAnswered,
   isFollowed,
   lastOwn,
+  newAnswers,
   published,
   requestedAt,
   sameState,
@@ -64,14 +64,22 @@ function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boo
   return mark.resolved === thread.resolved;
 }
 
-/** The group of `thread` by its comments and its state on the host alone. */
-function plainGroup(thread: HostReviewThread, viewer: string): ConcernGroup {
+/** The group of `thread` by its comments, its state on the host and the last decision `mark`. */
+function plainGroup(
+  thread: HostReviewThread,
+  viewer: string,
+  mark: ConcernMark | undefined,
+): ConcernGroup {
+  const answers = newAnswers(thread, viewer);
   if (thread.resolved) {
     // Data from before sessionhub read who resolved a thread. The next read of the host adds it.
     if (thread.resolvedBy === undefined) return 'settled';
-    return thread.resolvedBy === viewer ? 'settled' : 'needs_you';
+    if (thread.resolvedBy !== viewer) return 'needs_you';
+    // Without a mark of the resolved thread, nothing says if a comment came after the resolve.
+    const isLater = mark?.resolved && answers.some(({ id }) => !mark.known.includes(id));
+    return isLater ? 'needs_you' : 'settled';
   }
-  return isAnswered(thread, viewer) ? 'needs_you' : 'waiting';
+  return answers.length > 0 ? 'needs_you' : 'waiting';
 }
 
 /** The group that the assessment `found` gives, while the author is `done` or not. */
@@ -105,8 +113,8 @@ interface Subject {
   answered: boolean;
   /** Whether the decision `mark` of the owner is still current. */
   holds: (mark: ConcernMark) => boolean;
-  /** The group without a decision and an assessment. */
-  plain: () => ConcernGroup;
+  /** The group without an assessment, when the last decision `mark` is no longer current. */
+  plain: (mark: ConcernMark | undefined) => ConcernGroup;
 }
 
 function threadSubject(thread: HostReviewThread, viewer: string): Subject {
@@ -117,7 +125,7 @@ function threadSubject(thread: HostReviewThread, viewer: string): Subject {
     closed: thread.resolved && thread.resolvedBy === viewer,
     answered: published(thread).at(-1)?.author.login === viewer,
     holds: (mark) => holds(mark, thread, viewer),
-    plain: () => plainGroup(thread, viewer),
+    plain: (mark) => plainGroup(thread, viewer, mark),
   };
 }
 
@@ -199,7 +207,7 @@ export function concernsOf(
       };
     }
     if (decided) return { ...concern, group: decided.group };
-    const group = plain();
+    const group = plain(mark);
     return { ...concern, group, ...(group === 'settled' ? { settledBy: 'you' } : {}) };
   });
 }
