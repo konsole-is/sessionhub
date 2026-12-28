@@ -488,14 +488,26 @@ it.each(['USER_CANCELED', 'ERROR', 'idle before cancellation', 'private reply'])
   async (mode) => {
     const a = await start();
     await a.status('a');
+    expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
+    const report = (launch: typeof a, conversationId: string, agentState = 'idle') =>
+      rpc.request('gemini.status', {
+        sessionId: launch.id,
+        launchId: launch.terminal.id,
+        conversationId,
+        transcriptPath: join(home, conversationId + '.jsonl'),
+        agentState,
+        taskCount: 0,
+        toolConfirmationPending: false,
+        searchPath: env().PATH,
+      });
     const { prompt, text, messages } = pendingGeminiComment(a.id, mode === 'private reply');
     const file = join(home, 'a.jsonl');
     writeGeminiTurns(file, [prompt, progress]);
     await hook('a', 'PreInvocation', { lastUserInput: text, invocationNum: 0 }, 1100);
     if (mode === 'idle before cancellation' || mode === 'private reply') {
-      await a.status('fork');
-      await a.status('a', { agent_state: 'working' });
-      await a.status('a');
+      await report(a, 'fork');
+      await report(a, 'a', 'working');
+      await report(a, 'a');
     }
     await hook(
       'a',
@@ -503,18 +515,19 @@ it.each(['USER_CANCELED', 'ERROR', 'idle before cancellation', 'private reply'])
       { terminationReason: mode === 'ERROR' ? 'ERROR' : 'USER_CANCELED' },
       1101,
     );
-    await a.status('fork');
-    await a.status('a');
+    await report(a, 'fork');
+    await report(a, 'a');
     expect(messages()).toEqual(['Explain.']);
     expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
     await detachGemini(a);
     await daemon.sessions.reopen(a.id);
     const resumed = await waitForLaunch(a.id);
     await resumed.status('a');
+    expect(daemon.sessions.geminiStatus(resumed.id)?.conversationId).toBe('a');
     expect(messages()).toEqual(['Explain.']);
     writeGeminiTurns(file, [prompt, progress, prompt, finalAnswer]);
-    await resumed.status('fork');
-    await resumed.status('a');
+    await report(resumed, 'fork');
+    await report(resumed, 'a');
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
   },
 );
