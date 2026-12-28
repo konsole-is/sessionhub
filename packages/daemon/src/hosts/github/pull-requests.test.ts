@@ -460,6 +460,20 @@ describe('toSnapshot detail', () => {
       expect(none.viewerHasPendingReview).toBe(false);
     });
 
+    it('leaves out the reviews of another account that GitHub gives apart', () => {
+      const { detail, viewerReviewIds } = toSnapshot(
+        {
+          ...prNode(),
+          reviews: { nodes: [review('R_2', 'APPROVED', 'c2', '2026-12-13T10:00:00Z', true)] },
+          ownReviews: { nodes: [review('R_9', 'APPROVED', 'c9', '2026-12-13T12:00:00Z', false)] },
+        } as PullRequestNode,
+        1,
+      );
+      expect(viewerReviewIds).toEqual(['R_2']);
+      expect(detail.viewerReviews?.map(({ id }) => id)).toEqual(['R_2']);
+      expect(detail.viewerReviewCommit).toBe('c2');
+    });
+
     it('gives no commit before the first review of the owner', () => {
       const detail = read([review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false)]);
       expect(detail.viewerReviewCommit).toBeNull();
