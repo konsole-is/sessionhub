@@ -997,7 +997,7 @@ describe('on-demand patches', () => {
       path === 'retry.go' ? first.promise : diffFile({ path, hunks: [diffFile().hunks[1]!] }),
     );
     installBridge({
-      'changes.get': ({ mode }) => (mode === 'summary' ? listed('a', true) : details.promise),
+      'changes.get': ({ mode }) => (mode === 'details' ? details.promise : listed('a', true)),
       'changes.patch': patch,
       'files.read': () => ({ content: fileContent }),
     });
