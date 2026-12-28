@@ -11,6 +11,7 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
+import { marksAfterRead } from './concerns.ts';
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs } from './pinned-diff.ts';
 import {
@@ -291,8 +292,10 @@ export class ReviewPoller {
         readIsNewer &&
         (sameHead || !open) &&
         JSON.stringify(threads) !== JSON.stringify(current.hostThreads)
-      )
+      ) {
         patch.hostThreads = threads;
+        patch.concernMarks = marksAfterRead(current, threads);
+      }
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
       const isNew = readIsNewer && newReview && !waits && hasNewReview(current, read, viewer);
@@ -419,13 +422,15 @@ export class ReviewPoller {
         return false;
       await this.reviews.pinNow(current, refs.base, base);
       await this.reviews.pinNow(current, refs.head, head);
+      const threads =
+        this.reviews.writes(sessionId) === start.writes
+          ? hostThreads
+          : withStoredWrites(hostThreads, current);
       this.store.updateReview(sessionId, {
         head,
         base,
-        hostThreads:
-          this.reviews.writes(sessionId) === start.writes
-            ? hostThreads
-            : withStoredWrites(hostThreads, current),
+        hostThreads: threads,
+        concernMarks: marksAfterRead(current, threads),
         ...(baseTip ? { baseRefName } : {}),
       });
       this.reviews.tieDiscussionsNow(sessionId);

@@ -206,6 +206,25 @@ describe('ReviewView files', () => {
       expect(toggle(settled)).toHaveAttribute('aria-expanded', 'false');
     });
 
+    it.each([
+      ['opens a settled one that needs the owner again', false],
+      ['keeps it folded when the owner folded it', true],
+    ])('%s', async (_, folds) => {
+      let now = view;
+      bridge(view, { 'reviews.get': () => now });
+      const { client } = show();
+      const region = await block('Your comment, line 21');
+      if (folds) {
+        await userEvent.setup().click(toggle(region));
+        await userEvent.setup().click(toggle(region));
+      }
+      const [first, second, third] = view.concerns!;
+      now = { ...view, concerns: [first!, second!, { ...third!, group: 'needs_you' }] };
+      await client.invalidateQueries();
+      await waitFor(() => expect(toggle(region)).toHaveTextContent('Needs you'));
+      expect(toggle(region)).toHaveAttribute('aria-expanded', String(!folds));
+    });
+
     it('stays open after the owner resolves it', async () => {
       let now = view;
       const { request } = bridge(view, {
