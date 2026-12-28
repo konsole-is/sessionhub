@@ -242,11 +242,15 @@ export class ReviewPoller {
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
     const baseTip = commit(detail.baseRefOid);
-    // After a merge, the base branch holds the pull request, so its tip gives no merge base.
+    // After a merge, the base branch holds the pull request, so its tip gives no merge base. When
+    // the base branch changed too, the review can be older than that, so the pinned base stays:
+    // a base that is too old lists files that the owner reviewed, but hides none.
     const reviewTip =
-      newReview && open && baseTip && (await this.reviews.ensureCommit(review, baseTip))
+      newReview && reviewed !== review.head && open && detail.baseRefName === review.baseRefName
         ? baseTip
         : null;
+    // The next poll takes the review when this one cannot fetch its base.
+    const waits = reviewTip !== null && !(await this.reviews.ensureCommit(review, reviewTip));
     const newest = detail.viewerReviews?.at(-1);
     await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
@@ -281,7 +285,7 @@ export class ReviewPoller {
         patch.hostThreads = threads;
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
-      if (readIsNewer && newReview && current.reviewedHead === review.reviewedHead) {
+      if (readIsNewer && newReview && !waits && current.reviewedHead === review.reviewedHead) {
         patch.reviewedHead = reviewed;
         if (fetched)
           await this.reviews
@@ -295,7 +299,7 @@ export class ReviewPoller {
         reviewed === current.reviewedHead &&
         !!newest &&
         !current.hostData.sentReviews.some(({ id }) => id === newest.id) &&
-        !this.reviews.sentHere(current.sessionId, newest.id);
+        newest.id !== current.sentReview;
       let reviewedBase = await reviewedBaseOf(
         patch.reviewedHead || reviewedAgain
           ? { ...current, reviewedHead: reviewed, reviewedBase: null }

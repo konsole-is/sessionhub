@@ -39,12 +39,15 @@ export interface Pins {
  * `after.head` than from `before.base` to `before.head`, with the old path of each renamed one. A
  * change that only the base made to a text file does not count, unless it touches or makes a change
  * of the pull request. A deleted or binary file, a file that is too large to show, or one of more
- * than MAX_FILE_DIFF bytes counts whenever its content on either side changed. Rejects for a value that is no full commit id, and when git fails.
+ * than MAX_FILE_DIFF bytes counts whenever its content on either side changed. So does a file that
+ * it cannot compare for lack of a temporary folder: it then calls `onUnsure`, and a later call can
+ * leave the file out. Rejects for a value that is no full commit id, and when git fails.
  */
 export async function pinnedDiffChanges(
   mainCheckout: string,
   before: Pins,
   after: Pins,
+  onUnsure: () => void = () => {},
 ): Promise<Set<string>> {
   const [old, now] = [
     await changedBlobs(mainCheckout, before),
@@ -55,7 +58,14 @@ export async function pinnedDiffChanges(
   for (const path of new Set([...old.keys(), ...now.keys()])) {
     const [was, is] = [old.get(path), now.get(path)];
     if (was && is && sameBlobs(was, is)) continue;
-    if (was && is && (await mergesInto(mainCheckout, was, is))) {
+    const merges =
+      was &&
+      is &&
+      (await mergesInto(mainCheckout, was, is).catch(() => {
+        onUnsure();
+        return false;
+      }));
+    if (merges) {
       shown ??= [
         await pinnedDiff(mainCheckout, before.base, before.head),
         await pinnedDiff(mainCheckout, after.base, after.head),

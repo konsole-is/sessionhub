@@ -1319,8 +1319,9 @@ function gitBytes(
 
 /**
  * The id of the text that comes out when the change from the blob `base` to the blob `theirs`
- * merges into the blob `ours`. Null when the two changes conflict or touch, or no temporary file
- * can be written, and for a blob that is binary, unreadable or of more than MAX_FILE_DIFF bytes.
+ * merges into the blob `ours`. Null when the two changes conflict or touch, and for a
+ * blob that is binary, unreadable or of more than MAX_FILE_DIFF bytes. Rejects when no temporary
+ * file can be written.
  */
 export async function mergedBlob(
   root: string,
@@ -1339,8 +1340,6 @@ export async function mergedBlob(
     files.forEach((file, index) => writeFileSync(file, contents[index]!, { mode: 0o600 }));
     const merged = await gitBytes(dir, ['merge-file', '-p', '--quiet', ...files]);
     return merged && blobHash(merged, blobs.ours.length);
-  } catch {
-    return null;
   } finally {
     if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
   }

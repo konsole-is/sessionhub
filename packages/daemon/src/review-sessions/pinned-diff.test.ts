@@ -206,9 +206,13 @@ describe('pinnedDiffChanges', manyGitCommands, () => {
     const merged = commitOn(newBase, { 5: 'of the pull request', 35: 'of the base' });
     for (const name of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(name, join(dir, 'missing'));
     onTestFinished(() => void vi.unstubAllEnvs());
-    expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: merged })).toEqual(
-      new Set(['long.txt']),
-    );
+    const after = { base: newBase, head: merged };
+    const failed = vi.fn();
+    expect(await pinnedDiffChanges(dir, reviewed, after, failed)).toEqual(new Set(['long.txt']));
+    expect(failed).toHaveBeenCalledOnce();
+    vi.unstubAllEnvs();
+    expect(await pinnedDiffChanges(dir, reviewed, after, failed)).toEqual(new Set());
+    expect(failed).toHaveBeenCalledOnce();
   });
 
   it('lists a file when the base took over a part of its change', async () => {

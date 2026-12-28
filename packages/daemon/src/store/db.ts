@@ -427,7 +427,8 @@ const migrations: string[] = [
   CREATE INDEX threads_host_thread ON threads (json_extract(host_ref, '$.threadId'));`,
   // The merge base at the commit reviewed_head. The poller finds it where it is null.
   `ALTER TABLE reviews ADD COLUMN reviewed_base TEXT;
-  UPDATE reviews SET reviewed_base = base WHERE reviewed_head = head;`,
+  UPDATE reviews SET reviewed_base = base WHERE reviewed_head = head;
+  ALTER TABLE reviews ADD COLUMN sent_review TEXT;`,
 ];
 
 export type Database = DatabaseSync;

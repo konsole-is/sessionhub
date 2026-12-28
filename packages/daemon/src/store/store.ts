@@ -191,6 +191,8 @@ export interface ReviewRecord {
   reviewedHead: string | null;
   /** The pinned merge base at that review, or null while it is unknown. */
   reviewedBase: string | null;
+  /** The id on the host of the last review that Submit sent, or null for none. */
+  sentReview: string | null;
   state: PullRequestStatus['state'];
   isOwn: boolean;
   proposedOnce: boolean;
@@ -242,6 +244,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   base: 'base',
   reviewedHead: 'reviewed_head',
   reviewedBase: 'reviewed_base',
+  sentReview: 'sent_review',
   state: 'state',
   isOwn: 'is_own',
   proposedOnce: 'proposed_once',
@@ -292,6 +295,7 @@ function toReview(row: Row): ReviewRecord {
     base: row.base as string,
     reviewedHead: (row.reviewed_head as string | null) ?? null,
     reviewedBase: (row.reviewed_base as string | null) ?? null,
+    sentReview: (row.sent_review as string | null) ?? null,
     state: row.state as PullRequestStatus['state'],
     isOwn: row.is_own === 1,
     proposedOnce: row.proposed_once === 1,
