@@ -263,6 +263,40 @@ describe('the migration of the heads of private threads', () => {
   });
 });
 
+it('sets the end of a merged review once in an upgrade, and keeps it across a restart', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
+  try {
+    const file = join(folder, 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    for (const [id, state] of [
+      ['merged', 'merged'],
+      ['open', 'open'],
+    ] as const) {
+      old.insertSession(sessionRecord({ id }));
+      old.insertReview(reviewRecord({ sessionId: id, state }));
+    }
+    const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
+      user_version: number;
+    };
+    old.db.exec(
+      `ALTER TABLE reviews DROP COLUMN ended_at;
+       PRAGMA user_version = ${version - 1};`,
+    );
+    old.db.close();
+    const before = Math.floor(Date.now() / 1000) * 1000;
+    const upgraded = new Store(openDatabase(file));
+    expect(upgraded.review('merged')!.endedAt).toBeGreaterThanOrEqual(before);
+    expect(upgraded.review('open')!.endedAt).toBeNull();
+    upgraded.updateReview('merged', { endedAt: 5000 });
+    upgraded.db.close();
+    const restarted = new Store(openDatabase(file));
+    expect(restarted.review('merged')!.endedAt).toBe(5000);
+    restarted.db.close();
+  } finally {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 it('keeps only pending questions as open discussions across an upgrade and restart', () => {
   const folder = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
   try {
