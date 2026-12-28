@@ -262,11 +262,11 @@ also give 2 to 4 \`options\`, such as \`["Approve", "Deny"]\`. The owner then pi
 with a button, and sessionhub types it to you as the reply. With \`waiting_for: "nothing"\`,
 it shows "Idle". With \`waiting_for: "external"\` and a one-line \`waiting_on\`, such as
 "CI on #120", it shows "Waiting" while you watch work outside the session and wake up
-when it finishes. A wait lasts one hour. To keep it, end a later turn with "external"
-again before the hour ends, for example from the wakeup that checks the work. If the hour
-runs out, the session shows that it needs the owner. When your instructions say that
-sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI. If a turn
-ends without the call, sessionhub reminds you once.
+when it finishes. A wait lasts until your next turn, and no time limit ends it, so use
+"external" only when something will wake you up. If a turn starts before the work
+finishes, end it with "external" again. When your instructions say that sessionhub
+watches CI, do not watch it yourself. If a turn ends without the call, sessionhub
+reminds you once.
 
 ${IDLE_RULE}
 For example, if the owner asks for suggestions and you reproduce a bug and
