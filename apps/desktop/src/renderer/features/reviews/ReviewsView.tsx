@@ -1,9 +1,10 @@
-import { use, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { ReviewEntry, ReviewView as View } from '@sessionhub/protocol';
+import { use, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { HostReviewThread, ReviewEntry, ReviewView as View } from '@sessionhub/protocol';
 import { useReview } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useParts } from '../../keys/useParts.ts';
 import git from '../git/Git.module.css';
+import { step } from '../git/git.ts';
 import { InTour } from '../tour/in-tour.ts';
 import { useConcernFilter } from './concernFilter.ts';
 import { ConcernsPage } from './ConcernsPage.tsx';
@@ -53,11 +54,19 @@ export function Count({ count, label }: { count: number; label: string }) {
 
 /** The page that shows `entry`, and the rows to open there. */
 function pageOf(view: View, entry: ReviewsPage): { page: Page; open: string[] } {
-  if (entry.kind !== 'sent') return { page: entry.kind, open: [] };
+  if (entry.kind === 'concerns') return { page: 'concerns', open: [] };
   // An older daemon sends no concerns, so the threads of the owner show with the other ones.
   if (!view.concerns) return { page: 'others', open: [] };
+  const isNew = ({ thread }: { thread: HostReviewThread }) => newInThread(view, thread).length > 0;
+  if (entry.kind === 'others') {
+    // The host lists only the newest reviews, so an answer to an older one has no other entry.
+    const answered = newFromOthers(view).length > 0 ? [] : concernThreads(view).filter(isNew);
+    return answered.length > 0
+      ? { page: 'concerns', open: answered.map(({ concern }) => concern.id) }
+      : { page: 'others', open: [] };
+  }
   const threads = concernThreads(view).filter(({ thread }) => thread.reviewId === entry.id);
-  const fresh = threads.filter(({ thread }) => newInThread(view, thread).length > 0);
+  const fresh = threads.filter(isNew);
   const due =
     fresh.length > 0 ? fresh : threads.filter(({ concern }) => concern.group === 'needs_you');
   return due.length > 0
@@ -158,6 +167,13 @@ export function ReviewsView({
   }
   if (!view || !state) return error ? <p className={styles.empty}>{error.message}</p> : null;
   const started = isUnsent(view);
+  const onTabKey = (event: KeyboardEvent, index: number) => {
+    const next = step(event, index, tabs.length, 'ArrowLeft', 'ArrowRight');
+    if (next === null) return;
+    event.preventDefault();
+    show(tabs[next]![0]);
+    document.getElementById(`${prefix}-${tabs[next]![0]}`)?.focus();
+  };
   const counts = {
     concerns: countOf(waitingInConcerns(view)),
     sent: { count: 0, label: '' },
@@ -179,7 +195,7 @@ export function ReviewsView({
           <div className={concernStyles.pane}>
             <div className={concernStyles.tabRow} data-part>
               <div className={git.itemTabs} role="tablist" aria-label="Reviews">
-                {tabs.map(([id, label]) => (
+                {tabs.map(([id, label], index) => (
                   <button
                     key={id}
                     id={`${prefix}-${id}`}
@@ -187,7 +203,9 @@ export function ReviewsView({
                     role="tab"
                     aria-selected={page === id}
                     aria-controls={`${prefix}-${id}-panel`}
+                    tabIndex={page === id ? 0 : -1}
                     onClick={() => show(id)}
+                    onKeyDown={(event) => onTabKey(event, index)}
                   >
                     {label}
                     <Count {...counts[id]} />
