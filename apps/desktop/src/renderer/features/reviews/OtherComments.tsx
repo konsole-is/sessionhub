@@ -11,7 +11,7 @@ import { NewMark } from './NewMark.tsx';
 import { OpenThread, type OpenFile } from './Place.tsx';
 import { AboutConcerns, CommentMarks } from './PointCard.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
-import { linesOfThread, otherItemId, otherItems, type OtherItem } from './review.ts';
+import { linesOfThread, newInItem, otherItemId, otherItems, type OtherItem } from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import type { Rows } from './rows.ts';
 import { Verdict } from './SentReview.tsx';
@@ -30,6 +30,7 @@ function OtherRow({
 }) {
   const id = otherItemId(item);
   const { view, fresh } = useReviewState();
+  const unseen = newInItem(view, item).length > 0;
   const row = { open: rows.isOpen(id), onOpen: (open: boolean) => rows.setOpen(id, open) };
   if (item.kind === 'thread') {
     const { thread } = item;
@@ -37,7 +38,7 @@ function OtherRow({
     const lines = linesOfThread(thread);
     const place = `on ${thread.path}${lines && `, ${lines}`}`;
     const meta = `${first?.author.login ?? 'someone'} · ${place} · ${when(first?.createdAt ?? 0)}`;
-    const isNew = thread.comments.some((comment) => fresh?.has(comment.id));
+    const isNew = unseen || thread.comments.some((comment) => fresh?.has(comment.id));
     return (
       <ReviewRow
         {...row}
@@ -85,7 +86,7 @@ function OtherRow({
         </>
       }
       action={
-        fresh?.has(id) ? (
+        unseen || fresh?.has(id) ? (
           <Badge tone="attention">New</Badge>
         ) : (
           review && <Verdict state={review.state} />

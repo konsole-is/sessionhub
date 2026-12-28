@@ -1,9 +1,9 @@
-import { useState } from 'react';
-import type { ConcernGroup, HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
+import type { HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
 import { Badge } from '../../components/Badge.tsx';
 import conversation from '../git/Conversation.module.css';
 import git from '../git/Git.module.css';
 import { useRestartHint } from '../restart/hint.ts';
+import type { ConcernFilter } from './concernFilter.ts';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
 import { Advice } from './Finding.tsx';
 import { ThreadTalk, useDecisions } from './HostThread.tsx';
@@ -133,18 +133,21 @@ export function ConcernItemRow({
 }
 
 /** Every concern of the owner, with whose turn it is. */
-export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: OpenFile }) {
+export function ConcernsPage({
+  rows,
+  filter,
+  onOpenFile,
+}: {
+  rows: Rows;
+  filter: ConcernFilter;
+  onOpenFile: OpenFile;
+}) {
   const { view } = useReviewState();
   const restartHint = useRestartHint();
-  const [chosen, setChosen] = useState<ConcernGroup | 'all'>('all');
-  // A concern keeps its place after the owner acted on it, until they choose a filter.
-  const [acted, setActed] = useState<ReadonlyMap<string, ConcernGroup>>(new Map());
   const all = concernItems(view);
-  const placeOf = ({ concern }: (typeof all)[number]) =>
-    concern.group === 'needs_you' ? concern.group : (acted.get(concern.id) ?? concern.group);
-  const shown = groups
-    .filter((group) => chosen === 'all' || chosen === group)
-    .flatMap((group) => all.filter((each) => placeOf(each) === group));
+  const inOrder = groups.flatMap((group) =>
+    all.filter(({ concern }) => filter.placeOf(concern) === group),
+  );
   if (!view.concerns)
     return (
       <p className={styles.dim}>
@@ -169,11 +172,8 @@ export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: Ope
               key={id}
               type="button"
               role="radio"
-              aria-checked={chosen === id}
-              onClick={() => {
-                setChosen(id);
-                setActed(new Map());
-              }}
+              aria-checked={filter.chosen === id}
+              onClick={() => filter.choose(id)}
             >
               {id === 'all' ? 'All' : groupName(view, id)}{' '}
               <span
@@ -189,14 +189,17 @@ export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: Ope
         </div>
         <span>Needs you first</span>
       </div>
-      {shown.length === 0 && <p className={styles.dim}>No concern is in this group.</p>}
+      {!all.some(({ concern }) => filter.shows(concern)) && (
+        <p className={styles.dim}>No concern is in this group.</p>
+      )}
       <ol className={conversation.list} aria-label="Your concerns">
-        {shown.map((item) => (
-          <li key={item.concern.id}>
+        {inOrder.map((item) => (
+          // A row that the filter hides keeps the texts in its fields.
+          <li key={item.concern.id} hidden={!filter.shows(item.concern)}>
             <ConcernItemRow
               item={item}
               rows={rows}
-              onAct={() => setActed((now) => new Map(now).set(item.concern.id, item.concern.group))}
+              onAct={() => filter.hold(item.concern)}
               onOpenFile={onOpenFile}
             />
           </li>

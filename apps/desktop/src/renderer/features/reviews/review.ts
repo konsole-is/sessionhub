@@ -292,14 +292,13 @@ export const newInThread = (view: ReviewView, thread: HostReviewThread) =>
     thread.comments.map(({ id }) => id),
   );
 
+/** The new comments in `item`. */
+export const newInItem = (view: ReviewView, item: OtherItem) =>
+  item.kind === 'thread' ? newInThread(view, item.thread) : onlyNew(view, [otherItemId(item)]);
+
 /** The new comments that belong to no concern of the owner. */
 export const newFromOthers = (view: ReviewView) =>
-  onlyNew(
-    view,
-    otherItems(view).flatMap((item) =>
-      item.kind === 'thread' ? item.thread.comments.map(({ id }) => id) : [otherItemId(item)],
-    ),
-  );
+  otherItems(view).flatMap((item) => newInItem(view, item));
 
 interface Waiting {
   concerns?: number;
