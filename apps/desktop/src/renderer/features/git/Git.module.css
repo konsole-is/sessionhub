@@ -559,6 +559,12 @@
   white-space: nowrap;
 }
 
+.conflictFix {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
 .chatHead {
   display: flex;
   gap: var(--space-2);

@@ -43,6 +43,7 @@ import {
 } from '../git/git.ts';
 import { slugOf, type PullRequestHead } from '../hosts/code-host.ts';
 import { matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
+import { limiter } from '../launcher/launcher.ts';
 import type {
   CoverageRecord,
   Explanation,
@@ -65,6 +66,12 @@ export const TOO_BIG = 15;
 const MAX_READ_BYTES = 8 * 1024 * 1024;
 /** The most paths that one `files.locate` request can name, so one request stays cheap. */
 const MAX_LOCATE_PATHS = 64;
+
+/**
+ * How many folders one request reads at the same time. The start of a process blocks the daemon,
+ * so more folders do not load faster, and they hold up the terminals.
+ */
+const FOLDER_CONCURRENCY = 4;
 
 interface RootRef {
   root: string;
@@ -215,6 +222,12 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
   return { testPath: link.testPath, notes: link.notes, check, checkedAt: link.checkedAt };
 }
 
+/** The repository that holds the folder `dir` of a session, or `dir` itself outside git. */
+async function rootRef(sessionId: string, dir: string): Promise<RootRef> {
+  const gitRoot = await repoRoot(dir);
+  return { root: gitRoot ?? dir, isGit: gitRoot !== null, sessionId };
+}
+
 /** Adds the worktrees that the session and the sessions it started made to their folders. */
 /** With `ownOnly`, it claims only the worktrees of the folders of the session itself. */
 export type ClaimWorktrees = (session: SessionRecord, ownOnly?: boolean) => Promise<void>;
@@ -262,21 +275,38 @@ export class ChangesService {
    */
   async roots(session: SessionRecord): Promise<RootRef[]> {
     await this.claimWorktrees(session);
-    const refs: RootRef[] = [];
-    const seen = new Set<string>();
     const current = this.store.getSession(session.id) ?? session;
-    const sessions = [current, ...this.store.descendantsOf(session.id)];
-    for (const owner of sessions) {
+    return this.rootsOf([current, ...this.store.descendantsOf(session.id)]);
+  }
+
+  /** The folders of the sessions `owners`, in their order, each once. */
+  private async rootsOf(owners: SessionRecord[]): Promise<RootRef[]> {
+    const limited = limiter(FOLDER_CONCURRENCY);
+    const found = await Promise.all(
+      owners.flatMap((owner) =>
+        [owner.cwd, ...owner.workspaces]
+          .filter((dir) => existsSync(dir))
+          .map((dir) => limited(() => rootRef(owner.id, dir))),
+      ),
+    );
+    const refs = new Map<string, RootRef>();
+    for (const ref of found) if (!refs.has(ref.root)) refs.set(ref.root, ref);
+    return [...refs.values()];
+  }
+
+  /**
+   * The folder at `root`, as `roots` gives it, without a look at the other folders of the
+   * session. Undefined when it is not one of them.
+   */
+  private async rootAt(session: SessionRecord, root: string): Promise<RootRef | undefined> {
+    const current = this.store.getSession(session.id) ?? session;
+    for (const owner of [current, ...this.store.descendantsOf(session.id)])
       for (const dir of [owner.cwd, ...owner.workspaces]) {
-        if (!existsSync(dir)) continue;
-        const gitRoot = await repoRoot(dir);
-        const root = gitRoot ?? dir;
-        if (seen.has(root)) continue;
-        seen.add(root);
-        refs.push({ root, isGit: gitRoot !== null, sessionId: owner.id });
+        if (!isWithin(root, dir) || !existsSync(dir)) continue;
+        const ref = await rootRef(owner.id, dir);
+        if (ref.root === root) return ref;
       }
-    }
-    return refs;
+    return (await this.roots(session)).find((ref) => ref.root === root);
   }
 
   /**
@@ -287,17 +317,7 @@ export class ChangesService {
   async ownRoots(session: SessionRecord): Promise<{ session: SessionRecord; roots: RootRef[] }> {
     await this.claimWorktrees(session, true);
     const current = this.store.getSession(session.id) ?? session;
-    const refs: RootRef[] = [];
-    const seen = new Set<string>();
-    for (const dir of [current.cwd, ...current.workspaces]) {
-      if (!existsSync(dir)) continue;
-      const gitRoot = await repoRoot(dir);
-      const root = gitRoot ?? dir;
-      if (seen.has(root)) continue;
-      seen.add(root);
-      refs.push({ root, isGit: gitRoot !== null, sessionId: current.id });
-    }
-    return { session: current, roots: refs };
+    return { session: current, roots: await this.rootsOf([current]) };
   }
 
   /**
@@ -310,7 +330,7 @@ export class ChangesService {
     for (const ref of await this.roots(session)) {
       if (ref.sessionId !== session.id || !ref.isGit) continue;
       if ((await worktreeMaker(ref.root)) !== session.id) continue;
-      const workspace = await this.workspace(ref);
+      const workspace = await this.workspace(ref, 'details');
       if (finished(workspace)) continue;
       const files = workspace.changes
         .filter((change) => change.kind === 'unexplained')
@@ -347,8 +367,9 @@ export class ChangesService {
     path: string,
     version: string,
   ): Promise<DiffFile> {
-    const ref = (await this.roots(session)).find((item) => item.isGit && item.root === root);
-    if (!ref) throw new RpcError('The repository does not belong to this session.', 'invalid');
+    const ref = await this.rootAt(session, root);
+    if (!ref?.isGit)
+      throw new RpcError('The repository does not belong to this session.', 'invalid');
     const base = await workspaceBase(
       root,
       await pullRequestBase(this.store, ref.sessionId, root),
@@ -358,8 +379,10 @@ export class ChangesService {
   }
 
   async view(session: SessionRecord, mode?: 'summary' | 'details'): Promise<ChangesView> {
-    const workspaces: Workspace[] = [];
-    for (const ref of await this.roots(session)) workspaces.push(await this.workspace(ref, mode));
+    const limited = limiter(FOLDER_CONCURRENCY);
+    const workspaces = await Promise.all(
+      (await this.roots(session)).map((ref) => limited(() => this.workspace(ref, mode))),
+    );
     // Folders whose work is finished go last, so the open work stays at the top.
     workspaces.sort((a, b) => Number(finished(a)) - Number(finished(b)));
     // What the owner sent from the Git tab as a comment, review text or conflict is not on code,
@@ -380,8 +403,10 @@ export class ChangesService {
    */
   async resolveFile(session: SessionRecord, root: string, path: string): Promise<string> {
     const real = realPathOrNull(root);
-    const roots = await this.roots(session);
-    if (real === null || !roots.some((ref) => realPathOrNull(ref.root) === real))
+    const owned = async () =>
+      !!(await this.rootAt(session, root)) ||
+      (await this.roots(session)).some((ref) => realPathOrNull(ref.root) === real);
+    if (real === null || !(await owned()))
       throw new RpcError(`${root} is not a folder of this session`, 'invalid');
     const full = join(real, path);
     if (leadsToOtherShare(full, [root, real]))

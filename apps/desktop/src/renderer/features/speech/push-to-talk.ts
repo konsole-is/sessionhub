@@ -32,7 +32,8 @@ export function nextTalk(
 
 /**
  * Whether a keydown is the push-to-talk shortcut. A key that an input method is composing is
- * not, and a text field keeps the key, as it keeps the app's other keys with Alt.
+ * not. With `inTextField` the answer is always no, because a field with a microphone handles the
+ * shortcut itself and any other field keeps the key.
  */
 export function isTalkKey(
   input: KeyInput & { isComposing?: boolean; inTextField?: boolean },

@@ -548,6 +548,46 @@ describe('loading a Changes list before opening a file', () => {
     }
   });
 
+  it('counts no file again when a session with 5000 changed files loads a second time', async () => {
+    const { dir, git } = repo();
+    const paths = Array.from({ length: 5000 }, (_, i) => `edit-${i}.txt`);
+    for (const path of paths) writeFileSync(join(dir, path), 'before\n');
+    git('add', '.');
+    git('commit', '-qm', 'files');
+    git('switch', '-qc', 'feature');
+    for (const path of paths) writeFileSync(join(dir, path), 'after\n');
+    const { changes, session } = service(dir);
+    await changes.view(session, 'summary');
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      const again = await changes.view(session, 'summary');
+      expect(again.workspaces[0]!.diff).toHaveLength(5000);
+      expect(calls.mock.calls.filter(([, args]) => args.includes('--numstat'))).toHaveLength(0);
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  it('reads the patch of a file without a git call for each other folder', async () => {
+    const { dir, git } = repo();
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-many-')));
+    const folders = Array.from({ length: 12 }, (_, i) => join(home, `w${i}`));
+    folders.forEach((folder, i) => git('worktree', 'add', '-q', folder, '-b', `b${i}`));
+    for (const folder of [dir, ...folders]) writeFileSync(join(folder, 'base.txt'), 'changed\n');
+    const { changes, session } = service(dir, folders);
+    const view = await changes.view(session, 'summary');
+    expect(view.workspaces.map((workspace) => workspace.root)).toEqual([dir, ...folders]);
+    const version = view.workspaces[8]!.diff[0]!.patchVersion!;
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      const patch = await changes.patch(session, folders[7]!, 'base.txt', version);
+      expect(patch.hunks).toHaveLength(1);
+      expect(new Set(calls.mock.calls.map(([, , { cwd }]) => cwd))).toEqual(new Set([folders[7]]));
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
   it('honors per-file limits without truncating later patches', async () => {
     const { dir } = repo();
     writeFileSync(join(dir, 'base.txt'), 'x'.repeat(9 * 1024 * 1024));

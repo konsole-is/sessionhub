@@ -1229,6 +1229,9 @@ export class SessionService {
     if (reason === 'Stopped' && done && done.clearedAt === null && state !== 'archived')
       this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
+    // What the agent did not answer waits for the owner again, also in the Git tab of each
+    // other session that lists the pull request.
+    this.notifier.changed('git');
     return true;
   }
 
@@ -1786,6 +1789,8 @@ export class SessionService {
         verifyCheckout();
         if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
         if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
+        // The new agent can start with no hook, and it does not know what the old one owed.
+        if (this.store.stopDiscussionWaits(sessionId).length > 0) this.notifier.changed('git');
         this.store.updateSession(sessionId, {
           outside: false,
           usesCodex: codex,
