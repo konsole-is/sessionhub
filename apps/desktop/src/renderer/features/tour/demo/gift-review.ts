@@ -15,11 +15,13 @@ const BASE = '4be1c07e55';
 
 const CARD = 'src/checkout/gift-card.ts';
 const PAY = 'src/checkout/pay.ts';
+const TEST = 'src/checkout/gift-card.test.ts';
 
 const lineOf = (path: string, text: string) => lineWith(giftFiles.get(path)!, text);
 const total = lineOf(CARD, 'order.total - card.balance');
 const lookup = lineOf(CARD, 'api.get');
 const spend = lineOf(PAY, 'await spendGiftCard');
+const tested = lineOf(TEST, 'toBe(3000)');
 
 export const giftActivity = (now: number): Activity[] => {
   const event = (id: number, minutes: number, text: string, kind: Activity['kind']): Activity => ({
@@ -83,7 +85,7 @@ export const giftStatus = (now: number): StatusReport => ({
   at: now - 18 * minute,
 });
 
-/** The review before the user decides anything: three suggestions, and a thread of another reviewer. */
+/** The review before the user decides anything: three suggestions, a comment of the user, and a thread of another reviewer. */
 export function giftView(now: number): ReviewView {
   const suggestion = (id: number, path: string, toLine: number, body: string): ReviewComment => ({
     id,
@@ -146,6 +148,12 @@ export function giftView(now: number): ReviewView {
         spend,
         'If the payment on the next line fails, the gift card is already empty. Charge the bank card first.',
       ),
+      // Without it, a user who decides on no suggestion has nothing to submit.
+      {
+        ...suggestion(4, TEST, tested, 'Can you also test a card that holds more than the order?'),
+        origin: 'you',
+        state: 'draft',
+      },
     ],
     proposedOnce: true,
     pendingReview: false,
