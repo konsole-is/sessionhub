@@ -5,15 +5,25 @@ import { join } from 'node:path';
 import { afterEach, beforeEach } from 'vitest';
 import type { Config, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { TurnReports } from '../src/agents/turn-reports.ts';
 import { Daemon, type DaemonOptions } from '../src/daemon.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { fakeAgentCommand } from './helpers.ts';
 import { waitFor } from './review-daemon.ts';
 
+let snapshot = Promise.resolve();
+const startTurn = TurnReports.prototype.start;
+TurnReports.prototype.start = function (...args) {
+  return (snapshot = startTurn.apply(this, args));
+};
+
 /** Waits while the daemon reads the files of the session at the start of a turn. */
-export const snapshotTime = () =>
-  new Promise((done) => setTimeout(done, process.platform === 'win32' ? 1500 : 300));
+export const snapshotTime = async () => {
+  await new Promise((done) => setTimeout(done, process.platform === 'win32' ? 1500 : 300));
+  // A slow machine needs longer than that.
+  await snapshot;
+};
 
 export function gitRepo(dir: string): void {
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
