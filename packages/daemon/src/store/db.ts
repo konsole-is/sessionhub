@@ -430,7 +430,9 @@ const migrations: string[] = [
   // The merge base at the commit reviewed_head. The poller finds it where it is null.
   `ALTER TABLE reviews ADD COLUMN reviewed_base TEXT;
   UPDATE reviews SET reviewed_base = base WHERE reviewed_head = head;
-  ALTER TABLE reviews ADD COLUMN covered_review TEXT;`,
+  ALTER TABLE reviews ADD COLUMN covered_review TEXT;
+  UPDATE reviews SET covered_review = json_extract(host_data, '$.sentReviews[#-1].id')
+    WHERE reviewed_head IS NOT NULL;`,
   `ALTER TABLE reviews ADD COLUMN ended_at INTEGER;
   UPDATE reviews SET ended_at = unixepoch() * 1000 WHERE state IN ('merged', 'closed');`,
   `ALTER TABLE reviews ADD COLUMN concern_marks TEXT;`,

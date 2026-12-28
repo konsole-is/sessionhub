@@ -214,6 +214,43 @@ describe('the review poller', manyGitCommands, () => {
       expect((await get()).changedSinceReview).toEqual([]);
     });
 
+    it('takes the base of a review from a read that began before an earlier one pinned the new base branch', async () => {
+      const { first, head } = await twoCommits();
+      const develop = { baseRefName: 'develop', baseRefOid: first };
+      const gates: Array<() => void> = [];
+      const read = env.host.fetchItems.bind(env.host);
+      env.host.fetchItems = async (refs) => {
+        await new Promise<void>((resolve) => gates.push(resolve));
+        return read(refs);
+      };
+      const earlier = env.daemon.reviewPoller.poll();
+      const later = env.daemon.reviewPoller.read(session.id);
+      await waitFor(() => gates.length === 2);
+      answer(head, develop);
+      gates[0]!();
+      await earlier;
+      answer(head, { ...develop, ...ownReview(head) });
+      gates[1]!();
+      await later;
+      expect(await get()).toMatchObject({
+        base: first,
+        reviewedHead: head,
+        changedSinceReview: [],
+      });
+    });
+
+    it('counts every file as changed after a review of an unread commit when the base branch took an earlier one', async () => {
+      const { head: earlier } = await twoCommits();
+      const { fork, git } = env.repo;
+      git(fork, 'rm', '-q', 'fresh.txt');
+      const head = push({ 'more.txt': 'more\n' });
+      answer(head, { baseRefOid: earlier, ...ownReview(head) });
+      await env.daemon.reviewPoller.poll();
+      const view = await get();
+      expect(view).toMatchObject({ base: earlier, reviewedHead: head });
+      expect([...view.changedSinceReview!].sort()).toEqual(['fresh.txt', 'more.txt']);
+    });
+
     it('keeps the base of a review that sessionhub sent when the base changes before the next read', async () => {
       const { first, head } = await twoCommits();
       const develop = { baseRefName: 'develop', baseRefOid: first };
@@ -727,16 +764,28 @@ describe('the review poller', manyGitCommands, () => {
     expect((await get()).reviewedHead).toBe(mergeBase);
   });
 
-  it('takes only a newer review in a record from before the covered review was stored', async () => {
+  it('waits for the base of a review also in a record without a covered review', async () => {
     const { head, mergeBase } = env.repo;
-    answer(mergeBase, ownReview(mergeBase));
-    await env.daemon.reviewPoller.poll();
-    env.daemon.store.updateReview(session.id, { coveredReview: null, reviewedHead: head });
-    await env.daemon.reviewPoller.poll();
-    expect((await get()).reviewedHead).toBe(head);
-    answer(head, ownReviews({ oid: mergeBase }, { oid: mergeBase, id: 'R_2' }));
+    env.daemon.store.updateReview(session.id, { reviewedHead: mergeBase });
+    answer(head, { ...ownReview(head), baseRefOid: '0123456789'.repeat(4) });
     await env.daemon.reviewPoller.poll();
     expect((await get()).reviewedHead).toBe(mergeBase);
+    answer(head, ownReview(head));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(head);
+  });
+
+  it('takes a review of another account after the owner changed the account', async () => {
+    const { head, mergeBase } = env.repo;
+    answer(head, ownReview(mergeBase));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(mergeBase);
+    vi.spyOn(env.host, 'viewer').mockReturnValue('owner-at-work');
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    answer(head, ownReview(head, 'APPROVED', 'R_work'));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(head);
   });
 
   it('takes a review of an older commit that a force push brought back', async () => {
