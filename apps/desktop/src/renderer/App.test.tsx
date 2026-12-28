@@ -2483,6 +2483,33 @@ describe('App push to talk', () => {
     await act(async () => {});
     expect(speech.speech.requestMicrophone).not.toHaveBeenCalled();
   });
+
+  it('dictates into the focused draft while Alt+V is held, and leaves the terminal alone', async () => {
+    const { speech, request } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => defaultConfig(),
+      'git.get': () => ({ items: [prItem(5)], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    await user.click(await screen.findByRole('button', { name: 'Comment on GitHub' }));
+    const draft = screen.getByRole('textbox', { name: 'Comment on GitHub' });
+    await user.type(draft, 'First');
+    expect(fireEvent.keyDown(draft, altV)).toBe(false);
+    await waitFor(() => expect(speech.speech.start).toHaveBeenCalled());
+    await act(async () => speech.ready());
+    await screen.findByText('Listening');
+    expect(fireEvent.keyDown(draft, { ...altV, repeat: true })).toBe(false);
+    expect(speech.speech.start).toHaveBeenCalledTimes(1);
+    fireEvent.keyUp(draft, { key: 'v', code: 'KeyV' });
+    expect(speech.speech.stop).toHaveBeenCalled();
+    act(() => speech.emit({ type: 'final', text: 'rename it' }));
+    expect(draft).toHaveValue('First rename it');
+    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    expect(callsOf(request, 'terminals.write')).toEqual([]);
+    expect(callsOf(request, 'git.reply')).toEqual([]);
+  });
 });
 
 describe('App alerts', () => {
