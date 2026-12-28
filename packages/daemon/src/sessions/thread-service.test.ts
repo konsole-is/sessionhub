@@ -33,6 +33,10 @@ class FakeHost extends EventEmitter {
     return 10;
   }
 
+  interactivePid(): number {
+    return this.pid();
+  }
+
   group = 20;
   foregroundGroup(): number | null {
     return this.group;
@@ -462,14 +466,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['a setup command', 'Enter during setup', 'an unreadable group'])(
+  it.each(['a setup command', 'Enter during setup', 'an unreadable group', 'a profile assignment'])(
     'accepts a saved prompt after the first check saw %s',
     async (first) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
       reopen('A');
       runWrapper('A', 'codex');
       if (first !== 'an unreadable group') {
-        sessionService.launchOf('A')!.command = 'git fetch && codex';
+        sessionService.launchOf('A')!.command =
+          first === 'a profile assignment'
+            ? 'git fetch && CODEX_HOME=/dir codex'
+            : 'git fetch && codex';
         readProcesses.mockResolvedValueOnce([
           { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
           { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
@@ -502,17 +509,25 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       launch.command = 'run-agent; cat';
       const dir = mkdtempSync(join(tmpdir(), 'shell-'));
       try {
+        const launcher = { pid: 11, ppid: 10, pgid: 11, tpgid: 20, name: 'bash' };
         if (shell === 'Git Bash') {
           const stateFile = join(dir, 'terminal.state');
           writeFileSync(stateFile, 'agent');
           Object.assign(launch, { stateFile });
           vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+          vi.spyOn(host, 'interactivePid').mockReturnValue(launcher.pid);
+          readProcesses.mockResolvedValue([
+            { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' },
+            launcher,
+            { pid: 20, ppid: launcher.pid, pgid: 20, tpgid: 20, name: 'claude' },
+          ]);
         }
         expect(await sessionService.sendPrompt('A', 'Finish', true)).toBe(true);
         host.group = 30;
         readProcesses.mockResolvedValue([
           { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
-          { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'cat' },
+          ...(shell === 'Git Bash' ? [launcher] : []),
+          { pid: 30, ppid: host.interactivePid(), pgid: 30, tpgid: 30, name: 'cat' },
         ]);
         expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
         expect(host.written).toEqual([
@@ -581,6 +596,47 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'review']]);
     },
   );
+
+  it('rejects a later profile command even when the first client exited before any scan', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'cat');
+    sessionService.launchOf('A')!.command = 'claude; cat';
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it('remembers a wrapped agy seen on the last Enter before any scan', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    vi.spyOn(host, 'foreground').mockReturnValueOnce('agy');
+    sessionService.ownerTypes('term-A', '/quit\r');
+    host.exited.add('term-A');
+    readProcesses.mockResolvedValue([]);
+    await expect(sessionService.archive('A', 'archive')).rejects.toThrow(/Antigravity/);
+  });
+
+  it('refuses a message when the refreshed job differs from the process snapshot', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    readProcesses.mockImplementationOnce(async () => {
+      host.group = 30;
+      runWrapper('A', 'agy');
+      return rows;
+    });
+    const sent = await sessionService.deliverToAgent('A', 'review', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    expect(sent).toBe(false);
+    expect(host.written).toEqual([]);
+  });
 
   it('leaves no new thread when a live process check finds an indirect agy launch', async () => {
     const { threads, reopen, host, store, runAgyWrapper } = setup([{ id: 'A' }], []);
