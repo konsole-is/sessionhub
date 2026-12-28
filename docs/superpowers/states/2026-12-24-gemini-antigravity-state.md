@@ -33,8 +33,8 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #504  | fix/gemini-antigravity--integration-guards   | ../gemini-antigravity--integration-guards  | #505                          | self-merged |
 | #508  | fix/gemini-antigravity--session-status       | ../gemini-antigravity--session-status      | #509                          | self-merged |
 | #517  | fix/gemini-antigravity--terminal-replies     | ../gemini-antigravity--terminal-replies    | #531                          | self-merged |
-| #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | pending                       | review      |
-| #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | pending                       | review      |
+| #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | review      |
+| #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | review      |
 
 ## Contracts
 
@@ -112,6 +112,8 @@ The review found five issues. One follow-up covers them together.
 - #533 keeps status callbacks connected to the daemon that started the terminal even when the shell changes runtime folders. A delayed GitHub read can no longer make a missing pull request eligible for a retry.
 
 The preparation branch fix/gemini-antigravity--turn-boundaries in ../gemini-antigravity--turn-boundaries holds c4087b25 for #532. The delivery-checks branch combines it with 956ca5e5 for #533 at cb9f4d42.
+
+PR #534 is open against feat/gemini-antigravity at 813785ba. The last two tests found that a permission request can arrive while a foreground check waits or a fork is visible. Commit 992d58e1 blocks saved prompts in both cases. The full adapter run before those two extra cases passed 379 tests and skipped four. Nine related suites passed 677 tests and skipped five. On the final commit, 29 focused tests, all six daemon workflows, type checks, lint and formatting passed on Linux.
 
 ## Pending snapshot
 
