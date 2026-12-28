@@ -103,6 +103,7 @@ describe('session worktrees', () => {
         if (finish === 'timeout') {
           await vi.advanceTimersByTimeAsync(1);
           expect(spawn).toHaveBeenCalledTimes(1);
+          return await start;
         }
       } finally {
         vi.useRealTimers();
