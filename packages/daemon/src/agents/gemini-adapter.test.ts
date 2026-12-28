@@ -9,6 +9,7 @@ import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon } from '@sessionhub/protocol/node';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
+import { waitTimeout } from '../../../../test/timeouts.ts';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { RateLimitError } from '../hosts/code-host.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
@@ -1337,13 +1338,24 @@ for (const [shell, rc, setup] of [
       expect(a.args.slice(0, 3)).toEqual(['--account', 'local', '--server']);
       await a.status('a');
       expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
-      daemon.host.write(a.terminal.id, 'quit\r');
-      await waitFor(() => !daemon.sessions.agentRunning(a.id));
-      daemon.host.write(a.terminal.id, 'cat\r');
-      await waitFor(() => daemon.sessions.agentRunning(a.id));
+      const { host } = daemon;
+      const { id } = a.terminal;
+      const expectBusy = (busy: boolean) =>
+        vi.waitFor(
+          async () => {
+            await host.refreshForeground();
+            expect(host.runsJob(id), host.buffer(id)).toBe(busy);
+          },
+          { timeout: waitTimeout },
+        );
+      host.write(id, 'quit\r');
+      await expectBusy(false);
+      host.write(id, 'cat\r');
+      await expectBusy(true);
       await a.status('a');
       expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
     },
+    2 * waitTimeout,
   );
 }
 
