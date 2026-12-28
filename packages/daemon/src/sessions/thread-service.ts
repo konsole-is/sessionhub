@@ -259,14 +259,13 @@ export class ThreadService {
     }
     const place = { path: '', fromLine: null, toLine: null };
     if (about.kind === 'overall') {
-      const { overall } = review;
+      const { overall, proposedReview: proposed } = review;
       if (overall?.body) return { ...place, text: overall.body, by: overall.by };
-      const proposed = overall ? null : review.proposedReview;
       if (proposed?.head === review.head && proposed.base === review.base) {
         // A push removes a proposed overall comment. One that the owner discusses stays.
         const { body, event, at, head, base } = proposed;
         this.store.updateReview(sessionId, {
-          overall: { body, event, by: 'agent', at, head, base },
+          overall: { body, event, by: 'agent', at, head, base, proposed: true },
           proposedReview: null,
         });
         return { ...place, text: body, by: 'agent' as const };

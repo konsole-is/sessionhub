@@ -23,8 +23,8 @@ status: in-progress
 | ----- | --------- | ----------------------------- | ---------------------- | ---- | ----------- |
 | #550  | 1         | feat/follow-submitted-reviews | ../sessionhub-69e53f29 | #561 | merged      |
 | #551  | 2         | feat/review-ends              | ../sessionhub-69e53f29 | #562 | merged      |
-| #552  | 3         | feat/review-concerns          | ../sessionhub-69e53f29 | #571 | in-review   |
-| #553  | 4         |                               |                        |      | not-started |
+| #552  | 3         | feat/review-concerns          | ../sessionhub-69e53f29 | #571 | merged      |
+| #553  | 4         | feat/write-review-in-changes  | ../sessionhub-69e53f29 | #572 | in-review   |
 | #554  | 5         |                               |                        |      | not-started |
 | #555  | 6         |                               |                        |      | not-started |
 | #556  | 7         |                               |                        |      | not-started |
@@ -37,8 +37,8 @@ The PR of #550 also carries the design, the plan and this file.
 
 | Name             | Realized in | Status  |
 | ---------------- | ----------- | ------- |
-| `review-concern` | #552        | pending |
-| `thread-block`   | #552        | pending |
+| `review-concern` | #552        | locked  |
+| `thread-block`   | #552        | locked  |
 | `assessment`     | #554        | pending |
 | `follow-config`  | #554        | pending |
 

@@ -81,6 +81,31 @@ describe('reviews.submit', manyGitCommands, () => {
     expect(view.pendingReview).toBe(false);
   });
 
+  it('drops the undecided suggestions that the owner saw, and keeps a later one', async () => {
+    comment();
+    const seen = comment({ state: 'proposed', body: 'Seen.' });
+    const changed = comment({ state: 'proposed', outdated: true, body: 'Its code changed.' });
+    const later = comment({ state: 'proposed', body: 'Not on screen yet.' });
+    await submit({ undecided: [seen.id, changed.id] });
+    const state = (id: number) => env.daemon.store.reviewComment(id)!;
+    expect(state(seen.id)).toMatchObject({ state: 'rejected', rejectedFrom: null });
+    expect(state(changed.id)).toMatchObject({ state: 'rejected', rejectedFrom: null });
+    expect(state(later.id).state).toBe('proposed');
+  });
+
+  it('drops no suggestion when the Submit fails', async () => {
+    const { id } = comment({ state: 'proposed' });
+    env.host.submitFail = new Error('GitHub is down');
+    await expect(submit({ undecided: [id] })).rejects.toThrow('GitHub is down');
+    expect(states()).toEqual(['proposed']);
+  });
+
+  it('takes no comment out of the review for an id that is no suggestion', async () => {
+    const { id } = comment();
+    expect(await submit({ undecided: [id, 999] })).toMatchObject({ submitted: 1 });
+    expect(states()).toEqual(['submitted']);
+  });
+
   it('shows the proposed overall comment in the view until a Submit sends a review', async () => {
     const proposedReview = {
       body: 'Two concerns.',

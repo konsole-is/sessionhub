@@ -9,7 +9,7 @@ import { change, changeFile, changesView, fileContent, thread, workspace } from 
 import { projectStep, projectView, session } from './test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
-import { hostComment, hostThread, reviewView, sentReview } from './test/reviews.ts';
+import { concerns, hostComment, hostThread, reviewView, sentReview } from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
@@ -3126,6 +3126,29 @@ describe('App alerts', () => {
       'true',
     );
   });
+  it('opens the thread of the comment that a review notice names', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
+    const thread = hostThread({
+      reviewId: 'PRR_old',
+      comments: [
+        hostComment({ id: 'q', author: { login: 'owner', bot: false }, body: 'Why?' }),
+        hostComment({ id: 'a', body: 'It is the default.' }),
+      ],
+    });
+    const { alerts } = setup([session({ id: 's2', title: 'Review Renew', review })], {
+      'reviews.get': ({ sessionId }) =>
+        reviewView({
+          sessionId,
+          newComments: ['a', 'IC_1'],
+          ...concerns([thread, 'needs_you']),
+          host: { viewer: 'owner', reviews: [], comments: [hostComment()], sentReviews: [] },
+        }),
+    });
+    await screen.findByRole('heading', { name: 'Review Renew' });
+    const comments = [{ id: 'a', entry: { kind: 'others' as const } }];
+    act(() => alerts.open({ kind: 'review', sessionId: 's2', comments }, 'notice-1'));
+    expect(await screen.findByText('It is the default.')).toBeVisible();
+  });
   it.each([
     ['reads', ['other'], true],
     ['leaves unread', ['b'], false],
@@ -5287,8 +5310,8 @@ describe('App: starting a session', () => {
           : session({ review: { ...review, number: 7, title: 'Another change' } });
       const bridge = setupReview(() => pending.promise, true, [current]);
       const user = userEvent.setup();
-      await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
-      await user.click(await screen.findByRole('button', { name: 'Write one' }));
+      await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+      await user.click(await screen.findByRole('button', { name: /^Overall comment/ }));
       await user.type(screen.getByRole('textbox', { name: 'Overall comment' }), 'My draft');
       expect(screen.getByRole('textbox', { name: 'Overall comment' })).toHaveValue('My draft');
       await chooseReview(bridge);
@@ -5297,7 +5320,7 @@ describe('App: starting a session', () => {
         await act(async () => pending.resolve(reviewed));
         await screen.findByText('Session ready');
         await screen.findByRole('tab', { name: 'Overview', selected: true }, { timeout: 2500 });
-        await user.click(screen.getByRole('tab', { name: 'Reviews' }));
+        await user.click(screen.getByRole('tab', { name: 'Changes' }));
       } else {
         await act(async () => pending.reject(new Error('Could not fetch #9')));
         await user.click(

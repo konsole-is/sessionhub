@@ -1197,6 +1197,11 @@ export interface ReviewView {
   overall?: ReviewOverall | null;
   /** True when the daemon keeps discussions about comments. An older daemon leaves it out. */
   discussions?: true;
+  /**
+   * True when the daemon takes `reviews.discard`, and `undecided` in `reviews.submit`. An older
+   * daemon leaves it out.
+   */
+  discards?: true;
   /** The newest request for comments of the review session, or null when none is open or answered. */
   suggestions: SuggestionRequest | null;
   /** The pull request on the code host, outside its files. An older daemon leaves it out. */
@@ -1222,7 +1227,7 @@ export interface ReviewConcern {
 }
 
 /** An entry of the list in the Reviews tab. `id` is the id of a sent review. */
-export type ReviewEntry = { kind: 'yours' } | { kind: 'others' } | { kind: 'sent'; id: string };
+export type ReviewEntry = { kind: 'others' } | { kind: 'sent'; id: string };
 
 /** Where a public reply of a review session goes. */
 export type ReviewReplyTarget =
@@ -1248,6 +1253,11 @@ export interface ReviewOverall {
   body: string;
   /** The text from before the agent updated it after a discussion, with its author. */
   previous?: { body: string; by: 'you' | 'agent' };
+  /**
+   * True while the text is a proposal that the owner discussed and did not decide on. It does not
+   * go out before the owner saves it.
+   */
+  proposed?: true;
   /** The verdict that the review session proposed with the text, or null. */
   event: ReviewEvent | null;
   /** Who wrote the text as it is now. */
