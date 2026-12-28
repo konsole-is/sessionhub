@@ -23,6 +23,7 @@ import {
   codexCommand,
   codexHasPrompt,
   DEFAULT_AGENTS,
+  isAgyCheck,
   isAgyCommand,
   isAgyExecutableName,
   modelTemplate,
@@ -275,20 +276,28 @@ function programName(path: string): string {
   return basename(path).replace(/^-/, '');
 }
 
-function otherProfileCommand(command: string, program: string | null | undefined, agent: string) {
+function otherProfileCommand(
+  command: string,
+  program: string | null | undefined,
+  agents: string[],
+) {
   if (!program) return false;
   const commands = bashCommands(command);
   if (commands.length < 2) return false;
-  const agents = [agent, 'claude', 'codex'];
   const name = programName(program);
   if (agents.includes(name)) return false;
-  const programs = commands.map(({ words }) => {
+  const programs = commands.flatMap(({ words }) => {
     const line = words.map(shellQuote).join(' ');
     if (codexCommand(line).matches) return 'codex';
     if (claudeCommand(line).matches) return 'claude';
-    return programName(words[0] ?? '');
+    const index = words.findIndex((word) => !word.includes('='));
+    const executable = programName(words[index] ?? '');
+    if (['cd', 'export', 'set', 'unset', '.', 'source'].includes(executable)) return [];
+    if (!executable || (isAgyExecutableName(executable) && isAgyCheck(words, index + 1))) return [];
+    return executable;
   });
-  return programs.includes(name) && programs.some((program) => agents.includes(program));
+  const position = programs.indexOf(name);
+  return position > 0 || (position === 0 && programs.some((program) => agents.includes(program)));
 }
 
 /** Shows only the fields of a session record that clients use. */
@@ -443,7 +452,12 @@ export class SessionService {
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<
     string,
-    AgentLaunch & { group?: number; stateFile?: string | undefined; child?: number }
+    AgentLaunch & {
+      group?: number;
+      stateFile?: string | undefined;
+      child?: number;
+      client?: Pick<ProcessRow, 'pid' | 'name'>;
+    }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
   private readonly geminiObservations = new WeakMap<AgentLaunch, symbol>();
@@ -2571,7 +2585,9 @@ export class SessionService {
       if (!this.agyInForeground(terminalId, foreground) && group && launch.group === undefined) {
         if (group === this.host.pid(terminalId)) {
           if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
-        } else if (!otherProfileCommand(launch.command, foreground, session.agent))
+        } else if (
+          !otherProfileCommand(launch.command, foreground, [session.agent, 'claude', 'codex'])
+        )
           launch.group = group;
       }
     }
@@ -2879,7 +2895,8 @@ export class SessionService {
         const job = launch.stateFile
           ? rows.find((row) => row.ppid === interactive)
           : rows.find((row) => row.pid === shell.tpgid);
-        if (otherProfileCommand(launch.command, job?.name, this.get(terminal.sessionId).agent)) {
+        const agents = [this.get(terminal.sessionId).agent, 'claude', 'codex'];
+        if (otherProfileCommand(launch.command, job?.name, agents)) {
           check.blocked = true;
           continue;
         }
@@ -2893,6 +2910,16 @@ export class SessionService {
         } else {
           check.group = shell.tpgid;
           launch.group ??= shell.tpgid;
+          const members = rows.filter((row) => row.pgid === shell.tpgid && !row.zombie);
+          const client = launch.client;
+          if (!client) {
+            const current = members.find((row) => row.name && agents.includes(row.name));
+            if (current) launch.client = current;
+          } else if (
+            forPrompt &&
+            !members.some((row) => row.pid === client.pid && row.name === client.name)
+          )
+            check.blocked = true;
         }
       }
       return result;

@@ -466,38 +466,40 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['a setup command', 'Enter during setup', 'an unreadable group', 'a profile assignment'])(
-    'accepts a saved prompt after the first check saw %s',
-    async (first) => {
-      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
-      reopen('A');
-      runWrapper('A', 'codex');
-      if (first !== 'an unreadable group') {
-        sessionService.launchOf('A')!.command =
-          first === 'a profile assignment'
-            ? 'git fetch && CODEX_HOME=/dir codex'
-            : 'git fetch && codex';
-        readProcesses.mockResolvedValueOnce([
-          { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
-          { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
-        ]);
-        sessionService['uncheckedLaunches'].add('term-A');
-        await sessionService.expireStarts(Date.now());
-        if (first === 'Enter during setup') {
-          host.group = 15;
-          vi.spyOn(host, 'foreground').mockReturnValueOnce('git');
-          sessionService.ownerTypes('term-A', '\r');
-          host.group = 20;
-        }
-      } else {
-        vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(null);
+  it.each([
+    'a setup command',
+    'Enter during setup',
+    'an unreadable group',
+    'a profile assignment',
+    'a setup assignment',
+  ])('accepts a saved prompt after the first check saw %s', async (first) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    if (first !== 'an unreadable group') {
+      const setup = first === 'a setup assignment' ? 'GIT_TERMINAL_PROMPT=0 git' : 'git';
+      const program = first === 'a profile assignment' ? 'CODEX_HOME=/dir codex' : 'codex';
+      sessionService.launchOf('A')!.command = `${setup} fetch && ${program}`;
+      readProcesses.mockResolvedValueOnce([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
+        { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
+      ]);
+      sessionService['uncheckedLaunches'].add('term-A');
+      await sessionService.expireStarts(Date.now());
+      if (first === 'Enter during setup') {
+        host.group = 15;
+        vi.spyOn(host, 'foreground').mockReturnValueOnce('git');
         sessionService.ownerTypes('term-A', '\r');
-        await sessionService.refreshAutoFixTargets(['A']);
+        host.group = 20;
       }
-      expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
-      expect(host.written.at(-1)).toEqual(['term-A', 'Run the tests']);
-    },
-  );
+    } else {
+      vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(null);
+      sessionService.ownerTypes('term-A', '\r');
+      await sessionService.refreshAutoFixTargets(['A']);
+    }
+    expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+    expect(host.written.at(-1)).toEqual(['term-A', 'Run the tests']);
+  });
 
   it.each(['Unix', 'Git Bash'])(
     'keeps saved prompts with the first recipient in a compound profile on %s',
@@ -597,17 +599,51 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('rejects a later profile command even when the first client exited before any scan', async () => {
+  it.each(['claude', 'run-agent'])(
+    'rejects a later profile command even when %s exited before any scan',
+    async (first) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'cat');
+      sessionService.launchOf('A')!.command = first + '; cat';
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each(['before text', 'before Enter'])(
+    'does not follow a replacement inside the same foreground group %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = "sh -c 'claude; exec cat'";
+      await sessionService.refreshAutoFixTargets(['A']);
+      if (when === 'before Enter') readProcesses.mockResolvedValueOnce(await readProcesses());
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private draft']]);
+    },
+  );
+
+  it('lets a custom agent receive prompts after shell setup', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
-    runWrapper('A', 'cat');
-    sessionService.launchOf('A')!.command = 'claude; cat';
+    runWrapper('A', 'my-agent');
+    sessionService.launchOf('A')!.command = 'export DEBUG=1; cd repo && my-agent';
     readProcesses.mockResolvedValue([
       { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
-      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'my-agent' },
     ]);
-    expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
-    expect(host.written).toEqual([]);
+    expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Run the tests']]);
   });
 
   it('remembers a wrapped agy seen on the last Enter before any scan', async () => {
