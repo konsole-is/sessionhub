@@ -446,13 +446,20 @@ describe('SessionService with a draft or an inbox', () => {
   it('keeps the order of a message that is being typed and one for a new inbox', async () => {
     const { host, sessionService } = running();
     const { state, inbox } = fakeInbox();
-    const first = sessionService.deliverToAgent('A', 'one', { label });
+    const submitted: string[] = [];
+    const deliver = (message: string) =>
+      sessionService.deliverToAgent('A', message, {
+        label,
+        onSubmitted: () => submitted.push(message),
+      });
+    const first = deliver('one');
     sessionService.setInbox('A', inbox);
-    const second = sessionService.deliverToAgent('A', 'two', { label });
+    const second = deliver('two');
     await vi.advanceTimersByTimeAsync(0);
     expect(state.got).toEqual([]);
     await vi.runAllTimersAsync();
     expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(submitted).toEqual(['one', 'two']);
     expect(host.written.map(([, data]) => data)).toEqual(['one', '\r']);
     expect(state.got).toHaveLength(1);
   });
