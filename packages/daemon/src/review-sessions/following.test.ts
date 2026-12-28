@@ -225,6 +225,17 @@ describe('a concern that the agent assessed', () => {
     expect(concern(review([answered], question, marked))).toMatchObject({ group: 'waiting' });
   });
 
+  it('needs the owner when it was resolved again after the owner answered', () => {
+    const resolved = { resolved: true, resolvedBy: 'mona' };
+    const found = decided(thread([asked, answer], resolved), 'ask_owner');
+    const again = thread([asked, answer, comment('owner', 3)], resolved);
+    expect(concern(review([again], found))).toEqual({
+      id: 'T1',
+      kind: 'thread',
+      group: 'needs_you',
+    });
+  });
+
   it('goes by the later one of the agent and the owner', () => {
     const marked = { concernMarks: { T1: { ...markOf(answered, 'owner', 'waiting'), at: 5 } } };
     const question = decided(answered, 'ask_owner', { authorAsks: true });

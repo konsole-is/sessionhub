@@ -158,9 +158,7 @@ export function concernsOf(
       const group = newer ? assessedGroup(newer, done) : 'waiting';
       return { ...concern, group: closed && !newer ? 'settled' : group, checking: true };
     }
-    if (newer && sameThread) {
-      if (newer.own !== (lastOwn(thread, viewer)?.id ?? null))
-        return { ...concern, group: 'waiting' };
+    if (newer && sameThread && newer.own === (lastOwn(thread, viewer)?.id ?? null)) {
       const { note, at, fix, suggestedReply } = newer;
       const group = assessedGroup(newer, done);
       return {
