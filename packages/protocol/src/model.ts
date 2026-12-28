@@ -900,6 +900,8 @@ export interface Change {
 export interface Workspace {
   /** The list of folders came without files: `diff`, `changes`, `base` and `baseRef` are empty. */
   filesPending?: boolean;
+  /** The root of another folder, whose branch has every commit of this one. Only in a list of folders. */
+  containedIn?: string;
   /** Roles, coverage and the landed group may change when the background checks finish. */
   detailsPending?: boolean;
   /** The session that works in this folder. Comments on it go to that session. */
@@ -1209,7 +1211,10 @@ export interface ReviewView {
    * sessionhub. Null before the first one.
    */
   reviewedHead: string | null;
-  /** The files that changed since `reviewedHead`. Null without an earlier review, or when its commit is gone. */
+  /**
+   * The files that the pull request itself changed since `reviewedHead`, without what a merge of
+   * the base branch brought. Null without an earlier review, or when its commit is gone.
+   */
   changedSinceReview: string[] | null;
   /** Its root is the review worktree, and its files are the diff between `base` and `head`. */
   workspace: Workspace;

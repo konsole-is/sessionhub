@@ -203,6 +203,67 @@ describe('ChangesView, one folder at a time', () => {
     await waitFor(() => expect(asked).toEqual(['api', 'old', 'older']));
   });
 
+  describe('branches that another folder contains', () => {
+    const inside = (name: string) =>
+      folder(name, 0, { pullRequest: null, containedIn: '/work/whole' });
+    const whole = folder('whole', 0, { pullRequest: null });
+
+    it('share one heading after the open work, and load when the owner opens it', async () => {
+      const { asked } = show([inside('part'), inside('piece'), whole], { held: false });
+      const shared = await screen.findByRole('button', { name: '2 already in another branch' });
+      await waitFor(() => expect(row('whole')).toHaveAttribute('aria-current', 'true'));
+      expect(asked).toEqual(['whole']);
+      expect(document.querySelector('[title="/work/part"]')).toBeNull();
+      await userEvent.click(shared);
+      expect(document.querySelector('[title="/work/part"]')).toHaveTextContent('in whole');
+      await waitFor(() => expect(asked).toEqual(['whole', 'part', 'piece']));
+    });
+
+    it('keep their section when there is only one', async () => {
+      show([folder('api', 1), inside('part'), whole], { held: false });
+      await waitFor(() => expect(row('api')).toBeVisible());
+      expect(document.querySelector('[title="/work/part"]')).toHaveTextContent('in whole');
+      expect(screen.queryByRole('button', { name: /already in another branch/ })).toBeNull();
+    });
+
+    it('say which branch has them, also when no folder has a pull request', async () => {
+      show([inside('part'), whole], { held: false });
+      await waitFor(() => expect(row('whole')).toHaveAttribute('aria-current', 'true'));
+      expect(titles()).toEqual(['No pull request yet', 'No pull request yet']);
+      expect(document.querySelector('[title="/work/part"]')).toHaveTextContent('in whole');
+    });
+
+    it('come before a merged pull request, also when it is the only one', async () => {
+      const merged = folder('merged', 9, {}, 'merged');
+      show([merged, inside('part'), inside('piece'), whole], { held: false });
+      await screen.findByRole('button', { name: '2 already in another branch' });
+      expect(titles()).toEqual(['No pull request yet', '2 already in another branch', 'PR merged']);
+    });
+
+    it('leave the first place to open work, also when another branch landed', async () => {
+      const landed = folder('landed', 0, {
+        pullRequest: null,
+        isGit: true,
+        changes: [{ ...change([changeFile({ path: 'landed.go' })]), kind: 'landed' }],
+      });
+      const { arrive } = show([landed, inside('part'), whole]);
+      await waitFor(() => expect(titles()).toHaveLength(3));
+      await arrive('landed');
+      await arrive('part');
+      expect(document.querySelector('[aria-current]')).toBeNull();
+      await arrive('whole');
+      await waitFor(() => expect(row('whole')).toHaveAttribute('aria-current', 'true'));
+    });
+
+    it('open for a link to one of their files', async () => {
+      show([inside('part'), inside('piece'), whole], {
+        held: false,
+        focus: { path: '/work/piece/piece.go', nonce: 1 },
+      });
+      await waitFor(() => expect(row('piece')).toHaveAttribute('aria-current', 'true'));
+    });
+  });
+
   it('opens at a merged pull request when no other folder has changes', async () => {
     const empty = { diff: [], changes: [], pullRequest: null };
     show(

@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Badge, type Tone } from '../../components/Badge.tsx';
-import { Icon } from '../../components/Icon.tsx';
+import { Icon, type IconName } from '../../components/Icon.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Skeleton, SkeletonRows } from '../../components/Skeleton.tsx';
 import { basename, plural } from '../../components/format.ts';
@@ -11,7 +11,13 @@ import { useArrowList } from '../../keys/useArrowList.ts';
 import { useOwnMoves } from '../../keys/FocusZones.tsx';
 import { ChangeTotals } from './ChangeTotals.tsx';
 import { DiffStat } from './DiffStat.tsx';
-import { hasPullRequests, inReviewOrder, underFinishedHeading } from './review-order.ts';
+import {
+  hasHeadings,
+  inReviewOrder,
+  isFinished,
+  underContainedHeading,
+  underFinishedHeading,
+} from './review-order.ts';
 import { rangeLabel } from './ThreadBlock.tsx';
 import { fileKey, waitingForSession } from './threads.ts';
 import styles from './Changes.module.css';
@@ -366,6 +372,8 @@ interface GroupProps {
   onEnter: (file: FileRef) => void;
   fileBadge?: (file: FileRef) => ReactNode;
   totals: boolean;
+  /** The branch of the folder that has every commit of this one. */
+  container: string | undefined;
   /** The section shows nothing, and remembers whether it is open. */
   hidden: boolean;
   /** A new number asks the groups to show the file on screen. */
@@ -622,6 +630,7 @@ function PullRequestSection(props: GroupProps) {
     pr && prStateLabel[pr.state],
     // Several folders can be without a pull request, so their headings need the name.
     !pr && showName && workspace.isGit && workspace.name,
+    props.container && `in ${props.container}`,
     branches,
   ].filter(Boolean);
   let content: ReactNode;
@@ -685,27 +694,58 @@ function PullRequestSection(props: GroupProps) {
   );
 }
 
-/** The heading that the merged and closed pull requests share. Their sections follow it. */
-function FinishedHeading({
-  workspaces,
-  open,
-  current,
-  onOpen,
-}: {
-  workspaces: Workspace[];
-  open: boolean;
-  /** One of the pull requests holds the file on screen. */
-  current: boolean;
-  onOpen: (open: boolean) => void;
-}) {
-  const section = useRef<HTMLElement>(null);
+/** Such as "2 merged, 1 closed". */
+function finishedTitle(workspaces: Workspace[]): string {
   const merged = workspaces.filter(({ pullRequest }) => pullRequest?.state === 'merged').length;
   const closed = workspaces.length - merged;
-  const title = [merged > 0 && `${merged} merged`, closed > 0 && `${closed} closed`]
+  return [merged > 0 && `${merged} merged`, closed > 0 && `${closed} closed`]
     .filter(Boolean)
     .join(', ');
+}
+
+interface Shared {
+  workspaces: Workspace[];
+  /** One of the folders holds the file on screen. */
+  current: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}
+
+/** The state of a heading that several folders share. It asks for their files when it opens. */
+function useSharedHeading(
+  workspaces: Workspace[],
+  selected: FileRef | null,
+  reveal: number,
+  onShow: (roots: string[]) => void,
+): Shared {
+  const holder = workspaces.find((workspace) => workspace.root === selected?.root);
+  const held =
+    holder && selected && heldPath(selected, holder, reviewProgress([holder]).files) !== null
+      ? fileKey(selected.root, selected.path)
+      : null;
+  const [startsOpen] = useState(held !== null);
+  const [open, setOpen] = useGroupOpen(startsOpen, false, held, reveal);
+  useEffect(() => {
+    if (!open) return;
+    const pending = workspaces.filter(({ filesPending }) => filesPending);
+    if (pending.length > 0) onShow(pending.map(({ root }) => root));
+  });
+  return { workspaces, current: held !== null, open, setOpen };
+}
+
+/** A heading that several folders share. Their sections follow it. */
+function SharedHeading({
+  title,
+  icon,
+  shared: { workspaces, open, current, setOpen },
+}: {
+  title: string;
+  icon: IconName;
+  shared: Shared;
+}) {
+  const section = useRef<HTMLElement>(null);
   const onEnter = () => {
-    flushSync(() => onOpen(true));
+    flushSync(() => setOpen(true));
     section.current?.nextElementSibling?.querySelector<HTMLElement>('[data-group-title]')?.focus();
   };
   return (
@@ -714,12 +754,12 @@ function FinishedHeading({
         title={title}
         open={open}
         current={current}
-        onToggle={() => onOpen(!open)}
-        onTitle={() => onOpen(!open)}
+        onToggle={() => setOpen(!open)}
+        onTitle={() => setOpen(!open)}
         onEnter={onEnter}
         icon={
           <span className={styles.navSectionIcon}>
-            <Icon name="pullRequest" size={14} />
+            <Icon name={icon} size={14} />
           </span>
         }
         // The files of these folders load only when the owner opens the heading.
@@ -886,7 +926,7 @@ export function FileNav({
     [workspaces],
   );
   const showName = workspaces.length > 1;
-  const headings = byPullRequest && hasPullRequests(workspaces);
+  const headings = byPullRequest && hasHeadings(workspaces);
   const nav = useRef<HTMLElement>(null);
   // The row to focus once it renders, after the keyboard opened a group at it.
   const focusRow = useRef<string | null>(null);
@@ -977,20 +1017,28 @@ export function FileNav({
     } else return;
     event.preventDefault();
   };
-  const ordered = headings ? inReviewOrder(workspaces) : workspaces;
-  const grouped = headings ? underFinishedHeading(ordered) : [];
-  const holder = grouped.find((workspace) => workspace.root === selected?.root);
-  const held =
-    holder && selected && heldPath(selected, holder, reviewProgress([holder]).files) !== null
-      ? fileKey(selected.root, selected.path)
-      : null;
-  const [startsOpen] = useState(held !== null);
-  const [groupOpen, setGroupOpen] = useGroupOpen(startsOpen, false, held, reveal);
-  useEffect(() => {
-    if (!groupOpen) return;
-    const pending = grouped.filter(({ filesPending }) => filesPending);
-    if (pending.length > 0) onShow(pending.map(({ root }) => root));
-  });
+  const ordered = byPullRequest ? inReviewOrder(workspaces) : workspaces;
+  const contained = useSharedHeading(
+    headings ? underContainedHeading(ordered) : [],
+    selected,
+    reveal,
+    onShow,
+  );
+  const finished = useSharedHeading(
+    headings ? underFinishedHeading(ordered) : [],
+    selected,
+    reveal,
+    onShow,
+  );
+  const grouped = [...contained.workspaces, ...finished.workspaces];
+  const closed = [contained, finished].flatMap(({ open, workspaces }) => (open ? [] : workspaces));
+  const single = ordered.filter((workspace) => !grouped.includes(workspace));
+  // A merged or closed pull request without a shared heading still comes after the other one.
+  const last = contained.workspaces.length > 0 ? single.filter(isFinished) : [];
+  const nameOf = (root: string | undefined) => {
+    const folder = workspaces.find((workspace) => workspace.root === root);
+    return folder && (folder.branch ?? folder.name);
+  };
   const section = (workspace: Workspace) => {
     const props: GroupProps = {
       workspace,
@@ -1002,7 +1050,8 @@ export function FileNav({
       onSelect,
       onEnter,
       totals,
-      hidden: !groupOpen && grouped.includes(workspace),
+      container: nameOf(workspace.containedIn),
+      hidden: closed.includes(workspace),
       reveal,
       error: folderError(workspace.root),
       expected: expected === workspace.root,
@@ -1037,17 +1086,26 @@ export function FileNav({
       <div className={styles.navFiles} data-headings={headings || undefined} data-list-scroller>
         {/* One array, so that a section keeps its state when the shared heading comes or goes. */}
         {[
-          ...ordered.filter((workspace) => !grouped.includes(workspace)).map(section),
-          grouped.length > 0 && (
-            <FinishedHeading
-              key="finished"
-              workspaces={grouped}
-              open={groupOpen}
-              current={held !== null}
-              onOpen={setGroupOpen}
+          ...single.filter((workspace) => !last.includes(workspace)).map(section),
+          contained.workspaces.length > 0 && (
+            <SharedHeading
+              key="contained"
+              title={`${contained.workspaces.length} already in another branch`}
+              icon="branch"
+              shared={contained}
             />
           ),
-          ...grouped.map(section),
+          ...contained.workspaces.map(section),
+          finished.workspaces.length > 0 && (
+            <SharedHeading
+              key="finished"
+              title={finishedTitle(finished.workspaces)}
+              icon="pullRequest"
+              shared={finished}
+            />
+          ),
+          ...finished.workspaces.map(section),
+          ...last.map(section),
         ]}
       </div>
     </nav>

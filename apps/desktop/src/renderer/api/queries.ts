@@ -261,8 +261,10 @@ export function useChanges(
     );
     const workspaces = whole.workspaces.map((workspace) => {
       const loaded = files.get(workspace.root);
-      // The list has the newest state of the pull request.
-      return loaded ? { ...loaded, pullRequest: workspace.pullRequest ?? null } : workspace;
+      if (!loaded) return workspace;
+      // The list has the newest state of the pull request, and only the list compares the folders.
+      const { pullRequest = null, containedIn } = workspace;
+      return { ...loaded, pullRequest, ...(containedIn ? { containedIn } : {}) };
     });
     const complete = pending.every(({ root }, index) => {
       if (waiting.has(root)) return true;

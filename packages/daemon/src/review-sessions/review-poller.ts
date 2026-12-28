@@ -1,6 +1,6 @@
 import { reviewNewHeadMessage } from '@sessionhub/protocol';
 import type { Config, HostReviewThread, ReviewHostData, SessionAlert } from '@sessionhub/protocol';
-import { fetchCommits, isCommitId, mergeBase, tryGit } from '../git/git.ts';
+import { fetchCommits, isCommitId, mergeBase } from '../git/git.ts';
 import {
   itemKey,
   RateLimitError,
@@ -12,7 +12,7 @@ import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import { commentAlert, newComments } from './new-comments.ts';
-import { pinnedDiffChanges, reviewRefs } from './pinned-diff.ts';
+import { pinnedDiffChanges, reviewedBaseOf, reviewRefs } from './pinned-diff.ts';
 import {
   pullRequestOf,
   REVIEW_FETCH_TIMEOUT_MS,
@@ -231,20 +231,23 @@ export class ReviewPoller {
     const commit = (value: string | null | undefined) =>
       value && isCommitId(value) ? value : null;
     const reviewed = commit(detail.viewerReviewCommit);
-    const newReview =
-      reviewed !== null &&
-      reviewed !== review.reviewedHead &&
-      !(
-        review.reviewedHead &&
-        (await isAncestor(review.mainCheckout, reviewed, review.reviewedHead))
-      );
+    const listed = detail.viewerReviews ?? [];
+    const newReview = reviewed !== null && hasNewReview(review, read, viewer);
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
+    const baseTip = commit(detail.baseRefOid);
+    // After a merge, the base branch holds the pull request, so its tip gives no merge base.
+    const reviewTip = newReview && detail.state !== 'merged' ? baseTip : null;
+    // The next poll takes the review when this one cannot fetch its base.
+    const waits =
+      reviewTip !== null &&
+      !(await fetchCommits(review.mainCheckout, [reviewTip], this.fetchTimeoutMs));
     await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
       if (!current || this.superseded(review.sessionId, start)) return;
       this.takenRead.set(review.sessionId, start.read);
+      const sameBranch = detail.baseRefName === current.baseRefName;
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
@@ -258,7 +261,7 @@ export class ReviewPoller {
         reviews: detail.reviews.filter(
           ({ author, state }) => author.login !== viewer && state !== 'pending',
         ),
-        sentReviews: detail.viewerReviews ?? [],
+        sentReviews: listed,
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
@@ -274,20 +277,37 @@ export class ReviewPoller {
         patch.hostThreads = threads;
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
-      if (readIsNewer && newReview && current.reviewedHead === review.reviewedHead) {
-        patch.reviewedHead = reviewed;
-        if (fetched)
-          await this.reviews
-            .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
-            .catch(() => {});
+      const isNew = readIsNewer && newReview && !waits && hasNewReview(current, read, viewer);
+      if (isNew && reviewed !== current.reviewedHead) patch.reviewedHead = reviewed;
+      if (isNew && fetched)
+        await this.reviews
+          .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
+          .catch(() => {});
+      const covered = isNew ? listed.at(-1)!.id : coveredBy(current, viewer);
+      if (readIsNewer && covered !== current.coveredReview) patch.coveredReview = covered;
+      const reviewOfRead = isNew
+        ? { ...current, reviewedHead: reviewed, reviewedBase: null }
+        : current;
+      let reviewedBase = (await reviewedBaseOf(reviewOfRead)) ?? reviewOfRead.reviewedBase;
+      let baseMoved = !sameBranch;
+      if (isNew && reviewTip && sameBranch) {
+        const { mainCheckout, base } = current;
+        reviewedBase = (await mergeBase(mainCheckout, reviewed, reviewTip)) ?? reviewTip;
+        // The base branch took commits that the pull request had at the pinned head.
+        baseMoved = (await mergeBase(mainCheckout, current.head, reviewTip)) !== base;
       }
+      // Nothing says which base the owner saw. Without a difference to its base, the review
+      // covers no file, so each file of the pull request counts as changed.
+      if (isNew && baseMoved) reviewedBase = reviewed;
+      if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
       if (Object.keys(patch).length === 0 && !tied) return;
       this.notifier.changed('reviews', review.sessionId);
       if (patch.title !== undefined) this.notifier.changed('sessions');
     });
-    const baseTip = commit(detail.baseRefOid);
+    // The pins still tell the next poll that the base moved before the review.
+    if (waits) return;
     if (open && head && head !== review.head)
       await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (open && head === review.head && baseTip)
@@ -472,7 +492,25 @@ function withStoredReplies(threads: HostReviewThread[], stored: ReviewRecord) {
   });
 }
 
-/** True when the commit `ancestor` is an ancestor of the commit `of`, or the same commit. */
-async function isAncestor(root: string, ancestor: string, of: string): Promise<boolean> {
-  return (await tryGit(root, ['merge-base', '--is-ancestor', ancestor, of])) !== null;
+/** `coveredReview` of `review`, or null when the owner now has another account, `viewer`. */
+function coveredBy({ coveredReview, hostData }: ReviewRecord, viewer: string | null) {
+  const before = hostData.viewer;
+  return before !== null && viewer !== null && before !== viewer ? null : coveredReview;
+}
+
+/**
+ * True when the newest review of the owner, `viewer`, in the read `read` of the host is newer than
+ * the one that the review `review` covers. False for a read that is older than the last Submit.
+ */
+function hasNewReview(
+  review: ReviewRecord,
+  read: PullRequestSnapshot,
+  viewer: string | null,
+): boolean {
+  const newest = read.detail.viewerReviews?.at(-1);
+  if (!newest) return false;
+  const covered = coveredBy(review, viewer);
+  if (covered === null) return true;
+  const order = read.viewerReviewIds;
+  return order.includes(covered) && order.indexOf(newest.id) > order.indexOf(covered);
 }

@@ -446,17 +446,18 @@ export function toSnapshot(
   const startsThread = new Set(threads.map((thread) => thread.reviewId));
   // Many direct replies can push an older review out of `ownReviews`.
   const everyOwn = new Map(
-    [...ownReviews, ...(node.ownReviews?.nodes ?? [])].map((review) => [review.id, review]),
+    [...allReviews, ...(node.ownReviews?.nodes ?? [])]
+      // The login of the query can be the one of an earlier account.
+      .filter((review) => review.viewerDidAuthor === true)
+      .map((review) => [review.id, review]),
   );
-  const viewerReviews = [...everyOwn.values()]
-    .filter(
-      (review) =>
-        review.state !== 'PENDING' &&
-        review.submittedAt &&
-        (review.state !== 'COMMENTED' || review.body.trim() !== '' || startsThread.has(review.id)),
-    )
+  const submitted = [...everyOwn.values()]
+    .filter((review) => review.state !== 'PENDING' && review.submittedAt)
     .map(toReview)
     .sort((a, b) => a.submittedAt - b.submittedAt);
+  const viewerReviews = submitted.filter(
+    ({ id, state, body }) => state !== 'commented' || body.trim() !== '' || startsThread.has(id),
+  );
   return {
     kind: 'pr',
     title: node.title,
@@ -514,5 +515,6 @@ export function toSnapshot(
       threads,
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },
+    viewerReviewIds: submitted.map(({ id }) => id),
   };
 }
