@@ -24,7 +24,7 @@ A child sends a message to its parent in three cases: the work that the parent g
 
 `read_status` gives, for each child, the phase that it works on as `current_phase`, and the step of that phase as `current_step`. A phase in progress comes before a phase that waits for the owner. A child without either has none of the two fields.
 
-The Git tab of a session still lists the pull requests and issues of its children. The dot on the tab counts what waits on the items of the session itself. It counts the items of a child only when that child ended or was archived. Popups, the bell and "Needs you" do not change, because they already go only to the session that owns the item.
+The Git tab of a session still lists the pull requests and issues of its children. The dot on the tab counts what waits on the items of the session itself. It counts the items of a child only when that child ended. Popups, the bell and "Needs you" do not change, because they already go only to the session that owns the item.
 
 ## Approaches
 
@@ -33,5 +33,7 @@ The Git tab of a session still lists the pull requests and issues of its childre
 - Leave the items of children out of the Git tab of the parent. This removes the overview of the whole work, and the list itself does not signal.
 
 ## Limits
+
+The daemon stops tracking the pull requests and issues of a session that the owner archives, so they leave the Git tab of the parent and its dot. This was so before this change. A session that takes over the work registers the item with `add_artifact`.
 
 The instructions guide the agents, and nothing enforces them. A session that runs already keeps the instructions that it started with.

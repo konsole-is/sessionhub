@@ -76,7 +76,7 @@ export function sessionGroups(
 
 /**
  * The items that signal on the Git tab of the session `sessionId`. A child session that is
- * live signals its own items, so the tab counts them only after the child ended or was archived.
+ * live signals its own items, so the tab counts them only after the child ended.
  */
 export function signalingItems(
   items: HostItem[],

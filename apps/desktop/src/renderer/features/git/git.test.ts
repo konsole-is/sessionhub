@@ -63,9 +63,9 @@ describe('signalingItems', () => {
     (state) => expect(numbers(state)).toEqual([5]),
   );
 
-  it.each(['ended', 'archived'] as const)('keeps the items of a child that is %s', (state) =>
-    expect(numbers(state)).toEqual([5, 6]),
-  );
+  it('keeps the items of a child that ended', () => {
+    expect(numbers('ended')).toEqual([5, 6]);
+  });
 
   it('keeps the items of a child that the app does not know', () => {
     expect(signalingItems([ofChild], 's1', [])).toEqual([ofChild]);
