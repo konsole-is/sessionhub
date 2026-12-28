@@ -80,7 +80,7 @@ describe('the reviews tour', () => {
     await user.click(await file.findByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(part('review-submit')).toHaveTextContent(
-        'Will be sent: 1 line comment. 4 suggestions to decide.',
+        'Will be sent: 2 line comments. 4 suggestions to decide.',
       ),
     );
     expect(refused).toEqual([]);
@@ -123,7 +123,7 @@ describe('the reviews tour', () => {
     await user.click(page.getByRole('button', { name: 'Add to review' }));
     await waitFor(() =>
       expect(part('review-submit')).toHaveTextContent(
-        'Will be sent: your overall comment. 3 suggestions to decide.',
+        'Will be sent: your overall comment and 1 line comment. 3 suggestions to decide.',
       ),
     );
     expect(refused).toEqual([]);
@@ -156,6 +156,21 @@ describe('the reviews tour', () => {
     expect(refused).toEqual([]);
   });
 
+  it('can send the review before any decision on a suggestion', async () => {
+    const user = userEvent.setup();
+    const { refused } = show('submit');
+    await found();
+    expect(part('review-submit')).toHaveTextContent(
+      'Will be sent: 1 line comment. 4 suggestions to decide.',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Request changes/ }));
+    await waitFor(() =>
+      expect(part('review-submit')).toHaveTextContent(/^Your review is on GitHub/),
+    );
+    expect(refused).toEqual([]);
+  });
+
   it('opens the concern that needs the user, with the new answer and what the agent says', async () => {
     show('concerns');
     expect(
@@ -178,11 +193,8 @@ describe('the reviews tour', () => {
 
   it('shows in the sidebar that the sent review waits for the author', async () => {
     const user = userEvent.setup();
-    const { refused } = show('suggestions');
+    const { refused } = show('submit');
     await found();
-    const comment = await openComment(user, /^gift-card.*To decide.*address/);
-    await user.click(comment.getByRole('button', { name: 'Add to review' }));
-    await user.click(within(layer()).getByRole('button', { name: 'Next' }));
     await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
     await user.click(await screen.findByRole('menuitem', { name: /Request changes/ }));
     await waitFor(() =>
