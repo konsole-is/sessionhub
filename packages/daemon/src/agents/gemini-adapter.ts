@@ -331,7 +331,8 @@ export class GeminiAdapter {
     invalidateIdle(launch);
   }
 
-  ownerSubmitted(terminalId: string) {
+  /** For a saved prompt, pass the question ID from before the first wait. */
+  ownerSubmitted(terminalId: string, questionId?: string) {
     const launch = this.launches.get(terminalId);
     if (!launch) return;
     if (!launch.turn && launch.activitySinceIdle) launch.activitySinceIdle = false;
@@ -339,6 +340,8 @@ export class GeminiAdapter {
     const { sessionId } = launch;
     if (
       this.store.getSession(sessionId)?.attentionKind === 'question' &&
+      (questionId === undefined ||
+        this.sessions.geminiMessages.questionId(sessionId) === questionId) &&
       this.current(sessionId) === launch
     )
       this.update(sessionId, { state: 'working', attention: null });

@@ -2472,9 +2472,9 @@ export class SessionService {
     }
   }
 
-  private ownerSubmitted(terminalId: string) {
+  private ownerSubmitted(terminalId: string, questionId?: string) {
     this.continuations.delete(terminalId);
-    this.gemini.ownerSubmitted(terminalId);
+    this.gemini.ownerSubmitted(terminalId, questionId);
   }
 
   /** Writes what the owner types in the app into a terminal. */
@@ -2733,6 +2733,7 @@ export class SessionService {
         sessionId,
         text,
         true,
+        undefined,
         () => {
           held = waits() || this.inboxes.get(terminalId) !== inbox;
           return !held && due();
@@ -2764,6 +2765,7 @@ export class SessionService {
     sessionId: string,
     text: string,
     submit: boolean,
+    questionId?: string,
     ready?: () => boolean,
     canSubmit?: () => boolean,
     beforeSubmit?: () => void,
@@ -2823,8 +2825,8 @@ export class SessionService {
       }
       try {
         beforeSubmit?.();
-        if (this.gemini.has(id)) this.ownerSubmitted(id);
         this.host.write(id, SUBMIT);
+        if (this.gemini.has(id)) this.ownerSubmitted(id, questionId);
       } catch (error) {
         this.drafts.typed(id, input);
         throw error;
@@ -2857,8 +2859,12 @@ export class SessionService {
    * A permission request leaves any text already typed in the draft.
    */
   async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
+    const questionId =
+      submit && this.gemini.ownsSession(sessionId)
+        ? this.geminiMessages.questionId(sessionId)
+        : undefined;
     await this.refreshAgents();
-    const typed = this.queueTyping(sessionId, text, submit);
+    const typed = this.queueTyping(sessionId, text, submit, questionId);
     if (!typed) return false;
     if (
       submit &&

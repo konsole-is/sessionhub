@@ -3291,6 +3291,38 @@ it('keeps the original question when Gemini switches to a fork before Enter', as
   expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
 });
 
+it.each(['during refresh', 'before Enter'])(
+  'keeps a replacement question that arrives %s for a saved prompt',
+  async (when) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const sent =
+      when === 'during refresh'
+        ? await delayRefresh(
+            () => daemon.sessions.sendPrompt(a.id, 'Use release', true),
+            askWhichBranch,
+          )
+        : await submitSavedAnswer(a.id, askWhichBranch);
+    expect(sent).toBe(true);
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'refuses a fresh choice while a saved answer waits for Enter',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const sent = await submitSavedAnswer(a.id, async () => {
+      expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
+    });
+    expect(sent).toBe(true);
+    expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
+  },
+);
+
 it.skipIf(process.platform === 'win32').each(['a', 'fork'])(
   'holds a retry until the saved answer reaches conversation %s',
   async (conversation) => {
