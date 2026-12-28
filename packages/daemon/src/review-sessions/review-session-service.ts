@@ -1306,26 +1306,26 @@ export class ReviewSessionService {
     for (const comment of this.store.reviewComments(sessionId))
       if (comment.rejectedFrom !== null)
         this.store.updateReviewComment(comment.id, { rejectedFrom: null });
+    const text = typeof body === 'string' && body.trim() !== '';
     const discussion = this.store.discussionAbout(sessionId, { kind: 'overall' });
     // Without a text on the host, no page would show the discussion of it.
-    if (discussion && typeof body === 'string' && body.trim())
+    if (discussion && text)
       this.store.updateThread(discussion.id, { about: { kind: 'hostReview', id: reviewId } });
+    const repliesOnly =
+      event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     // A turn of the agent can open or close the request while the host takes the review.
     const { suggestions } = this.reviewOf(sessionId);
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
       reviewedBase: review.base,
-      sentReview: reviewId,
+      ...(repliesOnly ? {} : { sentReview: reviewId }),
       pendingReview: false,
       proposedReview: null,
       overall: null,
       suggestions: suggestions?.state === 'asked' ? suggestions : null,
     });
     this.notifier.changed('reviews', sessionId);
-    const text = typeof body === 'string' && body.trim() !== '';
-    const repliesOnly =
-      event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     return { submitted: drafts.length, reviewId: repliesOnly ? null : reviewId };
   }
 
