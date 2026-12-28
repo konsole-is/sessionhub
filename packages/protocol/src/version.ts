@@ -7,6 +7,7 @@ export const VERSION = '0.1.0';
 export const FEATURES = [
   'archive-keeps-running',
   'changes-summary',
+  'changes-folders',
   'agent-models',
   'setup-checks',
 ] as const;

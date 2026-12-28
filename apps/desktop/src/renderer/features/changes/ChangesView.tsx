@@ -11,13 +11,14 @@ import type {
 } from '@sessionhub/protocol';
 import { keys, useChanges, useFile } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { SkeletonRows } from '../../components/Skeleton.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
 import { useParts } from '../../keys/useParts.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
-import { inReviewOrder } from './review-order.ts';
+import { inReviewOrder, isFinished, isLanded, underClosedHeadings } from './review-order.ts';
 import { ReplyDrafts, ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
@@ -78,13 +79,51 @@ function fileAt(view: View, path: string): FileRef | null {
   return workspace ? { root: workspace.root, path: relativePath(workspace.root, path) } : null;
 }
 
-function firstFile(view: View): FileRef | null {
+/**
+ * The file that the tab opens at: the first one in the order of the file list, but work that the
+ * base branch does not have before a folder without a pull request that landed. While a folder
+ * that comes before it still loads, `waitsFor` is the root of that folder.
+ */
+function firstFile(
+  view: View,
+  failed: (root: string) => boolean,
+): { file: FileRef | null; waitsFor?: string } {
+  let landed: FileRef | null = null;
   for (const workspace of inReviewOrder(view.workspaces)) {
+    if (landed && (workspace.containedIn || isFinished(workspace))) break;
+    if (workspace.filesPending) {
+      if (failed(workspace.root)) continue;
+      return { file: null, waitsFor: workspace.root };
+    }
     const file = workspace.changes[0]?.files[0];
-    if (file) return { root: workspace.root, path: file.path };
+    if (!file) continue;
+    const ref = { root: workspace.root, path: file.path };
+    if (workspace.pullRequest || !isLanded(workspace)) return { file: ref };
+    landed ??= ref;
   }
-  return null;
+  return { file: landed };
 }
+
+/** The folders that decide where `focus` leads. */
+function foldersFor(view: View, focus: ThreadFocus): string[] {
+  if (!focus.path) {
+    const thread = findFocusedThread(view.threads, focus);
+    return thread ? [thread.root] : [];
+  }
+  if (!focus.path.startsWith('/') && !isWindowsPath(focus.path))
+    return view.workspaces.map(({ root }) => root);
+  const file = fileAt(view, focus.path);
+  return file ? [file.root] : [];
+}
+
+const FILE_LINES = ['34%', '58%', '46%', '71%', '40%', '63%', '52%', '30%'];
+const FILE_ROWS = ['62%', '84%', '73%', '55%'];
+
+const FileSkeleton = () => (
+  <div className={styles.skeletonFile}>
+    <SkeletonRows label="Loading the file" widths={FILE_LINES} />
+  </div>
+);
 
 /** The changed file that a test is linked to, with the agent's notes on that test. */
 function codeOf(view: View, ref: FileRef): { file: ChangeFile; notes: LineNote[] } | null {
@@ -181,13 +220,33 @@ export function ChangesView({
   /** Called once the view has moved to `focus`, so the owner can drop the request. */
   onFocusHandled?: () => void;
 }) {
-  const { data: view, summary, error, isStale, isFetching } = useChanges(sessionId, visible);
+  const [selected, setSelected] = useState<(FileRef & { preview?: ThreadFocus }) | null>(null);
+  // The folders that the owner opened, or that a link or a restored file needs, the newest first.
+  const [wanted, setWanted] = useState<string[]>([]);
+  const want = (roots: string[]) =>
+    setWanted((before) => {
+      const added = roots.filter((root) => !before.includes(root));
+      return added.length > 0 ? [...added, ...before] : before;
+    });
+  const {
+    data: view,
+    error,
+    folderError,
+    isSettled,
+    isShown,
+  } = useChanges(
+    sessionId,
+    visible,
+    selected ? [selected.root, ...wanted] : wanted,
+    underClosedHeadings,
+  );
   const queryClient = useQueryClient();
   const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);
-  const [selected, setSelected] = useState<(FileRef & { preview?: ThreadFocus }) | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
+  // A comment that the owner picked, whose folder still loads.
+  const [threadToOpen, setThreadToOpen] = useState<Thread | null>(null);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
   const [scrollTarget, setScrollTarget] = useState<
     { threadId: number } | { line: number; preview: boolean } | null
@@ -225,7 +284,18 @@ export function ChangesView({
   // Only a new request moves and scrolls the view. Later data updates keep the owner's place.
   // Data from while the view was hidden can lack the thread, so the request waits for its refetch
   // to settle. A failed refetch uses up the request, so the view does not jump much later.
-  if (view && (!isStale || error) && !isFetching && focus && handledFocus !== focus.nonce) {
+  const newFocus = view && focus && handledFocus !== focus.nonce ? focus : null;
+  const focusFolders = newFocus ? foldersFor(view!, newFocus) : [];
+  const first = view && !selected ? firstFile(view, (root) => !!folderError(root)) : null;
+  const missing = [...focusFolders, selected?.root, first?.waitsFor].filter(
+    (root): root is string =>
+      root !== undefined &&
+      !wanted.includes(root) &&
+      !!view?.workspaces.some((workspace) => workspace.root === root && workspace.filesPending),
+  );
+  if (missing.length > 0) want(missing);
+  if (view && newFocus && isSettled() && focusFolders.every(isSettled)) {
+    const focus = newFocus;
     setHandledFocus(focus.nonce);
     const file = focus.path ? fileAt(view, focus.path) : null;
     const thread = focus.path ? null : findFocusedThread(view.threads, focus);
@@ -241,22 +311,37 @@ export function ChangesView({
     }
   }
 
+  const isLoading = (root: string) =>
+    !folderError(root) &&
+    !!view?.workspaces.some((workspace) => workspace.root === root && workspace.filesPending);
+  // A pick of the owner ends an older request, so a request beside the picked comment is newer.
+  if (newFocus && threadToOpen) setThreadToOpen(null);
+  else if (view && threadToOpen && !isLoading(threadToOpen.root)) {
+    setThreadToOpen(null);
+    openThread(view, threadToOpen);
+  }
+  /** Drops a comment or a link whose folder still loads, because the owner goes elsewhere. */
+  const dropWaiting = () => {
+    setThreadToOpen(null);
+    if (focus) setHandledFocus(focus.nonce);
+  };
+
   useEffect(() => {
     if (handledFocus !== null) onFocusHandled?.();
   }, [handledFocus, onFocusHandled]);
 
+  const currentFile: typeof selected = selected ?? first?.file ?? null;
+  const settled = isSettled(currentFile?.root);
   useEffect(() => {
-    if (!visible || isFetching || !scrollTarget) return;
+    if (!visible || !settled || !scrollTarget) return;
     let frame = 0;
     let tries = 0;
     const attempt = () => {
-      const current = queryClient.getQueryState(keys.changes(sessionId));
       // In a test file, and in the whole-file view for a line that the diff hides, the thread shows
       // above the code until the file loads, and then it moves into the code.
       // The patch request can finish a frame before React renders the lines.
       if (
-        current?.fetchStatus === 'fetching' ||
-        current?.data !== summary ||
+        !isShown(currentFile?.root) ||
         queryClient.isFetching({ queryKey: keys.allFiles }) > 0 ||
         mainScroller.current?.querySelector('article[aria-busy="true"]')
       ) {
@@ -286,15 +371,15 @@ export function ChangesView({
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, queryClient, sessionId, summary, mode, visible, isFetching]);
+  }, [scrollTarget, queryClient, isShown, currentFile?.root, mode, visible, settled]);
 
-  const currentFile: typeof selected = selected ?? (view ? firstFile(view) : null);
-  // Keep the open file and any draft if the landed check moves it to another group.
+  // Keep the open file and any draft if the landed check moves it to another group, or if another
+  // folder that arrives comes before it.
   if (
     !selected &&
     currentFile &&
     !focus &&
-    view?.workspaces.some((workspace) => workspace.detailsPending)
+    view?.workspaces.some((workspace) => workspace.detailsPending || workspace.filesPending)
   )
     setSelected(currentFile);
   const remember = useNavigationDetail(
@@ -304,6 +389,9 @@ export function ChangesView({
         view &&
         saved.file &&
         !saved.file.preview &&
+        !view.workspaces.some(
+          ({ root, filesPending }) => filesPending && root === saved.file!.root,
+        ) &&
         !locate(view, saved.file) &&
         !threadsByFile.has(fileKey(saved.file.root, saved.file.path));
       setSelected(missing ? null : saved.file);
@@ -313,10 +401,26 @@ export function ChangesView({
       setScrollTarget(null);
     },
   );
-  if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
+  if (!view)
+    return error ? (
+      <p className={styles.empty}>{error.message}</p>
+    ) : (
+      <div className={styles.view}>
+        <div
+          className={styles.layout}
+          style={{ gridTemplateColumns: `${fileListWidth}px minmax(0, 1fr)` }}
+        >
+          <div className={styles.nav}>
+            <SkeletonRows label="Loading the changes" widths={FILE_ROWS} />
+          </div>
+          <FileSkeleton />
+        </div>
+      </div>
+    );
 
   const ref = currentFile;
   const located = locate(view, ref);
+  const refFolder = view.workspaces.find((workspace) => workspace.root === ref?.root);
   const threadsOf = (root: string, path: string) =>
     threadsByFile.get(fileKey(root, path)) ?? noThreads;
   const select = (file: FileRef, record = true) => {
@@ -325,6 +429,7 @@ export function ChangesView({
     setTestPath(null);
     setFocusedThread(null);
     setScrollTarget(null);
+    dropWaiting();
   };
 
   // A changed test, open on its own, with the agent's notes and a way back to its code file.
@@ -385,9 +490,13 @@ export function ChangesView({
           : {})}
       />
     );
+  } else if (refFolder?.filesPending ? !folderError(refFolder.root) : first?.waitsFor) {
+    main = <FileSkeleton />;
+  } else if (ref && refFolder?.filesPending) {
+    main = <p className={styles.empty}>{folderError(ref.root)?.message}</p>;
   } else if (ref) {
     const preview = selected?.preview;
-    const workspace = view.workspaces.find((item) => item.root === ref.root);
+    const workspace = refFolder;
     main = (
       <article className={styles.file}>
         <div className={styles.fileHeader}>
@@ -433,12 +542,19 @@ export function ChangesView({
             onSelect={select}
             onOpenThread={(thread) => {
               remember?.();
-              openThread(view, thread);
+              want([thread.root]);
+              dropWaiting();
+              setThreadToOpen(thread);
             }}
             byPullRequest
             totals
             column
             reveal={reveal}
+            folderError={folderError}
+            expected={selected?.root ?? first?.waitsFor}
+            onShow={want}
+            onOpenFolder={dropWaiting}
+            opensOther={!!newFocus || !!threadToOpen}
           />
           {resizable && (
             <WidthResizer

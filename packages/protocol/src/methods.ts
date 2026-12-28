@@ -274,9 +274,18 @@ export interface Methods {
     params: { sessionId: string; filter: ActivityFilter; before?: Pick<Activity, 'at' | 'id'> };
     result: ActivityPage;
   };
-  /** Omit mode for all patches. Request details if any summary has detailsPending. */
+  /**
+   * Omit mode for all patches. Request details if any summary has detailsPending. The mode
+   * folders lists the folders without a look at their files: each one with filesPending needs a
+   * summary. `roots` limits a summary or the details to those folders, without the threads. A
+   * root that is not a folder of the session rejects with invalid.
+   */
   'changes.get': {
-    params: { sessionId: string; mode?: 'summary' | 'details' };
+    params: {
+      sessionId: string;
+      mode?: 'folders' | 'summary' | 'details';
+      roots?: string[];
+    };
     result: ChangesView;
   };
   /** Rejects with outdated if the file no longer matches the summary. */
@@ -770,7 +779,8 @@ export interface ThemeProposal {
 export type ThemeAnswer = 'shown' | 'hidden' | 'keep' | 'change-back' | 'no-answer';
 
 export interface Notifications {
-  changed: { topic: Topic; sessionId: string | null };
+  /** With `root`, only the reviewed marks on the files of that folder changed. */
+  changed: { topic: Topic; sessionId: string | null; root?: string };
   /** `start` is the position of `data` in all the output of the terminal, in UTF-16 code units. */
   'terminal.data': { terminalId: string; data: string; start?: number; generation?: number };
   'terminal.exit': { terminalId: string; code: number | null; generation?: number };
