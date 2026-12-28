@@ -1127,14 +1127,19 @@ export class ReviewSessionService {
 
   /** The change that stores what the owner decided about the concern in `thread`. */
   private marked(
-    { hostData: { viewer }, concernMarks, following }: ReviewRecord,
+    { hostData: { viewer }, hostThreads, concernMarks, following }: ReviewRecord,
     thread: HostReviewThread,
     group: ConcernMark['group'],
   ): Partial<ReviewRecord> {
     if (viewer === null || !isConcern(thread, viewer)) return {};
-    return {
-      concernMarks: { ...concernMarks, [thread.id]: markOf(thread, viewer, group, following.code) },
+    const { id, resolved } = thread;
+    const wasResolved = hostThreads.find((each) => each.id === id)?.resolved;
+    const reopened = !resolved && (wasResolved || concernMarks[id]?.reopened);
+    const mark = {
+      ...markOf(thread, viewer, group, following.code),
+      ...(reopened ? { reopened: true as const } : {}),
     };
+    return { concernMarks: { ...concernMarks, [id]: mark } };
   }
 
   /** The point `id` that is a concern. Rejects with `invalid` when the review does not have it. */

@@ -4,12 +4,12 @@ import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { requestsFor } from '../overview/AgentRequest.tsx';
-import { useGit, useOverview, useReview } from '../../api/queries.ts';
+import { useGit, useOverview, useReview, useSessions } from '../../api/queries.ts';
 import { ChangesView } from '../changes/ChangesView.tsx';
 import { GitView } from '../git/GitView.tsx';
 import type { GitTarget, OpenGit } from '../git/target.ts';
 import { agentLabel } from '../../components/format.ts';
-import { waitingCount } from '../git/git.ts';
+import { signalingItems, waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { waitingIn } from '../reviews/review.ts';
 import { Count, ReviewsView, type ReviewsPage } from '../reviews/ReviewsView.tsx';
@@ -165,9 +165,9 @@ export function SessionView({
     setShownTab(tab);
     setRovingTab(tab);
   }
-  // The Git tab pulses while anything of the session or its children waits for the owner.
   const items = useGit(session.id).data?.items ?? [];
-  const waiting = waitingCount(items);
+  const { data: sessions = [] } = useSessions();
+  const waiting = waitingCount(signalingItems(items, session.id, sessions));
   const review = useReview(session.id, isReview).data;
   const inReviews = review ? waitingIn(review) : { count: 0, label: '' };
   const overview = useOverview(session.id).data;
