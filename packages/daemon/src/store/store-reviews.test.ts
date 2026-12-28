@@ -263,7 +263,7 @@ describe('the migration of the heads of private threads', () => {
   });
 });
 
-it('takes the newest listed review as the covered one of a reviewed record from before that field', () => {
+it('takes the newest listed review of the reviewed commit as the covered one of a record from before that field', () => {
   const folder = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
   try {
     const file = join(folder, 'db.sqlite');
@@ -271,16 +271,23 @@ it('takes the newest listed review as the covered one of a reviewed record from 
     const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
       user_version: number;
     };
-    const lists = { listed: ['R_1', 'R_2'], empty: [], unsent: ['R_1'] };
-    for (const [sessionId, ids] of Object.entries(lists)) {
+    const other = 'c'.repeat(40);
+    const lists: Record<string, string[]> = {
+      listed: [head, head],
+      empty: [],
+      unsent: [head],
+      later: [head, other],
+      elsewhere: [other],
+    };
+    for (const [sessionId, commits] of Object.entries(lists)) {
       old.insertSession(sessionRecord({ id: sessionId }));
-      const sentReviews = ids.map((id): HostReview => ({
-        id,
+      const sentReviews = commits.map((commitOid, index): HostReview => ({
+        id: `R_${index + 1}`,
         author: { login: 'owner', bot: false },
         state: 'commented',
         body: '',
         submittedAt: 1,
-        commitOid: head,
+        commitOid,
       }));
       const { hostData } = reviewRecord();
       old.insertReview(
@@ -298,7 +305,7 @@ it('takes the newest listed review as the covered one of a reviewed record from 
     old.db.close();
     const upgraded = new Store(openDatabase(file));
     const covered = Object.keys(lists).map((id) => upgraded.review(id)!.coveredReview);
-    expect(covered).toEqual(['R_2', null, null]);
+    expect(covered).toEqual(['R_2', null, null, 'R_1', null]);
     upgraded.db.close();
   } finally {
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
