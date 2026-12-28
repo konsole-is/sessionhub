@@ -571,6 +571,38 @@ describe('McpTools root of a change', () => {
     expect(store.explanationsOf('a', root)).toEqual([]);
   });
 
+  it('gives the explanation back in the shape that explain_changes takes', async () => {
+    const { store, tools } = setup();
+    const root = gitRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    const changes = [
+      {
+        title: 'Retry failed restores',
+        summary: 'A restore that failed starts again.',
+        files: [
+          { path: 'src/b.ts', read_order: 1, note: 'Holds the retry.' },
+          { path: 'src/a.ts' },
+        ],
+      },
+      { title: 'Rename a flag', summary: 'The flag says what it does.', files: [{ path: 'c.ts' }] },
+    ];
+    await tools.call(caller, 'explain_changes', { changes });
+
+    const read = JSON.parse(await tools.call(caller, 'read_explanations', { root: `${root}/src` }));
+
+    expect(read).toEqual({ root, changes });
+    const before = store.explanationsOf('a', root).map(({ id: _, ...rest }) => rest);
+    await tools.call(caller, 'explain_changes', read);
+    expect(store.explanationsOf('a', root).map(({ id: _, ...rest }) => rest)).toEqual(before);
+  });
+
+  it('says that a repository has no explanation yet', async () => {
+    const { store, tools } = setup();
+    const root = gitRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    expect(await tools.call(caller, 'read_explanations', {})).toMatch(/^No explanation yet/);
+  });
+
   it('stores explained paths in the form of the diff', async () => {
     const { store, tools } = setup();
     const root = gitRepo();

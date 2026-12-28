@@ -119,8 +119,9 @@ export function reviewNewHeadMessage(
 ): string {
   return [
     `${reference(pr)} New commits arrived: the head moved from ${oldHead} to ${newHead}.`,
-    `Run git checkout --detach ${newHead} in your worktree, then call explain_changes again`,
-    'for the files of the pull request at the new head. Then send the briefing again and update the',
+    `Run git checkout --detach ${newHead} in your worktree. Read your groups with read_explanations,`,
+    'and send all of them with explain_changes for the files of the pull request at the new head,',
+    'changed where the new commits change them. Then send the briefing again and update the',
     'summary of report_status: say what the new commits change in the pull request, not what you did.',
   ].join('\n');
 }

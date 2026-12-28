@@ -126,10 +126,11 @@ when the owner must decide on it. Do not add phases for rounds, new heads or que
 
 ## New commits
 
-When a message says that new commits arrived, check out the new head and call
-\`explain_changes\` again. Then send the whole \`briefing\` again: change the sections
-that the new commits change, drop the open questions that they settle, and keep the rest
-word for word. Say in the \`summary\` what the new commits changed.
+When a message says that new commits arrived, check out the new head. Read your groups with
+\`read_explanations\`, change the ones that the new commits change, keep the rest word for
+word, and send all of them with \`explain_changes\`. Then send the whole \`briefing\` again:
+change the sections that the new commits change, drop the open questions that they settle,
+and keep the rest word for word. Say in the \`summary\` what the new commits changed.
 
 ## After the owner's review
 

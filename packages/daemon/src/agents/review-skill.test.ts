@@ -88,9 +88,9 @@ describe('the review skill', () => {
     expect(briefing).toContain('Do not put a doubt here');
   });
 
-  it('asks to send the whole briefing again when new commits arrive', () => {
+  it('asks to read the groups back and to send the whole briefing again when new commits arrive', () => {
     const commits = section('New commits');
-    expect(commits).toContain('`explain_changes`');
+    expect(commits).toMatch(/`read_explanations`[\s\S]*`explain_changes`/);
     expect(commits).toContain('send the whole `briefing` again');
   });
 
