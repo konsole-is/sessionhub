@@ -919,6 +919,8 @@ describe('starting agents and typing to them', () => {
 
       it.each([
         "sh -c 'exec codex' agy",
+        'false && agy --server; codex',
+        'true || agy --server; codex',
         'outer() { { inner() { codex; }; }; agy --server; }; codex',
         'CODEX_HOME=~/agy codex',
         '(builtin exec -a agy codex)',
@@ -941,6 +943,8 @@ describe('starting agents and typing to them', () => {
         await setConfig({ agents: { codex: { command, resume: null } } });
         const { id } = await daemon.sessions.create({ cwd: repo, agent: 'codex' });
         await expectParentMessage(id);
+        await daemon.sessions.refreshAutoFixTargets([id]);
+        expect(daemon.sessions.canAutoFix(id)).toBe(true);
       });
 
       const failServerStart = ({ holdStderr = false, exitCode = 1 } = {}) => {
