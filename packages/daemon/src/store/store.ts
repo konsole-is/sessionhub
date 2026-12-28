@@ -203,7 +203,7 @@ export interface ReviewRecord {
   reviewedBase: string | null;
   /**
    * The id on the host of the newest review of the owner that `reviewedHead` covers, also one of
-   * only replies. Null before the first, and in a record from before this field.
+   * only replies. Null before the first, and while sessionhub does not know it.
    */
   coveredReview: string | null;
   state: PullRequestStatus['state'];
