@@ -21,7 +21,7 @@ status: in-progress
 
 | Issue | Plan task | Branch                        | Worktree               | PR   | Status      |
 | ----- | --------- | ----------------------------- | ---------------------- | ---- | ----------- |
-| #550  | 1         | feat/follow-submitted-reviews | ../sessionhub-69e53f29 | #561 | in-review   |
+| #550  | 1         | feat/follow-submitted-reviews | ../sessionhub-69e53f29 | #561 | merged   |
 | #551  | 2         | feat/review-ends              | ../sessionhub-69e53f29 | #562 | in-review   |
 | #552  | 3         |                               |                        |      | not-started |
 | #553  | 4         |                               |                        |      | not-started |
