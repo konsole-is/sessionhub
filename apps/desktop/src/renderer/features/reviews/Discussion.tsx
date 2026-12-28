@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Message, ReviewView, Thread, ThreadAbout } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -9,6 +9,7 @@ import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { waitingForSession } from '../changes/threads.ts';
 import { Markdown } from '../overview/Markdown.tsx';
+import { chatName } from './keptTexts.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { discussionOf } from './review.ts';
 import styles from './Discussion.module.css';
@@ -70,7 +71,7 @@ export function Discussion({
   /** Folds the discussion. Absent when it always shows. */
   onClose?: (() => void) | undefined;
 }) {
-  const { view, agent } = useReviewState();
+  const { view, agent, texts } = useReviewState();
   const ask = useAction();
   const root = useRef<HTMLElement>(null);
   const [used, setUsed] = useState(open);
@@ -79,7 +80,17 @@ export function Discussion({
   const waiting = thread !== undefined && waitingForSession(thread);
   const lastQuestion = thread?.messages.findLast((message) => message.author === 'you');
   const settled = updated && (thread?.appliedAt ?? 0) >= (lastQuestion?.at ?? 0);
-  const send = (body: string) => discuss(view, about, body);
+  const name = about.kind === 'comment' ? chatName(about.id) : null;
+  const [message, setMessage] = useState(() => (name && texts?.read(name)?.body) || '');
+  const keep = texts?.keep;
+  useEffect(() => {
+    if (name) keep?.(name, message ? { start: '', body: message } : null);
+  }, [name, keep, message]);
+  const send = async (body: string) => {
+    await discuss(view, about, body);
+    // The field can be gone by now, and it would offer the sent text again.
+    if (name && texts?.read(name)?.body.trim() === body) keep?.(name, null);
+  };
   if (!used) return null;
   return (
     <section
@@ -108,6 +119,8 @@ export function Discussion({
         active={open}
         placeholder={`Discuss this comment with ${agent}`}
         hint={`Only you and ${agent} can see this.`}
+        value={message}
+        onChange={setMessage}
         onSend={send}
         {...(onClose && {
           onCancel: () => {

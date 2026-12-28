@@ -197,6 +197,98 @@ describe('the list of the new review', () => {
     expect(await entry(/retry\.go/)).toHaveAttribute('aria-current', 'true');
   });
 
+  it('keeps an edit and a private message while another file shows, and holds Submit', async () => {
+    const files = [changeFile({ path: 'a.go' }), changeFile()];
+    const view = reviewView({
+      workspace: workspace({
+        diff: [diffFile({ path: 'a.go' }), diffFile()],
+        changes: [{ ...workspace().changes[0]!, files }],
+      }),
+      comments: [suggestion({ body: 'Old.' }), reviewComment({ id: 3, path: 'a.go' })],
+    });
+    const { user, request } = show(view, { 'reviews.updateComment': () => null });
+    await user.click(await entry(/retry\.go/));
+    const suggested = within(await block(/^Suggested comment/));
+    await user.type(suggested.getByRole('textbox'), 'Is it');
+    await user.click(suggested.getByRole('button', { name: 'Edit' }));
+    await user.type(suggested.getByRole('textbox', { name: 'Comment text' }), ' Mine.');
+    await user.click(await entry(/a\.go/));
+    const other = within(await block(/^Comment in your review/));
+    expect(screen.queryByRole('group', { name: /^Suggested comment/ })).toBeNull();
+    expect(await entry(/retry\.go/)).toHaveTextContent('Not saved');
+    expect(screen.getByRole('button', { name: 'Submit review…' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await user.click(other.getByRole('button', { name: 'Edit' }));
+    await user.click(await entry(/retry\.go/));
+    const back = within(await block(/^Suggested comment/));
+    expect(back.getByRole('textbox', { name: /^Discuss/ })).toHaveValue('Is it');
+    expect(back.getByRole('textbox', { name: 'Comment text' })).toHaveValue('Old. Mine.');
+    await user.click(back.getByRole('button', { name: 'Add to review' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 2,
+      action: 'edit',
+      body: 'Old. Mine.',
+      replaces: 'Old.',
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Submit review…' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    );
+  });
+
+  it('keeps a field open that came back when the owner takes the change back', async () => {
+    const files = [changeFile({ path: 'a.go' }), changeFile()];
+    const { user } = show(
+      reviewView({
+        workspace: workspace({
+          diff: [diffFile({ path: 'a.go' }), diffFile()],
+          changes: [{ ...workspace().changes[0]!, files }],
+        }),
+        comments: [reviewComment({ body: 'Old.' }), reviewComment({ id: 3, path: 'a.go' })],
+      }),
+    );
+    const field = () => screen.getByRole('textbox', { name: 'Comment text' });
+    await user.click(await entry(/retry\.go/));
+    await user.click(
+      within(await block(/^Comment in your review/)).getByRole('button', { name: 'Edit' }),
+    );
+    await user.type(field(), '!');
+    await user.click(await entry(/a\.go/));
+    await user.click(
+      within(await block(/^Comment in your review/)).getByRole('button', { name: 'Edit' }),
+    );
+    await user.click(await entry(/retry\.go/));
+    await user.type(field(), '{Backspace}');
+    expect(field()).toHaveValue('Old.');
+  });
+
+  it('does not offer a private message again that went out while another file opened', async () => {
+    const files = [changeFile({ path: 'a.go' }), changeFile()];
+    const answer = Promise.withResolvers<ReturnType<typeof thread>>();
+    const { user } = show(
+      reviewView({
+        workspace: workspace({
+          diff: [diffFile({ path: 'a.go' }), diffFile()],
+          changes: [{ ...workspace().changes[0]!, files }],
+        }),
+        comments: [suggestion(), reviewComment({ id: 3, path: 'a.go' })],
+      }),
+      { 'threads.create': () => answer.promise },
+    );
+    await user.click(await entry(/retry\.go/));
+    const chat = within(await block(/^Suggested comment/)).getByRole('textbox');
+    await user.type(chat, 'Is it?{Enter}');
+    await user.click(await entry(/a\.go/));
+    await act(async () => answer.resolve(thread()));
+    await user.click(await entry(/retry\.go/));
+    expect(within(await block(/^Suggested comment/)).getByRole('textbox')).toHaveValue('');
+  });
+
   it('goes through the suggestions, the overall comment first', async () => {
     const { user } = show(
       reviewView({
@@ -221,6 +313,13 @@ describe('the list of the new review', () => {
     await user.click(dialog.getByRole('button', { name: 'Discard' }));
     expect(request).toHaveBeenCalledWith('reviews.discard', { sessionId: 's1' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('says to restart a daemon that cannot discard a review', async () => {
+    const { discards: _none, ...older } = reviewView({ comments: [reviewComment()] });
+    show(older);
+    expect(await list()).toHaveTextContent('This version of the daemon cannot discard a review.');
+    expect(screen.queryByRole('button', { name: 'Discard review' })).toBeNull();
   });
 
   it('offers nothing to discard while nothing is written', async () => {
@@ -635,6 +734,58 @@ describe('the overall comment', () => {
     await waitFor(() =>
       expect(within(section).getByRole('group', { name: /^Suggested/ })).toHaveFocus(),
     );
+  });
+
+  describe('that the owner discussed before a decision', () => {
+    const discussed = {
+      body: 'One concern.',
+      previous: { body: 'Two concerns.', by: 'agent' as const },
+      event: 'comment' as const,
+      by: 'agent' as const,
+      at: 1,
+      head: 'older',
+      base,
+      proposed: true as const,
+    };
+    const set = { sessionId: 's1', replaces: 'One concern.' };
+
+    it.each([
+      ['Add to review', { body: 'One concern.', head: 'older', base }],
+      ['Reject', { body: '', head, base }],
+      ['Restore the old text', { body: 'Two concerns.', head: 'older', base, proposed: true }],
+    ])('stays a suggestion until %s', async (name, sent) => {
+      const { user, request } = show(reviewView({ overall: discussed }), setOverall);
+      const section = within(await openOverall(user));
+      expect(section.getByRole('group', { name: 'Suggested overall comment' })).toBeVisible();
+      expect(bar('Submit the review')).toHaveTextContent(
+        'Nothing to send yet. 1 suggestion to decide.',
+      );
+      await user.click(section.getByRole('button', { name }));
+      expect(request).toHaveBeenCalledWith('reviews.setOverall', { ...set, ...sent });
+    });
+
+    it('joins the review with the text that the owner gives it', async () => {
+      const { user, request } = show(reviewView({ overall: discussed }), setOverall);
+      const section = within(await openOverall(user));
+      await user.click(section.getByRole('button', { name: 'Edit' }));
+      await user.type(section.getByRole('textbox', { name: 'Overall comment' }), ' Mine.');
+      await user.click(section.getByRole('button', { name: 'Add to review' }));
+      const sent = { body: 'One concern. Mine.', head, base };
+      expect(request).toHaveBeenCalledWith('reviews.setOverall', { ...set, ...sent });
+    });
+
+    it('stands beside a newer text of the agent', async () => {
+      const { user, request } = show(
+        reviewView({ overall: discussed, proposedReview: proposal('All good.', 8) }),
+        { 'reviews.useProposedOverall': () => null },
+      );
+      const section = within(await openOverall(user));
+      expect(section.getByRole('group', { name: 'Suggested overall comment' })).toHaveTextContent(
+        'One concern.',
+      );
+      await user.click(section.getByRole('button', { name: 'Use this text' }));
+      expect(request).toHaveBeenCalledWith('reviews.useProposedOverall', { ...set, proposal: 8 });
+    });
   });
 
   it('sends no waiting text of the agent in place of one that the owner removed', async () => {

@@ -429,6 +429,7 @@ export class ReviewSessionService {
       proposedReview: this.proposedNow(review),
       overall: review.overall,
       discussions: true,
+      discards: true,
       suggestions: this.sessions.agentRunning(sessionId)
         ? review.suggestions
         : stoppedRequest(review.suggestions),
@@ -455,6 +456,7 @@ export class ReviewSessionService {
     base,
     proposal,
     replaces,
+    proposed,
   }: ParamsOf<'reviews.setOverall'>): Promise<ResultOf<'reviews.setOverall'>> {
     return this.inTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
@@ -464,8 +466,8 @@ export class ReviewSessionService {
       if (review.overall || !review.proposedReview || proposal === undefined)
         checkReplaces(replaces, review.overall?.body ?? '');
       const at = { head: head ?? review.head, base: base ?? review.base };
-      const previous = review.overall?.previous;
-      const by = previous?.body === text ? previous.by : 'you';
+      const known = [review.overall, review.overall?.previous].find((each) => each?.body === text);
+      const by = known?.by ?? 'you';
       const before = changed ? review.proposedReview : review.overall;
       // A verdict on another diff does not carry over to this text.
       const event = before?.head === at.head && before.base === at.base ? before.event : null;
@@ -473,7 +475,18 @@ export class ReviewSessionService {
       const waits = !changed && this.proposedNow(review) !== null;
       this.store.updateReview(sessionId, {
         overall:
-          text === null && !waits ? null : { body: text ?? '', event, by, at: Date.now(), ...at },
+          text === null && !waits
+            ? null
+            : {
+                body: text ?? '',
+                event,
+                by,
+                at: Date.now(),
+                ...at,
+                ...(proposed && text !== null && review.overall?.proposed
+                  ? { proposed: true as const }
+                  : {}),
+              },
         ...(changed ? { proposedReview: null } : {}),
       });
       this.notifier.changed('reviews', sessionId);
@@ -547,7 +560,9 @@ export class ReviewSessionService {
     const comments = this.store
       .reviewComments(sessionId)
       .filter((comment) => comment.state === 'proposed' && !comment.outdated).length;
-    const overall = !review.overall?.body && this.proposedNow(review) !== null;
+    const overall = review.overall?.body
+      ? review.overall.proposed
+      : this.proposedNow(review) !== null;
     return comments + (overall ? 1 : 0);
   }
 
@@ -683,7 +698,9 @@ export class ReviewSessionService {
       return `${
         line
           ? 'Updated the comment. The owner accepts it before it goes out.'
-          : 'Updated the overall comment.'
+          : overall?.proposed
+            ? 'Updated the overall comment. The owner adds it to the review before it goes out.'
+            : 'Updated the overall comment.'
       } Its text_id is now ${textId(text)}.`;
     });
   }

@@ -1101,6 +1101,21 @@ describe('ReviewView comments on code that changed', () => {
     expect(within(list).getByRole('button', { name: 'Add to review' })).toBeInTheDocument();
   });
 
+  it('gives back a rejected comment whose file left the diff', async () => {
+    const { request } = bridge(
+      reviewView({
+        comments: [reviewComment({ id: 5, path: 'gone.go', state: 'rejected', origin: 'agent' })],
+      }),
+      { 'reviews.updateComment': () => null },
+    );
+    show();
+    await userEvent.setup().click(within(await region()).getByRole('button', { name: 'Undo' }));
+    expect(request).toHaveBeenCalledWith(
+      'reviews.updateComment',
+      expect.objectContaining({ id: 5, action: 'undo' }),
+    );
+  });
+
   it('lists a draft reply whose thread on GitHub is gone', async () => {
     bridge(reviewView({ comments: [reviewComment({ replyTo: 'PRRT_gone', body: 'Agreed.' })] }));
     show();

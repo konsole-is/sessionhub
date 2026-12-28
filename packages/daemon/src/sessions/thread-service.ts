@@ -266,7 +266,7 @@ export class ThreadService {
         // A push removes a proposed overall comment. One that the owner discusses stays.
         const { body, event, at, head, base } = proposed;
         this.store.updateReview(sessionId, {
-          overall: { body, event, by: 'agent', at, head, base },
+          overall: { body, event, by: 'agent', at, head, base, proposed: true },
           proposedReview: null,
         });
         return { ...place, text: body, by: 'agent' as const };

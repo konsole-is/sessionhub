@@ -567,7 +567,8 @@ export interface Methods {
    * are those of the `ReviewView` that the owner wrote the text at, and the pinned ones without
    * them. When `replaces` is given, fails with the code `outdated` if it is not the overall comment
    * now, empty for none. With `proposal`, it has no effect while a proposal waits and
-   * `ReviewView.overall` is null.
+   * `ReviewView.overall` is null. A save puts a proposed overall comment into the review. With
+   * `proposed`, it stays a proposal.
    */
   'reviews.setOverall': {
     params: {
@@ -577,6 +578,7 @@ export interface Methods {
       base?: string;
       proposal?: number;
       replaces?: string;
+      proposed?: true;
     };
     result: null;
   };

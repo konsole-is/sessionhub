@@ -3,6 +3,7 @@ import type {
   HostComment,
   HostReview,
   HostReviewThread,
+  ProposedReview,
   ReviewAdvice,
   ReviewConcern,
   ReviewComment,
@@ -19,7 +20,8 @@ export const sendable = (view: ReviewView) =>
 
 /** The overall comment that the next Submit sends, or null when there is none to send. */
 export function overallOf(view: ReviewView): ReviewOverall | null {
-  if (view.overall !== undefined) return view.overall?.body ? view.overall : null;
+  if (view.overall !== undefined)
+    return view.overall?.body && !view.overall.proposed ? view.overall : null;
   // An older daemon cannot take a decision on the proposed text, and it always goes out.
   const proposed = view.proposedReview;
   if (!proposed) return null;
@@ -28,8 +30,10 @@ export function overallOf(view: ReviewView): ReviewOverall | null {
 }
 
 /** The overall comment that the agent suggests, while the review has none. */
-export const suggestedOverall = (view: ReviewView) =>
-  overallOf(view) ? null : (view.proposedReview ?? null);
+export function suggestedOverall(view: ReviewView): ReviewOverall | ProposedReview | null {
+  if (overallOf(view)) return null;
+  return view.overall?.proposed ? view.overall : (view.proposedReview ?? null);
+}
 
 /** A part of the review in progress: the overall comment, or the comment with that id. */
 export type DraftEntry = 'overall' | number;
@@ -50,10 +54,15 @@ export function nextToDecide(view: ReviewView, current: DraftEntry | null): Draf
   return [...order.slice(from), ...order.slice(0, from)].find((entry) => waiting.has(entry));
 }
 
+/** The suggestions that a Submit takes out of the review: also the outdated ones. */
+export const droppedCount = (view: ReviewView) =>
+  (suggestedOverall(view) ? 1 : 0) +
+  view.comments.filter(({ state }) => state === 'proposed').length;
+
 /** True while the review has a text that did not go out. */
 export const isUnsent = (view: ReviewView) =>
   !!overallOf(view) ||
-  !!view.proposedReview ||
+  !!suggestedOverall(view) ||
   view.comments.some(({ state }) => state === 'draft' || state === 'proposed');
 
 /** True when `text` was written about the diff that `view` shows. */
@@ -65,7 +74,9 @@ export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | '
  * rejection that arrived since `sent` stays.
  */
 export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {
-  const dropped = sent.comments.filter(({ state }) => state === 'rejected' || state === 'proposed');
+  const dropped = sent.comments.filter(
+    ({ state }) => state === 'rejected' || (state === 'proposed' && sent.discards),
+  );
   const gone = new Set([...sendable(sent), ...dropped].map((comment) => comment.id));
   return {
     ...now,

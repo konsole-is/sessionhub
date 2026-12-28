@@ -1,5 +1,5 @@
 import { use, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { HostReviewThread, ReviewEntry, ReviewView as View } from '@sessionhub/protocol';
+import type { ReviewEntry, ReviewView as View } from '@sessionhub/protocol';
 import { useReview } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useParts } from '../../keys/useParts.ts';
@@ -32,7 +32,12 @@ import concernStyles from './Concerns.module.css';
 type Page = 'concerns' | 'sent' | 'others';
 
 /** What another part of the app can open in the Reviews tab. */
-export type ReviewsPage = ReviewEntry | { kind: 'concerns'; ids?: string[] };
+export type ReviewsPage =
+  | (ReviewEntry & {
+      /** The id of the comment that the owner asked for. */
+      comment?: string;
+    })
+  | { kind: 'concerns'; ids?: string[] };
 
 const tabs = [
   ['concerns', 'Your concerns'],
@@ -57,16 +62,15 @@ function pageOf(view: View, entry: ReviewsPage): { page: Page; open: string[] } 
   if (entry.kind === 'concerns') return { page: 'concerns', open: entry.ids ?? [] };
   // An older daemon sends no concerns, so the threads of the owner show with the other ones.
   if (!view.concerns) return { page: 'others', open: [] };
-  const isNew = ({ thread }: { thread: HostReviewThread }) => newInThread(view, thread).length > 0;
   if (entry.kind === 'others') {
     // The host lists only the newest reviews, so an answer to an older one has no other entry.
-    const answered = newFromOthers(view).length > 0 ? [] : concernThreads(view).filter(isNew);
-    return answered.length > 0
-      ? { page: 'concerns', open: answered.map(({ concern }) => concern.id) }
-      : { page: 'others', open: [] };
+    const asked = concernThreads(view).find(({ thread }) =>
+      thread.comments.some(({ id }) => id === entry.comment),
+    );
+    return asked ? { page: 'concerns', open: [asked.concern.id] } : { page: 'others', open: [] };
   }
   const threads = concernThreads(view).filter(({ thread }) => thread.reviewId === entry.id);
-  const fresh = threads.filter(isNew);
+  const fresh = threads.filter(({ thread }) => newInThread(view, thread).length > 0);
   const due =
     fresh.length > 0 ? fresh : threads.filter(({ concern }) => concern.group === 'needs_you');
   return due.length > 0

@@ -49,6 +49,7 @@ import {
 import { ReviewContext, useReviewState, type ReviewState } from './reviewState.ts';
 import { ReviewHeader } from './ReviewHeader.tsx';
 import { HostThreadBlock, hostThreadElementId } from './HostThread.tsx';
+import { editName, useKeptTexts } from './keptTexts.ts';
 import { NewReviewList } from './NewReviewList.tsx';
 import { OverallPage } from './OverallPage.tsx';
 import {
@@ -420,6 +421,11 @@ export function ReviewView({
   const [testPath, setTestPath] = useState<string | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [editing, setEditing] = useState<number | null>(null);
+  const texts = useKeptTexts();
+  useUnsavedField(
+    sessionId,
+    !!view?.comments.some(({ id, state }) => state !== 'rejected' && texts.names.has(editName(id))),
+  );
   const [changedOnly, setChangedOnly] = useState(false);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
@@ -567,9 +573,10 @@ export function ReviewView({
             setEditing,
             agent,
             openThreads,
+            texts,
           }
         : null,
-    [view, editing, agent, openThreads],
+    [view, editing, agent, openThreads, texts],
   );
 
   const look: ThreadLook | null = useMemo(
