@@ -74,27 +74,28 @@ async function containedHere(
   const tips = new Set(
     (await tryGit(root, ['merge-base', '--independent', ...commits]))?.split('\n'),
   );
-  const containers = eligible.filter(({ head }) => tips.has(head));
   const bases = new Map<FolderAt, Promise<string | null>>();
   // The fetched base of a pull request can be newer than the refs of the repository, and its diff
   // leaves out the commits that this base has.
-  const shows = async (container: FolderAt, commit: string) => {
+  const shows = async (container: FolderAt, { head }: FolderAt) => {
     const from = container.mergesInto;
     if (!from) return true;
     if (!bases.has(container)) {
       const mirror = mirrors ? { mirrors, slug: from.slug } : null;
       bases.set(
         container,
-        resolveBase(container.root, from.branch, mirror).then((base) => base.commit),
+        resolveBase(container.root, from.branch, mirror).then(({ commit }) => commit),
       );
     }
     const start = await bases.get(container)!;
-    const common = start && (await tryGit(root, ['merge-base', commit, start]));
-    return !!common && common !== commit;
+    const left = start && (await tryGit(root, ['merge-base', head, start]));
+    if (!left) return false;
+    const own = await tryGit(root, ['merge-base', head, baseRef]);
+    return left === own || (!!own && (await tryGit(root, ['merge-base', left, own])) === left);
   };
   const limited = limiter(CONCURRENCY);
   const check = async (folder: FolderAt) => {
-    const candidates = containers.filter(
+    const candidates = eligible.filter(
       (other) =>
         other.head !== folder.head ||
         other.hasPullRequest ||
@@ -116,8 +117,7 @@ async function containedHere(
     );
     holding.sort((a, b) => Number(b.hasPullRequest) - Number(a.hasPullRequest));
     let container: FolderAt | undefined;
-    for (const other of holding)
-      if (!container && (await shows(other, folder.head))) container = other;
+    for (const other of holding) if (!container && (await shows(other, folder))) container = other;
     if (!container) return;
     const clean = await uncommittedFilesOrFail(folder.root).then(
       (files) => files.length === 0,
@@ -127,5 +127,11 @@ async function containedHere(
     contained.set(folder.root, container.root);
   };
   await Promise.all(folders.map((folder) => limited(() => check(folder))));
+  // A folder that is contained itself shows under the shared heading, so name the one that contains it.
+  for (const [folder, container] of contained) {
+    let last = container;
+    while (contained.has(last)) last = contained.get(last)!;
+    contained.set(folder, last);
+  }
   return contained;
 }

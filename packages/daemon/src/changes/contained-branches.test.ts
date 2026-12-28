@@ -21,7 +21,15 @@ function setup() {
     hasPullRequest: true,
     mergesInto: { branch, slug: 'acme/widgets' },
   });
-  return { home, dir, git, add, pullRequest };
+  /** The mirrors after a fetch that found main of acme/widgets at `commit`. */
+  const fetchedMain = (commit: string) => {
+    const mirrors = join(home, `mirrors-${commit}`);
+    const mirror = join(mirrors, 'acme', 'widgets.git');
+    git(home, 'clone', '-q', '--bare', dir, mirror);
+    git(mirror, 'update-ref', 'refs/remotes/origin/main', commit);
+    return mirrors;
+  };
+  return { dir, add, pullRequest, fetchedMain };
 }
 
 describe('containedBranches', () => {
@@ -32,6 +40,19 @@ describe('containedBranches', () => {
     const other = add('other');
     expect(await containedBranches([part, whole, other])).toEqual(
       new Map([[part.root, whole.root]]),
+    );
+  });
+
+  it('names the last branch of a chain for every branch below it', async () => {
+    const { add } = setup();
+    const part = add('part');
+    const middle = add('middle', 'part');
+    const whole = add('whole', 'middle');
+    expect(await containedBranches([part, middle, whole])).toEqual(
+      new Map([
+        [part.root, whole.root],
+        [middle.root, whole.root],
+      ]),
     );
   });
 
@@ -85,16 +106,24 @@ describe('containedBranches', () => {
   });
 
   it('leaves out a folder whose commits the fetched base of the pull request already has', async () => {
-    const { home, dir, git, add, pullRequest } = setup();
-    const part = add('part');
+    const { add, pullRequest, fetchedMain } = setup();
+    const part = add('part', 'main', 2);
     const whole = add('whole', 'part', 1, pullRequest());
-    const mirrors = join(home, 'mirrors');
-    const mirror = join(mirrors, 'acme', 'widgets.git');
-    git(home, 'clone', '-q', '--bare', dir, mirror);
-    git(mirror, 'update-ref', 'refs/remotes/origin/main', 'main');
-    expect((await containedBranches([part, whole], mirrors)).get(part.root)).toBe(whole.root);
-    git(mirror, 'update-ref', 'refs/remotes/origin/main', 'part');
-    expect(await containedBranches([part, whole], mirrors)).toEqual(new Map());
+    const before = fetchedMain('main');
+    expect((await containedBranches([part, whole], before)).get(part.root)).toBe(whole.root);
+    // The pull request then shows only the second commit of the folder.
+    expect(await containedBranches([part, whole], fetchedMain('part~1'))).toEqual(new Map());
+    expect(await containedBranches([part, whole], fetchedMain('part'))).toEqual(new Map());
+  });
+
+  it('names a branch below a pull request that does not show the commits', async () => {
+    const { add, pullRequest, fetchedMain } = setup();
+    const part = add('part');
+    const middle = add('middle', 'part');
+    const whole = add('whole', 'middle', 1, pullRequest());
+    expect(await containedBranches([part, middle, whole], fetchedMain('middle'))).toEqual(
+      new Map([[part.root, middle.root]]),
+    );
   });
 
   it('compares the folders of each repository on their own', async () => {
