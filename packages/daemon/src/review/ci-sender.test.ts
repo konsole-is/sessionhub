@@ -592,6 +592,20 @@ describe('CiSender', () => {
     expect(typed()).toBe('');
   });
 
+  it('sends no message from before a change of the approvals', async () => {
+    const { sessions, sender, settle, activity, store } = await setup([5], wait);
+    await settle({ 5: approvedRead(0, 'REVIEW_REQUIRED') });
+    await settle({ 5: approvedRead(2, 'REVIEW_REQUIRED') });
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(false);
+    await sender.run();
+    const { ready } = deliver.mock.calls[0]![2]!;
+    expect(ready!()).toBe(true);
+    await settle({ 5: approvedRead(1, 'REVIEW_REQUIRED') });
+    expect(ready!()).toBe(false);
+    expect(store.toldReview(key(5))).toEqual({ approvalIds: [], approved: false });
+    expect(activity().join()).not.toContain('Told the agent');
+  });
+
   it('tells only of the merge when the pull request merges after an approval', async () => {
     const { store, sender, settle, typed } = await setup([5], { state: 'working' });
     await settle({ 5: approvedRead(0) });

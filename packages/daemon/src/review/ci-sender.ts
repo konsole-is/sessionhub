@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import {
   AUTO_FIX_MESSAGE_LIMIT,
@@ -247,10 +248,7 @@ export class CiSender {
           all.every(
             (entry) =>
               this.newsDelivery(entry) === 'send' &&
-              current.some(
-                ({ key, event, sessionId: owner }) =>
-                  key === entry.key && event === entry.event && owner === sessionId,
-              ),
+              current.some((now) => isDeepStrictEqual(now, entry)),
           ) && message() === text
         );
       };
