@@ -93,8 +93,8 @@ async function boot() {
 afterEach(async () => {
   rpc.close();
   await daemon.stop();
-  rmSync(paths.runtimeDir, { force: true, recursive: true });
-  rmSync(home, { force: true, recursive: true });
+  for (const path of [paths.runtimeDir, home])
+    rmSync(path, { force: true, recursive: true, maxRetries: 10 });
 });
 
 async function start() {
