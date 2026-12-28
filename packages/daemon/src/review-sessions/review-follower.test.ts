@@ -200,6 +200,54 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(sends()).toHaveLength(2);
     });
 
+    it('tells at the first read what the author did since the review, and waits after a push', async () => {
+      const head = { headRefOid: push({ 'changed.txt': 'one\ntwo lower\nthree\n' }) };
+      const threads = [thread('T_1', [asked()])];
+      await poll(threads, head);
+      expect(sends()).toEqual([]);
+      const said = comment('c', author, 'All of it is fixed.');
+      await poll(threads, { ...head, comments: { totalCount: 1, nodes: [said] } });
+      expect(sends()).toHaveLength(1);
+      expect(sends()[0]).toContain('This is the first message about it.');
+      expect(sends()[0]).toContain('New commits arrived');
+      expect(sends()[0]).toContain(`${author}: All of it is fixed.`);
+    });
+
+    it('goes out once when two reads end at the same time', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      vi.mocked(env.daemon.sessions.deliverToAgent).mockResolvedValueOnce(false);
+      await poll([thread('T_1', [q, a])]);
+      expect(sends()).toHaveLength(1);
+      const { reviewFollower } = env.daemon;
+      await Promise.all([reviewFollower.tell(session.id), reviewFollower.tell(session.id)]);
+      expect(sends()).toHaveLength(2);
+    });
+
+    it('comes when the author resolves a thread again that the owner reopened', async () => {
+      const q = asked();
+      const resolved = [thread('T_1', [q], author)];
+      await poll([thread('T_1', [q])]);
+      await poll(resolved);
+      await assess({ concerns: [decide('T_1')] });
+      await env.client.request('reviews.resolveThread', {
+        sessionId: session.id,
+        threadId: 'T_1',
+        resolved: false,
+      });
+      // The owner decides once more before the next read.
+      await env.client.request('reviews.settle', {
+        sessionId: session.id,
+        id: 'T_1',
+        settled: false,
+      });
+      await poll([thread('T_1', [q])]);
+      expect(sends()).toHaveLength(1);
+      await poll(resolved);
+      expect(sends()).toHaveLength(2);
+      expect(sends()[1]).toContain(`${author} resolved the thread T_1`);
+    });
+
     it('does not wait after a push that only merges the base branch', async () => {
       const { fork, git, dir, baseTip } = env.repo;
       const q = asked();
@@ -293,6 +341,15 @@ describe('following a pull request after the review of the owner', manyGitComman
       ]);
       await assess({ concerns: [decide('T_1', { fix })] });
       expect((await view()).concerns).toEqual([{ ...shown, group: 'settled', settledBy: 'agent' }]);
+    });
+
+    it('does not settle what the owner asked for after the message', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      await poll([thread('T_1', [q, a, comment('more', 'owner', 'Also in the test.')])]);
+      await assess({ concerns: [decide('T_1')] });
+      expect((await view()).concerns).toEqual([{ id: 'T_1', kind: 'thread', group: 'waiting' }]);
     });
 
     it('is gone after the next review of the owner', async () => {
@@ -410,6 +467,19 @@ describe('following a pull request after the review of the owner', manyGitComman
         'Move the retry to the queue.',
       );
       expect(record().following.points).toEqual([]);
+    });
+
+    it('does not settle a point that the owner answered after the message', async () => {
+      const { first, id } = await withPoint();
+      const answer = comment('IC_2', author, 'Done.');
+      await poll([], withComments(first, answer));
+      await env.client.request('reviews.reply', {
+        sessionId: session.id,
+        target: { kind: 'point', id },
+        body: 'Please add a test too.',
+      });
+      await assess({ concerns: [decide(id)] });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'waiting' }]);
     });
 
     it('needs a decision for its point after each comment of the author, which names what answers it', async () => {

@@ -37,6 +37,13 @@ describe('the reviews of the store', () => {
     expect(store.reviews()).toEqual([reviewRecord()]);
   });
 
+  it('reads a decision about a concern from before the time of it was stored', () => {
+    const store = storeWithReview();
+    const old = { group: 'waiting' as const, resolved: false, known: ['C1'] };
+    store.db.prepare('UPDATE reviews SET concern_marks = ?').run(JSON.stringify({ T1: old }));
+    expect(store.review('review-1')!.concernMarks).toEqual({ T1: { ...old, at: 0, code: '' } });
+  });
+
   it('has no review for a session without one', () => {
     const store = storeWithReview();
     store.insertSession(sessionRecord({ id: 'plain' }));

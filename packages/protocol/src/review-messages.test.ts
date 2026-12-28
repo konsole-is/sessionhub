@@ -200,6 +200,43 @@ describe('reviewFollowMessage', () => {
     expect(text).toContain('no other open concern');
   });
 
+  it('shortens long conversations, but leaves out no concern', () => {
+    const talk = Array.from({ length: 6 }, (_, index) => ({
+      author: 'owner',
+      body: `${index} ${'x'.repeat(3000)}`,
+    }));
+    const many = Array.from({ length: 12 }, (_, index) => ({
+      ...concern(`T_${index}`, ''),
+      comments: talk,
+    }));
+    const text = reviewFollowMessage(follow({ concerns: many }), 'Be strict.');
+    expect(text.length).toBeLessThanOrEqual(8000);
+    for (const { id } of many) expect(text).toContain(`${id} · src/retry.ts:19`);
+    expect(text).toMatch(/more comments, read them on the host/);
+    expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('counts what does not fit, and keeps the start and the instructions', () => {
+    const count = 200;
+    const text = reviewFollowMessage(
+      follow({
+        events: Array.from({ length: count }, (_, index) => `mona answered in T_${index}.`),
+        concerns: Array.from({ length: count }, (_, index) => concern(`T_${index}`, 'Slow.')),
+        comments: Array.from({ length: count }, (_, index) => ({
+          id: `IC_${index}`,
+          author: 'mona',
+          body: 'y'.repeat(90),
+        })),
+      }),
+      'Be strict.',
+    );
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text).toContain('T_0 · src/retry.ts:19');
+    expect(text).toMatch(/and \d+ more concerns/);
+    expect(text).toContain(`Give it head ${'a'.repeat(40)}`);
+    expect(text).toMatch(/Be strict\.$/);
+  });
+
   it('says that the owner has no open concern', () => {
     expect(reviewFollowMessage(follow({ concerns: [] }), '')).toContain('no open concern');
   });

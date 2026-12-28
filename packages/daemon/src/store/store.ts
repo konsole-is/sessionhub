@@ -337,7 +337,13 @@ function toReview(row: Row): ReviewRecord {
     overall: json<ReviewOverall | null>(row.overall, null),
     suggestions: json<SuggestionRequest | null>(row.suggestions, null),
     endedAt: (row.ended_at as number | null) ?? null,
-    concernMarks: json<ConcernMarks>(row.concern_marks, {}),
+    concernMarks: Object.fromEntries(
+      Object.entries(json<ConcernMarks>(row.concern_marks, {})).map(([id, mark]) => [
+        id,
+        // Older versions did not store these.
+        { ...mark, at: mark.at ?? 0, code: mark.code ?? '' },
+      ]),
+    ),
     following: { ...NOT_FOLLOWED, ...json<Partial<Following>>(row.following, {}) },
     createdAt: row.created_at as number,
   };
