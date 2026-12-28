@@ -1250,7 +1250,7 @@ export class SessionService {
   private async detectWrappedGemini(sessionIds: Iterable<string>) {
     const jobs = [];
     for (const id of sessionIds) {
-      if (this.store.value(geminiKey(id)) !== 'custom') continue;
+      if (this.store.value(geminiKey(id)) === 'active') continue;
       const terminal = this.agentTerminal(id);
       if (!terminal) continue;
       if (this.agyInForeground(terminal.id)) {
@@ -1324,7 +1324,7 @@ export class SessionService {
     const scanned = Promise.withResolvers<StopScan>();
     this.closing.set(sessionId, scanned.promise);
     try {
-      if (!native && session.agent === 'gemini' && reason === 'Stopped') {
+      if (!native && reason === 'Stopped') {
         await this.detectWrappedGemini([sessionId]);
         native = this.geminiConversation(session);
       }
@@ -3644,9 +3644,10 @@ export class SessionService {
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
       if (launched && !launch.gemini) {
-        if (isAgyCommand(launch.command, this.shellName()))
-          this.store.setValue(geminiKey(session.id), 'active');
-        else if (session.agent === 'gemini') this.store.setValue(geminiKey(session.id), 'custom');
+        this.store.setValue(
+          geminiKey(session.id),
+          isAgyCommand(launch.command, this.shellName()) ? 'active' : 'custom',
+        );
       }
       this.startDeadline.signal.throwIfAborted();
       if (

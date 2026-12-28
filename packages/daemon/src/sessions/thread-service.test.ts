@@ -101,6 +101,7 @@ function setup(
     store.insertTerminal({ id: `term-${id}`, sessionId: id, kind: 'agent', title: '', cwd });
   }
   const host = new FakeHost();
+  let child = 'claude';
   const notifier = quietNotifier();
   const config = () => defaultConfig();
   const sessionService = new SessionService({
@@ -108,7 +109,7 @@ function setup(
     readProcesses: async () => [
       { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
       { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'wrapper' },
-      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'agy' },
+      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: child },
     ],
     host: host as unknown as TerminalHost,
     notifier,
@@ -184,6 +185,10 @@ function setup(
   return {
     store,
     host,
+    runAgyWrapper(id: string) {
+      child = 'agy';
+      sessionService['launches'].set('term-' + id, { command: 'wrapper', hasMessageRule: false });
+    },
     notifier,
     sessionService,
     threads,
@@ -268,10 +273,18 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(store.threadsOf('A')).toEqual([]);
   });
 
-  it('leaves no new thread when a live process check finds an indirect agy launch', async () => {
-    const { threads, reopen, host, store, sessionService } = setup([{ id: 'A' }], []);
+  it('keeps the terminal open if Stop finds a live agy job without a saved marker', async () => {
+    const { sessionService, reopen, host, runAgyWrapper } = setup([{ id: 'A' }], []);
     reopen('A');
-    sessionService['launches'].set('term-A', { command: 'wrapper', hasMessageRule: false });
+    runAgyWrapper('A');
+    await expect(sessionService.stop('A')).rejects.toThrow(/Antigravity/);
+    expect(host.isAlive('term-A')).toBe(true);
+  });
+
+  it('leaves no new thread when a live process check finds an indirect agy launch', async () => {
+    const { threads, reopen, host, store, runAgyWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
     await expect(
       threads.create({
         sessionId: 'A',
@@ -289,12 +302,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
   it.each(['reply', 'discussion', 'fix'])(
     'keeps the existing thread intact on late %s refusal',
     async (mode) => {
-      const { threads, copyOf, reopen, host, store, sessionService } = withItem(
+      const { threads, copyOf, reopen, host, store, runAgyWrapper } = withItem(
         [{ id: 'A' }],
         ['A'],
       );
       reopen('A');
-      sessionService['launches'].set('term-A', { command: 'wrapper', hasMessageRule: false });
+      runAgyWrapper('A');
       const id = copyOf['A']!;
       const before = store.getThread(id);
       const request =
@@ -1414,9 +1427,9 @@ describe('ThreadService.ask from the Git tab', () => {
     it.each([false, true])(
       'restores the prior discussion on private refusal (open=%s)',
       async (open) => {
-        const { store, threads, copyOf, sessionService, started, ack, reviews } = delayedInbox();
+        const { store, threads, copyOf, runAgyWrapper, started, ack, reviews } = delayedInbox();
         if (open) store.openDiscussion(KEY, 'T1', 42);
-        sessionService['launches'].set('term-A', { command: 'wrapper', hasMessageRule: false });
+        runAgyWrapper('A');
         const request = threads.reply(copyOf['A']!, 'Why?');
         await started;
         expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
@@ -1430,7 +1443,7 @@ describe('ThreadService.ask from the Git tab', () => {
     it.each([false, true])(
       'shares the guard across sessions until both finish (first accepted=%s)',
       async (accepted) => {
-        const { threads, store, sessionService, reopen, copyOf, reviews } = withItem(
+        const { threads, store, sessionService, reopen, copyOf, reviews, runAgyWrapper } = withItem(
           [{ id: 'A' }, { id: 'B' }],
           ['A', 'B'],
         );
@@ -1438,10 +1451,7 @@ describe('ThreadService.ask from the Git tab', () => {
           reopen(id);
           const started = Promise.withResolvers<void>();
           const ack = Promise.withResolvers<boolean>();
-          sessionService['launches'].set('term-' + id, {
-            command: 'wrapper',
-            hasMessageRule: false,
-          });
+          runAgyWrapper(id);
           sessionService.setInbox(id, {
             open: async () => ({
               send: () => {
@@ -1481,10 +1491,7 @@ describe('ThreadService.ask from the Git tab', () => {
       try {
         const { id } = await request;
         restored.reopen('A');
-        restored.sessionService['launches'].set('term-A', {
-          command: 'wrapper',
-          hasMessageRule: false,
-        });
+        restored.runAgyWrapper('A');
         restored.sessionService.setInbox('A', {
           open: async () => ({ send: async () => false, close: vi.fn() }),
         });
@@ -1787,8 +1794,8 @@ describe('ThreadService.ask from the Git tab', () => {
     });
 
     it('drops public routing on inbox refusal when typing is blocked', async () => {
-      const { started, ack, send, id, threads, sessionService, operations, reviews } = handoff();
-      sessionService['launches'].set('term-A', { command: 'wrapper', hasMessageRule: false });
+      const { started, ack, send, id, threads, runAgyWrapper, operations, reviews } = handoff();
+      runAgyWrapper('A');
       const request = send();
       await started;
       ack.resolve(false);

@@ -1050,17 +1050,20 @@ describe('starting agents and typing to them', () => {
       );
 
       it.runIf(process.platform === 'linux').each([
-        ['stop', 'exec agy --server'],
-        ['archive', 'agy --server\nexit 0'],
-        ['restart', 'agy --server\nexit 0'],
+        ['gemini', 'stop', 'exec agy --server'],
+        ['gemini', 'archive', 'agy --server\nexit 0'],
+        ['gemini', 'restart', 'agy --server\nexit 0'],
+        ['work', 'stop', 'exec agy --server'],
+        ['work', 'archive', 'agy --server\nexit 0'],
+        ['work', 'restart', 'agy --server\nexit 0'],
       ])(
-        'protects a Gemini worktree when a wrapper starts agy before %s',
-        async (first, script) => {
+        'protects the worktree for profile %s when a wrapper starts agy before %s',
+        async (profile, first, script) => {
           await useGeminiWorktree();
           writeProgram(home, 'agy', 'echo indirect-ready\nread -r line');
           writeProgram(home, 'start-custom', script);
-          await setConfig({ agents: { gemini: { command: 'start-custom', resume: null } } });
-          const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+          await setConfig({ agents: { [profile]: { command: 'start-custom', resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent: profile });
           expect(cwd).not.toBe(repo);
           const [agent] = daemon.sessions.terminals(id);
           await waitFor(() => daemon.host.buffer(agent!.id).includes('indirect-ready'));
