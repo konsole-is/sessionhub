@@ -1,29 +1,33 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { RpcError, type ReviewComment, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys, useFile } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
-import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { Icon } from '../../components/Icon.tsx';
 import { DraftSpeech } from '../speech/DraftSpeech.tsx';
 import { HostThreadBlock } from './HostThread.tsx';
-import { Discussion, DiscussButton, UpdatedNote } from './Discussion.tsx';
+import { DraftThread } from './DraftThread.tsx';
+import { UpdatedNote } from './Discussion.tsx';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { useUnsavedField } from './unsaved.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { splitLines } from '../changes/rows.ts';
 import { rangeLabel } from '../changes/ThreadBlock.tsx';
-import changes from '../changes/Changes.module.css';
 import styles from './ReviewView.module.css';
 
-/** The comments of the review that show under their lines: no rejected, sent or reply ones. */
+/**
+ * The comments of the review that show under their lines: no sent or reply ones. An older daemon,
+ * which sends no overall comment, cannot take a rejection back, so a rejected one does not show.
+ */
 export const lineComments = (view: ReviewView) =>
   view.comments.filter(
-    (comment) =>
-      comment.replyTo === null && (comment.state === 'draft' || comment.state === 'proposed'),
+    ({ replyTo, state }) =>
+      replyTo === null &&
+      (state === 'draft' ||
+        state === 'proposed' ||
+        (state === 'rejected' && view.overall !== undefined)),
   );
 
 /**
@@ -34,14 +38,19 @@ export function EditField({
   label,
   value,
   saveLabel = 'Save',
-  allowEmpty = false,
+  placeholder,
+  cancelable = true,
+  onDirty,
   onSave,
   onClose,
 }: {
   label: string;
   value: string;
   saveLabel?: string;
-  allowEmpty?: boolean;
+  placeholder?: string;
+  cancelable?: boolean;
+  /** Called when the field starts or stops to hold a text that is not saved. */
+  onDirty?: (dirty: boolean) => void;
   /** `replaces` is the newest text that the owner saw. */
   onSave: (body: string, replaces: string) => Promise<unknown>;
   /** Called after a save, and on Cancel. */
@@ -59,8 +68,10 @@ export function EditField({
   const field = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const { view } = useReviewState();
-  useUnsavedField(view.sessionId, save.busy || dictating || body !== start);
-  const blocked = save.busy || dictating || (!allowEmpty && body.trim() === '');
+  const dirty = save.busy || dictating || body !== start;
+  useUnsavedField(view.sessionId, dirty);
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
+  const blocked = save.busy || dictating || body.trim() === '';
   const close = () => {
     focusBlock(root.current);
     onClose();
@@ -82,6 +93,7 @@ export function EditField({
         aria-label={label}
         autoFocus
         rows={3}
+        placeholder={placeholder}
         value={body}
         readOnly={save.busy}
         onChange={(event) => setBody(event.target.value)}
@@ -98,14 +110,16 @@ export function EditField({
         >
           {saveLabel}
         </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-disabled={save.busy}
-          onClick={() => !save.busy && close()}
-        >
-          Cancel
-        </Button>
+        {cancelable && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-disabled={save.busy}
+            onClick={() => !save.busy && close()}
+          >
+            Cancel
+          </Button>
+        )}
         <span className={styles.end} />
         <DraftSpeech
           field={field}
@@ -156,109 +170,89 @@ export function useUpdateComment(sessionId: string) {
   };
 }
 
-/** The text of a suggestion or of a comment in the review, with the actions of its state. */
-export function CommentContent({ comment }: { comment: ReviewComment }) {
+export const commentElementId = (id: number) => `review-comment-${id}`;
+
+/**
+ * A comment of the review in progress under its line. A comment that the owner took out stays as
+ * one line, so that they can take it back until the next Submit.
+ */
+export function CommentBlock({ comment }: { comment: ReviewComment }) {
   const { view, editing, setEditing } = useReviewState();
   const act = useAction();
   const update = useUpdateComment(view.sessionId);
-  const root = useRef<HTMLDivElement>(null);
-  const [discussing, setDiscussing] = useState(false);
-  const about = { kind: 'comment', id: comment.id } as const;
-  const proposed = comment.state === 'proposed';
+  const root = useRef<HTMLElement>(null);
+  const { id, state, body } = comment;
+  const proposed = state === 'proposed';
+  const leftOut = state === 'rejected';
+  const isReply = comment.replyTo !== null;
   // An older daemon, which sends no overall comment, rejects only a suggestion.
   const rejects = proposed || (comment.origin === 'agent' && view.overall !== undefined);
-  const run = (action: CommentAction) => {
+  const run = (action: CommentAction) =>
     void act
-      .run(() => update(comment.id, action, { replaces: comment.body }))
-      .then((ok) => ok && focusBlock(root.current));
-  };
+      .run(() => update(id, action, { replaces: body }))
+      .then((ok) => ok && root.current?.focus());
+  const button = (label: string, action: CommentAction, variant: 'ghost' | 'primary' = 'ghost') => (
+    <Button size="sm" variant={variant} aria-disabled={act.busy} onClick={() => run(action)}>
+      {label}
+    </Button>
+  );
+  const isEditing = editing === id && !leftOut;
+  const place = comment.toLine !== null && !isReply ? lineLabel(comment) : null;
+  const name = proposed
+    ? 'Suggested comment'
+    : leftOut
+      ? 'Comment left out'
+      : isReply
+        ? 'Your reply in the review'
+        : 'Comment in your review';
   return (
-    <div ref={root}>
-      {editing === comment.id ? (
+    <DraftThread
+      root={root}
+      id={commentElementId(id)}
+      name={place ? `${name}, ${place}` : name}
+      icon={isReply ? 'comment' : 'file'}
+      state={leftOut ? 'out' : proposed ? 'suggested' : 'in'}
+      place={place?.toLowerCase()}
+      outdated={comment.outdated}
+      {...(isReply ? {} : { about: { kind: 'comment', id } as const })}
+      updated={!!comment.previous}
+      error={act.error}
+      text={body}
+      buttons={
+        leftOut
+          ? button('Undo', 'undo')
+          : !isEditing && (
+              <>
+                {button(proposed ? 'Reject' : 'Remove', rejects ? 'reject' : 'delete')}
+                <Button size="sm" variant="ghost" onClick={() => setEditing(id)}>
+                  Edit
+                </Button>
+                {proposed && button('Add to review', 'accept', 'primary')}
+              </>
+            )
+      }
+    >
+      {isEditing ? (
         <EditField
           label="Comment text"
-          value={comment.body}
+          value={body}
           // An edit also accepts a suggestion.
-          saveLabel={proposed ? 'Save and accept' : 'Save'}
-          onSave={(body, replaces) => update(comment.id, 'edit', { body, replaces })}
+          saveLabel={proposed ? 'Add to review' : 'Save'}
+          onSave={(text, replaces) => update(id, 'edit', { body: text, replaces })}
           onClose={() => setEditing(null)}
         />
       ) : (
         <>
-          <Markdown breaks className={styles.text!} text={comment.body} />
+          <Markdown breaks className={styles.text!} text={body} />
           {comment.previous && (
             <UpdatedNote
               previous={comment.previous}
-              onRestore={() => update(comment.id, 'restore', { replaces: comment.body })}
+              onRestore={() => update(id, 'restore', { replaces: body })}
             />
           )}
-          <div className={styles.actions}>
-            {proposed && (
-              <Button size="sm" aria-disabled={act.busy} onClick={() => run('accept')}>
-                Accept
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" onClick={() => setEditing(comment.id)}>
-              Edit
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-disabled={act.busy}
-              onClick={() => run(rejects ? 'reject' : 'delete')}
-            >
-              {rejects ? 'Reject' : 'Delete'}
-            </Button>
-            {comment.replyTo === null && (
-              <DiscussButton about={about} open={discussing} onOpen={setDiscussing} />
-            )}
-          </div>
-          <ErrorText error={act.error} />
         </>
       )}
-      <Discussion
-        about={about}
-        open={discussing}
-        updated={!!comment.previous}
-        onClose={() => setDiscussing(false)}
-      />
-    </div>
-  );
-}
-
-/** A suggestion of the agent, or a comment that goes out with the next Submit, under its line. */
-export function CommentBlock({ comment }: { comment: ReviewComment }) {
-  const { agent } = useReviewState();
-  const proposed = comment.state === 'proposed';
-  const name = proposed
-    ? 'Suggested comment'
-    : comment.replyTo
-      ? 'Draft reply'
-      : 'Comment in your review';
-  const place = comment.toLine !== null && !comment.replyTo ? lineLabel(comment) : null;
-  return (
-    <section
-      className={`${changes.thread} ${comment.outdated ? styles.outdated : ''}`}
-      data-collapsed={false}
-      data-comment-kind={proposed ? 'suggestion' : 'review'}
-      role="group"
-      aria-label={place ? `${name}, ${place}` : name}
-      data-part
-      data-part-self
-      tabIndex={-1}
-    >
-      <div className={changes.threadHeader}>
-        <span className={changes.threadKind}>
-          <Icon name={proposed ? 'list' : 'pullRequest'} size={15} />
-          {proposed ? `Suggested by ${agent}` : name}
-        </span>
-        {place && <span>· {place.toLowerCase()}</span>}
-        {comment.outdated && <Badge tone="attention">Outdated: the code changed</Badge>}
-      </div>
-      <div className={changes.threadDetail}>
-        <CommentContent comment={comment} />
-      </div>
-    </section>
+    </DraftThread>
   );
 }
 
@@ -271,9 +265,12 @@ export function CommentBlock({ comment }: { comment: ReviewComment }) {
  */
 export function ChangedCodeComments({
   openPath,
+  part,
   visible = true,
 }: {
   openPath: string | null;
+  /** The review with only the comments that show. The other ones stay mounted, with their texts. */
+  part: ReviewView;
   visible?: boolean;
 }) {
   const { view } = useReviewState();
@@ -308,13 +305,19 @@ export function ChangedCodeComments({
     return comment.path === openPath && lineCount !== null && comment.toLine > lineCount;
   });
   if (lost.length === 0 && lostThreads.length === 0) return null;
+  const shows = (item: { id: number | string }) =>
+    [...part.comments, ...part.hostThreads].some(({ id }) => id === item.id);
   return (
-    <section className={styles.lost} aria-label="Comments on code that changed">
+    <section
+      className={styles.lost}
+      aria-label="Comments on code that changed"
+      hidden={![...lost, ...lostThreads].some(shows)}
+    >
       <p className={styles.muted}>
         Comments on code that changed. Their file or line is gone, so no line shows them.
       </p>
       {lostThreads.map((thread) => (
-        <div key={thread.id}>
+        <div key={thread.id} hidden={!shows(thread)}>
           <p className={styles.muted}>
             <code>{thread.path}</code>,{' '}
             {diffs.has(thread.path) ? 'now a binary file' : 'no longer in the pull request'}
@@ -323,7 +326,7 @@ export function ChangedCodeComments({
         </div>
       ))}
       {lost.map((comment) => (
-        <div key={comment.id}>
+        <div key={comment.id} hidden={!shows(comment)}>
           <code className={styles.muted}>{comment.path}</code>
           <CommentBlock comment={comment} />
         </div>

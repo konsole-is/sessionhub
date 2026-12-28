@@ -5260,8 +5260,8 @@ describe('App: starting a session', () => {
           : session({ review: { ...review, number: 7, title: 'Another change' } });
       const bridge = setupReview(() => pending.promise, true, [current]);
       const user = userEvent.setup();
-      await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
-      await user.click(await screen.findByRole('button', { name: 'Write one' }));
+      await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+      await user.click(await screen.findByRole('button', { name: /^Overall comment/ }));
       await user.type(screen.getByRole('textbox', { name: 'Overall comment' }), 'My draft');
       expect(screen.getByRole('textbox', { name: 'Overall comment' })).toHaveValue('My draft');
       await chooseReview(bridge);
@@ -5270,7 +5270,7 @@ describe('App: starting a session', () => {
         await act(async () => pending.resolve(reviewed));
         await screen.findByText('Session ready');
         await screen.findByRole('tab', { name: 'Overview', selected: true }, { timeout: 2500 });
-        await user.click(screen.getByRole('tab', { name: 'Reviews' }));
+        await user.click(screen.getByRole('tab', { name: 'Changes' }));
       } else {
         await act(async () => pending.reject(new Error('Could not fetch #9')));
         await user.click(

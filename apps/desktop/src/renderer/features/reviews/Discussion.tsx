@@ -43,26 +43,6 @@ export function DiscussionMessages({ thread }: { thread: Thread | undefined }) {
 
 const UPDATE_REQUEST = 'Update the comment with what we agreed.';
 
-/** Opens and closes the discussion about a comment, with the number of its messages. */
-export function DiscussButton({
-  about,
-  open,
-  onOpen,
-}: {
-  about: ThreadAbout;
-  open: boolean;
-  onOpen: (open: boolean) => void;
-}) {
-  const { view } = useReviewState();
-  const count = discussionOf(view, about)?.messages.length ?? 0;
-  if (!view.discussions) return null;
-  return (
-    <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => onOpen(!open)}>
-      Discuss{count > 0 && ` (${count})`}
-    </Button>
-  );
-}
-
 /**
  * The private conversation with the agent about a comment that is not sent yet. Mount it also
  * while it is closed: it then keeps a message that the owner did not send.
@@ -70,14 +50,17 @@ export function DiscussButton({
 export function Discussion({
   about,
   open,
+  autoFocus,
   updated,
   onClose,
 }: {
   about: ThreadAbout;
   open: boolean;
+  autoFocus: boolean;
   /** True while the comment has the text of an update that the agent made. */
   updated: boolean;
-  onClose: () => void;
+  /** Folds the discussion. Absent when it always shows. */
+  onClose?: (() => void) | undefined;
 }) {
   const { view, agent } = useReviewState();
   const ask = useAction();
@@ -97,7 +80,6 @@ export function Discussion({
       aria-label={`Discussion with ${agent}`}
       hidden={!open}
     >
-      <p className={styles.dim}>Private: only you and {agent} see this.</p>
       <DiscussionMessages thread={thread} />
       {thread && !waiting && !settled && (
         <Button
@@ -114,14 +96,17 @@ export function Discussion({
       )}
       <ErrorText error={ask.error} />
       <Composer
-        autoFocus
+        autoFocus={autoFocus}
         active={open}
-        placeholder={`Ask ${agent} about this comment`}
+        placeholder={`Discuss this comment with ${agent}`}
+        hint={`Only you and ${agent} can see this.`}
         onSend={send}
-        onCancel={() => {
-          focusBlock(root.current);
-          onClose();
-        }}
+        {...(onClose && {
+          onCancel: () => {
+            focusBlock(root.current);
+            onClose();
+          },
+        })}
       />
     </section>
   );

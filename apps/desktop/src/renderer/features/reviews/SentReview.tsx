@@ -103,29 +103,13 @@ function SentReview({
   );
 }
 
-/** The reviews that the owner sent, newest first. `awaited` is one that just went out. */
-export function SentReviews({
-  rows,
-  awaited,
-  onOpenFile,
-}: {
-  rows: Rows;
-  awaited: string | null;
-  onOpenFile: OpenFile;
-}) {
+/** The reviews that the owner sent, newest first. */
+export function SentReviews({ rows, onOpenFile }: { rows: Rows; onOpenFile: OpenFile }) {
   const { view } = useReviewState();
   const sent = [...(view.host?.sentReviews ?? [])].reverse();
-  const missing = awaited !== null && !sent.some(({ id }) => id === awaited);
   return (
     <div className={conversation.conversation}>
-      {missing && (
-        <p className={styles.dim} role="status">
-          Your review is on GitHub. It shows here after the next read of the pull request.
-        </p>
-      )}
-      {!missing && sent.length === 0 && (
-        <p className={styles.dim}>You did not send a review yet.</p>
-      )}
+      {sent.length === 0 && <p className={styles.dim}>You did not send a review yet.</p>}
       {sent.map((review) => (
         <SentReview key={review.id} review={review} rows={rows} onOpenFile={onOpenFile} />
       ))}

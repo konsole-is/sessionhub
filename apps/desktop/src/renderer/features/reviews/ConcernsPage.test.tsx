@@ -43,7 +43,7 @@ const show = (view: View, handlers: Handlers = {}) => {
   });
   const onOpenFile = vi.fn();
   const result = renderWithQueries(
-    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={onOpenFile} />,
+    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={onOpenFile} onWrite={() => {}} />,
   );
   const change = async (next: View) => {
     now = next;

@@ -12,26 +12,48 @@ import type {
 } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
 
-/** The suggestions of the agent that the owner can still accept. */
-export const toDecide = (view: ReviewView) =>
-  view.comments.filter((comment) => comment.state === 'proposed' && !comment.outdated);
-
 /** The comments that the next Submit sends. */
 export const sendable = (view: ReviewView) =>
   view.comments.filter((comment) => comment.state === 'draft' && !comment.outdated);
 
-/**
- * The overall comment that the next Submit sends: the one of the owner, else the proposed one.
- * Null when there is none to send, also when the owner removed the text while a
- * `proposedReview` waited.
- */
+/** The overall comment that the next Submit sends, or null when there is none to send. */
 export function overallOf(view: ReviewView): ReviewOverall | null {
-  if (view.overall) return view.overall.body ? view.overall : null;
+  if (view.overall !== undefined) return view.overall?.body ? view.overall : null;
+  // An older daemon cannot take a decision on the proposed text, and it always goes out.
   const proposed = view.proposedReview;
   if (!proposed) return null;
   const { body, event, at, head, base } = proposed;
   return { body, event, by: 'agent', at, head, base };
 }
+
+/** The overall comment that the agent suggests, while the review has none. */
+export const suggestedOverall = (view: ReviewView) =>
+  overallOf(view) ? null : (view.proposedReview ?? null);
+
+/** A part of the review in progress: the overall comment, or the comment with that id. */
+export type DraftEntry = 'overall' | number;
+
+/** The suggestions of the agent without a decision, in the order of the review. */
+export const undecided = (view: ReviewView): DraftEntry[] => [
+  ...(suggestedOverall(view) ? ['overall' as const] : []),
+  ...commentsInOrder(view)
+    .filter((comment) => comment.state === 'proposed' && !comment.outdated)
+    .map(({ id }) => id),
+];
+
+/** The next suggestion to decide after `current`, from the top again after the last one. */
+export function nextToDecide(view: ReviewView, current: DraftEntry | null): DraftEntry | undefined {
+  const order: DraftEntry[] = ['overall', ...commentsInOrder(view).map(({ id }) => id)];
+  const from = current === null ? 0 : order.indexOf(current) + 1;
+  const waiting = new Set(undecided(view));
+  return [...order.slice(from), ...order.slice(0, from)].find((entry) => waiting.has(entry));
+}
+
+/** True while the review has a text that did not go out. */
+export const isUnsent = (view: ReviewView) =>
+  !!overallOf(view) ||
+  !!view.proposedReview ||
+  view.comments.some(({ state }) => state === 'draft' || state === 'proposed');
 
 /** True when `text` was written about the diff that `view` shows. */
 export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | 'base'>) =>
@@ -42,8 +64,8 @@ export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | '
  * rejection that arrived since `sent` stays.
  */
 export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {
-  const rejected = sent.comments.filter((comment) => comment.state === 'rejected');
-  const gone = new Set([...sendable(sent), ...rejected].map((comment) => comment.id));
+  const dropped = sent.comments.filter(({ state }) => state === 'rejected' || state === 'proposed');
+  const gone = new Set([...sendable(sent), ...dropped].map((comment) => comment.id));
   return {
     ...now,
     reviewedHead: sent.head,
@@ -248,7 +270,7 @@ export function waitingIn(view: ReviewView) {
   const { concerns, comments } = waitingInConcerns(view);
   return countOf({
     concerns,
-    suggestions: toDecide(view).length,
+    suggestions: undecided(view).length,
     comments: comments + newFromOthers(view).length,
   });
 }

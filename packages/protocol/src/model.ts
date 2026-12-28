@@ -1209,7 +1209,7 @@ export interface ReviewConcern {
 }
 
 /** An entry of the list in the Reviews tab. `id` is the id of a sent review. */
-export type ReviewEntry = { kind: 'yours' } | { kind: 'others' } | { kind: 'sent'; id: string };
+export type ReviewEntry = { kind: 'others' } | { kind: 'sent'; id: string };
 
 /** Where a public reply of a review session goes. */
 export type ReviewReplyTarget =

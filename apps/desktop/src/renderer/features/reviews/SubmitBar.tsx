@@ -1,5 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { ReviewEntry } from '@sessionhub/protocol';
+import { use, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { RpcError, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
@@ -11,7 +10,8 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural } from '../../components/format.ts';
 import { menuStep } from '../../components/menuKeys.ts';
 import { Markdown } from '../overview/Markdown.tsx';
-import { afterSubmit, isCurrent, overallOf, sendable, toDecide } from './review.ts';
+import { InTour } from '../tour/in-tour.ts';
+import { afterSubmit, isCurrent, isUnsent, overallOf, sendable, undecided } from './review.ts';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import styles from './SubmitBar.module.css';
 
@@ -29,24 +29,36 @@ const outdatedMessage =
   'The review changed: new commits or a new text arrived. Look at it, then submit again.';
 const pendingMessage =
   'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
+const idle = 'You have no review in progress.';
 const emptyHint = 'Write an overall comment or a line comment first.';
 
-/** What the next Submit sends, in words, and Submit, which asks for the verdict. */
+/**
+ * The foot of Changes. While the owner writes a review, it says what the next Submit sends, and
+ * holds Submit, which asks for the verdict. Else it leads to the review in progress.
+ */
 export function SubmitBar({
   view,
-  onReview,
+  writing,
+  onWrite,
+  onNext,
   onSent,
+  onOpenConcerns,
 }: {
   view: ReviewView;
-  /** Opens the review in progress. Absent where it shows already. */
-  onReview?: (() => void) | undefined;
-  /** Called after a Submit with the entry that shows what went out. */
-  onSent?: ((entry: ReviewEntry) => void) | undefined;
+  writing: boolean;
+  /** Shows the review in progress. */
+  onWrite: () => void;
+  /** Opens the next suggestion without a decision. */
+  onNext: () => void;
+  onSent: () => void;
+  onOpenConcerns: () => void;
 }) {
   const queryClient = useQueryClient();
+  // A stop of the tour shows one tab.
+  const inTour = use(InTour);
   const submit = useAction();
   const [open, setOpen] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState<'nothing' | 'replies' | 'comments'>('nothing');
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -80,9 +92,9 @@ export function SubmitBar({
   const blocked = submit.busy || unsaved || held || stale;
   const comments = sendable(view);
   const replies = comments.filter((comment) => comment.replyTo !== null).length;
-  const waiting = toDecide(view).length;
+  const waiting = undecided(view).length;
   const parts = [
-    ...(overall ? ['the overall comment'] : []),
+    ...(overall ? ['your overall comment'] : []),
     ...(comments.length > replies ? [plural(comments.length - replies, 'line comment')] : []),
     ...(replies > 0 ? [plural(replies, 'reply', 'replies')] : []),
   ];
@@ -107,12 +119,10 @@ export function SubmitBar({
   const queryKey = keys.review(view.sessionId);
   const send = (event: ReviewEvent) => {
     close();
-    setSent(false);
-    let result: { reviewId?: string | null } = {};
     void submit
       .run(async () => {
         try {
-          result = await request('reviews.submit', {
+          await request('reviews.submit', {
             sessionId: view.sessionId,
             event,
             body: overall?.body ?? '',
@@ -121,6 +131,9 @@ export function SubmitBar({
             overall: view.overall?.body ?? null,
             proposal: view.proposedReview?.body ?? null,
             comments: comments.map(({ id, body }) => ({ id, body })),
+            undecided: view.comments
+              .filter((comment) => comment.state === 'proposed')
+              .map(({ id }) => id),
           });
         } catch (failure) {
           if (!(failure instanceof RpcError) || failure.code !== 'outdated') throw failure;
@@ -133,14 +146,44 @@ export function SubmitBar({
         void queryClient.invalidateQueries({ queryKey });
       })
       .then((ok) => {
-        setSent(ok);
-        const { reviewId } = result;
-        // An older daemon gives no id. Without the bar, the owner went to another entry.
-        if (!ok || reviewId === undefined || !root.current) return;
-        onSent?.(reviewId === null ? { kind: 'others' } : { kind: 'sent', id: reviewId });
+        if (!ok) return;
+        setSent(comments.length > replies ? 'comments' : 'replies');
+        onSent();
       });
   };
 
+  const all = sentence(parts);
+  const decide = waiting > 0 && (
+    <span className={styles.warn}> {plural(waiting, 'suggestion')} to decide.</span>
+  );
+  if (!writing)
+    return (
+      <footer
+        className={styles.bar}
+        aria-label="Your review"
+        role="group"
+        data-part
+        data-tour="review-submit"
+      >
+        <p className={styles.words} role="status">
+          {sent !== 'nothing' && 'Your review is on GitHub. '}
+          {sent === 'comments' && `Its comments are now concerns that wait for ${pr.author}. `}
+          {all ? `Your new review, not sent: ${all}.` : sent === 'nothing' && !waiting && idle}
+          {decide}
+        </p>
+        {sent === 'comments' && !inTour && (
+          <Button onClick={onOpenConcerns}>See your concerns</Button>
+        )}
+        <Button
+          onClick={() => {
+            setSent('nothing');
+            onWrite();
+          }}
+        >
+          {isUnsent(view) ? 'Continue your review' : 'Write a review'}
+        </Button>
+      </footer>
+    );
   return (
     <footer
       className={styles.bar}
@@ -153,22 +196,16 @@ export function SubmitBar({
         <p role="status">
           {submit.busy
             ? 'Sending your review to GitHub…'
-            : parts.length > 0
-              ? `Ready to send: ${sentence(parts)}.`
-              : sent
-                ? 'Your review is on GitHub.'
-                : 'Nothing to send yet.'}
-          {waiting > 0 && !submit.busy && (
-            <span className={styles.warn}>
-              {' '}
-              {plural(waiting, 'suggestion')} to decide. Submit leaves{' '}
-              {waiting === 1 ? 'it' : 'them'} out.
-            </span>
-          )}
+            : all
+              ? `Will be sent: ${all}.`
+              : 'Nothing to send yet.'}
+          {!submit.busy && decide}
         </p>
         {ended && <p>This pull request is {pr.state}. You cannot submit a review.</p>}
         {view.pendingReview && !submit.error && <p className={styles.warn}>{pendingMessage}</p>}
-        {held && <p className={styles.warn}>Submit waits until every suggestion is accepted.</p>}
+        {held && (
+          <p className={styles.warn}>Submit waits until every suggestion is in your review.</p>
+        )}
         {unsaved && (
           <p className={styles.warn}>
             You have a text that is not saved. Save it or cancel it, then submit.
@@ -188,7 +225,7 @@ export function SubmitBar({
         )}
         <ErrorText error={submit.error} />
       </div>
-      {waiting > 0 && onReview && <Button onClick={onReview}>Go through {waiting}</Button>}
+      {waiting > 0 && <Button onClick={onNext}>Next to decide</Button>}
       <div
         ref={root}
         className={styles.submit}
@@ -228,6 +265,11 @@ export function SubmitBar({
                 </>
               ) : (
                 <p>No overall comment.</p>
+              )}
+              {waiting > 0 && (
+                <p className={styles.warn}>
+                  Submit drops {plural(waiting, 'suggestion')} that you did not decide on.
+                </p>
               )}
             </section>
             <div

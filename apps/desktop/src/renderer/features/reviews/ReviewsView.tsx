@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { use, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReviewEntry, ReviewView as View } from '@sessionhub/protocol';
 import { useReview } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useParts } from '../../keys/useParts.ts';
 import git from '../git/Git.module.css';
+import { InTour } from '../tour/in-tour.ts';
 import { ConcernsPage } from './ConcernsPage.tsx';
 import { OtherComments } from './OtherComments.tsx';
 import type { OpenFile } from './Place.tsx';
@@ -11,24 +12,25 @@ import { ReviewContext, type ReviewState } from './reviewState.ts';
 import {
   concernThreads,
   countOf,
+  isUnsent,
   newFromOthers,
   newInThread,
   otherItemId,
   otherItems,
-  overallOf,
-  sendable,
-  toDecide,
+  undecided,
   waitingInConcerns,
 } from './review.ts';
 import { useRows } from './rows.ts';
 import { SentReviews } from './SentReview.tsx';
-import { SubmitBar } from './SubmitBar.tsx';
 import { useNewComments } from './useNewComments.ts';
-import { YourReview } from './YourReview.tsx';
 import styles from './ReviewsView.module.css';
 import concernStyles from './Concerns.module.css';
 
-type Page = 'concerns' | 'sent' | 'others' | 'yours';
+type Page = 'concerns' | 'sent' | 'others';
+
+/** What another part of the app can open in the Reviews tab. */
+export type ReviewsPage = ReviewEntry | { kind: 'concerns' };
+
 const tabs = [
   ['concerns', 'Your concerns'],
   ['sent', 'Reviews you sent'],
@@ -48,7 +50,7 @@ export function Count({ count, label }: { count: number; label: string }) {
 }
 
 /** The page that shows `entry`, and the rows to open there. */
-function pageOf(view: View, entry: ReviewEntry): { page: Page; open: string[] } {
+function pageOf(view: View, entry: ReviewsPage): { page: Page; open: string[] } {
   if (entry.kind !== 'sent') return { page: entry.kind, open: [] };
   // An older daemon sends no concerns, so the threads of the owner show with the other ones.
   if (!view.concerns) return { page: 'others', open: [] };
@@ -69,6 +71,7 @@ export function ReviewsView({
   asked = null,
   onAskedShown,
   onOpenFile,
+  onWrite,
 }: {
   sessionId: string;
   /** The name of the agent of the session, as the texts show it. */
@@ -76,19 +79,21 @@ export function ReviewsView({
   /** False while the tab is hidden: the view then keeps its state. */
   visible?: boolean;
   /** An entry to open. A new object asks again. */
-  asked?: ReviewEntry | null;
+  asked?: ReviewsPage | null;
   /** Called once the entry `asked` shows. */
   onAskedShown?: (() => void) | undefined;
   onOpenFile: OpenFile;
+  /** Opens the review in progress in Changes. */
+  onWrite: () => void;
 }) {
+  const inTour = use(InTour);
   const { data: view, error, isStale, isFetching } = useReview(sessionId, visible);
   const prefix = useId();
   const [editing, setEditing] = useState<number | null>(null);
   const [page, setPage] = useState<Page | null>(null);
   // Each page that was open stays in the tab, so that it keeps its texts.
   const [opened, setOpened] = useState<Page[]>([]);
-  const [handled, setHandled] = useState<ReviewEntry | null>(null);
-  const [awaited, setAwaited] = useState<string | null>(null);
+  const [handled, setHandled] = useState<ReviewsPage | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   useParts(body);
@@ -129,21 +134,19 @@ export function ReviewsView({
     setPage(next);
     setOpened((now) => (now.includes(next) ? now : [...now, next]));
   };
-  const open = (now: View, entry: ReviewEntry) => {
+  const open = (now: View, entry: ReviewsPage) => {
     const target = pageOf(now, entry);
     show(target.page);
     rows.openAll(target.open);
   };
-  if (view && page === null)
-    show(concernThreads(view).length > 0 || view.host?.sentReviews.length ? 'concerns' : 'yours');
+  if (view && page === null) show('concerns');
   // Data from while the tab was hidden can lack what the entry shows.
   if (view && asked && asked !== handled && (!isStale || error) && !isFetching) {
     setHandled(asked);
     open(view, asked);
   }
   if (!view || !state) return error ? <p className={styles.empty}>{error.message}</p> : null;
-  const waiting = toDecide(view).length;
-  const started = waiting > 0 || sendable(view).length > 0 || overallOf(view) !== null;
+  const started = isUnsent(view);
   const counts = {
     concerns: countOf(waitingInConcerns(view)),
     sent: { count: 0, label: '' },
@@ -180,16 +183,13 @@ export function ReviewsView({
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                className={concernStyles.write}
-                aria-current={page === 'yours'}
-                onClick={() => show('yours')}
-              >
-                {!started && <Icon name="plus" size={13} />}
-                {started ? 'Continue your review' : 'Write a review'}
-                <Count {...countOf({ suggestions: waiting })} />
-              </button>
+              {!inTour && (
+                <button type="button" className={concernStyles.write} onClick={onWrite}>
+                  {!started && <Icon name="plus" size={13} />}
+                  {started ? 'Continue your review' : 'Write a review'}
+                  <Count {...countOf({ suggestions: undecided(view).length })} />
+                </button>
+              )}
             </div>
             {tabs
               .filter(([id]) => opened.includes(id))
@@ -205,30 +205,14 @@ export function ReviewsView({
                   {id === 'concerns' ? (
                     <ConcernsPage rows={rows} onOpenFile={onOpenFile} />
                   ) : id === 'sent' ? (
-                    <SentReviews rows={rows} awaited={awaited} onOpenFile={onOpenFile} />
+                    <SentReviews rows={rows} onOpenFile={onOpenFile} />
                   ) : (
                     <OtherComments rows={rows} onOpenFile={onOpenFile} />
                   )}
                 </div>
               ))}
           </div>
-          {opened.includes('yours') && (
-            <div hidden={page !== 'yours'}>
-              <YourReview onOpenFile={onOpenFile} />
-            </div>
-          )}
         </div>
-        {page === 'yours' && (
-          <SubmitBar
-            view={view}
-            onSent={(sent) => {
-              if (sent.kind === 'sent') setAwaited(sent.id);
-              show(sent.kind);
-              if (sent.kind === 'sent') rows.setOpen(sent.id, true);
-              pane.current?.focus();
-            }}
-          />
-        )}
       </div>
     </ReviewContext>
   );

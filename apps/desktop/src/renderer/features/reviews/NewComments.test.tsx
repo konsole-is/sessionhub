@@ -59,6 +59,7 @@ const show = (asked: ReviewEntry | null = null, group: ConcernGroup = 'needs_you
       asked={asked}
       onAskedShown={onAskedShown}
       onOpenFile={() => {}}
+      onWrite={() => {}}
     />
   );
   const result = renderWithQueries(ui());

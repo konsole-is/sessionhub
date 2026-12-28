@@ -536,17 +536,19 @@ export class ReviewSessionService {
     overviewChanged(this.notifier, this.store, sessionId);
   }
 
-  private waitingSuggestions(sessionId: string): number {
-    return this.store
+  private waitingSuggestions(sessionId: string, review: ReviewRecord): number {
+    const comments = this.store
       .reviewComments(sessionId)
       .filter((comment) => comment.state === 'proposed' && !comment.outdated).length;
+    const overall = !review.overall?.body && this.proposedNow(review) !== null;
+    return comments + (overall ? 1 : 0);
   }
 
   /** What a review session waits for from the owner, in words, or null when nothing waits. */
   private waitingFor(sessionId: string): string | null {
     const review = this.store.review(sessionId);
     // Nothing can go out any more, so no suggestion waits for a decision.
-    const suggestions = review?.endedAt ? 0 : this.waitingSuggestions(sessionId);
+    const suggestions = !review || review.endedAt ? 0 : this.waitingSuggestions(sessionId, review);
     const comments = review ? newComments(review).filter(({ notifies }) => notifies).length : 0;
     const parts = [
       ...(suggestions > 0

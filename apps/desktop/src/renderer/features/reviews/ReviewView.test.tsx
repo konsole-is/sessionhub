@@ -38,29 +38,6 @@ describe('ReviewView header', () => {
     expect(header).toHaveTextContent('0123456');
     expect(header).toHaveTextContent('1 change · 1 file');
   });
-
-  it('opens the review in progress from the bar', async () => {
-    bridge(reviewView({ comments: [reviewComment({ state: 'proposed', origin: 'agent' })] }));
-    const onOpenReviews = vi.fn();
-    renderWithQueries(<ReviewView sessionId="s1" agent="Claude" onOpenReviews={onOpenReviews} />);
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Go through 1' }));
-    expect(onOpenReviews).toHaveBeenCalledWith({ kind: 'yours' });
-  });
-
-  it.each([
-    ['the review that went out', 'PRR_1', { kind: 'sent', id: 'PRR_1' }],
-    ['Other comments when only replies went out', null, { kind: 'others' }],
-  ])('opens %s after a Submit', async (_, reviewId, entry) => {
-    bridge(reviewView({ comments: [reviewComment()] }), {
-      'reviews.submit': () => ({ submitted: 1, reviewId }),
-    });
-    const onOpenReviews = vi.fn();
-    renderWithQueries(<ReviewView sessionId="s1" agent="Claude" onOpenReviews={onOpenReviews} />);
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
-    await user.click(screen.getByRole('menuitem', { name: /^Comment/ }));
-    await waitFor(() => expect(onOpenReviews).toHaveBeenCalledWith(entry));
-  });
 });
 
 describe('ReviewView files', () => {
@@ -446,7 +423,7 @@ describe('ReviewView comments', () => {
       { 'reviews.updateComment': () => reviewComment({ id: 7 }) },
     );
     show();
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Accept' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Add to review' }));
     expect(request).toHaveBeenCalledWith('reviews.updateComment', {
       sessionId: 's1',
       id: 7,
@@ -491,7 +468,9 @@ describe('ReviewView comments', () => {
     show();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Reject' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The daemon stopped');
-    expect(screen.getByText('Use a constant.')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: /^Suggested comment/ })).toHaveTextContent(
+      'Use a constant.',
+    );
   });
 
   it('saves an edited proposal with one edit, which the daemon makes a draft', async () => {
@@ -507,7 +486,7 @@ describe('ReviewView comments', () => {
     const field = screen.getByRole('textbox', { name: 'Comment text' });
     await user.clear(field);
     await user.type(field, 'New');
-    await user.click(screen.getByRole('button', { name: 'Save and accept' }));
+    await user.click(screen.getByRole('button', { name: 'Add to review' }));
     const updates = request.mock.calls.filter(([method]) => method === 'reviews.updateComment');
     expect(updates).toEqual([
       [
@@ -522,7 +501,7 @@ describe('ReviewView comments', () => {
       'reviews.updateComment': () => null,
     });
     show();
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Delete' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Remove' }));
     expect(request).toHaveBeenCalledWith('reviews.updateComment', {
       sessionId: 's1',
       id: 3,
@@ -569,6 +548,7 @@ describe('ReviewView comments', () => {
     const user = userEvent.setup();
     const submit = await screen.findByRole('button', { name: 'Submit review…' });
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.click(screen.getAllByRole('tab', { name: 'Claude · Private' })[0]!);
     await user.type(screen.getByRole('textbox', { name: 'Ask Claude about line 5' }), 'Too short');
     expect(submit).toHaveAttribute('aria-disabled', 'false');
     await user.click(screen.getAllByRole('tab', { name: 'GitHub · Public' })[0]!);
@@ -626,6 +606,7 @@ describe('ReviewView comments', () => {
     show();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.click(screen.getByRole('tab', { name: 'Claude · Private' }));
     await user.type(
       screen.getByRole('textbox', { name: 'Ask Claude about line 5' }),
       'Why?{Enter}',
@@ -697,6 +678,7 @@ describe('ReviewView comments', () => {
     show();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.click(screen.getByRole('tab', { name: 'Claude · Private' }));
     await user.type(
       screen.getByRole('textbox', { name: 'Ask Claude about line 5' }),
       'Why?{Enter}',
@@ -872,6 +854,7 @@ describe('ReviewView after a new head', () => {
     const { client } = show();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.click(screen.getByRole('tab', { name: 'Claude · Private' }));
     await user.type(screen.getByRole('textbox', { name: 'Ask Claude about line 5' }), 'Too short');
     view = reviewView({ head: 'bbbb' });
     await client.invalidateQueries({ queryKey: ['reviews', 's1'] });
@@ -1044,7 +1027,7 @@ describe('ReviewView comments on code that changed', () => {
     const list = await region();
     expect(within(list).getByText('Keep this?')).toBeInTheDocument();
     expect(within(list).getByText('gone.go')).toBeInTheDocument();
-    await userEvent.setup().click(within(list).getByRole('button', { name: 'Delete' }));
+    await userEvent.setup().click(within(list).getByRole('button', { name: 'Remove' }));
     expect(request).toHaveBeenCalledWith('reviews.updateComment', {
       sessionId: 's1',
       id: 5,
@@ -1064,7 +1047,7 @@ describe('ReviewView comments on code that changed', () => {
     show();
     const list = await region();
     expect(within(list).getByText('Far')).toBeInTheDocument();
-    expect(within(list).getByRole('button', { name: 'Accept' })).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Add to review' })).toBeInTheDocument();
   });
 
   it('lists a draft reply whose thread on GitHub is gone', async () => {
@@ -1126,7 +1109,7 @@ describe('ReviewView comments on code that changed', () => {
   it('has no such list when every comment has its line', async () => {
     bridge(reviewView({ comments: [reviewComment()] }));
     show();
-    await screen.findByText('Name the constant.');
+    await screen.findByRole('group', { name: /^Comment in your review/ });
     expect(
       screen.queryByRole('region', { name: 'Comments on code that changed' }),
     ).not.toBeInTheDocument();

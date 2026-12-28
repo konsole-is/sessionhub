@@ -1,5 +1,5 @@
 import { useNavigationDetail } from '../../navigation.ts';
-import type { ReviewEntry } from '@sessionhub/protocol';
+import type { ReviewsPage } from './ReviewsView.tsx';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
@@ -40,13 +40,28 @@ import {
   type ThreadLook,
 } from '../changes/threads.ts';
 import changesStyles from '../changes/Changes.module.css';
-import { ChangedCodeComments, CommentBlock, lineComments } from './ReviewComments.tsx';
+import {
+  ChangedCodeComments,
+  CommentBlock,
+  commentElementId,
+  lineComments,
+} from './ReviewComments.tsx';
 import { ReviewContext, useReviewState, type ReviewState } from './reviewState.ts';
 import { ReviewHeader } from './ReviewHeader.tsx';
 import { HostThreadBlock, hostThreadElementId } from './HostThread.tsx';
-import { codeThreads, concernThreads, countOf, linesOfThread } from './review.ts';
+import { NewReviewList } from './NewReviewList.tsx';
+import { OverallPage } from './OverallPage.tsx';
+import {
+  codeThreads,
+  concernThreads,
+  countOf,
+  linesOfThread,
+  nextToDecide,
+  type DraftEntry,
+} from './review.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 import { useUnsavedField } from './unsaved.ts';
+import { canFollow, setWriting, useWriting } from './writing.ts';
 import concernStyles from './Concerns.module.css';
 import styles from './ReviewView.module.css';
 
@@ -118,6 +133,26 @@ function NeedsYou({ view, onOpen }: { view: View; onOpen: (thread: HostReviewThr
       )}
     </div>
   );
+}
+
+/**
+ * The review with only the comments that Changes shows: the ones of the new review while the
+ * owner writes, with the concerns when `earlier` is true, else the ones that are on GitHub. A
+ * thread with a draft reply belongs to both.
+ */
+function partOf(view: View, writing: boolean, earlier: boolean): View {
+  if (!writing)
+    return { ...view, comments: view.comments.filter((comment) => comment.replyTo !== null) };
+  if (earlier) return view;
+  const answered = new Set(
+    view.comments.filter(({ state }) => state === 'draft').map(({ replyTo }) => replyTo),
+  );
+  const hidden = new Set(view.concerns?.map(({ id }) => id).filter((id) => !answered.has(id)));
+  return {
+    ...view,
+    hostThreads: view.hostThreads.filter(({ id }) => !hidden.has(id)),
+    concerns: view.concerns?.filter(({ id }) => !hidden.has(id)),
+  };
 }
 
 interface FileCount {
@@ -252,23 +287,26 @@ function LineForm({
   view,
   path,
   range,
+  writing,
   close,
 }: {
   view: View;
   path: string;
   range: LineRange;
+  /** True while Changes shows the new review: the form then starts with a comment for it. */
+  writing: boolean;
   close: () => void;
 }) {
   const { agent } = useReviewState();
   const [body, setBody] = useState('');
   const [dictating, setDictating] = useState(false);
-  const [side, setSide] = useState<ReplySide>('private');
+  const draftable = inOneHunk(view, path, range);
+  const [side, setSide] = useState<ReplySide>(writing && draftable ? 'public' : 'private');
   const addDraft = useAddDraft(view);
   const createThread = use(CreateThreadContext);
   const isPublic = side === 'public';
   useUnsavedField(view.sessionId, isPublic && (dictating || body.trim() !== ''));
   const label = rangeLabel({ fromLine: range.from, toLine: range.to }).toLowerCase();
-  const draftable = inOneHunk(view, path, range);
   return (
     <div className={styles.lineForm}>
       <ReplySides agent={agent} hostName="GitHub" side={side} onSide={setSide}>
@@ -288,7 +326,10 @@ function LineForm({
                 : 'GitHub takes review comments only on lines of the diff.'
           }
           onCancel={close}
-          onSent={close}
+          onSent={() => {
+            if (isPublic) setWriting(view.sessionId, true);
+            close();
+          }}
           onSend={(text) =>
             isPublic
               ? addDraft(path, range, text, 'you')
@@ -364,8 +405,8 @@ export function ReviewView({
   focus?: ThreadFocus | null;
   /** Called once the view has moved to `focus`, so the owner can drop the request. */
   onFocusHandled?: () => void;
-  /** Opens an entry of the Reviews tab. */
-  onOpenReviews?: (entry: ReviewEntry) => void;
+  /** Opens a page of the Reviews tab. */
+  onOpenReviews?: (page: ReviewsPage) => void;
 }) {
   const { data: view, error, isStale, isFetching } = useReview(sessionId, visible);
   const queryClient = useQueryClient();
@@ -379,9 +420,18 @@ export function ReviewView({
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
   const [scrollTarget, setScrollTarget] = useState<
-    { threadId: number } | { line: number } | { hostThread: string } | null
+    { threadId: number } | { line: number } | { hostThread: string } | { comment: number } | null
   >(null);
   const [openThreads, setOpenThreads] = useState<ReadonlySet<string>>();
+  const writing = useWriting(sessionId, view);
+  const [showEarlier, setShowEarlier] = useState(false);
+  // The entry of the new review that the owner opened last. The overall comment has a page.
+  const [entry, setEntry] = useState<DraftEntry | null>(null);
+  const showsOverall = writing && entry === 'overall';
+  // The page stays mounted after its first use, so that it keeps a text that is not saved.
+  const [overallUsed, setOverallUsed] = useState(false);
+  if (showsOverall && !overallUsed) setOverallUsed(true);
+  const showsFile = visible && !showsOverall;
   const mainScroller = useRef<HTMLDivElement>(null);
   // Shift and an arrow move between the file list and the parts of the open file.
   const page = useRef<HTMLDivElement>(null);
@@ -407,11 +457,13 @@ export function ReviewView({
           ? document.getElementById(`thread-${scrollTarget.threadId}`)
           : 'hostThread' in scrollTarget
             ? document.getElementById(hostThreadElementId(scrollTarget.hostThread))
-            : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
+            : 'comment' in scrollTarget
+              ? document.getElementById(commentElementId(scrollTarget.comment))
+              : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
       if (element)
         element.scrollIntoView({ block: 'hostThread' in scrollTarget ? 'start' : 'center' });
       // A line that the diff folds shows in the whole file.
-      const folds = 'line' in scrollTarget || 'hostThread' in scrollTarget;
+      const folds = !('threadId' in scrollTarget);
       if (!element && folds && tries >= 5 && mode === 'diff') {
         setMode('file');
         return;
@@ -469,15 +521,26 @@ export function ReviewView({
     return { comments, hosts };
   }, [view]);
 
+  const part = useMemo(
+    () => view && partOf(view, writing, showEarlier),
+    [view, writing, showEarlier],
+  );
+  const partIds = useMemo(
+    () =>
+      new Set<string | number>(
+        [...(part?.comments ?? []), ...(part?.hostThreads ?? [])].map(({ id }) => id),
+      ),
+    [part],
+  );
   const counts = useMemo(() => {
     const files = new Map<string, FileCount>();
-    if (view)
-      for (const { concern, thread } of concernThreads(view)) {
+    if (part)
+      for (const { concern, thread } of concernThreads(part)) {
         if (concern.group !== 'needs_you') continue;
         const count = files.get(thread.path) ?? noCount;
         files.set(thread.path, { ...count, concerns: count.concerns + 1 });
       }
-    for (const comment of view?.comments ?? []) {
+    for (const comment of part?.comments ?? []) {
       if (comment.state !== 'proposed' && comment.state !== 'draft') continue;
       const count = { ...(files.get(comment.path) ?? noCount) };
       if (comment.state === 'draft') count.review += 1;
@@ -485,10 +548,10 @@ export function ReviewView({
       files.set(comment.path, count);
     }
     return files;
-  }, [view]);
+  }, [part]);
   const lineMarks = useMemo(
-    () => (view ? marksByFile(view) : new Map<string, Map<number, CommentKind>>()),
-    [view],
+    () => (part ? marksByFile(part) : new Map<string, Map<number, CommentKind>>()),
+    [part],
   );
 
   const state: ReviewState | null = useMemo(
@@ -512,7 +575,14 @@ export function ReviewView({
             label: 'Private to you',
             kind: 'private',
             footer: (thread) => (
-              <TurnIntoComment view={view} thread={thread} onDraft={setEditing} />
+              <TurnIntoComment
+                view={view}
+                thread={thread}
+                onDraft={(id) => {
+                  setWriting(view.sessionId, true);
+                  setEditing(id);
+                }}
+              />
             ),
           }
         : null,
@@ -555,18 +625,29 @@ export function ReviewView({
   const path =
     selected !== null && shownPaths.includes(selected) ? selected : (shownPaths[0] ?? null);
   const remember = useNavigationDetail(
-    visible ? { kind: 'review', path, changedOnly, mode, testPath, thread: focusedThread } : null,
+    visible
+      ? {
+          kind: 'review',
+          path,
+          changedOnly,
+          mode,
+          testPath,
+          thread: focusedThread,
+          overall: showsOverall,
+        }
+      : null,
     (saved) => {
       setSelected(saved.path);
       setChangedOnly(saved.changedOnly);
       setMode(saved.mode);
       setTestPath(saved.testPath);
       setFocusedThread(saved.thread);
+      setEntry(saved.overall ? 'overall' : null);
       setScrollTarget(null);
     },
   );
 
-  if (!view || !state || !shown)
+  if (!view || !part || !state || !shown)
     return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
 
   // Data from while the view was hidden can lack the file or the thread, so the request waits
@@ -593,6 +674,7 @@ export function ReviewView({
       setTestPath(target);
     }
     setChangedOnly(false);
+    setEntry(null);
     setFocusedThread(thread?.id ?? null);
     const here = view.hostThreads.filter(
       ({ path, line }) => path === target && line !== null && line === focus.line,
@@ -626,17 +708,35 @@ export function ReviewView({
   );
 
   const selectFile = (next: string) => {
-    if (next !== path || testPath) remember?.();
+    if (next !== path || testPath || showsOverall) remember?.();
     setSelected(next);
     setTestPath(null);
     setFocusedThread(null);
+    setEntry(null);
+  };
+  const openFileOf = ({ path: target }: { path: string }) => {
+    if (!allFiles.some(({ file }) => file.path === target)) return;
+    selectFile(target);
+    if (!shownPaths.includes(target)) setChangedOnly(false);
+  };
+
+  const openEntry = (next: DraftEntry | undefined) => {
+    if (next === 'overall') {
+      if (!showsOverall) remember?.();
+      setEntry(next);
+      return;
+    }
+    const comment = view.comments.find(({ id }) => id === next);
+    if (!comment) return;
+    const thread = view.hostThreads.find(({ id }) => id === comment.replyTo);
+    openFileOf(thread ?? comment);
+    if (thread) setOpenThreads(new Set([thread.id]));
+    setEntry(comment.id);
+    setScrollTarget({ comment: comment.id });
   };
 
   const openHostThread = (thread: HostReviewThread) => {
-    if (allFiles.some(({ file }) => file.path === thread.path)) {
-      selectFile(thread.path);
-      if (!shownPaths.includes(thread.path)) setChangedOnly(false);
-    }
+    openFileOf(thread);
     setOpenThreads(new Set([thread.id]));
     setScrollTarget({ hostThread: thread.id });
   };
@@ -654,13 +754,18 @@ export function ReviewView({
     const comments = byLine.comments.get(lineKey(filePath, line));
     const hosts = byLine.hosts.get(lineKey(filePath, line));
     if (!comments && !hosts) return null;
+    // A block that does not show stays mounted, so that it keeps a text that is not saved.
     return (
       <div className={styles.extras}>
         {hosts?.map((thread) => (
-          <HostThreadBlock key={thread.id} thread={thread} />
+          <div key={thread.id} hidden={!partIds.has(thread.id)}>
+            <HostThreadBlock thread={thread} />
+          </div>
         ))}
         {comments?.map((comment) => (
-          <CommentBlock key={comment.id} comment={comment} />
+          <div key={comment.id} hidden={!partIds.has(comment.id)}>
+            <CommentBlock comment={comment} />
+          </div>
         ))}
       </div>
     );
@@ -680,10 +785,26 @@ export function ReviewView({
                   </div>
                   <div
                     className={styles.body}
+                    data-tour="review-body"
                     style={{ gridTemplateColumns: `${fileListWidth}px auto minmax(0, 1fr)` }}
                   >
                     <div className={styles.side} data-part-column>
-                      <NeedsYou view={view} onOpen={openHostThread} />
+                      {writing ? (
+                        <NewReviewList
+                          current={entry}
+                          onOpen={openEntry}
+                          onClose={canFollow(view) ? () => setWriting(sessionId, false) : undefined}
+                          onDiscarded={() => {
+                            setWriting(sessionId, null);
+                            setEntry(null);
+                            setOverallUsed(false);
+                          }}
+                          showEarlier={showEarlier}
+                          onShowEarlier={setShowEarlier}
+                        />
+                      ) : (
+                        <NeedsYou view={view} onOpen={openHostThread} />
+                      )}
                       {changed !== null && (
                         <Button
                           size="sm"
@@ -705,7 +826,7 @@ export function ReviewView({
                         workspaces={[shown]}
                         reveal={reveal}
                         threads={fileThreads}
-                        selected={path ? { root: shown.root, path } : null}
+                        selected={path && !showsOverall ? { root: shown.root, path } : null}
                         onSelect={(file: FileRef) => selectFile(file.path)}
                         fileBadge={(file) => {
                           const count = counts.get(file.path);
@@ -723,20 +844,26 @@ export function ReviewView({
                     <div
                       ref={mainScroller}
                       className={changesStyles.main}
+                      hidden={showsOverall}
                       data-tour="review-file"
                       tabIndex={-1}
-                      data-main-scroller
+                      data-main-scroller={showsOverall ? undefined : true}
                       data-part-column
                       data-part
                       data-part-self
                     >
                       {lineless.length > 0 && (
-                        <div className={styles.lineless}>
+                        <div
+                          className={styles.lineless}
+                          hidden={!lineless.some(({ id }) => partIds.has(id))}
+                        >
                           <p className={changesStyles.muted}>
                             Threads on GitHub without a line in this version of the file.
                           </p>
                           {lineless.map((thread) => (
-                            <HostThreadBlock key={thread.id} thread={thread} />
+                            <div key={thread.id} hidden={!partIds.has(thread.id)}>
+                              <HostThreadBlock thread={thread} />
+                            </div>
                           ))}
                         </div>
                       )}
@@ -750,7 +877,7 @@ export function ReviewView({
                           backLabel={basename(located.file.path)}
                           onBack={() => setTestPath(null)}
                           focusedThread={focusedThread}
-                          visible={visible}
+                          visible={showsFile}
                           targetLine={
                             scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined
                           }
@@ -776,14 +903,20 @@ export function ReviewView({
                               if (!shownPaths.includes(path)) setChangedOnly(false);
                             }
                           }}
-                          visible={visible}
+                          visible={showsFile}
                           targetLine={
                             scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined
                           }
                           renderLineExtras={renderLineExtras}
                           {...(marks ? { lineMarks: marks } : {})}
                           renderLineForm={(filePath, range, close) => (
-                            <LineForm view={view} path={filePath} range={range} close={close} />
+                            <LineForm
+                              view={view}
+                              path={filePath}
+                              range={range}
+                              writing={writing}
+                              close={close}
+                            />
                           )}
                         />
                       ) : (
@@ -793,7 +926,8 @@ export function ReviewView({
                       )}
                       <ChangedCodeComments
                         openPath={located?.file.path ?? null}
-                        visible={visible}
+                        part={part}
+                        visible={showsFile}
                       />
                       {(firstPath !== null || aboutAll.length > 0) && (
                         <section
@@ -841,11 +975,31 @@ export function ReviewView({
                         </section>
                       )}
                     </div>
+                    {overallUsed && (
+                      <div
+                        className={changesStyles.main}
+                        hidden={!showsOverall}
+                        tabIndex={-1}
+                        data-main-scroller={showsOverall ? true : undefined}
+                        data-part-column
+                        data-part
+                        data-part-self
+                      >
+                        <OverallPage />
+                      </div>
+                    )}
                   </div>
                   <SubmitBar
                     view={view}
-                    onReview={onOpenReviews && (() => onOpenReviews({ kind: 'yours' }))}
-                    onSent={onOpenReviews}
+                    writing={writing}
+                    onWrite={() => setWriting(sessionId, true)}
+                    onNext={() => openEntry(nextToDecide(view, entry))}
+                    onSent={() => {
+                      // The review that went out gives Changes something to follow.
+                      setWriting(sessionId, null);
+                      setEntry(null);
+                    }}
+                    onOpenConcerns={() => onOpenReviews?.({ kind: 'concerns' })}
                   />
                 </div>
               </SetReviewedContext>
