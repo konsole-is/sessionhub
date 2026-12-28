@@ -1,11 +1,5 @@
 import { reviewNewHeadMessage } from '@sessionhub/protocol';
-import type {
-  Config,
-  HostReview,
-  HostReviewThread,
-  ReviewHostData,
-  SessionAlert,
-} from '@sessionhub/protocol';
+import type { Config, HostReviewThread, ReviewHostData, SessionAlert } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase } from '../git/git.ts';
 import {
   itemKey,
@@ -238,7 +232,7 @@ export class ReviewPoller {
       value && isCommitId(value) ? value : null;
     const reviewed = commit(detail.viewerReviewCommit);
     const listed = detail.viewerReviews ?? [];
-    const newReview = reviewed !== null && hasNewReview(review, listed);
+    const newReview = reviewed !== null && hasNewReview(review, read);
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
@@ -265,8 +259,7 @@ export class ReviewPoller {
         reviews: detail.reviews.filter(
           ({ author, state }) => author.login !== viewer && state !== 'pending',
         ),
-        // Once stored, a review is not new any more, and this one still waits for its base.
-        sentReviews: waits ? listed.slice(0, -1) : listed,
+        sentReviews: listed,
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
@@ -282,14 +275,14 @@ export class ReviewPoller {
         patch.hostThreads = threads;
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
-      const isNew = readIsNewer && newReview && !waits && hasNewReview(current, listed);
+      const isNew = readIsNewer && newReview && !waits && hasNewReview(current, read);
       if (isNew && reviewed !== current.reviewedHead) patch.reviewedHead = reviewed;
       if (isNew && fetched)
         await this.reviews
           .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
           .catch(() => {});
-      if (readIsNewer && listed.some(({ id }) => id === current.sentReview))
-        patch.sentReview = null;
+      const covered = isNew ? listed.at(-1)!.id : coveredReviewOf(current);
+      if (readIsNewer && covered !== current.coveredReview) patch.coveredReview = covered;
       const reviewOfRead = isNew
         ? { ...current, reviewedHead: reviewed, reviewedBase: null }
         : current;
@@ -494,15 +487,21 @@ function withStoredReplies(threads: HostReviewThread[], stored: ReviewRecord) {
   });
 }
 
+/** `coveredReview` of `review`. For a record from before that field, the newest review that it lists. */
+function coveredReviewOf({ coveredReview, reviewedHead, hostData }: ReviewRecord): string | null {
+  if (coveredReview !== null || reviewedHead === null) return coveredReview;
+  return hostData.sentReviews.at(-1)?.id ?? null;
+}
+
 /**
- * True when the newest review of `listed`, the owner's reviews in a read of the host, is one that
- * the review `review` does not cover yet. False for a read that is older than the last Submit.
+ * True when the owner's newest review in the read `read` of the host is newer than the one that
+ * the review `review` covers. False for a read that is older than the last Submit.
  */
-function hasNewReview(review: ReviewRecord, listed: HostReview[]): boolean {
-  const newest = listed.at(-1);
+function hasNewReview(review: ReviewRecord, read: PullRequestSnapshot): boolean {
+  const newest = read.detail.viewerReviews?.at(-1);
   if (!newest) return false;
-  if (review.sentReview !== null)
-    return newest.id !== review.sentReview && listed.some(({ id }) => id === review.sentReview);
-  if (review.reviewedHead === null) return true;
-  return !review.hostData.sentReviews.some(({ id }) => id === newest.id);
+  const covered = coveredReviewOf(review);
+  if (covered === null) return true;
+  const order = read.viewerReviewIds;
+  return order.includes(covered) && order.indexOf(newest.id) > order.indexOf(covered);
 }

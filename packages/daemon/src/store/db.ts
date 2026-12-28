@@ -430,7 +430,7 @@ const migrations: string[] = [
   // The merge base at the commit reviewed_head. The poller finds it where it is null.
   `ALTER TABLE reviews ADD COLUMN reviewed_base TEXT;
   UPDATE reviews SET reviewed_base = base WHERE reviewed_head = head;
-  ALTER TABLE reviews ADD COLUMN sent_review TEXT;`,
+  ALTER TABLE reviews ADD COLUMN covered_review TEXT;`,
 ];
 
 export type Database = DatabaseSync;
