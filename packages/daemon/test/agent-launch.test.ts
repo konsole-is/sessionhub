@@ -1055,6 +1055,20 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(cwd)).toBe(false);
       });
 
+      it('closes the Gemini exit watcher even if the terminal has not reported its exit at shutdown', async () => {
+        await useGemini();
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await launchArgs(id);
+        const terminal = daemon.sessions.agentTerminal(id)!;
+        const marker = join(paths.runtimeDir, 'shells', terminal.id + '.agy');
+        expect(existsSync(marker)).toBe(true);
+
+        daemon.host.removeAllListeners('exit');
+        client.close();
+        await daemon.stop();
+        expect(existsSync(marker)).toBe(false);
+      });
+
       it('keeps the original shell available after a normal Gemini exit', async () => {
         await useGemini();
         const { id } = await daemon.sessions.create({ cwd: repo });

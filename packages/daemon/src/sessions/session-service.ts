@@ -1231,6 +1231,8 @@ export class SessionService {
         }
       }),
     );
+    for (const exit of this.geminiExits.values()) exit.close();
+    this.geminiExits.clear();
   }
 
   private shellIdentities(terminals: TerminalRecord[]) {
