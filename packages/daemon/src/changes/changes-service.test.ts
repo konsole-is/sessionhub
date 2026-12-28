@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { leadsToOtherShare, realPathOrNull } from '../fs/folders.ts';
 import * as processes from '../processes/stop-tree.ts';
@@ -548,25 +549,29 @@ describe('loading a Changes list before opening a file', () => {
     }
   });
 
-  it('counts no file again when a session with 5000 changed files loads a second time', async () => {
-    const { dir, git } = repo();
-    const paths = Array.from({ length: 5000 }, (_, i) => `edit-${i}.txt`);
-    for (const path of paths) writeFileSync(join(dir, path), 'before\n');
-    git('add', '.');
-    git('commit', '-qm', 'files');
-    git('switch', '-qc', 'feature');
-    for (const path of paths) writeFileSync(join(dir, path), 'after\n');
-    const { changes, session } = service(dir);
-    await changes.view(session, 'summary');
-    const calls = vi.spyOn(processes, 'spawnTree');
-    try {
-      const again = await changes.view(session, 'summary');
-      expect(again.workspaces[0]!.diff).toHaveLength(5000);
-      expect(calls.mock.calls.filter(([, args]) => args.includes('--numstat'))).toHaveLength(0);
-    } finally {
-      calls.mockRestore();
-    }
-  });
+  it(
+    'counts no file again when a session with 5000 changed files loads a second time',
+    manyGitCommands,
+    async () => {
+      const { dir, git } = repo();
+      const paths = Array.from({ length: 5000 }, (_, i) => `edit-${i}.txt`);
+      for (const path of paths) writeFileSync(join(dir, path), 'before\n');
+      git('add', '.');
+      git('commit', '-qm', 'files');
+      git('switch', '-qc', 'feature');
+      for (const path of paths) writeFileSync(join(dir, path), 'after\n');
+      const { changes, session } = service(dir);
+      await changes.view(session, 'summary');
+      const calls = vi.spyOn(processes, 'spawnTree');
+      try {
+        const again = await changes.view(session, 'summary');
+        expect(again.workspaces[0]!.diff).toHaveLength(5000);
+        expect(calls.mock.calls.filter(([, args]) => args.includes('--numstat'))).toHaveLength(0);
+      } finally {
+        calls.mockRestore();
+      }
+    },
+  );
 
   it('reads the patch of a file without a git call for each other folder', async () => {
     const { dir, git } = repo();
