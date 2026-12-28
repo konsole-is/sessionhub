@@ -273,6 +273,16 @@ describe('ghGraphql', () => {
     expect((error as Error).message).toBe('gone');
     expect((error as GraphqlError).types).toEqual(['NOT_FOUND']);
   });
+
+  it.each([
+    ['the reason that gh gives', 'gh: HTTP 502\n', 'gh: HTTP 502'],
+    ['the exit code when gh gives no reason', '', 'gh failed with exit code 1'],
+  ])('fails with %s, without the query', async (_, stderr, message) => {
+    const error = await withFakeGh({ stderr, status: 1 }, () =>
+      ghGraphql('query { viewer { login } }').catch((reason: unknown) => reason),
+    );
+    expect((error as Error).message).toBe(message);
+  });
 });
 
 describe('unavailableReason', () => {

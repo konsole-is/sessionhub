@@ -2,9 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { defaultConfig } from '@sessionhub/protocol';
+import { defaultConfig, type PullRequestDetail } from '@sessionhub/protocol';
 import { withFirstOnPath, writeProgram } from '../../test/fake-program.ts';
 import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
@@ -12,6 +12,7 @@ import { replyCopy } from '../changes/thread-copies.ts';
 import { GithubHost, ghGraphql } from '../hosts/github/github-host.ts';
 import { RateLimitError } from '../hosts/code-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
+import type { Store } from '../store/store.ts';
 import { ReviewService } from './review-service.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
 import { FakeCodeHost, issueRead, prRead } from '../../test/fake-code-host.ts';
@@ -619,6 +620,34 @@ describe('ReviewService.poll', () => {
     store.addArtifact('other', { kind: 'pr', title: 'B', url: PR_URL });
     await github.poll(true);
     expect(messagesOf(store, 'other')).toEqual(['Why?']);
+  });
+
+  it('keeps the threads of the newest read when an older read copies its threads later', async () => {
+    let resolved = false;
+    const { dir, store, github } = setup(() => {
+      const { pr0 } = oneThread();
+      for (const thread of pr0.pullRequest.reviewThreads.nodes) thread.isResolved = resolved;
+      return { pr0 };
+    });
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    const release = Promise.withResolvers<void>();
+    const rootFor = vi
+      .spyOn(github as unknown as { rootFor: () => Promise<string | null> }, 'rootFor')
+      .mockImplementationOnce(async () => {
+        await release.promise;
+        return dir;
+      });
+    const older = github.poll(true);
+    await vi.waitFor(() => expect(rootFor).toHaveBeenCalledOnce());
+    resolved = true;
+    const key = github.gitView('s').items[0]!.key;
+    const comment = vi.spyOn(GithubHost.prototype, 'addComment').mockResolvedValue('C9');
+    onTestFinished(() => comment.mockRestore());
+    await github.reply(key, { kind: 'item' }, 'Thanks.');
+    expect(rootFor).toHaveBeenCalledTimes(2);
+    release.resolve();
+    await older;
+    expect(store.threadsOf('s').map((thread) => thread.resolved)).toEqual([true]);
   });
 
   it('puts the threads in the parent when the child has no folder of the repository', async () => {
@@ -1346,5 +1375,82 @@ describe('ReviewService.pullRequestStates', () => {
     await reviews.pullRequestStates('s');
     expect(changed).toHaveBeenCalledWith('git', 's');
     expect(changed).toHaveBeenCalledWith('git', 'other');
+  });
+});
+
+describe('ReviewService with many items', () => {
+  const KEYS = Array.from({ length: 12 }, (_, index) => `github:acme/widgets#${index + 1}`);
+
+  /** Session `s` with a pull request for each of KEYS, each with a comment that waits. */
+  async function manyItems() {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 's', cwd: '/nowhere' }));
+    const host = new FakeCodeHost();
+    const github = { ...defaultConfig().hosts.github, enabled: true };
+    const reviews = new ReviewService({
+      store,
+      notifier: quietNotifier(),
+      config: () => ({ ...defaultConfig(), hosts: { github } }),
+      hosts: new HostRegistry([host]),
+    });
+    for (const index of KEYS.keys())
+      store.addArtifact('s', {
+        kind: 'pr',
+        title: 'PR',
+        url: `https://github.com/acme/widgets/pull/${index + 1}`,
+      });
+    await reviews.poll(true);
+    store.db.exec('DELETE FROM host_item_marks');
+    return { store, reviews };
+  }
+
+  it.each([
+    [
+      'the session list',
+      (reviews: ReviewService, store: Store) => reviews.asShown(store.listSessions()),
+    ],
+    ['the alerts', (reviews: ReviewService) => reviews.ownedWaiting()],
+    ['auto-fix', (reviews: ReviewService) => reviews.autoFixDue()],
+    ['the Git tab', (reviews: ReviewService) => reviews.gitView('s')],
+  ])('reads each table of feedback once for %s', async (_, pass) => {
+    const { store, reviews } = await manyItems();
+    expect(reviews.ownedWaiting()).toHaveLength(KEYS.length);
+    store.recordHostFix(KEYS[0]!, 'fixed', null, 1);
+    store.reserveHostSend(KEYS[0]!, 'sent', 1);
+    store.finishHostSend(KEYS[0]!, 'sent', 1, true);
+    store.markHostItemRead(KEYS[0]!, ['read'], 1);
+    store.setHostQuestion(KEYS[0]!, 'asked', 'Proceed?', 1);
+    store.openDiscussion(KEYS[0]!, 'asked', 1);
+    // The session list looks only at sessions that do not need the owner yet.
+    store.updateSession('s', { state: 'idle', attention: null });
+    const prepare = vi.spyOn(store.db, 'prepare');
+    pass(reviews, store);
+    const runs = prepare.mock.calls.map(([sql]) => sql);
+    for (const table of ['item_marks', 'fixes', 'sends', 'discussions', 'questions']) {
+      const reads = runs.filter((sql) => sql.includes(`FROM host_${table}`));
+      expect(reads, table).toHaveLength(1);
+    }
+    for (const [sql, calls] of Map.groupBy(runs, (each) => each))
+      expect(calls.length, sql).toBeLessThan(KEYS.length);
+  });
+
+  it('gives the current feedback right after each write', async () => {
+    const { store, reviews } = await manyItems();
+    const key = KEYS[0]!;
+    const waiting = () => reviews.ownedWaiting().find((item) => item.key === key)?.entries ?? [];
+    const ids = waiting().map((entry) => entry.id);
+    store.markHostItemRead(key, ids, Date.now());
+    expect(waiting()).toEqual([]);
+    const { threads } = store.hostItems().get(key)!.detail as PullRequestDetail;
+    store.setHostQuestion(key, threads[0]!.id, 'Proceed?', Date.now() + 1);
+    expect(waiting()).toMatchObject([{ question: 'Proceed?' }]);
+    expect(() =>
+      store.transaction(() => {
+        store.clearHostQuestion(key, threads[0]!.id);
+        expect(waiting()).toEqual([]);
+        throw new Error('undo');
+      }),
+    ).toThrow('undo');
+    expect(waiting()).toMatchObject([{ question: 'Proceed?' }]);
   });
 });

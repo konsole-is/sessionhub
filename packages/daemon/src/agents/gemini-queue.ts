@@ -479,7 +479,7 @@ export class GeminiQueue {
       ref,
       head: detail && 'headRefOid' in detail ? detail.headRefOid : undefined,
       revision: entryRevision(detail, ref),
-      openedAt: this.store.discussions(key).get(ref),
+      openedAt: this.store.hostDiscussions().get(key)?.get(ref),
       askedAt: this.store.openHostQuestion(key, ref)?.askedAt,
     };
   }
@@ -735,7 +735,7 @@ export class GeminiQueue {
           });
           if (other?.comment?.discussion) other.comment.discussion.provisional = true;
           else if (
-            this.store.discussions(key).get(ref) === openedAt &&
+            this.store.hostDiscussions().get(key)?.get(ref) === openedAt &&
             !this.store.openHostQuestion(key, ref)
           )
             this.store.closeDiscussion(key, ref);

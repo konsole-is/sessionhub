@@ -421,6 +421,10 @@ const migrations: string[] = [
   ALTER TABLE reviews ADD COLUMN notified_comments TEXT;
   ALTER TABLE reviews ADD COLUMN new_since INTEGER;
   UPDATE reviews SET new_since = unixepoch() * 1000;`,
+  // The first index covers only the posts of agents. With an index on every host_id, SQLite
+  // reads all comments to find what was posted in one thread.
+  `CREATE INDEX messages_agent_posts ON messages (host_id) WHERE author = 'agent' AND posted = 1;
+  CREATE INDEX threads_host_thread ON threads (json_extract(host_ref, '$.threadId'));`,
   `ALTER TABLE threads ADD COLUMN pending_fix TEXT;`,
   `ALTER TABLE threads RENAME COLUMN pending_fix TO pending_comment;
   ALTER TABLE messages ADD COLUMN pending_answer TEXT;`,

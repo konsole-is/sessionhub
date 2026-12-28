@@ -1824,6 +1824,12 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
   }
 }
 
+/** Whether `command` has a pipe, more than one command, or a command that runs in the background. */
+export function startsMoreThanAgent(command: string): boolean {
+  const commands = bashCommands(command);
+  return commands.length > 1 || commands[0]?.separator === '&';
+}
+
 /** Shell words without redirects. After the executable, `--` ends the options. */
 function shellWords(
   command: string,

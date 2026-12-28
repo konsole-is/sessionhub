@@ -11,16 +11,23 @@ import styles from './Settings.module.css';
  */
 export type SaveOutcome = 'saved' | 'cancelled' | 'refused';
 
-/** The ids that link a control to its hint and to its error. */
-export function useDescription(hint: ReactNode | undefined, error: string | undefined) {
+/** The ids that link a control to its hint, its warning and its error. */
+export function useDescription(
+  hint: ReactNode | undefined,
+  error: string | undefined,
+  warning?: string,
+) {
   const hintId = useId();
+  const warningId = useId();
   const errorId = useId();
-  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ');
-  return { hintId, errorId, describedBy: describedBy || undefined };
+  const describedBy = [hint ? hintId : null, warning ? warningId : null, error ? errorId : null]
+    .filter(Boolean)
+    .join(' ');
+  return { hintId, warningId, errorId, describedBy: describedBy || undefined };
 }
 
 /**
- * One setting: its label, hint and error on the left and its control on the right, or under
+ * One setting: its label, hint, warning and error on the left and its control on the right, or under
  * them when `wide`. The label names the control with `labelFor`, or through `labelId` for a
  * control that `aria-labelledby` names. With `group`, the row is a fieldset that the label
  * names. `faded` only dims the row: its control still works.
@@ -31,8 +38,10 @@ export function SettingRow({
   labelId,
   searchTerms = [],
   hint,
+  warning,
   error,
   hintId,
+  warningId,
   errorId,
   group = false,
   wide = false,
@@ -44,8 +53,10 @@ export function SettingRow({
   labelId?: string;
   searchTerms?: string[];
   hint?: ReactNode;
+  warning?: string;
   error?: string;
   hintId: string;
+  warningId?: string;
   errorId: string;
   group?: boolean;
   wide?: boolean;
@@ -72,6 +83,11 @@ export function SettingRow({
           {hint}
         </span>
       )}
+      {warning && (
+        <span id={warningId} className={styles.warning}>
+          {warning}
+        </span>
+      )}
       {error && (
         <span id={errorId} className={styles.error} role="alert">
           {error}
@@ -96,14 +112,16 @@ export function SettingRow({
 /**
  * A text field saves on Enter and either on blur or with a Save button. Escape undoes an edit that
  * is not saved yet, and then stops there. A save that the owner cancels puts the saved value
- * back. A refused value stays in the field, next to the reason. `wide` puts the field under its
- * label at the width of the row, for a row narrower than the field.
+ * back. A refused value stays in the field, next to the reason. `warn` gets the text as it is now,
+ * also before a save, and its warning does not stop a save. `wide` puts the field under its label
+ * at the width of the row, for a row narrower than the field.
  */
 export function TextSetting({
   label,
   value,
   onSave,
   hint,
+  warn,
   error,
   type = 'text',
   placeholder,
@@ -116,6 +134,7 @@ export function TextSetting({
   value: string;
   onSave: (text: string) => Promise<SaveOutcome>;
   hint?: ReactNode;
+  warn?: (text: string) => string | undefined;
   error?: string;
   type?: 'text' | 'number';
   placeholder?: string;
@@ -134,7 +153,8 @@ export function TextSetting({
   }
   // The draft that a save is under way for, so Enter and the blur after it save once.
   const saving = useRef<string | null>(null);
-  const description = useDescription(hint, error);
+  const warning = warn?.(draft);
+  const description = useDescription(hint, error, warning);
   const commit = () => {
     if (readOnly || draft === value || draft === saving.current) return;
     saving.current = draft;
@@ -148,6 +168,7 @@ export function TextSetting({
       label={label}
       labelFor={id}
       hint={hint}
+      warning={warning}
       error={error}
       faded={faded}
       wide={wide}

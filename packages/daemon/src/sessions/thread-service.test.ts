@@ -1421,7 +1421,7 @@ describe('ThreadService.ask from the Git tab', () => {
         expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
         ack.resolve(false);
         await expect(request).rejects.toThrow('could not receive');
-        expect(store.discussions(KEY).get('T1')).toBe(open ? 42 : undefined);
+        expect(store.hostDiscussions().get(KEY)?.get('T1')).toBe(open ? 42 : undefined);
         expect(reviews.canAutoFixEntry(KEY, 'T1')).toBe(!open);
       },
     );
