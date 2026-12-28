@@ -1,6 +1,5 @@
 import type {
   ConcernFix,
-  HostComment,
   HostReviewThread,
   ReviewOutcome,
   ReviewPermission,
@@ -186,16 +185,6 @@ export const lastOwn = (thread: HostReviewThread, viewer: string) =>
 /** The comments of other people in `thread` after the newest one of the owner `viewer`. */
 export const newAnswers = (thread: HostReviewThread, viewer: string) =>
   byOthers({ ...thread, comments: aroundLastOwn(thread, viewer).after }, viewer);
-
-/** Whether someone answered in `thread` after the newest comment of the owner `viewer`. */
-export const isAnswered = (thread: HostReviewThread, viewer: string) =>
-  newAnswers(thread, viewer).length > 0;
-
-/** The comments of other people in `thread` after the newest one of the owner `viewer`. */
-export function newAnswers(thread: HostReviewThread, viewer: string): HostComment[] {
-  const own = lastOwn(thread, viewer);
-  return byOthers(thread, viewer).filter((each) => !own || shownAt(each) >= shownAt(own));
-}
 
 /** Whether someone answered in `thread` after the newest comment of the owner `viewer`. */
 export const isAnswered = (thread: HostReviewThread, viewer: string) =>
