@@ -342,7 +342,9 @@ export class GeminiAdapter {
     const launch = this.find(delivery.conversationId);
     if (!launch) return false;
     try {
-      return await sendToGemini(delivery);
+      const accepted = await sendToGemini(delivery);
+      if (accepted && !launch.turn) launch.activitySinceIdle = false;
+      return accepted;
     } finally {
       for (const client of this.launches.values())
         if (client.sessionId === launch.sessionId) invalidateIdle(client);

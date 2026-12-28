@@ -2252,6 +2252,60 @@ it.each(['terminal', 'saved prompt'])(
   },
 );
 
+it.skipIf(process.platform === 'win32')(
+  'starts a turn only after a confirmed follow-up between Stop and idle without hooks',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    await stop('a');
+
+    const id = crypto.randomUUID();
+    const onAccepted = vi.fn();
+    const delivery = {
+      id,
+      program: 'agy',
+      cwd: cwd(),
+      env: shellEnv,
+      conversationId: 'a',
+      transcriptPath: join(home, 'a.jsonl'),
+      text: labelled('Follow up', { from: 'owner', purpose: 'comment' }, null, id),
+      onAccepted,
+    };
+    const gemini = daemon.sessions.gemini;
+    expect(await gemini.deliver({ ...delivery, signal: AbortSignal.abort() })).toBe(false);
+    expect(onAccepted).not.toHaveBeenCalled();
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+
+    expect(await gemini.deliver(delivery)).toBe(true);
+    expect(onAccepted).toHaveBeenCalledOnce();
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session()).toMatchObject({ state: 'working', done: null });
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Where next?' });
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Where next?' });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'keeps the current report when a follow-up is accepted before Stop',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    const sent = await daemon.sessions.deliverToAgent(a.id, 'Follow up', {
+      label: { from: 'owner', purpose: 'comment' },
+    });
+    expect(sent).toBe(true);
+    await stop('a');
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+  },
+);
+
 it.each(['working', 'tool_use'])(
   'accepts a new %s turn after idle without hooks',
   async (agent_state) => {
