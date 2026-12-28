@@ -456,7 +456,11 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
   const reviewedCount = change.files.filter((file) => file.reviewed).length;
   const done = !landed && reviewedCount === change.files.length;
   const held = heldPath(selected, workspace, change.files);
-  const [open, setOpen] = useGroupOpen(!landed, done, held, props.reveal);
+  const [open, setGroupOpen] = useGroupOpen(!landed, done, held, props.reveal);
+  const setOpen = (next: boolean) => {
+    if (next) props.onShow();
+    setGroupOpen(next);
+  };
   const main = change.files.filter((file) => !folded(file));
   const rest = change.files.filter(folded);
   const heldInRest = heldPath(selected, workspace, rest);
@@ -527,7 +531,11 @@ function MergedGroup(props: GroupProps) {
   const { workspace, showName, selected, onSelect } = props;
   const files = workspace.changes.flatMap((change) => change.files);
   const held = heldPath(selected, workspace, files);
-  const [open, setOpen] = useGroupOpen(false, false, held, props.reveal);
+  const [open, setGroupOpen] = useGroupOpen(false, false, held, props.reveal);
+  const setOpen = (next: boolean) => {
+    if (next) props.onShow();
+    setGroupOpen(next);
+  };
   const onTitle = () => {
     if (open) return setOpen(false);
     setOpen(true);

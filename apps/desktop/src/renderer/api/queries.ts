@@ -137,7 +137,7 @@ const folderQuery = (sessionId: string, root: string) => ({
   queryFn: () => readFolder(sessionId, root, 'summary'),
 });
 
-/** The folders at `roots` with their files, as they were at most `staleTime` ms ago. */
+/** The folders at `roots` that load, with their files as of at most `staleTime` ms ago. */
 export async function fetchFolders(
   client: QueryClient,
   sessionId: string,
@@ -145,10 +145,12 @@ export async function fetchFolders(
   staleTime: number,
 ): Promise<Workspace[]> {
   const { features } = await bridge().daemonInfo();
-  if (features.includes('changes-folders'))
-    return Promise.all(
+  if (features.includes('changes-folders')) {
+    const folders = await Promise.allSettled(
       roots.map((root) => client.fetchQuery({ ...folderQuery(sessionId, root), staleTime })),
     );
+    return folders.flatMap((folder) => (folder.status === 'fulfilled' ? [folder.value] : []));
+  }
   const { workspaces } = await client.fetchQuery({ ...changesQuery(sessionId), staleTime });
   return workspaces.filter((workspace) => roots.includes(workspace.root));
 }
