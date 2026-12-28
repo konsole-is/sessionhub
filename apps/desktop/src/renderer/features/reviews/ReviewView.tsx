@@ -1,6 +1,6 @@
 import { useNavigationDetail } from '../../navigation.ts';
 import type { ReviewsPage } from './ReviewsView.tsx';
-import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   RpcError,
@@ -294,6 +294,7 @@ function LineForm({
   range,
   writing,
   close,
+  onPublic,
 }: {
   view: View;
   path: string;
@@ -301,6 +302,8 @@ function LineForm({
   /** True while Changes shows the new review: the form then starts with a comment for it. */
   writing: boolean;
   close: () => void;
+  /** Called with `close` once the form is a comment for the review, and with null after that. */
+  onPublic: (close: (() => void) | null) => void;
 }) {
   const { agent } = useReviewState();
   const [body, setBody] = useState('');
@@ -311,6 +314,11 @@ function LineForm({
   const createThread = use(CreateThreadContext);
   const isPublic = side === 'public';
   useUnsavedField(view.sessionId, isPublic && (dictating || body.trim() !== ''));
+  useEffect(() => {
+    if (!isPublic) return;
+    onPublic(close);
+    return () => onPublic(null);
+  }, [isPublic, onPublic, close]);
   const label = rangeLabel({ fromLine: range.from, toLine: range.to }).toLowerCase();
   return (
     <div className={styles.lineForm}>
@@ -422,6 +430,22 @@ export function ReviewView({
   const [mode, setMode] = useState<ViewMode>('diff');
   const [editing, setEditing] = useState<number | null>(null);
   const texts = useKeptTexts();
+  const { keepOnly } = texts;
+  const comments = view?.comments;
+  useEffect(() => {
+    if (comments) keepOnly(comments.map(({ id }) => id));
+  }, [comments, keepOnly]);
+  const [seen, setSeen] = useState(comments);
+  if (comments !== seen) {
+    setSeen(comments);
+    const has = (list: typeof comments) => list?.some(({ id }) => id === editing);
+    if (has(seen) && !has(comments)) setEditing(null);
+  }
+  // Closes the form of a line comment that is not in the review yet, while one is open.
+  const closeLineForm = useRef<(() => void) | null>(null);
+  const holdLineForm = useCallback((close: (() => void) | null) => {
+    closeLineForm.current = close;
+  }, []);
   useUnsavedField(
     sessionId,
     !!view?.comments.some(({ id, state }) => state !== 'rejected' && texts.names.has(editName(id))),
@@ -810,6 +834,7 @@ export function ReviewView({
                             setWriting(sessionId, null);
                             setEntry(null);
                             setOverallUsed(false);
+                            closeLineForm.current?.();
                           }}
                           showEarlier={showEarlier}
                           onShowEarlier={setShowEarlier}
@@ -931,6 +956,7 @@ export function ReviewView({
                               range={range}
                               writing={writing}
                               close={close}
+                              onPublic={holdLineForm}
                             />
                           )}
                         />
