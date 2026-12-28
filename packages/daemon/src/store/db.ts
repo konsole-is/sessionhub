@@ -431,6 +431,7 @@ const migrations: string[] = [
   `ALTER TABLE reviews ADD COLUMN ended_at INTEGER;
   UPDATE reviews SET ended_at = unixepoch() * 1000 WHERE state IN ('merged', 'closed');`,
   `ALTER TABLE reviews ADD COLUMN concern_marks TEXT;`,
+  `ALTER TABLE reviews ADD COLUMN following TEXT;`,
 ];
 
 export type Database = DatabaseSync;

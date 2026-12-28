@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { resolvePaths, shellQuote, type Paths } from '@sessionhub/protocol/node';
 import { slashed } from '../../../test/platform.ts';
 import { Notifier } from '../src/notifier.ts';
+import { NOT_FOLLOWED } from '../src/review-sessions/following.ts';
 import { stripAnsi } from '../src/pty/scrollback.ts';
 import { openDatabase } from '../src/store/db.ts';
 import { NO_HOST_DATA, Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
@@ -125,6 +126,7 @@ export function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
     notifiedComments: [],
     endedAt: null,
     concernMarks: {},
+    following: NOT_FOLLOWED,
     createdAt: 5,
     ...patch,
   };

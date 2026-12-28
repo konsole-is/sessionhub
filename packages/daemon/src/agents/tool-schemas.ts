@@ -385,6 +385,75 @@ export const toolSchemas = {
         'The overall comment and verdict that you propose for the review. It replaces your earlier one.',
       ),
   }),
+  assess_review: z.object({
+    head: z.string().describe('The head commit that you assessed, as the message gives it.'),
+    base_branch: z.string().describe('The base branch, as the message gives it.'),
+    base: z.string().describe('The merge base, as the message gives it.'),
+    concerns: z
+      .array(
+        z.object({
+          id: z.string().describe('The id of the concern, as the message gives it.'),
+          decision: z
+            .enum(['settled', 'waiting', 'ask_owner'])
+            .describe(
+              'settled: the code or an answer does what the owner asked for. waiting: the author must still act. ask_owner: only the owner can decide, such as on a fix that differs from the request.',
+            ),
+          note: z
+            .string()
+            .min(1)
+            .max(2000)
+            .describe(
+              'What you found, for the owner, in one to three plain sentences: what the author did, and what is still missing.',
+            ),
+          author_asks: z
+            .boolean()
+            .default(false)
+            .describe(
+              'True when the author waits for an answer of the owner here: a question, a disagreement, or a wish to do it later. The owner then hears of it at once.',
+            ),
+          fix: z
+            .object({
+              commit: z.string().max(100).optional(),
+              path: z.string().max(1000).optional(),
+              from_line: z.number().int().positive().optional(),
+              line: z.number().int().positive().optional(),
+            })
+            .optional()
+            .describe('For a fix in the code: its commit, or its lines at the head.'),
+          suggested_reply: z
+            .string()
+            .min(1)
+            .max(65_536)
+            .optional()
+            .describe(
+              'A reply to the author, in the words of the owner. Only the owner can send it.',
+            ),
+        }),
+      )
+      .max(500)
+      .default([])
+      .describe('One decision for each concern that the message lists.'),
+    outcome: z
+      .enum(['approve', 'ask_owner', 'review_again', 'wait'])
+      .describe(
+        'approve: every concern is settled and nothing new needs a look. ask_owner: one decision of the owner is left. review_again: the pull request changed in a way that the owner did not review. wait: the author must still act.',
+      ),
+    reason: z
+      .string()
+      .min(1)
+      .max(2000)
+      .describe(
+        'Why, for the owner, in one to three plain sentences. For review_again: what changed, and the files to look at.',
+      ),
+    author_asks: z
+      .boolean()
+      .default(false)
+      .describe('True when the author asks the owner something in a comment outside the concerns.'),
+    author_done: z
+      .boolean()
+      .default(false)
+      .describe('True only when the author wrote that the work is ready for another look.'),
+  }),
   update_review_comment: z.object({
     comment_id: z
       .number()
@@ -577,6 +646,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
   propose_review_comments:
     'Only in a review session: propose review comments on lines of the pull request, and the overall comment and verdict of the review. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
+  assess_review:
+    'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, and what the owner must do. It posts nothing on the code host.',
   update_review_comment:
     'Only in a review session: replace the text of the review comment that a private discussion with the owner is about. Call it only after the owner agreed on the new text. The lines stay. The owner still decides if the comment goes out.',
   ask_owner:
@@ -607,7 +678,7 @@ export const serverInstructions = [
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
   `- For [sessionhub comment N ...], N is the comment id. ${PRIVATE_COMMENT_RULE} For a positive id, handle the review comment and answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead. Do not repeat it with end_turn. If the owner answers in the terminal, match the answer to pending_questions in read_status and call resolve_owner_question only for the question they settled.`,
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
-  '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them. Change a comment that the owner discusses with you with update_review_comment, only after they agree on the text.',
+  '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them. Change a comment that the owner discusses with you with update_review_comment, only after they agree on the text. When a message says that the pull request changed after the review, answer it with assess_review first.',
   '- Call add_artifact for each pull request or issue you create. To track an existing one, use the same tool with kind "pr" or "issue", its title and full URL. Skip links you only read for context. Also register each document you write for the owner and each missing preview URL or file you invite them to try, inspect, compare or review.',
   '- Registration and links in chat or phase details do not request review. For review now, including previews or a plan to approve, call show_artifacts once before ending the turn with the whole set, starting point first, and a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait.',
   `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,

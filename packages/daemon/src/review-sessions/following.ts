@@ -1,0 +1,165 @@
+import type { ConcernFix, HostReviewThread, ReviewOutcome } from '@sessionhub/protocol';
+import type { ReviewRecord } from '../store/store.ts';
+import { shownAt } from './new-comments.ts';
+
+const MINUTE = 60_000;
+
+/** How long a comment waits for the agent before the owner hears of it without an assessment. */
+export const ASSESS_MS = 10 * MINUTE;
+
+/** How long the author must push nothing before a pull request with an answer to everything is done. */
+const QUIET_MS = 30 * MINUTE;
+
+/** The part of a thread that an assessment depends on. */
+export interface ThreadState {
+  /** Each comment of someone else, with the time of its last edit. */
+  replies: string[];
+  resolved: boolean;
+}
+
+/** What the agent last heard about the pull request. */
+export interface Heard {
+  head: string;
+  base: string;
+  baseRefName: string;
+  /** The threads of the owner that someone answered or resolved, by id. */
+  threads: Record<string, ThreadState>;
+  /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
+  comments: string[];
+  /** The reviews of the owner that are dismissed, by id. */
+  dismissed: string[];
+  /** When someone last requested a review of the owner, or null for no open request. */
+  request: number | null;
+}
+
+/** What the agent decided about one concern, and the state of the thread that it is about. */
+export interface ConcernAssessment extends ThreadState {
+  decision: 'settled' | 'waiting' | 'ask_owner';
+  note: string;
+  fix?: ConcernFix;
+  suggestedReply?: string;
+  /** The author waits for an answer of the owner. */
+  authorAsks: boolean;
+  /** The newest comment of the owner then. */
+  own: string | null;
+  /** `Following.code` then. */
+  code: string;
+  at: number;
+}
+
+/** What the agent said about the whole pull request, and the commits that it is about. */
+export interface Assessment {
+  head: string;
+  base: string;
+  baseRefName: string;
+  outcome: ReviewOutcome;
+  reason: string;
+  authorDone: boolean;
+  authorAsks: boolean;
+  at: number;
+}
+
+/** What sessionhub keeps to follow a pull request after the owner's review. */
+export interface Following {
+  /** Null until the agent heard of the pull request after the first review. */
+  heard: Heard | null;
+  /** Since when something waits for an assessment, or null when nothing does. */
+  owedSince: number | null;
+  /** When the agent got the message that it did not answer yet. */
+  askedAt: number | null;
+  assessment: Assessment | null;
+  /** By the id of the concern. */
+  concerns: Record<string, ConcernAssessment>;
+  /** It gets another value each time the changes of the pull request itself change. */
+  code: string;
+  /** `code` at the owner's last review. */
+  reviewedCode: string;
+  /** When sessionhub last pinned a new head. */
+  headAt: number;
+  /** When sessionhub first held back each comment for an assessment, by comment id. */
+  held: Record<string, number>;
+  /** The ids of the comments that an assessment covers. */
+  handled: string[];
+  /** What the owner got a notification about, as `Attention.key`. */
+  notified: string[];
+}
+
+export const NOT_FOLLOWED: Following = {
+  heard: null,
+  owedSince: null,
+  askedAt: null,
+  assessment: null,
+  concerns: {},
+  code: '',
+  reviewedCode: '',
+  headAt: 0,
+  held: {},
+  handled: [],
+  notified: [],
+};
+
+export const published = (thread: HostReviewThread) =>
+  thread.comments.filter(({ pending }) => !pending);
+
+/** The comments of other people in `thread`. A bot does not act for the author. */
+export const byOthers = (thread: HostReviewThread, viewer: string) =>
+  published(thread).filter(({ author }) => author.login !== viewer && !author.bot);
+
+/** The newest comment of the owner `viewer` in `thread`, or null. */
+export const lastOwn = (thread: HostReviewThread, viewer: string) =>
+  published(thread)
+    .filter(({ author }) => author.login === viewer)
+    .sort((a, b) => shownAt(a) - shownAt(b))
+    .at(-1) ?? null;
+
+/** The id of a comment with the time of its last edit, so that an edit makes another key. */
+export const commentKey = ({ id, editedAt }: { id: string; editedAt?: number | null }) =>
+  `${id}@${editedAt ?? ''}`;
+
+/** The id of the comment that `commentKey` made `key` from. */
+export const keyedComment = (key: string) => key.slice(0, key.lastIndexOf('@'));
+
+export const stateOfThread = (thread: HostReviewThread, viewer: string): ThreadState => ({
+  replies: byOthers(thread, viewer).map(commentKey),
+  resolved: thread.resolved,
+});
+
+export const sameState = (a: ThreadState, b: ThreadState) =>
+  a.resolved === b.resolved &&
+  a.replies.length === b.replies.length &&
+  a.replies.every((key, index) => key === b.replies[index]);
+
+/** Whether the agent assesses each change of the pull request: from the owner's first review on. */
+export const isFollowed = ({ reviewedHead, endedAt }: ReviewRecord) =>
+  reviewedHead !== null && endedAt === null;
+
+/** When the owner last submitted a review, or 0. */
+export const lastReviewAt = ({ hostData: { sentReviews } }: Pick<ReviewRecord, 'hostData'>) =>
+  Math.max(0, ...sentReviews.map(({ submittedAt }) => submittedAt));
+
+/** Whether an assessment that is due since `following.owedSince` can still arrive in time. */
+export const awaitsAgent = ({ owedSince, askedAt }: Following, now: number) =>
+  owedSince !== null && now - (askedAt ?? owedSince) < ASSESS_MS;
+
+/**
+ * Whether the author finished the work on the owner's concerns, `threads`. A commit alone does
+ * not say so.
+ */
+export function authorDone(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'concernMarks'>,
+  threads: HostReviewThread[],
+  now: number,
+): boolean {
+  const { following, concernMarks, hostData } = review;
+  const { viewer, reviewRequest, readyAt } = hostData;
+  const last = lastReviewAt(review);
+  if (reviewRequest?.by === review.author && reviewRequest.at > last) return true;
+  if ((readyAt ?? 0) > last || following.assessment?.authorDone) return true;
+  if (viewer === null || now - following.headAt < QUIET_MS) return false;
+  return threads.every((thread) => {
+    if (thread.resolved || concernMarks[thread.id]?.group === 'settled') return true;
+    if (following.concerns[thread.id]?.decision === 'settled') return true;
+    const own = lastOwn(thread, viewer);
+    return byOthers(thread, viewer).some((each) => !own || shownAt(each) >= shownAt(own));
+  });
+}

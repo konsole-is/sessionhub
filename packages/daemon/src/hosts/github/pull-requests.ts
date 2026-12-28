@@ -107,6 +107,12 @@ const fields = `
 const ownReviewFields = `
   ownReviews: reviews(last: 100, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { ${reviewFields} } }
   ownPending: reviews(first: 1, author: $viewer, states: [PENDING]) { totalCount }
+  ownRequest: viewerLatestReviewRequest { requestedReviewer { ... on User { login } } }
+  reviewEvents: timelineItems(last: 50, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT]) { nodes {
+    __typename
+    ... on ReviewRequestedEvent { createdAt actor { login } requestedReviewer { ... on User { login } } }
+    ... on ReadyForReviewEvent { createdAt }
+  } }
 `;
 
 /** The field of a repository that reads an item of each kind, with its own fields. */
@@ -228,6 +234,9 @@ export interface PullRequestNode {
   ownReviews?: { nodes: ReviewNode[] };
   /** The pending reviews of the owner, when the query asked for them. */
   ownPending?: { totalCount: number };
+  /** The open request for a review of the owner, when the query asked for it. */
+  ownRequest?: { requestedReviewer: { login?: string } | null } | null;
+  reviewEvents?: { nodes: ReviewEventNode[] };
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
   baseRefName: string;
@@ -247,6 +256,13 @@ export interface PullRequestNode {
     }>;
   };
   reviewThreads: { pageInfo?: PageInfo; nodes: ThreadNode[] };
+}
+
+interface ReviewEventNode {
+  __typename: 'ReviewRequestedEvent' | 'ReadyForReviewEvent';
+  createdAt: string;
+  actor?: { login: string } | null;
+  requestedReviewer?: { login?: string } | null;
 }
 
 /**
@@ -415,6 +431,16 @@ function requiredApprovals(node: PullRequestNode): number | null {
   return counts.length > 0 ? Math.max(...counts) : null;
 }
 
+/** The newest event that asked the owner for the review that `node.ownRequest` still asks for. */
+function openRequest({ ownRequest, reviewEvents }: PullRequestNode) {
+  const login = ownRequest?.requestedReviewer?.login;
+  if (!login) return null;
+  const event = reviewEvents?.nodes.findLast(
+    (each) => each.__typename === 'ReviewRequestedEvent' && each.requestedReviewer?.login === login,
+  );
+  return event ? { by: event.actor?.login ?? null, at: Date.parse(event.createdAt) } : null;
+}
+
 /** `owner` and `repo` of the pull request, which mentions of `#5` refer to. */
 export function toSnapshot(
   node: PullRequestNode,
@@ -443,6 +469,9 @@ export function toSnapshot(
   const history = node.history?.nodes ?? [];
   const closing = (node.closingIssuesReferences?.nodes ?? []).map((issue) => toLink(issue, true));
   const allReviews = node.reviews?.nodes ?? [];
+  const readyAt = node.reviewEvents?.nodes.findLast(
+    (each) => each.__typename === 'ReadyForReviewEvent',
+  )?.createdAt;
   const ownReviews = allReviews.filter((review) => review.viewerDidAuthor === true);
   // GitHub makes a review of each direct reply. It has no text and starts no thread.
   const startsThread = new Set(threads.map((thread) => thread.reviewId));
@@ -513,6 +542,12 @@ export function toSnapshot(
       viewerHasPendingReview: node.ownPending
         ? node.ownPending.totalCount > 0
         : ownReviews.some((review) => review.state === 'PENDING'),
+      ...(node.reviewEvents
+        ? {
+            viewerReviewRequest: openRequest(node),
+            readyAt: readyAt ? Date.parse(readyAt) : null,
+          }
+        : {}),
       threads,
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },

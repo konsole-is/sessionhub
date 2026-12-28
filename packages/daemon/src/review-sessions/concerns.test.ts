@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostComment, HostReviewThread, Session } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
+import { reviewRecord } from '../../test/helpers.ts';
 import { reviewDaemon } from '../../test/review-daemon.ts';
 import { concernsOf, markOf, type ConcernMarks } from './concerns.ts';
 
@@ -37,11 +38,13 @@ const group = (
   concernMarks: ConcernMarks = {},
   viewer: string | null = 'owner',
 ) =>
-  concernsOf({
-    hostData: { viewer, comments: [], reviews: [], sentReviews: [] },
-    hostThreads: [hostThread],
-    concernMarks,
-  })[0]?.group;
+  concernsOf(
+    reviewRecord({
+      hostData: { viewer, comments: [], reviews: [], sentReviews: [] },
+      hostThreads: [hostThread],
+      concernMarks,
+    }),
+  )[0]?.group;
 
 describe('concernsOf', () => {
   it('waits for the author until someone answers, and again after the owner answers', () => {

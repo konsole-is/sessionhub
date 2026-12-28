@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session, SessionAlert } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { prNode } from '../../test/github-answers.ts';
@@ -22,6 +22,8 @@ describe('new comments', manyGitCommands, () => {
     alerts = [];
     author = env.daemon.store.review(session.id)!.author;
     env.client.on('session.alert', (alert) => alerts.push(alert));
+    // A running agent assesses a comment before the owner hears of it.
+    vi.spyOn(env.daemon.sessions, 'agentRunning').mockReturnValue(false);
   });
   afterEach(() => env.close());
 

@@ -35,6 +35,7 @@ import { testRepo, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
 import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
+import { NOT_FOLLOWED } from '../review-sessions/following.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
@@ -2329,6 +2330,7 @@ describe('propose_review_comments', () => {
       notifiedComments: [],
       endedAt: null,
       concernMarks: {},
+      following: NOT_FOLLOWED,
       createdAt: 1,
     });
     const propose = (comments: unknown[]) =>

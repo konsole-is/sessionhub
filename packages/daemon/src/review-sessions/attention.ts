@@ -1,0 +1,154 @@
+import type { HostReviewThread, ReviewAdvice, SessionAlert } from '@sessionhub/protocol';
+import { firstLine } from '../review/alerts.ts';
+import type { ReviewRecord } from '../store/store.ts';
+import { concernsOf, concernThreads } from './concerns.ts';
+import {
+  ASSESS_MS,
+  authorDone,
+  isFollowed,
+  lastOwn,
+  lastReviewAt,
+  published,
+  stateOfThread,
+} from './following.ts';
+import { entryOfThread, newComments, type NewComment } from './new-comments.ts';
+
+/** What the owner must do, in the words of the app. */
+export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
+  approve: 'Ready to approve',
+  review_again: 'Review again',
+  ask_owner: 'Your decision',
+};
+
+/** Whether the agent hears of `comment`, so that the owner does not hear of it first. */
+export function awaitsAssessment(comment: NewComment, review: ReviewRecord): boolean {
+  if (!isFollowed(review)) return false;
+  const { viewer, comments, reviews } = review.hostData;
+  if (concernThreads(review).some((thread) => thread.comments.some(({ id }) => id === comment.id)))
+    return true;
+  return (
+    comment.author === review.author &&
+    comment.author !== viewer &&
+    [...comments, ...reviews].some(({ id }) => id === comment.id)
+  );
+}
+
+/** What the owner must do about the whole pull request, or null while the author has to act. */
+export function adviceOf(review: ReviewRecord, now: number): ReviewAdvice | null {
+  const { following, isOwn, head, base, baseRefName } = review;
+  const { assessment } = following;
+  if (!assessment || !isFollowed(review) || assessment.at <= lastReviewAt(review)) return null;
+  const { outcome, reason, at } = assessment;
+  if (outcome === 'wait') return null;
+  if (outcome === 'approve') {
+    const { sentReviews } = review.hostData;
+    const last = sentReviews.findLast(({ state }) => state !== 'commented');
+    const approved = last?.state === 'approved' && last.commitOid === head;
+    const current =
+      assessment.head === head &&
+      assessment.base === base &&
+      assessment.baseRefName === baseRefName &&
+      following.owedSince === null;
+    if (isOwn || approved || !current) return null;
+  } else if (
+    !(outcome === 'ask_owner' && assessment.authorAsks) &&
+    !authorDone(review, concernThreads(review), now)
+  )
+    return null;
+  return { outcome, reason, at };
+}
+
+/** Something that the owner must act on. */
+export interface Attention {
+  /** The same for the same thing after another assessment. */
+  key: string;
+  thread?: HostReviewThread;
+  advice?: ReviewAdvice;
+}
+
+/** What the agent found that needs the owner now. */
+export function attentionOf(
+  review: ReviewRecord,
+  { agentRuns, now }: { agentRuns: boolean; now: number },
+): Attention[] {
+  if (!isFollowed(review)) return [];
+  const { following, hostData } = review;
+  const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
+  const calls: Attention[] = concernsOf(review, { agentRuns, now })
+    .filter(({ group, note }) => group === 'needs_you' && note !== undefined)
+    .map(({ id }) => {
+      const thread = threads.get(id)!;
+      const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
+      const own = lastOwn(thread, hostData.viewer!)?.id;
+      return { key: JSON.stringify([id, own, replies.at(-1), resolved]), thread };
+    });
+  const advice = adviceOf(review, now);
+  // The questions on the concerns say it already.
+  if (!advice || (advice.outcome === 'ask_owner' && calls.length > 0)) return calls;
+  const { outcome } = advice;
+  const about = outcome === 'ask_owner' ? following.heard?.comments.at(-1) : review.head;
+  const key = JSON.stringify([
+    outcome,
+    lastReviewAt(review),
+    // The owner knows after the first call that a new review is due.
+    ...(outcome === 'review_again' ? [] : [about]),
+  ]);
+  return [...calls, { key, advice }];
+}
+
+/** One notification about `calls`. */
+export function attentionAlert(review: ReviewRecord, calls: Attention[]): SessionAlert | null {
+  if (calls.length === 0) return null;
+  const { sessionId, slug, number, following } = review;
+  const label = `${slug} #${number}`;
+  const threads = calls.flatMap(({ thread }) => thread ?? []);
+  const advice = calls.find((call) => call.advice)?.advice;
+  if (threads.length === 0) {
+    const { outcome, reason } = advice!;
+    return {
+      sessionId,
+      title: `${label}: ${ADVICE_TEXT[outcome]}`,
+      body: firstLine(reason),
+      tab: outcome === 'review_again' ? 'changes' : 'reviews',
+    };
+  }
+  const [first] = threads;
+  const comments = threads.map((thread) => ({
+    id: (published(thread).at(-1) ?? thread.comments[0]!).id,
+    entry: entryOfThread(thread, review),
+  }));
+  return {
+    sessionId,
+    review: { comments, concerns: threads.map(({ id }) => id) },
+    ...(threads.length === 1
+      ? {
+          title: `${label}: your concern on ${first!.path} needs you`,
+          body: firstLine(following.concerns[first!.id]!.note),
+        }
+      : {
+          title: `${label}: ${threads.length} concerns need you`,
+          body: firstLine(following.assessment!.reason),
+        }),
+  };
+}
+
+/**
+ * The new comments that the owner must see now: not one that the agent assessed, and not one that
+ * waits for an assessment that can still arrive.
+ */
+export function commentsForOwner(
+  review: ReviewRecord,
+  { agentRuns, now }: { agentRuns: boolean; now: number },
+): NewComment[] {
+  const { handled, held } = review.following;
+  return newComments(review).filter(
+    (comment) =>
+      comment.notifies &&
+      !handled.includes(comment.id) &&
+      !(
+        agentRuns &&
+        awaitsAssessment(comment, review) &&
+        now - (held[comment.id] ?? now) < ASSESS_MS
+      ),
+  );
+}

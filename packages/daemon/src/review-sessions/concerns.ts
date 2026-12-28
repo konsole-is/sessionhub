@@ -1,5 +1,16 @@
 import type { ConcernGroup, HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
+import {
+  authorDone,
+  awaitsAgent,
+  byOthers,
+  isFollowed,
+  lastOwn,
+  published,
+  sameState,
+  stateOfThread,
+  type ConcernAssessment,
+} from './following.ts';
 import { shownAt } from './new-comments.ts';
 
 /** What the owner last decided about a concern, and what the thread held then. */
@@ -8,65 +19,121 @@ export interface ConcernMark {
   resolved: boolean;
   /** The ids of the comments of other people that sessionhub knew. */
   known: string[];
+  at: number;
+  /** `Following.code` then. */
+  code: string;
 }
 
 /** The marks of a review, by the id of the concern. */
 export type ConcernMarks = Record<string, ConcernMark>;
 
-const published = (thread: HostReviewThread) => thread.comments.filter(({ pending }) => !pending);
-
-/** The comments of other people in `thread`. A bot does not act for the author. */
-const byOthers = (thread: HostReviewThread, viewer: string) =>
-  published(thread).filter(({ author }) => author.login !== viewer && !author.bot);
-
-/** The mark for `thread` as it is now. */
+/** The mark for `thread` as it is now, at the changes `code` of the pull request. */
 export const markOf = (
   thread: HostReviewThread,
   viewer: string,
   group: ConcernMark['group'],
+  code = '',
 ): ConcernMark => ({
   group,
   resolved: thread.resolved,
   known: byOthers(thread, viewer).map(({ id }) => id),
+  at: Date.now(),
+  code,
 });
 
-function groupOf(
-  thread: HostReviewThread,
-  viewer: string,
-  mark: ConcernMark | undefined,
-): ConcernGroup {
-  const others = byOthers(thread, viewer);
-  if (mark && others.every(({ id }) => mark.known.includes(id))) {
-    const reopened = mark.resolved && !thread.resolved;
-    if (mark.group === 'settled' && !reopened) return 'settled';
-    if (mark.group === 'waiting' && mark.resolved === thread.resolved) return 'waiting';
-  }
+/** Whether nobody but the owner changed `thread` since the decision `mark`. */
+function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boolean {
+  if (!byOthers(thread, viewer).every(({ id }) => mark.known.includes(id))) return false;
+  if (mark.group === 'settled') return !mark.resolved || thread.resolved;
+  return mark.resolved === thread.resolved;
+}
+
+/** The group of `thread` by its comments and its state on the host alone. */
+function plainGroup(thread: HostReviewThread, viewer: string): ConcernGroup {
   if (thread.resolved) {
     // Data from before sessionhub read who resolved a thread. The next read of the host adds it.
     if (thread.resolvedBy === undefined) return 'settled';
     return thread.resolvedBy === viewer ? 'settled' : 'needs_you';
   }
-  const own = published(thread).filter(({ author }) => author.login === viewer);
-  const lastOwn = Math.max(...own.map(shownAt));
-  return others.some((comment) => shownAt(comment) >= lastOwn) ? 'needs_you' : 'waiting';
+  const own = lastOwn(thread, viewer);
+  return byOthers(thread, viewer).some((each) => !own || shownAt(each) >= shownAt(own))
+    ? 'needs_you'
+    : 'waiting';
+}
+
+/** The group that the assessment `found` gives, while the author is `done` or not. */
+function assessedGroup(found: ConcernAssessment, done: boolean): ConcernGroup {
+  if (found.decision === 'settled') return 'settled';
+  // The author sees a resolved thread as closed, so nobody goes on with it.
+  const asks = found.decision === 'ask_owner' || found.resolved;
+  return asks && (found.authorAsks || done) ? 'needs_you' : 'waiting';
 }
 
 /** Whether the owner `viewer` started `thread`, and others can see it. */
 export const isConcern = (thread: HostReviewThread, viewer: string | null) =>
   viewer !== null && published(thread)[0]?.author.login === viewer;
 
-/** The threads that the owner started, each with whose turn it is, in the order of the host. */
-export function concernsOf({
+/** The threads of `review` that the owner started, in the order of the host. */
+export const concernThreads = ({
   hostData: { viewer },
   hostThreads,
-  concernMarks,
-}: Pick<ReviewRecord, 'hostData' | 'hostThreads' | 'concernMarks'>): ReviewConcern[] {
+}: Pick<ReviewRecord, 'hostData' | 'hostThreads'>) =>
+  hostThreads.filter((thread) => isConcern(thread, viewer));
+
+/**
+ * The threads that the owner started, each with whose turn it is, in the order of the host.
+ * `agentRuns` says that the agent of the session can assess them. Without it, an answer of
+ * someone else needs the owner at once.
+ */
+export function concernsOf(
+  review: ReviewRecord,
+  { agentRuns = false, now = Date.now() }: { agentRuns?: boolean; now?: number } = {},
+): ReviewConcern[] {
+  const { hostData, concernMarks, following } = review;
+  const { viewer } = hostData;
   if (viewer === null) return [];
-  return hostThreads
-    .filter((thread) => isConcern(thread, viewer))
-    .map((thread) => ({
-      id: thread.id,
-      kind: 'thread',
-      group: groupOf(thread, viewer, concernMarks[thread.id]),
-    }));
+  const threads = concernThreads(review);
+  const done = authorDone(review, threads, now);
+  const waits = agentRuns && isFollowed(review) && awaitsAgent(following, now);
+  return threads.map((thread): ReviewConcern => {
+    const concern = { id: thread.id, kind: 'thread' as const };
+    const mark = concernMarks[thread.id];
+    const decided = mark && holds(mark, thread, viewer) ? mark : null;
+    if (decided?.group === 'settled') return { ...concern, group: 'settled', settledBy: 'you' };
+    const found = following.concerns[thread.id];
+    const state = stateOfThread(thread, viewer);
+    const sameThread = found !== undefined && sameState(found, state);
+    const newer = !decided || (found?.at ?? 0) >= decided.at ? found : undefined;
+    const isDue =
+      decided && !newer
+        ? decided.code !== following.code
+        : found
+          ? !sameThread || found.code !== following.code
+          : state.replies.length > 0 ||
+            thread.resolved ||
+            following.code !== following.reviewedCode;
+    if (waits && isDue) {
+      const group = newer ? assessedGroup(newer, done) : 'waiting';
+      // The owner resolved it on the host, and nothing there says when.
+      const own = thread.resolved && thread.resolvedBy === viewer && !newer;
+      return { ...concern, group: own ? 'settled' : group, checking: true };
+    }
+    if (newer && sameThread) {
+      if (newer.own !== (lastOwn(thread, viewer)?.id ?? null))
+        return { ...concern, group: 'waiting' };
+      const { note, fix, suggestedReply } = newer;
+      const group = assessedGroup(newer, done);
+      return {
+        ...concern,
+        group,
+        note,
+        ...(fix ? { fix } : {}),
+        ...(suggestedReply && group !== 'settled' ? { suggestedReply } : {}),
+        ...(group === 'settled' ? { settledBy: 'agent' } : {}),
+      };
+    }
+    if (decided) return { ...concern, group: decided.group };
+    const group = plainGroup(thread, viewer);
+    return { ...concern, group, ...(group === 'settled' ? { settledBy: 'you' } : {}) };
+  });
 }

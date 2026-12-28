@@ -1,5 +1,4 @@
-import { reviewNewHeadMessage } from '@sessionhub/protocol';
-import type { Config, HostReviewThread, ReviewHostData, SessionAlert } from '@sessionhub/protocol';
+import type { Config, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase, tryGit } from '../git/git.ts';
 import {
   itemKey,
@@ -11,13 +10,10 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
-import { commentAlert, newComments } from './new-comments.ts';
-import { pinnedDiffChanges, reviewedBaseOf, reviewRefs } from './pinned-diff.ts';
-import {
-  pullRequestOf,
-  REVIEW_FETCH_TIMEOUT_MS,
-  type ReviewSessionService,
-} from './review-session-service.ts';
+import type { Following } from './following.ts';
+import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
+import type { ReviewFollower } from './review-follower.ts';
+import { REVIEW_FETCH_TIMEOUT_MS, type ReviewSessionService } from './review-session-service.ts';
 
 const MINUTE = 60_000;
 
@@ -34,8 +30,7 @@ export interface ReviewPollerDeps {
   hosts: HostRegistry;
   reviews: ReviewSessionService;
   config: () => Config;
-  /** Hands an alert to the connected apps. */
-  alert: (alert: SessionAlert) => void;
+  follower: ReviewFollower;
   fetchTimeoutMs?: number;
   /** How long `read` waits for the host at most. */
   readWaitMs?: number;
@@ -54,7 +49,7 @@ export class ReviewPoller {
   private readonly hosts: HostRegistry;
   private readonly reviews: ReviewSessionService;
   private readonly config: () => Config;
-  private readonly alert: (alert: SessionAlert) => void;
+  private readonly follower: ReviewFollower;
   private readonly fetchTimeoutMs: number;
   private readonly readWaitMs: number;
   private readonly log: (line: string) => void;
@@ -70,8 +65,6 @@ export class ReviewPoller {
   private readsStarted = 0;
   /** The number of the newest read that each review took, by session id. */
   private readonly takenRead = new Map<string, number>();
-  /** The review sessions that a new-head message is on its way to. */
-  private readonly telling = new Set<string>();
 
   constructor(options: ReviewPollerDeps) {
     this.store = options.store;
@@ -80,7 +73,7 @@ export class ReviewPoller {
     this.hosts = options.hosts;
     this.reviews = options.reviews;
     this.config = options.config;
-    this.alert = options.alert;
+    this.follower = options.follower;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
     this.readWaitMs = options.readWaitMs ?? READ_WAIT_MS;
     this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
@@ -196,35 +189,20 @@ export class ReviewPoller {
           if (read instanceof Error) throw read;
           if (read && read !== 'missing' && read.kind === 'pr') {
             await this.follow(review, read, starts.get(review.sessionId)!, host.viewer());
-            this.announce(review.sessionId);
           }
           await this.reviews.moveToHead(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
         }
         try {
-          await this.tellNewHead(review.sessionId);
+          // A delivery that takes long must not hold the poll of the other reviews.
+          await atMost(this.follower.tell(review.sessionId), TELL_WAIT_MS);
+          this.follower.announce(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
         }
       }
     }
-  }
-
-  /**
-   * Sends one notification about the new comments that no notification covered yet. While
-   * notifications are off, it only records them, so none arrives late.
-   */
-  private announce(sessionId: string): void {
-    const review = this.store.review(sessionId);
-    if (!review || this.store.getSession(sessionId)?.state === 'archived') return;
-    const covered = new Set(review.notifiedComments);
-    const due = newComments(review).filter(({ id, notifies }) => notifies && !covered.has(id));
-    const alert = commentAlert(review, due);
-    if (!alert) return;
-    const notifiedComments = [...review.notifiedComments, ...due.map(({ id }) => id)];
-    this.store.updateReview(sessionId, { notifiedComments });
-    if (this.config().reviews.notifications.enabled) this.alert(alert);
   }
 
   /**
@@ -271,6 +249,8 @@ export class ReviewPoller {
           ({ author, state }) => author.login !== viewer && state !== 'pending',
         ),
         sentReviews: detail.viewerReviews ?? [],
+        reviewRequest: detail.viewerReviewRequest ?? null,
+        readyAt: detail.readyAt ?? null,
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
@@ -300,6 +280,12 @@ export class ReviewPoller {
           : current,
       );
       if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
+      if (patch.reviewedHead) {
+        const following = this.followingOf(review.sessionId);
+        const reviewedCode =
+          patch.reviewedHead === current.head ? following.code : patch.reviewedHead;
+        patch.following = { ...following, reviewedCode };
+      }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
       if (Object.keys(patch).length === 0 && !tied) return;
@@ -311,6 +297,11 @@ export class ReviewPoller {
       await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (open && head === review.head && baseTip)
       await this.retarget(review, baseTip, detail.baseRefName, start);
+  }
+
+  /** What the store has now: the agent and a notification can change it during a turn. */
+  private followingOf(sessionId: string): Following {
+    return this.store.review(sessionId)!.following;
   }
 
   private superseded(sessionId: string, start: ReadStart): boolean {
@@ -351,7 +342,8 @@ export class ReviewPoller {
       if (this.superseded(sessionId, start)) return false;
       // An archived session pins nothing.
       if (!(await this.reviews.pinNow(current, reviewRefs(sessionId).base, base))) return false;
-      this.store.updateReview(sessionId, { base, baseRefName });
+      const following = { ...this.followingOf(sessionId), ...codeAfter(changed, { base, head }) };
+      this.store.updateReview(sessionId, { base, baseRefName, following });
       this.clearReviewed(sessionId, changed);
       await this.reviews.outdateOutsideDiffNow(sessionId);
       return true;
@@ -400,9 +392,17 @@ export class ReviewPoller {
         return false;
       await this.reviews.pinNow(current, refs.base, base);
       await this.reviews.pinNow(current, refs.head, head);
+      const following = {
+        ...this.followingOf(sessionId),
+        ...codeAfter(changed, { base, head }),
+        headAt: Date.now(),
+      };
+      // The owner can review a new head on the host before sessionhub pins it.
+      if (current.reviewedHead === head) following.reviewedCode = following.code;
       this.store.updateReview(sessionId, {
         head,
         base,
+        following,
         hostThreads:
           this.reviews.writes(sessionId) === start.writes
             ? hostThreads
@@ -417,45 +417,10 @@ export class ReviewPoller {
     await this.reviews.moveToHead(sessionId);
     this.notifier.changed('reviews', sessionId);
   }
-
-  /**
-   * Tells the review session of the session `sessionId` that the pinned head moved, unless it
-   * heard of that head. When its agent does not take the message, a later poll tries again.
-   */
-  private async tellNewHead(sessionId: string): Promise<void> {
-    const review = this.store.review(sessionId);
-    if (!review || review.notifiedHead === review.head) return;
-    if (review.state === 'merged' || review.state === 'closed') return;
-    if (this.store.getSession(sessionId)?.state === 'archived') return;
-    await this.sessions.refreshAgents();
-    if (this.telling.has(sessionId)) return;
-    if (!this.sessions.takesMessage(sessionId, NEW_HEAD_PURPOSE)) return;
-    const { head } = review;
-    const message = reviewNewHeadMessage(pullRequestOf(review), review.notifiedHead, head);
-    this.telling.add(sessionId);
-    const told = this.sessions
-      .deliverToAgent(sessionId, message, {
-        label: { from: 'sessionhub', purpose: NEW_HEAD_PURPOSE },
-        ready: () => {
-          const now = this.store.review(sessionId);
-          const open = now?.state !== 'merged' && now?.state !== 'closed';
-          return open && now?.head === head && now.notifiedHead !== head;
-        },
-      })
-      .then((sent) => {
-        if (sent && this.store.review(sessionId))
-          this.store.updateReview(sessionId, { notifiedHead: head });
-      })
-      .finally(() => this.telling.delete(sessionId));
-    // A delivery that takes long must not hold the poll of the other reviews.
-    await atMost(told, NEW_HEAD_WAIT_MS);
-  }
 }
 
-const NEW_HEAD_PURPOSE = 'a new commit on the pull request';
-
-/** How long the poller waits for the delivery of a new-head message. */
-const NEW_HEAD_WAIT_MS = 2000;
+/** How long the poller waits for the delivery of a message to the agent. */
+const TELL_WAIT_MS = 2000;
 
 const READ_WAIT_MS = 5000;
 
@@ -470,6 +435,10 @@ async function atMost(work: Promise<void>, ms: number): Promise<void> {
   });
   await Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
+
+/** `Following.code` after the pins moved to `pins`, or nothing when no file of `changed` did. */
+const codeAfter = (changed: Set<string>, { base, head }: Pins) =>
+  changed.size > 0 ? { code: `${base}..${head}` } : {};
 
 /** The threads of a read at another head, with the lines that they have at the pinned one. */
 function atPinnedLines(threads: HostReviewThread[], pinned: ReviewRecord): HostReviewThread[] {
