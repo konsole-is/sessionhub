@@ -193,6 +193,18 @@ describe('WorktreeService.list', () => {
     expect(session().workspaces).toContain(realpathSync(made));
   });
 
+  it('finds the worktrees of a bare repository inside a checkout of another one', async () => {
+    const { dir, git, store, service, session } = setup();
+    const bare = join(dir, 'mirror.git');
+    git(dir, 'clone', '-q', '--bare', dir, bare);
+    const made = join(dir, 'mirror-fix');
+    git(bare, 'worktree', 'add', '-q', made, '-b', 'fix');
+    writeFileSync(join(bare, 'worktrees/mirror-fix', MARKER_FILE), 's\n');
+    store.updateSession('s', { workspaces: [bare] });
+    await service.claim(session());
+    expect(session().workspaces).toContain(realpathSync(made));
+  });
+
   it('does not list a worktree whose marker names a session outside this tree', async () => {
     const { dir, store, service } = setup();
     store.insertSession(sessionRecord({ id: 'other', cwd: '/nowhere' }));
