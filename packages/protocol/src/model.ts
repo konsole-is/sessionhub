@@ -542,6 +542,8 @@ export interface HostReviewThread {
   /** True when the lines are on the old side of the diff, so the new file does not have them. */
   oldSide?: boolean;
   resolved: boolean;
+  /** The login of who resolved it, or null when the host does not say. Missing in older stored data. */
+  resolvedBy?: string | null;
   outdated: boolean;
   comments: HostComment[];
   /** The review that the first comment of the thread belongs to, or null for none. */
@@ -1188,6 +1190,19 @@ export interface ReviewView {
    * `reviews.markSeen`. An older daemon leaves it out.
    */
   newComments?: string[];
+  /** The concerns of the owner in all their sent reviews. An older daemon leaves it out. */
+  concerns?: ReviewConcern[];
+}
+
+/** Whose turn a concern is: the owner, the author of the pull request, or nobody any more. */
+export type ConcernGroup = 'needs_you' | 'waiting' | 'settled';
+
+/** Something that the owner asked for in a review, which the author must act on or answer. */
+export interface ReviewConcern {
+  /** The id of the host thread that holds it. */
+  id: string;
+  kind: 'thread';
+  group: ConcernGroup;
 }
 
 /** An entry of the list in the Reviews tab. `id` is the id of a sent review. */

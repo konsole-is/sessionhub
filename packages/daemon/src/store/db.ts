@@ -427,6 +427,7 @@ const migrations: string[] = [
   CREATE INDEX threads_host_thread ON threads (json_extract(host_ref, '$.threadId'));`,
   `ALTER TABLE reviews ADD COLUMN ended_at INTEGER;
   UPDATE reviews SET ended_at = unixepoch() * 1000 WHERE state IN ('merged', 'closed');`,
+  `ALTER TABLE reviews ADD COLUMN concern_marks TEXT;`,
 ];
 
 export type Database = DatabaseSync;

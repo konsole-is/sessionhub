@@ -471,6 +471,24 @@ export interface Methods {
     result: null;
   };
   /**
+   * Resolves the host thread `threadId` on the code host, or reopens it there. A concern in it is
+   * then settled, or waits for the author. Fails with the code `invalid` for a thread that the
+   * review does not have.
+   */
+  'reviews.resolveThread': {
+    params: { sessionId: string; threadId: string; resolved: boolean };
+    result: null;
+  };
+  /**
+   * Settles the concern `id`, or opens it again so that it waits for the author. It changes
+   * nothing on the code host. Fails with the code `invalid` for a concern that the review does not
+   * have.
+   */
+  'reviews.settle': {
+    params: { sessionId: string; id: string; settled: boolean };
+    result: null;
+  };
+  /**
    * The ids of the comments that are new to the owner in each review session of `sessionIds`:
    * none for a session that is gone.
    */
