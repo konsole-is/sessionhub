@@ -229,7 +229,9 @@ export class ReviewPoller {
     // After a merge, the base branch holds the pull request, so its tip gives no merge base.
     const reviewTip = newReview && detail.state !== 'merged' ? baseTip : null;
     // The next poll takes the review when this one cannot fetch its base.
-    const waits = reviewTip !== null && !(await this.reviews.ensureCommit(review, reviewTip));
+    const waits =
+      reviewTip !== null &&
+      !(await fetchCommits(review.mainCheckout, [reviewTip], this.fetchTimeoutMs));
     await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
       if (!current || this.superseded(review.sessionId, start)) return;
@@ -284,7 +286,7 @@ export class ReviewPoller {
         const { mainCheckout, base } = current;
         reviewedBase = (await mergeBase(mainCheckout, reviewed, reviewTip)) ?? reviewTip;
         // The base branch took commits that the pull request had at the pinned head.
-        baseMoved = (await mergeBase(mainCheckout, current.head, reviewedBase)) !== base;
+        baseMoved = (await mergeBase(mainCheckout, current.head, reviewTip)) !== base;
       }
       // Nothing says which base the owner saw. Without a difference to its base, the review
       // covers no file, so each file of the pull request counts as changed.
@@ -301,6 +303,8 @@ export class ReviewPoller {
       this.notifier.changed('reviews', review.sessionId);
       if (patch.title !== undefined || patch.state !== undefined) this.notifier.changed('sessions');
     });
+    // The pins still tell the next poll that the base moved before the review.
+    if (waits) return;
     if (open && head && head !== review.head)
       await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (open && head === review.head && baseTip)
