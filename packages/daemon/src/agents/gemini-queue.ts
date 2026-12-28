@@ -749,7 +749,7 @@ export class GeminiQueue {
       this.listeners.delete(id);
       if (listener && next) this.listeners.set(next.id, listener);
       else listener?.resolve(sent);
-      if (sent && message.comment && message.comment.id > 0) this.commentAccepted?.(sessionId);
+      if (sent && message.comment) this.commentAccepted?.(sessionId);
     }
   }
 

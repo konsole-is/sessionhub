@@ -5022,3 +5022,49 @@ it('restores a withdrawn answer across a large tool result when the canceled pro
   expect(messages()).toEqual(['Explain.', 'Final answer.']);
   expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
 });
+
+it('recovers a private Gemini answer on the same transcript without a Stop hook', async () => {
+  const config = await rpc.request('config.get', {});
+  await rpc.request('config.set', {
+    config: { ...config, hosts: { github: { ...config.hosts.github, enabled: true } } },
+  });
+  const a = await start();
+  const file = join(home, 'a.jsonl');
+  writeFileSync(file, '');
+  await a.status('a');
+  const url = 'https://github.com/acme/widgets/pull/5';
+  daemon.store.addArtifact(a.id, { kind: 'pr', title: '#5', url });
+  await daemon.reviews.poll(true);
+  const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+  const deliver = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async ({ text }) => {
+    const prompt = {
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+    };
+    writeGeminiTurns(file, [prompt, finalAnswer], Date.now());
+    return true;
+  });
+  try {
+    const thread = await daemon.threads.ask({
+      sessionId: a.id,
+      key: daemon.reviews.keyOf(url)!,
+      entry: { kind: 'comment', id: 'IC_1' },
+      body: 'Explain.',
+      fix: false,
+    });
+    const request = thread.messages.find((m) => m.author === 'you')!;
+    await a.status('a', { agent_state: 'working' });
+    expect(daemon.store.getMessage(request.id)?.privateReplyPending).toBe(true);
+    await a.status('a');
+    await a.status('a');
+    expect(
+      daemon.store.getThread(thread.id)!.messages.filter((m) => m.author === 'agent'),
+    ).toMatchObject([{ body: 'Final answer.', requestId: request.id, privateReplyPending: false }]);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+    expect(host.writes).toEqual([]);
+  } finally {
+    deliver.mockRestore();
+    support.mockRestore();
+  }
+});
