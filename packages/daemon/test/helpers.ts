@@ -122,6 +122,7 @@ export function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
     newSince: 5,
     seenComments: [],
     notifiedComments: [],
+    endedAt: null,
     createdAt: 5,
     ...patch,
   };

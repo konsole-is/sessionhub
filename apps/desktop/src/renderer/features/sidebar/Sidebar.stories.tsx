@@ -71,6 +71,7 @@ const sessions: Session[] = [
       number: 88,
       title: 'feat: dark theme tokens',
       author: 'kim',
+      ended: 'merged',
     },
   }),
 ];

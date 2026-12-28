@@ -425,6 +425,8 @@ const migrations: string[] = [
   // reads all comments to find what was posted in one thread.
   `CREATE INDEX messages_agent_posts ON messages (host_id) WHERE author = 'agent' AND posted = 1;
   CREATE INDEX threads_host_thread ON threads (json_extract(host_ref, '$.threadId'));`,
+  `ALTER TABLE reviews ADD COLUMN ended_at INTEGER;
+  UPDATE reviews SET ended_at = unixepoch() * 1000 WHERE state IN ('merged', 'closed');`,
 ];
 
 export type Database = DatabaseSync;

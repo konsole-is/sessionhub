@@ -359,6 +359,61 @@ describe('the review poller', manyGitCommands, () => {
     expect(env.host.reads).toHaveLength(reads + 1);
   });
 
+  describe('after the pull request ended', () => {
+    const HOUR = 60 * 60_000;
+    let now: number;
+
+    beforeEach(() => {
+      now = Date.now();
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+    });
+
+    afterEach(() => void vi.mocked(Date.now).mockRestore());
+
+    const listed = async () =>
+      (await env.client.request('sessions.list', {})).find(({ id }) => id === session.id)!;
+    /** Whether a poll `ms` later reads the pull request. */
+    const readsAfter = async (ms: number) => {
+      now += ms;
+      const reads = env.host.reads.length;
+      await env.daemon.reviewPoller.poll();
+      return env.host.reads.length > reads;
+    };
+
+    it.each(['merged', 'closed'] as const)('tells the apps that it is %s', async (state) => {
+      expect((await listed()).review?.ended).toBeUndefined();
+      answer(env.repo.head, { state: state.toUpperCase() });
+      await env.daemon.reviewPoller.poll();
+      expect((await listed()).review?.ended).toBe(state);
+    });
+
+    it('reads it at the idle interval for seven days, and then no more', async () => {
+      answer(env.repo.head, { state: 'MERGED' });
+      await env.daemon.reviewPoller.poll();
+      expect(await readsAfter(14 * 60_000)).toBe(false);
+      expect(await readsAfter(60_000)).toBe(true);
+      expect(await readsAfter(6 * 24 * HOUR)).toBe(true);
+      expect(await readsAfter(24 * HOUR)).toBe(false);
+    });
+
+    it('does not count from the start again when the daemon restarts', async () => {
+      const day = 24 * HOUR;
+      env.daemon.store.updateReview(session.id, { state: 'merged', endedAt: now - 8 * day });
+      expect(await readsAfter(0)).toBe(false);
+      env.daemon.store.updateReview(session.id, { endedAt: now - 6 * day });
+      expect(await readsAfter(0)).toBe(true);
+    });
+
+    it('goes on with the review when a closed pull request opens again', async () => {
+      answer(env.repo.head, { state: 'CLOSED' });
+      await env.daemon.reviewPoller.poll();
+      answer(env.repo.head);
+      expect(await readsAfter(HOUR)).toBe(true);
+      expect((await listed()).review?.ended).toBeUndefined();
+      expect(await readsAfter(60_000)).toBe(true);
+    });
+  });
+
   it('follows the title, the host threads and the pending review of the owner', async () => {
     const thread = {
       id: 'PRRT_1',

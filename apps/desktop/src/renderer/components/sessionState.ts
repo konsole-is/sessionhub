@@ -34,13 +34,19 @@ export function liveBelow(sessions: Pick<Session, 'id' | 'parentId' | 'state'>[]
   return count;
 }
 
+export const endLabel = { merged: 'Merged', closed: 'Closed' } as const;
+
 /**
  * What a session waits for when it needs the owner, what it waits on when it waits on
- * outside work, "Done" when it is done, otherwise the name of its state.
+ * outside work, "Done" when it is done, with how the pull request of a review ended, otherwise
+ * the name of its state.
  */
-export function statusText(session: Pick<Session, 'state' | 'attention' | 'done'>): string {
+export function statusText(
+  session: Pick<Session, 'state' | 'attention' | 'done' | 'review'>,
+): string {
   if (session.state === 'needs_you' && session.attention) return session.attention;
   if (session.state === 'waiting' && session.attention) return `Waiting: ${session.attention}`;
-  if (isDone(session)) return 'Done';
+  if (isDone(session))
+    return session.review?.ended ? `Done · ${endLabel[session.review.ended]}` : 'Done';
   return stateLabel[session.state];
 }

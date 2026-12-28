@@ -6,11 +6,15 @@ export function isLive(session: Pick<Session, 'state'>): boolean {
 }
 
 /**
- * True for a session whose agent said with end_turn that the work is done, while the session
- * is idle or ended. A session that works again, or that waits for the owner, shows its state.
+ * True for a session whose agent said with end_turn that the work is done, and for a review
+ * whose pull request merged or closed, while the session is idle or ended. A session that works
+ * again, or that waits for the owner, shows its state.
  */
-export function isDone(session: Pick<Session, 'state' | 'done'>): boolean {
-  return Boolean(session.done) && (session.state === 'idle' || session.state === 'ended');
+export function isDone(session: Pick<Session, 'state' | 'done' | 'review'>): boolean {
+  return (
+    Boolean(session.done || session.review?.ended) &&
+    (session.state === 'idle' || session.state === 'ended')
+  );
 }
 
 /** True for a session that is done and that the owner did not stop or clear yet. */

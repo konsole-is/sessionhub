@@ -299,6 +299,7 @@ export class ReviewSessionService {
               newSince: Date.now(),
               seenComments: [],
               notifiedComments: [],
+              endedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : null,
               createdAt: Date.now(),
             });
           } catch (error) {
@@ -530,7 +531,8 @@ export class ReviewSessionService {
   /** What a review session waits for from the owner, in words, or null when nothing waits. */
   private waitingFor(sessionId: string): string | null {
     const review = this.store.review(sessionId);
-    const suggestions = this.waitingSuggestions(sessionId);
+    // Nothing can go out any more, so no suggestion waits for a decision.
+    const suggestions = review?.endedAt ? 0 : this.waitingSuggestions(sessionId);
     const comments = review ? newComments(review).filter(({ notifies }) => notifies).length : 0;
     const parts = [
       ...(suggestions > 0
