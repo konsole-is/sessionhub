@@ -198,6 +198,16 @@ describe('the review poller', manyGitCommands, () => {
       expect((await get()).changedSinceReview).toContain('added.txt');
     });
 
+    it('counts every file as changed after a review that arrives as the base branch takes a commit of the pull request', async () => {
+      const { first, head } = await twoCommits();
+      answer(head, { baseRefOid: first, ...ownReview(head) });
+      await env.daemon.reviewPoller.poll();
+      expect(await get()).toMatchObject({ base: first, changedSinceReview: ['fresh.txt'] });
+      answer(head, { baseRefOid: first, ...ownReview(head, 'APPROVED', 'R_2') });
+      await env.daemon.reviewPoller.poll();
+      expect((await get()).changedSinceReview).toEqual([]);
+    });
+
     it('keeps the base of a review that sessionhub sent when the base changes before the next read', async () => {
       const { first, head } = await twoCommits();
       const develop = { baseRefName: 'develop', baseRefOid: first };
@@ -488,7 +498,11 @@ describe('the review poller', manyGitCommands, () => {
     const read = async (base: string, head: string, reviewed: string) => {
       git(fork, 'push', '-q', '-f', 'origin', `${base}:refs/heads/develop`);
       git(fork, 'push', '-q', '-f', 'origin', `${head}:refs/pull/1/head`);
-      answer(head, { baseRefName: 'develop', baseRefOid: base, ...ownReview(reviewed) });
+      answer(head, {
+        baseRefName: 'develop',
+        baseRefOid: base,
+        ...ownReview(reviewed, 'APPROVED', `R_${reviewed}`),
+      });
       await env.daemon.reviewPoller.poll();
     };
     const base = commitOn(env.repo.head, {});
@@ -595,11 +609,46 @@ describe('the review poller', manyGitCommands, () => {
     expect((await get()).changedSinceReview).toEqual([onMain]);
   });
 
-  it('keeps a newer review of sessionhub over an older one in a late read', async () => {
-    env.daemon.store.updateReview(session.id, { reviewedHead: env.repo.head });
-    answer(env.repo.head, ownReview(env.repo.mergeBase));
+  const submit = (patch: { event: 'approve' | 'comment'; body: string }) =>
+    env.client.request('reviews.submit', {
+      sessionId: session.id,
+      head: env.repo.head,
+      ...patch,
+    });
+
+  it('keeps a review that sessionhub sent over an older one until GitHub lists it', async () => {
+    const { head, mergeBase } = env.repo;
+    const { reviewId } = await submit({ event: 'approve', body: '' });
+    answer(head, ownReview(mergeBase, 'APPROVED', 'R_old'));
     await env.daemon.reviewPoller.poll();
-    expect((await get()).reviewedHead).toBe(env.repo.head);
+    expect((await get()).reviewedHead).toBe(head);
+    answer(head, ownReview(head, 'APPROVED', reviewId!));
+    await env.daemon.reviewPoller.poll();
+    answer(head, ownReview(mergeBase, 'APPROVED', 'R_new'));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(mergeBase);
+  });
+
+  it('takes a review on GitHub after a Submit of only replies, which GitHub lists as no review', async () => {
+    const { head, mergeBase } = env.repo;
+    draft({ replyTo: 'PRRT_1', toLine: null, body: 'Agreed.' });
+    expect(await submit({ event: 'comment', body: '' })).toMatchObject({ reviewId: null });
+    answer(head, ownReview(mergeBase, 'APPROVED', 'R_new'));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(mergeBase);
+  });
+
+  it('takes a review of an older commit that a force push brought back', async () => {
+    const { head } = env.repo;
+    const next = push({ 'fresh.txt': 'fresh\n' });
+    answer(next, ownReview(next));
+    await env.daemon.reviewPoller.poll();
+    answer(head, ownReview(head, 'APPROVED', 'R_2'));
+    await env.daemon.reviewPoller.poll();
+    expect(await get()).toMatchObject({ head, reviewedHead: head, changedSinceReview: [] });
+    answer(next, ownReview(head, 'APPROVED', 'R_2'));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).changedSinceReview).toEqual(['fresh.txt']);
   });
 
   it('gives no files changed since the review when its commit cannot be fetched', async () => {
