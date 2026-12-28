@@ -496,6 +496,95 @@ describe('the review poller', manyGitCommands, () => {
     expect(env.host.reads).toHaveLength(reads + 1);
   });
 
+  describe('after the pull request ended', () => {
+    const HOUR = 60 * 60_000;
+    let now: number;
+
+    beforeEach(() => {
+      now = Date.now();
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+    });
+
+    afterEach(() => void vi.mocked(Date.now).mockRestore());
+
+    const listed = async () =>
+      (await env.client.request('sessions.list', {})).find(({ id }) => id === session.id)!;
+    /** Whether a poll `ms` later reads the pull request. */
+    const readsAfter = async (ms: number) => {
+      now += ms;
+      const reads = env.host.reads.length;
+      await env.daemon.reviewPoller.poll();
+      return env.host.reads.length > reads;
+    };
+
+    it.each(['merged', 'closed'] as const)('tells the apps that it is %s', async (state) => {
+      expect((await listed()).review?.ended).toBeUndefined();
+      answer(env.repo.head, { state: state.toUpperCase() });
+      await env.daemon.reviewPoller.poll();
+      expect((await listed()).review?.ended).toBe(state);
+    });
+
+    it('reads it at the idle interval for seven days, and then no more', async () => {
+      answer(env.repo.head, { state: 'MERGED' });
+      await env.daemon.reviewPoller.poll();
+      expect(await readsAfter(14 * 60_000)).toBe(false);
+      expect(await readsAfter(60_000)).toBe(true);
+      expect(await readsAfter(6 * 24 * HOUR)).toBe(true);
+      expect(await readsAfter(24 * HOUR)).toBe(false);
+    });
+
+    it('does not count from the start again when the daemon restarts', async () => {
+      const day = 24 * HOUR;
+      env.daemon.store.updateReview(session.id, { state: 'merged', endedAt: now - 8 * day });
+      expect(await readsAfter(0)).toBe(false);
+      env.daemon.store.updateReview(session.id, { endedAt: now - 6 * day });
+      expect(await readsAfter(0)).toBe(true);
+    });
+
+    it('goes on with the review when a closed pull request opens again', async () => {
+      answer(env.repo.head, { state: 'CLOSED' });
+      await env.daemon.reviewPoller.poll();
+      answer(env.repo.head);
+      expect(await readsAfter(HOUR)).toBe(true);
+      expect((await listed()).review?.ended).toBeUndefined();
+      expect(await readsAfter(60_000)).toBe(true);
+    });
+
+    describe('with a live interval longer than the idle one', () => {
+      beforeEach(async () => {
+        const config = await env.client.request('config.get', {});
+        const github = { enabled: true, liveIntervalMinutes: 60, idleIntervalMinutes: 15 };
+        await env.client.request('config.set', { config: { ...config, hosts: { github } } });
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      });
+
+      afterEach(() => void vi.useRealTimers());
+
+      /** Starts the timer of the poller, and gives the first of `minutes` minutes with a read. */
+      const firstRead = async (minutes: number) => {
+        await env.daemon.reviewPoller.poll();
+        env.daemon.reviewPoller.start();
+        const reads = env.host.reads.length;
+        for (let minute = 1; minute <= minutes; minute++) {
+          now += 60_000;
+          await vi.advanceTimersByTimeAsync(60_000);
+          if (env.host.reads.length > reads) return minute;
+        }
+        return null;
+      };
+
+      it('still reads a merged one at the idle interval', async () => {
+        answer(env.repo.head, { state: 'MERGED' });
+        expect(await firstRead(60)).toBe(15);
+      });
+
+      it('reads an open one at the live interval', async () => {
+        answer(env.repo.head);
+        expect(await firstRead(61)).toBe(60);
+      });
+    });
+  });
+
   it('follows the title, the host threads and the pending review of the owner', async () => {
     const thread = {
       id: 'PRRT_1',
