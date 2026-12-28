@@ -1316,6 +1316,32 @@ function gitBytes(
   });
 }
 
+/**
+ * The id of the text that comes out when the change from the blob `base` to the blob `theirs`
+ * merges into the blob `ours`. Null when the two changes conflict or touch, for a binary blob,
+ * and for a blob that git cannot read or that has more than MAX_FILE_DIFF bytes.
+ */
+export async function mergedBlob(
+  root: string,
+  blobs: { base: string; ours: string; theirs: string },
+): Promise<string | null> {
+  const contents: Buffer[] = [];
+  for (const id of [blobs.ours, blobs.base, blobs.theirs]) {
+    const content = await gitBytes(root, ['cat-file', 'blob', id]);
+    if (!content) return null;
+    contents.push(content);
+  }
+  const folder = mkdtempSync(join(tmpdir(), 'sessionhub-merge-'));
+  try {
+    const files = ['ours', 'base', 'theirs'].map((name) => join(folder, name));
+    files.forEach((file, index) => writeFileSync(file, contents[index]!, { mode: 0o600 }));
+    const merged = await gitBytes(folder, ['merge-file', '-p', '--quiet', ...files]);
+    return merged && blobHash(merged, blobs.ours.length);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 const DELETED = 'deleted';
 
 /**

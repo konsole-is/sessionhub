@@ -73,6 +73,7 @@ describe('reviews.submit', manyGitCommands, () => {
     ]);
     const view = await env.client.request('reviews.get', { sessionId: session.id });
     expect(view.reviewedHead).toBe(env.repo.head);
+    expect(env.daemon.store.review(session.id)!.reviewedBase).toBe(env.repo.mergeBase);
     expect(view.pendingReview).toBe(false);
   });
 

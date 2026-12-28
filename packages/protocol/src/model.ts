@@ -1150,7 +1150,10 @@ export interface ReviewView {
    * sessionhub. Null before the first one.
    */
   reviewedHead: string | null;
-  /** The files that changed since `reviewedHead`. Null without an earlier review, or when its commit is gone. */
+  /**
+   * The files that the pull request itself changed since `reviewedHead`, without what a merge of
+   * the base branch brought. Null without an earlier review, or when its commit is gone.
+   */
   changedSinceReview: string[] | null;
   /** Its root is the review worktree, and its files are the diff between `base` and `head`. */
   workspace: Workspace;

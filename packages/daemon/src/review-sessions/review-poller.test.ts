@@ -157,6 +157,28 @@ describe('the review poller', manyGitCommands, () => {
       expect(sends()).toHaveLength(sent);
     });
 
+    it('lists what a new base branch brought into the pull request after the review, without a push', async () => {
+      const { first, head } = await twoCommits();
+      const develop = { baseRefName: 'develop', baseRefOid: first };
+      answer(head, develop);
+      await env.daemon.reviewPoller.poll();
+      answer(head, { ...develop, ...ownReview(head) });
+      await env.daemon.reviewPoller.poll();
+      expect((await get()).changedSinceReview).toEqual([]);
+      answer(head, ownReview(head));
+      await env.daemon.reviewPoller.poll();
+      const view = await get();
+      expect(view.base).toBe(env.repo.mergeBase);
+      expect([...(view.changedSinceReview ?? [])].sort()).toEqual([
+        'added.txt',
+        'changed.txt',
+        'gone.txt',
+        'image.bin',
+        'new-name.txt',
+        'old-name.txt',
+      ]);
+    });
+
     it('outdates a proposal whose hunk a new base removed before it was stored', async () => {
       const { first, head } = await twoCommits();
       answer(head, { baseRefName: 'develop', baseRefOid: first });
@@ -444,6 +466,24 @@ describe('the review poller', manyGitCommands, () => {
     const view = await get();
     expect(view.reviewedHead).toBe(env.repo.head);
     expect(view.changedSinceReview).toEqual(['added.txt']);
+  });
+
+  it('leaves out of the changes since the review what only a merge of the base branch brought', async () => {
+    const { fork, git, baseTip } = env.repo;
+    git(fork, 'fetch', '-q', env.repo.dir, baseTip);
+    git(fork, 'merge', '-q', '-m', 'merge the base', baseTip);
+    const merged = git(fork, 'rev-parse', 'HEAD');
+    git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+    answer(merged, ownReview(env.repo.head));
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.head).toBe(merged);
+    expect(view.base).toBe(baseTip);
+    expect(view.changedSinceReview).toEqual([]);
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head, ownReview(env.repo.head));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).changedSinceReview).toEqual(['added.txt']);
   });
 
   it('keeps a newer review of sessionhub over an older one in a late read', async () => {
