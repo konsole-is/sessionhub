@@ -205,15 +205,15 @@ sessionhub reads the pull request again just before the approval. It approves on
 
 - The permission of the review allows it.
 - The pull request is open, is not a draft and is not the owner's own.
-- Its head is the commit that the agent assessed.
+- Its head, its base branch and the merge base of the two are the ones that the agent assessed. A new base branch can bring in code that nobody reviewed, without a push.
 - Every thread of the owner is settled, and none changed since the assessment.
 - The agent went through every comment of the owner on the whole pull request.
 - The owner has no unfinished review, in sessionhub or on GitHub.
 - The approval of the owner does not count already.
 
-If the head or a thread changed, the agent assesses again. A pull request that is a draft waits until it is ready for review.
+If the head, the base branch, the merge base or a thread changed, the agent assesses again. A pull request that is a draft waits until it is ready for review.
 
-The approval has no text. It names the assessed commit, so a push at the same moment does not get the approval. The sent approval shows in the past reviews as "Approved for you", with the reason of the agent, which only the owner sees.
+The approval has no text. It names the assessed commit, so a push at the same moment does not get the approval. GitHub cannot check the base branch in the same way, so sessionhub reads it last. The sent approval shows in the past reviews as "Approved for you", with the reason of the agent, which only the owner sees.
 
 An approval counts while GitHub shows it as approved and no new review request waits for the owner. If the repository still requires a review and the head is newer than the approval, the approval does not count. This covers repositories that want an approval of the last push.
 

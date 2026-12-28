@@ -64,6 +64,7 @@ import {
   fileAt,
   pinnedDiff,
   pinnedDiffChanges,
+  reviewedBaseOf,
   reviewRefs,
 } from './pinned-diff.ts';
 import { realPath } from '../fs/folders.ts';
@@ -297,6 +298,7 @@ export class ReviewSessionService {
               notifiedHead: fetched.head,
               base,
               reviewedHead: null,
+              reviewedBase: null,
               proposedOnce: false,
               pendingReview: false,
               proposedReview: null,
@@ -676,14 +678,14 @@ export class ReviewSessionService {
   private async changedSinceReview(review: ReviewRecord): Promise<string[] | null> {
     const { sessionId, reviewedHead, head, base, mainCheckout } = review;
     if (reviewedHead === null) return null;
-    if (reviewedHead === head) return [];
     if (!(await hasCommit(mainCheckout, reviewedHead))) return null;
     await this.pinNow(review, reviewRefs(sessionId).reviewed, reviewedHead).catch(() => {});
-    const commits = [reviewedHead, base, head].join(' ');
+    const reviewedBase = await reviewedBaseOf(review);
+    if (reviewedBase === null) return null;
+    const commits = [reviewedBase, reviewedHead, base, head].join(' ');
     const known = this.sinceReview.get(sessionId);
     if (known?.commits === commits) return known.files;
     try {
-      const reviewedBase = (await mergeBase(mainCheckout, reviewedHead, base)) ?? base;
       const files = [
         ...(await pinnedDiffChanges(
           mainCheckout,
@@ -1243,6 +1245,7 @@ export class ReviewSessionService {
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
+      reviewedBase: review.base,
       pendingReview: false,
       proposedReview: null,
       overall: null,

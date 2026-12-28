@@ -4,6 +4,7 @@ import {
   diffCommitsText,
   gitRecords,
   isCommitId,
+  mergeBase,
   mergedBlob,
   showFile,
   tryGit,
@@ -36,9 +37,9 @@ export interface Pins {
 /**
  * The paths of the files that the pull request changes in another way from `after.base` to
  * `after.head` than from `before.base` to `before.head`, with the old path of each renamed one. A
- * change that only the base made to a text file does not count, unless it touches the lines of the
- * pull request. A deleted or binary file, or one that is too large to show, counts whenever its
- * content on either side changed. Rejects for a value that is no full commit id, and when git fails.
+ * change that only the base made to a text file does not count, unless it touches or makes a change
+ * of the pull request. A deleted or binary file, or one that is too large to show, counts whenever
+ * its content on either side changed. Rejects for a value that is no full commit id, and when git fails.
  */
 export async function pinnedDiffChanges(
   mainCheckout: string,
@@ -50,9 +51,18 @@ export async function pinnedDiffChanges(
     await changedBlobs(mainCheckout, after),
   ];
   const paths = new Set<string>();
+  let shown: [DiffFile[], DiffFile[]] | null = null;
   for (const path of new Set([...old.keys(), ...now.keys()])) {
     const [was, is] = [old.get(path), now.get(path)];
-    if (was && is && (await sameChange(mainCheckout, was, is))) continue;
+    if (was && is && sameBlobs(was, is)) continue;
+    if (was && is && (await mergesInto(mainCheckout, was, is))) {
+      shown ??= [
+        await pinnedDiff(mainCheckout, before.base, before.head),
+        await pinnedDiff(mainCheckout, after.base, after.head),
+      ];
+      const [lines, linesNow] = shown.map((files) => changedLines(files, path));
+      if (lines && lines === linesNow) continue;
+    }
     for (const file of [was, is])
       if (file) {
         paths.add(path);
@@ -72,15 +82,23 @@ interface ChangedBlob {
   from: string | null;
 }
 
-/** True when `after` makes the change of `before`, on the same base or on one with other changes. */
-async function sameChange(
+function sameKind(before: ChangedBlob, after: ChangedBlob): boolean {
+  return (
+    before.modes === after.modes && before.status === after.status && before.from === after.from
+  );
+}
+
+function sameBlobs(before: ChangedBlob, after: ChangedBlob): boolean {
+  return sameKind(before, after) && before.base === after.base && before.head === after.head;
+}
+
+/** True when `after` has the text of `before` with the changes of the base merged into it. */
+async function mergesInto(
   mainCheckout: string,
   before: ChangedBlob,
   after: ChangedBlob,
 ): Promise<boolean> {
-  if (before.modes !== after.modes || before.status !== after.status || before.from !== after.from)
-    return false;
-  if (before.base === after.base) return before.head === after.head;
+  if (!sameKind(before, after) || before.base === after.base) return false;
   if (!['M', 'R'].includes(after.status) || !after.modes.startsWith(':100')) return false;
   const merged = await mergedBlob(mainCheckout, {
     base: before.base,
@@ -88,6 +106,14 @@ async function sameChange(
     theirs: after.base,
   });
   return merged === after.head;
+}
+
+/** The added and deleted lines of the file at `path`, as one text. Null when `files` shows no lines of it. */
+function changedLines(files: DiffFile[], path: string): string | null {
+  const file = files.find((each) => each.path === path);
+  if (!file || file.binary || file.tooLarge) return null;
+  const lines = file.hunks.flatMap((hunk) => hunk.lines).filter(({ kind }) => kind !== 'ctx');
+  return JSON.stringify(lines.map(({ kind, text }) => [kind, text]));
 }
 
 /** Each file of the diff from `pins.base` to `pins.head`, by path. */
@@ -120,6 +146,20 @@ async function changedBlobs(mainCheckout: string, pins: Pins): Promise<Map<strin
     files.set(path, { modes: `${oldMode} ${newMode}`, status, base, head, from });
   }
   return files;
+}
+
+/**
+ * The merge base at the owner's newest review: the stored one, or else the merge base with the
+ * pinned base. Null before the first review, and when git cannot read the commit of the review.
+ */
+export async function reviewedBaseOf(review: {
+  mainCheckout: string;
+  base: string;
+  reviewedHead: string | null;
+  reviewedBase: string | null;
+}): Promise<string | null> {
+  if (review.reviewedHead === null) return null;
+  return review.reviewedBase ?? mergeBase(review.mainCheckout, review.reviewedHead, review.base);
 }
 
 /** The content of the file at `path` in the commit `commit`, or null when it has no such file. */

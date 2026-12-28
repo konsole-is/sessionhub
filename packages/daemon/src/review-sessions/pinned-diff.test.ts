@@ -138,6 +138,24 @@ describe('pinnedDiffChanges', manyGitCommands, () => {
     return repo.git(repo.dir, 'rev-parse', 'HEAD');
   };
 
+  /** A repository whose `commitOn` commits long.txt, with its 40 lines changed by `changes`, on `parent`. */
+  const longFileRepo = () => {
+    const { dir, git, head } = fetchedRepo();
+    const lines = (changes: Record<number, string>) =>
+      Array.from(
+        { length: 40 },
+        (_, index) => `${changes[index + 1] ?? `line ${index + 1}`}\n`,
+      ).join('');
+    const commitOn = (parent: string, changes: Record<number, string>) => {
+      git(dir, 'checkout', '-q', '--detach', parent);
+      writeFileSync(join(dir, 'long.txt'), lines(changes));
+      git(dir, 'add', 'long.txt');
+      git(dir, 'commit', '-q', '-m', 'lines');
+      return git(dir, 'rev-parse', 'HEAD');
+    };
+    return { dir, git, head, commitOn };
+  };
+
   it('lists a binary file that changed again, whose parsed diff stays the same', async () => {
     const repo = fetchedRepo();
     const again = commitOnHead(repo, { 'image.bin': Buffer.from([9, 0, 8, 0, 7]) });
@@ -166,19 +184,7 @@ describe('pinnedDiffChanges', manyGitCommands, () => {
   });
 
   it('leaves out a file that only the base changed on other lines, and lists one with other changes', async () => {
-    const { dir, git, head } = fetchedRepo();
-    const lines = (changes: Record<number, string>) =>
-      Array.from(
-        { length: 40 },
-        (_, index) => `${changes[index + 1] ?? `line ${index + 1}`}\n`,
-      ).join('');
-    const commitOn = (parent: string, changes: Record<number, string>) => {
-      git(dir, 'checkout', '-q', '--detach', parent);
-      writeFileSync(join(dir, 'long.txt'), lines(changes));
-      git(dir, 'add', 'long.txt');
-      git(dir, 'commit', '-q', '-m', 'lines');
-      return git(dir, 'rev-parse', 'HEAD');
-    };
+    const { dir, commitOn, head } = longFileRepo();
     const base = commitOn(head, {});
     const reviewed = { base, head: commitOn(base, { 5: 'of the pull request' }) };
     const newBase = commitOn(base, { 35: 'of the base' });
@@ -189,6 +195,35 @@ describe('pinnedDiffChanges', manyGitCommands, () => {
     );
     expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: again })).toEqual(
       new Set(['long.txt']),
+    );
+  });
+
+  it('lists a file when the base took over a part of its change', async () => {
+    const { dir, commitOn, head } = longFileRepo();
+    const base = commitOn(head, {});
+    const reviewed = { base, head: commitOn(base, { 5: 'first', 35: 'second' }) };
+    const newBase = commitOn(base, { 5: 'first' });
+    const merged = commitOn(newBase, { 5: 'first', 35: 'second' });
+    expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: merged })).toEqual(
+      new Set(['long.txt']),
+    );
+  });
+
+  it('lists a file without a diff to show whenever its content changed', async () => {
+    const { dir, git, commitOn, head } = longFileRepo();
+    git(dir, 'checkout', '-q', '--detach', head);
+    writeFileSync(join(dir, '.gitattributes'), 'long.txt -diff\n');
+    git(dir, 'add', '.gitattributes');
+    git(dir, 'commit', '-q', '-m', 'attributes');
+    const base = commitOn(git(dir, 'rev-parse', 'HEAD'), {});
+    const reviewed = { base, head: commitOn(base, { 5: 'of the pull request' }) };
+    const newBase = commitOn(base, { 35: 'of the base' });
+    const merged = commitOn(newBase, { 5: 'of the pull request', 35: 'of the base' });
+    const files = await pinnedDiff(dir, newBase, merged);
+    // Git before 2.41 does not read the attributes of a commit, and then the diff shows.
+    const hidden = files.find((file) => file.path === 'long.txt')?.binary;
+    expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: merged })).toEqual(
+      new Set(hidden ? ['long.txt'] : []),
     );
   });
 

@@ -157,6 +157,28 @@ describe('the review poller', manyGitCommands, () => {
       expect(sends()).toHaveLength(sent);
     });
 
+    it('lists what a new base branch brought into the pull request after the review, without a push', async () => {
+      const { first, head } = await twoCommits();
+      const develop = { baseRefName: 'develop', baseRefOid: first };
+      answer(head, develop);
+      await env.daemon.reviewPoller.poll();
+      answer(head, { ...develop, ...ownReview(head) });
+      await env.daemon.reviewPoller.poll();
+      expect((await get()).changedSinceReview).toEqual([]);
+      answer(head, ownReview(head));
+      await env.daemon.reviewPoller.poll();
+      const view = await get();
+      expect(view.base).toBe(env.repo.mergeBase);
+      expect([...(view.changedSinceReview ?? [])].sort()).toEqual([
+        'added.txt',
+        'changed.txt',
+        'gone.txt',
+        'image.bin',
+        'new-name.txt',
+        'old-name.txt',
+      ]);
+    });
+
     it('outdates a proposal whose hunk a new base removed before it was stored', async () => {
       const { first, head } = await twoCommits();
       answer(head, { baseRefName: 'develop', baseRefOid: first });

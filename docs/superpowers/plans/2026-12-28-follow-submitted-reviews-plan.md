@@ -15,7 +15,7 @@ Nine pull requests, one for each sub-issue of #549, each to `main`. They run in 
 ## Global Constraints
 
 - Nothing goes to GitHub on its own in a review where the owner did not allow it.
-- No approval goes out for a commit that the agent did not assess.
+- No approval goes out for a commit, a base branch or a merge base that the agent did not assess.
 - No text that the agent wrote goes to GitHub until the owner sends it.
 - An older app or daemon works with the new one: each new field of the protocol is optional, and each new method has a fallback or a hidden control.
 - No code outside the Claude adapter names Claude. The app shows the name of the agent of the session.
@@ -114,7 +114,7 @@ export interface ReviewConcern {
 - `reviewEvents(before, after)` is a pure function over two stored reads.
 - One message for each read. Events of the time that an assessment runs go into the next message. A push waits for five quiet minutes, except when `pinnedDiffChanges` is empty.
 - `reviewFollowMessage(pr, events, concerns, instructions)` replaces `reviewNewHeadMessage` after the first Submit.
-- The assessment is stored with the key of each concern: last comment, resolved state, head. `concernsOf` uses it while the key is current.
+- The assessment is stored with the head, the base branch and the merge base, and with the key of each concern: last comment, resolved state, head. `concernsOf` uses it while the key is current.
 - `authorDone(review, now)` holds back every outcome but a question of the author and "approve".
 - A comment that waits for an assessment notifies after ten minutes.
 - The GraphQL query reads `viewerLatestReviewRequest` and the review request events with their actor.

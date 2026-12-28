@@ -12,7 +12,7 @@ import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import { commentAlert, newComments } from './new-comments.ts';
-import { pinnedDiffChanges, reviewRefs } from './pinned-diff.ts';
+import { pinnedDiffChanges, reviewedBaseOf, reviewRefs } from './pinned-diff.ts';
 import {
   pullRequestOf,
   REVIEW_FETCH_TIMEOUT_MS,
@@ -281,6 +281,13 @@ export class ReviewPoller {
             .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
             .catch(() => {});
       }
+      // The pins still have the base of the review here: `repin` and `retarget` run later.
+      const reviewedBase = await reviewedBaseOf(
+        patch.reviewedHead
+          ? { ...current, reviewedHead: patch.reviewedHead, reviewedBase: null }
+          : current,
+      );
+      if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
       if (Object.keys(patch).length === 0 && !tied) return;

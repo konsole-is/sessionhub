@@ -2314,6 +2314,7 @@ describe('propose_review_comments', () => {
       notifiedHead: repo.head,
       base: repo.mergeBase,
       reviewedHead: null,
+      reviewedBase: null,
       state: 'open',
       isOwn: false,
       proposedOnce: false,
