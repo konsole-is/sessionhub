@@ -1,6 +1,7 @@
 import type { ConcernGroup, HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import {
+  aroundLastOwn,
   authorComments,
   authorDone,
   awaitsAgent,
@@ -15,7 +16,6 @@ import {
   type ConcernAssessment,
   type ThreadState,
 } from './following.ts';
-import { shownAt } from './new-comments.ts';
 import { openPoints, stateOfPoint } from './points.ts';
 
 /** What the owner last decided about a concern, and what the thread held then. */
@@ -96,8 +96,9 @@ export const isConcern = (thread: HostReviewThread, viewer: string | null) =>
   viewer !== null && published(thread)[0]?.author.login === viewer;
 
 /**
- * The marks of a review whose host threads become `threads`. A thread that someone else resolved
- * gets one when the owner answered in it on the host since the stored threads.
+ * The marks of a review whose host threads become `threads`. A mark of a resolved thread goes when
+ * someone reopened it. A thread that someone else resolved gets one when the owner answered in it
+ * on the host since the stored threads.
  */
 export function marksAfterRead(
   review: Pick<ReviewRecord, 'hostData' | 'hostThreads' | 'concernMarks' | 'following'>,
@@ -109,18 +110,19 @@ export function marksAfterRead(
   const marks = { ...review.concernMarks };
   for (const thread of threads) {
     const before = stored.get(thread.id);
-    if (!before?.resolved || !thread.resolved || !isConcern(thread, viewer)) continue;
-    if (before.resolvedBy !== thread.resolvedBy) continue;
+    const { resolvedBy } = before ?? {};
+    // Another person can resolve it again between two reads.
+    const isOther = resolvedBy !== undefined && resolvedBy !== thread.resolvedBy;
+    const reopened = !thread.resolved || (before?.resolved && isOther);
+    if (reopened && marks[thread.id]?.resolved) delete marks[thread.id];
+    if (reopened || !before?.resolved || !isConcern(thread, viewer)) continue;
     const mark = marks[thread.id];
     if (mark && holds(mark, thread, viewer)) continue;
     if (plainGroup(thread, viewer, mark) !== 'needs_you') continue;
-    const own = lastOwn(thread, viewer);
-    if (!own || published(before).some(({ id }) => id === own.id)) continue;
-    const at = thread.comments.indexOf(own);
-    const comments = thread.comments.filter((comment, index) =>
-      index < at ? shownAt(comment) <= shownAt(own) : shownAt(comment) < shownAt(own),
-    );
-    marks[thread.id] = markOf({ ...thread, comments }, viewer, 'waiting', review.following.code);
+    const last = aroundLastOwn(thread, viewer);
+    if (!last.own || published(before).some(({ id }) => id === last.own?.id)) continue;
+    const then = { ...thread, comments: last.before };
+    marks[thread.id] = markOf(then, viewer, 'waiting', review.following.code);
   }
   return marks;
 }
@@ -223,8 +225,7 @@ export function concernsOf(
       return { ...concern, group: closed && !newer ? 'settled' : group, checking: true };
     }
     // Without the agent, nobody knows if a new comment is about the point.
-    if (newer && (unchanged || concern.kind === 'point')) {
-      if (newer.own !== own) return { ...concern, group: 'waiting' };
+    if (newer && (unchanged || concern.kind === 'point') && newer.own === own) {
       const { note, at, fix, suggestedReply } = newer;
       const group = assessedGroup(newer, done);
       return {

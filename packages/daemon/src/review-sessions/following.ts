@@ -172,12 +172,24 @@ export const published = (thread: HostReviewThread) =>
 export const byOthers = (thread: HostReviewThread, viewer: string) =>
   published(thread).filter(({ author }) => author.login !== viewer && !author.bot);
 
+/** The newest comment of the owner `viewer` in `thread`, with what came before and after it. */
+export function aroundLastOwn(thread: HostReviewThread, viewer: string) {
+  const comments = published(thread).sort((a, b) => shownAt(a) - shownAt(b));
+  const at = comments.findLastIndex(({ author }) => author.login === viewer);
+  return { own: comments[at], before: comments.slice(0, at), after: comments.slice(at + 1) };
+}
+
 /** The newest comment of the owner `viewer` in `thread`, or null. */
 export const lastOwn = (thread: HostReviewThread, viewer: string) =>
-  published(thread)
-    .filter(({ author }) => author.login === viewer)
-    .sort((a, b) => shownAt(a) - shownAt(b))
-    .at(-1) ?? null;
+  aroundLastOwn(thread, viewer).own ?? null;
+
+/** The comments of other people in `thread` after the newest one of the owner `viewer`. */
+export const newAnswers = (thread: HostReviewThread, viewer: string) =>
+  byOthers({ ...thread, comments: aroundLastOwn(thread, viewer).after }, viewer);
+
+/** Whether someone answered in `thread` after the newest comment of the owner `viewer`. */
+export const isAnswered = (thread: HostReviewThread, viewer: string) =>
+  newAnswers(thread, viewer).length > 0;
 
 /** The comments of other people in `thread` after the newest one of the owner `viewer`. */
 export function newAnswers(thread: HostReviewThread, viewer: string): HostComment[] {
