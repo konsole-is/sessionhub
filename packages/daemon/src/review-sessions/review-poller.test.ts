@@ -223,7 +223,7 @@ describe('the review poller', manyGitCommands, () => {
       answer(head, { ...develop, ...ownReview(head) });
       await env.daemon.reviewPoller.poll();
       expect(following().reviewedCode).not.toBe(following().code);
-      answer(head, { ...develop, ...ownReview(head, 'APPROVED', 'R_2') });
+      answer(head, { ...develop, ...ownReviews({ oid: head }, { oid: head, id: 'R_2' }) });
       await env.daemon.reviewPoller.poll();
       expect(following().reviewedCode).toBe(following().code);
     });
