@@ -149,6 +149,11 @@ describe('marksAfterRead', () => {
     expect(after(thread([asked, answer]), now)).toEqual({});
   });
 
+  it('does not count an answer when someone resolved the thread again since', () => {
+    const before = thread([asked], { resolved: true, resolvedBy: 'owner' });
+    expect(after(before, thread([asked, comment('owner', 3)], byMona))).toEqual({});
+  });
+
   it('keeps a decision of the owner', () => {
     const before = thread([asked], byMona);
     const marks = { T1: markOf(before, 'owner', 'settled') };
