@@ -1,6 +1,13 @@
 import type { DiffFile } from '@sessionhub/protocol';
 import { parseDiff } from '../git/diff-parser.ts';
-import { diffCommitsText, gitRecords, isCommitId, showFile, tryGit } from '../git/git.ts';
+import {
+  diffCommitsText,
+  gitRecords,
+  isCommitId,
+  mergedBlob,
+  showFile,
+  tryGit,
+} from '../git/git.ts';
 
 /**
  * The files that changed from the commit `base` to the commit `head`, as the Changes tab
@@ -27,34 +34,64 @@ export interface Pins {
 }
 
 /**
- * The paths of the files whose diff from `before.base` to `before.head` differs from their
- * diff from `after.base` to `after.head`, with the old path of each renamed one. A binary
- * file, or a file too large to show, whose content changed is in it too. Rejects for a value
- * that is no full commit id, and when git fails.
+ * The paths of the files that the pull request changes in another way from `after.base` to
+ * `after.head` than from `before.base` to `before.head`, with the old path of each renamed one. A
+ * change that only the base made to a text file does not count, unless it touches the lines of the
+ * pull request. A deleted or binary file, or one that is too large to show, counts whenever its
+ * content on either side changed. Rejects for a value that is no full commit id, and when git fails.
  */
 export async function pinnedDiffChanges(
   mainCheckout: string,
   before: Pins,
   after: Pins,
 ): Promise<Set<string>> {
-  const [old, now] = [await fileIds(mainCheckout, before), await fileIds(mainCheckout, after)];
+  const [old, now] = [
+    await changedBlobs(mainCheckout, before),
+    await changedBlobs(mainCheckout, after),
+  ];
   const paths = new Set<string>();
-  const compare = (ids: FileIds, other: FileIds) => {
-    for (const [path, entry] of ids)
-      if (other.get(path)?.id !== entry.id) {
+  for (const path of new Set([...old.keys(), ...now.keys()])) {
+    const [was, is] = [old.get(path), now.get(path)];
+    if (was && is && (await sameChange(mainCheckout, was, is))) continue;
+    for (const file of [was, is])
+      if (file) {
         paths.add(path);
-        if (entry.from) paths.add(entry.from);
+        if (file.from) paths.add(file.from);
       }
-  };
-  compare(old, now);
-  compare(now, old);
+  }
   return paths;
 }
 
-type FileIds = Map<string, { id: string; from: string | null }>;
+/** One file of a raw diff: its modes and blobs on both sides, and its old path if it was renamed. */
+interface ChangedBlob {
+  modes: string;
+  /** The first letter of the status of git, such as `M` or `R`. */
+  status: string;
+  base: string;
+  head: string;
+  from: string | null;
+}
 
-/** Each file of the diff from `pins.base` to `pins.head`, by path, with its ids and its old path. */
-async function fileIds(mainCheckout: string, pins: Pins): Promise<FileIds> {
+/** True when `after` makes the change of `before`, on the same base or on one with other changes. */
+async function sameChange(
+  mainCheckout: string,
+  before: ChangedBlob,
+  after: ChangedBlob,
+): Promise<boolean> {
+  if (before.modes !== after.modes || before.status !== after.status || before.from !== after.from)
+    return false;
+  if (before.base === after.base) return before.head === after.head;
+  if (!['M', 'R'].includes(after.status) || !after.modes.startsWith(':100')) return false;
+  const merged = await mergedBlob(mainCheckout, {
+    base: before.base,
+    ours: before.head,
+    theirs: after.base,
+  });
+  return merged === after.head;
+}
+
+/** Each file of the diff from `pins.base` to `pins.head`, by path. */
+async function changedBlobs(mainCheckout: string, pins: Pins): Promise<Map<string, ChangedBlob>> {
   if (!isCommitId(pins.base) || !isCommitId(pins.head))
     throw new Error(`not a pair of commit ids: ${pins.base} ${pins.head}`);
   const records = await gitRecords(
@@ -73,14 +110,14 @@ async function fileIds(mainCheckout: string, pins: Pins): Promise<FileIds> {
     ],
     () => true,
   );
-  const files: FileIds = new Map();
+  const files = new Map<string, ChangedBlob>();
   for (let index = 0; index < records.length;) {
     // `:<old mode> <new mode> <old blob> <new blob> <status>`, then one path, or two for a rename or copy.
-    const meta = records[index++]!;
-    const status = meta.split(' ')[4] ?? '';
-    const from = /^[RC]/.test(status) ? records[index++]! : null;
+    const [oldMode, newMode, base = '', head = '', state = ''] = records[index++]!.split(' ');
+    const status = state.slice(0, 1);
+    const from = status === 'R' || status === 'C' ? records[index++]! : null;
     const path = records[index++]!;
-    files.set(path, { id: `${meta}\0${from ?? ''}`, from });
+    files.set(path, { modes: `${oldMode} ${newMode}`, status, base, head, from });
   }
   return files;
 }

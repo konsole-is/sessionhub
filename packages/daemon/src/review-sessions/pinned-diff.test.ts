@@ -165,6 +165,76 @@ describe('pinnedDiffChanges', manyGitCommands, () => {
     );
   });
 
+  it('leaves out a file that only the base changed on other lines, and lists one with other changes', async () => {
+    const { dir, git, head } = fetchedRepo();
+    const lines = (changes: Record<number, string>) =>
+      Array.from(
+        { length: 40 },
+        (_, index) => `${changes[index + 1] ?? `line ${index + 1}`}\n`,
+      ).join('');
+    const commitOn = (parent: string, changes: Record<number, string>) => {
+      git(dir, 'checkout', '-q', '--detach', parent);
+      writeFileSync(join(dir, 'long.txt'), lines(changes));
+      git(dir, 'add', 'long.txt');
+      git(dir, 'commit', '-q', '-m', 'lines');
+      return git(dir, 'rev-parse', 'HEAD');
+    };
+    const base = commitOn(head, {});
+    const reviewed = { base, head: commitOn(base, { 5: 'of the pull request' }) };
+    const newBase = commitOn(base, { 35: 'of the base' });
+    const merged = commitOn(newBase, { 5: 'of the pull request', 35: 'of the base' });
+    const again = commitOn(newBase, { 5: 'of the author', 35: 'of the base' });
+    expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: merged })).toEqual(
+      new Set(),
+    );
+    expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: again })).toEqual(
+      new Set(['long.txt']),
+    );
+  });
+
+  it('lists a file whose change moved to a place with the same lines around it', async () => {
+    const { dir, git, head } = fetchedRepo();
+    const commitOn = (parent: string, title: string, sizes: number[]) => {
+      git(dir, 'checkout', '-q', '--detach', parent);
+      const block = (size: number) =>
+        `item:\n  kind: disk\n  on: yes\n  size: ${size}\n  a: 1\n  b: 2\n  c: 3\n`;
+      writeFileSync(join(dir, 'items.yml'), `${title}\n\n\n\n\n${sizes.map(block).join('')}`);
+      git(dir, 'add', 'items.yml');
+      git(dir, 'commit', '-q', '-m', 'items');
+      return git(dir, 'rev-parse', 'HEAD');
+    };
+    const base = commitOn(head, 'old title', [1, 1, 1, 1]);
+    const reviewed = { base, head: commitOn(base, 'old title', [1, 9, 1, 1]) };
+    const newBase = commitOn(base, 'new title', [1, 1, 1, 1]);
+    const same = commitOn(newBase, 'new title', [1, 9, 1, 1]);
+    const moved = commitOn(newBase, 'new title', [1, 1, 9, 1]);
+    expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: same })).toEqual(
+      new Set(),
+    );
+    expect(await pinnedDiffChanges(dir, reviewed, { base: newBase, head: moved })).toEqual(
+      new Set(['items.yml']),
+    );
+  });
+
+  it('leaves out a renamed file whose old path only the base changed', async () => {
+    const repo = fetchedRepo();
+    const { dir, git } = repo;
+    git(dir, 'checkout', '-q', '--detach', repo.mergeBase);
+    const text = 'a file that only moves\n'.repeat(10);
+    writeFileSync(join(dir, 'old-name.txt'), `${text}from the base\n`);
+    git(dir, 'commit', '-q', '-am', 'base');
+    const newBase = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', '--detach', repo.head);
+    git(dir, 'merge', '-q', '-m', 'merge the base', newBase);
+    expect(
+      await pinnedDiffChanges(
+        dir,
+        { base: repo.mergeBase, head: repo.head },
+        { base: newBase, head: git(dir, 'rev-parse', 'HEAD') },
+      ),
+    ).toEqual(new Set());
+  });
+
   it('lists a submodule whose commit changed, also when git is set to ignore submodules', async () => {
     const repo = fetchedRepo();
     const { dir, git } = repo;

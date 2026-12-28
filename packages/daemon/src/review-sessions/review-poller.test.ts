@@ -391,6 +391,24 @@ describe('the review poller', manyGitCommands, () => {
     expect(view.changedSinceReview).toEqual(['added.txt']);
   });
 
+  it('leaves out of the changes since the review what only a merge of the base branch brought', async () => {
+    const { fork, git, baseTip } = env.repo;
+    git(fork, 'fetch', '-q', env.repo.dir, baseTip);
+    git(fork, 'merge', '-q', '-m', 'merge the base', baseTip);
+    const merged = git(fork, 'rev-parse', 'HEAD');
+    git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+    answer(merged, ownReview(env.repo.head));
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.head).toBe(merged);
+    expect(view.base).toBe(baseTip);
+    expect(view.changedSinceReview).toEqual([]);
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head, ownReview(env.repo.head));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).changedSinceReview).toEqual(['added.txt']);
+  });
+
   it('keeps a newer review of sessionhub over an older one in a late read', async () => {
     env.daemon.store.updateReview(session.id, { reviewedHead: env.repo.head });
     answer(env.repo.head, ownReview(env.repo.mergeBase));
