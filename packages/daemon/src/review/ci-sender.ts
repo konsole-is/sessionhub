@@ -215,6 +215,7 @@ export class CiSender {
     const session = store.getSession(sessionId);
     if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
     if (!expectsTurnHooks(sessions, session)) return 'drop';
+    if (session.state === 'ended' || session.state === 'archived') return 'drop';
     // The state of a held session is not final yet.
     if (this.stopped || this.held.has(sessionId)) return 'keep';
     if (session.state !== 'waiting' && !(isEnd(event) && config().reviews.ciResults)) return 'keep';
@@ -258,22 +259,22 @@ export class CiSender {
         .deliverToAgent(sessionId, text, {
           label: { from: 'sessionhub', purpose: NEWS_PURPOSE },
           ready,
+          canSubmit: ready,
+          onSubmitted: () => {
+            for (const entry of all) {
+              reviews.markTold(entry);
+              store.addActivity(
+                sessionId,
+                `Told the agent: #${entry.ref.number} ${newsText[entry.event]}`,
+              );
+            }
+            overviewChanged(notifier, store, sessionId);
+          },
         })
         .then((sent) => {
           for (const { key } of all) this.telling.delete(key);
-          if (this.stopped) return;
-          if (!sent) {
-            if (!ready()) this.schedule();
-            return;
-          }
-          for (const entry of all) {
-            reviews.markTold(entry);
-            store.addActivity(
-              sessionId,
-              `Told the agent: #${entry.ref.number} ${newsText[entry.event]}`,
-            );
-          }
-          overviewChanged(notifier, store, sessionId);
+          // Newer news of these pull requests was held back until now.
+          if (sent || !ready()) this.schedule();
         })
         .catch((error: Error) => {
           process.stderr.write(`cannot record the news of a pull request: ${error.message}\n`);

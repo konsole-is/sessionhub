@@ -745,7 +745,8 @@ export class ReviewService {
   ): void {
     const told = this.store.toldReview(member.key);
     if (!told) {
-      const first = before?.approvalIds && !isFinal(before) ? before : detail;
+      const wasOpen = before && !isFinal(before);
+      const first = wasOpen && (before.approvalIds || isFinal(detail)) ? before : detail;
       if (!isFinal(first)) this.store.setToldReview(member.key, reviewOf(first));
       return;
     }

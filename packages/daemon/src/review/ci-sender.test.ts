@@ -606,6 +606,54 @@ describe('CiSender', () => {
     expect(activity().join()).not.toContain('Told the agent');
   });
 
+  it('cancels Enter when the approval is withdrawn after typing the news', async () => {
+    const { sender, settle, terminals, activity } = await setup([5], wait);
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    expect(terminals.written[0]).toContain('was approved');
+    await settle({ 5: approvedRead(0) });
+    await vi.waitFor(() => expect(terminals.written).toHaveLength(2), 3000);
+    expect(terminals.written[1]).toBe('\x15');
+    expect(activity().join()).not.toContain('Told the agent');
+  });
+
+  it('records the news before shutdown just after Enter', async () => {
+    const { sender, settle, typed, reviews } = await setup([5], wait);
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    await vi.waitFor(() => expect(typed()).toMatch(/\r$/), 3000);
+    sender.stop();
+    expect(reviews.pullRequestNews()).toEqual([]);
+  });
+
+  it.each([true, false])(
+    'forgets the news of a session that ended, with CI results on: %s',
+    async (ciResults) => {
+      const { store, settings, sender, settle, typed } = await setup([5, 6], { state: 'working' });
+      settings.reviews.ciResults = ciResults;
+      await settle({ 5: approvedRead(0), 6: approvedRead(0) });
+      await settle({ 5: approvedRead(1), 6: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+      store.updateSession('A', { state: 'ended' });
+      await sender.run();
+      store.updateSession('A', wait);
+      await sender.run();
+      expect(typed()).toBe('');
+    },
+  );
+
+  it('tells of a merge when the stored read is from before the approval ids', async () => {
+    const { store, sender, settle, typed } = await setup([5], wait);
+    await settle({ 5: approvedRead(1) });
+    store.db.exec(
+      `DELETE FROM told_reviews; UPDATE host_items SET detail = json_remove(detail, '$.approvalIds')`,
+    );
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+  });
+
   it('tells only of the merge when the pull request merges after an approval', async () => {
     const { store, sender, settle, typed } = await setup([5], { state: 'working' });
     await settle({ 5: approvedRead(0) });
