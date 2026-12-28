@@ -18,7 +18,6 @@ import type {
 import {
   agentInstructionsText,
   addAgentArguments,
-  bashCommands,
   claudeCommand,
   codexCommand,
   codexHasPrompt,
@@ -35,6 +34,7 @@ import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
 import { geminiSettings } from '../agents/gemini-status.ts';
+import { isGeminiCheck } from '../agents/gemini-process.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
@@ -65,7 +65,7 @@ import {
 import { makePrivateDir } from '../private-dir.ts';
 import {
   readProcesses,
-  runsAntigravity,
+  antigravityProcesses,
   runsBackgroundCommands,
   type ProcessRow,
 } from '../pty/background-commands.ts';
@@ -421,6 +421,7 @@ export class SessionService {
   private readonly launches = new Map<string, AgentLaunch>();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
   private readonly uncheckedLaunches = new Set<string>();
+  private readonly geminiScans = new Map<Promise<unknown>, Set<string>>();
   /** The agents that did not report after their start, by session id. */
   private readonly unreported = new Map<string, UnreportedStart>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
@@ -1265,18 +1266,13 @@ export class SessionService {
       if (this.store.value(geminiKey(id)) === 'active') continue;
       const terminal = this.agentTerminal(id);
       if (!terminal) continue;
-      if (this.agyInForeground(terminal.id)) {
-        this.store.setValue(geminiKey(id), 'active');
-        continue;
-      }
+      this.agyInForeground(terminal.id);
       const pid = this.host.pid(terminal.id);
       if (pid) jobs.push({ id, pid });
     }
     if (!jobs.length) return;
     const rows = await this.readProcesses();
-    for (const { id, pid } of jobs) {
-      if (runsAntigravity(rows, pid)) this.store.setValue(geminiKey(id), 'active');
-    }
+    for (const { id, pid } of jobs) this.checkGeminiJob(id, rows, pid);
   }
 
   private geminiConversation(session: SessionRecord) {
@@ -1338,6 +1334,10 @@ export class SessionService {
     try {
       if (!native && reason === 'Stopped') {
         await this.detectWrappedGemini([sessionId]);
+        // A slower scan can still see a client that exited before the stop scan.
+        for (const [scan, ids] of this.geminiScans) {
+          if (ids.has(sessionId)) await scan;
+        }
         native = this.geminiConversation(session);
       }
       const recheck =
@@ -2795,40 +2795,43 @@ export class SessionService {
     }
   }
 
-  private rememberGemini(terminal: TerminalRecord) {
-    const key = geminiKey(terminal.sessionId);
-    if (this.store.value(key) === 'active') return;
-    const launch = this.launches.get(terminal.id);
-    if (launch && !isAgyCommand(launch.command, launch.shell)) {
-      const first = bashCommands(launch.command)[0]?.words[0];
-      if (first && isAgyExecutableName(basename(first))) return;
-    }
-    this.store.setValue(key, 'active');
+  private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number) {
+    const processes = antigravityProcesses(rows, shell);
+    if (!processes) return null;
+    if (processes.some((pid) => !isGeminiCheck(pid)))
+      this.store.setValue(geminiKey(sessionId), 'active');
+    return processes.length > 0;
   }
 
   private async scanGeminiJobs(ids: string[]) {
-    const jobs = ids.map((id) => ({
-      terminal: this.store.getTerminal(id),
-      pid: this.host.pid(id),
-    }));
+    const jobs = ids.flatMap((id) => {
+      const terminal = this.store.getTerminal(id);
+      const pid = this.host.pid(id);
+      return terminal && pid && !this.closing.has(terminal.sessionId) ? [{ terminal, pid }] : [];
+    });
     const result = new Map<string, boolean | null>();
     if (!jobs.length) return result;
-    return this.trackStop(async () => {
+    const scan = this.trackStop(async () => {
       const rows = await this.readProcesses();
       for (const { terminal, pid } of jobs) {
-        if (!terminal || !pid) continue;
-        const detected = runsAntigravity(rows, pid);
-        if (detected) this.rememberGemini(terminal);
-        result.set(terminal.id, detected);
+        result.set(terminal.id, this.checkGeminiJob(terminal.sessionId, rows, pid));
       }
       return result;
     });
+    this.geminiScans.set(scan, new Set(jobs.map(({ terminal }) => terminal.sessionId)));
+    try {
+      return await scan;
+    } finally {
+      this.geminiScans.delete(scan);
+    }
   }
 
   private agyInForeground(id: string): boolean {
-    if (!/(?:^|[\\/])agy(?:\.exe|\.cmd)?$/i.test(this.host.foreground(id) ?? '')) return false;
+    if (!isAgyExecutableName(basename(this.host.foreground(id) ?? ''))) return false;
     const terminal = this.store.getTerminal(id);
-    if (terminal) this.rememberGemini(terminal);
+    const group = this.host.foregroundGroup(id);
+    if (terminal && (!group || !isGeminiCheck(group)))
+      this.store.setValue(geminiKey(terminal.sessionId), 'active');
     return true;
   }
 
@@ -2846,7 +2849,7 @@ export class SessionService {
     sessionId: string,
     text: string,
     submit: boolean,
-    questionId?: string,
+    prompt?: { questionId: string | undefined; group: number | null; submitted: () => void },
     ready?: () => boolean,
     canSubmit?: () => boolean,
     beforeSubmit?: () => void,
@@ -2858,16 +2861,22 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
-    const blocked = () =>
-      this.gemini.has(id)
-        ? this.gemini.blocksInput(id)
-        : this.store.value(geminiKey(sessionId)) === 'active';
+    const native = this.gemini.has(id);
+    const blocked = () => {
+      if (native) return !this.gemini.has(id) || this.gemini.blocksInput(id);
+      if (this.agyInForeground(id)) return true;
+      if (ready) return false;
+      return (
+        this.store.value(geminiKey(sessionId)) === 'active' ||
+        (prompt && this.host.foregroundGroup(id) !== prompt.group)
+      );
+    };
     if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
-    const checkJob = ready && this.launches.has(id);
+    const checkJob = !native && this.launches.has(id);
     const canWrite = async () => {
       if (checkJob) {
-        if (this.stopping) return false;
+        if (this.stopping || this.closing.has(sessionId)) return false;
         const jobs = await this.scanGeminiJobs([id]);
         if (jobs.get(id) !== false) return false;
       }
@@ -2879,7 +2888,7 @@ export class SessionService {
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
       if ((waited || checkJob) && (!(await canWrite()) || blocked())) return false;
-      if (ready && (this.agyInForeground(id) || !ready())) return false;
+      if (ready && !ready()) return false;
       const input = toInputText(text);
       this.host.write(id, input);
       if (!submit) {
@@ -2890,12 +2899,8 @@ export class SessionService {
       this.heldKeys.set(id, []);
       await pause(SUBMIT_DELAY_MS);
       for (;;) {
-        if (!(await canWrite()) || (ready && this.agyInForeground(id))) {
-          if (ready && this.launches.has(id)) this.drafts.typed(id, input);
-          return false;
-        }
-        if (blocked()) {
-          this.drafts.typed(id, input);
+        if (!(await canWrite()) || blocked()) {
+          if (this.launches.has(id)) this.drafts.typed(id, input);
           return false;
         }
         // No wait can come between this look and the Enter, which would answer a dialog.
@@ -2911,13 +2916,14 @@ export class SessionService {
       try {
         beforeSubmit?.();
         this.host.write(id, SUBMIT);
-        if (this.gemini.has(id)) this.ownerSubmitted(id, questionId);
+        if (native) this.ownerSubmitted(id, prompt?.questionId);
       } catch (error) {
         this.drafts.typed(id, input);
         throw error;
       }
       this.drafts.typed(id, SUBMIT);
       this.draftGone(sessionId, id);
+      prompt?.submitted();
       onSubmitted?.();
       await pause(SUBMIT_DELAY_MS);
       return true;
@@ -2946,20 +2952,22 @@ export class SessionService {
   async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
     const terminalId = this.agentTerminal(sessionId)?.id;
     if (!terminalId) return false;
+    const originalGroup = this.host.foregroundGroup(terminalId);
     const questionId =
       submit && this.gemini.has(terminalId) ? this.geminiMessages.questionId(sessionId) : undefined;
     await this.refreshAgents();
     if (this.agentTerminal(sessionId)?.id !== terminalId) return false;
-    const typed = this.queueTyping(sessionId, text, submit, questionId);
-    if (!typed) return false;
-    if (
-      submit &&
-      !(this.gemini.ownsSession(sessionId) && this.get(sessionId).attentionKind === 'question')
-    ) {
+    const group = this.host.foregroundGroup(terminalId);
+    if (originalGroup !== null && originalGroup !== group) return false;
+    const before = this.get(sessionId);
+    const submitted = () => {
+      const current = this.get(sessionId);
+      if (current.state !== before.state || current.attention !== before.attention) return;
+      if (this.gemini.has(terminalId) && current.attentionKind === 'question') return;
       this.store.updateSession(sessionId, { state: 'working', attention: null });
       this.notifier.changed('sessions');
-    }
-    return typed;
+    };
+    return this.queueTyping(sessionId, text, submit, { questionId, group, submitted }) ?? false;
   }
 
   /**

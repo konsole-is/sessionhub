@@ -1131,14 +1131,18 @@ it.each(['during refresh', 'in a fork'])(
   },
 );
 
-it.each(['task count', 'conversation ID'])(
+it.each([
+  ['task count', { task_count: 'invalid' }],
+  ['conversation ID', { conversation_id: 'bad/id' }],
+  ['null task count', { task_count: null }],
+  ['null confirmation flag', { tool_confirmation_pending: null }],
+] as const)(
   'keeps blocking saved prompts after a malformed %s during a fork approval',
-  async (field) => {
+  async (_field, invalid) => {
     const a = await start();
     await a.status('a');
     await a.status('fork', { agent_state: 'tool_use', tool_confirmation_pending: true });
-    if (field === 'task count') await a.status('fork', { task_count: 'invalid' });
-    else await a.status('bad/id');
+    await a.status('fork', invalid);
     const write = vi.spyOn(daemon.host, 'write');
     expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(false);
     expect(write).not.toHaveBeenCalled();

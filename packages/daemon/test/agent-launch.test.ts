@@ -1116,11 +1116,37 @@ describe('starting agents and typing to them', () => {
         },
       );
 
-      it.each(['work', 'gemini'])(
-        'archives a custom worktree when %s only checks the agy server',
-        async (agent) => {
+      it.runIf(process.platform === 'linux')(
+        'remembers a wrapped Gemini client that starts after an agy server check',
+        async () => {
           await useGeminiWorktree();
-          const command = 'agy server status >/dev/null; ' + fakeAgentCommand;
+          writeProgram(home, 'agy', '[ "$1" = server ] && exit 0\necho ready\nread -r line');
+          writeProgram(home, 'start-custom', 'exec agy --server');
+          const command = 'agy server status && start-custom';
+          await setConfig({ agents: { work: { command, resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent: 'work' });
+          const agent = daemon.sessions.agentTerminal(id)!;
+          await waitFor(() => daemon.host.buffer(agent.id).includes('ready'));
+          await daemon.sessions.refreshAutoFixTargets([id]);
+          expect(daemon.sessions.canAutoFix(id)).toBe(false);
+          daemon.host.write(agent.id, 'quit\r');
+          await waitFor(() => !daemon.sessions.agentRunning(id));
+          expect(daemon.sessions.isGeminiSession(daemon.sessions.get(id))).toBe(true);
+          await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it.each([
+        ['work', 'agy'],
+        ['gemini', 'agy'],
+        ['work', 'NO_COLOR=1 agy'],
+      ])(
+        'archives a custom worktree when %s only checks the server with %s',
+        async (agent, check) => {
+          await useGeminiWorktree();
+          const command = check + ' server status >/dev/null; ' + fakeAgentCommand;
           writeFileSync(join(home, 'hold'), '');
           await setConfig({ agents: { [agent]: { command, resume: null } }, defaultAgent: agent });
           const { id, cwd } = await daemon.sessions.create({ cwd: repo });

@@ -43,21 +43,22 @@ function runsShellBelowAgent(rows: ProcessRow[], shellPid: number): boolean {
   return false;
 }
 
-/** Null when the terminal job cannot be identified. */
-export function runsAntigravity(
+/** Live agy process IDs in the terminal job, or null when the job cannot be identified. */
+export function antigravityProcesses(
   rows: ProcessRow[],
   shellPid: number,
   platform: NodeJS.Platform = process.platform,
-): boolean | null {
+): number[] | null {
   const shell = rows.find((row) => row.pid === shellPid);
   if (!shell) return null;
   const agents = rows.filter((row) => !row.zombie && /^agy(?:\.exe)?$/i.test(row.name ?? ''));
   if (platform !== 'win32') {
     if (shell.tpgid <= 0 || shell.tpgid === shell.pgid) return null;
-    return agents.some((row) => row.pgid === shell.tpgid);
+    if (!rows.some((row) => row.pgid === shell.tpgid && !row.zombie)) return null;
+    return agents.filter((row) => row.pgid === shell.tpgid).map((row) => row.pid);
   }
   const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
-  return agents.some(({ ppid }) => {
+  const belowShell = ({ ppid }: ProcessRow) => {
     const seen = new Set<number>();
     while (ppid && !seen.has(ppid)) {
       if (ppid === shellPid) return true;
@@ -65,7 +66,8 @@ export function runsAntigravity(
       ppid = parents.get(ppid) ?? 0;
     }
     return false;
-  });
+  };
+  return agents.filter(belowShell).map((row) => row.pid);
 }
 
 /**
