@@ -864,6 +864,8 @@ export class ThreadService {
       else this.reviews.touch(key);
     }
     if (thread.fix && host) {
+      // Before the post, because a report that settles the fix can overtake this one.
+      if (!resolve && key && ref) this.answered(key, ref, thread, askedAt, false);
       // A request that the owner sends while the answer posts starts a fix of its own.
       const posting = this.posting.get(threadId) ?? {
         pending: 0,
@@ -915,7 +917,7 @@ export class ThreadService {
         }
         if (completed || posting.posted === 0) this.store.updateThread(threadId, { fix: false });
         if (key && ref) this.answered(key, ref, thread, askedAt, completed);
-      } else if (!resolve && key && ref) this.answered(key, ref, thread, askedAt, false);
+      }
     }
     this.changed(sessionId);
     return answer;

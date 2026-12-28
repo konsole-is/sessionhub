@@ -1434,6 +1434,21 @@ describe('ThreadService and whose turn a discussion is', () => {
     expect(waits()).toMatchObject({ discussion: true });
   });
 
+  it('keeps a slow report in view when a later report settles the fix first', async () => {
+    const { say, threads, waits, github } = asking();
+    const id = await say('Rename it.', true);
+    const slow = Promise.withResolvers<void>();
+    github.hold = slow.promise;
+    const report = threads.agentReply('A', id, 'Which name do you want?', false);
+    // The first report reaches the code host, and stays there.
+    await new Promise(setImmediate);
+    github.hold = null;
+    await threads.agentReply('A', id, 'Renamed.', true);
+    slow.resolve();
+    await report;
+    expect(waits()).toMatchObject({ discussion: true });
+  });
+
   it('waits for the owner when the code host refuses the fix report', async () => {
     const { say, threads, waits, github } = asking();
     const id = await say('Rename it.', true);
