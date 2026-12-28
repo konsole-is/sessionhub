@@ -59,7 +59,14 @@ import { newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import type { ProposalRow } from './proposals.ts';
-import { diffLinesRefusal, fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
+import {
+  diffLinesRefusal,
+  fileAt,
+  pinnedDiff,
+  pinnedDiffChanges,
+  reviewedBaseOf,
+  reviewRefs,
+} from './pinned-diff.ts';
 import { realPath } from '../fs/folders.ts';
 
 /** How long the fetch of a pull request may take before its start fails. */
@@ -116,6 +123,8 @@ export class ReviewSessionService {
   private readonly starting = new Map<string, Promise<Session>>();
   /** When a fetch of a commit of a review last failed, by "session id commit". */
   private readonly missing = new Map<string, number>();
+  /** The last answer of `changedSinceReview`, by session id, with the commits that it compared. */
+  private readonly sinceReview = new Map<string, { commits: string; files: string[] }>();
   /** The first post of each public reply whose answer from the host is unknown. */
   private readonly unsure = new Map<string, FirstPost>();
   private readonly finishedWrites = new Map<string, number>();
@@ -289,6 +298,8 @@ export class ReviewSessionService {
               notifiedHead: fetched.head,
               base,
               reviewedHead: null,
+              reviewedBase: null,
+              sentReview: null,
               proposedOnce: false,
               pendingReview: false,
               proposedReview: null,
@@ -663,20 +674,32 @@ export class ReviewSessionService {
   }
 
   /**
-   * The files that differ between the commit of the owner's newest review and the pinned head.
-   * Null before the first review, and when the main checkout lacks the commit. Call it only in
-   * a turn of the review.
+   * The files that the pull request changes in another way than at the commit of the owner's
+   * newest review. Null before the first review, and when the main checkout lacks the commit.
+   * Call it only in a turn of the review.
    */
   private async changedSinceReview(review: ReviewRecord): Promise<string[] | null> {
-    const { reviewedHead, head, mainCheckout } = review;
+    const { sessionId, reviewedHead, head, base, mainCheckout } = review;
     if (reviewedHead === null) return null;
-    if (reviewedHead === head) return [];
     if (!(await hasCommit(mainCheckout, reviewedHead))) return null;
-    await this.pinNow(review, reviewRefs(review.sessionId).reviewed, reviewedHead).catch(() => {});
+    await this.pinNow(review, reviewRefs(sessionId).reviewed, reviewedHead).catch(() => {});
+    const reviewedBase = await reviewedBaseOf(review);
+    if (reviewedBase === null) return null;
+    const commits = [reviewedBase, reviewedHead, base, head].join(' ');
+    const known = this.sinceReview.get(sessionId);
+    if (known?.commits === commits) return known.files;
+    let sure = true;
     try {
-      const files = await pinnedDiff(mainCheckout, reviewedHead, head);
-      // A rename since the review can be a delete and an add in the diff from the base.
-      return [...new Set(files.flatMap((file) => [file.path, file.oldPath ?? []].flat()))];
+      const files = [
+        ...(await pinnedDiffChanges(
+          mainCheckout,
+          { base: reviewedBase, head: reviewedHead },
+          { base, head },
+          () => (sure = false),
+        )),
+      ];
+      if (sure) this.sinceReview.set(sessionId, { commits, files });
+      return files;
     } catch {
       return null;
     }
@@ -717,6 +740,7 @@ export class ReviewSessionService {
     return this.inTurn(sessionId, async () => {
       const review = this.store.review(sessionId);
       if (review) await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
+      this.sinceReview.delete(sessionId);
     });
   }
 
@@ -1226,6 +1250,8 @@ export class ReviewSessionService {
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
+      reviewedBase: review.base,
+      sentReview: reviewId,
       pendingReview: false,
       proposedReview: null,
       overall: null,

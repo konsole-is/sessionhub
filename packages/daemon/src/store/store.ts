@@ -79,6 +79,11 @@ interface OpenQuestion {
 }
 
 /** A question of a session that a reply of the owner on the code host can answer. */
+export interface DiscussionWait {
+  sessionId: string;
+  stopped: boolean;
+}
+
 export interface AnswerableQuestion {
   text: string;
   sessionId: string;
@@ -189,6 +194,13 @@ export interface ReviewRecord {
   base: string;
   /** The commit of the owner's newest submitted review, or null before the first. */
   reviewedHead: string | null;
+  /**
+   * The merge base at that review, or null while it is unknown. While git lacks `reviewedHead`,
+   * it is the tip of the base branch at that review.
+   */
+  reviewedBase: string | null;
+  /** The id on the host of the last review that Submit sent, or null for none. */
+  sentReview: string | null;
   state: PullRequestStatus['state'];
   isOwn: boolean;
   proposedOnce: boolean;
@@ -241,6 +253,8 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   notifiedHead: 'notified_head',
   base: 'base',
   reviewedHead: 'reviewed_head',
+  reviewedBase: 'reviewed_base',
+  sentReview: 'sent_review',
   state: 'state',
   isOwn: 'is_own',
   proposedOnce: 'proposed_once',
@@ -291,6 +305,8 @@ function toReview(row: Row): ReviewRecord {
     notifiedHead: (row.notified_head as string | null) ?? (row.head as string),
     base: row.base as string,
     reviewedHead: (row.reviewed_head as string | null) ?? null,
+    reviewedBase: (row.reviewed_base as string | null) ?? null,
+    sentReview: (row.sent_review as string | null) ?? null,
     state: row.state as PullRequestStatus['state'],
     isOwn: row.is_own === 1,
     proposedOnce: row.proposed_once === 1,
@@ -1198,11 +1214,35 @@ export class Store {
     return skipped ? sends.all : sends.sent;
   }
 
-  /** The ref is a review thread, comment or review id, or "conflict". */
-  openDiscussion(key: string, ref: string, at: number): void {
+  /**
+   * Opens a discussion, or keeps an open one with the time it opened. The ref is a review
+   * thread, comment or review id, or "conflict". `waitsFor` is the session that owes the owner
+   * an answer, or null when it is the turn of the owner.
+   */
+  openDiscussion(key: string, ref: string, at: number, waitsFor: string | null = null): void {
     this.db
-      .prepare('INSERT OR IGNORE INTO host_discussions (key, ref, opened_at) VALUES (?, ?, ?)')
-      .run(key, ref, at);
+      .prepare(
+        `INSERT INTO host_discussions (key, ref, opened_at, waits_for) VALUES (?, ?, ?, ?)
+         ON CONFLICT (key, ref) DO UPDATE SET waits_for = excluded.waits_for, stopped = 0`,
+      )
+      .run(key, ref, at, waitsFor);
+  }
+
+  /** Changes whose turn it is in an open discussion. Does nothing when none is open. */
+  setDiscussionWait(key: string, ref: string, waitsFor: string | null): void {
+    this.db
+      .prepare('UPDATE host_discussions SET waits_for = ?, stopped = 0 WHERE key = ? AND ref = ?')
+      .run(waitsFor, key, ref);
+  }
+
+  /** Marks each discussion that waits for the session as stopped, and returns the item keys. */
+  stopDiscussionWaits(sessionId: string): string[] {
+    const rows = this.db
+      .prepare(
+        'UPDATE host_discussions SET stopped = 1 WHERE waits_for = ? AND stopped = 0 RETURNING key',
+      )
+      .all(sessionId) as Row[];
+    return [...new Set(rows.map((row) => row.key as string))];
   }
 
   hasDiscussion(key: string, ref: string): boolean {
@@ -1211,15 +1251,30 @@ export class Store {
 
   /** The time each open discussion started, by item key and then by ref. */
   hostDiscussions(): ReadonlyMap<string, ReadonlyMap<string, number>> {
-    return this.cache.read('host_discussions', 'hostDiscussions', () => {
-      const discussions = new Map<string, Map<string, number>>();
+    return this.discussions().open;
+  }
+
+  /**
+   * The session that owes the owner an answer in each open discussion, by item key and then by
+   * ref. `stopped` is true when its turn ended without the answer.
+   */
+  discussionWaits(): ReadonlyMap<string, ReadonlyMap<string, Readonly<DiscussionWait>>> {
+    return this.discussions().waits;
+  }
+
+  private discussions() {
+    return this.cache.read('host_discussions', 'discussions', () => {
+      const open = new Map<string, Map<string, number>>();
+      const waits = new Map<string, Map<string, DiscussionWait>>();
       for (const row of this.db.prepare('SELECT * FROM host_discussions').all() as Row[]) {
         const key = row.key as string;
-        const item = discussions.get(key) ?? new Map<string, number>();
-        item.set(row.ref as string, row.opened_at as number);
-        discussions.set(key, item);
+        const ref = row.ref as string;
+        open.set(key, (open.get(key) ?? new Map()).set(ref, row.opened_at as number));
+        if (row.waits_for === null) continue;
+        const wait = { sessionId: row.waits_for as string, stopped: row.stopped === 1 };
+        waits.set(key, (waits.get(key) ?? new Map()).set(ref, wait));
       }
-      return discussions;
+      return { open, waits };
     });
   }
 

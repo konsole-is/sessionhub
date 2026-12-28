@@ -425,6 +425,12 @@ const migrations: string[] = [
   // reads all comments to find what was posted in one thread.
   `CREATE INDEX messages_agent_posts ON messages (host_id) WHERE author = 'agent' AND posted = 1;
   CREATE INDEX threads_host_thread ON threads (json_extract(host_ref, '$.threadId'));`,
+  `ALTER TABLE host_discussions ADD COLUMN waits_for TEXT;
+  ALTER TABLE host_discussions ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;`,
+  // The merge base at the commit reviewed_head. The poller finds it where it is null.
+  `ALTER TABLE reviews ADD COLUMN reviewed_base TEXT;
+  UPDATE reviews SET reviewed_base = base WHERE reviewed_head = head;
+  ALTER TABLE reviews ADD COLUMN sent_review TEXT;`,
   `ALTER TABLE reviews ADD COLUMN ended_at INTEGER;
   UPDATE reviews SET ended_at = unixepoch() * 1000 WHERE state IN ('merged', 'closed');`,
 ];

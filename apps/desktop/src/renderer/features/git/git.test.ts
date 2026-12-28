@@ -184,6 +184,31 @@ describe('actionRows', () => {
     expect(waiting?.action).toEqual({ kind: 'tab', tab: 'conflicts' });
   });
 
+  it('keeps the Conflicts tab while a session owes an answer about conflicts that are gone', () => {
+    const entry = {
+      kind: 'conflict' as const,
+      id: 'conflict',
+      threadId: null,
+      author: null,
+      at: 1,
+    };
+    const tabs = (discussion: boolean) =>
+      itemTabs(
+        prItem(5, { withAgent: discussion ? [{ ...entry, discussion, agent: 'claude' }] : [] }),
+      );
+    expect(tabs(true)).toContain('conflicts');
+    expect(tabs(false)).not.toContain('conflicts');
+  });
+
+  it('opens the Conflicts tab for a conflict fix that the owner did not review', () => {
+    const fixed = prItem(5, { autoFixed: [{ id: 'conflict', threadId: null, at: 1 }] });
+    expect(itemTabs(fixed)).toContain('conflicts');
+    expect(actionRows(fixed).find((row) => row.id === 'autoFixed')?.action).toEqual({
+      kind: 'tab',
+      tab: 'conflicts',
+    });
+  });
+
   it('opens the conflicts from the merge row of a conflicting pull request', () => {
     const merge = actionRows(
       prItem(5, { mergeStatus: { kind: 'conflicts', text: 'Has conflicts' } }),

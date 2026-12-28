@@ -37,9 +37,9 @@ export function SpeechSection({
       id="speech-model"
       description={`${
         shortcut
-          ? `Hold ${shortcut}, or click the microphone on the agent terminal, and speak.`
-          : 'Click the microphone on the agent terminal and speak.'
-      } The text goes into the agent's input without Enter. The speech stays on this computer.`}
+          ? `Hold ${shortcut}, or click a microphone, and speak. In a text box with a microphone, the text goes in at the cursor. Outside text boxes, ${shortcut} writes to the input of the session's agent.`
+          : "Click a microphone and speak. The text goes into its text box, or into the agent's input."
+      } The text waits there until you send it. The speech stays on this computer.`}
     >
       <RadioSetting
         cards

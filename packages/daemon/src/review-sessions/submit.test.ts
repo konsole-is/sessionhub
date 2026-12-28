@@ -48,7 +48,8 @@ describe('reviews.submit', manyGitCommands, () => {
     comment({ state: 'proposed', body: 'Proposed.' });
     comment({ state: 'rejected', body: 'Rejected.' });
     env.daemon.store.updateReview(session.id, { pendingReview: true });
-    expect(await submit({ event: 'request_changes' })).toMatchObject({ submitted: 3 });
+    const result = await submit({ event: 'request_changes' });
+    expect(result.submitted).toBe(3);
     expect(env.host.submitted).toEqual([
       {
         slug: 'acme/widgets',
@@ -73,6 +74,10 @@ describe('reviews.submit', manyGitCommands, () => {
     ]);
     const view = await env.client.request('reviews.get', { sessionId: session.id });
     expect(view.reviewedHead).toBe(env.repo.head);
+    expect(env.daemon.store.review(session.id)).toMatchObject({
+      reviewedBase: env.repo.mergeBase,
+      sentReview: result.reviewId,
+    });
     expect(view.pendingReview).toBe(false);
   });
 

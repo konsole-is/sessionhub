@@ -12,7 +12,7 @@ import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import { commentAlert, newComments } from './new-comments.ts';
-import { pinnedDiffChanges, reviewRefs } from './pinned-diff.ts';
+import { pinnedDiffChanges, reviewedBaseOf, reviewRefs } from './pinned-diff.ts';
 import {
   pullRequestOf,
   REVIEW_FETCH_TIMEOUT_MS,
@@ -252,6 +252,16 @@ export class ReviewPoller {
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
+    const baseTip = commit(detail.baseRefOid);
+    const sameBranch = detail.baseRefName === review.baseRefName;
+    // After a merge, the base branch holds the pull request, so its tip gives no merge base.
+    const reviewTip =
+      newReview && reviewed !== review.head && detail.state !== 'merged' && sameBranch
+        ? baseTip
+        : null;
+    // The next poll takes the review when this one cannot fetch its base.
+    const waits = reviewTip !== null && !(await this.reviews.ensureCommit(review, reviewTip));
+    const newest = detail.viewerReviews?.at(-1);
     await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
       if (!current || this.superseded(review.sessionId, start)) return;
@@ -286,20 +296,40 @@ export class ReviewPoller {
         patch.hostThreads = threads;
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
-      if (readIsNewer && newReview && current.reviewedHead === review.reviewedHead) {
+      if (readIsNewer && newReview && !waits && current.reviewedHead === review.reviewedHead) {
         patch.reviewedHead = reviewed;
         if (fetched)
           await this.reviews
             .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
             .catch(() => {});
       }
+      // Submit stores the base of its own review, and the pins can have a newer one by now.
+      const reviewedAgain =
+        readIsNewer &&
+        reviewed !== null &&
+        reviewed === current.reviewedHead &&
+        !!newest &&
+        !current.hostData.sentReviews.some(({ id }) => id === newest.id) &&
+        newest.id !== current.sentReview;
+      const isNew = patch.reviewedHead !== undefined || reviewedAgain;
+      const reviewOfRead = isNew
+        ? { ...current, reviewedHead: reviewed, reviewedBase: null }
+        : current;
+      let reviewedBase = (await reviewedBaseOf(reviewOfRead)) ?? reviewOfRead.reviewedBase;
+      // Nothing says which base branch the owner saw. Without a difference to its base, the
+      // review covers no file, so each file of the pull request counts as changed.
+      if (isNew && !sameBranch) reviewedBase = reviewed;
+      // The pins are older than a review of a commit that the poller did not read before.
+      else if (patch.reviewedHead && patch.reviewedHead !== current.head && reviewTip)
+        reviewedBase =
+          (await mergeBase(current.mainCheckout, patch.reviewedHead, reviewTip)) ?? reviewTip;
+      if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
       if (Object.keys(patch).length === 0 && !tied) return;
       this.notifier.changed('reviews', review.sessionId);
       if (patch.title !== undefined || patch.state !== undefined) this.notifier.changed('sessions');
     });
-    const baseTip = commit(detail.baseRefOid);
     if (open && head && head !== review.head)
       await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (open && head === review.head && baseTip)
