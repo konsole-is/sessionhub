@@ -2507,9 +2507,9 @@ export class SessionService {
     }
   }
 
-  private ownerSubmitted(terminalId: string) {
+  private ownerSubmitted(terminalId: string, questionId?: string) {
     this.continuations.delete(terminalId);
-    this.gemini.ownerSubmitted(terminalId);
+    this.gemini.ownerSubmitted(terminalId, questionId);
   }
 
   /** Writes what the owner types in the app into a terminal. */
@@ -2521,12 +2521,12 @@ export class SessionService {
       held.push(data);
       return;
     }
+    this.host.write(terminalId, data);
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
       if (this.drafts.typed(terminalId, data)) this.ownerSubmitted(terminalId);
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
-    this.host.write(terminalId, data);
   }
 
   /**
@@ -2768,6 +2768,7 @@ export class SessionService {
         sessionId,
         text,
         true,
+        undefined,
         () => {
           held = waits() || this.inboxes.get(terminalId) !== inbox;
           return !held && due();
@@ -2799,6 +2800,7 @@ export class SessionService {
     sessionId: string,
     text: string,
     submit: boolean,
+    questionId?: string,
     ready?: () => boolean,
     canSubmit?: () => boolean,
     beforeSubmit?: () => void,
@@ -2858,8 +2860,8 @@ export class SessionService {
       }
       try {
         beforeSubmit?.();
-        if (this.gemini.has(id)) this.ownerSubmitted(id);
         this.host.write(id, SUBMIT);
+        if (this.gemini.has(id)) this.ownerSubmitted(id, questionId);
       } catch (error) {
         this.drafts.typed(id, input);
         throw error;
@@ -2892,8 +2894,12 @@ export class SessionService {
    * A permission request leaves any text already typed in the draft.
    */
   async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
+    const questionId =
+      submit && this.gemini.ownsSession(sessionId)
+        ? this.geminiMessages.questionId(sessionId)
+        : undefined;
     await this.refreshAgents();
-    const typed = this.queueTyping(sessionId, text, submit);
+    const typed = this.queueTyping(sessionId, text, submit, questionId);
     if (!typed) return false;
     if (submit) {
       this.store.updateSession(sessionId, { state: 'working', attention: null });

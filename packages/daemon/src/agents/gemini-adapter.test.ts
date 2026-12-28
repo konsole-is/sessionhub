@@ -3401,6 +3401,46 @@ async function askWhichBranch() {
   await stop('a');
 }
 
+it('keeps the question and draft when the terminal rejects Enter', async () => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  daemon.sessions.ownerTypes(a.terminal.id, 'Use release');
+  vi.spyOn(daemon.host, 'write').mockImplementationOnce(() => {
+    throw new Error('Write failed');
+  });
+  const submit = () => daemon.sessions.ownerTypes(a.terminal.id, '\r');
+  expect(submit).toThrow('Write failed');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+  submit();
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+});
+
+it.skipIf(process.platform === 'win32')(
+  'does not retry an uncertain choice after a typed answer and before the next status',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    writeFileSync(join(home, 'a.jsonl'), '');
+    const queue = daemon.sessions.geminiMessages;
+    const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValue(false);
+    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    await queue.settle();
+    const { id } = queue.pending(a.id)!;
+
+    daemon.sessions.ownerTypes(a.terminal.id, 'Use release');
+    expect(a.session().attention).toBe('Which branch?');
+    daemon.sessions.ownerTypes(a.terminal.id, '\r');
+    queue.retry(a.id, id);
+    await queue.settle();
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(queue.pending(a.id)).toBeUndefined();
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
+
 it.skipIf(process.platform === 'win32')(
   'clears a saved Gemini question without an ID for an answer accepted after detach',
   async () => {
