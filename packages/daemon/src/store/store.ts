@@ -189,7 +189,10 @@ export interface ReviewRecord {
   base: string;
   /** The commit of the owner's newest submitted review, or null before the first. */
   reviewedHead: string | null;
-  /** The pinned merge base at that review, or null while it is unknown. */
+  /**
+   * The merge base at that review, or null while it is unknown. While git lacks `reviewedHead`,
+   * it is the tip of the base branch at that review.
+   */
   reviewedBase: string | null;
   /** The id on the host of the last review that Submit sent, or null for none. */
   sentReview: string | null;

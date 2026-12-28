@@ -242,13 +242,9 @@ export class ReviewPoller {
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
     const baseTip = commit(detail.baseRefOid);
-    // After a merge, the base branch holds the pull request, so its tip gives no merge base. When
-    // the base branch changed too, the review can be older than that, so the pinned base stays:
-    // a base that is too old lists files that the owner reviewed, but hides none.
-    const reviewTip =
-      newReview && reviewed !== review.head && open && detail.baseRefName === review.baseRefName
-        ? baseTip
-        : null;
+    const sameBranch = detail.baseRefName === review.baseRefName;
+    // After a merge, the base branch holds the pull request, so its tip gives no merge base.
+    const reviewTip = newReview && reviewed !== review.head && open && sameBranch ? baseTip : null;
     // The next poll takes the review when this one cannot fetch its base.
     const waits = reviewTip !== null && !(await this.reviews.ensureCommit(review, reviewTip));
     const newest = detail.viewerReviews?.at(-1);
@@ -300,15 +296,20 @@ export class ReviewPoller {
         !!newest &&
         !current.hostData.sentReviews.some(({ id }) => id === newest.id) &&
         newest.id !== current.sentReview;
-      let reviewedBase = await reviewedBaseOf(
+      const reviewOfRead =
         patch.reviewedHead || reviewedAgain
           ? { ...current, reviewedHead: reviewed, reviewedBase: null }
-          : current,
-      );
+          : current;
+      let reviewedBase = (await reviewedBaseOf(reviewOfRead)) ?? reviewOfRead.reviewedBase;
       // The pins are older than a review of a commit that the poller did not read before.
-      if (patch.reviewedHead && patch.reviewedHead !== current.head && reviewTip)
-        reviewedBase =
-          (await mergeBase(current.mainCheckout, patch.reviewedHead, reviewTip)) ?? reviewedBase;
+      if (patch.reviewedHead && patch.reviewedHead !== current.head) {
+        if (reviewTip)
+          reviewedBase =
+            (await mergeBase(current.mainCheckout, patch.reviewedHead, reviewTip)) ?? reviewTip;
+        // Nothing says which base branch the owner saw. Without a difference to its base, the
+        // review covers no file, so each file of the pull request counts as changed.
+        else if (open && !sameBranch) reviewedBase = patch.reviewedHead;
+      }
       if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);

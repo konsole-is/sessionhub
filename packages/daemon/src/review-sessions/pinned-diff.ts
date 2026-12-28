@@ -159,8 +159,8 @@ async function changedBlobs(mainCheckout: string, pins: Pins): Promise<Map<strin
 }
 
 /**
- * The merge base at the owner's newest review: the stored one, or else the merge base with the
- * pinned base. Null before the first review, and when git cannot read the commit of the review.
+ * The merge base at the owner's newest review, from the stored base, or else from the pinned one.
+ * Null before the first review, and when git cannot read the commit of the review.
  */
 export async function reviewedBaseOf(review: {
   mainCheckout: string;
@@ -169,7 +169,7 @@ export async function reviewedBaseOf(review: {
   reviewedBase: string | null;
 }): Promise<string | null> {
   if (review.reviewedHead === null) return null;
-  return review.reviewedBase ?? mergeBase(review.mainCheckout, review.reviewedHead, review.base);
+  return mergeBase(review.mainCheckout, review.reviewedHead, review.reviewedBase ?? review.base);
 }
 
 /** The content of the file at `path` in the commit `commit`, or null when it has no such file. */
