@@ -12,6 +12,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
+import { marksAfterRead } from './concerns.ts';
 import type { Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
@@ -309,8 +310,10 @@ export class ReviewPoller {
         readIsNewer &&
         (sameHead || !open) &&
         JSON.stringify(threads) !== JSON.stringify(current.hostThreads)
-      )
+      ) {
         patch.hostThreads = threads;
+        patch.concernMarks = marksAfterRead(current, threads);
+      }
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
       const isNew = readIsNewer && newReview && !waits && hasNewReview(current, read, viewer);
@@ -460,14 +463,16 @@ export class ReviewPoller {
       };
       // The owner can review a new head on the host before sessionhub pins it.
       if (current.reviewedHead === head) following.reviewedCode = following.code;
+      const threads =
+        this.reviews.writes(sessionId) === start.writes
+          ? hostThreads
+          : withStoredWrites(hostThreads, current);
       this.store.updateReview(sessionId, {
         head,
         base,
         following,
-        hostThreads:
-          this.reviews.writes(sessionId) === start.writes
-            ? hostThreads
-            : withStoredWrites(hostThreads, current),
+        hostThreads: threads,
+        concernMarks: marksAfterRead(current, threads),
         ...(baseTip ? { baseRefName } : {}),
       });
       this.reviews.tieDiscussionsNow(sessionId);
