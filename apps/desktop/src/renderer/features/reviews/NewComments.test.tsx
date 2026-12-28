@@ -193,7 +193,7 @@ it('opens the overall comment of a sent review that has nothing to act on', asyn
 });
 
 it('opens the concern of an answer whose review GitHub did not list', async () => {
-  const listed = view(['answer'], 'needs_you');
+  const listed = view(['answer', 'IC_1'], 'needs_you');
   installBridge({
     'reviews.get': () => ({ ...listed, host: { ...listed.host!, sentReviews: [] } }),
     'reviews.markSeen': () => null,
@@ -202,7 +202,7 @@ it('opens the concern of an answer whose review GitHub did not list', async () =
     <ReviewsView
       sessionId="s1"
       agent="Claude"
-      asked={{ kind: 'others' }}
+      asked={{ kind: 'others', comment: 'answer' }}
       onOpenFile={() => {}}
       onWrite={() => {}}
     />,
