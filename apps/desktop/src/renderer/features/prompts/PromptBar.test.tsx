@@ -86,10 +86,17 @@ describe('PromptBar', () => {
     expect(sendPrompt).toHaveBeenCalledTimes(1);
   });
 
-  it('stays open with a message when the agent does not run', async () => {
+  it.each([
+    ['{Enter}', 'send'],
+    ['{Shift>}{Enter}{/Shift}', 'insert'],
+  ])('keeps the bar open and explains a refused %s action', async (keys, action) => {
     const { onClose, user } = setup(false);
-    await user.keyboard('{Enter}');
-    expect(await screen.findByRole('alert')).toHaveTextContent('The agent does not run.');
+    await user.keyboard(keys);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(`Could not ${action} the prompt`);
+    expect(alert).toHaveTextContent(/permission request/);
+    if (action === 'send') expect(alert).toHaveTextContent(/draft before trying again/);
+    expect(alert).not.toHaveTextContent('The agent does not run.');
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -133,7 +140,7 @@ describe('PromptBar', () => {
   it('sends the picked prompt with Enter after a failed click on another prompt', async () => {
     const { sendPrompt, user } = setup(false);
     await user.click(screen.getByRole('button', { name: '1Ship it' }));
-    expect(await screen.findByText('The agent does not run.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not send/);
     await user.keyboard('{ArrowRight}{Enter}');
     await waitFor(() => expect(sendPrompt).toHaveBeenCalledTimes(2));
     expect(sendPrompt).toHaveBeenLastCalledWith({

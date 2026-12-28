@@ -3208,6 +3208,70 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+it.skipIf(process.platform === 'win32').each(['saved prompt', 'terminal', 'retry'])(
+  'drops a queued Gemini choice after the owner answers first (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const file = join(home, 'a.jsonl');
+    writeFileSync(file, '');
+    const queue = daemon.sessions.geminiMessages;
+    vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
+    if (source !== 'retry') {
+      daemon.sessions.sendToAgent(a.id, 'Earlier message', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await queue.settle();
+    }
+    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    await queue.settle();
+    const pending = queue.pending(a.id)!;
+    expect(pending.count).toBe(source === 'retry' ? 1 : 2);
+    if (source === 'terminal') daemon.sessions.ownerTypes(a.terminal.id, 'Use release\r');
+    else expect(await daemon.sessions.sendPrompt(a.id, 'Use release', true)).toBe(true);
+    queue.retry(a.id, pending.id);
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    const transcript = readFileSync(file, 'utf8');
+    if (source !== 'retry') expect(transcript).toContain('Earlier message');
+    expect(transcript).not.toContain('main');
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
+
+it('keeps a Gemini question open until the owner submits to the bound terminal', async () => {
+  const a = await start();
+  await a.status('a');
+  await detachGemini(a);
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a');
+  await askWhichBranch();
+  daemon.sessions.ownerTypes(a.terminal.id, 'Old terminal\r');
+  await resumed.status('fork');
+  daemon.sessions.ownerTypes(resumed.terminal.id, 'Other conversation\r');
+  await resumed.status('a');
+  daemon.sessions.ownerTypes(resumed.terminal.id, 'release');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+  daemon.sessions.ownerTypes(resumed.terminal.id, '\r');
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+});
+
+it.skipIf(process.platform === 'win32')(
+  'preserves an identical new Gemini question while checking the selected answer',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const queued = await delayRefresh(() => daemon.sessions.chooseOption(a.id, 0), askWhichBranch);
+    await daemon.sessions.geminiMessages.settle();
+    expect(queued).toBe(false);
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+    expect(existsSync(join(home, 'a.jsonl'))).toBe(false);
+  },
+);
+
 it.skipIf(process.platform === 'win32')(
   'does not count a queued answer as a working turn before handoff',
   async () => {

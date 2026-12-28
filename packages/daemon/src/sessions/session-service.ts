@@ -2487,7 +2487,13 @@ export class SessionService {
     }
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
-      if (this.drafts.typed(terminalId, data)) this.ownerSubmitted(terminalId);
+      if (this.drafts.typed(terminalId, data)) {
+        this.ownerSubmitted(terminalId);
+        if (session.attentionKind === 'question' && this.gemini.current(session.id)) {
+          this.store.updateSession(session.id, { state: 'working', attention: null });
+          this.notifier.changed('sessions');
+        }
+      }
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
     this.host.write(terminalId, data);
@@ -2871,25 +2877,36 @@ export class SessionService {
    * Returns false if the answer could not be queued. A second answer is refused.
    */
   async chooseOption(sessionId: string, option: number): Promise<boolean> {
+    const questionId = this.gemini.ownsSession(sessionId)
+      ? this.geminiMessages.questionId(sessionId)
+      : undefined;
     await this.refreshAgents();
     const session = this.get(sessionId);
     if (session.state !== 'needs_you' || session.attentionKind !== 'question') return false;
     const text = session.attentionOptions?.[option];
     if (text === undefined) return false;
-    if (this.gemini.ownsSession(sessionId)) {
+    if (questionId || this.gemini.ownsSession(sessionId)) {
       const launch = this.gemini.current(sessionId);
-      if (!launch) return false;
+      if (!launch || !questionId) return false;
       const revision = launch.turnRevision;
-      const ready = () =>
-        !launch.turn &&
-        launch.turnRevision === revision &&
-        this.gemini.current(sessionId) === launch &&
-        !!this.geminiDeliveryStatus(sessionId);
+      const ready = () => {
+        const current = this.store.getSession(sessionId);
+        return (
+          current?.state === 'needs_you' &&
+          current.attentionKind === 'question' &&
+          current.attentionOptions?.[option] === text &&
+          this.geminiMessages.questionId(sessionId) === questionId &&
+          !launch.turn &&
+          launch.turnRevision === revision &&
+          this.gemini.current(sessionId) === launch &&
+          !!this.geminiDeliveryStatus(sessionId)
+        );
+      };
       if (!ready()) return false;
       return this.sendToAgent(sessionId, text, {
         label: { from: 'owner', purpose: 'answer' },
         ready,
-        questionId: this.geminiMessages.questionId(sessionId),
+        questionId,
       });
     } else if (!this.queueTyping(sessionId, text, true)) return false;
     this.store.updateSession(sessionId, { state: 'working', attention: null });

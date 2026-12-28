@@ -112,7 +112,11 @@ export function PromptBar({
       const sent = await request('sessions.sendPrompt', { sessionId, text: prompt.text, submit });
       // The bar stays locked after a send, until it closes.
       if (sent) return close(true);
-      setError('The agent does not run.');
+      setError(
+        submit
+          ? 'Could not send the prompt. Check the terminal for a permission request. Review your draft before trying again.'
+          : 'Could not insert the prompt. Check the terminal for a permission request before trying again.',
+      );
     } catch (failure) {
       setError(messageOf(failure));
     }
