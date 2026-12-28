@@ -164,6 +164,7 @@ describe('reviewFollowMessage', () => {
     comments: [{ author: 'owner', body }],
   });
   const follow = (patch: Partial<Parameters<typeof reviewFollowMessage>[0]> = {}) => ({
+    message: 3,
     pullRequest: pr,
     events: ['mona pushed.'],
     head: 'a'.repeat(40),
@@ -218,7 +219,7 @@ describe('reviewFollowMessage', () => {
     expect(text.length).toBeLessThanOrEqual(8000);
     expect(text).toContain('T_0 · src/retry.ts:19');
     expect(text).toMatch(/and \d+ more concerns/);
-    expect(text).toContain(`Give it head ${'a'.repeat(40)}`);
+    expect(text).toContain(`Give it message 3, head ${'a'.repeat(40)}`);
     expect(text).toMatch(/Be strict\.$/);
   });
 

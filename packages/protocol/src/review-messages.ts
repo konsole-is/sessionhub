@@ -151,6 +151,8 @@ export interface FollowedConcern {
 
 /** What `reviewFollowMessage` tells the agent. */
 export interface FollowUp {
+  /** The number that the agent gives back in its answer. */
+  message: number;
   pullRequest: ReviewPullRequest;
   /** One line for each thing that happened. */
   events: string[];
@@ -226,7 +228,8 @@ function quoted({ author, body }: { author: string; body: string }, most: number
  * in one message, it says what it left out and where to read it.
  */
 export function reviewFollowMessage(follow: FollowUp, instructions: string): string {
-  const { pullRequest: pr, events, head, base, newHead, sameChanges, concerns, comments } = follow;
+  const { message, pullRequest: pr, events, head, base, newHead, sameChanges } = follow;
+  const { concerns, comments } = follow;
   const own = instructions.trim();
   const write = (cut: Cut) =>
     [
@@ -243,7 +246,7 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
       '',
       ...(newHead ? [`Run git checkout --detach ${head} in your worktree first.`] : []),
       'Find out what this means for the concerns of the owner, and answer with assess_review',
-      `before you do anything else. Give it head ${head},`,
+      `before you do anything else. Give it message ${message}, head ${head},`,
       `base_branch ${pr.baseRefName} and base ${base}.`,
       ...(concerns.length > 0
         ? ['It needs one decision for each of these concerns:']

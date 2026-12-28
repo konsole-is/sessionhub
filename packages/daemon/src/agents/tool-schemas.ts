@@ -397,6 +397,10 @@ export const toolSchemas = {
       ),
   }),
   assess_review: z.object({
+    message: z
+      .number()
+      .int()
+      .describe('The number of the message that you answer, as it gives it.'),
     head: z.string().describe('The head commit that you assessed, as the message gives it.'),
     base_branch: z.string().describe('The base branch, as the message gives it.'),
     base: z.string().describe('The merge base, as the message gives it.'),

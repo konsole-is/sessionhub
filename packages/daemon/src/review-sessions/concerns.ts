@@ -5,9 +5,11 @@ import {
   authorDone,
   awaitsAgent,
   byOthers,
+  commentKey,
   holds,
   isAbout,
   isFollowed,
+  isKnown,
   isRewritten,
   newAnswers,
   ownKey,
@@ -21,7 +23,7 @@ import {
 export interface ConcernMark {
   group: Exclude<ConcernGroup, 'needs_you'>;
   resolved: boolean;
-  /** The ids of the comments of other people that sessionhub knew. */
+  /** The `commentKey` of each comment of other people that sessionhub knew. */
   known: string[];
   at: number;
   /** `Following.code` then. */
@@ -42,7 +44,7 @@ export const markOf = (
 ): ConcernMark => ({
   group,
   resolved: thread.resolved,
-  known: byOthers(thread, viewer).map(({ id }) => id),
+  known: byOthers(thread, viewer).map(commentKey),
   at: Date.now(),
   code,
 });
@@ -59,7 +61,7 @@ function plainGroup(
     if (thread.resolvedBy === undefined) return 'settled';
     if (thread.resolvedBy !== viewer) return 'needs_you';
     // Without a mark of the resolved thread, nothing says if a comment came after the resolve.
-    const isLater = mark?.resolved && answers.some(({ id }) => !mark.known.includes(id));
+    const isLater = mark?.resolved && answers.some((answer) => !isKnown(mark, answer));
     return isLater ? 'needs_you' : 'settled';
   }
   return answers.length > 0 ? 'needs_you' : 'waiting';

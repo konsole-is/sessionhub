@@ -40,6 +40,7 @@ const FOLLOW_PURPOSE = 'a change of the pull request after your review';
 
 /** What assess_review takes. */
 export interface AssessmentInput {
+  message: number;
   head: string;
   base_branch: string;
   base: string;
@@ -120,7 +121,14 @@ export class ReviewFollower {
       this.deps.store.updateReview(sessionId, {
         notifiedHead: head,
         ...(isFollowed(review)
-          ? { following: { ...now.following, heard: heardOf(review), askedAt: Date.now() } }
+          ? {
+              following: {
+                ...now.following,
+                heard: heardOf(review),
+                askedAt: Date.now(),
+                message: review.following.message + 1,
+              },
+            }
           : {}),
       });
       this.deps.notifier.changed('reviews', sessionId);
@@ -182,6 +190,7 @@ export class ReviewFollower {
     const fresh = new Set(events.flatMap((event) => (event.kind === 'comment' ? event.id : [])));
     return reviewFollowMessage(
       {
+        message: following.message + 1,
         pullRequest,
         events: events.map((event) => eventLine(event, review)),
         head,
@@ -199,8 +208,8 @@ export class ReviewFollower {
 
   /**
    * Stores the assessment `input` of the agent, and answers the agent. Refuses with `outdated`
-   * one about other commits or another base branch than the pinned ones, and with `invalid` one
-   * that leaves out an open concern or approves while one is open.
+   * one that does not answer the last message, or is about other commits or another base branch
+   * than the pinned ones. Refuses with `invalid` one that skips or approves over an open concern.
    */
   assess(sessionId: string, input: AssessmentInput): Promise<string> {
     const { store, notifier, reviews } = this.deps;
@@ -215,6 +224,11 @@ export class ReviewFollower {
           'invalid',
         );
       const { head, base, baseRefName, following, hostData } = review;
+      if (input.message !== following.message)
+        throw new RpcError(
+          `Message ${input.message} is not the last one, so this assessment misses what happened since. Assess what message ${following.message} lists, and call assess_review with message ${following.message}. If you did not get it yet, end your turn: it follows.`,
+          'outdated',
+        );
       if (input.head !== head || input.base !== base || input.base_branch !== baseRefName)
         throw new RpcError(
           `The pull request changed: its head is ${head}, its base branch is ${baseRefName} and the merge base is ${base}. Run git checkout --detach ${head}, assess the new state, and call assess_review again.`,

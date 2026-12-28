@@ -1,4 +1,9 @@
-import type { ConcernFix, HostReviewThread, ReviewOutcome } from '@sessionhub/protocol';
+import type {
+  ConcernFix,
+  HostComment,
+  HostReviewThread,
+  ReviewOutcome,
+} from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import type { ConcernMark } from './concerns.ts';
 import { shownAt } from './new-comments.ts';
@@ -70,6 +75,8 @@ export interface Following {
   owedSince: number | null;
   /** When the agent got the message that it did not answer yet. */
   askedAt: number | null;
+  /** The number of the last message, or 0 before the first one. */
+  message: number;
   assessment: Assessment | null;
   /** By the id of the concern. */
   concerns: Record<string, ConcernAssessment>;
@@ -91,6 +98,7 @@ export const NOT_FOLLOWED: Following = {
   heard: null,
   owedSince: null,
   askedAt: null,
+  message: 0,
   assessment: null,
   concerns: {},
   code: '',
@@ -160,9 +168,14 @@ export const sameState = (a: ThreadState, b: ThreadState) =>
 export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
   sameState(found, stateOfThread(thread, viewer)) && found.own === ownKey(thread, viewer);
 
+/** Whether `mark` knew `comment` as it is now. */
+export const isKnown = (mark: ConcernMark, comment: HostComment) =>
+  // Older versions stored the ids only.
+  mark.known.includes(commentKey(comment)) || mark.known.includes(comment.id);
+
 /** Whether nobody but the owner changed `thread` since the decision `mark`. */
 export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boolean {
-  if (!byOthers(thread, viewer).every(({ id }) => mark.known.includes(id))) return false;
+  if (!byOthers(thread, viewer).every((comment) => isKnown(mark, comment))) return false;
   if (mark.group === 'settled') return !mark.resolved || thread.resolved;
   return mark.resolved === thread.resolved;
 }
