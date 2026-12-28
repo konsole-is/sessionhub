@@ -2774,11 +2774,7 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
-    const permissionPending = () =>
-      this.gemini.has(id) &&
-      (this.store.getSession(sessionId)?.attentionKind === 'permission' ||
-        this.geminiStatus(sessionId)?.toolConfirmationPending);
-    if (permissionPending()) return null;
+    if (this.gemini.permissionPending(id)) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = ready && this.launches.has(id);
     const canWrite = async () => {
@@ -2793,7 +2789,8 @@ export class SessionService {
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
-      if ((waited || checkJob) && (!(await canWrite()) || permissionPending())) return false;
+      if ((waited || checkJob) && (!(await canWrite()) || this.gemini.permissionPending(id)))
+        return false;
       if (ready && (this.agyInForeground(id) || !ready())) return false;
       const input = toInputText(text);
       this.host.write(id, input);
@@ -2809,7 +2806,7 @@ export class SessionService {
           if (ready && this.launches.has(id)) this.drafts.typed(id, input);
           return false;
         }
-        if (permissionPending()) {
+        if (this.gemini.permissionPending(id)) {
           this.drafts.typed(id, input);
           return false;
         }
