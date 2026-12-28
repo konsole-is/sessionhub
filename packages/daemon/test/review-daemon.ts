@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { vi } from 'vitest';
+import { TestRunner, vi } from 'vitest';
 import { slashed } from '../../../test/platform.ts';
 import { waitTimeout } from '../../../test/timeouts.ts';
 import type { RpcClient, Session } from '@sessionhub/protocol';
@@ -99,20 +99,37 @@ export async function waitFor(
   timeoutMs = waitTimeout,
   describe = () => 'the condition',
 ): Promise<void> {
+  const signal = TestRunner.getCurrentTest()?.context.signal;
   const started = performance.now();
-  while (!check()) {
-    if (performance.now() - started >= timeoutMs)
-      throw new Error(`Timed out after ${timeoutMs} ms waiting for ${describe()}`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  const waiting = new Error();
+  const aborted = () => {
+    waiting.message = `Test ended while waiting for ${describe()}`;
+    console.error(waiting);
+  };
+  signal?.addEventListener('abort', aborted);
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      if (check()) return;
+      if (performance.now() - started >= timeoutMs)
+        throw new Error(`Timed out after ${timeoutMs} ms waiting for ${describe()}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  } finally {
+    signal?.removeEventListener('abort', aborted);
   }
 }
 
 /** Matches text across terminal rows and reports the last output on timeout. */
 export function waitForAgentOutput(buffer: () => string, text: string, timeoutMs = waitTimeout) {
+  let output = '';
   return waitFor(
-    () => oneLine(buffer()).includes(text),
+    () => {
+      output = buffer();
+      return oneLine(output).includes(text);
+    },
     timeoutMs,
-    () => `${JSON.stringify(text)}. Last output was ${JSON.stringify(buffer().slice(-500))}`,
+    () => `${JSON.stringify(text)}. Last output was ${JSON.stringify(output.slice(-500))}`,
   );
 }
 
