@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -13,10 +13,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { geminiPreparer } from '../src/agents/gemini-trust.ts';
 import { FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import * as gitCommands from '../src/git/git.ts';
+import * as processes from '../src/processes/stop-tree.ts';
 import * as sessionPrograms from '../src/pty/session-programs.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import * as worktreeFiles from '../src/worktrees/copy-ignored-files.ts';
@@ -26,7 +27,7 @@ import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
 import { slashed } from '../../../test/platform.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
-import { withFirstOnPath, writeProgram } from './fake-program.ts';
+import { writeProgram } from './fake-program.ts';
 import { fakeAgentCommand, sessionRecord } from './helpers.ts';
 import { waitFor } from './review-daemon.ts';
 import {
@@ -2869,39 +2870,40 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
 
     it('stops Git during registration cleanup at the shutdown deadline and retries on restart', async () => {
       await turnOn();
-      const bin = join(home, 'slow-git');
-      mkdirSync(bin);
-      const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-      const ready = join(home, 'adding');
-      const cleaning = join(home, 'cleaning');
-      const release = join(home, 'release');
-      writeProgram(
-        bin,
-        'git',
-        `for arg; do
-          case "$arg" in
-            add) '${real}' "$@" || exit 1; touch '${slashed(ready)}'; sleep 20; exit 0 ;;
-            reflog) touch '${slashed(cleaning)}'
-              while [ ! -f '${slashed(release)}' ]; do sleep 0.1; done ;;
-          esac
-        done
-        exec '${real}' "$@"`,
-      );
-      await withFirstOnPath(bin, async () => {
-        let settled = false;
-        const start = daemon.sessions.create({ cwd: repo }).catch(() => (settled = true));
-        try {
-          await waitFor(() => existsSync(ready));
-          daemon.sessions.beginStop();
-          await waitFor(() => existsSync(cleaning));
-          await daemon.sessions.settleStarts(1);
-          await daemon.stop();
-          await waitFor(() => settled, 2000);
-        } finally {
-          writeFileSync(release, '');
-          await start;
-        }
+      const { sessions } = daemon;
+      const { git } = gitCommands;
+      const add = vi.spyOn(gitCommands, 'git').mockImplementation(async (dir, args, ...rest) => {
+        const result = await git(dir, args, ...rest);
+        if (args[0] === 'worktree' && args[1] === 'add') sessions.beginStop();
+        return result;
       });
+
+      // Only the cleanup command must hang. A stub on PATH can also catch the next test's git add.
+      const cleaning = Promise.withResolvers<void>();
+      const { spawnTree } = processes;
+      let blocked: ChildProcess | undefined;
+      const slow = vi.spyOn(processes, 'spawnTree').mockImplementation((command, args, options) => {
+        if (blocked || !args.includes('reflog')) return spawnTree(command, args, options);
+        blocked = spawnTree(process.execPath, ['-e', 'setTimeout(() => {}, 20_000)'], options);
+        blocked.once('spawn', cleaning.resolve);
+        return blocked;
+      });
+      onTestFinished(() => {
+        add.mockRestore();
+        slow.mockRestore();
+        blocked?.kill('SIGKILL');
+      });
+
+      let settled = false;
+      const start = sessions.create({ cwd: repo }).finally(() => {
+        settled = true;
+      });
+      await Promise.race([cleaning.promise, start]);
+      await sessions.settleStarts(1);
+      await daemon.stop();
+      await waitFor(() => settled, 2000);
+      await expect(start).rejects.toThrow();
+
       const worktrees = () =>
         execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repo, encoding: 'utf8' });
       expect(worktrees()).toContain('locked sessionhub registration');
