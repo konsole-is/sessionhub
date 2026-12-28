@@ -1,5 +1,11 @@
 import { useRef, useState } from 'react';
-import { isAutoFixNote, type HostItem, type Message, type Thread } from '@sessionhub/protocol';
+import {
+  isAutoFixNote,
+  lastPublicMessage,
+  type HostItem,
+  type Message,
+  type Thread,
+} from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -103,7 +109,7 @@ export function SessionChat({
     latestDraft.current = next;
     setDraft(next);
   };
-  const lastPublic = messages.findLast((m) => m.privateReplyPending === undefined);
+  const lastPublic = thread && lastPublicMessage(thread);
   const waiting =
     messages.some((m) => m.privateReplyPending) ||
     (lastPublic?.author === 'you' && (discussion || !thread?.resolved));

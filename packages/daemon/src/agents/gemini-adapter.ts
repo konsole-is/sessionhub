@@ -46,10 +46,11 @@ interface Launch {
   activitySinceIdle?: boolean;
   instructed?: boolean;
   turn?: {
-    reminded: boolean;
+    reminder?: 'pending' | 'continued';
+    earlierPrompts?: Set<number>;
     hooksSeen: boolean;
     statusStartRevision?: number;
-    recordedInput?: { text: string; revision: number };
+    recordedInput?: { text: string; revision: number; at: number };
     sawIdle?: boolean;
     done?: DoneReport;
   };
@@ -243,8 +244,16 @@ export class GeminiAdapter {
       if (launch.turn) launch.turn.sawIdle = true;
       else launch.activitySinceIdle = false;
     }
-    if (newWork) {
-      launch.turn = { reminded: false, hooksSeen: false };
+    if (active && launch.turn?.reminder === 'pending') {
+      launch.turn.reminder = 'continued';
+      launch.turn.sawIdle = false;
+    } else if (newWork) {
+      launch.turn = {
+        hooksSeen: false,
+        earlierPrompts: new Set(
+          this.store.recoveredGeminiReplies(id).map((reply) => reply.promptAt),
+        ),
+      };
       if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
       resetTurn(id, Date.now());
       patch.done = null;
@@ -270,7 +279,7 @@ export class GeminiAdapter {
     void this.sessions.continueAfterRestart(this.store.getSession(id)!).catch((error: Error) => {
       process.stderr.write('Could not resume Gemini. ' + error.message + '\n');
     });
-    return null;
+    return status;
   }
 
   private soleClaim(conversationId: string) {
@@ -298,6 +307,13 @@ export class GeminiAdapter {
   current(id: string) {
     const launch = this.find(this.store.getSession(id)?.agentSessionId);
     return launch?.sessionId === id ? launch : undefined;
+  }
+
+  resumeReminder(launch: Launch) {
+    if (launch.turn?.reminder !== 'pending') return;
+    launch.turn.reminder = 'continued';
+    launch.turn.sawIdle = false;
+    invalidateIdle(launch);
   }
 
   ownerSubmitted(terminalId: string) {
@@ -394,7 +410,12 @@ export class GeminiAdapter {
     invalidateIdle(launch);
   }
 
-  async handle(event: HookEventParams, turns: TurnReports, resetTurn: ResetTurn) {
+  async handle(
+    event: HookEventParams,
+    turns: TurnReports,
+    resetTurn: ResetTurn,
+    cancelReply: (session: SessionRecord, at: number) => void,
+  ) {
     const { payload, at } = event;
     if (payload.hookEventName !== event.event) return;
     const { rootConversationId, conversationId } = payload;
@@ -404,19 +425,36 @@ export class GeminiAdapter {
       rootConversationId !== conversationId
     )
       return;
-    const revision = ++this.revision;
-    let launch = await this.waitFor(rootConversationId, conversationId);
-    if (!launch && event.event === 'Stop') {
-      const original = this.store.findSessionByAgentId('gemini', rootConversationId);
-      if (original) launch = this.running(original.id);
+    const canceled =
+      event.event === 'Stop' &&
+      (payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR');
+    if (canceled) {
+      const session = this.store.findSessionByAgentId('gemini', rootConversationId);
+      if (session && (!session.transcriptPath || this.ownsTranscript(session)))
+        cancelReply(session, at);
     }
-    if (!launch || launch.turnRevision > revision) return;
+    const revision = ++this.revision;
+    const visible = await this.waitFor(rootConversationId, conversationId);
+    const original =
+      !visible && event.event === 'Stop'
+        ? this.store.findSessionByAgentId('gemini', rootConversationId)
+        : undefined;
+    const launch = visible ?? (original && this.running(original.id));
+    const stale =
+      !launch ||
+      launch.turnRevision > revision ||
+      (event.event !== 'SessionStart' &&
+        event.event !== 'PreInvocation' &&
+        (launch.turn?.statusStartRevision ?? 0) > revision);
     if (
-      event.event !== 'SessionStart' &&
-      event.event !== 'PreInvocation' &&
-      (launch.turn?.statusStartRevision ?? 0) > revision
+      original &&
+      (stale || !launch.turn) &&
+      !canceled &&
+      payload.fullyIdle === true &&
+      (!original.transcriptPath || this.ownsTranscript(original))
     )
-      return;
+      this.store.recordGeminiStop(original.id, at);
+    if (!launch || (stale && event.event !== 'Stop')) return;
     const id = launch.sessionId;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     const invocation = event.event === 'PreInvocation';
@@ -438,24 +476,27 @@ export class GeminiAdapter {
           typeof payload.lastUserInput === 'string' && isFromOwner(payload.lastUserInput)
             ? payload.lastUserInput
             : undefined;
-        const newPrompt =
-          ((invocation && launch.turn?.sawIdle) ||
-            (input && previous && input !== previous.text)) &&
+        const initial =
           Number(payload.invocationNum ?? 0) === 0 &&
           payload.continuationActive !== true &&
           Number(payload.executionNum ?? 0) === 0;
+        const newPrompt =
+          initial &&
+          ((invocation && launch.turn?.sawIdle) || (input && previous && input !== previous.text));
         if (!launch.turn || newPrompt) {
           if (!launch.turn && event.event === 'PostToolUse') return;
           this.advanceTurn(launch);
           launch.activitySinceIdle = true;
-          launch.turn = { reminded: false, hooksSeen: true };
+          launch.turn = { hooksSeen: true };
           resetTurn(id, at);
           patch.done = null;
         } else launch.turn.hooksSeen = true;
         if (launch.turn.sawIdle) invalidateIdle(launch);
         launch.turn.sawIdle = false;
-        if (!launch.turn.recordedInput && input) {
-          launch.turn.recordedInput = { text: input, revision };
+        if (launch.turn.reminder === 'pending' && (!initial || !invocation))
+          launch.turn.reminder = 'continued';
+        if (!launch.turn.recordedInput && input && (initial || !launch.turn.reminder)) {
+          launch.turn.recordedInput = { text: input, revision, at };
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
         }
         if (this.store.getSession(id)?.attentionKind !== 'permission') {
@@ -470,10 +511,16 @@ export class GeminiAdapter {
         break;
       }
       case 'Stop': {
-        if (!launch.turn) return;
-        const canceled =
-          payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR';
         if (!canceled && payload.fullyIdle !== true) return;
+        if (stale || !launch.turn) {
+          if (canceled || this.current(id) !== launch) return;
+          return {
+            session: this.store.getSession(id)!,
+            turn: undefined,
+            takeInstructions,
+            lateStop: true,
+          };
+        }
         if (canceled) {
           resetTurn(id, 'canceled');
           this.advanceTurn(launch);

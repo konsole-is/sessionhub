@@ -15,6 +15,7 @@ import type {
 import { isAutoFixNote, REVIEW_QUESTION_NOTICE, RpcError } from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import {
+  CommentRefusedError,
   HostUnavailableError,
   itemKey,
   RateLimitError,
@@ -1599,6 +1600,13 @@ export class ReviewService {
     if (message.postedToHost) return;
     if (this.posting.has(messageId))
       throw new RpcError(`this message is being posted to ${host.displayName} already`, 'invalid');
+    let release: ReturnType<Store['holdGeminiReply']>;
+    const beforeSubmit = () => {
+      if (!message.fromTranscript) return;
+      if (!this.store.getMessage(messageId))
+        throw new RpcError(`no message ${messageId}`, 'not_found');
+      release = this.store.holdGeminiReply(thread.sessionId, messageId);
+    };
     this.posting.add(messageId);
     const firstStart = this.uncertain.get(messageId);
     try {
@@ -1606,7 +1614,7 @@ export class ReviewService {
       let posted: string;
       if (thread.host.entry) {
         const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
-        posted = await host.addComment(ref, body);
+        posted = await host.addComment(ref, body, beforeSubmit);
       } else {
         const earlier =
           firstStart === undefined
@@ -1617,14 +1625,26 @@ export class ReviewService {
                 firstStart,
                 this.store.postedHostIds(thread.host.threadId),
               );
+        beforeSubmit();
         posted = earlier ?? (await host.reply(thread.host.threadId, body));
       }
       this.store.markPosted(messageId, posted);
       this.uncertain.delete(messageId);
     } catch (error) {
-      this.uncertain.set(messageId, firstStart ?? Date.now());
+      if (
+        error instanceof RateLimitError ||
+        error instanceof HostUnavailableError ||
+        error instanceof CommentRefusedError
+      ) {
+        if (release?.(true)) {
+          changesChanged(this.notifier, this.store, thread.sessionId);
+          gitChanged(this.notifier, this.store, thread.sessionId);
+        }
+        release = undefined;
+      } else this.uncertain.set(messageId, firstStart ?? Date.now());
       throw error;
     } finally {
+      release?.(false);
       this.posting.delete(messageId);
     }
     changesChanged(this.notifier, this.store, thread.sessionId);
@@ -1665,14 +1685,17 @@ function publicReply(thread: Thread, message: Message): string {
   const answered =
     thread.host?.entry &&
     (message.quoteId === undefined
-      ? lastHostText(thread.messages, message.id)
+      ? lastHostText(thread.messages, message.requestId ?? message.id)
       : thread.messages.find((m) => m.id === message.quoteId));
   const body = answered
     ? quoteStart(answered.authorName, answered.body, message.body)
     : message.body;
   if (message.author !== 'agent') return body;
   const request = thread.messages.findLast(
-    (m) => m.id < message.id && m.author === 'you' && m.privateReplyPending === undefined,
+    (m) =>
+      (message.requestId === undefined ? m.id < message.id : m.id === message.requestId) &&
+      m.author === 'you' &&
+      m.privateReplyPending === undefined,
   );
   const label = agentLabel(
     message.authorName,

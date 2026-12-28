@@ -948,9 +948,26 @@ export interface Message {
   hostId?: string;
   /** The host message that a question, auto-fix note or agent reply refers to. */
   quoteId?: number;
+  /** The owner request this reply answers when message IDs alone cannot establish the order. */
+  requestId?: number;
   privateReplyPending?: boolean;
   /** The reply came from the agent's transcript, not from reply_to_comment. */
   fromTranscript: boolean;
+}
+
+/** A delayed delivery receipt can put the newest request before a reply to earlier work. */
+export function lastPublicMessage({ messages, host }: Thread) {
+  const request = messages.findLast(
+    (m) => m.author === 'you' && m.privateReplyPending === undefined,
+  );
+  return (
+    messages.findLast((m) => {
+      if (m.author !== 'agent' || m.privateReplyPending !== undefined) return false;
+      if (!request) return true;
+      if (m.requestId !== undefined) return m.requestId === request.id;
+      return m.id > request.id || (!host && !m.fromTranscript && m.at >= request.at);
+    }) ?? request
+  );
 }
 
 /**

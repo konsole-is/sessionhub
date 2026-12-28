@@ -7,7 +7,7 @@ import type { PendingComment, Store } from '../store/store.ts';
 import { entryRevision } from '../review/waiting.ts';
 import { noteDelivery } from '../projects/change-notes.ts';
 import { ProjectUpdates } from '../projects/project-updates.ts';
-import { acceptedByGemini, sendToGemini } from './gemini-inbox.ts';
+import { geminiAcceptance, sendToGemini } from './gemini-inbox.ts';
 import { labelled, type MessageLabel } from './message-label.ts';
 
 interface Message {
@@ -59,6 +59,10 @@ export function fitsGeminiMessage(input: string, label: MessageLabel, id = rando
   return Buffer.byteLength(text) <= 100 * 1024;
 }
 
+function ownerRequest(request: PendingComment | null | undefined) {
+  if (request && ('local' in request || ('key' in request && !request.auto))) return request;
+}
+
 function transcriptIdentity(path: string) {
   try {
     const stat = statSync(path, { bigint: true });
@@ -83,6 +87,7 @@ export class GeminiQueue {
     ((sessionId: string, requests: PendingComment[]) => boolean | 'wait') | undefined;
   private readonly hasReadItem: ((key: string) => boolean) | undefined;
   private readonly questionAnswered: (() => void) | undefined;
+  private readonly commentAccepted: ((sessionId: string) => void) | undefined;
   private readonly submit: typeof sendToGemini;
   private readonly listeners = new Map<string, Listener>();
   private readonly reschedule = new Set<string>();
@@ -102,6 +107,7 @@ export class GeminiQueue {
     canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait',
     hasReadItem?: (key: string) => boolean,
     questionAnswered?: () => void,
+    commentAccepted?: (sessionId: string) => void,
   ) {
     this.store = store;
     this.binding = binding;
@@ -112,6 +118,7 @@ export class GeminiQueue {
     this.canRetryFeedback = canRetryFeedback;
     this.hasReadItem = hasReadItem;
     this.questionAnswered = questionAnswered;
+    this.commentAccepted = commentAccepted;
   }
 
   newQuestion(sessionId: string) {
@@ -143,21 +150,52 @@ export class GeminiQueue {
     return this.read(sessionId).some((message) => message.local?.id === threadId);
   }
 
+  pendingCommentDeliveries(sessionId: string) {
+    return new Set(
+      this.read(sessionId)
+        .filter((m) => m.attempted && m.comment && m.comment.id > 0)
+        .map((m) => m.id),
+    );
+  }
+
+  private recordReceipt(id: number, pending: PendingComment | null, at: number | undefined) {
+    const request = ownerRequest(pending);
+    if (!request || at === undefined || !Number.isFinite(at)) return;
+    if ('key' in request) request.receivedAt = at;
+    else request.at = at;
+    this.store.setPendingComment(id, request);
+  }
+
   /** A reply can confirm a queued request only after Gemini records that delivery. */
-  canConfirmComment(sessionId: string, commentId: number, pending: PendingComment | null) {
+  confirmFromReply(
+    sessionId: string,
+    commentId: number,
+    pending: PendingComment | null,
+    confirm: () => void,
+  ) {
     const matches = (entry: { id: number; pending: PendingComment | null }) =>
       entry.id === commentId && JSON.stringify(entry.pending) === JSON.stringify(pending);
     const message = this.read(sessionId).find(
       (m) => (m.comment && matches(m.comment)) || m.autoFix?.some(matches),
     );
-    if (!message) return true;
-    const status = this.binding(sessionId);
-    return (
-      message.attempted &&
-      !!status?.transcriptPath &&
-      status.conversationId === message.conversationId &&
-      acceptedByGemini(status.transcriptPath, message.id)
-    );
+    let deliveredAt: number | undefined;
+    if (message) {
+      const status = this.binding(sessionId);
+      if (
+        !message.attempted ||
+        !status?.transcriptPath ||
+        status.conversationId !== message.conversationId
+      )
+        return false;
+      const receipt = geminiAcceptance(status.transcriptPath, message.id);
+      if (!receipt) return false;
+      deliveredAt = receipt.at;
+    }
+    this.store.transaction(() => {
+      this.recordReceipt(commentId, pending, deliveredAt);
+      confirm();
+    });
+    return true;
   }
 
   pendingCi(sessionId: string) {
@@ -536,7 +574,10 @@ export class GeminiQueue {
         JSON.stringify(this.store.pendingComment(message.comment.id)) ===
           JSON.stringify(message.comment.pending);
       const expected = retry?.id === id ? retry.transcript : undefined;
-      let sent = attempted && acceptedByGemini(transcriptPath, id, !!expected, expected);
+      let receipt = attempted
+        ? geminiAcceptance(transcriptPath, id, !!expected, expected)
+        : undefined;
+      let sent = !!receipt;
       if (!sent) {
         if (attempted && !expected) return;
         if (this.awaitingRefresh(message)) return;
@@ -593,6 +634,11 @@ export class GeminiQueue {
               if (!expected || latest?.file !== expected.file || latest.size !== expected.size)
                 throw new Error('The transcript changed during retry.');
               message.transcript = latest;
+              const request = comment?.pending;
+              if (comment && request && 'key' in request && !request.auto) {
+                request.at = Date.now();
+                this.store.setPendingComment(comment.id, request);
+              }
               this.write(sessionId, queue);
               return true;
             }
@@ -633,11 +679,17 @@ export class GeminiQueue {
             conversationId: status.conversationId,
             transcriptPath,
             text: labelled(texts[0]!, label, null, id),
+            onAccepted: (at) => {
+              receipt = { at };
+            },
             signal,
           });
           if (!sent) return;
         }
       }
+      const request = ownerRequest(message.comment?.pending);
+      const deliveredAt =
+        sent && request ? (receipt ?? geminiAcceptance(transcriptPath, id))?.at : undefined;
       delete message.autoFix;
       const next =
         sent && texts.length > 1 && (!message.guarded || listener)
@@ -656,6 +708,8 @@ export class GeminiQueue {
           }
         } else if (sent) {
           if (message.questionId) this.confirmAnswer(sessionId, message);
+          if (message.comment && request && pending())
+            this.recordReceipt(message.comment.id, request, deliveredAt);
           if (!listener && message.comment?.pending && pending())
             this.confirmComment?.(message.comment.id, message.comment.pending);
           else options?.onSubmitted?.();
@@ -695,6 +749,7 @@ export class GeminiQueue {
       this.listeners.delete(id);
       if (listener && next) this.listeners.set(next.id, listener);
       else listener?.resolve(sent);
+      if (sent && message.comment) this.commentAccepted?.(sessionId);
     }
   }
 

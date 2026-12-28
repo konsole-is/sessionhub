@@ -162,6 +162,8 @@ const MESSAGE_TIMEOUT_MS = 100_000;
 const STATES_MS = 20_000;
 const TOO_LONG = 'the check of the work took too long. Call end_turn again';
 
+type GeminiTurn = ReturnType<SessionService['gemini']['activeTurn']>;
+
 export class McpTools {
   private readonly store: Store;
   private readonly sessions: SessionService;
@@ -213,7 +215,8 @@ export class McpTools {
     // A late call of an agent that stopped must not change the report of the session.
     if (!this.canReport(session)) throw new RpcError('the session has stopped', 'invalid');
     const nativeGemini = session.agent === 'gemini' && this.sessions.gemini.ownsSession(session.id);
-    if (nativeGemini && !this.sessions.gemini.current(session.id)?.turn)
+    const turn = nativeGemini ? this.sessions.gemini.current(session.id)?.turn : undefined;
+    if (nativeGemini && !turn)
       throw new RpcError('Gemini has no active turn for this report.', 'invalid');
     const question = args.question ?? '';
     const waitingOn = args.waiting_on ?? '';
@@ -251,7 +254,7 @@ export class McpTools {
     const call = (this.endTurns.get(session.id) ?? 0) + 1;
     this.endTurns.set(session.id, call);
     if (args.waiting_for !== 'answer') this.clearArtifactFollowUp(session.id);
-    if (done) return this.markDone(session, args, call);
+    if (done) return this.markDone(session, args, call, turn);
     if (session.done) {
       this.store.updateSession(session.id, { done: null });
       this.notifier.changed('sessions');
@@ -316,15 +319,11 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.end_turn>,
     call: number,
+    turn: GeminiTurn,
   ): Promise<string> {
-    const deadline = Date.now() + DONE_CHECK_MS;
-    const folders = (record: SessionRecord | null) =>
-      record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const run = this.agentRun(session.id);
-    const turn =
-      session.agent === 'gemini' ? this.sessions.gemini.current(session.id)?.turn : undefined;
     try {
-      return await this.checkDone(session, args, call, deadline, folders, run);
+      return await this.checkDone(session, args, call, run, turn);
     } catch (error) {
       // A failed check of the current call leaves no earlier "done" of the turn standing. A
       // call that a later one or a new run of the agent replaced leaves their state alone.
@@ -394,10 +393,12 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.end_turn>,
     call: number,
-    deadline: number,
-    folders: (record: SessionRecord | null) => string | null,
     run: string | null,
+    turn: GeminiTurn,
   ): Promise<string> {
+    const deadline = Date.now() + DONE_CHECK_MS;
+    const folders = (record: SessionRecord | null) =>
+      record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const leftOut = args.left_out ?? [];
     const check = this.blockersOf(session).then(({ blockers, current }) => ({
       blockers,
@@ -458,9 +459,9 @@ export class McpTools {
       at: Date.now(),
       clearedAt: null,
     };
-    if (session.agent === 'gemini' && this.sessions.gemini.has(run ?? '')) {
-      const turn = this.sessions.gemini.current(session.id)?.turn;
-      if (!turn) throw new RpcError('Gemini has no active turn for this report.', 'invalid');
+    if (turn) {
+      if (this.sessions.gemini.current(session.id)?.turn !== turn)
+        throw new RpcError('Gemini has no active turn for this report.', 'invalid');
       turn.done = done;
     } else {
       this.store.updateSession(session.id, { done });

@@ -1,3 +1,4 @@
+import { lastPublicMessage } from '@sessionhub/protocol';
 import type {
   Briefing,
   Activity,
@@ -45,6 +46,12 @@ import { json, type Database } from './db.ts';
 
 type Row = Record<string, unknown>;
 
+// A delayed Post request must never select a replacement for a withdrawn reply.
+const nextMessageId = `1 + max(
+  coalesce((SELECT max(id) FROM messages), 0),
+  coalesce((SELECT CAST(value AS INTEGER) FROM daemon_values WHERE name = 'retired-message-id'), 0)
+)`;
+
 /**
  * Who chose the title of a session: 'folder' when it is the name of its folder, 'agent'
  * when an agent named it, 'owner' when the owner typed it. An agent can name a session
@@ -88,7 +95,28 @@ export type PendingComment =
       };
     };
 
+export interface RecoveredGeminiReply {
+  commentId: number;
+  requestId: number;
+  responseAt: number;
+  withdrawn?: boolean;
+  answeredDirectly?: boolean;
+  possibleReplyAt?: number;
+  promptAt: number;
+  nextPromptAt?: number;
+  messageId: number;
+  stoppedAt?: number;
+  latest: boolean;
+}
+
+export function afterGeminiTurn(at: number, nextPromptAt = Infinity, stoppedAt = Infinity) {
+  return at >= nextPromptAt || at > stoppedAt;
+}
+
 export interface PendingFix {
+  at?: number;
+  newThread?: true;
+  receivedAt?: number;
   key: string;
   ref: string;
   askedAt: number | null;
@@ -503,6 +531,7 @@ function toMessage(row: Row): Message {
       ? { privateReplyPending: row.private_reply_pending === 1 }
       : {}),
     ...(typeof row.quote_id === 'number' ? { quoteId: row.quote_id } : {}),
+    ...(typeof row.request_id === 'number' ? { requestId: row.request_id } : {}),
     fromTranscript: row.from_transcript === 1,
   };
 }
@@ -515,6 +544,15 @@ export class Store {
   readonly db: Database;
   /** How many calls of `transaction` run now, one inside the other. */
   private depth = 0;
+  private readonly geminiPosts = new Map<
+    number,
+    {
+      sessionId: string;
+      reply: RecoveredGeminiReply;
+      revision?: { text: string; at: number } | null;
+      answered?: boolean;
+    }
+  >();
 
   constructor(db: Database) {
     this.db = db;
@@ -1797,12 +1835,13 @@ export class Store {
     fromTranscript?: boolean;
     hostId?: string | null;
     quoteId?: number | undefined;
+    requestId?: number;
     privateReplyPending?: boolean;
   }): number {
     const result = this.db
       .prepare(
-        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, private_reply_pending)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO messages (id, thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, request_id, private_reply_pending)
+         VALUES (${nextMessageId}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (thread_id, host_id) DO UPDATE
            SET body = excluded.body, author_name = excluded.author_name
            WHERE messages.author = 'host' AND excluded.author = 'host'
@@ -1819,9 +1858,21 @@ export class Store {
         input.fromTranscript ? 1 : 0,
         input.hostId ?? null,
         input.quoteId ?? null,
+        input.requestId ?? null,
         input.privateReplyPending === undefined ? null : Number(input.privateReplyPending),
       );
     return Number(result?.id ?? 0);
+  }
+
+  /** Only a new thread rules out a reply to earlier work while Gemini's receipt was missing. */
+  linkFirstFixReplies(threadId: number, requestId: number, receivedAt: number): void {
+    this.db
+      .prepare(
+        `UPDATE messages SET request_id = ?
+         WHERE thread_id = ? AND id < ? AND at >= ? AND author = 'agent'
+         AND from_transcript = 0 AND private_reply_pending IS NULL AND request_id IS NULL`,
+      )
+      .run(requestId, threadId, requestId, receivedAt);
   }
 
   keepUnsentComment(threadId: number, body: string): void {
@@ -1861,11 +1912,172 @@ export class Store {
       .run(threadId, messageId);
   }
 
+  geminiStops(sessionId: string) {
+    return json<number[]>(this.value('gemini-stops:' + sessionId), []);
+  }
+
+  recordGeminiStop(sessionId: string, at: number) {
+    const times = this.geminiStops(sessionId);
+    if (!times.includes(at))
+      this.setValue('gemini-stops:' + sessionId, JSON.stringify([...times, at]));
+  }
+
+  geminiCancellations(sessionId: string) {
+    return json<number[]>(this.value('gemini-canceled:' + sessionId), []);
+  }
+
+  recordGeminiCancellation(sessionId: string, at: number) {
+    const times = this.geminiCancellations(sessionId);
+    if (!times.includes(at))
+      this.setValue('gemini-canceled:' + sessionId, JSON.stringify([...times, at]));
+  }
+
+  recoveredGeminiReplies(sessionId: string) {
+    const replies = json<RecoveredGeminiReply[]>(this.value('gemini-replies:' + sessionId), []);
+    for (const post of this.geminiPosts.values()) {
+      if (post.sessionId === sessionId) replies.push(post.reply);
+    }
+    return replies;
+  }
+
+  /** Keep the selected text through an uncertain write. Only a definite refusal releases queued changes. */
+  holdGeminiReply(sessionId: string, messageId: number) {
+    const reply = this.recoveredGeminiReplies(sessionId).find((r) => r.messageId === messageId);
+    if (!reply) return;
+    this.setRecoveredGeminiReply(sessionId, null, messageId);
+    this.geminiPosts.set(messageId, { sessionId, reply });
+    return (rejected: boolean) => {
+      const post = this.geminiPosts.get(messageId);
+      this.geminiPosts.delete(messageId);
+      if (!rejected || !post) return false;
+      return this.transaction(() => {
+        if (post.revision !== undefined)
+          return this.reviseGeminiReply(sessionId, post.reply, post.revision, post.answered);
+        this.setRecoveredGeminiReply(sessionId, post.reply);
+        return false;
+      });
+    };
+  }
+
+  setRecoveredGeminiReply(
+    sessionId: string,
+    reply: RecoveredGeminiReply | null,
+    oldId = reply?.messageId,
+  ) {
+    const replies = this.recoveredGeminiReplies(sessionId).filter(
+      (r) =>
+        r.messageId !== oldId &&
+        !(r.withdrawn && reply && r.promptAt === reply.promptAt && r.commentId === reply.commentId),
+    );
+    if (reply?.latest) {
+      for (const previous of replies) previous.latest = false;
+    }
+    if (reply) replies.push(reply);
+    const saved = replies.filter((r) => !this.geminiPosts.has(r.messageId));
+    this.setValue('gemini-replies:' + sessionId, saved.length ? JSON.stringify(saved) : null);
+  }
+
+  reviseGeminiReply(
+    sessionId: string,
+    reply: RecoveredGeminiReply,
+    answer: { text: string; at: number } | null,
+    answered = false,
+  ) {
+    const { messageId, commentId } = reply;
+    return this.transaction(() => {
+      const current = this.getMessage(messageId);
+      if (
+        !current?.fromTranscript ||
+        current.author !== 'agent' ||
+        current.postedToHost ||
+        this.getThread(current.threadId)?.sessionId !== sessionId
+      ) {
+        this.setRecoveredGeminiReply(sessionId, null, messageId);
+        return false;
+      }
+      const post = this.geminiPosts.get(messageId);
+      const previousAt = post?.revision?.at ?? current.at;
+      if (
+        answer &&
+        answer.at < previousAt &&
+        !afterGeminiTurn(previousAt, reply.nextPromptAt, reply.stoppedAt)
+      )
+        return false;
+      if (post) {
+        const repliedToFollowUp =
+          reply.nextPromptAt !== undefined &&
+          reply.possibleReplyAt !== undefined &&
+          reply.nextPromptAt <= reply.possibleReplyAt;
+        if (post.answered && !repliedToFollowUp) return false;
+        post.answered = answered;
+        post.reply = reply;
+        post.revision = answer;
+        return false;
+      }
+      if (answer && current.body === answer.text) {
+        if (answer.at !== current.at)
+          this.db.prepare('UPDATE messages SET at = ? WHERE id = ?').run(answer.at, messageId);
+        this.setRecoveredGeminiReply(sessionId, reply);
+        return answer.at !== current.at;
+      }
+      if (messageId > Number(this.value('retired-message-id')))
+        this.setValue('retired-message-id', String(messageId));
+      if (answer) {
+        const updated = this.db
+          .prepare(
+            `UPDATE messages SET id = ${nextMessageId}, body = ?, at = ? WHERE id = ? RETURNING id`,
+          )
+          .get(answer.text, answer.at, messageId)!;
+        this.setRecoveredGeminiReply(
+          sessionId,
+          { ...reply, messageId: Number(updated.id) },
+          messageId,
+        );
+      } else {
+        // A cancellation or a direct reply can arrive before its prompt appears in the transcript.
+        this.setRecoveredGeminiReply(sessionId, { ...reply, withdrawn: true });
+        this.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
+        if (commentId < 0 && !answered && !reply.answeredDirectly)
+          this.db
+            .prepare(
+              "UPDATE messages SET private_reply_pending = 1 WHERE id = ? AND thread_id = ? AND author = 'you'",
+            )
+            .run(-commentId, current.threadId);
+      }
+      return true;
+    });
+  }
+
   addAgentReply(
     commentId: number,
     reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
+    prompt?: { at: number; uncertain: boolean },
   ): number {
     return this.transaction(() => {
+      if (!reply.fromTranscript && (prompt || commentId < 0)) {
+        const thread = this.getThread(reply.threadId);
+        if (thread) {
+          for (const previous of this.recoveredGeminiReplies(thread.sessionId)) {
+            if (previous.commentId !== commentId) continue;
+            if (previous.promptAt !== prompt?.at) {
+              if (commentId < 0) {
+                previous.answeredDirectly = true;
+                this.setRecoveredGeminiReply(thread.sessionId, previous);
+              }
+            } else if (
+              previous.withdrawn ||
+              commentId < 0 ||
+              (previous.latest && previous.messageId === lastPublicMessage(thread)?.id)
+            ) {
+              previous.possibleReplyAt ??= reply.at ?? Date.now();
+              if (commentId < 0) previous.answeredDirectly = true;
+              if (previous.withdrawn || prompt.uncertain)
+                this.setRecoveredGeminiReply(thread.sessionId, previous);
+              else this.reviseGeminiReply(thread.sessionId, previous, null, true);
+            }
+          }
+        }
+      }
       if (commentId < 0) this.endPrivateReplyWait(reply.threadId, -commentId);
       return this.addMessage({
         ...reply,
@@ -1917,7 +2129,8 @@ export class Store {
       .prepare(
         `SELECT m.host_id, m.author_name,
         (SELECT q.author_name FROM messages q
-         WHERE q.thread_id = m.thread_id AND q.author = 'you' AND q.id < m.id
+         WHERE q.thread_id = m.thread_id AND q.author = 'you'
+         AND (q.id = m.request_id OR (m.request_id IS NULL AND q.id < m.id))
          AND q.private_reply_pending IS NULL AND m.private_reply_pending IS NULL
          ORDER BY q.at DESC, q.id DESC LIMIT 1) AS requested_by
        FROM messages m WHERE m.author = 'agent' AND m.posted = 1
@@ -1994,12 +2207,11 @@ export class Store {
   }
 
   requestsAwaitingAgent(sessionId: string): Message[] {
-    return this.threadsOf(sessionId).flatMap(({ messages, resolved }) => {
-      const publicMessage = messages.findLast(
-        (m) => m.author !== 'host' && m.privateReplyPending === undefined,
-      );
-      return messages.filter(
-        (m) => m.privateReplyPending || (!resolved && m === publicMessage && m.author === 'you'),
+    return this.threadsOf(sessionId).flatMap((thread) => {
+      const publicMessage = lastPublicMessage(thread);
+      return thread.messages.filter(
+        (m) =>
+          m.privateReplyPending || (!thread.resolved && m === publicMessage && m.author === 'you'),
       );
     });
   }

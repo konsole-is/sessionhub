@@ -11,7 +11,7 @@ import {
   unwatchFile,
   watchFile,
 } from 'node:fs';
-import { readRegularFileAsync } from './fs/regular-file.ts';
+import { readRegularFile, readRegularFileAsync } from './fs/regular-file.ts';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type {
   Config,
@@ -45,6 +45,7 @@ import { ThemeProposals } from './themes/theme-proposals.ts';
 import {
   ClaudeAdapter,
   collectTranscriptReplies,
+  cancelGeminiReply,
   recoverGeminiReplies,
 } from './agents/claude-adapter.ts';
 import { geminiHome } from './agents/gemini-command.ts';
@@ -201,7 +202,18 @@ export class Daemon {
   private startTimer: NodeJS.Timeout | null = null;
   private answerTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
-  private readonly pendingGeminiReplies = new Set<string>();
+  private readonly pendingGeminiReplies = new Map<
+    string,
+    | {
+        version: string;
+        idle: boolean;
+        identity: string;
+        size: number;
+        tail: Buffer;
+        idleSize: number;
+      }
+    | undefined
+  >();
   private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
@@ -233,13 +245,8 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
-      confirmComment: (id, pending) => {
-        this.threads.confirmComment(id, pending);
-        if ('local' in pending) {
-          const thread = this.store.getThread(id);
-          if (thread) this.recoverReplies(thread.sessionId);
-        }
-      },
+      confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
+      geminiCommentAccepted: (id) => this.recoverReplies(id),
       hasReadItem: (key) => this.reviews.hasReadItem(key),
       canRetryFeedback: (id, requests) => this.reviews.canRetryFeedback(id, requests),
       mcpUrl: () => this.hostedMcp.url,
@@ -706,8 +713,10 @@ export class Daemon {
     ]);
   };
 
-  private recoverReplies(id: string, onlyWhenIdle = false) {
+  private recoverReplies(id: string, trigger: 'connect' | 'status' | number = 'connect') {
     const session = this.store.getSession(id);
+    if (session?.agent === 'gemini' && typeof trigger === 'number')
+      this.store.recordGeminiStop(id, trigger);
     if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
     const status = this.sessions.gemini.stopCheck(id)();
     const idle =
@@ -715,9 +724,53 @@ export class Daemon {
       status.taskCount === 0 &&
       !status.toolConfirmationPending &&
       status.transcriptPath === session.transcriptPath;
-    if (onlyWhenIdle && !idle) return;
-    const { saved, needsIdle } = recoverGeminiReplies(this.store, session, idle);
-    if (needsIdle) this.pendingGeminiReplies.add(id);
+    let snapshot;
+    let maxBytes;
+    if (session.transcriptPath && typeof trigger !== 'number') {
+      const path = session.transcriptPath;
+      const previous = this.pendingGeminiReplies.get(id);
+      try {
+        const file = statSync(path, { bigint: true });
+        const identity = file.dev + '/' + file.ino;
+        const size = Number(file.size);
+        const version = [identity, size, file.mtimeNs, file.ctimeNs].join('/');
+        const tailAt = (endAt: number) =>
+          readRegularFile(path, 256, { followSymlinks: true, fromEnd: true, endAt })?.bytes;
+        let idleSize = 0;
+        if (trigger === 'status') {
+          if (previous?.version === version && previous.idle === idle) return;
+          if (!idle && !this.store.recoveredGeminiReplies(id).some((r) => !r.withdrawn)) return;
+          // The CLI waits 500 ms. Read new rows since the last check, revisiting busy rows at idle.
+          if (
+            previous &&
+            (previous.version === version ||
+              (identity === previous.identity &&
+                size > previous.size &&
+                previous.tail.at(-1) === 10 &&
+                tailAt(previous.size)?.equals(previous.tail)))
+          ) {
+            idleSize = previous.idleSize;
+            const window = Math.max(512_000, size - (idle ? idleSize : previous.size) + 1);
+            if (window < size) maxBytes = window;
+          }
+        }
+        const tail = tailAt(size);
+        if (tail)
+          snapshot = { version, idle, identity, size, tail, idleSize: idle ? size : idleSize };
+      } catch {
+        this.pendingGeminiReplies.set(id, undefined);
+        return;
+      }
+    }
+    const { saved, needsIdle } = recoverGeminiReplies(
+      this.store,
+      session,
+      idle && typeof trigger !== 'number',
+      this.sessions.geminiMessages.pendingCommentDeliveries(id),
+      typeof trigger === 'number' ? trigger : undefined,
+      maxBytes,
+    );
+    if (needsIdle) this.pendingGeminiReplies.set(id, snapshot);
     else this.pendingGeminiReplies.delete(id);
     if (saved) {
       changesChanged(this.notifier, this.store, id);
@@ -728,10 +781,16 @@ export class Daemon {
   private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
     this.pendingStops.delete(id);
     this.mcp.newTurn(id);
-    if (startedAt === 'canceled') {
-      this.pendingGeminiReplies.delete(id);
-      this.turns.forget(id);
-    } else void this.turns.start(id, startedAt);
+    if (startedAt === 'canceled') this.turns.forget(id);
+    else void this.turns.start(id, startedAt);
+  };
+
+  private readonly cancelReply = (session: SessionRecord, at: number) => {
+    this.pendingGeminiReplies.set(session.id, undefined);
+    if (cancelGeminiReply(this.store, session, at)) {
+      changesChanged(this.notifier, this.store, session.id);
+      gitChanged(this.notifier, this.store, session.id);
+    }
   };
 
   /**
@@ -748,7 +807,12 @@ export class Daemon {
     if (this.stopping && event.agent === 'gemini') return null;
     const gemini =
       event.agent === 'gemini'
-        ? await this.sessions.gemini.handle(event, this.turns, this.resetGeminiTurn)
+        ? await this.sessions.gemini.handle(
+            event,
+            this.turns,
+            this.resetGeminiTurn,
+            this.cancelReply,
+          )
         : undefined;
     if (event.agent === 'gemini') {
       if (!gemini) return null;
@@ -759,6 +823,10 @@ export class Daemon {
         return injectGeminiInstructions(
           this.sessions.launchInstructions(!!this.projects.projectOf(session.id), true),
         );
+      }
+      if (gemini.lateStop) {
+        this.recoverReplies(session.id, event.at);
+        return null;
       }
       if (!gemini.turn) {
         this.projects.discussionEnded(session.id);
@@ -838,7 +906,7 @@ export class Daemon {
     this.pendingStops.set(session.id, event);
     try {
       const again = gemini
-        ? gemini.turn?.reminded ||
+        ? gemini.turn?.reminder !== undefined ||
           event.payload.continuationActive === true ||
           Number(event.payload.executionNum) > 0
         : event.payload.stop_hook_active === true;
@@ -857,8 +925,15 @@ export class Daemon {
         (gemini && this.sessions.gemini.activeTurn(session.id) !== gemini.turn) ||
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
-      )
+      ) {
+        if (
+          gemini &&
+          !this.stopping &&
+          this.store.getSession(session.id)?.agentSessionId === session.agentSessionId
+        )
+          this.recoverReplies(session.id, event.at);
         return null;
+      }
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
       const ci = gemini ? null : this.ciSender.take(session.id);
       if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
@@ -868,10 +943,7 @@ export class Daemon {
       ) {
         if (gemini) {
           this.sessions.gemini.finish(session.id, this.turns, event.at);
-          if (collectTranscriptReplies(this.store, session, null, 'gemini') > 0) {
-            changesChanged(this.notifier, this.store, session.id);
-            gitChanged(this.notifier, this.store, session.id);
-          }
+          this.recoverReplies(session.id, event.at);
         }
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
@@ -887,7 +959,7 @@ export class Daemon {
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
-        if (gemini?.turn) gemini.turn.reminded = true;
+        if (gemini?.turn) gemini.turn.reminder = 'pending';
         else this.claude.recordBlockedStop(session.id, event.at);
         if (turn?.id) this.toolTurns.set(session.id, { id: turn.id, tools: new Set() });
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
@@ -1337,11 +1409,14 @@ export class Daemon {
         return status;
       },
       'gemini.status': async (params) => {
-        await this.sessions.gemini.report(params, this.resetGeminiTurn);
-        if (this.pendingGeminiReplies.has(params.sessionId))
-          this.recoverReplies(params.sessionId, true);
-        if (this.sessions.geminiStatus(params.sessionId))
-          this.sessions.geminiMessages.wake(params.sessionId);
+        const { sessionId } = params;
+        const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
+        const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
+        if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
+        if (status.transcriptPath && status.transcriptPath !== previous)
+          this.recoverReplies(sessionId);
+        else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, 'status');
+        this.sessions.geminiMessages.wake(sessionId);
         return null;
       },
       'hooks.event': (event) => this.answerHook(event),
@@ -1375,6 +1450,7 @@ export class Daemon {
           'Sessionhub cannot identify a live Gemini turn for this call.',
           'unknown_session',
         );
+      gemini.resumeReminder(launch);
       const turn = launch.turn;
       sameTurn = () => gemini.find(rootConversationId) === launch && launch.turn === turn;
     }

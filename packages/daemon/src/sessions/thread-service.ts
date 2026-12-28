@@ -14,6 +14,7 @@ import {
 } from '@sessionhub/protocol';
 
 import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
+import { commentIdOf, geminiTurnsFromEnd } from '../agents/transcript.ts';
 import { lastHostText, type ManualRequest, type ReviewService } from '../review/review-service.ts';
 import { entryRevision, type DueEntry } from '../review/waiting.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
@@ -759,13 +760,14 @@ export class ThreadService {
     });
   }
 
-  private recordOwnerMessage(threadId: number, body: string, at = Date.now()): void {
-    this.store.addMessage({ threadId, author: 'you', authorName: 'You', body, at });
+  private recordOwnerMessage(threadId: number, body: string, at = Date.now()) {
+    const id = this.store.addMessage({ threadId, author: 'you', authorName: 'You', body, at });
     for (const copy of this.copiesOf(this.get(threadId))) {
       if (!copy.resolved) continue;
       this.store.updateThread(copy.id, { resolved: false });
       this.changed(copy.sessionId);
     }
+    return id;
   }
 
   confirmComment(commentId: number, pending: PendingComment): void {
@@ -807,7 +809,9 @@ export class ThreadService {
       )
         return;
     } else {
-      this.recordOwnerMessage(threadId, body);
+      const requestId = this.recordOwnerMessage(threadId, body, fix.receivedAt ?? fix.at);
+      if (fix.newThread && fix.receivedAt !== undefined)
+        this.store.linkFirstFixReplies(threadId, requestId, fix.receivedAt);
       if ((this.store.openHostQuestion(key, ref)?.askedAt ?? null) !== askedAt) return;
     }
     this.posting.delete(threadId);
@@ -873,12 +877,13 @@ export class ThreadService {
     const pending = this.store.pendingComment(commentId);
     if (
       (record || pending) &&
-      this.sessions.geminiMessages.canConfirmComment(sessionId, commentId, pending)
+      this.sessions.geminiMessages.confirmFromReply(
+        sessionId,
+        commentId,
+        pending,
+        record ?? (() => this.confirmComment(commentId, pending!)),
+      )
     ) {
-      this.store.transaction(() => {
-        if (record) record();
-        else this.confirmComment(commentId, pending!);
-      });
       this.stagedComments.delete(commentId);
       thread = this.get(thread.id);
     }
@@ -888,7 +893,40 @@ export class ThreadService {
     const quote = message
       ? thread.messages.find((m) => m.id === message.quoteId)
       : lastHostText(thread.messages, request?.id);
-    return { thread, quote };
+    const session = this.sessions.get(sessionId);
+    const requestId = (message ?? request)?.id;
+    const recovered =
+      session.agent === 'gemini'
+        ? this.store
+            .recoveredGeminiReplies(sessionId)
+            .findLast(
+              (r) =>
+                r.commentId === commentId && r.requestId === requestId && (r.latest || r.withdrawn),
+            )
+        : undefined;
+    let prompt: { at: number; uncertain: boolean } | undefined;
+    if (recovered) {
+      const turn = this.sessions.gemini.activeTurn(sessionId);
+      if (!turn?.recordedInput || turn.recordedInput.at < recovered.promptAt) {
+        const [current] =
+          session.transcriptPath && this.sessions.gemini.ownsTranscript(session)
+            ? geminiTurnsFromEnd(session.transcriptPath)
+            : [];
+        const samePrompt =
+          current?.prompt.at === recovered.promptAt &&
+          commentIdOf(current.prompt.text) === commentId;
+        const unfinished =
+          recovered.withdrawn ||
+          (samePrompt &&
+            current.interruptedAt !== undefined &&
+            current.interruptedAt > recovered.responseAt);
+        const laterTurn =
+          recovered.stoppedAt !== undefined || turn?.earlierPrompts?.has(recovered.promptAt);
+        if (samePrompt || !current || current.prompt.at < recovered.promptAt)
+          prompt = { at: recovered.promptAt, uncertain: !!laterTurn && !unfinished };
+      }
+    }
+    return { thread, quote, prompt, session };
   }
 
   /**
@@ -896,7 +934,7 @@ export class ThreadService {
    * through ask_owner. A question about a fix pauses it. A private question leaves it alone.
    */
   askOwner(sessionId: string, commentId: number, question: string): void {
-    const { thread, quote } = this.replyContext(sessionId, commentId);
+    const { thread, quote, prompt, session } = this.replyContext(sessionId, commentId);
     const threadId = thread.id;
     const key = thread.host ? this.reviews.keyOf(thread.host.prUrl) : null;
     if (!thread.host || !key)
@@ -912,15 +950,18 @@ export class ThreadService {
       previous.question === question
     )
       return;
-    const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
     this.store.transaction(() => {
-      this.store.addAgentReply(commentId, {
-        threadId,
-        authorName: name,
-        body: question,
-        quoteId: quote?.id,
-      });
+      this.store.addAgentReply(
+        commentId,
+        {
+          threadId,
+          authorName: name,
+          body: question,
+          quoteId: quote?.id,
+        },
+        prompt,
+      );
       // A terminal answer deletes the question, but its timestamp can still be on a card.
       const last = Number(this.store.value('lastHostQuestionAt'));
       const at = Math.max(Date.now(), last + 1, (previous?.askedAt ?? 0) + 1);
@@ -1074,9 +1115,9 @@ export class ThreadService {
           'invalid',
         );
       const commentId = privateId === null ? threadId : -privateId;
-      let request: PendingComment | undefined;
       const record = () => {
         this.store.transaction(() => {
+          const request = privateReply ? null : this.store.pendingComment(threadId);
           onDelivery?.();
           if (request) this.confirmComment(threadId, request);
         });
@@ -1108,9 +1149,11 @@ export class ThreadService {
         ...(fix && { manualFixBody: fix.body }),
         ...(key || ready ? { ready: current, canSubmit: current } : {}),
         beforeSubmit: () => {
-          request = privateReply
+          const request = privateReply
             ? undefined
-            : (fix ?? this.store.localComment(threadId, message.body));
+            : fix
+              ? { ...fix, at: Date.now(), ...(created && { newThread: true as const }) }
+              : this.store.localComment(threadId, message.body);
           staged = this.store.transaction(() => {
             manual?.beforeSubmit();
             return this.stageComment(commentId, record, request);
@@ -1181,16 +1224,19 @@ export class ThreadService {
     text: string,
     resolve: boolean,
   ): Promise<string> {
-    const { thread, quote } = this.replyContext(sessionId, commentId);
+    const { thread, quote, prompt, session } = this.replyContext(sessionId, commentId);
     const threadId = thread.id;
-    const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
-    const replyId = this.store.addAgentReply(commentId, {
-      threadId,
-      authorName: name,
-      body: text,
-      quoteId: quote?.id,
-    });
+    const replyId = this.store.addAgentReply(
+      commentId,
+      {
+        threadId,
+        authorName: name,
+        body: text,
+        quoteId: quote?.id,
+      },
+      prompt,
+    );
     const host = thread.host;
     const entry = host?.entry;
     const key = host ? this.reviews.keyOf(host.prUrl) : null;
