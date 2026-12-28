@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 import {
+  FOLLOW_INSTRUCTIONS_LIMIT,
   REVIEW_RULE,
   REVIEW_SKILL_NAME,
   reviewFollowMessage,
@@ -235,6 +236,31 @@ describe('reviewFollowMessage', () => {
     expect(text).toMatch(/and \d+ more concerns/);
     expect(text).toContain(`Give it head ${'a'.repeat(40)}`);
     expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('fits with the longest instructions, names and places that it can get', () => {
+    const at = { ...concern('T', 'x'.repeat(90)), place: `${'d/'.repeat(500)}retry.ts:19` };
+    const own = `${'y'.repeat(FOLLOW_INSTRUCTIONS_LIMIT - 1)}.`;
+    const text = reviewFollowMessage(
+      follow({ events: Array(50).fill(`mona answered on ${at.place}.`), concerns: [at, at, at] }),
+      own,
+    );
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text).toMatch(/and \d+ more concerns/);
+    expect(text.endsWith(own)).toBe(true);
+  });
+
+  it('keeps the start and the last comments of a long conversation before it cuts each short', () => {
+    const comments = Array.from({ length: 60 }, (_, index) => ({
+      author: 'mona',
+      body: `Comment ${index} ${'x'.repeat(250)}`,
+    }));
+    const text = reviewFollowMessage(
+      follow({ concerns: [{ ...concern('T_1', ''), comments }] }),
+      '',
+    );
+    for (const index of [0, 55, 59]) expect(text).toContain(`Comment ${index} ${'x'.repeat(250)}`);
+    expect(text).toContain('54 more comments, read them on the host');
   });
 
   it('says that the owner has no open concern', () => {

@@ -6,7 +6,7 @@ import {
   DEFAULT_CI_RULE,
 } from './agent-instructions.ts';
 import { ALERT_SOUNDS, DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
-import { DEFAULT_FOLLOW_INSTRUCTIONS } from './review-messages.ts';
+import { DEFAULT_FOLLOW_INSTRUCTIONS, FOLLOW_INSTRUCTIONS_LIMIT } from './review-messages.ts';
 import { themeSettingsSchema } from './themes/settings.ts';
 
 /** The platform this code runs on. The renderer has no `process`, and uses the Linux defaults. */
@@ -130,7 +130,13 @@ const defaultFollow = { instructions: DEFAULT_FOLLOW_INSTRUCTIONS };
 const followSchema = z
   .object({
     /** The end of each message about a change of the pull request. */
-    instructions: z.string().default(DEFAULT_FOLLOW_INSTRUCTIONS),
+    instructions: z
+      .string()
+      .max(
+        FOLLOW_INSTRUCTIONS_LIMIT,
+        `the instructions must not be longer than ${FOLLOW_INSTRUCTIONS_LIMIT} characters`,
+      )
+      .default(DEFAULT_FOLLOW_INSTRUCTIONS),
   })
   .default(() => ({ ...defaultFollow }));
 

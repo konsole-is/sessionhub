@@ -1,9 +1,11 @@
+import type { HostComment } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { concernThreads, ownInConcerns } from './concerns.ts';
 import {
   authorComments,
   commentKey,
   keyedComment,
+  isRewritten,
   lastReviewAt,
   NO_ANSWER,
   sameState,
@@ -20,6 +22,8 @@ export type FollowEvent =
   | { kind: 'head'; from: string; to: string }
   | { kind: 'base'; from: string; to: string }
   | { kind: 'answered' | 'edited' | 'resolved' | 'reopened'; threadId: string }
+  /** The owner edited the comment that the assessment of a concern is about. */
+  | { kind: 'rewritten'; concernId: string }
   | { kind: 'comment'; id: string }
   /** A comment of the owner that the agent must go through. */
   | { kind: 'own'; id: string; edited: boolean }
@@ -53,22 +57,37 @@ export function heardOf(review: ReviewRecord): Heard {
 
 /**
  * What the agent knows about `review` before the first message: all from before the last review,
- * and nothing that the owner wrote on the whole pull request.
+ * and nothing that the owner wrote on the whole pull request. The host does not say when someone
+ * resolved a thread, so each resolved one is news.
  */
 export function heardAtReview(review: ReviewRecord): Heard {
   const now = heardOf(review);
-  const { comments, reviews, sentReviews, reviewRequest } = review.hostData;
+  const { hostData, hostThreads } = review;
+  const { comments, reviews, sentReviews, reviewRequest } = hostData;
   const at = lastReviewAt(review);
-  const later = [
-    ...comments.filter((comment) => shownAt(comment) > at),
-    ...reviews.filter(({ submittedAt }) => submittedAt > at),
-  ].map(commentKey);
+  const known = (all: HostComment[]) =>
+    all
+      .filter((comment) => shownAt(comment) <= at)
+      .map((each) => ((each.editedAt ?? 0) > at ? { ...each, editedAt: null } : each));
+  const then = heardOf({
+    ...review,
+    hostThreads: hostThreads.map((thread) => ({
+      ...thread,
+      resolved: false,
+      comments: known(thread.comments),
+    })),
+    hostData: {
+      ...hostData,
+      comments: known(comments),
+      reviews: reviews.filter(({ submittedAt }) => submittedAt <= at),
+    },
+  });
   const last = sentReviews.find(({ submittedAt }) => submittedAt === at);
   return {
     ...now,
     head: review.reviewedHead ?? now.head,
-    threads: {},
-    comments: now.comments.filter((key) => !later.includes(key)),
+    threads: then.threads,
+    comments: then.comments,
     ownComments: [],
     points: [],
     dismissed: now.dismissed.filter((id) => id !== last?.id),
@@ -108,6 +127,9 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     if (was.resolved !== is.resolved && !byOwner)
       events.push({ kind: is.resolved ? 'resolved' : 'reopened', threadId: id });
   }
+  for (const [concernId, key] of Object.entries(now.own))
+    if (review.following.concerns[concernId] && isRewritten(before.own[concernId] ?? null, key))
+      events.push({ kind: 'rewritten', concernId });
   for (const key of now.comments)
     if (!before.comments.includes(key)) events.push({ kind: 'comment', id: keyedComment(key) });
   const { ownComments = [], points = [] } = before;
