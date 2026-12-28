@@ -33,6 +33,8 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #504  | fix/gemini-antigravity--integration-guards   | ../gemini-antigravity--integration-guards  | #505                          | self-merged |
 | #508  | fix/gemini-antigravity--session-status       | ../gemini-antigravity--session-status      | #509                          | self-merged |
 | #517  | fix/gemini-antigravity--terminal-replies     | ../gemini-antigravity--terminal-replies    | #531                          | self-merged |
+| #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | pending                       | review      |
+| #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | pending                       | review      |
 
 ## Contracts
 
@@ -102,10 +104,20 @@ PR #531 merged into the feature branch at 16211dac. Its tree matches the reviewe
 
 For #531 the owner requested a separate session for the unrelated macOS timeouts and a merge without a rerun. Eleven of twelve checks passed. The Gemini tests passed on macOS. A Git worktree cleanup test and two setup hooks timed out there. All three passed on Linux. A separate session is investigating the timeouts.
 
+Integration review round 4 compared 466424c2 with main at 82c3c11e. The combined branch includes #531 and resolves ten conflicts with main. On Linux, 9,124 tests passed and 51 were skipped. Line coverage was 91.31%. Type checks, lint, formatting, ShellCheck, all six daemon workflows, 15 process checks and 35 desktop checks passed. The headless desktop run skipped one tray test.
+
+The review found five issues. One follow-up covers them together.
+
+- #532 prevents a change between owner input and automated feedback from carrying over the last report. A submission after Stop lets the next working status clear Done. Saved prompts cannot type into a known approval dialog or press Enter when approval becomes pending. The tests also exercise hooks stamped before the current prompt. Native hook timing remains unverified on Windows and macOS.
+- #533 keeps status callbacks connected to the daemon that started the terminal even when the shell changes runtime folders. A delayed GitHub read can no longer make a missing pull request eligible for a retry.
+
+The preparation branch fix/gemini-antigravity--turn-boundaries in ../gemini-antigravity--turn-boundaries holds c4087b25 for #532. The delivery-checks branch combines it with 956ca5e5 for #533 at cb9f4d42.
+
 ## Pending snapshot
 
-1. Repeat the integration checkpoint on the combined feature branch with #531. Use feature-dev-workflow:reviewing-feature-progress and feature-dev-workflow:local-review-loop.
-2. After the checkpoint and review pass, open the integration PR for #429. Leave the final merge to the owner.
+1. Finish review and CI for the joint follow-up for #532 and #533. Merge into the feature branch when ready and close both issues.
+2. Repeat the integration checkpoint and local review on the combined feature branch.
+3. After the checkpoint and review pass, open the integration PR for #429. Leave the final merge to the owner.
 
 ## Resume checklist
 
