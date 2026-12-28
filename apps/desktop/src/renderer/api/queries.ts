@@ -261,7 +261,10 @@ export function useChanges(
       return loaded ? { ...loaded, pullRequest: workspace.pullRequest ?? null } : workspace;
     });
     const complete = pending.every(({ root }, index) => {
-      if (waiting.has(root) || summaries.error[index] || details.error[index]) return true;
+      if (waiting.has(root)) return true;
+      // While a folder reloads, its old files are still here.
+      if (!summaries.settled[index]) return false;
+      if (summaries.error[index] || details.error[index]) return true;
       const loaded = files.get(root);
       return !!loaded && !loaded.detailsPending;
     });
@@ -269,7 +272,7 @@ export function useChanges(
     return { workspaces, done };
     // `pending` and `waiting` come from `whole`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [whole, summaries.data, summaries.error, details.data, details.error]);
+  }, [whole, summaries, details]);
   if (done && done !== last) setLast(done);
   const data = useMemo(() => {
     if (!whole || !workspaces) return whole;

@@ -62,6 +62,10 @@ interface FileNavProps {
   expected?: string | undefined;
   /** Called with the folders whose files the owner wants to see now, when they did not load yet. */
   onShow?: ((roots: string[]) => void) | undefined;
+  /** Called when the owner picks a folder that still loads, to open its next file. */
+  onOpenFolder?: (() => void) | undefined;
+  /** Another file opens soon, so a folder that the owner picked before does not. */
+  opensOther?: boolean | undefined;
 }
 
 const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 'mechanical';
@@ -193,7 +197,16 @@ function PullRequestLink({ pr }: { pr: NonNullable<Workspace['pullRequest']> }) 
  * The small line under a group name: the folder when the view has several, its branch, and
  * its pull request or the branch that it is compared against.
  */
-function BranchLine({ workspace, showName }: { workspace: Workspace; showName: boolean }) {
+function BranchLine({
+  workspace,
+  showName,
+  onOpen,
+}: {
+  workspace: Workspace;
+  showName: boolean;
+  /** Makes the line a button. `enter` is true for the keyboard. */
+  onOpen?: (enter: boolean) => void;
+}) {
   const pr = workspace.pullRequest;
   const parts: ReactNode[] = [];
   if (showName) parts.push(workspace.name);
@@ -211,17 +224,33 @@ function BranchLine({ workspace, showName }: { workspace: Workspace; showName: b
       </span>,
     );
   if (parts.length === 0) return null;
+  const text = parts.map((part, index) => (
+    <span key={index}>
+      {index > 0 && ' · '}
+      {part}
+    </span>
+  ));
   return (
     <p className={styles.navBranch} data-pr-state={pr?.state}>
       <Icon name="pullRequest" size={12} />
-      <span className={styles.navBranchText}>
-        {parts.map((part, index) => (
-          <span key={index}>
-            {index > 0 && ' · '}
-            {part}
-          </span>
-        ))}
-      </span>
+      {onOpen ? (
+        <button
+          type="button"
+          className={styles.navBranchOpen}
+          data-group-title
+          onClick={() => onOpen(false)}
+          onKeyDown={(event) => {
+            if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+            if (!['Enter', 'ArrowRight', ' '].includes(event.key)) return;
+            onOpen(true);
+            event.preventDefault();
+          }}
+        >
+          {text}
+        </button>
+      ) : (
+        <span className={styles.navBranchText}>{text}</span>
+      )}
     </p>
   );
 }
@@ -709,8 +738,12 @@ function FolderSection(props: GroupProps) {
   };
   if (workspace.filesPending)
     return (
-      <section>
-        <BranchLine workspace={workspace} showName={showName} />
+      <section data-group>
+        <BranchLine
+          workspace={workspace}
+          showName={showName}
+          {...(props.error ? {} : { onOpen: props.onOpenWhenLoaded })}
+        />
         <PendingFiles error={props.error} />
       </section>
     );
@@ -813,6 +846,8 @@ export function FileNav({
   folderError = () => null,
   expected,
   onShow = () => {},
+  onOpenFolder = () => {},
+  opensOther = false,
 }: FileNavProps) {
   const open = useMemo(() => {
     const ready: Thread[] = [];
@@ -886,7 +921,7 @@ export function FileNav({
     waits.from ??= selectedKey;
     const { root, enter } = waits;
     const workspace = workspaces.find((candidate) => candidate.root === root);
-    const stays = waits.from === selectedKey && waits.reveal === reveal;
+    const stays = !opensOther && waits.from === selectedKey && waits.reveal === reveal;
     if (stays && workspace?.filesPending) return;
     openNext.current = null;
     const next = workspace && nextInFolder(workspace);
@@ -967,6 +1002,7 @@ export function FileNav({
       onOpenWhenLoaded: (enter) => {
         openNext.current = { root: workspace.root, enter, from: selectedKey, reveal };
         onShow([workspace.root]);
+        onOpenFolder();
       },
       ...(fileBadge ? { fileBadge } : {}),
     };

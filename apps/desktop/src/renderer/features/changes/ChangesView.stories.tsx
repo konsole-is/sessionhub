@@ -151,6 +151,24 @@ export const LoadingFirstFolder: Story = {
   },
 };
 
+/** Without a pull request, the line of a folder that still loads is a button that loads it first. */
+export const LoadingFoldersWithoutPullRequest: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        ...bridgeFor([]).handlers,
+        'changes.get': changesByFolder(
+          () =>
+            changesView({
+              workspaces: [checks, ...[api, web].map((item) => ({ ...item, pullRequest: null }))],
+            }),
+          (root) => (root === checks.root ? undefined : never),
+        ),
+      },
+    },
+  },
+};
+
 /** Before the list of folders arrives. */
 export const LoadingList: Story = {
   parameters: { bridge: { handlers: { 'changes.get': () => new Promise(() => {}) } } },

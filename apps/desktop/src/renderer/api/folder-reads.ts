@@ -46,7 +46,8 @@ export class FolderReads {
       if (signal.aborted) return reject(signal.reason as Error);
       signal.addEventListener('abort', onAbort);
       this.waiting.push(entry);
-      this.next();
+      // After the reads that start together, so that a preferred one gets one of the first places.
+      queueMicrotask(() => this.next());
     });
   }
 

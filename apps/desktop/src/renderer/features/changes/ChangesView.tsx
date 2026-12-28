@@ -314,10 +314,17 @@ export function ChangesView({
   const isLoading = (root: string) =>
     !folderError(root) &&
     !!view?.workspaces.some((workspace) => workspace.root === root && workspace.filesPending);
-  if (view && threadToOpen && !isLoading(threadToOpen.root)) {
+  // A pick of the owner ends an older request, so a request beside the picked comment is newer.
+  if (newFocus && threadToOpen) setThreadToOpen(null);
+  else if (view && threadToOpen && !isLoading(threadToOpen.root)) {
     setThreadToOpen(null);
     openThread(view, threadToOpen);
   }
+  /** Drops a comment or a link whose folder still loads, because the owner goes elsewhere. */
+  const dropWaiting = () => {
+    setThreadToOpen(null);
+    if (focus) setHandledFocus(focus.nonce);
+  };
 
   useEffect(() => {
     if (handledFocus !== null) onFocusHandled?.();
@@ -422,7 +429,7 @@ export function ChangesView({
     setTestPath(null);
     setFocusedThread(null);
     setScrollTarget(null);
-    setThreadToOpen(null);
+    dropWaiting();
   };
 
   // A changed test, open on its own, with the agent's notes and a way back to its code file.
@@ -536,6 +543,7 @@ export function ChangesView({
             onOpenThread={(thread) => {
               remember?.();
               want([thread.root]);
+              dropWaiting();
               setThreadToOpen(thread);
             }}
             byPullRequest
@@ -545,6 +553,8 @@ export function ChangesView({
             folderError={folderError}
             expected={selected?.root ?? first?.waitsFor}
             onShow={want}
+            onOpenFolder={dropWaiting}
+            opensOther={!!newFocus || !!threadToOpen}
           />
           {resizable && (
             <WidthResizer

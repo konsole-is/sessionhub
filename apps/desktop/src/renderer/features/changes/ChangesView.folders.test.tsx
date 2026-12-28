@@ -239,6 +239,84 @@ describe('ChangesView, one folder at a time', () => {
     expect(await screen.findByRole('button', { name: /Back to web\.go/ })).toBeVisible();
   });
 
+  it('opens a newer link in place of a comment whose folder still loads', async () => {
+    const all = [folder('api', 1), folder('web', 2), folder('lib', 3)];
+    const { arrive, rerender } = show(all, {
+      threads: [thread({ root: '/work/web', path: 'web.go' })],
+    });
+    await arrive('api');
+    await userEvent.click(await screen.findByRole('button', { name: /1 open comment/ }));
+    await userEvent.click(screen.getByTitle('web/web.go'));
+    rerender(<ChangesView sessionId="s1" focus={{ path: '/work/lib/lib.go', nonce: 1 }} />);
+    await arrive('lib');
+    await waitFor(() => expect(row('lib')).toHaveAttribute('aria-current', 'true'));
+    await arrive('web');
+    expect(row('lib')).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('opens a newer comment in place of a link whose folder still loads', async () => {
+    const { arrive } = show([folder('api', 1), folder('web', 2), folder('lib', 3)], {
+      threads: [thread({ root: '/work/web', path: 'web.go' })],
+      focus: { path: '/work/lib/lib.go', nonce: 1 },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: /1 open comment/ }));
+    await userEvent.click(screen.getByTitle('web/web.go'));
+    await arrive('web');
+    await waitFor(() => expect(row('web')).toHaveAttribute('aria-current', 'true'));
+    await arrive('lib');
+    expect(row('web')).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('opens the folder or the comment that the owner picked last, whichever loads first', async () => {
+    const all = ['api', 'web', 'lib', 'docs'].map((name, index) => folder(name, index + 1));
+    const { arrive } = show(all, { threads: [thread({ root: '/work/web', path: 'web.go' })] });
+    await arrive('api');
+    await userEvent.click(await screen.findByRole('button', { name: /1 open comment/ }));
+    await userEvent.click(screen.getByTitle('web/web.go'));
+    await userEvent.click(await heading('lib'));
+    await arrive('web');
+    expect(row('api')).toHaveAttribute('aria-current', 'true');
+    await arrive('lib');
+    await waitFor(() => expect(row('lib')).toHaveAttribute('aria-current', 'true'));
+    await userEvent.click(await heading('docs'));
+    await userEvent.click(screen.getByTitle('web/web.go'));
+    await waitFor(() => expect(row('web')).toHaveAttribute('aria-current', 'true'));
+    await arrive('docs');
+    expect(row('web')).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('leaves the file that the owner picked after a link whose folder still loads', async () => {
+    const two = [changeFile({ path: 'api.go' }), changeFile({ path: 'other.go' })];
+    const { arrive } = show([folder('api', 1, { changes: [change(two)] }), folder('web', 2)], {
+      focus: { path: '/work/web/web.go', nonce: 1 },
+    });
+    await heading('api');
+    await arrive('api');
+    await userEvent.click(await screen.findByRole('button', { name: /^other\.go/ }));
+    await arrive('web');
+    expect(row('other')).toHaveAttribute('aria-current', 'true');
+  });
+
+  it.each([
+    ['a click', (button: HTMLElement) => userEvent.click(button)],
+    [
+      'Enter',
+      (button: HTMLElement) => {
+        button.focus();
+        return userEvent.keyboard('{Enter}');
+      },
+    ],
+  ])('opens a folder first after %s on its line, without any pull request', async (how, act) => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const { asked, arrive } = show(names.map((name) => folder(name, 0, { pullRequest: null })));
+    await act(await screen.findByRole('button', { name: /^f\s*· f$/ }));
+    await arrive('a');
+    expect(asked).toEqual(['a', 'b', 'c', 'd', 'f']);
+    await arrive('f');
+    await waitFor(() => expect(row('f')).toHaveAttribute('aria-current', 'true'));
+    if (how === 'Enter') expect(row('f')).toHaveFocus();
+  });
+
   it('keeps the files of a folder on screen while a change reloads it', async () => {
     const before = [folder('api', 1), folder('web', 2)];
     const { change: update } = show(before, { held: false });
@@ -295,18 +373,38 @@ describe('ChangesView, one folder at a time', () => {
     expect(folders()).toEqual(['api', 'open', 'last', 'done', 'old']);
   });
 
+  it('moves branches that landed one time when a change reloads every folder', async () => {
+    const none = { pullRequest: null, isGit: true };
+    const before = [folder('api', 1), ...['b', 'c', 'd'].map((name) => folder(name, 0, none))];
+    const { arrive, hold, change: update } = show(before, { held: false });
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    hold('api', 'b', 'c', 'd');
+    update(
+      before.map((item) =>
+        ['b', 'c'].includes(item.name)
+          ? { ...item, changes: item.changes.map((group) => ({ ...group, kind: 'landed' })) }
+          : item,
+      ),
+    );
+    await arrive('b');
+    await arrive('d');
+    await arrive('api');
+    expect(folders()).toEqual(['api', 'b', 'c', 'd']);
+    await arrive('c');
+    await waitFor(() => expect(folders()).toEqual(['api', 'd', 'b', 'c']));
+  });
+
   it('reloads a section that the owner opened after it loaded before the closed ones', async () => {
     const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
     const all = names.map((name, index) => folder(name, index + 1));
-    const { asked, arrive, hold, change: update } = show(all, { held: false });
+    const { asked, hold, change: update } = show(all, { held: false });
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
     await waitFor(() => expect(asked).toHaveLength(7));
     await userEvent.click(await screen.findByRole('button', { name: 'Unfold PR g' }));
     hold();
     update(all);
     await waitFor(() => expect(asked).toHaveLength(11));
-    await arrive('a');
-    expect(asked.at(-1)).toBe('g');
+    expect(asked.slice(7)).toEqual(['g', 'a', 'b', 'c']);
   });
 
   it('reloads only the folder that a change names', async () => {
