@@ -1,6 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { slashed } from '../../../../test/platform.ts';
+import { withFirstOnPath, writeProgram } from '../../test/fake-program.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import { containedBranches, type OpenFolder } from './contained-branches.ts';
 
@@ -29,7 +32,23 @@ function setup() {
     git(mirror, 'update-ref', 'refs/remotes/origin/main', commit);
     return mirrors;
   };
-  return { dir, add, pullRequest, fetchedMain };
+  /**
+   * A folder for the front of PATH with a git that first fast-forwards the worktree `root` to
+   * `branch` when it compares the commits of the folders.
+   */
+  const gitThatMoves = (root: string, branch: string) => {
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const bin = join(home, 'moving-git');
+    mkdirSync(bin);
+    const move = `'${real}' -C '${slashed(root)}' merge -q --ff-only ${branch} >/dev/null`;
+    writeProgram(
+      bin,
+      'git',
+      `for arg; do [ "$arg" = --independent ] && ${move}; done\nexec '${real}' "$@"`,
+    );
+    return bin;
+  };
+  return { dir, git, add, pullRequest, fetchedMain, gitThatMoves };
 }
 
 describe('containedBranches', () => {
@@ -123,6 +142,23 @@ describe('containedBranches', () => {
     const whole = add('whole', 'middle', 1, pullRequest());
     expect(await containedBranches([part, middle, whole], fetchedMain('middle'))).toEqual(
       new Map([[part.root, middle.root]]),
+    );
+  });
+
+  it('compares the commits that it read first when a branch moves', async () => {
+    const { git, add, gitThatMoves } = setup();
+    const part = add('part');
+    const middle = add('middle', 'part');
+    const whole = add('whole', 'middle');
+    const contained = await withFirstOnPath(gitThatMoves(part.root, 'middle'), () =>
+      containedBranches([part, middle, whole]),
+    );
+    expect(git(part.root, 'rev-parse', 'part')).toBe(git(part.root, 'rev-parse', 'middle'));
+    expect(contained).toEqual(
+      new Map([
+        [part.root, whole.root],
+        [middle.root, whole.root],
+      ]),
     );
   });
 

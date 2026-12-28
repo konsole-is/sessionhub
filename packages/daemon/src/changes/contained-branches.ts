@@ -106,14 +106,18 @@ async function containedHere(
     const refs = await tryGit(root, [
       'for-each-ref',
       `--contains=${folder.head}`,
-      '--format=%(refname)',
+      '--format=%(refname) %(objectname)',
       'refs/heads',
       baseRef,
     ]);
-    const holders = new Set(refs?.split('\n'));
+    const holders = new Map(
+      refs?.split('\n').map((line) => line.split(' ') as [ref: string, commit: string]),
+    );
     if (holders.has(baseRef)) return;
     const holding = candidates.filter(
-      (other) => other !== folder && holders.has(`refs/heads/${other.branch}`),
+      // A branch can move after its head was read. Without this comparison, two folders could
+      // each contain the other one.
+      (other) => other !== folder && holders.get(`refs/heads/${other.branch}`) === other.head,
     );
     holding.sort((a, b) => Number(b.hasPullRequest) - Number(a.hasPullRequest));
     let container: FolderAt | undefined;
