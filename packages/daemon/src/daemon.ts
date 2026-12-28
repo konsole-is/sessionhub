@@ -976,7 +976,11 @@ export class Daemon {
       ),
       'worktrees.remove': ({ sessionId, path }) =>
         this.worktrees.remove(this.sessions.get(sessionId), path),
-      'changes.get': ({ sessionId, mode }) => this.changes.view(this.sessions.get(sessionId), mode),
+      'changes.get': ({ sessionId, mode, roots }) => {
+        const session = this.sessions.get(sessionId);
+        if (roots && mode !== 'folders') return this.changes.folders(session, roots, mode);
+        return this.changes.view(session, mode);
+      },
       'changes.patch': ({ sessionId, root, path, version }) =>
         this.changes.patch(this.sessions.get(sessionId), root, path, version),
       'git.waiting': ({ keys }) =>

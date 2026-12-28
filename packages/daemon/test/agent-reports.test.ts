@@ -1634,10 +1634,13 @@ describe('hooks and reports of agents', () => {
 
   it('offers the Changes list and reads a selected patch from its version', async () => {
     const hello = await client.request('hello', { client: 'test' });
-    expect(hello.features).toContain('changes-summary');
+    expect(hello.features).toEqual(expect.arrayContaining(['changes-summary', 'changes-folders']));
     const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
     writeFileSync(join(repo, 'notes.md'), '# Notes\n');
-    const view = await client.request('changes.get', { sessionId, mode: 'summary' });
+    const list = await client.request('changes.get', { sessionId, mode: 'folders' });
+    expect(list.workspaces).toMatchObject([{ filesPending: true, diff: [] }]);
+    const roots = [list.workspaces[0]!.root];
+    const view = await client.request('changes.get', { sessionId, mode: 'summary', roots });
     const workspace = view.workspaces[0]!;
     const summary = workspace.diff.find((file) => file.path === 'notes.md')!;
     expect(summary).toMatchObject({ additions: 1, hunks: [], patchVersion: expect.any(String) });

@@ -37,6 +37,11 @@
   cursor: pointer;
 }
 
+.skeletonFile {
+  max-width: 720px;
+  padding: var(--space-4) var(--space-5);
+}
+
 /* Navigation */
 
 .nav {

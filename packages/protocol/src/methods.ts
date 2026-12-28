@@ -273,9 +273,18 @@ export interface Methods {
     params: { sessionId: string; filter: ActivityFilter; before?: Pick<Activity, 'at' | 'id'> };
     result: ActivityPage;
   };
-  /** Omit mode for all patches. Request details if any summary has detailsPending. */
+  /**
+   * Omit mode for all patches. Request details if any summary has detailsPending. The mode
+   * folders lists the folders without a look at their files: each one with filesPending needs a
+   * summary. `roots` limits a summary or the details to those folders, without the threads. A
+   * root that is not a folder of the session rejects with invalid.
+   */
   'changes.get': {
-    params: { sessionId: string; mode?: 'summary' | 'details' };
+    params: {
+      sessionId: string;
+      mode?: 'folders' | 'summary' | 'details';
+      roots?: string[];
+    };
     result: ChangesView;
   };
   /** Rejects with outdated if the file no longer matches the summary. */
