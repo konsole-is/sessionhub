@@ -275,12 +275,11 @@ describe('hooks and reports of agents', () => {
       await client.request('sessions.list', {});
     };
     await change({ state: 'needs_you', attentionKind: 'review', attention: 'New comment' });
-    await change({ attentionKind: 'overdue', attention: 'Waited an hour' });
-    await change({ title: 'Renamed' });
     await change({ attentionKind: 'question', attention: 'Push?' });
+    await change({ title: 'Renamed' });
     await change({ state: 'working', attention: null });
     await change({ state: 'needs_you', attentionKind: 'question', attention: 'Push?' });
-    expect(prompts).toEqual(['Waited an hour', 'Push?', 'Push?']);
+    expect(prompts).toEqual(['Push?', 'Push?']);
   });
 
   it('does not replay a prompt that arrived with notifications disabled', async () => {
@@ -575,7 +574,7 @@ describe('hooks and reports of agents', () => {
       };
       await review(1, 'Check the timeout.');
       expect(output()).not.toContain('[sessionhub checks');
-      expect(daemon.reviews.ciRunning(session.id)).toBe(true);
+      expect(daemon.store.ciResult('github:acme/widgets#5')).toBeNull();
       const finish = async () => {
         read.detail.checks[1]!.state = 'passed';
         await refresh();
@@ -1366,30 +1365,6 @@ describe('hooks and reports of agents', () => {
         attentionKind: null,
       });
       expect((await shown(session.id)).attentionKind).toBe('startup');
-    });
-
-    it('alerts once about a start while a wait is overdue, and keeps the reminder', async () => {
-      const alerts: SessionAlert[] = [];
-      client.on('session.alert', (alert) => alerts.push(alert));
-      const session = await start(fakeClaude(home));
-      const overdue = {
-        state: 'needs_you',
-        attention: 'Waited an hour on CI',
-        attentionKind: 'overdue',
-      } as const;
-      daemon.store.updateSession(session.id, overdue);
-      daemon.notifier.changed('sessions');
-      await timeRunsOut(session.id);
-      expect(await shown(session.id)).toMatchObject(overdue);
-      await vi.waitFor(() => expect(alerts).toHaveLength(2));
-      const passes = vi.spyOn(daemon.sessions, 'overdueStarts');
-      daemon.notifier.changed('sessions');
-      await vi.waitFor(() => expect(passes).toHaveBeenCalled());
-      await shown(session.id);
-      expect(alerts.map(({ body }) => body)).toEqual([
-        'Waited an hour on CI',
-        expect.stringContaining('trust prompt'),
-      ]);
     });
 
     it('alerts about the start, not about a dialog of the agent before it', async () => {
