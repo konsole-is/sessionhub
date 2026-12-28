@@ -689,14 +689,14 @@ describe('worktrees of archived sessions', () => {
       daemon.store.updateSession(owner.id, { createdWorktree: created });
       await daemon.sessions.stop(owner.id);
       const caller = await daemon.sessions.create({ cwd: repo });
+      const archived = daemon.sessions.archive(owner.id, 'archive');
+      await cleanup.started;
       const start = daemon.sessions.create(
         { cwd: created.path, warnIfWorktreeInUse: true },
         'agent',
         { siblingOf: caller.id },
       );
-      const archived = daemon.sessions.archive(owner.id, 'archive');
       try {
-        await cleanup.started;
         await expectBlocked(start, cleanup.waiting);
         daemon.store.updateSession(caller.id, { workspaces: [created.path] });
       } finally {
