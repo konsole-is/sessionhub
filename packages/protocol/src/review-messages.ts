@@ -169,6 +169,45 @@ export interface FollowUp {
 /** The most characters of a message, so that the input box of an agent takes it whole. */
 const FOLLOW_LIMIT = 8000;
 
+/** How much of the conversations a message shows. */
+interface Cut {
+  /** The most characters of a comment. */
+  most: number;
+  /** The most comments of a concern. */
+  talk: number;
+  /** The most events, concerns and new comments, each. */
+  rows: number;
+}
+
+/** The most first. A message uses the first one that fits. */
+const CUTS: Cut[] = [
+  ...[4000, 1000, 300, 80].map((most) => ({ most, talk: Infinity, rows: Infinity })),
+  { most: 80, talk: 2, rows: Infinity },
+  { most: 80, talk: 0, rows: Infinity },
+  { most: 80, talk: 0, rows: 30 },
+  { most: 80, talk: 0, rows: 10 },
+];
+
+/** The lines of the first `most` of `items`, and the line that `rest` gives for the others. */
+function limited<T>(
+  items: T[],
+  most: number,
+  lines: (item: T) => string[],
+  rest: (count: number) => string,
+): string[] {
+  const left = items.length - most;
+  return [...items.slice(0, most).flatMap(lines), ...(left > 0 ? [rest(left)] : [])];
+}
+
+/** The start and the end of the conversation `talk`, as `cut` allows. */
+function conversation(talk: FollowedConcern['comments'], cut: Cut): string[] {
+  const left = talk.length - cut.talk;
+  if (left <= 0) return talk.map((comment) => quoted(comment, cut.most));
+  const shown = cut.talk === 0 ? [] : [talk[0]!, ...talk.slice(1 - cut.talk)];
+  const more = left === 1 ? '1 more comment, read it' : `${left} more comments, read them`;
+  return [...shown.map((comment) => quoted(comment, cut.most)), `  (${more} on the host)`];
+}
+
 function quoted({ author, body }: { author: string; body: string }, most: number): string {
   const text =
     body.length > most ? `${body.slice(0, most)}… (cut, read the rest on the host)` : body;
@@ -177,16 +216,21 @@ function quoted({ author, body }: { author: string; body: string }, most: number
 
 /**
  * The message that asks the review session to assess what changed after the owner's review. It
- * ends with the owner's `instructions`, unless they are blank. It cuts long comments when they
- * do not all fit in one message.
+ * ends with the owner's `instructions` in full, unless they are blank. When the rest does not fit
+ * in one message, it says what it left out and where to read it.
  */
 export function reviewFollowMessage(follow: FollowUp, instructions: string): string {
   const { pullRequest: pr, events, head, base, newHead, sameChanges, concerns, comments } = follow;
   const own = instructions.trim();
-  const write = (most: number) =>
+  const write = (cut: Cut) =>
     [
       `${reference(pr)} The pull request changed after the owner's review:`,
-      ...events.map((event) => `- ${event}`),
+      ...limited(
+        events,
+        cut.rows,
+        (event) => [`- ${event}`],
+        (count) => `- and ${count} more changes. Read the pull request on the host.`,
+      ),
       ...(sameChanges
         ? ['The pull request itself changes the same as at the last review of the owner.']
         : []),
@@ -198,16 +242,27 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
       ...(concerns.length > 0
         ? ['It needs one decision for each of these concerns:']
         : ['The owner has no open concern.']),
-      ...concerns.flatMap(({ id, place, state, earlier, comments: talk }) => [
-        '',
-        `${id} · ${place} · ${state}${earlier ? ` · your last decision: ${earlier}` : ''}`,
-        ...talk.map((comment) => quoted(comment, most)),
-      ]),
+      ...limited(
+        concerns,
+        cut.rows,
+        ({ id, place, state, earlier, comments: talk }) => [
+          '',
+          `${id} · ${place} · ${state}${earlier ? ` · your last decision: ${earlier}` : ''}`,
+          ...conversation(talk, cut),
+        ],
+        (count) =>
+          `\nand ${count} more concerns. Call assess_review without them, and its answer names each one.`,
+      ),
       ...(comments.length > 0
         ? [
             '',
             'New comments of the author on the whole pull request:',
-            ...comments.map((comment) => quoted(comment, most)),
+            ...limited(
+              comments,
+              cut.rows,
+              (comment) => [quoted(comment, cut.most)],
+              (count) => `  and ${count} more. Read them on the host.`,
+            ),
           ]
         : []),
       '',
@@ -221,6 +276,10 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
         : []),
       ...(own ? ['', "The owner's instructions:", own] : []),
     ].join('\n');
-  const whole = [4000, 1000, 300].map(write).find((text) => text.length <= FOLLOW_LIMIT);
-  return whole ?? write(80);
+  let text = '';
+  for (const cut of CUTS) {
+    text = write(cut);
+    if (text.length <= FOLLOW_LIMIT) break;
+  }
+  return text;
 }

@@ -3,11 +3,14 @@ import { concernThreads } from './concerns.ts';
 import {
   commentKey,
   keyedComment,
+  lastOwn,
+  lastReviewAt,
   NO_ANSWER,
   sameState,
   stateOfThread,
   type Heard,
 } from './following.ts';
+import { shownAt } from './new-comments.ts';
 
 /** Something on the pull request that the agent must assess. */
 export type FollowEvent =
@@ -24,14 +27,14 @@ export type FollowEvent =
 export function heardOf(review: ReviewRecord): Heard {
   const { hostData, head, base, baseRefName, author } = review;
   const { viewer, comments, reviews, sentReviews, reviewRequest } = hostData;
-  const states = concernThreads(review).map(
-    (thread) => [thread.id, stateOfThread(thread, viewer!)] as const,
-  );
+  const threads = concernThreads(review);
+  const states = threads.map((thread) => [thread.id, stateOfThread(thread, viewer!)] as const);
   return {
     head,
     base,
     baseRefName,
     threads: Object.fromEntries(states.filter(([, state]) => !sameState(state, NO_ANSWER))),
+    own: Object.fromEntries(threads.map((thread) => [thread.id, lastOwn(thread, viewer!)!.id])),
     comments:
       author === viewer
         ? []
@@ -41,17 +44,36 @@ export function heardOf(review: ReviewRecord): Heard {
   };
 }
 
+/** What the agent knows about `review` before the first message: all from before the last review. */
+export function heardAtReview(review: ReviewRecord): Heard {
+  const now = heardOf(review);
+  const { comments, reviews, sentReviews, reviewRequest } = review.hostData;
+  const at = lastReviewAt(review);
+  const later = [
+    ...comments.filter((comment) => shownAt(comment) > at),
+    ...reviews.filter(({ submittedAt }) => submittedAt > at),
+  ].map(commentKey);
+  const last = sentReviews.find(({ submittedAt }) => submittedAt === at);
+  return {
+    ...now,
+    head: review.reviewedHead ?? now.head,
+    threads: {},
+    comments: now.comments.filter((key) => !later.includes(key)),
+    dismissed: now.dismissed.filter((id) => id !== last?.id),
+    request: reviewRequest && reviewRequest.at > at ? null : now.request,
+  };
+}
+
 /**
  * What changed for the agent since it heard `before`. Null in place of `before` starts to follow
- * the pull request: there is one event when someone answered already, or when the commit of the
- * review is not the pinned head.
+ * the pull request: the events are the ones since the owner's last review, after one that says so.
  */
 export function reviewEvents(before: Heard | null, review: ReviewRecord): FollowEvent[] {
+  if (before === null) {
+    const since = reviewEvents(heardAtReview(review), review);
+    return since.length > 0 ? [{ kind: 'first' }, ...since] : [];
+  }
   const now = heardOf(review);
-  if (before === null)
-    return Object.keys(now.threads).length > 0 || review.reviewedHead !== review.head
-      ? [{ kind: 'first' }]
-      : [];
   const events: FollowEvent[] = [];
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
   // A push moves the merge base too. Alone, it moves only with the base branch.
@@ -67,10 +89,9 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
       events.push({ kind: 'answered', threadId: id });
     else if (is.replies.some((key) => !was.replies.includes(key)))
       events.push({ kind: 'edited', threadId: id });
-    const mark = review.concernMarks[id];
     const byOwner = is.resolved
       ? resolvedBy === review.hostData.viewer
-      : mark !== undefined && !mark.resolved;
+      : review.concernMarks[id]?.reopened;
     if (was.resolved !== is.resolved && !byOwner)
       events.push({ kind: is.resolved ? 'resolved' : 'reopened', threadId: id });
   }

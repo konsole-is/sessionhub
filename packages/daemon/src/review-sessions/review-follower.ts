@@ -19,17 +19,17 @@ import {
   byOthers,
   isFollowed,
   keyedComment,
-  lastOwn,
   NO_ANSWER,
   published,
   sameState,
   stateOfThread,
   type ConcernAssessment,
   type Following,
+  type Heard,
 } from './following.ts';
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
-import { heardOf, reviewEvents, type FollowEvent } from './review-events.ts';
+import { heardAtReview, heardOf, reviewEvents, type FollowEvent } from './review-events.ts';
 import { pullRequestOf, type ReviewSessionService } from './review-session-service.ts';
 
 /** How long no other push must arrive before the agent hears of one. */
@@ -98,13 +98,14 @@ export class ReviewFollower {
     const { sessions } = this.deps;
     if (!this.openReview(sessionId)) return;
     await sessions.refreshAgents();
+    // Two reads of one pull request can end at the same time.
     if (this.telling.has(sessionId)) return;
-    const review = await this.withDueEvents(sessionId);
-    if (!review) return;
-    const purpose = isFollowed(review) ? FOLLOW_PURPOSE : NEW_HEAD_PURPOSE;
-    if (!sessions.takesMessage(sessionId, purpose)) return;
     this.telling.add(sessionId);
     try {
+      const review = await this.withDueEvents(sessionId);
+      if (!review) return;
+      const purpose = isFollowed(review) ? FOLLOW_PURPOSE : NEW_HEAD_PURPOSE;
+      if (!sessions.takesMessage(sessionId, purpose)) return;
       const message = await this.message(review);
       const { head, base, baseRefName } = review;
       const sent = await sessions.deliverToAgent(sessionId, message, {
@@ -143,18 +144,22 @@ export class ReviewFollower {
     const events = reviewEvents(following.heard, review);
     const now = Date.now();
     if (events.length === 0) {
-      if (following.heard === null) this.update(sessionId, { heard: heardOf(review) });
+      const { heard, owedSince } = following;
+      const now = heardOf(review);
+      if (heard === null) this.update(sessionId, { heard: now });
+      // The owner resolved or reopened a thread, so the opposite is news again.
+      else if (owedSince === null && JSON.stringify(heard.threads) !== JSON.stringify(now.threads))
+        this.update(sessionId, { heard: { ...heard, threads: now.threads } });
       return null;
     }
     // The events of the time that the agent works on an answer go out together after it.
     if (following.askedAt !== null && now - following.askedAt < ASSESS_MS) return null;
     if (following.owedSince === null) this.update(sessionId, { owedSince: now, askedAt: null });
-    const onlyPush = events.every(({ kind }) => kind === 'head');
+    const onlyPush = events.every(({ kind }) => kind === 'head' || kind === 'first');
     if (onlyPush && now - following.headAt < PUSH_QUIET_MS) {
-      const { base, head } = following.heard!;
-      const changed = await pinnedDiffChanges(review.mainCheckout, { base, head }, review).catch(
-        () => null,
-      );
+      const changed = following.heard
+        ? await changesSince(following.heard, review)
+        : await changesSinceReview(review);
       if (changed?.size !== 0) return null;
     }
     return this.openReview(sessionId);
@@ -169,18 +174,10 @@ export class ReviewFollower {
   }
 
   private async message(review: ReviewRecord): Promise<string> {
-    const { notifiedHead, head, base, following, mainCheckout } = review;
+    const { notifiedHead, head, base, following } = review;
     const pullRequest = pullRequestOf(review);
     if (!isFollowed(review)) return reviewNewHeadMessage(pullRequest, notifiedHead, head);
-    const reviewedBase = await reviewedBaseOf(review);
-    const changed =
-      reviewedBase === null
-        ? null
-        : await pinnedDiffChanges(
-            mainCheckout,
-            { base: reviewedBase, head: review.reviewedHead! },
-            review,
-          ).catch(() => null);
+    const changed = await changesSinceReview(review);
     const events = reviewEvents(following.heard, review);
     const fresh = new Set(events.flatMap((event) => (event.kind === 'comment' ? event.id : [])));
     return reviewFollowMessage(
@@ -232,7 +229,7 @@ export class ReviewFollower {
           `The owner has no concern ${unknown.join(', ')}. The open ones are: ${open.map(({ id }) => id).join(', ') || 'none'}.`,
           'invalid',
         );
-      const heard = following.heard ?? heardOf(review);
+      const heard = following.heard ?? heardAtReview(review);
       const viewer = hostData.viewer!;
       // The next message tells the agent of a concern that changed since this one.
       const missing = open.filter((thread) => {
@@ -255,16 +252,15 @@ export class ReviewFollower {
       const concerns = { ...following.concerns };
       for (const thread of decided) {
         const { decision, note, author_asks, fix, suggested_reply } = decisions.get(thread.id)!;
-        const own = lastOwn(thread, viewer);
         concerns[thread.id] = {
           decision,
           note,
           authorAsks: author_asks,
           ...(fix ? { fix: concernFix(fix) } : {}),
           ...(suggested_reply ? { suggestedReply: suggested_reply } : {}),
-          // An answer that arrived after the message still waits for an assessment.
+          // The agent did not see what anyone wrote after the message.
           ...(heard.threads[thread.id] ?? NO_ANSWER),
-          own: own?.id ?? null,
+          own: heard.own[thread.id] ?? null,
           code: following.code,
           at,
         };
@@ -363,6 +359,16 @@ export class ReviewFollower {
     if (before !== undefined && before !== shows)
       this.deps.notifier.changed('reviews', review.sessionId);
   }
+}
+
+/** The files that the pull request changes in another way than at `then`, or null without an answer. */
+const changesSince = (then: Pick<Heard, 'base' | 'head'>, review: ReviewRecord) =>
+  pinnedDiffChanges(review.mainCheckout, then, review).catch(() => null);
+
+/** `changesSince` the owner's last review. */
+async function changesSinceReview(review: ReviewRecord) {
+  const base = await reviewedBaseOf(review);
+  return base === null ? null : changesSince({ base, head: review.reviewedHead! }, review);
 }
 
 const concernFix = ({

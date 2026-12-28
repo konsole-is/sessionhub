@@ -24,6 +24,8 @@ export interface Heard {
   baseRefName: string;
   /** The threads of the owner that someone answered or resolved, by id. */
   threads: Record<string, ThreadState>;
+  /** The id of the newest comment of the owner in each of their threads, by the id of the thread. */
+  own: Record<string, string>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
   comments: string[];
   /** The reviews of the owner that are dismissed, by id. */
@@ -40,7 +42,7 @@ export interface ConcernAssessment extends ThreadState {
   suggestedReply?: string;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
-  /** The newest comment of the owner then. */
+  /** The newest comment of the owner that the agent knew. */
   own: string | null;
   /** `Following.code` then. */
   code: string;
@@ -143,6 +145,11 @@ export const sameState = (a: ThreadState, b: ThreadState) =>
   a.replies.length === b.replies.length &&
   a.replies.every((key, index) => key === b.replies[index]);
 
+/** Whether `found` is about `thread` as it is now, for the owner `viewer`. */
+export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
+  sameState(found, stateOfThread(thread, viewer)) &&
+  found.own === (lastOwn(thread, viewer)?.id ?? null);
+
 /** Whether the agent assesses each change of the pull request: from the owner's first review on. */
 export const isFollowed = ({ reviewedHead, endedAt }: ReviewRecord) =>
   reviewedHead !== null && endedAt === null;
@@ -172,7 +179,8 @@ export function authorDone(
   if (viewer === null || now - following.headAt < QUIET_MS) return false;
   return threads.every((thread) => {
     if (thread.resolved || concernMarks[thread.id]?.group === 'settled') return true;
-    if (following.concerns[thread.id]?.decision === 'settled') return true;
+    const found = following.concerns[thread.id];
+    if (found?.decision === 'settled' && isAbout(found, thread, viewer)) return true;
     return isAnswered(thread, viewer);
   });
 }

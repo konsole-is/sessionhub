@@ -136,11 +136,14 @@ export function ConcernsPage({
     );
   if (all.length === 0)
     return (
-      <p className={styles.dim}>
-        {view.host?.sentReviews.length
-          ? 'You raised no concern on a line of this pull request.'
-          : 'You did not send a review yet.'}
-      </p>
+      <div className={conversation.conversation}>
+        <Advice view={view} />
+        <p className={styles.dim}>
+          {view.host?.sentReviews.length
+            ? 'You raised no concern on a line of this pull request.'
+            : 'You did not send a review yet.'}
+        </p>
+      </div>
     );
   const onFilterKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const next = step(event, index, filters.length, 'ArrowLeft', 'ArrowRight');

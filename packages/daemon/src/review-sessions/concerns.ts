@@ -5,8 +5,8 @@ import {
   authorDone,
   awaitsAgent,
   byOthers,
+  isAbout,
   isFollowed,
-  lastOwn,
   newAnswers,
   published,
   sameState,
@@ -23,6 +23,8 @@ export interface ConcernMark {
   at: number;
   /** `Following.code` then. */
   code: string;
+  /** The owner reopened the thread from sessionhub, and nobody resolved it since. */
+  reopened?: true;
 }
 
 /** The marks of a review, by the id of the concern. */
@@ -81,8 +83,8 @@ export const isConcern = (thread: HostReviewThread, viewer: string | null) =>
 
 /**
  * The marks of a review whose host threads become `threads`. A mark of a resolved thread goes when
- * someone reopened it. A thread that someone else resolved gets one when the owner answered in it
- * on the host since the stored threads.
+ * someone reopened it, and `reopened` goes when someone resolved it. A thread that someone else
+ * resolved gets a mark when the owner answered in it on the host since the stored threads.
  */
 export function marksAfterRead(
   review: Pick<ReviewRecord, 'hostData' | 'hostThreads' | 'concernMarks' | 'following'>,
@@ -99,6 +101,10 @@ export function marksAfterRead(
     const isOther = resolvedBy !== undefined && resolvedBy !== thread.resolvedBy;
     const reopened = !thread.resolved || (before?.resolved && isOther);
     if (reopened && marks[thread.id]?.resolved) delete marks[thread.id];
+    if (thread.resolved && !before?.resolved && marks[thread.id]?.reopened) {
+      const { reopened: _, ...mark } = marks[thread.id]!;
+      marks[thread.id] = mark;
+    }
     if (reopened || !before?.resolved || !isConcern(thread, viewer)) continue;
     const mark = marks[thread.id];
     if (mark && holds(mark, thread, viewer)) continue;
@@ -158,7 +164,7 @@ export function concernsOf(
       const group = newer ? assessedGroup(newer, done) : 'waiting';
       return { ...concern, group: closed && !newer ? 'settled' : group, checking: true };
     }
-    if (newer && sameThread && newer.own === (lastOwn(thread, viewer)?.id ?? null)) {
+    if (newer && isAbout(newer, thread, viewer)) {
       const { note, at, fix, suggestedReply } = newer;
       const group = assessedGroup(newer, done);
       return {

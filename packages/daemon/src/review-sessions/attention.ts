@@ -9,8 +9,9 @@ import {
   lastOwn,
   lastReviewAt,
   stateOfThread,
+  type Assessment,
 } from './following.ts';
-import { newComments, type NewComment } from './new-comments.ts';
+import { newComments, shownAt, type NewComment } from './new-comments.ts';
 
 /** What the owner must do, in the words of the app. */
 export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
@@ -32,6 +33,27 @@ export function awaitsAssessment(comment: NewComment, review: ReviewRecord): boo
   );
 }
 
+/** Whether the owner answered since `assessment` what the agent asked them there. */
+function ownerAnswered(review: ReviewRecord, { at, authorAsks }: Assessment): boolean {
+  const { hostData, following, concernMarks } = review;
+  const viewer = hostData.viewer!;
+  if (hostData.comments.some((each) => each.author.login === viewer && shownAt(each) > at))
+    return true;
+  const asked = concernThreads(review).filter(({ id }) => {
+    const found = following.concerns[id];
+    return found?.at === at && found.decision === 'ask_owner';
+  });
+  return (
+    !authorAsks &&
+    asked.length > 0 &&
+    asked.every(
+      (thread) =>
+        (concernMarks[thread.id]?.at ?? 0) > at ||
+        lastOwn(thread, viewer)?.id !== following.concerns[thread.id]!.own,
+    )
+  );
+}
+
 /** What the owner must do about the whole pull request, or null while the author has to act. */
 export function adviceOf(review: ReviewRecord, now: number): ReviewAdvice | null {
   const { following, isOwn, head, base, baseRefName } = review;
@@ -49,6 +71,8 @@ export function adviceOf(review: ReviewRecord, now: number): ReviewAdvice | null
       assessment.baseRefName === baseRefName &&
       following.owedSince === null;
     if (isOwn || approved || !current) return null;
+  } else if (outcome === 'ask_owner' && ownerAnswered(review, assessment)) {
+    return null;
   } else if (
     !(outcome === 'ask_owner' && assessment.authorAsks) &&
     !authorDone(review, concernThreads(review), now)
@@ -126,7 +150,8 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
         }
       : {
           title: `${label}: ${threads.length} concerns need you`,
-          body: firstLine(following.assessment!.reason),
+          // A new review of the owner clears the assessment, but not what it says on a concern.
+          body: firstLine(following.assessment?.reason ?? following.concerns[first!.id]!.note),
         }),
   };
 }
