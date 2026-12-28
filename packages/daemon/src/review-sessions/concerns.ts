@@ -110,6 +110,7 @@ export function marksAfterRead(
   for (const thread of threads) {
     const before = stored.get(thread.id);
     if (!before?.resolved || !thread.resolved || !isConcern(thread, viewer)) continue;
+    if (before.resolvedBy !== thread.resolvedBy) continue;
     const mark = marks[thread.id];
     if (mark && holds(mark, thread, viewer)) continue;
     if (plainGroup(thread, viewer, mark) !== 'needs_you') continue;
