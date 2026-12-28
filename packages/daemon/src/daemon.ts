@@ -82,7 +82,13 @@ import { geminiAvailability, geminiSearchPath, geminiSetup } from './install/gem
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
-import { changesChanged, gitChanged, Notifier, overviewChanged } from './notifier.ts';
+import {
+  changesChanged,
+  gitChanged,
+  Notifier,
+  overviewChanged,
+  reviewedChanged,
+} from './notifier.ts';
 import { readProcesses, type ProcessRow } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
@@ -764,7 +770,7 @@ export class Daemon {
         return;
       }
     }
-    const { saved, needsIdle } = recoverGeminiReplies(
+    const { saved, needsIdle, answeredPrivate } = recoverGeminiReplies(
       this.store,
       session,
       idle && typeof trigger !== 'number',
@@ -772,6 +778,7 @@ export class Daemon {
       typeof trigger === 'number' ? trigger : undefined,
       maxBytes,
     );
+    for (const threadId of answeredPrivate) this.threads.privateReplyRecovered(threadId);
     if (needsIdle) this.pendingGeminiReplies.set(id, snapshot);
     else this.pendingGeminiReplies.delete(id);
     if (saved) {
@@ -820,6 +827,8 @@ export class Daemon {
       if (!gemini) return null;
       const { session } = gemini;
       if (event.event !== 'Stop') {
+        if (gemini.turn?.prompt?.at === event.at)
+          this.threads.promptStarted(session.id, gemini.turn.prompt.text);
         await this.seeMainCheckout(session, arrivedAt);
         if (!gemini.takeInstructions()) return null;
         return injectGeminiInstructions(
@@ -831,6 +840,7 @@ export class Daemon {
         return null;
       }
       if (!gemini.turn) {
+        this.threads.turnEnded(session.id);
         this.projects.discussionEnded(session.id);
         this.reviewSessions.turnEnded(session.id, true);
         this.checkoutWatch.turnEnded(session.id);
@@ -950,6 +960,7 @@ export class Daemon {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
+        this.threads.turnEnded(session.id);
         return null;
       }
       if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
@@ -1055,17 +1066,23 @@ export class Daemon {
         this.toolTurns.set(session.id, turn);
       }
     }
-    if (session && event.event === 'UserPromptSubmit')
+    if (session && event.event === 'UserPromptSubmit') {
       this.reviewSessions.promptStarted(session.id, event.payload.prompt);
+      this.threads.promptStarted(session.id, event.payload.prompt);
+    }
     if (
       session &&
       (event.event === 'Interrupt' ||
         event.event === 'SessionEnd' ||
         (event.event === 'SessionStart' && event.payload.source !== 'compact'))
-    )
+    ) {
       this.reviewSessions.turnEnded(session.id, true);
-    if (session && spooled && event.event === 'Stop')
+      this.threads.turnEnded(session.id);
+    }
+    if (session && spooled && event.event === 'Stop') {
       this.reviewSessions.turnEnded(session.id, false);
+      this.threads.turnEnded(session.id);
+    }
     if (spooled && session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
       this.mcp.clearArtifactFollowUp(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
@@ -1188,7 +1205,11 @@ export class Daemon {
       ),
       'worktrees.remove': ({ sessionId, path }) =>
         this.worktrees.remove(this.sessions.get(sessionId), path),
-      'changes.get': ({ sessionId, mode }) => this.changes.view(this.sessions.get(sessionId), mode),
+      'changes.get': ({ sessionId, mode, roots }) => {
+        const session = this.sessions.get(sessionId);
+        if (roots && mode !== 'folders') return this.changes.folders(session, roots, mode);
+        return this.changes.view(session, mode);
+      },
       'changes.patch': ({ sessionId, root, path, version }) =>
         this.changes.patch(this.sessions.get(sessionId), root, path, version),
       'git.waiting': ({ keys }) =>
@@ -1260,7 +1281,7 @@ export class Daemon {
       ),
       'files.setReviewed': async (params) => {
         await this.reviewSessions.setReviewed(params);
-        changesChanged(this.notifier, this.store, params.sessionId);
+        reviewedChanged(this.notifier, this.store, params.sessionId, params.root);
         return null;
       },
       'threads.create': (params) => this.threads.create(params),

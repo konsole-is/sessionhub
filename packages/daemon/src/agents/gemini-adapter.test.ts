@@ -5202,6 +5202,23 @@ it('restores a withdrawn answer across a large tool result when the canceled pro
   expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
 });
 
+it('returns a review discussion to the owner on cancellation until Gemini starts the tagged request again', async () => {
+  const a = await start();
+  await a.status('a');
+  const { text, threadId } = pendingGeminiComment(a.id, true, true);
+  const review = daemon.store.getThread(threadId)!.host!;
+  const key = daemon.reviews.keyOf(review.prUrl)!;
+  daemon.store.openDiscussion(key, review.threadId, 1, a.id);
+  const stopped = () => daemon.store.discussionWaits().get(key)?.get(review.threadId)?.stopped;
+  await hook('a', 'PreInvocation', { lastUserInput: text });
+  await stop('a', { terminationReason: 'USER_CANCELED' });
+  expect(stopped()).toBe(true);
+  await invoke('a');
+  expect(stopped()).toBe(true);
+  await hook('a', 'PreInvocation', { lastUserInput: text });
+  expect(stopped()).toBe(false);
+});
+
 it('recovers a private Gemini answer on the same transcript without a Stop hook', async () => {
   const config = await rpc.request('config.get', {});
   await rpc.request('config.set', {
@@ -5233,6 +5250,8 @@ it('recovers a private Gemini answer on the same transcript without a Stop hook'
       fix: false,
     });
     const request = thread.messages.find((m) => m.author === 'you')!;
+    const discussion = () => daemon.reviews.gitView(a.id).items.find((item) => item.url === url)!;
+    expect(discussion().withAgent).toMatchObject([{ id: 'IC_1' }]);
     await a.status('a', { agent_state: 'working' });
     expect(daemon.store.getMessage(request.id)?.privateReplyPending).toBe(true);
     await a.status('a');
@@ -5241,6 +5260,10 @@ it('recovers a private Gemini answer on the same transcript without a Stop hook'
       daemon.store.getThread(thread.id)!.messages.filter((m) => m.author === 'agent'),
     ).toMatchObject([{ body: 'Final answer.', requestId: request.id, privateReplyPending: false }]);
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+    expect(discussion().withAgent).toEqual([]);
+    expect(discussion().waiting).toContainEqual(expect.objectContaining({ id: 'IC_1' }));
+    await daemon.threads.agentReply(a.id, -request.id, 'All done.', true);
+    expect(daemon.store.hasDiscussion(daemon.reviews.keyOf(url)!, 'IC_1')).toBe(false);
     expect(host.writes).toEqual([]);
   } finally {
     deliver.mockRestore();

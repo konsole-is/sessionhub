@@ -425,6 +425,8 @@ const migrations: string[] = [
   // reads all comments to find what was posted in one thread.
   `CREATE INDEX messages_agent_posts ON messages (host_id) WHERE author = 'agent' AND posted = 1;
   CREATE INDEX threads_host_thread ON threads (json_extract(host_ref, '$.threadId'));`,
+  `ALTER TABLE host_discussions ADD COLUMN waits_for TEXT;
+  ALTER TABLE host_discussions ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE threads ADD COLUMN pending_fix TEXT;`,
   `ALTER TABLE threads RENAME COLUMN pending_fix TO pending_comment;
   ALTER TABLE messages ADD COLUMN pending_answer TEXT;`,

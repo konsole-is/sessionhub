@@ -417,7 +417,7 @@ describe('Store', () => {
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       PRAGMA user_version = ${version - 18};`);
+       PRAGMA user_version = ${version - 19};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -860,7 +860,7 @@ describe('Store projects', () => {
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       PRAGMA user_version = ${version - 19}`);
+       PRAGMA user_version = ${version - 20}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

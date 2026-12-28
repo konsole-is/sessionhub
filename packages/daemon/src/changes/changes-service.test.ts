@@ -548,6 +548,82 @@ describe('loading a Changes list before opening a file', () => {
     }
   });
 
+  it('counts no file again when a session with 5000 changed files loads a second time', async () => {
+    const { dir, git } = repo();
+    const paths = Array.from({ length: 5000 }, (_, i) => `edit-${i}.txt`);
+    for (const path of paths) writeFileSync(join(dir, path), 'before\n');
+    git('add', '.');
+    git('commit', '-qm', 'files');
+    git('switch', '-qc', 'feature');
+    for (const path of paths) writeFileSync(join(dir, path), 'after\n');
+    const { changes, session } = service(dir);
+    await changes.view(session, 'summary');
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      const again = await changes.view(session, 'summary');
+      expect(again.workspaces[0]!.diff).toHaveLength(5000);
+      expect(calls.mock.calls.filter(([, args]) => args.includes('--numstat'))).toHaveLength(0);
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  it('reads the patch of a file without a git call for each other folder', async () => {
+    const { dir, git } = repo();
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-many-')));
+    const folders = Array.from({ length: 12 }, (_, i) => join(home, `w${i}`));
+    folders.forEach((folder, i) => git('worktree', 'add', '-q', folder, '-b', `b${i}`));
+    for (const folder of [dir, ...folders]) writeFileSync(join(folder, 'base.txt'), 'changed\n');
+    const { changes, session } = service(dir, folders);
+    const view = await changes.view(session, 'summary');
+    expect(view.workspaces.map((workspace) => workspace.root)).toEqual([dir, ...folders]);
+    const version = view.workspaces[8]!.diff[0]!.patchVersion!;
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      const patch = await changes.patch(session, folders[7]!, 'base.txt', version);
+      expect(patch.hunks).toHaveLength(1);
+      expect(new Set(calls.mock.calls.map(([, , { cwd }]) => cwd))).toEqual(new Set([folders[7]]));
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  it('lists the folders without reading a file of them', async () => {
+    const { dir, git } = repo();
+    git('switch', '-qc', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    const plain = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-plain-')));
+    const { changes, session } = service(dir, [plain]);
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      const { workspaces } = await changes.view(session, 'folders');
+      expect(workspaces).toMatchObject([
+        { root: dir, filesPending: true, branch: 'feature', diff: [], changes: [] },
+        { root: plain, isGit: false },
+      ]);
+      expect(workspaces[1]).not.toHaveProperty('filesPending');
+      const reads = ['diff', 'ls-files', 'merge-base'];
+      expect(
+        calls.mock.calls.filter(([, args]) => reads.some((read) => args.includes(read))),
+      ).toEqual([]);
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  it('reads the chosen folders as the whole view does, without the threads', async () => {
+    const first = repo();
+    const second = repo();
+    for (const { dir } of [first, second]) writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    const { changes, session } = service(first.dir, [second.dir]);
+    const all = await changes.view(session, 'summary');
+    const one = await changes.folders(session, [second.dir], 'summary');
+    expect(one).toEqual({ ...all, workspaces: [all.workspaces[1]], threads: [] });
+    await expect(changes.folders(session, [repo().dir], 'summary')).rejects.toThrow(
+      /not a folder of this session/,
+    );
+  });
+
   it('honors per-file limits without truncating later patches', async () => {
     const { dir } = repo();
     writeFileSync(join(dir, 'base.txt'), 'x'.repeat(9 * 1024 * 1024));

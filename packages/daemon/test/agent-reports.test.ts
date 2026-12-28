@@ -58,6 +58,48 @@ describe('hooks and reports of agents', () => {
     );
   });
 
+  it('gives a private message back to the owner when the turn ends without a reply', async () => {
+    await daemon.stop();
+    await startDaemon({ hosts: new HostRegistry([new FakeCodeHost()]) });
+    const { session } = await startSession();
+    const url = 'https://github.com/acme/widgets/pull/2';
+    const key = 'github:acme/widgets#2';
+    const read = prRead();
+    const id = read.detail.comments.at(-1)!.id;
+    daemon.store.addArtifact(session.id, { kind: 'pr', title: '#2', url });
+    daemon.store.saveHostItem(key, {
+      kind: 'pr',
+      title: read.title,
+      detail: read.detail,
+      fetchedAt: Date.now(),
+      final: false,
+    });
+    const env = { sessionEnv: session.id };
+    const hook = (event: string, payload = {}) =>
+      client.request('hooks.event', hookEvent(event, payload, env));
+    const turn = async () => {
+      const item = (await client.request('git.get', { sessionId: session.id })).items[0]!;
+      const has = (entries: Array<{ id: string }> = []) => entries.some((e) => e.id === id);
+      return { owner: has(item.waiting), agent: has(item.withAgent) };
+    };
+    await hook('UserPromptSubmit', { prompt: 'Ship' });
+    const thread = await client.request('git.ask', {
+      key,
+      sessionId: session.id,
+      entry: { kind: 'comment', id },
+      body: 'Merge it.',
+      fix: false,
+    });
+    expect(await turn()).toEqual({ owner: false, agent: true });
+    await hook('Stop', { stop_hook_active: true });
+    expect(await turn()).toEqual({ owner: true, agent: false });
+    const prompt = `[sessionhub comment -${thread.messages.at(-1)!.id} · ${url} comment]\nMerge it.`;
+    await hook('UserPromptSubmit', { prompt });
+    expect(await turn()).toEqual({ owner: false, agent: true });
+    await hook('Interrupt');
+    expect(await turn()).toEqual({ owner: true, agent: false });
+  });
+
   it('keeps command arguments out of permission alerts and sends one per pending call', async () => {
     const { session } = await startSession();
     const alerts: SessionAlert[] = [];
@@ -1634,10 +1676,13 @@ describe('hooks and reports of agents', () => {
 
   it('offers the Changes list and reads a selected patch from its version', async () => {
     const hello = await client.request('hello', { client: 'test' });
-    expect(hello.features).toContain('changes-summary');
+    expect(hello.features).toEqual(expect.arrayContaining(['changes-summary', 'changes-folders']));
     const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
     writeFileSync(join(repo, 'notes.md'), '# Notes\n');
-    const view = await client.request('changes.get', { sessionId, mode: 'summary' });
+    const list = await client.request('changes.get', { sessionId, mode: 'folders' });
+    expect(list.workspaces).toMatchObject([{ filesPending: true, diff: [] }]);
+    const roots = [list.workspaces[0]!.root];
+    const view = await client.request('changes.get', { sessionId, mode: 'summary', roots });
     const workspace = view.workspaces[0]!;
     const summary = workspace.diff.find((file) => file.path === 'notes.md')!;
     expect(summary).toMatchObject({ additions: 1, hunks: [], patchVersion: expect.any(String) });

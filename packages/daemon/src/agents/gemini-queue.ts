@@ -712,7 +712,11 @@ export class GeminiQueue {
             this.recordReceipt(message.comment.id, request, deliveredAt);
           if (!listener && message.comment?.pending && pending())
             this.confirmComment?.(message.comment.id, message.comment.pending);
-          else options?.onSubmitted?.();
+          else if (!listener && comment?.discussion && comment.id < 0) {
+            const { key, ref } = comment.discussion;
+            if (this.canRetryComment(sessionId, comment))
+              this.store.setDiscussionWait(key, ref, sessionId);
+          } else options?.onSubmitted?.();
         } else if (local && !listener && this.store.getThread(local.id)?.sessionId === sessionId) {
           this.store.keepUnsentComment(local.id, local.body);
         } else if (attempted && feedback) {

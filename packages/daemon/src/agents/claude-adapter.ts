@@ -1478,7 +1478,7 @@ export function recoverGeminiReplies(
   stoppedAt?: number,
   maxBytes?: number,
 ) {
-  const result = { saved: false, needsIdle: false };
+  const result = { saved: false, needsIdle: false, answeredPrivate: new Set<number>() };
   if (!session.transcriptPath) return result;
   const cancellations = store.geminiCancellations(session.id);
   const canceled = (start: number, end: number, stop?: number) =>
@@ -1562,6 +1562,7 @@ export function recoverGeminiReplies(
               'gemini',
               answer,
             );
+            if (previous.commentId < 0) result.answeredPrivate.add(request.threadId);
             store.setRecoveredGeminiReply(
               session.id,
               {
@@ -1622,6 +1623,7 @@ export function recoverGeminiReplies(
       if ((!latest || stopped || idle) && answer && answer.at >= request.at) {
         store.transaction(() => {
           const messageId = saveTranscriptReply(store, request, id, 'gemini', answer);
+          if (id < 0) result.answeredPrivate.add(request.threadId);
           store.setRecoveredGeminiReply(session.id, {
             latest,
             stoppedAt: turnStop,

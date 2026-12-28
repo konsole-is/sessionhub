@@ -8,7 +8,7 @@ feature_worktree: ../sessionhub-07e360e7
 sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: feature-branch
-integration_pr: null
+integration_pr: 565
 status: review
 ---
 
@@ -35,8 +35,8 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #517  | fix/gemini-antigravity--terminal-replies     | ../gemini-antigravity--terminal-replies    | #531                          | self-merged |
 | #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
 | #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
-| #540  | fix/gemini-antigravity--keep-conversation    | ../sessionhub-2ad21ee5                     |                               | assigned    |
-| #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     |                               | assigned    |
+| #540  | fix/gemini-antigravity--keep-conversation    | ../sessionhub-2ad21ee5                     | #544                          | self-merged |
+| #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     | #547                          | open        |
 
 ## Contracts
 
@@ -130,11 +130,13 @@ The owner asked for sibling sessions to take the fixes through review. The prepa
 - #540 belongs to session 2ad21ee5-4468-4872-a087-2a21e2707b31. It starts with d15306ec for conversation ownership, early exits and detached questions.
 - #541 belongs to session 6c3160fe-eb6c-4079-80ec-1661720e46df. It starts with 806415bc for queued answers and saved prompts.
 
+PR #544 merged at a9531882. Draft #565 takes the feature branch to main and links to #429. The merge of main at dbe8575f keeps the database upgrade from #560 ahead of the Gemini migrations. A private question or fix waits for the agent once the sender confirms delivery. A canceled turn gives the discussion back to the owner.
+
 ## Pending snapshot
 
-1. Track #540 and #541 through Sessionhub. Each sibling verifies its patch and handles its own PR, review and CI. Keep the combined preparation branch local.
-2. After both PRs merge into feat/gemini-antigravity, update the worktree table and repeat the integration checkpoint and local review.
-3. After the checkpoint and review pass, open the integration PR for #429. Leave the final merge to the owner.
+1. The sibling session for #541 owns PR #547. Keep the combined preparation branch local.
+2. Once #547 lands on feat/gemini-antigravity, repeat the integration checkpoint and local review on the combined head.
+3. Update #565 with the checks and remaining platform limits before marking it ready. Leave the final merge to the owner.
 
 ## Resume checklist
 

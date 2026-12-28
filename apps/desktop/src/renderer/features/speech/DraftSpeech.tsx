@@ -1,31 +1,57 @@
-import { useCallback, useLayoutEffect, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, type RefObject } from 'react';
 import { Icon } from '../../components/Icon.tsx';
+import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { MicButton } from './MicButton.tsx';
+import { isTalkKey } from './push-to-talk.ts';
 import { SpeechOverlay } from './SpeechOverlay.tsx';
-import { useSpeech } from './useSpeech.tsx';
+import { useSpeech, type SpeechController } from './useSpeech.tsx';
 import styles from './Speech.module.css';
 
-/** Inserts speech at the draft's current selection, preserving edits made during transcription. */
-export function DraftSpeech({
-  field,
-  cancelClassName,
-  disabled = false,
-  onBusy,
-}: {
+interface DraftSpeechProps {
   cancelClassName?: string;
   disabled?: boolean;
   onBusy?: (busy: boolean) => void;
   field: RefObject<HTMLTextAreaElement | null>;
-}) {
+}
+
+/**
+ * The microphone of a draft. A click on it, or the push-to-talk shortcut held in the field, inserts
+ * speech at the draft's current selection, preserving edits made during transcription. The app
+ * ends a held run on the release of the key, wherever the focus is then.
+ */
+export function DraftSpeech(props: DraftSpeechProps) {
   const speech = useSpeech();
+  return speech && <DraftControls {...props} speech={speech} />;
+}
+
+function DraftControls({
+  speech,
+  field,
+  cancelClassName,
+  disabled = false,
+  onBusy,
+}: DraftSpeechProps & { speech: SpeechController }) {
   const insert = useCallback((text: string) => insertText(field, text), [field]);
-  const cancel = speech?.cancelDraft;
-  useLayoutEffect(() => () => cancel?.(insert), [cancel, insert]);
+  const { cancelDraft: cancel, talk } = speech;
+  const { map } = useShortcuts();
+  useEffect(() => {
+    const input = field.current;
+    if (!input) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTalkKey(event, map)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!disabled) talk({ kind: 'keydown', repeat: event.repeat }, insert);
+    };
+    input.addEventListener('keydown', onKeyDown);
+    return () => input.removeEventListener('keydown', onKeyDown);
+  }, [disabled, field, insert, map, talk]);
+  useLayoutEffect(() => () => cancel(insert), [cancel, insert]);
   useLayoutEffect(() => {
-    if (speech?.target === insert && field.current?.closest('[hidden]')) cancel?.(insert);
+    if (speech.target === insert && field.current?.closest('[hidden]')) cancel(insert);
   });
   const busy =
-    speech?.target === insert && speech.view.phase !== 'idle' && speech.view.phase !== 'error';
+    speech.target === insert && speech.view.phase !== 'idle' && speech.view.phase !== 'error';
   useLayoutEffect(() => {
     if (!busy) return;
     onBusy?.(true);
@@ -34,7 +60,7 @@ export function DraftSpeech({
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault();
         event.stopPropagation();
-        cancel?.(insert);
+        cancel(insert);
       }
     };
     composer?.addEventListener('keydown', escape);
@@ -43,7 +69,6 @@ export function DraftSpeech({
       onBusy?.(false);
     };
   }, [busy, onBusy, cancel, insert, field]);
-  if (!speech) return null;
   return (
     <span className={styles.draftControls}>
       {busy && (
@@ -51,7 +76,7 @@ export function DraftSpeech({
           type="button"
           className={cancelClassName}
           aria-label="Cancel dictation"
-          onClick={() => cancel?.(insert)}
+          onClick={() => cancel(insert)}
         >
           <Icon name="close" size={14} />
         </button>

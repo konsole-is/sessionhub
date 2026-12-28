@@ -37,6 +37,11 @@
   cursor: pointer;
 }
 
+.skeletonFile {
+  max-width: 720px;
+  padding: var(--space-4) var(--space-5);
+}
+
 /* Navigation */
 
 .nav {
@@ -223,10 +228,25 @@
   color: var(--accent-text);
 }
 
-.navBranchText {
+.navBranchText,
+.navBranchOpen {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.navBranchOpen {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.navBranchOpen:hover {
+  color: var(--text);
 }
 
 /* A heading for each pull request, which stays at the top while its groups scroll. */
@@ -838,6 +858,14 @@ section > .navBranch {
 
 .threadDetail {
   padding: 4px var(--space-4) 14px;
+}
+
+.threadDetail > [role='status'] {
+  margin-block: var(--space-4);
+}
+
+.threadDetail > ol:has(+ [role='status']) > li:last-child {
+  margin-bottom: 0;
 }
 
 .thread > [role='alert'] {

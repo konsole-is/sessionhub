@@ -7,15 +7,19 @@ export interface NotifierEvents {
 
 /**
  * Tells connected clients which data changed. Several changes in one tick become
- * one notification per topic and session, so a burst of hook events does not
+ * one notification per topic, session and folder, so a burst of hook events does not
  * flood the clients.
  */
 export class Notifier extends EventEmitter<NotifierEvents> {
   private pending = new Map<string, Notifications['changed']>();
   private scheduled = false;
 
-  changed(topic: Topic, sessionId: string | null = null): void {
-    this.pending.set(`${topic}:${sessionId ?? ''}`, { topic, sessionId });
+  changed(topic: Topic, sessionId: string | null = null, root?: string): void {
+    this.pending.set(JSON.stringify([topic, sessionId, root]), {
+      topic,
+      sessionId,
+      ...(root === undefined ? {} : { root }),
+    });
     if (this.scheduled) return;
     this.scheduled = true;
     setImmediate(() => {
@@ -34,6 +38,17 @@ export function changesChanged(
   sessionId: string,
 ): void {
   for (const id of [sessionId, ...store.ancestorsOf(sessionId)]) notifier.changed('changes', id);
+}
+
+/** Tells the same views that only the reviewed marks on the files of the folder `root` changed. */
+export function reviewedChanged(
+  notifier: Notifier,
+  store: { ancestorsOf(id: string): string[] },
+  sessionId: string,
+  root: string,
+): void {
+  for (const id of [sessionId, ...store.ancestorsOf(sessionId)])
+    notifier.changed('changes', id, root);
 }
 
 /**

@@ -826,6 +826,7 @@ it.each([true, false])(
     });
     await queue.stop();
     expect(await old).toBe(false);
+    expect(store.discussionWaits().get('repo')?.get('host')).toBeUndefined();
     if (closed) store.closeDiscussion('repo', 'host');
     switchTo('original');
     const restarted = open();
@@ -839,6 +840,9 @@ it.each([true, false])(
       closed ? ['follow-up'] : ['private', 'follow-up'],
     );
     if (closed) expect(store.getMessage(id)).toBeNull();
+    expect(store.discussionWaits().get('repo')?.get('host')).toEqual(
+      closed ? undefined : { sessionId, stopped: false },
+    );
     expect(restarted.pending(sessionId)).toBeUndefined();
   },
 );

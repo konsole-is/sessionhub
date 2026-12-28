@@ -4,7 +4,7 @@ import type { FileLocation } from '@sessionhub/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
 import { keys } from '../../api/queries.ts';
-import { change, changeFile, changesView, workspace } from '../../test/changes.ts';
+import { change, changeFile, changesByFolder, changesView, workspace } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { FileMenuContext, type FileMenuActions } from '../files/FileMenu.tsx';
 import { useFileLinks, type FileLinkSource } from './useFileLinks.tsx';
@@ -86,7 +86,7 @@ describe('useFileLinks', () => {
     expect((await source.find('t1', 'docs/notes.md'))[0]!.link.changed).toBe(true);
   });
 
-  it('requests only the file list for resolved links and skips it when no file exists', async () => {
+  it('requests only the folder of a resolved link, and nothing when no file exists', async () => {
     const { request } = installBridge({
       'files.locate': locate,
       'changes.get': () => changesView(),
@@ -96,8 +96,27 @@ describe('useFileLinks', () => {
     expect(request.mock.calls.map(([method]) => method)).toEqual(['files.locate']);
     expect((await source.find('t1', 'retry.go'))[0]!.link.changed).toBe(true);
     expect(request.mock.calls.filter(([method]) => method.startsWith('changes.'))).toEqual([
-      ['changes.get', { sessionId: 's1', mode: 'summary' }],
+      ['changes.get', { sessionId: 's1', mode: 'summary', roots: [root] }],
     ]);
+  });
+
+  it('marks the changed files of the other folders when one folder does not load', async () => {
+    const files = ['/work/broken/a.go', `${root}/retry.go`];
+    installBridge({
+      'files.locate': () => [
+        { root: '/work/broken', path: 'a.go' },
+        { root, path: 'retry.go' },
+      ],
+      'changes.get': changesByFolder(
+        () => changesView({ workspaces: [workspace(), workspace({ root: '/work/broken' })] }),
+        (folder) => {
+          if (folder === '/work/broken') throw new Error('git could not read this folder');
+        },
+      ),
+    });
+    renderWithQueries(<Harness />);
+    const found = await source.find('t1', files.join(' and '));
+    expect(found.map(({ link }) => link.changed)).toEqual([false, true]);
   });
 
   it('links nothing when the daemon cannot locate the paths', async () => {
