@@ -27,7 +27,6 @@ import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
 import { slashed } from '../../../test/platform.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
-import { writeProgram } from './fake-program.ts';
 import { fakeAgentCommand, sessionRecord } from './helpers.ts';
 import { waitFor } from './review-daemon.ts';
 import {
@@ -2868,6 +2867,29 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       },
     );
 
+    // A shell helper can keep Git's pipes open after shutdown kills the shell.
+    // A stub on PATH can also catch the next test's git add.
+    const blockGit = (step: 'branch' | 'add' | 'read-tree' | 'reflog') => {
+      const target = step === 'branch' ? '--create-reflog' : step;
+      const ready = Promise.withResolvers<void>();
+      const { spawnTree } = processes;
+      let blocked: ChildProcess | undefined;
+      const slow = vi.spyOn(processes, 'spawnTree').mockImplementation((command, args, options) => {
+        if (blocked || !args.includes(target)) return spawnTree(command, args, options);
+        // Shutdown must see the published branch or worktree even if Git has not reported success.
+        if (step === 'branch' || step === 'add')
+          execFileSync(command, args, { cwd: options.cwd, env: options.env });
+        blocked = spawnTree(process.execPath, ['-e', 'setTimeout(() => {}, 20_000)'], options);
+        blocked.once('spawn', ready.resolve);
+        return blocked;
+      });
+      onTestFinished(() => {
+        slow.mockRestore();
+        blocked?.kill('SIGKILL');
+      });
+      return ready.promise;
+    };
+
     it('stops Git during registration cleanup at the shutdown deadline and retries on restart', async () => {
       await turnOn();
       const { sessions } = daemon;
@@ -2877,28 +2899,14 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
         if (args[0] === 'worktree' && args[1] === 'add') sessions.beginStop();
         return result;
       });
+      onTestFinished(() => add.mockRestore());
 
-      // Only the cleanup command must hang. A stub on PATH can also catch the next test's git add.
-      const cleaning = Promise.withResolvers<void>();
-      const { spawnTree } = processes;
-      let blocked: ChildProcess | undefined;
-      const slow = vi.spyOn(processes, 'spawnTree').mockImplementation((command, args, options) => {
-        if (blocked || !args.includes('reflog')) return spawnTree(command, args, options);
-        blocked = spawnTree(process.execPath, ['-e', 'setTimeout(() => {}, 20_000)'], options);
-        blocked.once('spawn', cleaning.resolve);
-        return blocked;
-      });
-      onTestFinished(() => {
-        add.mockRestore();
-        slow.mockRestore();
-        blocked?.kill('SIGKILL');
-      });
-
+      const cleaning = blockGit('reflog');
       let settled = false;
       const start = sessions.create({ cwd: repo }).finally(() => {
         settled = true;
       });
-      await Promise.race([cleaning.promise, start]);
+      await Promise.race([cleaning, start]);
       await sessions.settleStarts(1);
       await daemon.stop();
       await waitFor(() => settled, 2000);
@@ -2939,44 +2947,22 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       await expect(start).rejects.toThrow('setup failed');
     });
 
-    it.each(['branch', 'add', 'read-tree'])(
+    it.each(['branch', 'add', 'read-tree'] as const)(
       'cleans up a start when the daemon stops during the %s step',
       async (step) => {
         await turnOn();
-        const bin = join(home, 'slow-git');
-        mkdirSync(bin);
-        const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-        const ready = join(home, 'git-ready');
-        const pause =
-          step === 'read-tree'
-            ? `touch '${slashed(ready)}'; sleep 20`
-            : `'${real}' "$@" || exit 1; touch '${slashed(ready)}'; sleep 0.5; exit 0`;
-        writeProgram(
-          bin,
-          'git',
-          `for arg; do if [ "$arg" = '${step === 'branch' ? '--create-reflog' : step}' ]; then ${pause}; fi; done\nexec '${real}' "$@"`,
-        );
-        const saved = process.env.PATH;
+        const ready = blockGit(step);
+        const start = daemon.sessions.create({ cwd: repo });
+        await Promise.race([ready, start]);
+        daemon.sessions.beginStop();
+        await daemon.sessions.settleStarts(3000);
         const git = (...args: string[]) =>
-          execFileSync('git', args, {
-            cwd: repo,
-            encoding: 'utf8',
-            env: { ...process.env, PATH: saved },
-          }).trim();
-        process.env.PATH = `${bin}${delimiter}${saved}`;
-        try {
-          const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
-          await waitFor(() => existsSync(ready));
-          daemon.sessions.beginStop();
-          await daemon.sessions.settleStarts(3000);
-          const branch = git('branch', '--list', 'session/*', '--format=%(refname:short)');
-          expect(branch).toMatch(/^session\/[a-f0-9]{8}$/);
-          expect(existsSync(`${repo}-${branch.slice('session/'.length)}`)).toBe(false);
-          expect(git('worktree', 'list', '--porcelain')).not.toContain('locked');
-          expect(await start).toBeInstanceOf(Error);
-        } finally {
-          process.env.PATH = saved;
-        }
+          execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+        const branch = git('branch', '--list', 'session/*', '--format=%(refname:short)');
+        expect(branch).toMatch(/^session\/[a-f0-9]{8}$/);
+        expect(existsSync(`${repo}-${branch.slice('session/'.length)}`)).toBe(false);
+        expect(git('worktree', 'list', '--porcelain')).not.toContain('locked');
+        await expect(start).rejects.toThrow();
       },
     );
 
