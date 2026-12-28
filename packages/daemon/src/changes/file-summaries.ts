@@ -41,6 +41,12 @@ const BINARY_CHECK_BYTES = 8000;
 
 const COUNT_STEP = 1024 * 1024;
 
+/**
+ * The most files whose observations stay in memory, at less than 1 KB each. Below the number of
+ * files that a session changes, each load would push out what the next one needs.
+ */
+const MAX_CACHED_FILES = 32_768;
+
 /** Lets the daemon handle other requests between two steps. */
 async function countLines(bytes: Buffer): Promise<number> {
   let lines = bytes.at(-1) === 10 ? 0 : 1;
@@ -307,7 +313,7 @@ export class FileSummaries {
   private save(version: string, row: Cached) {
     this.cache.delete(version);
     this.cache.set(version, row);
-    if (this.cache.size > 4096) this.cache.delete(this.cache.keys().next().value!);
+    if (this.cache.size > MAX_CACHED_FILES) this.cache.delete(this.cache.keys().next().value!);
   }
 
   private async entries(root: string, base: Base, env: NodeJS.ProcessEnv, selected?: string) {
