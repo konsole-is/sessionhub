@@ -288,13 +288,15 @@ export class TurnReports {
     if (missing.length > 0) {
       reasons.push(
         `Files changed in this turn that no explanation covers: ${listed(missing)}.${
-          earlier.length > 0 ? '' : ' Call explain_changes to group them into reviewable changes.'
+          earlier.length > 0
+            ? ''
+            : ' Add them to the groups that read_explanations returns, and send all groups with explain_changes.'
         }`,
       );
     }
     if (earlier.length > 0) {
       reasons.push(
-        `Earlier turns changed files that no explanation covers: ${listed(earlier)}. Call explain_changes to group them into reviewable changes.`,
+        `Earlier turns changed files that no explanation covers: ${listed(earlier)}. Add them to the groups that read_explanations returns, and send all groups with explain_changes.`,
       );
     } else if (
       missing.length === 0 &&

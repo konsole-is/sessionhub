@@ -84,6 +84,12 @@ describe('review messages', () => {
     expect(message).toContain('not what you did');
   });
 
+  it('new head message sends the agent to its earlier groups before it groups the files again', () => {
+    const message = reviewNewHeadMessage(pr, 'a'.repeat(40), 'b'.repeat(40));
+    expect(message).toContain('read_explanations');
+    expect(message.indexOf('read_explanations')).toBeLessThan(message.indexOf('explain_changes'));
+  });
+
   it("start prompt ends with the owner's instructions", () => {
     const prompt = reviewStartPrompt(pr, '\n  Name the risks first.\n\nBe brief.\n');
     expect(prompt).toBe(

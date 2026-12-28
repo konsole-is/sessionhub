@@ -576,6 +576,8 @@ export class McpTools {
         return this.readProject(session);
       case 'propose_plan_change':
         return this.proposePlanChange(session, args);
+      case 'read_explanations':
+        return this.readExplanations(session, args);
       case 'explain_changes':
         return this.explainChanges(session, args);
       case 'link_tests':
@@ -828,6 +830,24 @@ export class McpTools {
     const projectId = this.visibleProject(session);
     if (projectId === null) throw new RpcError('This session is not in a project.', 'invalid');
     return projectId;
+  }
+
+  private async readExplanations(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.read_explanations>,
+  ): Promise<string> {
+    const root = await this.changes.rootOf(session, args.root);
+    const explanations = this.store.explanationsOf(session.id, root);
+    if (explanations.length === 0)
+      return `No explanation yet for ${root}. explain_changes writes the first one.`;
+    const changes: z.infer<typeof toolSchemas.explain_changes>['changes'] = explanations.map(
+      ({ title, summary, files }) => ({
+        title,
+        summary,
+        files: files.map(({ path, readOrder, note }) => ({ path, read_order: readOrder, note })),
+      }),
+    );
+    return JSON.stringify({ root, changes }, null, 2);
   }
 
   private async explainChanges(
