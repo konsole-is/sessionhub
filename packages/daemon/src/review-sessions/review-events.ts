@@ -1,6 +1,7 @@
 import type { ReviewRecord } from '../store/store.ts';
 import { concernThreads } from './concerns.ts';
 import {
+  authorComments,
   commentKey,
   keyedComment,
   NO_ANSWER,
@@ -8,6 +9,7 @@ import {
   stateOfThread,
   type Heard,
 } from './following.ts';
+import { openPoints, ownerComments, pointKey, unreadComments } from './points.ts';
 
 /** Something on the pull request that the agent must assess. */
 export type FollowEvent =
@@ -17,13 +19,17 @@ export type FollowEvent =
   | { kind: 'base'; from: string; to: string }
   | { kind: 'answered' | 'edited' | 'resolved' | 'reopened'; threadId: string }
   | { kind: 'comment'; id: string }
+  /** A comment of the owner that the agent must go through. */
+  | { kind: 'own'; id: string; edited: boolean }
+  /** The owner marked, restored or corrected a point. */
+  | { kind: 'point'; pointId: string }
   | { kind: 'dismissed'; reviewId: string }
   | { kind: 'request'; by: string | null };
 
 /** What the agent hears about `review` as it is stored now. */
 export function heardOf(review: ReviewRecord): Heard {
-  const { hostData, head, base, baseRefName, author } = review;
-  const { viewer, comments, reviews, sentReviews, reviewRequest } = hostData;
+  const { hostData, head, base, baseRefName } = review;
+  const { viewer, sentReviews, reviewRequest } = hostData;
   const states = concernThreads(review).map(
     (thread) => [thread.id, stateOfThread(thread, viewer!)] as const,
   );
@@ -32,10 +38,11 @@ export function heardOf(review: ReviewRecord): Heard {
     base,
     baseRefName,
     threads: Object.fromEntries(states.filter(([, state]) => !sameState(state, NO_ANSWER))),
-    comments:
-      author === viewer
-        ? []
-        : [...comments, ...reviews].filter((each) => each.author.login === author).map(commentKey),
+    comments: authorComments(review).map(commentKey),
+    own: ownerComments(review).map(({ key }) => key),
+    points: openPoints(review)
+      .filter(({ changedAt }) => changedAt !== null)
+      .map(pointKey),
     dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
     request: reviewRequest?.at ?? null,
   };
@@ -43,15 +50,18 @@ export function heardOf(review: ReviewRecord): Heard {
 
 /**
  * What changed for the agent since it heard `before`. Null in place of `before` starts to follow
- * the pull request: there is one event when someone answered already, or when the commit of the
- * review is not the pinned head.
+ * the pull request: there is one event when someone answered already, when the owner wrote a
+ * comment on the whole pull request, or when the commit of the review is not the pinned head.
  */
 export function reviewEvents(before: Heard | null, review: ReviewRecord): FollowEvent[] {
   const now = heardOf(review);
-  if (before === null)
-    return Object.keys(now.threads).length > 0 || review.reviewedHead !== review.head
-      ? [{ kind: 'first' }]
-      : [];
+  if (before === null) {
+    const isDue =
+      Object.keys(now.threads).length > 0 ||
+      review.reviewedHead !== review.head ||
+      unreadComments(review).length > 0;
+    return isDue ? [{ kind: 'first' }] : [];
+  }
   const events: FollowEvent[] = [];
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
   // A push moves the merge base too. Alone, it moves only with the base branch.
@@ -76,6 +86,12 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
   }
   for (const key of now.comments)
     if (!before.comments.includes(key)) events.push({ kind: 'comment', id: keyedComment(key) });
+  const { own = [], points = [] } = before;
+  const knownOwn = new Set(own.map(keyedComment));
+  for (const { id, key } of unreadComments(review))
+    if (!own.includes(key)) events.push({ kind: 'own', id, edited: knownOwn.has(id) });
+  for (const key of now.points ?? [])
+    if (!points.includes(key)) events.push({ kind: 'point', pointId: keyedComment(key) });
   for (const reviewId of now.dismissed)
     if (!before.dismissed.includes(reviewId)) events.push({ kind: 'dismissed', reviewId });
   if (now.request !== null && now.request !== before.request)

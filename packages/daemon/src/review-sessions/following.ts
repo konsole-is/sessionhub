@@ -1,4 +1,9 @@
-import type { ConcernFix, HostReviewThread, ReviewOutcome } from '@sessionhub/protocol';
+import type {
+  ConcernFix,
+  HostReviewThread,
+  ReviewOutcome,
+  ReviewPoint,
+} from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { shownAt } from './new-comments.ts';
 
@@ -26,10 +31,22 @@ export interface Heard {
   threads: Record<string, ThreadState>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
   comments: string[];
+  /** The comments of the owner on the whole pull request, as `OwnerComment.key`. */
+  own?: string[];
+  /** The points that the owner changed, as `pointKey`. */
+  points?: string[];
   /** The reviews of the owner that are dismissed, by id. */
   dismissed: string[];
   /** When someone last requested a review of the owner, or null for no open request. */
   request: number | null;
+}
+
+/** A point of a comment of the owner, as sessionhub keeps it. */
+export interface Point extends ReviewPoint {
+  /** The ids of the comments that the owner took out of `since`. */
+  unmatched: string[];
+  /** When the owner last marked, restored or corrected it, or null for never. */
+  changedAt: number | null;
 }
 
 /** What the agent decided about one concern, and the state of the thread that it is about. */
@@ -70,6 +87,9 @@ export interface Following {
   assessment: Assessment | null;
   /** By the id of the concern. */
   concerns: Record<string, ConcernAssessment>;
+  points: Point[];
+  /** `OwnerComment.key` of each comment of the owner as the agent went through it, by its id. */
+  read: Record<string, string>;
   /** It gets another value each time the changes of the pull request itself change. */
   code: string;
   /** `code` at the owner's last review. */
@@ -90,6 +110,8 @@ export const NOT_FOLLOWED: Following = {
   askedAt: null,
   assessment: null,
   concerns: {},
+  points: [],
+  read: {},
   code: '',
   reviewedCode: '',
   headAt: 0,
@@ -119,6 +141,13 @@ export const commentKey = ({ id, editedAt }: { id: string; editedAt?: number | n
 /** The id of the comment that `commentKey` made `key` from. */
 export const keyedComment = (key: string) => key.slice(0, key.lastIndexOf('@'));
 
+/** The comments and reviews of the author on the whole pull request. None on the owner's own. */
+export function authorComments({ author, hostData }: Pick<ReviewRecord, 'author' | 'hostData'>) {
+  const { viewer, comments, reviews } = hostData;
+  if (author === viewer) return [];
+  return [...comments, ...reviews].filter((each) => each.author.login === author);
+}
+
 export const stateOfThread = (thread: HostReviewThread, viewer: string): ThreadState => ({
   replies: byOthers(thread, viewer).map(commentKey),
   resolved: thread.resolved,
@@ -144,12 +173,12 @@ export const awaitsAgent = ({ owedSince, askedAt }: Following, now: number) =>
   owedSince !== null && now - (askedAt ?? owedSince) < ASSESS_MS;
 
 /**
- * Whether the author finished the work on the owner's concerns, `threads`. A commit alone does
- * not say so.
+ * Whether the author finished the work on the owner's concerns, `threads` and `points`. A commit
+ * alone does not say so.
  */
 export function authorDone(
   review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'concernMarks'>,
-  threads: HostReviewThread[],
+  { threads, points }: { threads: HostReviewThread[]; points: Point[] },
   now: number,
 ): boolean {
   const { following, concernMarks, hostData } = review;
@@ -158,10 +187,18 @@ export function authorDone(
   if (reviewRequest?.by === review.author && reviewRequest.at > last) return true;
   if ((readyAt ?? 0) > last || following.assessment?.authorDone) return true;
   if (viewer === null || now - following.headAt < QUIET_MS) return false;
-  return threads.every((thread) => {
-    if (thread.resolved || concernMarks[thread.id]?.group === 'settled') return true;
-    if (following.concerns[thread.id]?.decision === 'settled') return true;
-    const own = lastOwn(thread, viewer);
-    return byOthers(thread, viewer).some((each) => !own || shownAt(each) >= shownAt(own));
-  });
+  const settled = (id: string) =>
+    concernMarks[id]?.group === 'settled' || following.concerns[id]?.decision === 'settled';
+  const byAuthor = new Set(authorComments(review).map(({ id }) => id));
+  return (
+    threads.every((thread) => {
+      if (thread.resolved || settled(thread.id)) return true;
+      const own = lastOwn(thread, viewer);
+      return byOthers(thread, viewer).some((each) => !own || shownAt(each) >= shownAt(own));
+    }) &&
+    points.every(
+      ({ id, since }) =>
+        settled(id) || since.some((match) => match.kind === 'comment' && byAuthor.has(match.id)),
+    )
+  );
 }

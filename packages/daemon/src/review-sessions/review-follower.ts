@@ -3,6 +3,7 @@ import {
   reviewNewHeadMessage,
   RpcError,
   type Config,
+  type CommentToRead,
   type ConcernFix,
   type FollowedConcern,
   type HostReviewThread,
@@ -12,10 +13,12 @@ import {
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
+import { matchesOf, readComments, type FindingInput } from './assessed-points.ts';
 import { adviceOf, attentionAlert, attentionOf, commentsForOwner } from './attention.ts';
 import { concernsOf, concernThreads } from './concerns.ts';
 import {
   ASSESS_MS,
+  authorComments,
   byOthers,
   isFollowed,
   keyedComment,
@@ -24,11 +27,21 @@ import {
   published,
   sameState,
   stateOfThread,
-  type ConcernAssessment,
   type Following,
+  type Point,
+  type ThreadState,
 } from './following.ts';
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
+import {
+  hasQuote,
+  openPoints,
+  pointKey,
+  pointsOf,
+  stateOfPoint,
+  unreadComments,
+  type OwnerComment,
+} from './points.ts';
 import { heardOf, reviewEvents, type FollowEvent } from './review-events.ts';
 import { pullRequestOf, type ReviewSessionService } from './review-session-service.ts';
 
@@ -43,21 +56,8 @@ export interface AssessmentInput {
   head: string;
   base_branch: string;
   base: string;
-  concerns: Array<{
-    id: string;
-    decision: ConcernAssessment['decision'];
-    note: string;
-    author_asks: boolean;
-    fix?:
-      | {
-          commit?: string | undefined;
-          path?: string | undefined;
-          from_line?: number | undefined;
-          line?: number | undefined;
-        }
-      | undefined;
-    suggested_reply?: string | undefined;
-  }>;
+  concerns: Array<FindingInput & { id: string; note: string }>;
+  comments: Array<{ id: string; points: Array<FindingInput & { text: string; quote: string }> }>;
   outcome: ReviewOutcome;
   reason: string;
   author_asks: boolean;
@@ -191,10 +191,11 @@ export class ReviewFollower {
         base,
         newHead: head !== notifiedHead,
         sameChanges: changed?.size === 0,
-        concerns: openConcerns(review).map((thread) => followed(thread, review)),
-        comments: [...review.hostData.comments, ...review.hostData.reviews]
+        concerns: openConcerns(review).map((concern) => followed(concern, review)),
+        toRead: unreadComments(review).map((comment) => toRead(comment, review)),
+        comments: authorComments(review)
           .filter(({ id }) => fresh.has(id))
-          .map(({ author, body }) => ({ author: author.login, body })),
+          .map(({ id, author, body }) => ({ id, author: author.login, body })),
       },
       this.deps.config().reviews.follow.instructions,
     );
@@ -203,7 +204,8 @@ export class ReviewFollower {
   /**
    * Stores the assessment `input` of the agent, and answers the agent. Refuses with `outdated`
    * one about other commits or another base branch than the pinned ones, and with `invalid` one
-   * that leaves out an open concern or approves while one is open.
+   * that leaves out an open concern or a comment of the owner, that approves while a concern is
+   * open, or that names a quote, a comment or a commit that does not exist.
    */
   assess(sessionId: string, input: AssessmentInput): Promise<string> {
     const { store, notifier, reviews } = this.deps;
@@ -217,54 +219,76 @@ export class ReviewFollower {
           `The pull request is ${review.state}, so nothing is left to do.`,
           'invalid',
         );
-      const { head, base, baseRefName, following, hostData } = review;
+      const { head, base, baseRefName, following } = review;
       if (input.head !== head || input.base !== base || input.base_branch !== baseRefName)
         throw new RpcError(
           `The pull request changed: its head is ${head}, its base branch is ${baseRefName} and the merge base is ${base}. Run git checkout --detach ${head}, assess the new state, and call assess_review again.`,
           'outdated',
         );
-      const open = openConcerns(review);
-      const decisions = new Map(input.concerns.map((each) => [each.id, each]));
-      const all = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
+      const heard = following.heard ?? heardOf(review);
+      const { points, listed, read } = readComments(review, input.comments, heard.own ?? []);
+      const known = { ...review, following: { ...following, points, read } };
+      const open = openConcerns(known);
+      const decisions = new Map<string, FindingInput>([
+        ...input.concerns.map((each) => [each.id, each] as const),
+        ...listed,
+      ]);
+      const all = new Set([
+        ...concernThreads(review).map(({ id }) => id),
+        ...following.points.map(({ id }) => id),
+        ...points.map(({ id }) => id),
+      ]);
       const unknown = [...decisions.keys()].filter((id) => !all.has(id));
       if (unknown.length > 0)
         throw new RpcError(
           `The owner has no concern ${unknown.join(', ')}. The open ones are: ${open.map(({ id }) => id).join(', ') || 'none'}.`,
           'invalid',
         );
-      const heard = following.heard ?? heardOf(review);
-      const viewer = hostData.viewer!;
+      const toldState = ({ id, thread }: OpenConcern): ThreadState =>
+        thread ? (heard.threads[id] ?? NO_ANSWER) : { replies: heard.comments, resolved: false };
       // The next message tells the agent of a concern that changed since this one.
-      const missing = open.filter((thread) => {
-        const told = heard.threads[thread.id] ?? NO_ANSWER;
-        return !decisions.has(thread.id) && sameState(told, stateOfThread(thread, viewer));
+      const missing = open.filter((concern) => {
+        const { id, point, state } = concern;
+        const isNew =
+          point && point.changedAt !== null && !(heard.points ?? []).includes(pointKey(point));
+        return !decisions.has(id) && !isNew && sameState(toldState(concern), state);
       });
       if (missing.length > 0)
         throw new RpcError(
-          `Give a decision for each open concern. These have none: ${missing.map((thread) => `${thread.id} (${placeOf(thread)})`).join(', ')}.`,
+          `Give a decision for each open concern. These have none: ${missing.map(({ id, place }) => `${id} (${place})`).join(', ')}.`,
           'invalid',
         );
       const decided = open.filter(({ id }) => decisions.has(id));
       const unsettled = decided.filter(({ id }) => decisions.get(id)!.decision !== 'settled');
       if (input.outcome === 'approve' && unsettled.length > 0)
         throw new RpcError(
-          `The outcome cannot be "approve" while a concern is not settled: ${unsettled.map(({ id }) => id).join(', ')}.`,
+          `The outcome cannot be "approve" while a concern is not settled: ${unsettled.map(({ id, point }) => (point ? `${id} (${point.text})` : id)).join(', ')}.`,
           'invalid',
         );
+      const matched = await matchesOf(
+        review,
+        decided.flatMap(({ point }) => point ?? []),
+        decisions,
+      );
       const at = Date.now();
       const concerns = { ...following.concerns };
-      for (const thread of decided) {
-        const { decision, note, author_asks, fix, suggested_reply } = decisions.get(thread.id)!;
-        const own = lastOwn(thread, viewer);
-        concerns[thread.id] = {
+      for (const concern of decided) {
+        const {
+          decision,
+          note = '',
+          author_asks,
+          fix,
+          suggested_reply,
+        } = decisions.get(concern.id)!;
+        concerns[concern.id] = {
           decision,
           note,
           authorAsks: author_asks,
           ...(fix ? { fix: concernFix(fix) } : {}),
           ...(suggested_reply ? { suggestedReply: suggested_reply } : {}),
           // An answer that arrived after the message still waits for an assessment.
-          ...(heard.threads[thread.id] ?? NO_ANSWER),
-          own: own?.id ?? null,
+          ...toldState(concern),
+          own: concern.own,
           code: following.code,
           at,
         };
@@ -275,6 +299,8 @@ export class ReviewFollower {
         owedSince: null,
         askedAt: null,
         concerns,
+        points: points.map((point) => ({ ...point, since: matched.get(point.id) ?? point.since })),
+        read,
         assessment: {
           head,
           base,
@@ -377,9 +403,21 @@ const concernFix = ({
   ...(line ? { line } : {}),
 });
 
-/** The concerns that an assessment needs a decision for: each one that is not settled for sure. */
-function openConcerns(review: ReviewRecord): HostReviewThread[] {
-  const { following } = review;
+/** A concern that is not settled for sure: a thread of the owner or a point of a comment. */
+interface OpenConcern {
+  id: string;
+  /** Where it is, for the agent. */
+  place: string;
+  state: ThreadState;
+  /** The newest answer of the owner in the thread. */
+  own: string | null;
+  thread?: HostReviewThread;
+  point?: Point;
+}
+
+/** The concerns that an assessment needs a decision for. */
+function openConcerns(review: ReviewRecord): OpenConcern[] {
+  const { following, hostData } = review;
   // A concern that the agent settled is open again after a change, also when nothing is owed yet.
   const now = following.owedSince ?? following.askedAt ?? Date.now();
   const owed = { ...review, following: { ...following, owedSince: now, askedAt: null } };
@@ -391,7 +429,28 @@ function openConcerns(review: ReviewRecord): HostReviewThread[] {
       )
       .map(({ id }) => id),
   );
-  return concernThreads(review).filter(({ id }) => open.has(id));
+  const { viewer } = hostData;
+  // The agent lists the points of such a comment again.
+  const unread = new Set(unreadComments(review).map(({ id }) => id));
+  const all: OpenConcern[] = [
+    ...concernThreads(review).map((thread) => ({
+      id: thread.id,
+      place: placeOf(thread),
+      state: stateOfThread(thread, viewer!),
+      own: lastOwn(thread, viewer!)?.id ?? null,
+      thread,
+    })),
+    ...openPoints(review)
+      .filter(({ by, commentId }) => by === 'you' || !unread.has(commentId))
+      .map((point) => ({
+        id: point.id,
+        place: `from the comment ${point.commentId} of the owner`,
+        state: stateOfPoint(review),
+        own: null,
+        point,
+      })),
+  ];
+  return all.filter(({ id }) => open.has(id));
 }
 
 const placeOf = ({ path, line, originalLine }: HostReviewThread) => {
@@ -399,20 +458,64 @@ const placeOf = ({ path, line, originalLine }: HostReviewThread) => {
   return at === null ? path : `${path}:${at}`;
 };
 
-/** The concern in `thread` for the message: its first comment, and what came after it. */
-function followed(thread: HostReviewThread, review: ReviewRecord): FollowedConcern {
-  const comments = published(thread).filter(({ author }) => !author.bot);
+/** The comment `comment` of the owner for the message, with what is known about its points. */
+function toRead({ id, kind, body }: OwnerComment, review: ReviewRecord): CommentToRead {
+  const removed = pointsOf(review).filter((point) => point.commentId === id && point.removed);
+  return {
+    id,
+    what: kind === 'review' ? 'the overall comment of a review' : 'a comment',
+    body,
+    ...(removed.length > 0 ? { notConcerns: removed.map(({ quote }) => quote) } : {}),
+  };
+}
+
+/** The concern for the message: its first comment, and what came after it. */
+function followed(
+  { id, place, thread, point }: OpenConcern,
+  review: ReviewRecord,
+): FollowedConcern {
+  const { viewer } = review.hostData;
+  const nameOf = (login: string) => (login === viewer ? `${login} (the owner)` : login);
+  const earlier = review.following.concerns[id]?.decision.replace('_', ' ') ?? null;
+  if (point) {
+    const { text, quote, since, unmatched } = point;
+    const known = since.map((match) =>
+      match.kind === 'commit' ? match.oid.slice(0, 7) : match.id,
+    );
+    const { comments, reviews } = review.hostData;
+    const talk = since.flatMap((match) =>
+      match.kind === 'comment' ? [...comments, ...reviews].filter(({ id }) => id === match.id) : [],
+    );
+    return {
+      id,
+      place,
+      state: [
+        known.length > 0 ? `matched to it: ${known.join(', ')}` : 'nothing matched to it yet',
+        ...(unmatched.length > 0
+          ? [`the owner says that it is not about ${unmatched.join(', ')}`]
+          : []),
+      ].join(' · '),
+      earlier,
+      comments: [
+        {
+          author: nameOf(viewer!),
+          body: hasQuote(quote, text) ? quote : `${text} The words: "${quote}"`,
+        },
+        ...talk.slice(-5).map(({ author, body }) => ({ author: nameOf(author.login), body })),
+      ],
+    };
+  }
+  const comments = published(thread!).filter(({ author }) => !author.bot);
   // The start and the newest ones say what a long thread is about.
   const shown = comments.length > 6 ? [comments[0]!, ...comments.slice(-5)] : comments;
-  const { resolved, resolvedBy } = thread;
+  const { resolved, resolvedBy } = thread!;
   return {
-    id: thread.id,
-    place: placeOf(thread),
+    id,
+    place,
     state: resolved ? `resolved${resolvedBy ? ` by ${resolvedBy}` : ''}` : 'not resolved',
-    earlier: review.following.concerns[thread.id]?.decision.replace('_', ' ') ?? null,
+    earlier,
     comments: shown.map(({ author, body }) => ({
-      author:
-        author.login === review.hostData.viewer ? `${author.login} (the owner)` : author.login,
+      author: nameOf(author.login),
       body,
     })),
   };
@@ -432,6 +535,10 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
         : `The base branch changed from ${event.from} to ${event.to}.`;
     case 'comment':
       return `${author} commented on the whole pull request.`;
+    case 'own':
+      return `The owner ${event.edited ? 'edited the comment' : 'wrote the comment'} ${event.id} on the whole pull request.`;
+    case 'point':
+      return `The owner changed the concern ${event.pointId}: look at it again.`;
     case 'dismissed':
       return 'The review of the owner was dismissed, so it does not count any more.';
     case 'request':

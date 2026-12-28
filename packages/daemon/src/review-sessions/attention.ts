@@ -1,7 +1,7 @@
-import type { HostReviewThread, ReviewAdvice, SessionAlert } from '@sessionhub/protocol';
+import type { ReviewAdvice, ReviewConcern, SessionAlert } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { concernsOf, concernThreads } from './concerns.ts';
+import { concernParts, concernsOf, concernThreads } from './concerns.ts';
 import {
   ASSESS_MS,
   authorDone,
@@ -11,6 +11,7 @@ import {
   stateOfThread,
 } from './following.ts';
 import { newComments, type NewComment } from './new-comments.ts';
+import { openPoints } from './points.ts';
 
 /** What the owner must do, in the words of the app. */
 export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
@@ -51,7 +52,7 @@ export function adviceOf(review: ReviewRecord, now: number): ReviewAdvice | null
     if (isOwn || approved || !current) return null;
   } else if (
     !(outcome === 'ask_owner' && assessment.authorAsks) &&
-    !authorDone(review, concernThreads(review), now)
+    !authorDone(review, concernParts(review), now)
   )
     return null;
   return { outcome, reason, at };
@@ -61,7 +62,7 @@ export function adviceOf(review: ReviewRecord, now: number): ReviewAdvice | null
 export interface Attention {
   /** The same for the same thing after another assessment. */
   key: string;
-  thread?: HostReviewThread;
+  concern?: ReviewConcern;
   advice?: ReviewAdvice;
 }
 
@@ -73,13 +74,16 @@ export function attentionOf(
   if (!isFollowed(review)) return [];
   const { following, hostData } = review;
   const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
+  const points = new Map(openPoints(review).map((point) => [point.id, point]));
   const calls: Attention[] = concernsOf(review, { agentRuns, now })
     .filter(({ group, note }) => group === 'needs_you' && note !== undefined)
-    .map(({ id }) => {
-      const thread = threads.get(id)!;
+    .map((concern) => {
+      const { id } = concern;
+      const thread = threads.get(id);
+      if (!thread) return { key: JSON.stringify([id, points.get(id)!.since.at(-1)]), concern };
       const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
       const own = lastOwn(thread, hostData.viewer!)?.id;
-      return { key: JSON.stringify([id, own, replies.at(-1), resolved]), thread };
+      return { key: JSON.stringify([id, own, replies.at(-1), resolved]), concern };
     });
   const advice = adviceOf(review, now);
   // The questions on the concerns say it already.
@@ -100,9 +104,9 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
   if (calls.length === 0) return null;
   const { sessionId, slug, number, following } = review;
   const label = `${slug} #${number}`;
-  const threads = calls.flatMap(({ thread }) => thread ?? []);
+  const concerns = calls.flatMap(({ concern }) => concern ?? []);
   const advice = calls.find((call) => call.advice)?.advice;
-  if (threads.length === 0) {
+  if (concerns.length === 0) {
     const { outcome, reason } = advice!;
     return {
       sessionId,
@@ -111,21 +115,29 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
       tab: outcome === 'review_again' ? 'changes' : 'reviews',
     };
   }
-  const [first] = threads;
-  const ids = new Set(threads.flatMap((thread) => thread.comments.map(({ id }) => id)));
+  const [first] = concerns;
+  const needsYou = new Set(concerns.map(({ id }) => id));
+  const threads = concernThreads(review).filter(({ id }) => needsYou.has(id));
+  const points = openPoints(review).filter(({ id }) => needsYou.has(id));
+  const ids = new Set([
+    ...threads.flatMap((thread) => thread.comments.map(({ id }) => id)),
+    ...points.flatMap(({ since }) =>
+      since.flatMap((match) => (match.kind === 'comment' ? match.id : [])),
+    ),
+  ]);
   const comments = newComments(review)
     .filter(({ id }) => ids.has(id))
     .map(({ id, entry }) => ({ id, entry }));
   return {
     sessionId,
-    review: { comments, concerns: threads.map(({ id }) => id) },
-    ...(threads.length === 1
+    review: { comments, concerns: concerns.map(({ id }) => id) },
+    ...(concerns.length === 1
       ? {
-          title: `${label}: your concern on ${first!.path} needs you`,
+          title: `${label}: your concern ${threads[0] ? `on ${threads[0].path} ` : ''}needs you`,
           body: firstLine(following.concerns[first!.id]!.note),
         }
       : {
-          title: `${label}: ${threads.length} concerns need you`,
+          title: `${label}: ${concerns.length} concerns need you`,
           body: firstLine(following.assessment!.reason),
         }),
   };

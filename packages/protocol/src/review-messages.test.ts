@@ -164,6 +164,7 @@ describe('reviewFollowMessage', () => {
     newHead: false,
     sameChanges: false,
     concerns: [concern('T_1', 'Too slow.')],
+    toRead: [],
     comments: [],
     ...patch,
   });
@@ -180,6 +181,17 @@ describe('reviewFollowMessage', () => {
     for (const { id } of many) expect(text).toContain(`${id} · src/retry.ts:19`);
     expect(text).toContain('read the rest on the host');
     expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('gives each comment of the owner to go through, with what is no concern in it', () => {
+    const toRead = [
+      { id: 'R_1', what: 'the overall comment of a review', body: 'Nice.\nUse the queue.' },
+      { id: 'C_2', what: 'a comment', body: 'Add a test.', notConcerns: ['Add a test.'] },
+    ];
+    const text = reviewFollowMessage(follow({ concerns: [], toRead }), '');
+    expect(text).toContain('R_1 · the overall comment of a review: Nice.\n  Use the queue.');
+    expect(text).toContain('C_2 · a comment: Add a test.\n  The owner said');
+    expect(text).toContain('no other open concern');
   });
 
   it('says that the owner has no open concern', () => {

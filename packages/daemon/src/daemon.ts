@@ -1084,6 +1084,8 @@ export class Daemon {
       'reviews.reply': (params) => this.reviewSessions.reply(params),
       'reviews.resolveThread': (params) => this.reviewSessions.resolveThread(params),
       'reviews.settle': (params) => this.reviewSessions.settle(params),
+      'reviews.editPoint': (params) => this.reviewSessions.editPoint(params),
+      'reviews.markConcern': (params) => this.reviewSessions.markConcern(params),
       'reviews.newComments': ({ sessionIds }) => this.reviewSessions.newComments(sessionIds),
       'reviews.markSeen': ({ sessionId, ids }) => this.reviewSessions.markSeen(sessionId, ids),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),

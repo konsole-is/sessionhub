@@ -986,6 +986,8 @@ export type ThreadAbout =
   | { kind: 'comment'; id: number }
   /** The overall comment of the review in progress. */
   | { kind: 'overall' }
+  /** The `ReviewPoint` with this `id`. */
+  | { kind: 'point'; id: string }
   /** The review, the thread or the comment `id` on the code host. */
   | { kind: 'hostReview' | 'hostThread' | 'hostComment'; id: string };
 
@@ -1211,6 +1213,13 @@ export interface ReviewView {
   newComments?: string[];
   /** The concerns of the owner in all their sent reviews. An older daemon leaves it out. */
   concerns?: ReviewConcern[];
+  /** The points of the owner's comments, also a removed one. An older daemon leaves it out. */
+  points?: ReviewPoint[];
+  /**
+   * The ids of the owner's comments on the whole pull request that the agent did not go through
+   * yet. An older daemon leaves it out.
+   */
+  unreadComments?: string[];
   /**
    * What the owner must do about the pull request after a change. Null while nothing is left to
    * do, and before the author is done. A daemon before 0.13 omits it.
@@ -1223,9 +1232,9 @@ export type ConcernGroup = 'needs_you' | 'waiting' | 'settled';
 
 /** Something that the owner asked for in a review, which the author must act on or answer. */
 export interface ReviewConcern {
-  /** The id of the host thread that holds it. */
+  /** The id of the host thread that holds it, or of the `ReviewPoint`. */
   id: string;
-  kind: 'thread';
+  kind: 'thread' | 'point';
   group: ConcernGroup;
   /** True while the agent has to look at it again. Until then, it stays in its group. */
   checking?: boolean;
@@ -1249,6 +1258,27 @@ export interface ConcernFix {
   line?: number;
 }
 
+/** A request that the owner made in a comment on the whole pull request. */
+export interface ReviewPoint {
+  id: string;
+  /** The comment, or the sent review, of the owner that it is from. */
+  commentId: string;
+  /** The request in one sentence. For a comment that the owner marked, the whole comment. */
+  text: string;
+  /** The words of the comment that ask for it. */
+  quote: string;
+  /** Who found it. */
+  by: 'you' | 'agent';
+  /** The owner said that it is no concern. */
+  removed?: boolean;
+  /** What the agent or the owner matched to it, oldest first. */
+  since: PointMatch[];
+}
+
+/** A comment on the pull request, or a commit in it, that belongs to a point. */
+export type PointMatch =
+  { kind: 'comment'; id: string } | { kind: 'commit'; oid: string; subject: string; at: number };
+
 /** What the agent of a review session says about the whole pull request after a change. */
 export type ReviewOutcome = 'approve' | 'ask_owner' | 'review_again' | 'wait';
 
@@ -1267,6 +1297,8 @@ export type ReviewEntry = { kind: 'others' } | { kind: 'sent'; id: string };
 export type ReviewReplyTarget =
   | { kind: 'thread'; threadId: string }
   | { kind: 'comment'; commentId: string }
+  /** The point `id`. The reply is a comment that quotes the words of the owner. */
+  | { kind: 'point'; id: string }
   | { kind: 'pullRequest' };
 
 /** What the code host holds of a pull request under review, beside its threads. */

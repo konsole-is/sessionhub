@@ -85,6 +85,8 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'reviews.reply',
   'reviews.resolveThread',
   'reviews.settle',
+  'reviews.editPoint',
+  'reviews.markConcern',
   'reviews.newComments',
   'reviews.markSeen',
   'reviews.addDraft',
