@@ -1217,7 +1217,9 @@ export async function filesOnRef(
       }
     }
     const converts = !committed && candidates.length > 0;
-    const settings = converts ? await configEntries(root, '^core\\.(autocrlf|eol)$') : [];
+    const settings = converts
+      ? await configEntries(root, '^(core\\.(autocrlf|eol)$|filter\\.)')
+      : [];
     const attributes = await diffAttributes(
       root,
       converts ? [...new Set(candidates.map(({ file }) => file.path))] : [],
@@ -1263,7 +1265,7 @@ interface HeldQuestion {
   env: NodeJS.ProcessEnv | undefined;
   /** The blob of committed work. Without it, the file in the checkout is the work. */
   committed?: string | undefined;
-  /** What decides how a checkout converts a blob, such as its line endings. */
+  /** What decides how a checkout converts a blob: its attributes, line endings and filters. */
   conversion?: unknown;
 }
 
