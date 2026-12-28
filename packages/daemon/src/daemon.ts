@@ -742,6 +742,7 @@ export class Daemon {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
+        this.threads.turnEnded(session.id);
         return null;
       }
       if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
@@ -847,17 +848,23 @@ export class Daemon {
         this.toolTurns.set(session.id, turn);
       }
     }
-    if (session && event.event === 'UserPromptSubmit')
+    if (session && event.event === 'UserPromptSubmit') {
       this.reviewSessions.promptStarted(session.id, event.payload.prompt);
+      this.threads.promptStarted(session.id, event.payload.prompt);
+    }
     if (
       session &&
       (event.event === 'Interrupt' ||
         event.event === 'SessionEnd' ||
         (event.event === 'SessionStart' && event.payload.source !== 'compact'))
-    )
+    ) {
       this.reviewSessions.turnEnded(session.id, true);
-    if (session && spooled && event.event === 'Stop')
+      this.threads.turnEnded(session.id);
+    }
+    if (session && spooled && event.event === 'Stop') {
       this.reviewSessions.turnEnded(session.id, false);
+      this.threads.turnEnded(session.id);
+    }
     if (spooled && session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
       this.mcp.clearArtifactFollowUp(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);

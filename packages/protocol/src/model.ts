@@ -681,6 +681,12 @@ export interface WaitingEntry {
   askedAt?: number;
 }
 
+/** An open discussion in which a session owes the owner an answer. */
+export interface AgentWaitingEntry extends WaitingEntry {
+  /** The agent of that session, such as "codex". */
+  agent: string;
+}
+
 export interface SessionAlert {
   sessionId: string;
   /** The new comments that the alert is about, oldest first, each with its entry of Reviews. */
@@ -763,6 +769,11 @@ export interface HostItem {
   issue: IssueDetail | null;
   /** What waits for the owner, oldest first. Always empty for a linked item. */
   waiting: WaitingEntry[];
+  /**
+   * The open discussions in which a session owes the owner an answer, oldest first. They do
+   * not wait for the owner. An older daemon leaves it out.
+   */
+  withAgent?: AgentWaitingEntry[];
   /** What the session fixed on its own and the owner has not reviewed, oldest first. */
   autoFixed: AutoFixedEntry[];
   /** Set for a pull request after its first read. */

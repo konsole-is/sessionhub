@@ -301,6 +301,7 @@ export class ReviewSessionService {
               base,
               reviewedHead: null,
               reviewedBase: null,
+              sentReview: null,
               proposedOnce: false,
               pendingReview: false,
               proposedReview: null,
@@ -691,15 +692,17 @@ export class ReviewSessionService {
     const commits = [reviewedBase, reviewedHead, base, head].join(' ');
     const known = this.sinceReview.get(sessionId);
     if (known?.commits === commits) return known.files;
+    let sure = true;
     try {
       const files = [
         ...(await pinnedDiffChanges(
           mainCheckout,
           { base: reviewedBase, head: reviewedHead },
           { base, head },
+          () => (sure = false),
         )),
       ];
-      this.sinceReview.set(sessionId, { commits, files });
+      if (sure) this.sinceReview.set(sessionId, { commits, files });
       return files;
     } catch {
       return null;
@@ -1313,6 +1316,7 @@ export class ReviewSessionService {
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
       reviewedBase: review.base,
+      sentReview: reviewId,
       pendingReview: false,
       proposedReview: null,
       overall: null,
