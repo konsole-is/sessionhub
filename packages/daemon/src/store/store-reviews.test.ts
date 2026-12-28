@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { HostReviewThread } from '@sessionhub/protocol';
+import type { HostReview, HostReviewThread } from '@sessionhub/protocol';
 import { memoryStore, reviewRecord as baseRecord, sessionRecord } from '../../test/helpers.ts';
 import { openDatabase } from './db.ts';
 import { Store, type ReviewRecord } from './store.ts';
@@ -248,8 +248,8 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
         ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
-        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread;
-        PRAGMA user_version = ${version - 20};`,
+        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
+        PRAGMA user_version = ${version - 21};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -261,6 +261,55 @@ describe('the migration of the heads of private threads', () => {
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
+});
+
+it('takes the newest listed review of the reviewed commit, else the newest one, as the covered one of a record from before that field', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
+  try {
+    const file = join(folder, 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
+      user_version: number;
+    };
+    const other = 'c'.repeat(40);
+    const lists: Record<string, string[]> = {
+      listed: [head, head],
+      empty: [],
+      unsent: [head],
+      later: [head, other],
+      onlyRepliesAtHead: [other],
+    };
+    for (const [sessionId, commits] of Object.entries(lists)) {
+      old.insertSession(sessionRecord({ id: sessionId }));
+      const sentReviews = commits.map((commitOid, index): HostReview => ({
+        id: `R_${index + 1}`,
+        author: { login: 'owner', bot: false },
+        state: 'commented',
+        body: '',
+        submittedAt: 1,
+        commitOid,
+      }));
+      const { hostData } = reviewRecord();
+      old.insertReview(
+        reviewRecord({
+          sessionId,
+          reviewedHead: sessionId === 'unsent' ? null : head,
+          hostData: { ...hostData, sentReviews },
+        }),
+      );
+    }
+    old.db.exec(
+      `ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
+       PRAGMA user_version = ${version - 1};`,
+    );
+    old.db.close();
+    const upgraded = new Store(openDatabase(file));
+    const covered = Object.keys(lists).map((id) => upgraded.review(id)!.coveredReview);
+    expect(covered).toEqual(['R_2', null, null, 'R_1', 'R_1']);
+    upgraded.db.close();
+  } finally {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 it('keeps only pending questions as open discussions across an upgrade and restart', () => {
@@ -277,8 +326,8 @@ it('keeps only pending questions as open discussions across an upgrade and resta
        ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
        DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
-       DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread;
-       PRAGMA user_version = ${version - 13};`,
+       DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
+       PRAGMA user_version = ${version - 14};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')

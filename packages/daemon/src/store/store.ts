@@ -194,6 +194,16 @@ export interface ReviewRecord {
   base: string;
   /** The commit of the owner's newest submitted review, or null before the first. */
   reviewedHead: string | null;
+  /**
+   * The merge base at that review, or null while it is unknown. While git lacks `reviewedHead`,
+   * it is the tip of the base branch at that review.
+   */
+  reviewedBase: string | null;
+  /**
+   * The id on the host of the newest review of the owner that `reviewedHead` covers, also one of
+   * only replies. Null before the first, and while sessionhub does not know it.
+   */
+  coveredReview: string | null;
   state: PullRequestStatus['state'];
   isOwn: boolean;
   proposedOnce: boolean;
@@ -244,6 +254,8 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   notifiedHead: 'notified_head',
   base: 'base',
   reviewedHead: 'reviewed_head',
+  reviewedBase: 'reviewed_base',
+  coveredReview: 'covered_review',
   state: 'state',
   isOwn: 'is_own',
   proposedOnce: 'proposed_once',
@@ -293,6 +305,8 @@ function toReview(row: Row): ReviewRecord {
     notifiedHead: (row.notified_head as string | null) ?? (row.head as string),
     base: row.base as string,
     reviewedHead: (row.reviewed_head as string | null) ?? null,
+    reviewedBase: (row.reviewed_base as string | null) ?? null,
+    coveredReview: (row.covered_review as string | null) ?? null,
     state: row.state as PullRequestStatus['state'],
     isOwn: row.is_own === 1,
     proposedOnce: row.proposed_once === 1,

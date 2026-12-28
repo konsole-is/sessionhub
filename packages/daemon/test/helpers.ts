@@ -110,6 +110,8 @@ export function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
     notifiedHead: 'a'.repeat(40),
     base: 'b'.repeat(40),
     reviewedHead: null,
+    reviewedBase: null,
+    coveredReview: null,
     state: 'open',
     isOwn: false,
     proposedOnce: false,

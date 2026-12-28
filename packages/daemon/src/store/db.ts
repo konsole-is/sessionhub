@@ -427,6 +427,15 @@ const migrations: string[] = [
   CREATE INDEX threads_host_thread ON threads (json_extract(host_ref, '$.threadId'));`,
   `ALTER TABLE host_discussions ADD COLUMN waits_for TEXT;
   ALTER TABLE host_discussions ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;`,
+  // The merge base at the commit reviewed_head. The poller finds it where it is null. A review
+  // that held only replies is not in host_data, so it can be missing at reviewed_head.
+  `ALTER TABLE reviews ADD COLUMN reviewed_base TEXT;
+  UPDATE reviews SET reviewed_base = base WHERE reviewed_head = head;
+  ALTER TABLE reviews ADD COLUMN covered_review TEXT;
+  UPDATE reviews SET covered_review = COALESCE((
+    SELECT json_extract(sent.value, '$.id') FROM json_each(host_data, '$.sentReviews') AS sent
+    WHERE json_extract(sent.value, '$.commitOid') = reviewed_head ORDER BY sent.key DESC LIMIT 1
+  ), json_extract(host_data, '$.sentReviews[#-1].id')) WHERE reviewed_head IS NOT NULL;`,
 ];
 
 export type Database = DatabaseSync;

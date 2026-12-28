@@ -251,6 +251,22 @@ describe('ReviewView files', () => {
   });
 });
 
+describe('ReviewView files changed since the review', () => {
+  it('counts only the files that the filter can show', async () => {
+    bridge(
+      reviewView({
+        reviewedHead: 'aaaa',
+        // The old path of a renamed file, and a file that left the pull request.
+        changedSinceReview: ['retry.go', 'old-retry.go', 'left.go'],
+      }),
+    );
+    show();
+    expect(
+      await screen.findByRole('button', { name: 'Changed since your review (1)' }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe('ReviewView totals', () => {
   it('shows the lines of the whole pull request, also when the filter hides files', async () => {
     Element.prototype.scrollIntoView = vi.fn();
