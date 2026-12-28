@@ -299,7 +299,7 @@ export class ReviewSessionService {
               base,
               reviewedHead: null,
               reviewedBase: null,
-              sentReview: null,
+              coveredReview: null,
               proposedOnce: false,
               pendingReview: false,
               proposedReview: null,
@@ -1254,7 +1254,7 @@ export class ReviewSessionService {
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
       reviewedBase: review.base,
-      ...(repliesOnly ? {} : { sentReview: reviewId }),
+      coveredReview: reviewId,
       pendingReview: false,
       proposedReview: null,
       overall: null,
