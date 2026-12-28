@@ -2234,8 +2234,8 @@ it('does not send a private follow-up closed before its first handoff', async ()
 
 describe('ThreadService and whose turn a discussion is', () => {
   /** A running session A that asked the owner about the comment IC_2. */
-  function asking() {
-    const context = withItem([{ id: 'A' }, { id: 'B' }], []);
+  function asking(others = [{ id: 'B' }]) {
+    const context = withItem([{ id: 'A' }, ...others], []);
     const { store, reopen, threads, reviews } = context;
     reopen('A');
     store.updateSession('A', { needsReopen: false, state: 'working' });
@@ -2458,7 +2458,8 @@ describe('ThreadService and whose turn a discussion is', () => {
   });
 
   it('shows the session as working while it owes the answer', async () => {
-    const { say, threads, reviews, store } = asking();
+    // The newest session of a pull request owns it, so B would need the owner in place of A.
+    const { say, threads, reviews, store } = asking([]);
     const shown = () => reviews.asShown([store.getSession('A')!])[0]!.state;
     const id = await say('Why JSON?');
     expect(shown()).toBe('working');

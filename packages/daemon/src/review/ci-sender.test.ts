@@ -97,6 +97,14 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
     await reviews.poll(true);
     await reviews.poll(true);
   };
+  /** A sender and its review service as a new daemon makes them from the same store. */
+  const reopen = () => {
+    const next = new ReviewService({ store, notifier, config, hosts });
+    return {
+      reviews: next,
+      sender: new CiSender({ store, reviews: next, sessions, notifier, config, hosts }),
+    };
+  };
   const typed = () => terminals.written.join('');
   const activity = () => store.activityOf(['A']).map((entry) => entry.text);
   return {
@@ -110,6 +118,7 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
     sessions,
     sender,
     settle,
+    reopen,
     typed,
     activity,
   };
@@ -125,7 +134,6 @@ describe('ciDelivery', () => {
     expect(ciDelivery(session('idle'), 'idle')).toBe('send');
     expect(ciDelivery(session('waiting'), 'idle')).toBe('send');
     expect(ciDelivery(session('needs_you', 'review'), 'idle')).toBe('send');
-    expect(ciDelivery(session('needs_you', 'overdue'), 'idle')).toBe('send');
     expect(ciDelivery(session('needs_you', 'question'), 'idle')).toBe('send');
     expect(ciDelivery(session('needs_you', 'checkout'), 'idle')).toBe('send');
     expect(ciDelivery(session('working'), 'now')).toBe('send');
@@ -465,6 +473,261 @@ describe('CiSender', () => {
     await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
     await sender.run();
     expect(deliver).toHaveBeenCalledTimes(2);
+  });
+
+  /** A read of an open pull request that `count` people approve. */
+  const approvedRead = (
+    count: number,
+    decision: 'APPROVED' | 'REVIEW_REQUIRED' | 'CHANGES_REQUESTED' | null = null,
+    id = 'PRR',
+  ) =>
+    prRead({
+      reviewDecision: decision,
+      latestOpinionatedReviews: {
+        nodes: Array.from({ length: count }, (_, index) => ({
+          id: `${id}_${index}`,
+          state: 'APPROVED',
+        })),
+      },
+    } as never);
+
+  const wait = { state: 'waiting', attention: 'Review of #5' } as const;
+
+  it('keeps an approval for a reconnecting Gemini session until the PR is readable', async () => {
+    const { sessions, store, sender, settle, code, reviews } = await setup([5], {
+      ...wait,
+      agent: 'gemini',
+      hooksSeen: false,
+      needsReopen: true,
+    });
+    const owns = vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(false);
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(false);
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    expect(deliver).not.toHaveBeenCalled();
+
+    code.answer = () => 'missing';
+    await reviews.poll(true);
+    owns.mockReturnValue(true);
+    store.updateSession('A', { needsReopen: false, hooksSeen: true });
+    await sender.run();
+    expect(deliver).not.toHaveBeenCalled();
+
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(deliver.mock.calls[0]![1]).toContain('#5 was approved.');
+  });
+
+  it('wakes a waiting session once when its pull request is approved without a comment', async () => {
+    const { sender, settle, typed, activity } = await setup([5], wait);
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was approved.');
+    await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was approved'), 3000);
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    expect(typed().match(/was approved/g)).toHaveLength(1);
+  });
+
+  it('wakes a waiting session again when the same person approves again', async () => {
+    const { store, sender, settle, typed, activity } = await setup([5], wait);
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was approved'), 3000);
+    store.updateSession('A', wait);
+    await settle({ 5: approvedRead(1, null, 'PRR_again') });
+    await sender.run();
+    await vi.waitFor(() => expect(typed().match(/was approved/g)).toHaveLength(2), 3000);
+  });
+
+  it('says that the review is not complete when the pull request needs more approvals', async () => {
+    const { sender, settle, typed } = await setup([5], wait);
+    await settle({ 5: approvedRead(0, 'REVIEW_REQUIRED') });
+    await settle({ 5: approvedRead(1, 'REVIEW_REQUIRED') });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 got an approval, but its review is not complete.');
+  });
+
+  it('says nothing about an approval that the first read already finds', async () => {
+    const { sender, settle, typed } = await setup([5], wait);
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    expect(typed()).toBe('');
+  });
+
+  it('keeps an approval during a turn, and sends it when the turn ends with a wait', async () => {
+    const { store, sender, settle, typed } = await setup([5], { state: 'working' });
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', wait);
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was approved.');
+  });
+
+  it('keeps an approval for an idle session until it waits', async () => {
+    const { store, sender, settle, typed } = await setup([5], { state: 'idle' });
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', wait);
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was approved.');
+  });
+
+  it('says that the review is not complete when someone requests changes after the approval', async () => {
+    const { store, sender, settle, typed } = await setup([5], { state: 'working' });
+    await settle({ 5: approvedRead(0, 'REVIEW_REQUIRED') });
+    await settle({ 5: approvedRead(1, 'APPROVED') });
+    await sender.run();
+    await settle({ 5: approvedRead(1, 'CHANGES_REQUESTED') });
+    store.updateSession('A', wait);
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 got an approval, but its review is not complete.');
+    expect(typed()).not.toContain('was approved');
+  });
+
+  it('sends an approval and a merge that a stopped daemon did not send', async () => {
+    const { store, sender, settle, typed, reopen } = await setup([5, 6], { state: 'working' });
+    await settle({ 5: approvedRead(0), 6: approvedRead(0) });
+    await settle({ 5: approvedRead(1), 6: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    store.updateSession('A', wait);
+    const next = reopen();
+    await next.sender.run();
+    // The approval can be gone, so it waits for a new read.
+    expect(typed()).not.toContain('was approved');
+    await next.reviews.poll(true);
+    await next.sender.run();
+    await vi.waitFor(() => expect(typed()).toContain('acme/widgets #5 was approved.'), 3000);
+    expect(typed()).toContain('acme/widgets #6 was merged.');
+  });
+
+  it('forgets an approval that is withdrawn before the agent hears of it', async () => {
+    const { store, sender, settle, typed } = await setup([5], { state: 'working' });
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    await settle({ 5: approvedRead(0) });
+    await sender.run();
+    store.updateSession('A', wait);
+    await sender.run();
+    expect(typed()).toBe('');
+  });
+
+  it('sends no message from before a change of the approvals', async () => {
+    const { sessions, sender, settle, activity, store } = await setup([5], wait);
+    await settle({ 5: approvedRead(0, 'REVIEW_REQUIRED') });
+    await settle({ 5: approvedRead(2, 'REVIEW_REQUIRED') });
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(false);
+    await sender.run();
+    const { ready } = deliver.mock.calls[0]![2]!;
+    expect(ready!()).toBe(true);
+    await settle({ 5: approvedRead(1, 'REVIEW_REQUIRED') });
+    expect(ready!()).toBe(false);
+    expect(store.toldReview(key(5))).toEqual({ approvalIds: [], approved: false });
+    expect(activity().join()).not.toContain('Told the agent');
+  });
+
+  it('cancels Enter when the approval is withdrawn after typing the news', async () => {
+    const { sender, settle, terminals, activity } = await setup([5], wait);
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    expect(terminals.written[0]).toContain('was approved');
+    await settle({ 5: approvedRead(0) });
+    await vi.waitFor(() => expect(terminals.written).toHaveLength(2), 3000);
+    const lines = terminals.written[0]!.split('\x1b\r');
+    expect(terminals.written[1]).toBe(lines.map(() => '\x15').join('\x7f'));
+    expect(activity().join()).not.toContain('Told the agent');
+  });
+
+  it('records the news before shutdown just after Enter', async () => {
+    const { sender, settle, typed, reviews } = await setup([5], wait);
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    await vi.waitFor(() => expect(typed()).toMatch(/\r$/), 3000);
+    sender.stop();
+    expect(reviews.pullRequestNews()).toEqual([]);
+  });
+
+  it.each([true, false])(
+    'forgets the news of a session that ended, with CI results on: %s',
+    async (ciResults) => {
+      const { store, settings, sender, settle, typed } = await setup([5, 6], { state: 'working' });
+      settings.reviews.ciResults = ciResults;
+      await settle({ 5: approvedRead(0), 6: approvedRead(0) });
+      await settle({ 5: approvedRead(1), 6: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+      store.updateSession('A', { state: 'ended' });
+      await sender.run();
+      store.updateSession('A', wait);
+      await sender.run();
+      expect(typed()).toBe('');
+    },
+  );
+
+  it('tells of a merge when the stored read is from before the approval ids', async () => {
+    const { store, sender, settle, typed } = await setup([5], wait);
+    await settle({ 5: approvedRead(1) });
+    store.db.exec(
+      `DELETE FROM told_reviews; UPDATE host_items SET detail = json_remove(detail, '$.approvalIds')`,
+    );
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+  });
+
+  it('tells only of the merge when the pull request merges after an approval', async () => {
+    const { store, sender, settle, typed } = await setup([5], { state: 'working' });
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    store.updateSession('A', wait);
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+    expect(typed()).not.toContain('approved');
+  });
+
+  it('tells a waiting session of an approval and a merge while CI results are off', async () => {
+    const { settings, sender, settle, typed } = await setup([5, 6], wait);
+    settings.reviews.ciResults = false;
+    await settle({ 5: approvedRead(0), 6: approvedRead(0) });
+    await settle({ 5: approvedRead(1), 6: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was approved.');
+    expect(typed()).toContain('acme/widgets #6 was merged.');
+  });
+
+  it('keeps a merge for an idle session until it waits while CI results are off', async () => {
+    const { store, settings, sender, settle, typed } = await setup([5], { state: 'idle' });
+    settings.reviews.ciResults = false;
+    await settle({ 5: ciRead(passing) });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', wait);
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+  });
+
+  it('does not tell an idle session of a merge from before CI results were turned on', async () => {
+    const { settings, sender, settle, typed } = await setup([5], { state: 'idle' });
+    settings.reviews.ciResults = false;
+    await settle({ 5: ciRead(passing) });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    settings.reviews.ciResults = true;
+    await sender.run();
+    expect(typed()).toBe('');
   });
 
   it('rechecks the head before sending a pass behind review feedback', async () => {

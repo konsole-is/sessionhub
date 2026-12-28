@@ -762,7 +762,6 @@ export class ClaudeAdapter {
           if (
             session.attentionKind !== 'question' &&
             session.attentionKind !== 'checkout' &&
-            session.attentionKind !== 'overdue' &&
             session.state !== 'waiting'
           )
             this.setState(session, 'idle');
@@ -1314,7 +1313,7 @@ export class ClaudeAdapter {
     this.store.updateSession(session.id, { state, attention: null, endedAt: null });
   }
 
-  /** Shows the session as waiting on outside work, from `at` for WAIT_MS. */
+  /** Shows the session as waiting on outside work, from `at` until its next turn. */
   private waitOn(session: SessionRecord, waitingOn: string, at: number): void {
     if (!this.live(session)) return;
     this.turnUpdated = true;

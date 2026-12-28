@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import {
@@ -8,13 +9,13 @@ import {
   type AutoFixItem,
   type Config,
 } from '@sessionhub/protocol';
-import { itemKey, slugOf, type PullRequestRef } from '../hosts/code-host.ts';
+import { slugOf, type PullRequestRef } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
-import type { DueCiResult, EndedPullRequest, ReviewService } from './review-service.ts';
+import type { DueCiResult, PullRequestNews, ReviewService } from './review-service.ts';
 import { awaitingAgent, expectsTurnHooks, takesInput, withOpenQuestion } from './takes-input.ts';
 
 /**
@@ -37,7 +38,16 @@ const resultId = ({ key, version, record }: DueCiResult) => ({
   foundAt: record.foundAt,
 });
 const CI_PURPOSE = 'CI results';
-const ENDED_PURPOSE = 'the end of a pull request';
+const NEWS_PURPOSE = 'news of a pull request';
+
+const newsText: Record<PullRequestNews['event'], string> = {
+  merged: 'was merged',
+  closed: 'was closed',
+  approved: 'was approved',
+  'partly approved': 'got an approval, but its review is not complete',
+};
+
+const isEnd = (event: PullRequestNews['event']) => event === 'merged' || event === 'closed';
 
 const labelOf = (ref: PullRequestRef) => `${ref.owner}/${ref.repo} #${ref.number}`;
 
@@ -83,10 +93,8 @@ export class CiSender {
   private readonly held = new Set<string>();
   private readonly sending = new Set<string>();
   private readonly queued = new Set<string>();
-  /** The merged and closed pull requests that their sessions were not told about yet. */
-  private ended: EndedPullRequest[] = [];
-  /** Those of `ended` whose message is on its way. */
-  private readonly telling = new Set<EndedPullRequest>();
+  /** The keys of the pull requests whose news is on its way to the agent. */
+  private readonly telling = new Set<string>();
 
   constructor(options: CiSenderOptions) {
     this.options = options;
@@ -151,19 +159,20 @@ export class CiSender {
     const settings = config().reviews;
     if (settings.ciResults !== (store.value('ciResults') === 'on')) {
       store.setValue('ciResults', settings.ciResults ? 'on' : null);
-      if (settings.ciResults) reviews.baselineCi();
+      if (settings.ciResults) {
+        reviews.baselineCi();
+        for (const entry of reviews.pullRequestNews())
+          if (isEnd(entry.event) && store.getSession(entry.sessionId)?.state !== 'waiting')
+            reviews.markTold(entry);
+      }
     }
-    for (const ended of reviews.takeEndedCi()) {
-      this.removeLogs(ended.sessionId, ended.ref, null);
-      if (ended.seenOpen) this.ended.push(ended);
-    }
+    for (const { sessionId, ref } of reviews.takeEndedCi()) this.removeLogs(sessionId, ref, null);
+    await this.sendNews();
+    if (this.stopped) return;
     if (!settings.ciResults) {
-      this.ended = [];
       for (const record of store.dueCiResults()) store.setCiResultStatus(record.key, 'dropped');
       return;
     }
-    if (this.ended.length > 0) await this.sendEnded();
-    if (this.stopped) return;
     const due = reviews.ciDue();
     for (const [key, ready] of this.ready)
       if (!due.some((entry) => entry.key === key && this.matches(ready, entry)))
@@ -203,61 +212,79 @@ export class CiSender {
     }
   }
 
-  /** Tells the owning agent when its pull request merges or closes. */
-  private async sendEnded(): Promise<void> {
-    const { store, sessions, notifier, reviews } = this.options;
+  /**
+   * Whether the owning agent can hear `entry` now, later, or not at all. An approval waits
+   * until the agent waits on outside work. While CI results are off, so does an end.
+   */
+  private newsDelivery({ sessionId, event }: PullRequestNews): 'send' | 'keep' | 'drop' {
+    const { store, sessions, config } = this.options;
+    const session = store.getSession(sessionId);
+    if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
+    if (!this.expectsResults(session)) return 'drop';
+    if (session.state === 'ended' || session.state === 'archived') return 'drop';
+    // The state of a held session is not final yet.
+    if (this.stopped || this.held.has(sessionId)) return 'keep';
+    if (session.state !== 'waiting' && !(isEnd(event) && config().reviews.ciResults)) return 'keep';
+    return ciDelivery(session, 'idle', sessions.queueOpen(sessionId));
+  }
+
+  /** Tells the owning agents that their pull requests merged, closed or got an approval. */
+  private async sendNews(): Promise<void> {
+    const { store, reviews, sessions, notifier } = this.options;
+    const due = reviews.pullRequestNews().filter((entry) => {
+      const delivery = this.newsDelivery(entry);
+      if (delivery === 'drop') reviews.markTold(entry);
+      return delivery === 'send' && !this.telling.has(entry.key);
+    });
+    if (due.length === 0) return;
     await sessions.refreshAgents();
-    this.ended = reviews.currentEndNotices(this.ended);
-    const available = (entry: EndedPullRequest) => reviews.hasReadItem(itemKey(entry.ref));
-    const deliveryOf = (sessionId: string) => {
-      if (this.stopped) return 'drop';
-      const session = store.getSession(sessionId);
-      if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
-      if (!this.expectsResults(session)) return 'drop';
-      // The state of a held session is not final yet.
-      if (this.held.has(sessionId)) return 'keep';
-      return ciDelivery(session, 'idle', sessions.queueOpen(sessionId));
-    };
-    for (const [sessionId, all] of Map.groupBy(
-      this.ended.filter((entry) => !this.telling.has(entry) && available(entry)),
-      (entry) => entry.sessionId,
-    )) {
-      const delivery = deliveryOf(sessionId);
-      if (delivery === 'drop') this.ended = this.ended.filter((entry) => !all.includes(entry));
-      if (delivery !== 'send' || !sessions.takesMessage(sessionId, ENDED_PURPOSE)) continue;
-      const lines = all.map(({ ref, state }) => `[sessionhub] ${labelOf(ref)} was ${state}.`);
-      const next = 'If you waited for this, go on with the work. It needs no answer.';
+    for (const [sessionId, all] of Map.groupBy(due, (entry) => entry.sessionId)) {
+      if (!sessions.takesMessage(sessionId, NEWS_PURPOSE)) continue;
+      const lines = all.map(({ ref, event }) => `[sessionhub] ${labelOf(ref)} ${newsText[event]}.`);
+      const next = all.every(({ event }) => isEnd(event))
+        ? 'If you waited for this, go on with the work. It needs no answer.'
+        : 'If you waited for this, go on with the work. If you still wait for other work, end the turn with end_turn, waiting_for "external", again.';
       const message = () =>
         withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
       const text = message();
-      // The message can wait behind other typed text, during which a turn can start or a prompt
-      // can open. One that does not reach the agent stays due.
-      const ready = () =>
-        all.every((entry) => this.ended.includes(entry) && available(entry)) &&
-        reviews.currentEndNotices(all).length === all.length &&
-        deliveryOf(sessionId) === 'send' &&
-        message() === text;
-      for (const entry of all) this.telling.add(entry);
+      // The message can wait behind other typed text, during which a turn can start, a prompt
+      // can open or the review can change. One that does not reach the agent stays due.
+      const ready = () => {
+        const current = reviews.pullRequestNews();
+        return (
+          all.every(
+            (entry) =>
+              this.newsDelivery(entry) === 'send' &&
+              current.some((now) => isDeepStrictEqual(now, entry)),
+          ) && message() === text
+        );
+      };
+      if (!ready()) continue;
+      for (const { key } of all) this.telling.add(key);
       sessions
         .deliverToAgent(sessionId, text, {
-          label: { from: 'sessionhub', purpose: ENDED_PURPOSE },
+          label: { from: 'sessionhub', purpose: NEWS_PURPOSE },
           expireOnRestart: true,
           ready,
+          canSubmit: ready,
+          onSubmitted: () => {
+            for (const entry of all) {
+              reviews.markTold(entry);
+              store.addActivity(
+                sessionId,
+                `Told the agent: #${entry.ref.number} ${newsText[entry.event]}`,
+              );
+            }
+            overviewChanged(notifier, store, sessionId);
+          },
         })
         .then((sent) => {
-          for (const entry of all) this.telling.delete(entry);
-          if (this.stopped) return;
-          if (!sent) {
-            if (!ready()) this.schedule();
-            return;
-          }
-          this.ended = this.ended.filter((entry) => !all.includes(entry));
-          for (const { ref, state } of all)
-            store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
-          overviewChanged(notifier, store, sessionId);
+          for (const { key } of all) this.telling.delete(key);
+          // Newer news of these pull requests was held back until now.
+          if (sent || !ready()) this.schedule();
         })
         .catch((error: Error) => {
-          process.stderr.write(`cannot record an ended pull request: ${error.message}\n`);
+          process.stderr.write(`cannot record the news of a pull request: ${error.message}\n`);
         });
     }
   }

@@ -151,11 +151,13 @@ When "Tell the session about CI results" is on in Settings, under Auto-fix, the 
 
 The sender (`packages/daemon/src/review/ci-sender.ts`) sends the due results to the session, in the messages and with the batching of auto-fix, followed by the owner's CI instructions. Each result is a block that starts with `[sessionhub checks · owner/repo #120 · 3f2a9c1]`. Claude Code, Codex and Gemini receive both passing and failing results, even if a review left the agent idle. The agent also gets a message when its pull request merges or closes. Neither message requires an explicit wait. Ended and archived sessions receive neither.
 
-Gemini receives CI results through its separate terminal. For agents that accept CI results through hooks, the next `PostToolUse` hook can give the agent the result as `additionalContext`. If the result is still ready at `Stop`, the hook keeps the turn going with the result. Once a hook takes the result, the sender marks it sent. Otherwise the sender delivers the result as a message when the agent can take input. It waits for the agent to reconnect and avoids typing into permission prompts or drafts.
+An approval, even one without a comment, wakes only an agent waiting on outside work. When CI results are off, the same rule applies to merge and closure notices. The daemon compares the latest read with the approvals it has already reported for each open pull request. It keeps the row in `told_reviews` until it reports the merge or closure. This keeps unsent notices across restarts. The daemon checks approvals again after a restart and skips any that were withdrawn.
+
+Gemini receives CI results through its separate terminal. For Claude Code and Codex with active hooks, the next `PostToolUse` hook can give the agent the result as `additionalContext`. If the result is still ready at `Stop`, the hook keeps the turn going with the result. Once a hook takes the result, the sender marks it sent. Otherwise the sender delivers the result as a message when the agent can take input. It waits for the agent to reconnect and avoids typing into permission prompts or drafts.
 
 Before a failure is sent, the daemon saves the log of each failed GitHub Actions job to `.sessionhub/ci-logs/<owner>/<repo>/<number>-<short sha>/<check>.log` in the session folder, at most 5 MiB of its end, and adds `.sessionhub/` to the exclude file of the repository. The message gives the path of each log, and the agent searches it. The daemon deletes the logs of older commits, the logs of a pull request that merged or closed, and all logs of a session that is archived.
 
-While a session's agent still has to get or act on the result, a failed check of its pull request does not show the session as needing the owner. While a check runs on the head commit of a pull request of a waiting session, its wait does not run out, and the hour starts again when the checks end.
+While a session's agent still has to get or act on the result, a failed check of its pull request does not show the session as needing the owner. A wait has no time limit. It ends when the next turn starts.
 
 ## Agent instructions
 
@@ -169,11 +171,11 @@ The apps do not always show the stored state of a session. `ReviewService.asShow
 
 A session whose agent does not report in the first minute after its start also shows as `needs_you` (`SessionService.asShown`). The agent can wait at a login or trust prompt, which no hook reports. The rule covers agents that run a hook at their start. For Codex, that is a start with a prompt. A session that the daemon reopens after a restart is covered too, also while it waits on outside work. A review that needs the owner comes first. The first hook of the agent ends the override, and so does the exit of the agent.
 
-The override is not stored. The CI sender, auto-fix, the one-hour limit of a wait and the restart check read the stored state, so a session that shows "Needs you" still gets the CI result that it waits for. When nothing needs the owner anymore, the app shows the stored state again.
+The override is not stored. The CI sender, auto-fix and the restart check read the stored state, so a session that shows "Needs you" still gets the CI result that it waits for. When nothing needs the owner anymore, the app shows the stored state again.
 
 ## Desktop notifications
 
-With notifications enabled, the daemon sends a `session.alert` to connected apps when a session needs input, even with auto-fix on. This includes direct questions, permission requests, overdue waits, agents that do not report after their start, and warnings about changes in the main checkout. Permission alerts leave command arguments out of popups and bell history. Open the session to see the details. The daemon skips prompts already waiting when it starts or when you turn notifications on.
+With notifications enabled, the daemon sends a `session.alert` to connected apps when a session needs input, even with auto-fix on. This includes direct questions, permission requests, agents that do not report after their start, and warnings about changes in the main checkout. Permission alerts leave command arguments out of popups and bell history. Open the session to see the details. The daemon skips prompts already waiting when it starts or when you turn notifications on.
 
 The daemon decides which review feedback notifies the owner, and sends each such alert once to the connected apps as a `git.alert` event. With auto-fix off, each new entry that waits for the owner alerts. With auto-fix on, only a question that a session asked with `ask_owner` does. Several new entries of one item make one alert. What waits when notifications are turned on alerts nothing, and an alert that no app hears is not sent again, so no notification shows for feedback that came while the app was closed. The entries still wait.
 

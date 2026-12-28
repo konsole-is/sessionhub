@@ -152,11 +152,10 @@ describe('change notes', () => {
     const session = (patch: Partial<SessionRecord>) =>
       sessionRecord({ id: 's', hooksSeen: true, ...patch });
 
-    it('sends to an idle or waiting session, and while a review or an overdue wait shows', () => {
+    it('sends to an idle or waiting session, and while a review shows', () => {
       expect(noteDelivery(session({ state: 'idle' }))).toBe('send');
       expect(noteDelivery(session({ state: 'waiting' }))).toBe('send');
       expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'review' }))).toBe('send');
-      expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'overdue' }))).toBe('send');
     });
 
     it('keeps the note while a turn runs, or a question or a permission prompt waits', () => {

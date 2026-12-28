@@ -42,6 +42,7 @@ function toVersion3(db: Database): void {
     ALTER TABLE threads RENAME COLUMN host_ref TO github;
     CREATE UNIQUE INDEX threads_github ON threads (session_id, json_extract(github, '$.threadId'));
     ALTER TABLE messages RENAME COLUMN host_id TO github_id;
+    DROP TABLE told_reviews;
     PRAGMA user_version = 3;`);
 }
 
@@ -439,7 +440,7 @@ describe('Store', () => {
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       PRAGMA user_version = ${version - 21};`);
+       DROP TABLE told_reviews; PRAGMA user_version = ${version - 23};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -545,12 +546,14 @@ describe('Store CI results', () => {
     expect(memoryStore().ciResult(key)).toBeNull();
   });
 
-  it('forgets the result of an item that no session works on any more', () => {
+  it('forgets the result and the approvals of an item that no session works on any more', () => {
     const store = memoryStore();
     store.setHostItemError(key, 'offline');
     store.recordCiResult(key, 'c1', 'failed', 'due', 10);
+    store.setToldReview(key, { approvalIds: ['PRR_1'], approved: true });
     store.keepHostItems(new Set());
     expect(store.ciResult(key)).toBeNull();
+    expect(store.toldReview(key)).toBeNull();
   });
 });
 
@@ -567,6 +570,39 @@ describe('openDatabase', () => {
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('folder')!.titleBy).toBe('folder');
     expect(reopened.getSession('typed')!.titleBy).toBe('owner');
+    reopened.db.close();
+  });
+
+  it('lets a session whose wait ran out in an older version wait again', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const store = new Store(openDatabase(file));
+    const { user_version: version } = store.db.prepare('PRAGMA user_version').get() as {
+      user_version: number;
+    };
+    const hour = 3_600_000;
+    store.insertSession(sessionRecord({ id: 'expired' }));
+    store.updateSession('expired', {
+      state: 'needs_you',
+      attention: 'Waited an hour on Review of #5 without news',
+      attentionKind: 'overdue' as never,
+      updatedAt: 3 * hour,
+    });
+    store.insertSession(sessionRecord({ id: 'asking' }));
+    const question = { state: 'needs_you', attention: 'Push?', attentionKind: 'question' } as const;
+    store.updateSession('asking', question);
+    store.db.exec(`ALTER TABLE threads DROP COLUMN pending_comment;
+      ALTER TABLE messages DROP COLUMN pending_answer;
+      ALTER TABLE messages DROP COLUMN request_id;
+      DROP TABLE told_reviews; PRAGMA user_version = ${version - 5}`);
+    store.db.close();
+    const reopened = new Store(openDatabase(file));
+    expect(reopened.getSession('expired')).toMatchObject({
+      state: 'waiting',
+      attention: 'Review of #5',
+      attentionKind: undefined,
+      waitingSince: 2 * hour,
+    });
+    expect(reopened.getSession('asking')).toMatchObject(question);
     reopened.db.close();
   });
 
@@ -883,7 +919,7 @@ describe('Store projects', () => {
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       PRAGMA user_version = ${version - 22}`);
+       DROP TABLE told_reviews; PRAGMA user_version = ${version - 24}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

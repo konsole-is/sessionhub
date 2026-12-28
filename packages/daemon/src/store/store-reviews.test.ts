@@ -333,7 +333,7 @@ describe('the migration of the heads of private threads', () => {
         DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
         ALTER TABLE reviews DROP COLUMN ended_at;
         ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-        PRAGMA user_version = ${version - 25};`,
+        DROP TABLE told_reviews; PRAGMA user_version = ${version - 27};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -386,7 +386,7 @@ it('takes the newest listed review of the reviewed commit, else the newest one, 
       `ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       PRAGMA user_version = ${version - 5};`,
+       DROP TABLE told_reviews; PRAGMA user_version = ${version - 7};`,
     );
     old.db.close();
     const upgraded = new Store(openDatabase(file));
@@ -416,7 +416,7 @@ it('sets the end of a merged review once in an upgrade, and keeps it across a re
     old.db.exec(
       `ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       PRAGMA user_version = ${version - 4};`,
+       DROP TABLE told_reviews; PRAGMA user_version = ${version - 6};`,
     );
     old.db.close();
     const before = Math.floor(Date.now() / 1000) * 1000;
@@ -450,7 +450,7 @@ it('keeps only pending questions as open discussions across an upgrade and resta
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       PRAGMA user_version = ${version - 18};`,
+       DROP TABLE told_reviews; PRAGMA user_version = ${version - 20};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')
