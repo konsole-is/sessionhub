@@ -26,8 +26,8 @@ export function prNode() {
     },
     latestOpinionatedReviews: {
       nodes: [
-        { state: 'APPROVED', author: { login: 'bob' } },
-        { state: 'CHANGES_REQUESTED', author: { login: 'carol' } },
+        { id: 'PRR_bob', state: 'APPROVED', author: { login: 'bob' } },
+        { id: 'PRR_carol', state: 'CHANGES_REQUESTED', author: { login: 'carol' } },
       ],
     },
     commits: {

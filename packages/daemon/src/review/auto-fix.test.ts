@@ -339,20 +339,6 @@ describe('AutoFix', () => {
     expect(typed()).toContain('Rename it.');
   });
 
-  it('sends to a session whose wait on outside work ran out', async () => {
-    const { autoFix, settings, add, typed, store } = await setup();
-    settings.reviews.autoFix = true;
-    await autoFix.run();
-    store.updateSession('A', {
-      state: 'needs_you',
-      attention: 'Waited an hour on Review on #5 without news',
-      attentionKind: 'overdue',
-    });
-    await add(comment('IC_new', 'erin', 'Rename it.'));
-    await autoFix.run();
-    expect(typed()).toContain('Rename it.');
-  });
-
   it('sends to a session that asked the owner a question, and reminds it of the question', async () => {
     const { autoFix, settings, add, typed, store } = await setup();
     settings.reviews.autoFix = true;

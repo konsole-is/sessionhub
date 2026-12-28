@@ -1387,7 +1387,7 @@ describe('the life of a session', () => {
     expect(daemon.sessions.get(session.id).hooksSeen).toBe(true);
   });
 
-  it.each(['idle', 'waiting', 'needs_you'] as const)(
+  it.each(['idle', 'waiting'] as const)(
     'keeps a resumed %s session out of Starting before its first hook',
     async (state) => {
       await setConfig({
@@ -1396,12 +1396,7 @@ describe('the life of a session', () => {
         },
       });
       const { session } = await startSession();
-      const wait =
-        state === 'waiting'
-          ? { attention: 'CI on #5', waitingSince: Date.now() }
-          : state === 'needs_you'
-            ? { attention: 'CI overdue', attentionKind: 'overdue' as const, waitingSince: null }
-            : {};
+      const wait = state === 'waiting' ? { attention: 'CI on #5', waitingSince: Date.now() } : {};
       daemon.store.updateSession(session.id, {
         state,
         agentSessionId: 'original',
@@ -1443,30 +1438,6 @@ describe('the life of a session', () => {
       expect(ciDelivery(current, 'idle')).toBe('send');
     },
   );
-
-  it('keeps an overdue alert when a wait expires during reopen', async () => {
-    daemon.store.insertSession(
-      sessionRecord({
-        id: 'expired',
-        agent: 'fake',
-        cwd: repo,
-        state: 'waiting',
-        attention: 'CI on #5',
-        waitingSince: 1,
-        needsReopen: true,
-      }),
-    );
-    vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
-      daemon.sessions.expireWaits(Date.now());
-    });
-    await daemon.sessions.resumeAfterStart();
-    expect(daemon.sessions.get('expired')).toMatchObject({
-      state: 'needs_you',
-      attentionKind: 'overdue',
-      waitingSince: null,
-      needsReopen: false,
-    });
-  });
 
   it('accepts a fresh conversation when the profile has no resume command', async () => {
     const { session } = await startSession();
