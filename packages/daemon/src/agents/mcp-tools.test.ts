@@ -1100,8 +1100,7 @@ it('tells agents to leave a session idle after questions or exploration alone', 
 });
 
 describe('guidance on CI', () => {
-  const rule =
-    'When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.';
+  const rule = 'When your instructions say that sessionhub watches CI, do not watch it yourself.';
   const flat = (text: string) => text.replaceAll(/\s+/g, ' ');
 
   it('the skill names the CI rule where it describes a wait on outside work', () => {

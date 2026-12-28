@@ -438,6 +438,22 @@ const migrations: string[] = [
   ), json_extract(host_data, '$.sentReviews[#-1].id')) WHERE reviewed_head IS NOT NULL;`,
   `ALTER TABLE reviews ADD COLUMN ended_at INTEGER;
   UPDATE reviews SET ended_at = unixepoch() * 1000 WHERE state IN ('merged', 'closed');`,
+  // A wait once ran out after an hour and then needed the owner. Such a session waits again.
+  `UPDATE sessions SET
+    state = 'waiting',
+    attention = CASE WHEN attention LIKE 'Waited an hour on % without news'
+      THEN substr(attention, 19, length(attention) - 31) ELSE attention END,
+    attention_kind = NULL,
+    waiting_since = updated_at - 3600000
+  WHERE state = 'needs_you' AND attention_kind = 'overdue';`,
+  // What the owning session knows of the approvals of each open pull request. The row goes
+  // when the session heard that the pull request merged or closed.
+  `CREATE TABLE told_reviews (
+    key TEXT PRIMARY KEY,
+    -- The ids of the approving reviews, as JSON.
+    approval_ids TEXT NOT NULL,
+    approved INTEGER NOT NULL
+  );`,
 ];
 
 export type Database = DatabaseSync;

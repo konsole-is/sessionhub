@@ -263,7 +263,7 @@ export class McpTools {
       }`;
     }
     if (args.waiting_for === 'external')
-      return `When the turn ends, the session waits on ${waitingOn} for one hour. To keep the wait, end a later turn with "external" again before the hour ends.`;
+      return `When the turn ends, the session waits on ${waitingOn} until your next turn.`;
     return 'When the turn ends, the session is idle.';
   }
 
