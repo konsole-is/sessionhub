@@ -591,6 +591,8 @@ export interface PullRequestDetail {
   reviewDecision: ReviewDecision;
   /** The people whose latest review approves it. */
   approvals: number;
+  /** The ids of the reviews that `approvals` counts. Missing in older stored data. */
+  approvalIds?: string[];
   /** The approvals that the base branch requires, or null when the host does not say. */
   requiredApprovals: number | null;
   mergeable: 'clean' | 'conflicting' | 'unknown';

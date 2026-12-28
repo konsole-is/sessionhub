@@ -522,12 +522,14 @@ describe('Store CI results', () => {
     expect(memoryStore().ciResult(key)).toBeNull();
   });
 
-  it('forgets the result of an item that no session works on any more', () => {
+  it('forgets the result and the approvals of an item that no session works on any more', () => {
     const store = memoryStore();
     store.setHostItemError(key, 'offline');
     store.recordCiResult(key, 'c1', 'failed', 'due', 10);
+    store.setToldReview(key, { approvalIds: ['PRR_1'], approved: true });
     store.keepHostItems(new Set());
     expect(store.ciResult(key)).toBeNull();
+    expect(store.toldReview(key)).toBeNull();
   });
 });
 

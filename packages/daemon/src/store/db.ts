@@ -448,7 +448,8 @@ const migrations: string[] = [
   // when the session heard that the pull request merged or closed.
   `CREATE TABLE told_reviews (
     key TEXT PRIMARY KEY,
-    approvals INTEGER NOT NULL,
+    -- The ids of the approving reviews, as JSON.
+    approval_ids TEXT NOT NULL,
     approved INTEGER NOT NULL
   );`,
 ];

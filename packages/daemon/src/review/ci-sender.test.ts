@@ -98,9 +98,12 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
     await reviews.poll(true);
   };
   /** A sender and its review service as a new daemon makes them from the same store. */
-  const restart = () => {
+  const reopen = () => {
     const next = new ReviewService({ store, notifier, config, hosts });
-    return new CiSender({ store, reviews: next, sessions, notifier, config, hosts });
+    return {
+      reviews: next,
+      sender: new CiSender({ store, reviews: next, sessions, notifier, config, hosts }),
+    };
   };
   const typed = () => terminals.written.join('');
   const activity = () => store.activityOf(['A']).map((entry) => entry.text);
@@ -115,7 +118,7 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
     sessions,
     sender,
     settle,
-    restart,
+    reopen,
     typed,
     activity,
   };
@@ -474,11 +477,15 @@ describe('CiSender', () => {
   const approvedRead = (
     count: number,
     decision: 'APPROVED' | 'REVIEW_REQUIRED' | 'CHANGES_REQUESTED' | null = null,
+    id = 'PRR',
   ) =>
     prRead({
       reviewDecision: decision,
       latestOpinionatedReviews: {
-        nodes: Array.from({ length: count }, () => ({ state: 'APPROVED' })),
+        nodes: Array.from({ length: count }, (_, index) => ({
+          id: `${id}_${index}`,
+          state: 'APPROVED',
+        })),
       },
     } as never);
 
@@ -494,6 +501,18 @@ describe('CiSender', () => {
     await settle({ 5: approvedRead(1) });
     await sender.run();
     expect(typed().match(/was approved/g)).toHaveLength(1);
+  });
+
+  it('wakes a waiting session again when the same person approves again', async () => {
+    const { store, sender, settle, typed, activity } = await setup([5], wait);
+    await settle({ 5: approvedRead(0) });
+    await settle({ 5: approvedRead(1) });
+    await sender.run();
+    await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was approved'), 3000);
+    store.updateSession('A', wait);
+    await settle({ 5: approvedRead(1, null, 'PRR_again') });
+    await sender.run();
+    await vi.waitFor(() => expect(typed().match(/was approved/g)).toHaveLength(2), 3000);
   });
 
   it('says that the review is not complete when the pull request needs more approvals', async () => {
@@ -546,13 +565,18 @@ describe('CiSender', () => {
   });
 
   it('sends an approval and a merge that a stopped daemon did not send', async () => {
-    const { store, sender, settle, typed, restart } = await setup([5, 6], { state: 'working' });
+    const { store, sender, settle, typed, reopen } = await setup([5, 6], { state: 'working' });
     await settle({ 5: approvedRead(0), 6: approvedRead(0) });
     await settle({ 5: approvedRead(1), 6: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
     await sender.run();
     store.updateSession('A', wait);
-    await restart().run();
-    expect(typed()).toContain('acme/widgets #5 was approved.');
+    const next = reopen();
+    await next.sender.run();
+    // The approval can be gone, so it waits for a new read.
+    expect(typed()).not.toContain('was approved');
+    await next.reviews.poll(true);
+    await next.sender.run();
+    await vi.waitFor(() => expect(typed()).toContain('acme/widgets #5 was approved.'), 3000);
     expect(typed()).toContain('acme/widgets #6 was merged.');
   });
 
@@ -591,13 +615,25 @@ describe('CiSender', () => {
     expect(typed()).toContain('acme/widgets #6 was merged.');
   });
 
-  it('does not tell an idle session of a merge while CI results are off', async () => {
+  it('keeps a merge for an idle session until it waits while CI results are off', async () => {
     const { store, settings, sender, settle, typed } = await setup([5], { state: 'idle' });
     settings.reviews.ciResults = false;
     await settle({ 5: ciRead(passing) });
     await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
     await sender.run();
+    expect(typed()).toBe('');
     store.updateSession('A', wait);
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+  });
+
+  it('does not tell an idle session of a merge from before CI results were turned on', async () => {
+    const { settings, sender, settle, typed } = await setup([5], { state: 'idle' });
+    settings.reviews.ciResults = false;
+    await settle({ 5: ciRead(passing) });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    settings.reviews.ciResults = true;
     await sender.run();
     expect(typed()).toBe('');
   });

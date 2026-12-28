@@ -117,7 +117,7 @@ export interface HostItemRecord {
 /** The last CI result of one pull request. */
 /** What the session that owns an open pull request was told of its approvals. */
 export interface ToldReview {
-  approvals: number;
+  approvalIds: string[];
   /** Whether the code host counted the review as complete. */
   approved: boolean;
 }
@@ -1161,6 +1161,7 @@ export class Store {
       'host_discussions',
       'host_alerts',
       'ci_results',
+      'told_reviews',
     ];
     const removes = tables.map((table) => this.db.prepare(`DELETE FROM ${table} WHERE key = ?`));
     this.transaction(() => {
@@ -1468,15 +1469,19 @@ export class Store {
   toldReview(key: string): ToldReview | null {
     const row = this.db.prepare('SELECT * FROM told_reviews WHERE key = ?').get(key) as
       Row | undefined;
-    return row ? { approvals: row.approvals as number, approved: row.approved === 1 } : null;
+    return row
+      ? { approvalIds: json<string[]>(row.approval_ids, []), approved: row.approved === 1 }
+      : null;
   }
 
   setToldReview(key: string, told: ToldReview | null): void {
     if (!told) this.db.prepare('DELETE FROM told_reviews WHERE key = ?').run(key);
     else
       this.db
-        .prepare('INSERT OR REPLACE INTO told_reviews (key, approvals, approved) VALUES (?, ?, ?)')
-        .run(key, told.approvals, Number(told.approved));
+        .prepare(
+          'INSERT OR REPLACE INTO told_reviews (key, approval_ids, approved) VALUES (?, ?, ?)',
+        )
+        .run(key, JSON.stringify(told.approvalIds), Number(told.approved));
   }
 
   dueCiResults(): CiResultRecord[] {

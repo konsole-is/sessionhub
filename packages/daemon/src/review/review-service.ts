@@ -107,7 +107,7 @@ export interface PullRequestNews {
 }
 
 const reviewOf = (detail: PullRequestDetail): ToldReview => ({
-  approvals: detail.approvals ?? 0,
+  approvalIds: detail.approvalIds ?? [],
   approved: detail.reviewDecision === 'approved',
 });
 
@@ -745,14 +745,14 @@ export class ReviewService {
   ): void {
     const told = this.store.toldReview(member.key);
     if (!told) {
-      const first = before && !isFinal(before) ? before : detail;
+      const first = before?.approvalIds && !isFinal(before) ? before : detail;
       if (!isFinal(first)) this.store.setToldReview(member.key, reviewOf(first));
       return;
     }
     if (isFinal(detail)) return;
     const now = reviewOf(detail);
     this.store.setToldReview(member.key, {
-      approvals: Math.min(told.approvals, now.approvals),
+      approvalIds: told.approvalIds.filter((id) => now.approvalIds.includes(id)),
       approved: told.approved && now.approved,
     });
   }
@@ -779,8 +779,11 @@ export class ReviewService {
         news.push({ ...entry, event, told: null });
         continue;
       }
+      // The review can have changed while the daemon was stopped.
+      if (!this.readThisRun.has(key)) continue;
       const told = reviewOf(detail);
-      if (told.approvals <= known.approvals && (known.approved || !told.approved)) continue;
+      const isNew = told.approvalIds.some((id) => !known.approvalIds.includes(id));
+      if (!isNew && (known.approved || !told.approved)) continue;
       const complete = told.approved || detail.reviewDecision === null;
       news.push({ ...entry, event: complete ? 'approved' : 'partly approved', told });
     }

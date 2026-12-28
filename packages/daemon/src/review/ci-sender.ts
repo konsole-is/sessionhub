@@ -152,7 +152,12 @@ export class CiSender {
     const settings = config().reviews;
     if (settings.ciResults !== (store.value('ciResults') === 'on')) {
       store.setValue('ciResults', settings.ciResults ? 'on' : null);
-      if (settings.ciResults) reviews.baselineCi();
+      if (settings.ciResults) {
+        reviews.baselineCi();
+        for (const entry of reviews.pullRequestNews())
+          if (isEnd(entry.event) && store.getSession(entry.sessionId)?.state !== 'waiting')
+            reviews.markTold(entry);
+      }
     }
     for (const { sessionId, ref } of reviews.takeEndedCi()) this.removeLogs(sessionId, ref, null);
     await this.sendNews();
@@ -211,10 +216,7 @@ export class CiSender {
     if (!expectsTurnHooks(sessions, session)) return 'drop';
     // The state of a held session is not final yet.
     if (this.stopped || this.held.has(sessionId)) return 'keep';
-    if (session.state !== 'waiting') {
-      if (!isEnd(event)) return 'keep';
-      if (!config().reviews.ciResults) return turnRuns(session) ? 'keep' : 'drop';
-    }
+    if (session.state !== 'waiting' && !(isEnd(event) && config().reviews.ciResults)) return 'keep';
     return ciDelivery(session, 'idle', sessions.queueOpen(sessionId));
   }
 
