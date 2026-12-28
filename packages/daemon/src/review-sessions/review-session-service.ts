@@ -130,6 +130,8 @@ export class ReviewSessionService {
   /** The first post of each public reply whose answer from the host is unknown. */
   private readonly unsure = new Map<string, FirstPost>();
   private readonly finishedWrites = new Map<string, number>();
+  /** The number of the last write that resolved or reopened a thread, by session and thread id. */
+  private readonly resolveWrites = new Map<string, number>();
   /** What the apps last heard that each session waits for, by session id. */
   private readonly shownWaiting = new Map<string, string | null>();
 
@@ -993,6 +995,7 @@ export class ReviewSessionService {
         await host.setResolved(threadId, resolved);
         const resolvedBy = resolved ? (review.hostData.viewer ?? host.viewer()) : null;
         this.decided(review, { ...thread, resolved, resolvedBy }, resolved);
+        this.resolveWrites.set(`${sessionId} ${threadId}`, this.writes(sessionId) + 1);
       } finally {
         this.countWrite(sessionId);
       }
@@ -1350,6 +1353,11 @@ export class ReviewSessionService {
    */
   writes(sessionId: string): number {
     return this.finishedWrites.get(sessionId) ?? 0;
+  }
+
+  /** Whether sessionhub resolved or reopened the thread after `writes` had the value `count`. */
+  resolvedSince(sessionId: string, threadId: string, count: number): boolean {
+    return (this.resolveWrites.get(`${sessionId} ${threadId}`) ?? 0) > count;
   }
 
   /**
