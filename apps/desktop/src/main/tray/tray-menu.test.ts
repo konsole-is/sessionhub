@@ -27,6 +27,20 @@ it('lists the summary, the sessions and the actions', () => {
   ]);
 });
 
+it('names how the pull request of a review ended, and marks the review as done', () => {
+  const rows: TrayView['rows'] = [
+    { id: 's1', title: `Review ${'x'.repeat(80)}`, state: 'idle', ended: 'merged' },
+    { id: 's2', title: 'Review #8', state: 'idle' },
+  ];
+  const dot = vi.fn();
+  const items = trayMenu(view({ rows }), actions(), dot);
+  expect(labels(items).slice(1, 3)).toEqual([`Review ${'x'.repeat(52)}… · Merged`, 'Review #8']);
+  expect(dot.mock.calls).toEqual([
+    ['idle', true],
+    ['idle', false],
+  ]);
+});
+
 it('runs the action of each item', () => {
   const run = actions();
   const items = trayMenu(view({ more: 1 }), run);
