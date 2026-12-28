@@ -123,7 +123,7 @@ describe('the list of concerns', () => {
     show(reviewView({ host, concerns: [], advice }));
     const region = await screen.findByRole('region', { name: 'Ready to approve' });
     expect(region).toHaveTextContent('Nothing is open.');
-    expect(screen.getByText(/You raised no concern on a line/)).toBeVisible();
+    expect(screen.getByText(/You raised no concern on this/)).toBeVisible();
   });
 
   it('says to restart a daemon that does not list them, and shows the threads elsewhere', async () => {
