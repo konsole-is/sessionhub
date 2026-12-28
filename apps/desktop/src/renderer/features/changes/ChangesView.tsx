@@ -18,7 +18,7 @@ import { useParts } from '../../keys/useParts.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
-import { inReviewOrder, isFinished, isLanded, underFinishedHeading } from './review-order.ts';
+import { inReviewOrder, isFinished, isLanded, underClosedHeadings } from './review-order.ts';
 import { ReplyDrafts, ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
@@ -90,7 +90,7 @@ function firstFile(
 ): { file: FileRef | null; waitsFor?: string } {
   let landed: FileRef | null = null;
   for (const workspace of inReviewOrder(view.workspaces)) {
-    if (landed && isFinished(workspace)) break;
+    if (landed && (workspace.containedIn || isFinished(workspace))) break;
     if (workspace.filesPending) {
       if (failed(workspace.root)) continue;
       return { file: null, waitsFor: workspace.root };
@@ -238,7 +238,7 @@ export function ChangesView({
     sessionId,
     visible,
     selected ? [selected.root, ...wanted] : wanted,
-    underFinishedHeading,
+    underClosedHeadings,
   );
   const queryClient = useQueryClient();
   const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);

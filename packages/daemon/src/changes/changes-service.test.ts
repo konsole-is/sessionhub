@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { leadsToOtherShare, realPathOrNull } from '../fs/folders.ts';
@@ -519,7 +520,7 @@ describe('ChangesService.rootOf', () => {
   });
 });
 
-describe('loading a Changes list before opening a file', () => {
+describe('loading a Changes list before opening a file', manyGitCommands, () => {
   it('bounds Git calls and reply size across 200 modified files, including the landed check', async () => {
     const { dir, git } = repo();
     const paths = Array.from({ length: 200 }, (_, i) => `edit-${i}.txt`);

@@ -20,6 +20,7 @@ import {
   type FileDetails,
   type SummaryRequest,
 } from './file-summaries.ts';
+import { containedBranches } from './contained-branches.ts';
 import { expandHome } from '../config.ts';
 import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
 import { mergeHostCopies, type AgentRunning } from './thread-copies.ts';
@@ -404,11 +405,11 @@ export class ChangesService {
     mode?: 'folders' | 'summary' | 'details',
   ): Promise<ChangesView> {
     const limited = limiter(FOLDER_CONCURRENCY);
-    const workspaces = await Promise.all(
-      (await this.roots(session)).map((ref) =>
-        limited(() => (mode === 'folders' ? this.folder(ref) : this.workspace(ref, mode))),
-      ),
-    );
+    const refs = await this.roots(session);
+    const workspaces =
+      mode === 'folders'
+        ? await this.folderList(refs)
+        : await Promise.all(refs.map((ref) => limited(() => this.workspace(ref, mode))));
     // Folders whose work is finished go last, so the open work stays at the top.
     const last = (workspace: Workspace) =>
       Number(workspace.filesPending ? pullRequestDone(workspace) : finished(workspace));
@@ -629,10 +630,47 @@ export class ChangesService {
     return { base, files, landed, generated, moves, pending: false };
   }
 
-  /** The folder without its files. It costs a few git calls, however much changed in it. */
+  /** The folders without their files. It costs a few git calls, however much changed in them. */
+  private async folderList(refs: RootRef[]): Promise<Workspace[]> {
+    const limited = limiter(FOLDER_CONCURRENCY);
+    const listed = await Promise.all(
+      refs.map((ref) =>
+        limited(async () => {
+          const found = ref.isGit
+            ? await folderPullRequest(this.store, ref.sessionId, ref.root)
+            : null;
+          const branch = found?.pr.baseRefName;
+          return {
+            workspace: await this.folder(ref, found),
+            mergesInto: found && branch ? { branch, slug: found.slug } : null,
+          };
+        }),
+      ),
+    );
+    const contained = await containedBranches(
+      listed
+        .filter(({ workspace }) => workspace.isGit && !pullRequestDone(workspace))
+        .map(({ workspace, mergesInto }) => ({
+          root: workspace.root,
+          branch: workspace.branch ?? null,
+          hasPullRequest: !!workspace.pullRequest,
+          mergesInto,
+        })),
+      this.mirrors,
+    );
+    return listed.map(({ workspace }) => {
+      const containedIn = contained.get(workspace.root);
+      return {
+        ...workspace,
+        ...(workspace.isGit ? { filesPending: true } : {}),
+        ...(containedIn ? { containedIn } : {}),
+      };
+    });
+  }
+
   private async folder(
     ref: RootRef,
-    found?: Awaited<ReturnType<typeof folderPullRequest>>,
+    found: Awaited<ReturnType<typeof folderPullRequest>>,
   ): Promise<Workspace> {
     const folder = {
       sessionId: ref.sessionId,
@@ -648,23 +686,20 @@ export class ChangesService {
       coverageStale: false,
     };
     if (!ref.isGit) return folder;
-    const pr =
-      found === undefined ? await folderPullRequest(this.store, ref.sessionId, ref.root) : found;
     return {
       ...folder,
-      filesPending: true,
       branch: await currentBranch(ref.root),
-      pullRequest: pr && {
-        number: pr.number,
-        url: pr.url,
-        state: pr.pr.state,
-        title: pr.title,
+      pullRequest: found && {
+        number: found.number,
+        url: found.url,
+        state: found.pr.state,
+        title: found.title,
       },
     };
   }
 
   private async workspace(ref: RootRef, mode?: 'summary' | 'details'): Promise<Workspace> {
-    if (!ref.isGit) return this.folder(ref);
+    if (!ref.isGit) return this.folder(ref, null);
     const found = await folderPullRequest(this.store, ref.sessionId, ref.root);
     const coverage = mode === 'summary' ? null : this.store.latestCoverage(ref.sessionId, ref.root);
     const request: SummaryRequest | undefined =
@@ -690,9 +725,8 @@ export class ChangesService {
           : readHead(join(ref.root, file.path)),
     });
 
-    const { filesPending: _, ...folder } = await this.folder(ref, found);
     return {
-      ...folder,
+      ...(await this.folder(ref, found)),
       ...(pending ? { detailsPending: true } : {}),
       base: base.commit,
       baseRef: base.ref,

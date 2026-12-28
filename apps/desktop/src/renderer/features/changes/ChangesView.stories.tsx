@@ -114,6 +114,25 @@ export const ManyPullRequests: Story = {
   parameters: { bridge: bridgeFor([...merged, api, web, docs, operator, checks]) },
 };
 
+const inside = (name: string, title: string) => ({
+  ...folder(name, null, title, [['src/retry.ts', 12, 3]]),
+  branch: `feat/${name}`,
+  containedIn: checks.root,
+});
+
+/** Two branches that the branch of another folder contains share a folded heading. */
+export const ContainedBranches: Story = {
+  parameters: {
+    bridge: bridgeFor([
+      ...merged,
+      api,
+      checks,
+      inside('retry-limit', 'Limit the retries'),
+      inside('retry-delay', 'Wait before a retry'),
+    ]),
+  },
+};
+
 /** Without a pull request, the totals stand above the groups. */
 export const WithoutPullRequest: Story = { parameters: { bridge: bridgeFor([checks]) } };
 
