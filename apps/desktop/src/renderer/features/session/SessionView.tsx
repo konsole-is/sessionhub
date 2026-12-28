@@ -58,8 +58,6 @@ export const shownTabOf = (tab: Tab, review: boolean): Tab => {
   return tab === 'review' ? 'changes' : tab === 'reviews' ? 'git' : tab;
 };
 
-/** The name of an agent as a sentence starts with it, such as `Claude` for `claude`. */
-
 interface SessionViewProps {
   session: Session;
   /** False while another page covers the session. */
