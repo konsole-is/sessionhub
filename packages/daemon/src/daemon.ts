@@ -63,7 +63,7 @@ import {
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
-import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
+import { Notifier, overviewChanged, reviewedChanged } from './notifier.ts';
 import { readProcesses, type ProcessRow } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
@@ -983,7 +983,11 @@ export class Daemon {
       ),
       'worktrees.remove': ({ sessionId, path }) =>
         this.worktrees.remove(this.sessions.get(sessionId), path),
-      'changes.get': ({ sessionId, mode }) => this.changes.view(this.sessions.get(sessionId), mode),
+      'changes.get': ({ sessionId, mode, roots }) => {
+        const session = this.sessions.get(sessionId);
+        if (roots && mode !== 'folders') return this.changes.folders(session, roots, mode);
+        return this.changes.view(session, mode);
+      },
       'changes.patch': ({ sessionId, root, path, version }) =>
         this.changes.patch(this.sessions.get(sessionId), root, path, version),
       'git.waiting': ({ keys }) =>
@@ -1055,7 +1059,7 @@ export class Daemon {
       ),
       'files.setReviewed': async (params) => {
         await this.reviewSessions.setReviewed(params);
-        changesChanged(this.notifier, this.store, params.sessionId);
+        reviewedChanged(this.notifier, this.store, params.sessionId, params.root);
         return null;
       },
       'threads.create': (params) => this.threads.create(params),
