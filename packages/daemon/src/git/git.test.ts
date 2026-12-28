@@ -458,6 +458,21 @@ describe('filesOnRef', () => {
     expect(await landed()).toEqual([]);
   });
 
+  it('compares an edit again after a filter of the user changes', async () => {
+    const { dir, landed } = heldEdit('filtered.txt');
+    writeFileSync(join(dir, '.gitattributes'), 'filtered.txt filter=swap\n');
+    const config = join(mkdtempSync(join(tmpdir(), 'sessionhub-git-')), 'config');
+    writeFileSync(config, '[filter "swap"]\n\tsmudge = cat\n');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+    try {
+      expect(await landed()).toEqual(['filtered.txt']);
+      writeFileSync(config, '[filter "swap"]\n\tsmudge = sed s/ONE/one/\n');
+      expect(await landed()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('compares the bytes of a file that is not UTF-8', async () => {
     const { dir, git } = repo();
     const bytes = (last: number) => Buffer.from([0x61, 0x0a, last, 0x0a]);

@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
@@ -146,6 +146,20 @@ describe('WorktreeService.list', () => {
     }
     await service.claim(session());
     expect(session().workspaces).toHaveLength(4);
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      await service.claim(session());
+      expect(calls.mock.calls.filter(([, args]) => args.includes('worktree'))).toHaveLength(1);
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  it('lists the worktrees one time for a session that works in subfolders of one checkout', async () => {
+    const { dir, store, service, session } = setup();
+    const folders = ['src', 'test'].map((name) => join(dir, name));
+    for (const folder of folders) mkdirSync(folder);
+    store.updateSession('s', { workspaces: folders });
     const calls = vi.spyOn(processes, 'spawnTree');
     try {
       await service.claim(session());
