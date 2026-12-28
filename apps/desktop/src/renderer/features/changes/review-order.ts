@@ -1,7 +1,6 @@
 import type { Workspace } from '@sessionhub/protocol';
 
-/** Whether the file list has a heading for each folder: true once one of them has a pull request. */
-export const hasPullRequests = (workspaces: Workspace[]) =>
+const hasPullRequests = (workspaces: Workspace[]) =>
   workspaces.some((workspace) => workspace.pullRequest);
 
 /** Whether the pull request of a folder is merged or closed. */
@@ -19,26 +18,48 @@ export function openWorkFirst(workspaces: Workspace[]): Workspace[] {
 }
 
 function rank(workspace: Workspace): number {
-  if (!workspace.pullRequest) return 1;
-  return isFinished(workspace) ? 2 : 0;
+  if (!workspace.pullRequest) return workspace.containedIn ? 2 : 1;
+  return isFinished(workspace) ? 3 : 0;
 }
 
 /**
  * The folders in the order that the file list shows them: open pull requests by number, then
- * work without a pull request, then merged and closed ones. Without any pull request, the order stays.
+ * work without a pull request, then branches that another folder contains, then merged and closed
+ * ones. Without headings, the order stays.
  */
 export function inReviewOrder(workspaces: Workspace[]): Workspace[] {
-  if (!hasPullRequests(workspaces)) return workspaces;
+  if (!hasHeadings(workspaces)) return workspaces;
   return [...workspaces].sort(
     (a, b) => rank(a) - rank(b) || (a.pullRequest?.number ?? 0) - (b.pullRequest?.number ?? 0),
   );
 }
 
 /**
- * The merged and closed pull requests that share one heading at the end of the file list. One
- * heading for a single pull request, or for the whole list, would only add a click.
+ * The folders that share a folded heading at the end of the file list. One heading for a single
+ * folder, or for the whole list, would only add a click.
  */
-export function underFinishedHeading(workspaces: Workspace[]): Workspace[] {
-  const finished = workspaces.filter(isFinished);
-  return finished.length > 1 && finished.length < workspaces.length ? finished : [];
+function underHeading(workspaces: Workspace[], belongs: (workspace: Workspace) => boolean) {
+  const group = workspaces.filter(belongs);
+  return group.length > 1 && group.length < workspaces.length ? group : [];
 }
+
+/** The merged and closed pull requests that share one heading. */
+export const underFinishedHeading = (workspaces: Workspace[]) =>
+  underHeading(workspaces, isFinished);
+
+/** The folders under one heading because another folder shows their commits too. */
+export const underContainedHeading = (workspaces: Workspace[]) =>
+  underHeading(workspaces, ({ containedIn }) => !!containedIn);
+
+/** The folders whose files load only when the owner opens the heading over them. */
+export const underClosedHeadings = (workspaces: Workspace[]) => [
+  ...underContainedHeading(workspaces),
+  ...underFinishedHeading(workspaces),
+];
+
+/**
+ * Whether the file list has a heading for each folder: true once one of them has a pull request, or
+ * several are in other branches.
+ */
+export const hasHeadings = (workspaces: Workspace[]) =>
+  hasPullRequests(workspaces) || underContainedHeading(workspaces).length > 0;
