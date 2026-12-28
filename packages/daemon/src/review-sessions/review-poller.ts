@@ -466,7 +466,9 @@ export class ReviewPoller {
       const threads =
         this.reviews.writes(sessionId) === start.writes
           ? hostThreads
-          : withStoredWrites(hostThreads, review, current);
+          : withStoredWrites(hostThreads, current, (threadId) =>
+              this.reviews.resolvedSince(sessionId, threadId, start.writes),
+            );
       this.store.updateReview(sessionId, {
         head,
         base,
@@ -519,18 +521,19 @@ function atPinnedLines(threads: HostReviewThread[], pinned: ReviewRecord): HostR
   });
 }
 
-/** `threads` of a read with the replies and resolved states stored since its start, `before`. */
-function withStoredWrites(threads: HostReviewThread[], before: ReviewRecord, stored: ReviewRecord) {
+/** `threads` of a read with the stored replies, and with the stored state where `isWritten`. */
+function withStoredWrites(
+  threads: HostReviewThread[],
+  stored: ReviewRecord,
+  isWritten: (threadId: string) => boolean,
+) {
   const byId = new Map(stored.hostThreads.map((thread) => [thread.id, thread]));
-  const atStart = new Map(before.hostThreads.map((thread) => [thread.id, thread]));
   return threads.map((thread) => {
     const kept = byId.get(thread.id);
     if (!kept) return thread;
     const has = new Set(thread.comments.map(({ id }) => id));
     const missing = kept.comments.filter(({ id }) => !has.has(id));
-    const old = atStart.get(thread.id);
-    const isWritten = kept.resolved !== old?.resolved || kept.resolvedBy !== old.resolvedBy;
-    const { resolved, resolvedBy = null } = isWritten ? kept : thread;
+    const { resolved, resolvedBy = null } = isWritten(thread.id) ? kept : thread;
     return { ...thread, resolved, resolvedBy, comments: [...thread.comments, ...missing] };
   });
 }
