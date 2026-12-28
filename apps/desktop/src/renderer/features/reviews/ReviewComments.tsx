@@ -69,6 +69,11 @@ export function EditField({
     setStart(value);
     setBody(value);
   }
+  // A save that started before the field came back put this text into the review.
+  if (value !== start && value === body.trim() && !save.busy) {
+    setStart(value);
+    setBody(value);
+  }
   const field = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const keep = texts?.keep;
@@ -112,7 +117,13 @@ export function EditField({
           aria-disabled={blocked}
           onClick={() => {
             if (blocked) return;
-            void save.run(() => onSave(body.trim(), value)).then((ok) => ok && close());
+            void save
+              .run(() => onSave(body.trim(), value))
+              .then((ok) => {
+                const now = keepAs === undefined ? undefined : texts?.read(keepAs);
+                // The field came back during the save, and holds a text that did not go out.
+                if (ok && (!now || now.body === body)) close();
+              });
           }}
         >
           {saveLabel}

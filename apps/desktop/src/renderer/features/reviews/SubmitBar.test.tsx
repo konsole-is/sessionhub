@@ -151,6 +151,20 @@ describe('SubmitBar', () => {
     );
   });
 
+  it('counts a newer overall text of the agent beside the one that goes out', async () => {
+    const at = { head: '0123456789abcdef', base: 'fedcba9876543210' };
+    const overall = { body: 'Mine.', event: null, by: 'you' as const, at: 1, ...at };
+    const { user } = show(
+      reviewView({
+        overall,
+        proposedReview: { body: 'Looks good.', event: 'approve', at: 2, ...at },
+        comments: [],
+      }),
+    );
+    await openMenu(user);
+    expect(screen.getByText('Submit drops 1 suggestion that you did not decide on.')).toBeVisible();
+  });
+
   it('drops no suggestion on a daemon that keeps them', async () => {
     const { discards: _none, ...older } = reviewView({
       comments: [reviewComment(proposed), reviewComment({ id: 4 })],

@@ -289,6 +289,91 @@ describe('the list of the new review', () => {
     expect(within(await block(/^Suggested comment/)).getByRole('textbox')).toHaveValue('');
   });
 
+  /** A review with a comment in each of two files, whose answers wait. */
+  const twoFiles = (handlers: Handlers) =>
+    show(
+      reviewView({
+        workspace: workspace({
+          diff: [diffFile({ path: 'a.go' }), diffFile()],
+          changes: [
+            { ...workspace().changes[0]!, files: [changeFile({ path: 'a.go' }), changeFile()] },
+          ],
+        }),
+        comments: [suggestion({ body: 'Old.' }), reviewComment({ id: 3, path: 'a.go' })],
+      }),
+      handlers,
+    );
+  const leaveAndReturn = async (user: User) => {
+    await user.click(await entry(/a\.go/));
+    await user.click(await entry(/retry\.go/));
+  };
+
+  it('empties the field of a private message that went out after its file opened again', async () => {
+    const answer = Promise.withResolvers<ReturnType<typeof thread>>();
+    const { user } = twoFiles({ 'threads.create': () => answer.promise });
+    const chat = async () => within(await block(/^Suggested comment/)).getByRole('textbox');
+    await user.click(await entry(/retry\.go/));
+    await user.type(await chat(), 'Is it?{Enter}');
+    await leaveAndReturn(user);
+    expect(await chat()).toHaveValue('Is it?');
+    await act(async () => answer.resolve(thread()));
+    expect(await chat()).toHaveValue('');
+  });
+
+  it('keeps what the owner adds to a private message while it goes out', async () => {
+    const answer = Promise.withResolvers<ReturnType<typeof thread>>();
+    const { user } = twoFiles({ 'threads.create': () => answer.promise });
+    const chat = async () => within(await block(/^Suggested comment/)).getByRole('textbox');
+    await user.click(await entry(/retry\.go/));
+    await user.type(await chat(), 'Is it?{Enter}');
+    await leaveAndReturn(user);
+    await user.type(await chat(), ' Why?');
+    await act(async () => answer.resolve(thread()));
+    expect(await chat()).toHaveValue('Is it? Why?');
+    await leaveAndReturn(user);
+    expect(await chat()).toHaveValue('Is it? Why?');
+  });
+
+  describe('an edit that is saved while its file closes and opens again', () => {
+    const saving = async () => {
+      const answer = Promise.withResolvers<ReviewComment>();
+      const { user } = twoFiles({ 'reviews.updateComment': () => answer.promise });
+      await user.click(await entry(/retry\.go/));
+      const suggested = within(await block(/^Suggested comment/));
+      await user.click(suggested.getByRole('button', { name: 'Edit' }));
+      await user.type(field(), ' Mine.');
+      await user.click(
+        within(field().closest<HTMLElement>('[data-composer]')!).getByRole('button', {
+          name: 'Add to review',
+        }),
+      );
+      await leaveAndReturn(user);
+      return {
+        user,
+        saved: () =>
+          act(async () => answer.resolve(suggestion({ state: 'draft', body: 'Old. Mine.' }))),
+      };
+    };
+    const field = () => screen.getByRole('textbox', { name: 'Comment text' });
+
+    it('keeps what the owner types after the save started', async () => {
+      const { user, saved } = await saving();
+      await user.type(field(), ' More.');
+      await saved();
+      await leaveAndReturn(user);
+      expect(field()).toHaveValue('Old. Mine. More.');
+      expect(screen.getByText(/You have a text that is not saved/)).toBeVisible();
+    });
+
+    it('holds nothing that is not saved when the owner typed nothing more', async () => {
+      const { saved } = await saving();
+      expect(screen.getByText(/You have a text that is not saved/)).toBeVisible();
+      await saved();
+      expect(screen.queryByText(/You have a text that is not saved/)).toBeNull();
+      expect(await entry(/retry\.go/)).toHaveTextContent('In review');
+    });
+  });
+
   it('goes through the suggestions, the overall comment first', async () => {
     const { user } = show(
       reviewView({
@@ -746,6 +831,16 @@ describe('the overall comment', () => {
     await openOverall(user);
     expect(screen.getByText(/cannot discuss a comment\. Run sessionhub daemon stop/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Discuss' })).toBeNull();
+  });
+
+  it('offers no chat about a suggestion on an older daemon, which would add it to the review', async () => {
+    const proposedReview = proposal('Too slow.', 7);
+    const { discards: _none, ...older } = reviewView({ proposedReview });
+    const { user } = show(older);
+    const page = await openOverall(user);
+    expect(within(page).getByRole('group', { name: 'Suggested overall comment' })).toBeVisible();
+    expect(within(page).queryByRole('textbox')).toBeNull();
+    expect(page).toHaveTextContent('This version of the daemon cannot discuss a suggestion.');
   });
 
   it('edits the text of the agent, and names the proposal that it started from', async () => {
