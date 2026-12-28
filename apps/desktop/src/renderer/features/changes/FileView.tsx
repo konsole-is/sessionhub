@@ -221,11 +221,13 @@ function CommentableCode({
  * Reads again the shown changes and review views, which give the Reviewed marks. A mark that
  * landed can be cleared at once by new commits, so the box shows what this read gives.
  */
-function refetchReviewed(queryClient: QueryClient): Promise<void> {
+function refetchReviewed(queryClient: QueryClient, root: string): Promise<void> {
   return queryClient.refetchQueries({
     type: 'active',
     predicate: ({ queryKey }) =>
-      queryKey[0] === keys.changes('')[0] || queryKey[0] === keys.review('')[0],
+      queryKey[0] === keys.review('')[0] ||
+      // The other folders of the Changes tab load on their own, and the mark is not in them.
+      (queryKey[0] === keys.changes('')[0] && (queryKey[2] ?? root) === root),
   });
 }
 
@@ -257,7 +259,7 @@ function GroupReview({ workspace, change }: { workspace: Workspace; change: Chan
             reviewed: to,
           });
         }
-        await refetchReviewed(queryClient);
+        await refetchReviewed(queryClient, workspace.root);
       })
       .then(() => setPending(null));
   };
@@ -440,7 +442,7 @@ export function FileView({
           path: file.path,
           reviewed: to,
         });
-        await refetchReviewed(queryClient);
+        await refetchReviewed(queryClient, workspace.root);
       })
       .then(() => setPendingReview(null));
   };

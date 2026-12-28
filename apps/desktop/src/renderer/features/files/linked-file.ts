@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { Artifact, ChangesView, FileLocation } from '@sessionhub/protocol';
+import type { Artifact, FileLocation, Workspace } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
-import { changesQuery } from '../../api/queries.ts';
+import { fetchFolders } from '../../api/queries.ts';
 import type { IconName } from '../../components/Icon.tsx';
 import type { OpenPlace } from '../../../shared/bridge.ts';
 import { isHtmlFile, usesDesktopViewer } from '../../../shared/viewer.ts';
@@ -25,20 +25,23 @@ export const isMarkdownFile = (path: string) => /\.(md|markdown|mdx)$/i.test(pat
 
 export const fullPath = ({ root, path }: FileLocation) => `${root.replace(/[\\/]$/, '')}/${path}`;
 
-/** Whether the Changes tab lists a file. Without an answer from the daemon, it lists none. */
+/** Whether the Changes tab lists each of `locations`. Without an answer from the daemon, it lists none. */
 export async function changedFiles(
   client: QueryClient,
   sessionId: string,
+  locations: FileLocation[],
 ): Promise<(location: FileLocation) => boolean> {
-  let view: ChangesView;
+  const roots = [...new Set(locations.filter(({ outside }) => !outside).map(({ root }) => root))];
+  if (roots.length === 0) return () => false;
+  let workspaces: Workspace[];
   try {
     // Nothing else refetches a stale view while the Changes tab has not opened.
-    view = await client.fetchQuery({ ...changesQuery(sessionId), staleTime: LINK_TTL_MS });
+    workspaces = await fetchFolders(client, sessionId, roots, LINK_TTL_MS);
   } catch {
     return () => false;
   }
   return (location) =>
-    view.workspaces.some(
+    workspaces.some(
       (workspace) =>
         workspace.root === location.root &&
         workspace.changes.some((change) =>
@@ -65,7 +68,7 @@ export async function findFile(
 ): Promise<FileLink | null> {
   const location = await locateFile(sessionId, path);
   if (!location) return null;
-  const changed = !location.outside && (await changedFiles(client, sessionId))(location);
+  const changed = (await changedFiles(client, sessionId, [location]))(location);
   return { ...location, line, changed };
 }
 
