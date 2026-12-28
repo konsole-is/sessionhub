@@ -147,10 +147,10 @@ export class ReviewService {
   private readonly getsCiResults: (sessionId: string) => boolean;
   private readonly getsAutoFix: (sessionId: string) => boolean;
   /**
-   * The items that a read of this daemon run found, so that a stored result is not stale,
-   * with the start of the last read.
+   * Only a successful read in this run gives a start time for delivery.
+   * A missing item still supersedes older reads.
    */
-  private readonly readThisRun = new Map<string, ReadStart>();
+  private readonly readThisRun = new Map<string, { order: number; at?: number }>();
   private readsStarted = 0;
   /** How many reads of an item are stored and still copy their review threads, by item key. */
   private readonly copying = new Map<string, number>();
@@ -419,7 +419,7 @@ export class ReviewService {
     // Reads can overlap, and one that started earlier can end later.
     if (start.order < (this.readThisRun.get(member.key)?.order ?? 0)) return false;
     if (read === 'missing') {
-      this.readThisRun.delete(member.key);
+      this.readThisRun.set(member.key, { order: start.order });
       this.store.setHostItemMissing(member.key, Date.now());
       return previous?.missingAt == null;
     }
@@ -716,7 +716,7 @@ export class ReviewService {
     for (const record of this.store.dueCiResults()) {
       // A result from before a restart waits for a new read: the head can have moved meanwhile.
       const missing = phase === 'acknowledge' && rows.get(record.key)?.missingAt != null;
-      if (!record.confirmed || (!missing && !this.readThisRun.has(record.key))) continue;
+      if (!record.confirmed || (!missing && !this.hasReadItem(record.key))) continue;
       const member = members.get(record.key);
       if (!member || member.linkedOnly) {
         this.store.setCiResultStatus(record.key, 'dropped');
@@ -938,7 +938,7 @@ export class ReviewService {
   }
 
   hasReadItem(key: string) {
-    return this.readThisRun.has(key);
+    return this.readThisRun.get(key)?.at !== undefined;
   }
 
   currentHostAnswer(key: string, entry: DueEntry) {
@@ -968,7 +968,7 @@ export class ReviewService {
       requests.some(
         (request) =>
           !('local' in request) &&
-          !this.readThisRun.has('key' in request ? request.key : request.privateAnswer.key),
+          !this.hasReadItem('key' in request ? request.key : request.privateAnswer.key),
       )
     )
       return 'wait' as const;

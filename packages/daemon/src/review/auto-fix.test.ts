@@ -2540,8 +2540,20 @@ it('allows a retry only while the same auto-fix reservation is still current', a
   await autoFix.run();
   const pending = store.pendingComment(store.findHostThread('A', 'IC_new')!)!;
   expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const earlier = code.answer;
+  vi.spyOn(code, 'fetchItems').mockImplementationOnce(async ([ref]) => {
+    started.resolve();
+    await release.promise;
+    return new Map([[KEY, earlier(ref!)]]);
+  });
+  const reply = reviews.reply(KEY, { kind: 'item' }, 'Thanks.');
+  await started.promise;
   code.answer = () => 'missing';
   await reviews.poll(true);
+  release.resolve();
+  await reply;
   expect(reviews.canRetryFeedback('A', [pending])).toBe('wait');
   await add(entry);
   expect(reviews.canRetryFeedback('A', [pending])).toBe(true);

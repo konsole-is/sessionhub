@@ -106,12 +106,12 @@ async function waitForLaunch(id: string) {
   const args = await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
   expect(args).toContain('--settings');
   const { statusLine } = JSON.parse(args[args.indexOf('--settings') + 1]!);
-  const rawStatus = (input: string) =>
+  const rawStatus = (input: string, overrides = {}) =>
     new Promise<string>((done, fail) => {
       const child = spawn(statusLine.command, {
         shell: true,
         cwd: cwd(),
-        env: { ...process.env, ...env(), SESSIONHUB_SESSION: id },
+        env: { ...process.env, ...env(), SESSIONHUB_SESSION: id, ...overrides },
       });
       let output = '';
       child.stdout.on('data', (data) => {
@@ -205,6 +205,15 @@ it('routes each call from a shared MCP process to its own conversation in one fo
   } finally {
     await client.close();
   }
+});
+
+it('binds Gemini to the launching daemon when the shell changes its runtime folder', async () => {
+  const a = await start();
+  await a.rawStatus('{"conversation_id":"a","agent_state":"idle"}', {
+    SESSIONHUB_RUNTIME_DIR: join(home, 'elsewhere'),
+    SESSIONHUB_STATE_DIR: join(home, 'other-state'),
+  });
+  expect(a.session().agentSessionId).toBe('a');
 });
 
 it('keeps the existing status command and passes its input through unchanged', async () => {

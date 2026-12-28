@@ -137,6 +137,7 @@ export interface SessionServiceOptions {
   shellStateDir?: string;
   /** The command that runs sessionhub, as the install registers it with each agent. */
   cliCommand?: CliCommand;
+  geminiCallback?: CliCommand;
   mcpUrl?: () => string | undefined;
   /**
    * Takes the first snapshot of the main checkout of a session that starts in a new
@@ -439,6 +440,7 @@ export class SessionService {
   private readonly instructionsDir: string | null;
   private readonly shellStateDir: string;
   private readonly cliCommand: CliCommand;
+  private readonly geminiCallback: CliCommand;
   private readonly mcpUrl: (() => string | undefined) | undefined;
   private readonly mcpCallers = new Map<string, { record: TerminalRecord; launch: McpLaunch }>();
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
@@ -527,6 +529,7 @@ export class SessionService {
       options.shellStateDir ?? join(tmpdir(), `sessionhub-shells-${process.pid}`);
     this.mcpUrl = options.mcpUrl;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
+    this.geminiCallback = options.geminiCallback ?? this.cliCommand;
     this.repositories = new RepositoryNames((cwd) => {
       this.notifier.changed('sessions');
       this.sawRepository(cwd);
@@ -3703,7 +3706,8 @@ export class SessionService {
     const shell = this.shellCommand(record.id, enterAfterCheck ? record.cwd : undefined);
     const launchedCommand = command;
     if (gemini)
-      command += ' --settings ' + shellQuote(geminiSettings(this.cliCommand, record.id, this.env));
+      command +=
+        ' --settings ' + shellQuote(geminiSettings(this.geminiCallback, record.id, this.env));
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
