@@ -1,4 +1,9 @@
-import type { ApprovalWait, HostReview, ReviewPermission } from '@sessionhub/protocol';
+import type {
+  ApprovalWait,
+  HostReview,
+  ReviewConcern,
+  ReviewPermission,
+} from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { concernsOf } from './concerns.ts';
 import {
@@ -6,6 +11,7 @@ import {
   isFollowed,
   lastReviewAt,
   type Approval,
+  type AutomaticReview,
   type Following,
 } from './following.ts';
 import { reviewEvents } from './review-events.ts';
@@ -30,6 +36,26 @@ export interface Moment {
 export const permissionOf = ({ permission }: Following): ReviewPermission => permission ?? 'ask';
 
 /**
+ * Whether the agent assessed all that happened on the pull request at its pinned commits.
+ * `concerns` are those of `concernsOf`.
+ */
+export function isAssessed(review: ReviewRecord, concerns: ReviewConcern[]): boolean {
+  const { following, head, base, baseRefName } = review;
+  const { assessment, heard, owedSince } = following;
+  const isCurrent =
+    !assessment ||
+    (assessment.head === head &&
+      assessment.base === base &&
+      assessment.baseRefName === baseRefName);
+  return (
+    isCurrent &&
+    owedSince === null &&
+    !concerns.some(({ checking }) => checking) &&
+    reviewEvents(heard, review).length === 0
+  );
+}
+
+/**
  * The first thing that holds an approval of the pinned commits back, or null when sessionhub can
  * send one.
  */
@@ -37,7 +63,7 @@ export function approvalWait(
   review: ReviewRecord,
   { agentRuns, now, unsent }: Moment,
 ): ApprovalWait | null {
-  const { following, head, base, baseRefName } = review;
+  const { following } = review;
   const { assessment, approvals, refused } = following;
   if (review.isOwn) return 'own';
   if (review.endedAt !== null) return 'ended';
@@ -46,18 +72,7 @@ export function approvalWait(
   if (review.state === 'draft') return 'draft';
   const concerns = concernsOf(review, { agentRuns, now });
   if (concerns.some(({ group }) => group !== 'settled')) return 'concerns';
-  const isCurrent =
-    !assessment ||
-    (assessment.head === head &&
-      assessment.base === base &&
-      assessment.baseRefName === baseRefName);
-  if (
-    !isCurrent ||
-    following.owedSince !== null ||
-    concerns.some(({ checking }) => checking) ||
-    reviewEvents(following.heard, review).length > 0
-  )
-    return agentRuns ? 'agent' : 'stopped';
+  if (!isAssessed(review, concerns)) return agentRuns ? 'agent' : 'stopped';
   if (!assessment || assessment.at <= lastReviewAt(review)) return 'author';
   const { outcome } = assessment;
   if (outcome === 'wait') return 'author';
@@ -82,23 +97,27 @@ export function afterSubmit(
 }
 
 /**
- * `approvals` after the host listed `sentReviews`, the reviews of the owner. An approval without
- * an answer of the host takes the review that it made, and goes away when there is none.
+ * `sent` after the host listed `listed`, the reviews of the owner. One without an answer of the
+ * host takes the review that it made, for which `isLike` is true, and goes away when there is none.
  */
-export function approvalsAfter(approvals: Approval[], sentReviews: HostReview[]): Approval[] {
-  return approvals.flatMap((approval) => {
-    if (approval.reviewId !== null) return approval;
-    const made = sentReviews.find(
-      ({ id, state, commitOid }) =>
-        state === 'approved' && commitOid === approval.head && !approval.known.includes(id),
+export function confirmed<T extends AutomaticReview>(
+  sent: T[],
+  listed: HostReview[],
+  isLike: (review: HostReview, each: T) => boolean,
+): T[] {
+  return sent.flatMap((each) => {
+    if (each.reviewId !== null) return each;
+    const made = listed.find(
+      (review) =>
+        review.commitOid === each.head && !each.known.includes(review.id) && isLike(review, each),
     );
-    return made ? { ...approval, reviewId: made.id } : [];
+    return made ? { ...each, reviewId: made.id } : [];
   });
 }
 
-/** The reviews of `sentReviews` that the owner sent, and not sessionhub on its own. */
-export const byOwner = (sentReviews: HostReview[], approvals: Approval[]) =>
-  sentReviews.filter(({ id }) => !approvals.some(({ reviewId }) => reviewId === id));
+/** `approvals` after the host listed `listed`, as `confirmed` says. */
+export const approvalsAfter = (approvals: Approval[], listed: HostReview[]) =>
+  confirmed(approvals, listed, ({ state }) => state === 'approved');
 
 const counted = (count: number, one: string, more = `${one}s`) =>
   count > 0 ? [`${count} ${count === 1 ? one : more}`] : [];

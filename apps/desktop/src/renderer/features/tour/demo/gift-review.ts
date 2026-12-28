@@ -161,6 +161,7 @@ export function giftView(now: number): ReviewView {
     suggestions: { state: 'done', at: now - 12 * minute, found: 4 },
     concerns: [],
     approval: { permission: 'ask', onSubmit: true, waitsOn: 'review', sent: [] },
+    reminder: { on: false, onSubmit: true, sent: [] },
     host: { viewer: 'you', comments: [], reviews: [], sentReviews: [] },
     newComments: [],
   };

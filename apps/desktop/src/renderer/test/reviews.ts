@@ -6,6 +6,7 @@ import type {
   ReviewApproval,
   ReviewComment,
   ReviewPullRequest,
+  ReviewReminder,
   ReviewView,
 } from '@sessionhub/protocol';
 import { workspace } from './changes.ts';
@@ -105,6 +106,14 @@ export const approval = (patch: Partial<ReviewApproval> = {}): ReviewApproval =>
   permission: 'after_review',
   onSubmit: true,
   waitsOn: null,
+  sent: [],
+  ...patch,
+});
+
+/** Reminders are on, and none went out. */
+export const reminder = (patch: Partial<ReviewReminder> = {}): ReviewReminder => ({
+  on: true,
+  onSubmit: true,
   sent: [],
   ...patch,
 });

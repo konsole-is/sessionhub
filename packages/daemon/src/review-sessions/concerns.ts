@@ -5,15 +5,16 @@ import {
   authorDone,
   awaitsAgent,
   byOthers,
+  isAnswered,
   isFollowed,
   lastOwn,
   published,
+  requestedAt,
   sameState,
   stateOfThread,
   type ConcernAssessment,
   type ThreadState,
 } from './following.ts';
-import { shownAt } from './new-comments.ts';
 import { openPoints, stateOfPoint } from './points.ts';
 
 /** What the owner last decided about a concern, and what the thread held then. */
@@ -70,10 +71,7 @@ function plainGroup(thread: HostReviewThread, viewer: string): ConcernGroup {
     if (thread.resolvedBy === undefined) return 'settled';
     return thread.resolvedBy === viewer ? 'settled' : 'needs_you';
   }
-  const own = lastOwn(thread, viewer);
-  return byOthers(thread, viewer).some((each) => !own || shownAt(each) >= shownAt(own))
-    ? 'needs_you'
-    : 'waiting';
+  return isAnswered(thread, viewer) ? 'needs_you' : 'waiting';
 }
 
 /** The group that the assessment `found` gives, while the author is `done` or not. */
@@ -157,7 +155,8 @@ export function concernsOf(
   const { hostData, concernMarks, following } = review;
   const { viewer } = hostData;
   if (viewer === null) return [];
-  const done = authorDone(review, concernParts(review), now);
+  // A reminder names only the concerns that the author did nothing about. The owner gets the rest.
+  const done = requestedAt(review) !== null || authorDone(review, concernParts(review), now);
   const waits = agentRuns && isFollowed(review) && awaitsAgent(following, now);
   const subjects = [
     ...pointSubjects(review),

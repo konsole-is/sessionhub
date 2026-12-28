@@ -83,10 +83,13 @@ export function SubmitBar({
   }, [open]);
 
   const [approves, setApproves] = useState<boolean | null>(null);
+  const [reminds, setReminds] = useState<boolean | null>(null);
   const pr = view.pullRequest;
   // On their own pull request the owner cannot approve, and an older daemon sends no approval.
   const canApprove = !!view.approval && !pr.isOwn;
   const approveWhenSettled = approves ?? view.approval?.onSubmit ?? false;
+  const canRemind = !!view.reminder && !pr.isOwn;
+  const remindEarly = reminds ?? view.reminder?.onSubmit ?? false;
   const ended = pr.state === 'merged' || pr.state === 'closed';
   const overall = overallOf(view);
   // A verdict on another diff is not a suggestion for this one.
@@ -143,6 +146,7 @@ export function SubmitBar({
               .filter((comment) => comment.state === 'proposed')
               .map(({ id }) => id),
             ...(canApprove ? { approveWhenSettled } : {}),
+            ...(canRemind ? { remindEarly } : {}),
           });
         } catch (failure) {
           if (!(failure instanceof RpcError) || failure.code !== 'outdated') throw failure;
@@ -281,19 +285,39 @@ export function SubmitBar({
                 </p>
               )}
             </section>
-            {canApprove && (
-              <label className={styles.approves}>
-                <input
-                  type="checkbox"
-                  className={changes.checkbox}
-                  checked={approveWhenSettled}
-                  onChange={(event) => setApproves(event.target.checked)}
-                />
-                <span>
-                  Let {agent} approve when my concerns are settled
-                  <span className={styles.hint}>You get a notification with the reason.</span>
-                </span>
-              </label>
+            {(canApprove || canRemind) && (
+              <div className={styles.choices}>
+                {canApprove && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      className={changes.checkbox}
+                      checked={approveWhenSettled}
+                      onChange={(event) => setApproves(event.target.checked)}
+                    />
+                    <span>
+                      Let {agent} approve when my concerns are settled
+                      <span className={styles.hint}>You get a notification with the reason.</span>
+                    </span>
+                  </label>
+                )}
+                {canRemind && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      className={changes.checkbox}
+                      checked={remindEarly}
+                      onChange={(event) => setReminds(event.target.checked)}
+                    />
+                    <span>
+                      Remind {pr.author} of open concerns
+                      <span className={styles.hint}>
+                        When they request your review again too early.
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </div>
             )}
             <div
               ref={menu}

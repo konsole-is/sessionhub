@@ -136,6 +136,59 @@ export const DEFAULT_FOLLOW_INSTRUCTIONS = [
   'Approve when every concern is settled and nothing new needs a look.',
 ].join(' ');
 
+/** Stands for the list of the open concerns in the text of a reminder. */
+export const CONCERNS_PLACEHOLDER = '{concerns}';
+
+/** The text of a reminder to the author, until the owner changes it. */
+export const DEFAULT_REMINDER = [
+  'Thanks! These points from my review are still open:',
+  '',
+  CONCERNS_PLACEHOLDER,
+  '',
+  'Can you fix or answer them, and then request my review again? If I missed something, tell me in the thread.',
+].join('\n');
+
+/** A concern of the owner that a reminder names. */
+export interface OpenPoint {
+  /** Null for a point of a comment on the whole pull request. */
+  path: string | null;
+  /** The first and the last line, or null when the file does not have them any more. */
+  from: number | null;
+  to: number | null;
+  /** What the owner wrote, in Markdown. */
+  words: string;
+  url: string | null;
+}
+
+/** The most characters of the words of one concern in a reminder. The link leads to the rest. */
+const WORDS_LIMIT = 280;
+
+function openPointLine({ path, from, to, words, url }: OpenPoint): string {
+  const lines =
+    to === null ? '' : from === null || from === to ? `line ${to}` : `lines ${from}-${to}`;
+  const place = path === null ? '' : [`\`${path}\``, ...(lines ? [lines] : [])].join(', ');
+  const plain = words
+    .replace(/^ *(`{3,}|~{3,})[^\n]*\n[\s\S]*?(^ *\1|$(?![\s\S]))/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const short =
+    plain.length > WORDS_LIMIT ? `${plain.slice(0, WORDS_LIMIT).replace(/ \S*$/, '')}…` : plain;
+  const text = [place, ...(short ? [`"${short}"`] : [])].filter(Boolean).join(': ');
+  return `- ${text}${url ? ` ([link](${url}))` : ''}`;
+}
+
+/**
+ * The review that reminds the author of `concerns`: the text of the owner, `template`, with the
+ * list in place of `{concerns}`, or at its end. A blank template gives the default text.
+ */
+export function reminderText(template: string, concerns: OpenPoint[]): string {
+  const text = template.trim() || DEFAULT_REMINDER;
+  const list = concerns.map(openPointLine).join('\n');
+  return text.includes(CONCERNS_PLACEHOLDER)
+    ? text.replaceAll(CONCERNS_PLACEHOLDER, () => list)
+    : `${text}\n\n${list}`;
+}
+
 /** A concern of the owner, as the message about a change shows it. */
 export interface FollowedConcern {
   id: string;

@@ -1,9 +1,15 @@
-import { useId, useState } from 'react';
-import type { ApprovalWait, ReviewPermission, ReviewView } from '@sessionhub/protocol';
+import { useId, useState, type ReactNode } from 'react';
+import type {
+  ApprovalWait,
+  ReviewPermission,
+  ReviewReminder,
+  ReviewView,
+} from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { plural } from '../../components/format.ts';
+import { plural, when } from '../../components/format.ts';
+import changes from '../changes/Changes.module.css';
 import git from '../git/Git.module.css';
 import { useReviewState } from './reviewState.ts';
 import styles from './Concerns.module.css';
@@ -71,13 +77,82 @@ const settledText = (agent: string): Record<ReviewPermission, string> => ({
   without_review: `${agent} approves for you, also without your review`,
 });
 
-/** What the approval of the owner waits on, and who sends it. */
+/** A choice of the review, as a row that opens to `children`, where the owner changes it. */
+function ChoiceRow({
+  label,
+  value,
+  children,
+}: {
+  label: string;
+  value: string;
+  children: (id: string) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <li>
+      <button
+        type="button"
+        className={git.action}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        <span className={git.actionLabel}>{label}</span>
+        <span className={git.actionValue}>{value}</span>
+        <span className={git.actionHint}>{open ? 'Close' : 'Change'}</span>
+      </button>
+      {open && children(id)}
+    </li>
+  );
+}
+
+function ReminderRow({ view, reminder }: { view: ReviewView; reminder: ReviewReminder }) {
+  const action = useAction();
+  const { sessionId, host, pullRequest } = view;
+  const { author } = pullRequest;
+  const last = host?.sentReviews.at(-1);
+  const value =
+    last && reminder.sent.includes(last.id)
+      ? `Reminded ${author}, ${when(last.submittedAt)}`
+      : reminder.on
+        ? `${author} gets a reminder`
+        : 'You get a notification';
+  return (
+    <ChoiceRow label="Early request" value={value}>
+      {(id) => (
+        <div id={id} className={styles.levels}>
+          <label>
+            <input
+              type="checkbox"
+              className={changes.checkbox}
+              checked={reminder.on}
+              onChange={({ target }) => {
+                const on = target.checked;
+                if (!action.busy)
+                  void action.run(() => request('reviews.setReminder', { sessionId, on }));
+              }}
+            />
+            <span>
+              Remind the author of open concerns
+              <small>
+                sessionhub posts one comment for you when {author} requests your review again and
+                did nothing about some of your concerns.
+              </small>
+            </span>
+          </label>
+          <ErrorText error={action.error} />
+        </div>
+      )}
+    </ChoiceRow>
+  );
+}
+
+/** What the approval of the owner waits on, who sends it, and if the author gets reminders. */
 export function ApprovalRows() {
   const { view, agent } = useReviewState();
-  const [open, setOpen] = useState(false);
   const action = useAction();
-  const id = useId();
-  const { approval, pullRequest, sessionId } = view;
+  const { approval, reminder, pullRequest, sessionId } = view;
   const isEnded = pullRequest.state === 'merged' || pullRequest.state === 'closed';
   if (!approval || pullRequest.isOwn || isEnded) return null;
   const { waitsOn, permission } = approval;
@@ -94,19 +169,8 @@ export function ApprovalRows() {
           <span className={git.actionValue}>{waitText(view, agent, waitsOn)}</span>
         </button>
       </li>
-      <li>
-        <button
-          type="button"
-          className={git.action}
-          aria-expanded={open}
-          aria-controls={open ? id : undefined}
-          onClick={() => setOpen(!open)}
-        >
-          <span className={git.actionLabel}>When settled</span>
-          <span className={git.actionValue}>{settledText(agent)[permission]}</span>
-          <span className={git.actionHint}>{open ? 'Close' : 'Change'}</span>
-        </button>
-        {open && (
+      <ChoiceRow label="When settled" value={settledText(agent)[permission]}>
+        {(id) => (
           <div id={id} role="radiogroup" aria-label="Who approves" className={styles.levels}>
             {levels(agent).map(([level, label, hint]) => (
               <label key={level}>
@@ -130,7 +194,8 @@ export function ApprovalRows() {
             <ErrorText error={action.error} />
           </div>
         )}
-      </li>
+      </ChoiceRow>
+      {reminder && <ReminderRow view={view} reminder={reminder} />}
     </ul>
   );
 }

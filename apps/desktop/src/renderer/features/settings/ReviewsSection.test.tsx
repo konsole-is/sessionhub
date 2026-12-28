@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_FOLLOW_INSTRUCTIONS, defaultConfig } from '@sessionhub/protocol';
+import { DEFAULT_FOLLOW_INSTRUCTIONS, DEFAULT_REMINDER, defaultConfig } from '@sessionhub/protocol';
 import { openSettings } from './settingsTestSetup.tsx';
 
 const field = () => screen.getByRole('textbox', { name: 'Your instructions' });
@@ -65,6 +65,25 @@ describe('After you submit', () => {
     expect(saved().reviews.follow).toMatchObject({ approve: false, approveWithoutReview: false });
     await user.click(start);
     expect(saved().reviews.follow).toMatchObject({ approveWithoutReview: true });
+  });
+
+  it('saves the reminder of open concerns, and shows how it reads', async () => {
+    const { user, saved } = await openSettings('reviews');
+    await user.click(
+      screen.getByRole('switch', { name: 'Remind the author when they ask too early' }),
+    );
+    expect(saved().reviews.follow.remind).toBe(false);
+    const text = screen.getByRole('textbox', { name: 'The reminder' });
+    expect(text).toHaveValue(DEFAULT_REMINDER);
+    await user.clear(text);
+    await user.type(text, 'Please look at:');
+    expect(screen.getByLabelText('A reminder with one concern')).toHaveTextContent(
+      'Please look at: - `src/export.ts`, line 19: "What happens when the export has no widgets?"',
+    );
+    await user.tab();
+    expect(saved().reviews.follow.reminder).toBe('Please look at:');
+    await user.click(screen.getByRole('button', { name: 'Reset the reminder to the default' }));
+    expect(saved().reviews.follow.reminder).toBe(DEFAULT_REMINDER);
   });
 
   it('goes back to the default', async () => {

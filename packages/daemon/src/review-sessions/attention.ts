@@ -14,6 +14,7 @@ import {
 } from './following.ts';
 import { newComments, type NewComment } from './new-comments.ts';
 import { openPoints } from './points.ts';
+import { dueReminder } from './reminder.ts';
 
 /** What the owner must do, in the words of the app. */
 export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
@@ -38,7 +39,7 @@ export function awaitsAssessment(comment: NewComment, review: ReviewRecord): boo
 
 /** What the owner must do about the whole pull request, or null while the author has to act. */
 export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
-  const { assessment, refused } = review.following;
+  const { assessment, refused, reminders } = review.following;
   if (!assessment || !isFollowed(review) || assessment.at <= lastReviewAt(review)) return null;
   const { outcome, reason, at } = assessment;
   if (outcome === 'wait') return null;
@@ -51,7 +52,9 @@ export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | n
     if (wait !== 'permission') return null;
   } else if (
     !(outcome === 'ask_owner' && assessment.authorAsks) &&
-    !authorDone(review, concernParts(review), moment.now)
+    (dueReminder(review, moment) !== null ||
+      reminders.at(-1)?.assessedAt === at ||
+      !authorDone(review, concernParts(review), moment.now))
   )
     return null;
   return { outcome, reason, at };

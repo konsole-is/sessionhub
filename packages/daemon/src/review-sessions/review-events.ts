@@ -7,6 +7,7 @@ import {
   keyedComment,
   lastReviewAt,
   NO_ANSWER,
+  requestedAt,
   sameState,
   stateOfThread,
   type Heard,
@@ -73,7 +74,8 @@ export function heardOf(review: ReviewRecord): Heard {
 /**
  * What changed for the agent since it heard `before`. Null in place of `before` starts to follow
  * the pull request: there is one event when someone answered already, when the owner wrote a
- * comment on the whole pull request, or when the commit of the review is not the pinned head.
+ * comment on the whole pull request, when the commit of the review is not the pinned head, or when
+ * the author requested a review after it.
  */
 export function reviewEvents(before: Heard | null, review: ReviewRecord): FollowEvent[] {
   const now = heardOf(review);
@@ -87,6 +89,7 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
       Object.keys(now.threads).length > 0 ||
       review.reviewedHead !== review.head ||
       unreadComments(review).length > 0 ||
+      requestedAt(review) !== null ||
       isSettled;
     return isDue ? [{ kind: 'first' }] : [];
   }

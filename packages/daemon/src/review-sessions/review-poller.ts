@@ -1,4 +1,4 @@
-import type { Config, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
+import type { Config, HostReview, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase } from '../git/git.ts';
 import {
   itemKey,
@@ -10,10 +10,11 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
+import { approvalsAfter } from './approval.ts';
+import type { AutomaticReviewer } from './automatic-review.ts';
 import type { Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
-import { approvalsAfter, byOwner } from './approval.ts';
-import type { ReviewApprover } from './review-approver.ts';
+import { remindersAfter } from './reminder.ts';
 import type { ReviewFollower } from './review-follower.ts';
 import { REVIEW_FETCH_TIMEOUT_MS, type ReviewSessionService } from './review-session-service.ts';
 
@@ -33,7 +34,8 @@ export interface ReviewPollerDeps {
   reviews: ReviewSessionService;
   config: () => Config;
   follower: ReviewFollower;
-  approver: ReviewApprover;
+  /** What sends reviews for the owner. */
+  senders: AutomaticReviewer[];
   fetchTimeoutMs?: number;
   /** How long `read` waits for the host at most. */
   readWaitMs?: number;
@@ -53,7 +55,7 @@ export class ReviewPoller {
   private readonly reviews: ReviewSessionService;
   private readonly config: () => Config;
   private readonly follower: ReviewFollower;
-  private readonly approver: ReviewApprover;
+  private readonly senders: AutomaticReviewer[];
   private readonly fetchTimeoutMs: number;
   private readonly readWaitMs: number;
   private readonly log: (line: string) => void;
@@ -78,7 +80,7 @@ export class ReviewPoller {
     this.reviews = options.reviews;
     this.config = options.config;
     this.follower = options.follower;
-    this.approver = options.approver;
+    this.senders = options.senders;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
     this.readWaitMs = options.readWaitMs ?? READ_WAIT_MS;
     this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
@@ -230,8 +232,8 @@ export class ReviewPoller {
           // A delivery that takes long must not hold the poll of the other reviews.
           await atMost(this.follower.tell(review.sessionId), TELL_WAIT_MS);
           this.follower.announce(review.sessionId);
-          // An approval can take long too, and it reads the pull request itself.
-          void this.approver.run(review.sessionId);
+          // A review can take long too, and it reads the pull request itself.
+          for (const sender of this.senders) void sender.run(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
         }
@@ -331,10 +333,10 @@ export class ReviewPoller {
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
         patch.following = { ...following, reviewedCode };
       }
-      const { approvals } = current.following;
-      if (readIsNewer && approvals.some(({ reviewId }) => reviewId === null)) {
+      const { approvals, reminders } = current.following;
+      if (readIsNewer && [...approvals, ...reminders].some(({ reviewId }) => reviewId === null)) {
         const following = patch.following ?? this.followingOf(review.sessionId);
-        patch.following = { ...following, approvals: approvalsAfter(approvals, listed) };
+        patch.following = { ...following, ...automaticReviews(current, listed) };
       }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
@@ -518,10 +520,18 @@ function coveredBy({ coveredReview, hostData }: ReviewRecord, viewer: string | n
   return before !== null && viewer !== null && before !== viewer ? null : coveredReview;
 }
 
+/** What sessionhub sent for the owner in `review`, after the host listed the reviews `listed`. */
+const automaticReviews = ({ following }: ReviewRecord, listed: HostReview[]) => ({
+  approvals: approvalsAfter(following.approvals, listed),
+  reminders: remindersAfter(following.reminders, listed),
+});
+
 /** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
-function newestReview({ following }: ReviewRecord, { detail }: PullRequestSnapshot) {
+function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
   const listed = detail.viewerReviews ?? [];
-  return byOwner(listed, approvalsAfter(following.approvals, listed)).at(-1);
+  const { approvals, reminders } = automaticReviews(review, listed);
+  const automatic = new Set([...approvals, ...reminders].map(({ reviewId }) => reviewId));
+  return listed.findLast(({ id }) => !automatic.has(id));
 }
 
 /**

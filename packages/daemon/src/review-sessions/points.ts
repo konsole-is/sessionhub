@@ -4,6 +4,7 @@ import type { ReviewRecord } from '../store/store.ts';
 import {
   authorComments,
   commentKey,
+  withoutReminders,
   type Following,
   type Point,
   type ThreadState,
@@ -20,11 +21,13 @@ export interface OwnerComment {
 }
 
 /** The comments of the owner that can ask for something, oldest first. */
-export function ownerComments(review: Pick<ReviewRecord, 'author' | 'hostData'>): OwnerComment[] {
-  const { viewer, comments, sentReviews } = review.hostData;
+export function ownerComments(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
+): OwnerComment[] {
+  const { viewer, comments } = review.hostData;
   if (viewer === null || viewer === review.author) return [];
   const found = [
-    ...sentReviews.map(({ id, body, submittedAt }) => ({
+    ...withoutReminders(review).map(({ id, body, submittedAt }) => ({
       id,
       kind: 'review' as const,
       body,

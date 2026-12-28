@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { approval, reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
+import {
+  approval,
+  reminder,
+  reviewComment,
+  reviewPullRequest,
+  reviewView,
+} from '../../test/reviews.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 
 const overall = {
@@ -118,6 +124,43 @@ describe('SubmitBar', () => {
       expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
       await user.click(within(menu).getByRole('menuitem', { name: /^Comment/ }));
       expect(sent(request)).not.toHaveProperty('approveWhenSettled');
+    });
+  });
+
+  describe('the choice to remind the author', () => {
+    const name = /^Remind mona of open concerns/;
+    const pullRequest = reviewPullRequest({ author: 'mona' });
+
+    it.each([true, false])('starts as the daemon says, here %s, and goes out', async (onSubmit) => {
+      const { request, user } = show(
+        reviewView({ overall, pullRequest, reminder: reminder({ onSubmit }) }),
+      );
+      const menu = await openMenu(user);
+      const choice = screen.getByRole('checkbox', { name });
+      expect(choice).toHaveProperty('checked', onSubmit);
+      await user.click(choice);
+      await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
+      expect(request).toHaveBeenCalledWith(
+        'reviews.submit',
+        expect.objectContaining({ remindEarly: !onSubmit }),
+      );
+    });
+
+    it('is not there for the pull request of the owner', async () => {
+      const { request, user } = show(
+        reviewView({
+          overall,
+          pullRequest: reviewPullRequest({ isOwn: true }),
+          reminder: reminder(),
+        }),
+      );
+      const menu = await openMenu(user);
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      await user.click(within(menu).getByRole('menuitem', { name: /^Comment/ }));
+      expect(request).toHaveBeenCalledWith(
+        'reviews.submit',
+        expect.not.objectContaining({ remindEarly: expect.anything() }),
+      );
     });
   });
 

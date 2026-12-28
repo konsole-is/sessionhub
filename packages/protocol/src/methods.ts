@@ -619,6 +619,8 @@ export interface Methods {
     params: { sessionId: string; permission: ReviewPermission };
     result: null;
   };
+  /** Changes whether sessionhub reminds the author of open concerns in the review. */
+  'reviews.setReminder': { params: { sessionId: string; on: boolean }; result: null };
   /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
@@ -636,7 +638,8 @@ export interface Methods {
      * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
      * `undecided` are the ids of the suggestions that the owner saw and did not decide on. They
      * leave the review with the Submit. Each other suggestion stays. `approveWhenSettled` lets
-     * sessionhub approve later, or forbids it. Without it, the permission stays.
+     * sessionhub approve later, or forbids it, and `remindEarly` does the same for a reminder of
+     * open concerns. Without them, the choices of the review stay.
      */
     params: {
       sessionId: string;
@@ -649,6 +652,7 @@ export interface Methods {
       comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;
       undecided?: number[];
       approveWhenSettled?: boolean;
+      remindEarly?: boolean;
     };
     /**
      * `reviewId` is the id of the review on the host, or null when only replies went out: the

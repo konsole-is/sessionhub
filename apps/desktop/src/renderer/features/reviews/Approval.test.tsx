@@ -1,13 +1,15 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalWait, ReviewView as View } from '@sessionhub/protocol';
+import { when } from '../../components/format.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import {
   approval,
   concerns,
   hostThread,
+  reminder,
   reviewComment,
   reviewPullRequest,
   reviewView,
@@ -23,6 +25,7 @@ const show = (view: View, handlers: Handlers = {}) => {
   const { request } = installBridge({
     'reviews.get': () => view,
     'reviews.setPermission': () => null,
+    'reviews.setReminder': () => null,
     'reviews.submit': () => ({ submitted: 0, reviewId: 'PRR_9' }),
     ...handlers,
   });
@@ -112,6 +115,94 @@ describe('the approval of a review', () => {
     await user.click(screen.getByRole('radio', { name: /^Ask me first/ }));
     expect(await screen.findByText('The session is gone.')).toBeVisible();
     expect(screen.getByRole('radio', { name: /^After my review/ })).toBeChecked();
+  });
+});
+
+describe('the reminder', () => {
+  const reminded = (patch: Partial<View> = {}) =>
+    reviewView({
+      host: {
+        ...host,
+        sentReviews: [
+          sentReview(),
+          sentReview({
+            id: 'PRR_2',
+            state: 'commented',
+            body: 'These points are still open.',
+            submittedAt: Date.now() - 2 * 60_000,
+          }),
+        ],
+      },
+      pullRequest: reviewPullRequest({ author: 'sam' }),
+      approval: approval(),
+      reminder: reminder({ sent: ['PRR_2'] }),
+      ...patch,
+    });
+
+  it('says who hears of an early request, and the owner can change it', async () => {
+    const { request, user } = show(
+      reviewView({
+        host,
+        pullRequest: reviewPullRequest({ author: 'sam' }),
+        approval: approval(),
+        reminder: reminder(),
+      }),
+    );
+    const row = await rowOf('Early request');
+    expect(row).toHaveTextContent('sam gets a reminder');
+    await user.click(row);
+    const choice = screen.getByRole('checkbox', {
+      name: /^Remind the author of open concerns/,
+    });
+    expect(choice).toBeChecked();
+    await user.click(choice);
+    expect(request).toHaveBeenCalledWith('reviews.setReminder', { sessionId: 's1', on: false });
+  });
+
+  it('says that the owner hears of it while it is off', async () => {
+    show(reviewView({ host, approval: approval(), reminder: reminder({ on: false }) }));
+    expect(await rowOf('Early request')).toHaveTextContent('You get a notification');
+  });
+
+  it('says why the choice did not change', async () => {
+    const { user } = show(reviewView({ host, approval: approval(), reminder: reminder() }), {
+      'reviews.setReminder': () => {
+        throw new Error('The session is gone.');
+      },
+    });
+    await user.click(await rowOf('Early request'));
+    await user.click(screen.getByRole('checkbox'));
+    expect(await screen.findByText('The session is gone.')).toBeVisible();
+    expect(screen.getByRole('checkbox')).toBeChecked();
+  });
+
+  it('shows when it went out, until the owner sends a review', async () => {
+    const view = reminded();
+    show(view);
+    expect(await rowOf('Early request')).toHaveTextContent(
+      `Reminded sam, ${when(view.host!.sentReviews[1]!.submittedAt)}`,
+    );
+    cleanup();
+    const newer = [...view.host!.sentReviews, sentReview({ id: 'PRR_3' })];
+    show({ ...view, host: { ...view.host!, sentReviews: newer } });
+    expect(await rowOf('Early request')).toHaveTextContent('sam gets a reminder');
+  });
+
+  it('is in the list of sent reviews with its text, and cannot become a concern', async () => {
+    const { user } = show(reminded());
+    await user.click(await screen.findByRole('tab', { name: /^Reviews you sent/ }));
+    const [newest, first] = screen.getAllByRole('article');
+    expect(newest).toHaveTextContent('Reminder');
+    await user.click(within(newest!).getByRole('button'));
+    expect(await within(newest!).findByText('These points are still open.')).toBeVisible();
+    expect(within(newest!).queryByRole('button', { name: /concern/i })).toBeNull();
+    expect(first).toHaveTextContent('Changes requested');
+  });
+
+  it('is not there with an older daemon', async () => {
+    show(reviewView({ host, approval: approval() }));
+    await rowOf('When settled');
+    expect(screen.queryByRole('button', { name: /^Early request/ })).toBeNull();
   });
 });
 
