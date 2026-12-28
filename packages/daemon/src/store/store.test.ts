@@ -266,6 +266,27 @@ describe('Store', () => {
     expect(store.requestsAwaitingAgent('a').map((request) => request.threadId)).toEqual([waiting]);
   });
 
+  it('keeps a follow-up pending when the previous reply has the same timestamp', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const threadId = store.createThread({
+      sessionId: 'a',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+    });
+    const owner = { threadId, author: 'you' as const, authorName: 'You', at: 100 };
+    const agent = { threadId, author: 'agent' as const, authorName: 'Gemini', at: 100 };
+    store.addMessage({ ...owner, body: 'Which file?' });
+    store.addMessage({ ...agent, body: 'a.go' });
+    const followUp = store.addMessage({ ...owner, body: 'Which line?' });
+    expect(store.requestsAwaitingAgent('a').map((request) => request.id)).toEqual([followUp]);
+
+    store.addMessage({ ...agent, body: 'Line 1.' });
+    expect(store.requestsAwaitingAgent('a')).toEqual([]);
+  });
+
   it('finds a terminal by its id', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));

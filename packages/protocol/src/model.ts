@@ -980,7 +980,7 @@ export function lastPublicMessage({ messages, host }: Thread) {
       if (m.author !== 'agent' || m.privateReplyPending !== undefined) return false;
       if (!request) return true;
       if (m.requestId !== undefined) return m.requestId === request.id;
-      return m.id > request.id || (!host && !m.fromTranscript && m.at >= request.at);
+      return m.id > request.id || (!host && !m.fromTranscript && m.at > request.at);
     }) ?? request
   );
 }
