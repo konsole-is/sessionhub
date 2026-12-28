@@ -147,10 +147,9 @@ describe('Gemini message queue', () => {
       const { queue, store, send, status } = setup();
       writeFileSync(status.transcriptPath, '');
       send.mockResolvedValueOnce(false);
-      if (action === 'dispatch') {
-        queue.enqueue(sessionId, 'Earlier message', { label });
-        await queue.settle();
-      }
+      const earlier =
+        action === 'dispatch' ? queue.enqueue(sessionId, 'Earlier message', { label }) : undefined;
+      await queue.settle();
       store.updateSession(sessionId, {
         state: 'needs_you',
         attentionKind: 'question',
@@ -170,6 +169,7 @@ describe('Gemini message queue', () => {
       send.mockClear();
       queue.retry(sessionId, queue.pending(sessionId)!.id);
       await queue.settle();
+      if (action === 'dispatch') expect(await earlier).toBe(true);
       expect(await choice).toBe(question === 'unchanged');
       const prompts = send.mock.calls.map(([delivery]) => delivery.text.split('\n')[0]);
       expect(prompts).toEqual(expected);
