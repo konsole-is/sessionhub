@@ -84,12 +84,13 @@ export class ReviewPoller {
     this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
   }
 
-  /** Polls at the live interval of GitHub, while GitHub is turned on. */
+  /** While GitHub is on, polls at its live interval, and ended pull requests at its idle one. */
   start(): void {
     this.timer = setInterval(() => {
       const github = this.config().hosts.github;
-      if (github.enabled && Date.now() - this.lastPoll >= github.liveIntervalMinutes * MINUTE)
-        void this.poll();
+      if (!github.enabled) return;
+      const isLive = Date.now() - this.lastPoll >= github.liveIntervalMinutes * MINUTE;
+      void this.run(isLive ? 'all' : 'ended');
     }, MINUTE);
     this.timer.unref();
   }
@@ -112,16 +113,21 @@ export class ReviewPoller {
    * while one runs gives that one.
    */
   poll(): Promise<void> {
+    return this.run('all');
+  }
+
+  private run(which: 'all' | 'ended'): Promise<void> {
     if (this.stopped) return Promise.resolve();
-    this.running ??= this.pollNow().finally(() => {
+    this.running ??= this.pollNow(which).finally(() => {
       this.running = null;
     });
     return this.running;
   }
 
-  private async pollNow(): Promise<void> {
-    this.lastPoll = Date.now();
-    await this.readAll(this.live());
+  private async pollNow(which: 'all' | 'ended'): Promise<void> {
+    if (which === 'all') this.lastPoll = Date.now();
+    const due = this.live();
+    await this.readAll(which === 'all' ? due : due.filter(({ endedAt }) => endedAt !== null));
   }
 
   /**
