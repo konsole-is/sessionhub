@@ -120,7 +120,13 @@ function Answers({ session, canAnswer }: { session: Session; canAnswer: boolean 
   const options = session.attentionKind === 'question' ? (session.attentionOptions ?? []) : [];
   const choose = (option: number) =>
     void action.run(async () => {
-      if (!(await request('sessions.choose', { sessionId: session.id, option })))
+      if (
+        !(await request('sessions.choose', {
+          sessionId: session.id,
+          option,
+          questionId: session.questionId,
+        }))
+      )
         throw new Error(
           'The question is gone, or the agent is not running. Answer in the terminal.',
         );

@@ -514,7 +514,7 @@ function toSession(row: Row): SessionRecord {
 // own tables; the sessions table stores none of them.
 type StoredSession = Omit<
   SessionRecord,
-  'id' | 'repository' | 'review' | 'projectId' | 'geminiUnconfirmed'
+  'id' | 'repository' | 'review' | 'projectId' | 'geminiUnconfirmed' | 'questionId'
 >;
 
 const sessionColumns: Record<keyof StoredSession, string> = {

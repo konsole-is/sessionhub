@@ -349,6 +349,7 @@ describe('Overview', () => {
             attention: 'Merge it?',
             attentionKind: 'question',
             attentionOptions: ['Merge now', 'Wait for CI'],
+            questionId: 'original',
           }),
         }),
       'sessions.choose': choose,
@@ -361,7 +362,7 @@ describe('Overview', () => {
         .map((button) => button.textContent),
     ).toEqual(['Merge now', 'Wait for CI']);
     await userEvent.setup().click(within(panel).getByRole('button', { name: 'Wait for CI' }));
-    expect(choose).toHaveBeenCalledWith({ sessionId: 's1', option: 1 });
+    expect(choose).toHaveBeenCalledWith({ sessionId: 's1', option: 1, questionId: 'original' });
   });
 
   it('says so when the question is gone and the option did nothing', async () => {

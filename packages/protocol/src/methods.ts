@@ -201,8 +201,11 @@ export interface Methods {
   'sessions.reopenAll': { params: Record<string, never>; result: number };
   'sessions.takeOver': { params: { sessionId: string }; result: Session };
   'sessions.answer': { params: { sessionId: string; allow: boolean }; result: boolean };
-  /** Answers a question of the agent with one of its answer options, by index. */
-  'sessions.choose': { params: { sessionId: string; option: number }; result: boolean };
+  /** Send the displayed question ID when present. A stale choice returns false. */
+  'sessions.choose': {
+    params: { sessionId: string; option: number; questionId?: string };
+    result: boolean;
+  };
   'sessions.sendPrompt': {
     params: { sessionId: string; text: string; submit: boolean };
     result: boolean;

@@ -161,12 +161,14 @@ export class GeminiAdapter {
     return this.launches.has(terminalId);
   }
 
-  /** A permission dialog can take keys before the visible conversation is identified. */
-  permissionPending(terminalId: string) {
+  /** A missing status cannot rule out an approval dialog, even in a fork. */
+  blocksInput(terminalId: string) {
     const launch = this.launches.get(terminalId);
     if (!launch) return false;
     return (
-      launch.claim?.toolConfirmationPending ||
+      !launch.matches?.() ||
+      !launch.claim?.conversationId ||
+      launch.claim.toolConfirmationPending ||
       launch.status?.toolConfirmationPending ||
       this.store.getSession(launch.sessionId)?.attentionKind === 'permission'
     );

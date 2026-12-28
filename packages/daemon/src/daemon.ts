@@ -1119,7 +1119,8 @@ export class Daemon {
       'sessions.reopenAll': () => this.sessions.reopenAll(),
       'sessions.takeOver': ({ sessionId }) => this.sessions.takeOver(sessionId),
       'sessions.answer': ({ sessionId, allow }) => this.sessions.answerPermission(sessionId, allow),
-      'sessions.choose': ({ sessionId, option }) => this.sessions.chooseOption(sessionId, option),
+      'sessions.choose': ({ sessionId, option, questionId }) =>
+        this.sessions.chooseOption(sessionId, option, questionId),
       'sessions.sendPrompt': ({ sessionId, text, submit }) =>
         this.sessions.sendPrompt(sessionId, text, submit),
       'artifacts.readCopy': async ({ sessionId, id }) => {
