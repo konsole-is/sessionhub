@@ -1,7 +1,7 @@
 import type { Session, SessionState } from '@sessionhub/protocol';
-import { isDone, isLive } from '../../shared/session-state.ts';
+import { endLabel, isDone, isLive } from '../../shared/session-state.ts';
 
-export { isDone, isLive };
+export { endLabel, isDone, isLive };
 
 export const stateLabel: Record<SessionState, string> = {
   starting: 'Starting',
@@ -33,8 +33,6 @@ export function liveBelow(sessions: Pick<Session, 'id' | 'parentId' | 'state'>[]
   }
   return count;
 }
-
-export const endLabel = { merged: 'Merged', closed: 'Closed' } as const;
 
 /**
  * What a session waits for when it needs the owner, what it waits on when it waits on

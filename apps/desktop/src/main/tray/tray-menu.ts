@@ -1,5 +1,6 @@
 import type { MenuItemConstructorOptions, NativeImage } from 'electron';
 import type { SessionState } from '@sessionhub/protocol';
+import { endLabel } from '../../shared/session-state.ts';
 import type { TrayView } from '../../shared/tray-view.ts';
 
 export interface TrayActions {
@@ -17,17 +18,17 @@ function menuLabel(title: string): string {
   return short.replaceAll('&', '&&');
 }
 
-/** The menu of the tray icon. `dot` gives the picture of a state. */
+/** The menu of the tray icon. `dot` gives the picture of a state, and of one that is done. */
 export function trayMenu(
   view: TrayView,
   actions: TrayActions,
-  dot?: (state: SessionState) => NativeImage,
+  dot?: (state: SessionState, done: boolean) => NativeImage,
 ): MenuItemConstructorOptions[] {
   return [
     { label: view.summary, enabled: false },
-    ...view.rows.map(({ id, title, state }) => ({
-      label: menuLabel(title),
-      ...(dot && { icon: dot(state) }),
+    ...view.rows.map(({ id, title, state, ended }) => ({
+      label: `${menuLabel(title)}${ended ? ` · ${endLabel[ended]}` : ''}`,
+      ...(dot && { icon: dot(state, Boolean(ended)) }),
       click: () => actions.openSession(id),
     })),
     ...(view.more > 0 ? [{ label: `${view.more} more…`, click: () => actions.open() }] : []),

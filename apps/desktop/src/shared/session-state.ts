@@ -1,5 +1,7 @@
 import type { Session } from '@sessionhub/protocol';
 
+export const endLabel = { merged: 'Merged', closed: 'Closed' } as const;
+
 /** True until a session ends or is archived. */
 export function isLive(session: Pick<Session, 'state'>): boolean {
   return session.state !== 'ended' && session.state !== 'archived';
