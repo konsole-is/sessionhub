@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { matchingLinesFromEnd, type FileIdentity } from '../fs/regular-file.ts';
 import { commandFor } from '../processes/command.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
+import { geminiDeliveryId } from './transcript.ts';
 import { childEnv } from '../sessions/child-process.ts';
 
 function agyFile(searchPath: string) {
@@ -44,6 +45,7 @@ export interface GeminiDelivery {
   transcriptPath: string;
   text: string;
   timeoutMs?: number;
+  onAccepted?: (at: number) => void;
   signal?: AbortSignal;
 }
 
@@ -54,7 +56,15 @@ export function acceptedByGemini(
   full = false,
   expected?: FileIdentity,
 ): boolean {
-  const marker = '[Sent through sessionhub, delivery ' + id + '.';
+  return !!geminiAcceptance(file, id, full, expected);
+}
+
+/**
+ * A receipt confirms delivery even when its timestamp is missing or invalid (`at` is NaN).
+ * A full read throws on a read error, a change to the expected file identity or an incomplete
+ * record containing the delivery ID. A retry needs a reliable answer about earlier delivery.
+ */
+export function geminiAcceptance(file: string, id: string, full = false, expected?: FileIdentity) {
   try {
     for (const line of matchingLinesFromEnd(
       file,
@@ -70,14 +80,11 @@ export function acceptedByGemini(
           entry.source === 'USER_EXPLICIT' &&
           entry.status === 'DONE' &&
           typeof entry.content === 'string' &&
-          entry.content
-            .match(/^<USER_REQUEST>\s*([\s\S]*)<\/USER_REQUEST>/)?.[1]
-            ?.trimEnd()
-            .split('\n')
-            .at(-1)
-            ?.startsWith(marker)
+          geminiDeliveryId(
+            entry.content.match(/^<USER_REQUEST>\s*([\s\S]*)<\/USER_REQUEST>/)?.[1],
+          ) === id
         )
-          return true;
+          return { at: Date.parse(entry.created_at) };
       } catch (error) {
         // A partial record with this delivery ID makes a retry unsafe.
         if (full) throw error;
@@ -85,9 +92,8 @@ export function acceptedByGemini(
     }
   } catch (error) {
     if (full) throw error;
-    return false;
   }
-  return false;
+  return undefined;
 }
 
 /**
@@ -108,7 +114,7 @@ export async function sendToGemini(delivery: GeminiDelivery): Promise<boolean> {
   if (signal?.aborted) return false;
   const terminal = new TerminalHost();
   const env = childEnv(delivery.env);
-  let confirmed = false;
+  let receipt: ReturnType<typeof geminiAcceptance>;
   try {
     const start = commandFor(
       program,
@@ -124,10 +130,8 @@ export async function sendToGemini(delivery: GeminiDelivery): Promise<boolean> {
       const modified = statSync(transcriptPath, { throwIfNoEntry: false })?.mtimeMs;
       if (modified === previous) continue;
       previous = modified;
-      if (acceptedByGemini(transcriptPath, id)) {
-        confirmed = true;
-        break;
-      }
+      receipt = geminiAcceptance(transcriptPath, id);
+      if (receipt) break;
     }
   } catch {
     // A launch error can contain the message in its arguments.
@@ -135,5 +139,8 @@ export async function sendToGemini(delivery: GeminiDelivery): Promise<boolean> {
     terminal.kill(id);
     await terminal.waitForExit(id, 1000);
   }
-  return confirmed || acceptedByGemini(transcriptPath, id);
+  receipt ??= geminiAcceptance(transcriptPath, id);
+  if (!receipt) return false;
+  delivery.onAccepted?.(receipt.at);
+  return true;
 }
