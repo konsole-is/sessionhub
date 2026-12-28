@@ -315,6 +315,48 @@ describe('the list of the new review', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  /** Discards the review in the app, over a daemon that then has no comment. */
+  const discard = async (user: User) => {
+    await user.click(within(await list()).getByRole('button', { name: 'Discard review' }));
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+
+  it('discards a line comment that the owner did not add yet, and keeps a private question', async () => {
+    const { user } = show(reviewView({ comments: [reviewComment()] }), {
+      'reviews.discard': () => null,
+    });
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Half');
+    await discard(user);
+    expect(screen.queryByRole('textbox', { name: 'Comment on line 5' })).toBeNull();
+    expect(screen.queryByText(/a text that is not saved/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Select line 5' }));
+    await user.click(screen.getByRole('tab', { name: /Private/ }));
+    await user.type(screen.getByRole('textbox', { name: /^Ask Claude/ }), 'Why');
+    await discard(user);
+    expect(screen.getByRole('textbox', { name: /^Ask Claude/ })).toHaveValue('Why');
+  });
+
+  it('gives no text of a comment that is gone to a new comment with its id', async () => {
+    const comment = suggestion({ body: 'Old.' });
+    const { user, client } = show(reviewView({ comments: [comment] }));
+    const suggested = within(await block(/^Suggested comment/));
+    await user.type(suggested.getByRole('textbox'), 'Is it');
+    await user.click(suggested.getByRole('button', { name: 'Edit' }));
+    await user.type(suggested.getByRole('textbox', { name: 'Comment text' }), ' Mine.');
+    const arrive = (comments: ReviewComment[]) =>
+      act(() => {
+        client.setQueryData(keys.review('s1'), reviewView({ comments }));
+      });
+    arrive([]);
+    await waitFor(() => expect(screen.queryByRole('group', { name: /^Suggested/ })).toBeNull());
+    arrive([{ ...comment, body: 'New.' }]);
+    const next = within(await block(/^Suggested comment/));
+    expect(next.getByRole('textbox', { name: /^Discuss/ })).toHaveValue('');
+    expect(next.queryByRole('textbox', { name: 'Comment text' })).toBeNull();
+  });
+
   it('says to restart a daemon that cannot discard a review', async () => {
     const { discards: _none, ...older } = reviewView({ comments: [reviewComment()] });
     show(older);
