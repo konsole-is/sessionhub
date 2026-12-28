@@ -263,7 +263,7 @@ describe('the migration of the heads of private threads', () => {
   });
 });
 
-it('takes the newest listed review of the reviewed commit as the covered one of a record from before that field', () => {
+it('takes the newest listed review of the reviewed commit, else the newest one, as the covered one of a record from before that field', () => {
   const folder = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
   try {
     const file = join(folder, 'db.sqlite');
@@ -277,7 +277,7 @@ it('takes the newest listed review of the reviewed commit as the covered one of 
       empty: [],
       unsent: [head],
       later: [head, other],
-      elsewhere: [other],
+      onlyRepliesAtHead: [other],
     };
     for (const [sessionId, commits] of Object.entries(lists)) {
       old.insertSession(sessionRecord({ id: sessionId }));
@@ -305,7 +305,7 @@ it('takes the newest listed review of the reviewed commit as the covered one of 
     old.db.close();
     const upgraded = new Store(openDatabase(file));
     const covered = Object.keys(lists).map((id) => upgraded.review(id)!.coveredReview);
-    expect(covered).toEqual(['R_2', null, null, 'R_1', null]);
+    expect(covered).toEqual(['R_2', null, null, 'R_1', 'R_1']);
     upgraded.db.close();
   } finally {
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
