@@ -1213,6 +1213,41 @@ describe('The private chat with the session', () => {
     expect(screen.queryByRole('button', { name: 'Send to fix' })).toBeNull();
   });
 
+  it('keeps the report of a conflict fix in the Conflicts tab until the owner accepts it', async () => {
+    const user = userEvent.setup();
+    const reviewFix = vi.fn(() => null);
+    show(
+      prItem(5, { autoFixed: [{ id: 'conflict', threadId: null, at: 20 }] }),
+      { 'git.reviewFix': reviewFix },
+      vi.fn(),
+      [asked('conflict:github:acme/widgets#5', {}, 'conflict')],
+    );
+    await user.click(await screen.findByRole('tab', { name: 'Conflicts' }));
+    expect(screen.getByRole('region', { name: /^With / })).toHaveTextContent(
+      asked('T1').messages.findLast((m) => m.author === 'agent')!.body,
+    );
+    await user.click(screen.getByRole('button', { name: 'Accept fix' }));
+    expect(reviewFix).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'conflict', reopen: false }),
+    );
+  });
+
+  it('names the agent that works on the conflicts, not the one that replied last', async () => {
+    const thread = asked('conflict:github:acme/widgets#5', { fix: true }, 'conflict');
+    const entry = {
+      kind: 'conflict' as const,
+      id: 'conflict',
+      threadId: null,
+      author: null,
+      at: 1,
+    };
+    show(prItem(5, { withAgent: [{ ...entry, discussion: true, agent: 'codex' }] }), {}, vi.fn(), [
+      thread,
+    ]);
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Conflicts' }));
+    expect(screen.getByRole('region', { name: /^With / })).toHaveTextContent('Codex works on it');
+  });
+
   it('opens the chat of a comment that waits again after the owner closed it and read it', async () => {
     const user = userEvent.setup();
     installBridge();

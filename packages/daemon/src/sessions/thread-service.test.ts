@@ -1410,6 +1410,18 @@ describe('ThreadService and whose turn a discussion is', () => {
     expect(store.hasDiscussion(KEY, 'IC_2')).toBe(false);
   });
 
+  it('stays with the session when an older private message is answered during a fix', async () => {
+    const { say, threads, waits, withAgent, store } = asking();
+    const message = await say('Merge it.');
+    const fix = await say('Rename it first.', true);
+    await threads.agentReply('A', message, 'I will merge it.', true);
+    expect(withAgent()).toEqual(['IC_2']);
+    threads.turnEnded('A');
+    expect(waits()).toMatchObject({ discussion: true });
+    await threads.agentReply('A', fix, 'Renamed.', true);
+    expect(store.hasDiscussion(KEY, 'IC_2')).toBe(false);
+  });
+
   it.each([
     ['private reply', false],
     ['fix report', true],

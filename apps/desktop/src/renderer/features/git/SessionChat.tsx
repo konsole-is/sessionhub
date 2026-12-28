@@ -9,7 +9,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { MessageList } from '../../components/chat/MessageList.tsx';
 import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
-import { openEntries } from './git.ts';
+import { agentLabel, openEntries } from './git.ts';
 import styles from './Git.module.css';
 
 export type AskEntry = { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
@@ -73,7 +73,7 @@ export function SessionChat({
   question,
   discussion = false,
   waitingId,
-  withAgent = false,
+  withAgent = null,
   onMessage,
   onSettle,
   embedded,
@@ -87,8 +87,8 @@ export function SessionChat({
   discussion?: boolean;
   /** The id that marks the entry as read, while it waits for the owner. */
   waitingId?: string | null;
-  /** True while the session owes the owner an answer, so that the chat does not ask for one. */
-  withAgent?: boolean;
+  /** The agent of the session that owes the owner an answer. Null when no session owes one. */
+  withAgent?: string | null;
   embedded?: { agent: string; active: boolean };
   /** Called when a message to the session starts to send. */
   onMessage?: () => void;
@@ -149,12 +149,13 @@ export function SessionChat({
       ...(fix ? { askedAt } : {}),
     });
   };
-  const Name = name.charAt(0).toUpperCase() + name.slice(1);
+  // Another session than the one that replied last can owe the answer.
+  const awaited = agentLabel(withAgent ?? name);
   const status =
     waiting || fixing
-      ? `${Name} works on it`
+      ? `${awaited} works on it`
       : question
-        ? `${Name} asks you`
+        ? `${agentLabel(name)} asks you`
         : discussion || waitingId
           ? 'Waits for you'
           : 'Nothing to answer';
@@ -212,7 +213,9 @@ export function SessionChat({
           />
         )}
         {(waiting || (embedded && fixing)) && (
-          <ReplyStatus>{waiting ? `Waiting for ${name} to answer.` : status}</ReplyStatus>
+          <ReplyStatus>
+            {waiting ? `Waiting for ${withAgent ? awaited : name} to answer.` : status}
+          </ReplyStatus>
         )}
         {canFix && !embedded && (
           <p className={styles.muted}>

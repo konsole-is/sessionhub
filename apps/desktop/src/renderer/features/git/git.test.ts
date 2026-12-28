@@ -200,6 +200,15 @@ describe('actionRows', () => {
     expect(tabs(false)).not.toContain('conflicts');
   });
 
+  it('opens the Conflicts tab for a conflict fix that the owner did not review', () => {
+    const fixed = prItem(5, { autoFixed: [{ id: 'conflict', threadId: null, at: 1 }] });
+    expect(itemTabs(fixed)).toContain('conflicts');
+    expect(actionRows(fixed).find((row) => row.id === 'autoFixed')?.action).toEqual({
+      kind: 'tab',
+      tab: 'conflicts',
+    });
+  });
+
   it('opens the conflicts from the merge row of a conflicting pull request', () => {
     const merge = actionRows(
       prItem(5, { mergeStatus: { kind: 'conflicts', text: 'Has conflicts' } }),

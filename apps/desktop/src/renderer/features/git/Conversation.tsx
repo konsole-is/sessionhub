@@ -27,7 +27,7 @@ import {
   type ConversationEntry,
   type ConversationFilter,
 } from './conversation.ts';
-import { openEntries, step } from './git.ts';
+import { agentLabel, openEntries, step } from './git.ts';
 import gitStyles from './Git.module.css';
 
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
@@ -254,8 +254,6 @@ export function Conversation({
   );
 }
 
-const capitalized = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
-
 function Row({
   chats,
   threadCount,
@@ -339,7 +337,7 @@ function Row({
   if (!expanded && channel === 'reply') setChannel('chat');
   const privateChat = channel === 'chat';
   const name = agentName || history?.messages.findLast((m) => m.author === 'agent')?.authorName;
-  const agent = name ? capitalized(name) : 'the session';
+  const agent = name ? agentLabel(name) : 'the session';
   const decide = async (choice: 'accept' | 'reopen' | 'resolve' | 'read') => {
     const success = await requestAction.run(async () => {
       if (choice === 'resolve' && thread) {
@@ -368,7 +366,7 @@ function Row({
   const body = review?.body ?? (messages[0] ? commentBody(messages[0]) : '');
   const preview = previewText(body) || entryHeading(entry);
   const waiting = !!entry.waitingId;
-  const withAgent = entry.withAgent ? `Waiting for ${capitalized(entry.withAgent)}` : null;
+  const withAgent = entry.withAgent ? `Waiting for ${agentLabel(entry.withAgent)}` : null;
   const action =
     auto && !waiting
       ? 'Review fix'
@@ -614,6 +612,7 @@ function Row({
                 discussion={entry.discussion}
                 question={entry.question}
                 waitingId={entry.waitingId}
+                withAgent={entry.withAgent}
                 onMessage={onMessage}
                 onSettle={onSettle}
                 embedded={{ agent, active: visible && expanded && privateChat }}

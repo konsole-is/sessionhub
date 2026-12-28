@@ -31,6 +31,7 @@ import { conversation, type ConversationFilter } from './conversation.ts';
 import {
   actionRows,
   banner,
+  fixedConflict,
   itemState,
   itemTabLabels,
   itemTabs,
@@ -416,11 +417,33 @@ function Conflicts({
   const entry = { kind: 'conflict' as const, id: 'conflict' };
   const isConflict = (other: WaitingEntry) => other.kind === 'conflict';
   const waiting = item.waiting.find(isConflict);
-  const open = waiting ?? item.withAgent?.find(isConflict);
+  const owed = waiting ? undefined : item.withAgent?.find(isConflict);
+  const open = waiting ?? owed;
+  const fixed = open ? undefined : fixedConflict(item);
+  const accept = useAction();
   const thread = askedThread(threads, item, entry);
   return (
     <div className={styles.panel}>
       <AutoFixNote note={thread?.messages.findLast(isAutoFixNote)} />
+      {fixed && (
+        <div className={styles.conflictFix}>
+          <span>Auto-fixed</span>
+          <Button
+            disabled={accept.busy}
+            size="sm"
+            variant="primary"
+            onClick={() =>
+              void accept.run(() =>
+                request('git.reviewFix', { key: item.key, id: fixed.id, reopen: false }),
+              )
+            }
+          >
+            <Icon name="check" size={13} />
+            Accept fix
+          </Button>
+          <ErrorText error={accept.error} />
+        </div>
+      )}
       {item.pullRequest?.mergeable === 'conflicting' && (
         <p>
           {item.pullRequest?.headRefName} conflicts with {item.pullRequest?.baseRefName}.{' '}
@@ -443,7 +466,7 @@ function Conflicts({
         thread={thread}
         discussion={open?.discussion ?? false}
         question={open?.question ?? null}
-        withAgent={!waiting && !!open}
+        withAgent={owed?.agent ?? null}
         waitingId={waiting?.id ?? null}
       />
     </div>

@@ -600,8 +600,8 @@ export class ThreadService {
 
   /**
    * The session answered the message of the owner from the time `askedAt`. The discussion
-   * closes when the answer settles it, this session owes it and no other message waits for a
-   * reply. An answer that does not settle it gives the owner the turn.
+   * closes when the answer settles it, this session owes it and no other message or fix waits
+   * for a reply. An answer that does not settle it gives the owner the turn.
    */
   private answered(
     key: string,
@@ -612,7 +612,7 @@ export class ThreadService {
   ): void {
     const wait = this.store.discussionWaits().get(key)?.get(ref);
     if (!wait || (settles && wait.sessionId !== thread.sessionId)) return;
-    const pending = this.copiesOf(thread).filter(hasPendingPrivate);
+    const pending = this.copiesOf(thread).filter((copy) => copy.fix || hasPendingPrivate(copy));
     if (settles && pending.length === 0)
       this.store.transaction(() => this.answerQuestion(key, ref, thread, askedAt));
     else if (!settles || pending.every((copy) => copy.sessionId !== thread.sessionId))

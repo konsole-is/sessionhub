@@ -1,4 +1,4 @@
-import type { HostItem, HostState, WaitingEntry } from '@sessionhub/protocol';
+import type { AutoFixedEntry, HostItem, HostState, WaitingEntry } from '@sessionhub/protocol';
 import type { ConversationFilter } from './conversation.ts';
 
 export type GitFilter = 'all' | 'waiting' | 'autoFixed' | 'pr' | 'issue';
@@ -134,13 +134,24 @@ export function openEntries(item: HostItem): WaitingEntry[] {
   return [...item.waiting, ...(item.withAgent ?? [])];
 }
 
-/** The tabs of an item. Conflicts stays available while its discussion is open. */
+/** The finished fix of the merge conflicts that the owner did not review. */
+export function fixedConflict(item: HostItem): AutoFixedEntry | undefined {
+  return item.autoFixed.find((entry) => entry.id === 'conflict');
+}
+
+/** An agent id such as "codex" as a name. */
+export function agentLabel(agent: string): string {
+  return agent.charAt(0).toUpperCase() + agent.slice(1);
+}
+
+/** The tabs of an item. Conflicts stays while its discussion or the review of its fix is open. */
 export function itemTabs(item: HostItem): ItemTab[] {
   if (item.kind === 'issue') return ['summary', 'conversation', 'pulls'];
   const tabs: ItemTab[] = ['summary', 'conversation'];
   if (
     item.pullRequest?.mergeable === 'conflicting' ||
-    openEntries(item).some((entry) => entry.kind === 'conflict' && entry.discussion)
+    openEntries(item).some((entry) => entry.kind === 'conflict' && entry.discussion) ||
+    fixedConflict(item)
   )
     tabs.push('conflicts');
   tabs.push('commits', 'checks');
@@ -195,7 +206,12 @@ export function actionRows(item: HostItem): ActionRow[] {
       hint: fixed === 0 ? null : 'Review them',
       tone: fixed === 0 ? 'neutral' : 'fixed',
       ...(fixed === 0 ? {} : { count: fixed }),
-      action: fixed === 0 ? null : { kind: 'tab', tab: 'conversation', filter: 'autoFixed' },
+      action:
+        fixed === 0
+          ? null
+          : fixed === 1 && fixedConflict(item)
+            ? { kind: 'tab', tab: 'conflicts' }
+            : { kind: 'tab', tab: 'conversation', filter: 'autoFixed' },
     },
   ];
   const links = item.pullRequest?.issues ?? item.issue?.pullRequests ?? [];
