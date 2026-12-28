@@ -137,6 +137,7 @@ export interface SessionServiceOptions {
   shellStateDir?: string;
   /** The command that runs sessionhub, as the install registers it with each agent. */
   cliCommand?: CliCommand;
+  geminiCallback?: CliCommand;
   mcpUrl?: () => string | undefined;
   /**
    * Takes the first snapshot of the main checkout of a session that starts in a new
@@ -439,6 +440,7 @@ export class SessionService {
   private readonly instructionsDir: string | null;
   private readonly shellStateDir: string;
   private readonly cliCommand: CliCommand;
+  private readonly geminiCallback: CliCommand;
   private readonly mcpUrl: (() => string | undefined) | undefined;
   private readonly mcpCallers = new Map<string, { record: TerminalRecord; launch: McpLaunch }>();
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
@@ -527,6 +529,7 @@ export class SessionService {
       options.shellStateDir ?? join(tmpdir(), `sessionhub-shells-${process.pid}`);
     this.mcpUrl = options.mcpUrl;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
+    this.geminiCallback = options.geminiCallback ?? this.cliCommand;
     this.repositories = new RepositoryNames((cwd) => {
       this.notifier.changed('sessions');
       this.sawRepository(cwd);
@@ -2753,7 +2756,7 @@ export class SessionService {
   }
 
   /**
-   * Queues the typing of `text`, and gives its result, or null when the agent does not run.
+   * Returns null if the agent is not running or Gemini already awaits permission.
    * Only a message has `ready`. Its Enter waits while a dialog of the agent is open.
    */
   private queueTyping(
@@ -2771,6 +2774,7 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
+    if (this.gemini.permissionPending(id)) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = ready && this.launches.has(id);
     const canWrite = async () => {
@@ -2785,7 +2789,8 @@ export class SessionService {
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
-      if ((waited || checkJob) && !(await canWrite())) return false;
+      if ((waited || checkJob) && (!(await canWrite()) || this.gemini.permissionPending(id)))
+        return false;
       if (ready && (this.agyInForeground(id) || !ready())) return false;
       const input = toInputText(text);
       this.host.write(id, input);
@@ -2799,6 +2804,10 @@ export class SessionService {
       for (;;) {
         if (!(await canWrite()) || (ready && this.agyInForeground(id))) {
           if (ready && this.launches.has(id)) this.drafts.typed(id, input);
+          return false;
+        }
+        if (this.gemini.permissionPending(id)) {
+          this.drafts.typed(id, input);
           return false;
         }
         // No wait can come between this look and the Enter, which would answer a dialog.
@@ -2841,10 +2850,10 @@ export class SessionService {
   }
 
   /**
-   * Types a saved prompt into the agent, and submits it when `submit` is true. Returns false
-   * when the agent does not run. It returns after the prompt and each message queued before it
-   * are typed, so that a key that the owner presses next comes after the prompt. A submitted
-   * prompt makes the session count as working, as an answer option does.
+   * Types a saved prompt after earlier messages and presses Enter if `submit` is true.
+   * Wait for the result before sending more keys. A submitted prompt counts as work.
+   * Returns false if the agent is not running or Gemini asks for permission.
+   * A permission request leaves any text already typed in the draft.
    */
   async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
     await this.refreshAgents();
@@ -3703,7 +3712,8 @@ export class SessionService {
     const shell = this.shellCommand(record.id, enterAfterCheck ? record.cwd : undefined);
     const launchedCommand = command;
     if (gemini)
-      command += ' --settings ' + shellQuote(geminiSettings(this.cliCommand, record.id, this.env));
+      command +=
+        ' --settings ' + shellQuote(geminiSettings(this.geminiCallback, record.id, this.env));
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,

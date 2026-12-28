@@ -18,6 +18,7 @@ import { fakeAgentCommand, isAlive, testDaemonPaths } from '../../test/helpers.t
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
 import * as geminiInbox from './gemini-inbox.ts';
 import { GeminiQueue } from './gemini-queue.ts';
+import { labelled } from './message-label.ts';
 import { geminiSettings } from './gemini-status.ts';
 import { transcriptEntries } from './transcript.ts';
 import { Daemon } from '../daemon.ts';
@@ -106,12 +107,12 @@ async function waitForLaunch(id: string) {
   const args = await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
   expect(args).toContain('--settings');
   const { statusLine } = JSON.parse(args[args.indexOf('--settings') + 1]!);
-  const rawStatus = (input: string) =>
+  const rawStatus = (input: string, overrides = {}) =>
     new Promise<string>((done, fail) => {
       const child = spawn(statusLine.command, {
         shell: true,
         cwd: cwd(),
-        env: { ...process.env, ...env(), SESSIONHUB_SESSION: id },
+        env: { ...process.env, ...env(), SESSIONHUB_SESSION: id, ...overrides },
       });
       let output = '';
       child.stdout.on('data', (data) => {
@@ -205,6 +206,15 @@ it('routes each call from a shared MCP process to its own conversation in one fo
   } finally {
     await client.close();
   }
+});
+
+it('binds Gemini to the launching daemon when the shell changes its runtime folder', async () => {
+  const a = await start();
+  await a.rawStatus('{"conversation_id":"a","agent_state":"idle"}', {
+    SESSIONHUB_RUNTIME_DIR: join(home, 'elsewhere'),
+    SESSIONHUB_STATE_DIR: join(home, 'other-state'),
+  });
+  expect(a.session().agentSessionId).toBe('a');
 });
 
 it('keeps the existing status command and passes its input through unchanged', async () => {
@@ -481,7 +491,7 @@ it.each(['USER_CANCELED', 'ERROR', 'idle before cancellation', 'private reply'])
     const { prompt, text, messages } = pendingGeminiComment(a.id, mode === 'private reply');
     const file = join(home, 'a.jsonl');
     writeGeminiTurns(file, [prompt, progress]);
-    await hook('a', 'PreInvocation', { lastUserInput: text, invocationNum: 0 });
+    await hook('a', 'PreInvocation', { lastUserInput: text, invocationNum: 0 }, 1100);
     if (mode === 'idle before cancellation' || mode === 'private reply') {
       await a.status('fork');
       await a.status('a', { agent_state: 'working' });
@@ -1058,6 +1068,75 @@ it('shows pending approvals without offering terminal shortcuts and returns to w
   });
   await a.status('a', { agent_state: 'working' });
   expect(a.session()).toMatchObject({ state: 'working', attention: null });
+});
+
+it.each([false, true])(
+  'refuses a saved prompt during a Gemini permission request (submit %s)',
+  async (submit) => {
+    const a = await start();
+    await a.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+    const attention = a.session().attention;
+    const write = vi.spyOn(daemon.host, 'write');
+    expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', submit)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+      attention,
+    });
+  },
+);
+
+it.each(['during refresh', 'in a fork'])(
+  'blocks a saved prompt on a Gemini permission report %s',
+  async (when) => {
+    const a = await start();
+    await a.status('a');
+    const pending = { agent_state: 'tool_use', tool_confirmation_pending: true };
+    const write = vi.spyOn(daemon.host, 'write');
+    const send = () => daemon.sessions.sendPrompt(a.id, 'Run the tests', true);
+    let submitted;
+    if (when === 'during refresh') {
+      await delayRefresh(
+        () => a.status('a', pending),
+        async () => {
+          submitted = await send();
+        },
+      );
+      expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+    } else {
+      await a.status('fork', pending);
+      submitted = await send();
+      expect(a.session()).toMatchObject({ agentSessionId: 'a', attention: null });
+    }
+    expect(submitted).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    await a.status('a');
+    expect(await daemon.sessions.sendPrompt(a.id, 'Try again', false)).toBe(true);
+    expect(write.mock.calls).toEqual([[a.terminal.id, 'Try again']]);
+  },
+);
+
+it('leaves a saved prompt unsubmitted when Gemini requests permission before Enter', async () => {
+  const a = await start();
+  await a.status('a');
+  const typed = Promise.withResolvers<void>();
+  const write = daemon.host.write.bind(daemon.host);
+  const keys = vi.spyOn(daemon.host, 'write').mockImplementationOnce((id, data) => {
+    write(id, data);
+    typed.resolve();
+  });
+  const sent = daemon.sessions.sendPrompt(a.id, 'Run the tests', true);
+  await typed.promise;
+  const queued = daemon.sessions.sendPrompt(a.id, 'Then check the log', false);
+  const submitted = await delayRefresh(
+    () => sent,
+    () => a.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true }),
+  );
+  expect(await queued).toBe(false);
+  expect(submitted).toBe(false);
+  expect(keys.mock.calls).toEqual([[a.terminal.id, 'Run the tests']]);
+  expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
 });
 
 it('keeps end_turn until a final idle Stop, including a continuation', async () => {
@@ -2140,6 +2219,27 @@ it('accepts a completion after missed hooks while a fork was visible', async () 
   expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
 });
 
+it.each(['terminal', 'saved prompt'])(
+  'clears Done on fresh work after an owner submission without idle or hooks (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', {
+      waiting_for: 'done',
+      summary: 'Finished',
+      delivered: [{ item: 'A', delivered: 'B' }],
+    });
+    await stop('a');
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+    if (source === 'terminal') daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    else expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(true);
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session()).toMatchObject({ state: 'working', done: null });
+  },
+);
+
 it.each(['working', 'tool_use'])(
   'accepts a new %s turn after idle without hooks',
   async (agent_state) => {
@@ -2174,6 +2274,40 @@ it.each(['PreInvocation', 'PreToolUse', 'PostToolUse'])(
     expect(prompts.some((row) => row.text === 'Second request')).toBe(true);
   },
 );
+
+const taggedPrompt = '[sessionhub comment 1 · example.ts line 1]\nExplain.';
+
+it.each([
+  ['PreInvocation', 'Inspect this folder', taggedPrompt, ['Inspect this folder']],
+  ['PreToolUse', taggedPrompt, 'Inspect this folder', ['Inspect this folder']],
+  ['PostToolUse', taggedPrompt, '[sessionhub restart] Check what finished.', []],
+] as const)(
+  'starts fresh on %s when a tagged prompt changes without Stop or idle',
+  async (event, first, second, ownerMessages) => {
+    const a = await start();
+    await a.status('a');
+    await hook('a', 'PreInvocation', { lastUserInput: first });
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+    await hook('a', event, { lastUserInput: second });
+    await stop('a', { continuationActive: true });
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+    const prompts = daemon.store.activityOf([a.id]).filter((row) => row.kind === 'message');
+    expect(prompts.map((row) => row.text)).toEqual(ownerMessages);
+  },
+);
+
+it('keeps a tagged prompt across repeated hooks and continuations without recording owner input', async () => {
+  const a = await start();
+  await a.status('a');
+  const lastUserInput = labelled('Check.', { from: 'sessionhub', purpose: 'test' }, null, 'one');
+  await hook('a', 'PreInvocation', { lastUserInput });
+  await call('a', 'end_turn', { waiting_for: 'external', waiting_on: 'the build' });
+  await hook('a', 'PreInvocation', { lastUserInput });
+  await hook('a', 'PreInvocation', { lastUserInput: 'Continue', continuationActive: true });
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build' });
+  expect(daemon.store.activityOf([a.id]).filter((row) => row.kind === 'message')).toEqual([]);
+});
 
 it('keeps the active report across repeated hooks and continuations without idle', async () => {
   const a = await start();
@@ -2755,6 +2889,51 @@ it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
     expect(a.session().state).toBe('idle');
     await a.status('a', pending);
     expect(a.session().attentionKind).toBe('permission');
+  },
+);
+
+it.each(['NO_TOOL_CALL', 'USER_CANCELED', 'ERROR'])(
+  'applies a Stop stamped before the current prompt only to the earlier reply (%s)',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    const { text, prompt, messages } = pendingGeminiComment(a.id);
+    await hook('a', 'PreInvocation', { lastUserInput: text }, 1100);
+    writeGeminiTurns(join(home, 'a.jsonl'), [prompt, progress]);
+    const canceled = terminationReason !== 'NO_TOOL_CALL';
+    if (canceled) {
+      await a.status('fork');
+      await a.status('a');
+      expect(messages()).toEqual(['Explain.', 'Investigating.']);
+    }
+    await hook('a', 'PreInvocation', { lastUserInput: 'Current request' }, 1200);
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+    await hook('a', 'Stop', { fullyIdle: true, terminationReason }, 1150);
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+    expect(messages()).toEqual(canceled ? ['Explain.'] : ['Explain.', 'Investigating.']);
+    await hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1200);
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+  },
+);
+
+it.each(['PreInvocation', 'PreToolUse', 'PostToolUse'])(
+  'ignores a %s hook stamped before the current tagged prompt',
+  async (event) => {
+    const a = await start();
+    await a.status('a');
+    await hook('a', 'PreInvocation', { lastUserInput: taggedPrompt }, 1200);
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+    await hook(
+      'a',
+      event,
+      { lastUserInput: 'Old request', toolCall: { name: 'stale_tool' } },
+      1199,
+    );
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+    const activity = daemon.store.activityOf([a.id]).map((row) => row.text);
+    expect(activity).not.toContain('stale_tool');
+    expect(activity).not.toContain('Old request');
   },
 );
 
@@ -4705,7 +4884,7 @@ it.each(['working', 'invocation', 'checkout'])(
     const finish = () =>
       hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
     if (change === 'checkout') {
-      await invoke('a');
+      await hook('a', 'PreInvocation', { lastUserInput: 'Inspect this folder' }, 1100);
       const pending = Promise.withResolvers<string | null>();
       const check = vi.spyOn(daemon['checkoutWatch'], 'check').mockReturnValueOnce(pending.promise);
       const old = finish();
@@ -4764,7 +4943,7 @@ it('keeps the final answer when returning from a fork during a Stop reminder che
   const { prompt, text, messages } = pendingGeminiComment(a.id);
   const file = join(home, 'a.jsonl');
   writeGeminiTurns(file, [prompt, progress]);
-  await hook('a', 'PreInvocation', { lastUserInput: text, invocationNum: 0 });
+  await hook('a', 'PreInvocation', { lastUserInput: text, invocationNum: 0 }, 1100);
   await a.status('fork');
   vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
     await a.status('a');

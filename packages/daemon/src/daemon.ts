@@ -266,6 +266,7 @@ export class Daemon {
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
       shellStateDir: join(this.paths.runtimeDir, 'shells'),
       cliCommand: this.cliCommand,
+      geminiCallback: this.geminiCallback,
     });
     this.projects = new ProjectService({
       store: this.store,
