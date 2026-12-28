@@ -115,7 +115,10 @@ export function marksAfterRead(
     if (plainGroup(thread, viewer, mark) !== 'needs_you') continue;
     const own = lastOwn(thread, viewer);
     if (!own || published(before).some(({ id }) => id === own.id)) continue;
-    const comments = thread.comments.filter((comment) => shownAt(comment) < shownAt(own));
+    const at = thread.comments.indexOf(own);
+    const comments = thread.comments.filter((comment, index) =>
+      index < at ? shownAt(comment) <= shownAt(own) : shownAt(comment) < shownAt(own),
+    );
     marks[thread.id] = markOf({ ...thread, comments }, viewer, 'waiting', review.following.code);
   }
   return marks;
