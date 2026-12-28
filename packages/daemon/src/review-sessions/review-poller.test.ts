@@ -228,6 +228,27 @@ describe('the review poller', manyGitCommands, () => {
       expect(following().reviewedCode).toBe(following().code);
     });
 
+    it('keeps the pins while a review waits for a base that only a later fetch gets', async () => {
+      const { first, head } = await twoCommits();
+      const { fork, git, mergeBase } = env.repo;
+      const tip = git(fork, 'commit-tree', `${first}^{tree}`, '-p', first, '-m', 'on the base');
+      const sessions = env.daemon.reviewSessions;
+      const inTurn = sessions.inTurn.bind(sessions);
+      vi.spyOn(sessions, 'inTurn').mockImplementationOnce((id, work) => {
+        git(fork, 'push', '-q', 'origin', `${tip}:refs/heads/late`);
+        return inTurn(id, work);
+      });
+      answer(head, { baseRefOid: tip, ...ownReview(head) });
+      await env.daemon.reviewPoller.poll();
+      expect(await get()).toMatchObject({ base: mergeBase, reviewedHead: null });
+      await env.daemon.reviewPoller.poll();
+      expect(await get()).toMatchObject({
+        base: first,
+        reviewedHead: head,
+        changedSinceReview: ['fresh.txt'],
+      });
+    });
+
     it('takes the base of a review from a read that began before an earlier one pinned the new base branch', async () => {
       const { first, head } = await twoCommits();
       const develop = { baseRefName: 'develop', baseRefOid: first };
@@ -670,6 +691,20 @@ describe('the review poller', manyGitCommands, () => {
     await env.daemon.reviewPoller.poll();
     expect((await get()).changedSinceReview).toEqual([]);
     expect(env.daemon.store.review(session.id)?.reviewedBase).toBe(baseTip);
+  });
+
+  it('lists no file after a review of the commit below a merge of the base that is pinned already', async () => {
+    const { fork, git, dir, baseTip, head } = env.repo;
+    git(fork, 'fetch', '-q', dir, baseTip);
+    git(fork, 'merge', '-q', '-m', 'merge the base', baseTip);
+    const merged = git(fork, 'rev-parse', 'HEAD');
+    git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+    answer(merged);
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).base).toBe(baseTip);
+    answer(merged, ownReview(head));
+    await env.daemon.reviewPoller.poll();
+    expect(await get()).toMatchObject({ reviewedHead: head, changedSinceReview: [] });
   });
 
   it('counts every file as changed after a review of an unread commit when the base branch changed too', async () => {
