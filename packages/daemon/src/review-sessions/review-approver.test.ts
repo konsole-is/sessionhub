@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewPermission } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { followedReview } from '../../test/followed-review.ts';
@@ -262,7 +262,7 @@ describe('an approval by sessionhub', manyGitCommands, () => {
   });
 
   describe('without an answer of the host', () => {
-    it('is found by the next read, also after a restart, and never sent twice', async () => {
+    it('is found by the next read, and never sent twice', async () => {
       const { host } = world.env;
       const send = host.submitReview.bind(host);
       host.submitReview = async (input) => {
@@ -270,6 +270,7 @@ describe('an approval by sessionhub', manyGitCommands, () => {
         throw new Error(MAY_HAVE_PUBLISHED_TEXT);
       };
       await assess(approve);
+      await settle();
       await settle();
       expect((await view()).approval!.sent).toEqual([]);
       expect(world.alerts).toEqual([]);
@@ -344,6 +345,15 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       expect(approvals()).toEqual([world.env.repo.head]);
     });
 
+    it('tells the owner at once that the agent wants them to look', async () => {
+      await allow('without_review');
+      await assess({ outcome: 'ask_owner', reason: 'The retry has no limit.' });
+      expect((await view()).advice).toMatchObject({ outcome: 'ask_owner' });
+      expect(world.alerts).toMatchObject([
+        { title: expect.stringMatching(/: Your decision$/), body: 'The retry has no limit.' },
+      ]);
+    });
+
     it('is followed after the approval, and still no review of the owner', async () => {
       await allow('without_review');
       await assess(approve);
@@ -353,6 +363,22 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       await poll([], { reviews: { nodes }, headRefOid: head });
       expect(await view()).toMatchObject({ reviewedHead: null, approval: { waitsOn: 'agent' } });
     });
+  });
+
+  it('shows whose turn it is, also while an earlier approval counts', async () => {
+    const turn = async () =>
+      (await world.env.client.request('sessions.list', {})).find(
+        ({ id }) => id === world.session.id,
+      )!.review!.turn;
+    await assess();
+    expect(await turn()).toBe('author');
+    await assess(approve);
+    await settle();
+    expect(await turn()).toBe('approved');
+    await poll([], { headRefOid: push({ 'added.txt': 'new\nmore\n' }) });
+    expect(await turn()).toBe('agent');
+    vi.spyOn(world.env.daemon.sessions, 'agentRunning').mockReturnValue(false);
+    expect(await turn()).toBe('stopped');
   });
 
   it('follows the choice of Submit', async () => {

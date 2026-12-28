@@ -98,8 +98,9 @@ export class ReviewFollower {
 
   /**
    * Tells the agent of the session `sessionId` what changed since the last message. Before the
-   * owner's first review, that is only a new head, unless they allow an approval without it. When the agent does not take the message, a
-   * later call tries again. Resolves when the message is out, which can take long.
+   * owner's first review, that is only a new head, unless they allow an approval without it.
+   * When the agent does not take the message, a later call tries again. Resolves when the message
+   * is out, which can take long.
    */
   async tell(sessionId: string): Promise<void> {
     const { sessions } = this.deps;

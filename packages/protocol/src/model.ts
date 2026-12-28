@@ -623,11 +623,6 @@ export interface PullRequestDetail {
    * that the host made for replies alone is not in it. Missing in older stored data.
    */
   viewerReviews?: HostReview[];
-  /**
-   * The commit of the newest one of `viewerReviews`, or null before the first. Missing in older
-   * stored data.
-   */
-  viewerReviewCommit?: string | null;
   /** True when the owner has a review that is not submitted. Missing in older stored data. */
   viewerHasPendingReview?: boolean;
   /**

@@ -467,7 +467,6 @@ export class ReviewSessionService {
     };
   }
 
-  /** The proposed overall comment, unless it reviewed another diff than the pinned one. */
   private approvalOf(review: ReviewRecord): ReviewApproval {
     const { following, sessionId } = review;
     const permission = permissionOf(following);
@@ -497,6 +496,7 @@ export class ReviewSessionService {
     });
   }
 
+  /** The proposed overall comment, unless it reviewed another diff than the pinned one. */
   private proposedNow({ proposedReview, head, base }: ReviewRecord): ProposedReview | null {
     return proposedReview?.head === head && proposedReview.base === base ? proposedReview : null;
   }
@@ -630,12 +630,14 @@ export class ReviewSessionService {
     if (!review || !isFollowed(review)) return undefined;
     const moment = this.momentOf(sessionId);
     const wait = approvalWait(review, moment);
-    if (wait === 'approved') return 'approved';
-    if (wait === 'agent') return 'agent';
-    if (wait === 'stopped') return 'stopped';
-    const isDue = reviewEvents(review.following.heard, review).length > 0;
-    if (isDue && !moment.agentRuns) return 'stopped';
-    return concernsOf(review, moment).some(({ checking }) => checking) ? 'agent' : 'author';
+    // An open concern and an earlier approval do not say if the agent has to look at a change.
+    const isDue =
+      wait === 'agent' ||
+      wait === 'stopped' ||
+      review.following.owedSince !== null ||
+      reviewEvents(review.following.heard, review).length > 0;
+    if (isDue) return moment.agentRuns ? 'agent' : 'stopped';
+    return wait === 'approved' ? 'approved' : 'author';
   }
 
   /** What a review session waits for from the owner, in words, or null when nothing waits. */

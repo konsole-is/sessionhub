@@ -536,7 +536,6 @@ export function toSnapshot(
       ...toConversation(node.comments),
       reviews: allReviews.filter((review) => review.body.trim() !== '').map(toReview),
       viewerReviews,
-      viewerReviewCommit: viewerReviews.at(-1)?.commitOid ?? null,
       viewerHasPendingReview: node.ownPending
         ? node.ownPending.totalCount > 0
         : ownReviews.some((review) => review.state === 'PENDING'),

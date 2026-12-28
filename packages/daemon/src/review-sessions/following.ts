@@ -218,12 +218,14 @@ export const awaitsAgent = ({ owedSince, askedAt }: Following, now: number) =>
  * alone does not say so.
  */
 export function authorDone(
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'concernMarks'>,
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'concernMarks' | 'reviewedHead'>,
   { threads, points }: { threads: HostReviewThread[]; points: Point[] },
   now: number,
 ): boolean {
   const { following, concernMarks, hostData } = review;
   const { viewer, reviewRequest, readyAt } = hostData;
+  // The author has nothing to work on before the first review.
+  if (review.reviewedHead === null && following.approvals.length === 0) return true;
   const last = lastReviewAt(review);
   if (reviewRequest?.by === review.author && reviewRequest.at > last) return true;
   if ((readyAt ?? 0) > last || following.assessment?.authorDone) return true;

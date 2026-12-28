@@ -37,9 +37,7 @@ export const Verdict = ({
 }: {
   state: HostReview['state'];
   label?: string;
-}) => (
-  <Badge tone={verdictTones[state]}>{label}</Badge>
-);
+}) => <Badge tone={verdictTones[state]}>{label}</Badge>;
 
 /** A review that the owner sent, as a row that opens to its overall comment and its concerns. */
 function SentReview({
