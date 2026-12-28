@@ -14,6 +14,8 @@ export interface KeptTexts {
   read: (name: string) => KeptText | undefined;
   /** Null drops the text. */
   keep: (name: string, text: KeptText | null) => void;
+  /** Drops the texts of every other comment. The daemon can use the id of a deleted one again. */
+  keepOnly: (commentIds: number[]) => void;
 }
 
 export const editName = (commentId: number) => `edit ${commentId}`;
@@ -34,5 +36,12 @@ export function useKeptTexts(): KeptTexts {
     },
     [texts],
   );
-  return useMemo(() => ({ names, read, keep }), [names, read, keep]);
+  const keepOnly = useCallback(
+    (commentIds: number[]) => {
+      const known = new Set(commentIds.flatMap((id) => [editName(id), chatName(id)]));
+      for (const name of [...texts.keys()]) if (!known.has(name)) keep(name, null);
+    },
+    [texts, keep],
+  );
+  return useMemo(() => ({ names, read, keep, keepOnly }), [names, read, keep, keepOnly]);
 }
