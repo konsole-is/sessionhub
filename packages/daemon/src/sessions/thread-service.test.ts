@@ -461,6 +461,30 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.each(['a setup command', 'an unreadable group'])(
+    'accepts a saved prompt after the first check saw %s',
+    async (first) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      if (first === 'a setup command') {
+        sessionService.launchOf('A')!.command = 'git fetch && codex';
+        readProcesses.mockResolvedValueOnce([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
+          { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
+        ]);
+        sessionService['uncheckedLaunches'].add('term-A');
+        await sessionService.expireStarts(Date.now());
+      } else {
+        vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(null);
+        sessionService.ownerTypes('term-A', '\r');
+        await sessionService.refreshAutoFixTargets(['A']);
+      }
+      expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+      expect(host.written.at(-1)).toEqual(['term-A', 'Run the tests']);
+    },
+  );
+
   it('leaves no new thread when a live process check finds an indirect agy launch', async () => {
     const { threads, reopen, host, store, runAgyWrapper } = setup([{ id: 'A' }], []);
     reopen('A');

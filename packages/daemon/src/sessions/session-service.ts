@@ -27,6 +27,7 @@ import {
   modelTemplate,
   RpcError,
   resolveWorktreeSettings,
+  startsMoreThanAgent,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { geminiIdle, geminiServerRunning, stopGemini } from '../agents/gemini-stop.ts';
@@ -425,7 +426,7 @@ export class SessionService {
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<
     string,
-    AgentLaunch & { group?: number | null; stateFile?: string | undefined }
+    AgentLaunch & { group?: number; stateFile?: string | undefined }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
   private readonly uncheckedLaunches = new Set<string>();
@@ -2540,8 +2541,10 @@ export class SessionService {
       return;
     }
     const launch = this.launches.get(terminalId);
-    if (launch && !launch.stateFile && launch.group === undefined && /[\r\n]/.test(data))
-      launch.group = this.host.foregroundGroup(terminalId);
+    if (launch && !launch.stateFile && launch.group === undefined && /[\r\n]/.test(data)) {
+      const group = this.host.foregroundGroup(terminalId);
+      if (group !== null) launch.group = group;
+    }
     this.host.write(terminalId, data);
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
@@ -2833,7 +2836,13 @@ export class SessionService {
         const found = this.checkGeminiJob(terminal.sessionId, rows, pid);
         result.set(terminal.id, found);
         const launch = this.launches.get(terminal.id);
-        if (found === false && launch && !launch.stateFile && launch.group === undefined)
+        if (
+          found === false &&
+          launch &&
+          !launch.stateFile &&
+          launch.group === undefined &&
+          !startsMoreThanAgent(launch.command)
+        )
           launch.group = rows.find((row) => row.pid === pid)!.tpgid;
       }
       return result;
@@ -3017,8 +3026,8 @@ export class SessionService {
   }
 
   /**
-   * For Gemini, pass the ID of the question that showed the selected option.
-   * Returns false if delivery failed. A second answer is refused.
+   * Pass the displayed Gemini question ID. A second answer is refused.
+   * True means Gemini queued the answer or another agent received Enter.
    */
   async chooseOption(sessionId: string, option: number, questionId?: string): Promise<boolean> {
     const terminalId = this.agentTerminal(sessionId)?.id;
