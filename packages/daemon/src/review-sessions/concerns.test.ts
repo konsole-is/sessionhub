@@ -3,7 +3,7 @@ import type { HostComment, HostReviewThread, Session } from '@sessionhub/protoco
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { reviewRecord } from '../../test/helpers.ts';
 import { reviewDaemon } from '../../test/review-daemon.ts';
-import { concernsOf, markOf, type ConcernMarks } from './concerns.ts';
+import { concernsOf, markOf, marksAfterRead, type ConcernMarks } from './concerns.ts';
 
 const comment = (login: string, at: number, patch: Partial<HostComment> = {}): HostComment => ({
   id: `${login}-${at}`,
@@ -117,6 +117,33 @@ describe('concernsOf', () => {
     expect(group(thread([asked, answer], { resolved: true, resolvedBy: 'mona' }), marks)).toBe(
       'needs_you',
     );
+  });
+});
+
+describe('marksAfterRead', () => {
+  const byMona = { resolved: true, resolvedBy: 'mona' };
+  const after = (before: HostReviewThread, now: HostReviewThread, marks: ConcernMarks = {}) => {
+    const hostData = { viewer: 'owner', comments: [], reviews: [], sentReviews: [] };
+    return marksAfterRead(reviewRecord({ hostData, hostThreads: [before], concernMarks: marks }), [
+      now,
+    ]);
+  };
+
+  it('keeps an answer of someone else open that is newer than the one of the owner', () => {
+    const own = comment('owner', 3);
+    const now = thread([asked, answer, own, comment('mona', 4)], byMona);
+    expect(group(now, after(thread([asked, answer], byMona), now))).toBe('needs_you');
+  });
+
+  it('does not count an answer that came in the same read as the resolve', () => {
+    const now = thread([asked, answer, comment('owner', 3)], byMona);
+    expect(after(thread([asked, answer]), now)).toEqual({});
+  });
+
+  it('keeps a decision of the owner', () => {
+    const before = thread([asked], byMona);
+    const marks = { T1: markOf(before, 'owner', 'settled') };
+    expect(after(before, thread([asked, comment('owner', 3)], byMona), marks)).toEqual(marks);
   });
 });
 

@@ -81,6 +81,32 @@ function assessedGroup(found: ConcernAssessment, done: boolean): ConcernGroup {
 export const isConcern = (thread: HostReviewThread, viewer: string | null) =>
   viewer !== null && published(thread)[0]?.author.login === viewer;
 
+/**
+ * The marks of a review whose host threads become `threads`. A thread that someone else resolved
+ * gets one when the owner answered in it on the host since the stored threads.
+ */
+export function marksAfterRead(
+  review: Pick<ReviewRecord, 'hostData' | 'hostThreads' | 'concernMarks' | 'following'>,
+  threads: HostReviewThread[],
+): ConcernMarks {
+  const { viewer } = review.hostData;
+  if (viewer === null) return review.concernMarks;
+  const stored = new Map(review.hostThreads.map((thread) => [thread.id, thread]));
+  const marks = { ...review.concernMarks };
+  for (const thread of threads) {
+    const before = stored.get(thread.id);
+    if (!before?.resolved || !thread.resolved || !isConcern(thread, viewer)) continue;
+    const mark = marks[thread.id];
+    if (mark && holds(mark, thread, viewer)) continue;
+    if (plainGroup(thread, viewer, mark) !== 'needs_you') continue;
+    const own = lastOwn(thread, viewer);
+    if (!own || published(before).some(({ id }) => id === own.id)) continue;
+    const comments = thread.comments.filter((comment) => shownAt(comment) < shownAt(own));
+    marks[thread.id] = markOf({ ...thread, comments }, viewer, 'waiting', review.following.code);
+  }
+  return marks;
+}
+
 /** The threads of `review` that the owner started, in the order of the host. */
 export const concernThreads = ({
   hostData: { viewer },
