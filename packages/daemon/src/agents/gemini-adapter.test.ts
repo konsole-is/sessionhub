@@ -4948,3 +4948,48 @@ it.each(['DONE', 'CANCELED'])(
     expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(canceled ? 1 : 0);
   },
 );
+
+it.each(['first idle', 'busy', 'idle'])(
+  'checks a response appended before a large tool result on %s',
+  async (state) => {
+    const a = await start();
+    await a.status('a');
+    const { prompt, messages } = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    const pending = state === 'first idle';
+    writeGeminiTurns(file, [prompt, progress]);
+    await a.status('fork');
+    await a.status('a', { agent_state: pending ? 'working' : 'idle' });
+    expect(messages()).toEqual(pending ? ['Explain.'] : ['Explain.', 'Investigating.']);
+    const tool = { type: 'TOOL_RESULT', source: 'TOOL', content: 'x'.repeat(2_000_000) };
+    const next = { ...prompt, content: '<USER_REQUEST>Unrelated</USER_REQUEST>' };
+    writeGeminiTurns(file, [
+      prompt,
+      progress,
+      ...(pending
+        ? [finalAnswer, next, tool, { ...finalAnswer, content: 'Unrelated answer.' }]
+        : [{ ...finalAnswer, status: 'RUNNING' }, tool]),
+    ]);
+    await a.status('a', { agent_state: state === 'busy' ? 'working' : 'idle' });
+    expect(messages()).toEqual(pending ? ['Explain.', 'Final answer.'] : ['Explain.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(pending ? 0 : 1);
+  },
+);
+
+it('refreshes both thread views when Gemini corrects only the answer time', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, threadId } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, finalAnswer]);
+  await a.status('fork');
+  await a.status('a');
+  const reply = daemon.store.getThread(threadId)!.messages[1]!;
+  expect(reply.at).toBe(1101);
+  const changed = vi.spyOn(daemon.notifier, 'changed');
+  writeGeminiTurns(file, [prompt, finalAnswer, { ...finalAnswer, at: 1250 }]);
+  await a.status('a');
+  expect(daemon.store.getMessage(reply.id)?.at).toBe(1250);
+  expect(changed).toHaveBeenCalledWith('changes', a.id);
+  expect(changed).toHaveBeenCalledWith('git', a.id);
+});

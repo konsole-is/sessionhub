@@ -1387,9 +1387,9 @@ export function recoverGeminiReplies(
   session: SessionRecord,
   idle: boolean,
   pendingDeliveries: ReadonlySet<string>,
-  trigger: 'connect' | 'status' | number,
+  stoppedAt?: number,
+  maxBytes?: number,
 ) {
-  const stoppedAt = typeof trigger === 'number' ? trigger : undefined;
   const result = { saved: false, needsIdle: false };
   if (!session.transcriptPath) return result;
   const cancellations = store.geminiCancellations(session.id);
@@ -1401,8 +1401,6 @@ export function recoverGeminiReplies(
   );
   const tracked = new Set(openReplies.keys());
   const stops = store.geminiStops(session.id);
-  // Status runs on the CLI's 500 ms deadline. Stop and reconnect can revisit older answers.
-  const maxBytes = trigger === 'status' ? 512_000 : undefined;
   if (openReplies.size) {
     result.needsIdle = true;
     for (const {

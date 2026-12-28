@@ -106,6 +106,14 @@ function* readGeminiTurns(file: string, stoppedAt: readonly number[], maxBytes: 
   let incomplete = false;
   let nextPromptAt = Infinity;
   for (const line of matchingLinesFromEnd(file, maxBytes, '{')) {
+    if (
+      line.length > 64_000 &&
+      line.at(-1) === '}'.charCodeAt(0) &&
+      line.includes('"TOOL_RESULT"') &&
+      !line.includes('"USER_INPUT"') &&
+      !line.includes('"PLANNER_RESPONSE"')
+    )
+      continue;
     let entry: RawEntry;
     try {
       entry = JSON.parse(line.toString('utf8'));

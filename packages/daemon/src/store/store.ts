@@ -2018,7 +2018,7 @@ export class Store {
         if (answer.at !== current.at)
           this.db.prepare('UPDATE messages SET at = ? WHERE id = ?').run(answer.at, messageId);
         this.setRecoveredGeminiReply(sessionId, reply);
-        return false;
+        return answer.at !== current.at;
       }
       if (messageId > Number(this.value('retired-message-id')))
         this.setValue('retired-message-id', String(messageId));

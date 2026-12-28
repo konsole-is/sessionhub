@@ -198,7 +198,15 @@ export class Daemon {
   private readonly pendingStops = new Map<string, HookEventParams>();
   private readonly pendingGeminiReplies = new Map<
     string,
-    { version: string; idle: boolean; identity: string; size: number; tail: Buffer } | undefined
+    | {
+        version: string;
+        idle: boolean;
+        identity: string;
+        size: number;
+        tail: Buffer;
+        idleSize: number;
+      }
+    | undefined
   >();
   private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
@@ -697,6 +705,7 @@ export class Daemon {
       !status.toolConfirmationPending &&
       status.transcriptPath === session.transcriptPath;
     let snapshot;
+    let maxBytes;
     if (session.transcriptPath && typeof trigger !== 'number') {
       const path = session.transcriptPath;
       const previous = this.pendingGeminiReplies.get(id);
@@ -707,20 +716,26 @@ export class Daemon {
         const version = [identity, size, file.mtimeNs, file.ctimeNs].join('/');
         const tailAt = (endAt: number) =>
           readRegularFile(path, 256, { followSymlinks: true, fromEnd: true, endAt })?.bytes;
+        let idleSize = 0;
         if (trigger === 'status') {
           if (previous?.version === version && previous.idle === idle) return;
           if (!idle && !this.store.recoveredGeminiReplies(id).some((r) => !r.withdrawn)) return;
+          // The CLI waits 500 ms. Read new rows since the last check, revisiting busy rows at idle.
           if (
             previous &&
-            previous.version !== version &&
-            (identity !== previous.identity ||
-              size <= previous.size ||
-              !tailAt(previous.size)?.equals(previous.tail))
-          )
-            trigger = 'connect';
+            (previous.version === version ||
+              (identity === previous.identity &&
+                size > previous.size &&
+                previous.tail.at(-1) === 10 &&
+                tailAt(previous.size)?.equals(previous.tail)))
+          ) {
+            idleSize = previous.idleSize;
+            maxBytes = Math.max(512_000, size - (idle ? idleSize : previous.size) + 1);
+          }
         }
         const tail = tailAt(size);
-        if (tail) snapshot = { version, idle, identity, size, tail };
+        if (tail)
+          snapshot = { version, idle, identity, size, tail, idleSize: idle ? size : idleSize };
       } catch {
         this.pendingGeminiReplies.set(id, undefined);
         return;
@@ -731,7 +746,8 @@ export class Daemon {
       session,
       idle && typeof trigger !== 'number',
       this.sessions.geminiMessages.pendingCommentDeliveries(id),
-      trigger,
+      typeof trigger === 'number' ? trigger : undefined,
+      maxBytes,
     );
     if (needsIdle) this.pendingGeminiReplies.set(id, snapshot);
     else this.pendingGeminiReplies.delete(id);
