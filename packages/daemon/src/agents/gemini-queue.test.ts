@@ -136,6 +136,49 @@ describe('Gemini message queue', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { action: 'dispatch', question: 'answered', expected: ['Earlier message'] },
+    { action: 'retry', question: 'answered', expected: [] },
+    { action: 'dispatch', question: 'replaced', expected: ['Earlier message'] },
+    { action: 'dispatch', question: 'unchanged', expected: ['Earlier message', 'main'] },
+  ])(
+    'checks the original question before choice $action ($question)',
+    async ({ action, question, expected }) => {
+      const { queue, store, send, status } = setup();
+      writeFileSync(status.transcriptPath, '');
+      send.mockResolvedValueOnce(false);
+      if (action === 'dispatch') {
+        queue.enqueue(sessionId, 'Earlier message', { label });
+        await queue.settle();
+      }
+      store.updateSession(sessionId, {
+        state: 'needs_you',
+        attentionKind: 'question',
+        attention: 'Which branch?',
+        attentionOptions: ['main', 'release'],
+      });
+      queue.newQuestion(sessionId);
+      const choice = queue.enqueue(sessionId, 'main', {
+        label: { from: 'owner', purpose: 'answer' },
+        questionId: queue.questionId(sessionId),
+        ready: () => true,
+      });
+      await queue.settle();
+      if (question === 'answered')
+        store.updateSession(sessionId, { state: 'working', attention: null });
+      if (question === 'replaced') queue.newQuestion(sessionId);
+      send.mockClear();
+      queue.retry(sessionId, queue.pending(sessionId)!.id);
+      await queue.settle();
+      expect(await choice).toBe(question === 'unchanged');
+      const prompts = send.mock.calls.map(([delivery]) => delivery.text.split('\n')[0]);
+      expect(prompts).toEqual(expected);
+      expect(queue.pending(sessionId)).toBeUndefined();
+      if (question === 'replaced')
+        expect(store.getSession(sessionId)?.attention).toBe('Which branch?');
+    },
+  );
+
   it('does not silently retry after restarting the daemon', async () => {
     const { queue, send, open } = setup();
     send.mockResolvedValueOnce(false);

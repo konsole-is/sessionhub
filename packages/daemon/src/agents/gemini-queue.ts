@@ -130,7 +130,7 @@ export class GeminiQueue {
     return this.store.value('gemini-question:' + sessionId) ?? sessionId;
   }
 
-  private confirmAnswer(sessionId: string, message: Message) {
+  private sessionAwaitingAnswer(sessionId: string, message: Message) {
     const session = this.store.getSession(sessionId);
     if (
       session?.state !== 'needs_you' ||
@@ -139,6 +139,12 @@ export class GeminiQueue {
       this.questionId(sessionId) !== message.questionId
     )
       return;
+    return session;
+  }
+
+  private confirmAnswer(sessionId: string, message: Message) {
+    const session = this.sessionAwaitingAnswer(sessionId, message);
+    if (!session) return;
     this.store.updateSession(sessionId, {
       state: session.needsReopen ? 'idle' : 'working',
       attention: null,
@@ -605,6 +611,7 @@ export class GeminiQueue {
             if (
               this.expired(message) ||
               signal.aborted ||
+              (message.questionId && !this.sessionAwaitingAnswer(sessionId, message)) ||
               options?.ready?.() === false ||
               options?.canSubmit?.() === false
             )
