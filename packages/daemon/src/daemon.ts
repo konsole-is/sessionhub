@@ -1080,6 +1080,7 @@ export class Daemon {
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
+      'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
       'reviews.submit': async (params) => {
         const sent = await this.reviewSessions.submit(params);
         // The app opens the sent review, with the threads that the host made of its comments.

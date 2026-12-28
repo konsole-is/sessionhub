@@ -2079,6 +2079,10 @@ export class Store {
   }
 
   /** Deletes the comment and its discussion. */
+  deleteThread(id: number): void {
+    this.db.prepare('DELETE FROM threads WHERE id = ?').run(id);
+  }
+
   deleteReviewComment(id: number): void {
     this.transaction(() => {
       this.db

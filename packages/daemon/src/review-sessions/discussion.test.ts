@@ -427,6 +427,40 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
     expect((await view()).threads).toEqual([]);
   });
 
+  it('discards the unsent review with its discussions, and nothing that went out', async () => {
+    const sentOne = comment({ state: 'draft' });
+    const kept = await discuss({ kind: 'comment', id: sentOne.id });
+    env.daemon.store.updateReviewComment(sentOne.id, { state: 'submitted' });
+    const draft = comment({ state: 'draft' });
+    comment();
+    const rejected = comment({ state: 'rejected', rejectedFrom: 'proposed' });
+    const at = { head: env.repo.head, base: env.daemon.store.review(session.id)!.base };
+    env.daemon.store.updateReview(session.id, {
+      overall: { body: 'Mine.', event: null, by: 'you', at: 1, ...at },
+      proposedReview: { body: 'Another text.', event: 'comment', at: 2, ...at },
+      suggestions: { state: 'done', at: 3, found: 2 },
+    });
+    await discuss({ kind: 'comment', id: draft.id });
+    await discuss({ kind: 'overall' });
+    await env.client.request('reviews.discard', { sessionId: session.id });
+    expect(env.daemon.store.reviewComments(session.id)).toMatchObject([
+      { id: sentOne.id, state: 'submitted' },
+      { id: rejected.id, state: 'rejected', rejectedFrom: null },
+    ]);
+    expect(env.daemon.store.threadsOf(session.id).map(({ id }) => id)).toEqual([kept.id]);
+    expect(env.daemon.store.review(session.id)).toMatchObject({
+      overall: null,
+      proposedReview: null,
+      suggestions: null,
+    });
+  });
+
+  it('keeps a request for suggestions that runs when the owner discards the review', async () => {
+    env.daemon.store.updateReview(session.id, { suggestions: { state: 'asked', at: 3, found: 1 } });
+    await env.client.request('reviews.discard', { sessionId: session.id });
+    expect(env.daemon.store.review(session.id)!.suggestions?.state).toBe('asked');
+  });
+
   it('keeps a proposed overall comment that the owner discusses, and updates it', async () => {
     const { base } = env.daemon.store.review(session.id)!;
     env.daemon.store.updateReview(session.id, {

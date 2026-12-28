@@ -1209,7 +1209,8 @@ export class ReviewSessionService {
    * owner's own pull request, a merged or closed pull request, and a Submit while another
    * Submit of the review runs. Rejects with `pending_review` while the owner has a pending
    * review on the host. A failure changes no comment and no field of the review. A draft or a
-   * comment action of the review waits until the Submit ends.
+   * comment action of the review waits until the Submit ends. The proposals `undecided` count as
+   * rejected after it.
    */
   async submit(params: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
     // A second Submit is refused at once: in the queue it would send another review.
@@ -1229,6 +1230,32 @@ export class ReviewSessionService {
     }
   }
 
+  /** Deletes the review in progress, as `reviews.discard` says. */
+  discard(sessionId: string): Promise<ResultOf<'reviews.discard'>> {
+    return this.inTurn(sessionId, async () => {
+      const { suggestions } = this.reviewOf(sessionId);
+      for (const { id, state } of this.store.reviewComments(sessionId))
+        if (state === 'draft' || state === 'proposed') this.store.deleteReviewComment(id);
+      this.closeRejections(sessionId);
+      const discussion = this.store.discussionAbout(sessionId, { kind: 'overall' });
+      if (discussion) this.store.deleteThread(discussion.id);
+      this.store.updateReview(sessionId, {
+        overall: null,
+        proposedReview: null,
+        suggestions: suggestions?.state === 'asked' ? suggestions : null,
+      });
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /** Ends the time in which the owner can take a rejection back. */
+  private closeRejections(sessionId: string): void {
+    for (const comment of this.store.reviewComments(sessionId))
+      if (comment.rejectedFrom !== null)
+        this.store.updateReviewComment(comment.id, { rejectedFrom: null });
+  }
+
   private countWrite(sessionId: string): void {
     this.finishedWrites.set(sessionId, this.writes(sessionId) + 1);
   }
@@ -1242,6 +1269,7 @@ export class ReviewSessionService {
     overall,
     proposal,
     comments,
+    undecided = [],
   }: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
     const review = this.reviewOf(sessionId);
     // A draft written at an earlier head goes out only at the lines of the same code now.
@@ -1301,8 +1329,9 @@ export class ReviewSessionService {
     for (const draft of drafts)
       this.store.updateReviewComment(draft.id, { state: 'submitted', hostReviewId: reviewId });
     for (const comment of this.store.reviewComments(sessionId))
-      if (comment.rejectedFrom !== null)
-        this.store.updateReviewComment(comment.id, { rejectedFrom: null });
+      if (comment.state === 'proposed' && undecided.includes(comment.id))
+        this.store.updateReviewComment(comment.id, { state: 'rejected', rejectedFrom: null });
+    this.closeRejections(sessionId);
     const discussion = this.store.discussionAbout(sessionId, { kind: 'overall' });
     // Without a text on the host, no page would show the discussion of it.
     if (discussion && typeof body === 'string' && body.trim())

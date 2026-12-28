@@ -580,6 +580,11 @@ export interface Methods {
     result: null;
   };
   /**
+   * Deletes what the owner did not send: every draft and proposal, the overall comment, the
+   * proposed one, and the private discussions about them. A rejection can no longer be undone.
+   */
+  'reviews.discard': { params: { sessionId: string }; result: null };
+  /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
    * not submitted. `head` is the `ReviewView.head` that the owner reviewed. The daemon refuses
@@ -594,6 +599,8 @@ export interface Methods {
      * are the texts of the overall comment and of the proposed one that the owner saw, or null for
      * none. `comments` are the comments that the owner saw as ready to send. When the review has
      * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
+     * `undecided` are the ids of the suggestions that the owner saw and did not decide on. They
+     * leave the review with the Submit. Each other suggestion stays.
      */
     params: {
       sessionId: string;
@@ -604,6 +611,7 @@ export interface Methods {
       overall?: string | null;
       proposal?: string | null;
       comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;
+      undecided?: number[];
     };
     /**
      * `reviewId` is the id of the review on the host, or null when only replies went out: the
