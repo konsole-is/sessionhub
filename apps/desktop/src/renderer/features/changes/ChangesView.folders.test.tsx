@@ -226,6 +226,28 @@ describe('ChangesView, one folder at a time', () => {
       expect(screen.queryByRole('button', { name: /already in another branch/ })).toBeNull();
     });
 
+    it('come before a merged pull request, also when it is the only one', async () => {
+      const merged = folder('merged', 9, {}, 'merged');
+      show([merged, inside('part'), inside('piece'), whole], { held: false });
+      await screen.findByRole('button', { name: '2 already in another branch' });
+      expect(titles()).toEqual(['No pull request yet', '2 already in another branch', 'PR merged']);
+    });
+
+    it('leave the first place to open work, also without a shared heading', async () => {
+      const landed = folder('landed', 0, {
+        pullRequest: null,
+        isGit: true,
+        changes: [{ ...change([changeFile({ path: 'landed.go' })]), kind: 'landed' }],
+      });
+      const { arrive } = show([landed, inside('part'), whole]);
+      await screen.findByRole('button', { name: /^part/ });
+      await arrive('landed');
+      await arrive('part');
+      expect(document.querySelector('[aria-current]')).toBeNull();
+      await arrive('whole');
+      await waitFor(() => expect(row('whole')).toHaveAttribute('aria-current', 'true'));
+    });
+
     it('open for a link to one of their files', async () => {
       show([inside('part'), inside('piece'), whole], {
         held: false,

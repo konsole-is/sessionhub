@@ -21,10 +21,9 @@ function rank(workspace: Workspace): number {
 
 /**
  * The folders in the order of the file list: open pull requests by number, other open work, branches
- * that another folder contains, then merged and closed ones. Without headings, the order stays.
+ * that another folder contains, then merged and closed ones.
  */
 export function inReviewOrder(workspaces: Workspace[]): Workspace[] {
-  if (!hasHeadings(workspaces)) return workspaces;
   return [...workspaces].sort(
     (a, b) => rank(a) - rank(b) || (a.pullRequest?.number ?? 0) - (b.pullRequest?.number ?? 0),
   );

@@ -17,7 +17,10 @@ function setup() {
     }
     return { root, branch: name, mergesInto: null, hasPullRequest: false, ...patch };
   };
-  const pullRequest = (mergesInto = 'main') => ({ hasPullRequest: true, mergesInto });
+  const pullRequest = (branch = 'main') => ({
+    hasPullRequest: true,
+    mergesInto: { branch, slug: 'acme/widgets' },
+  });
   return { home, dir, git, add, pullRequest };
 }
 
@@ -69,6 +72,29 @@ describe('containedBranches', () => {
     const below = add('below');
     const stacked = add('stacked', 'below', 1, pullRequest('below'));
     expect(await containedBranches([below, stacked])).toEqual(new Map());
+  });
+
+  it('names a pull request that another pull request is stacked on', async () => {
+    const { add, pullRequest } = setup();
+    const part = add('part');
+    const reviewed = add('reviewed', 'part', 1, pullRequest());
+    const stacked = add('stacked', 'reviewed', 1, pullRequest('reviewed'));
+    expect(await containedBranches([part, reviewed, stacked])).toEqual(
+      new Map([[part.root, reviewed.root]]),
+    );
+  });
+
+  it('leaves out a folder whose commits the fetched base of the pull request already has', async () => {
+    const { home, dir, git, add, pullRequest } = setup();
+    const part = add('part');
+    const whole = add('whole', 'part', 1, pullRequest());
+    const mirrors = join(home, 'mirrors');
+    const mirror = join(mirrors, 'acme', 'widgets.git');
+    git(home, 'clone', '-q', '--bare', dir, mirror);
+    git(mirror, 'update-ref', 'refs/remotes/origin/main', 'main');
+    expect((await containedBranches([part, whole], mirrors)).get(part.root)).toBe(whole.root);
+    git(mirror, 'update-ref', 'refs/remotes/origin/main', 'part');
+    expect(await containedBranches([part, whole], mirrors)).toEqual(new Map());
   });
 
   it('compares the folders of each repository on their own', async () => {

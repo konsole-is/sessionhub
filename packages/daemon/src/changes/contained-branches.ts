@@ -1,14 +1,15 @@
-import { defaultBranch, tryGit, uncommittedFilesOrFail } from '../git/git.ts';
+import { defaultBranch, resolveBase, tryGit, uncommittedFilesOrFail } from '../git/git.ts';
 import { limiter } from '../launcher/launcher.ts';
 import { realPathOrSame } from '../fs/folders.ts';
 import { linkedWorktrees } from '../worktrees/git-worktrees.ts';
+import type { PullRequestBase } from './changes-service.ts';
 
 /** A git folder whose work is still open. */
 export interface OpenFolder {
   root: string;
   branch: string | null;
   /** The branch that the open pull request of the folder merges into, or null without one. */
-  mergesInto: string | null;
+  mergesInto: PullRequestBase | null;
   hasPullRequest: boolean;
 }
 
@@ -23,9 +24,13 @@ const CONCURRENCY = 4;
  * Both are in one repository. A folder stays out when it has a pull request, uncommitted files,
  * or no commit that the default branch lacks. A folder whose pull request merges into another
  * branch contains nothing, because its diff leaves out the commits below that branch. When two
- * folders are at one commit, the first one contains the second.
+ * folders are at one commit, the first one contains the second. `mirrors` holds the fetched base
+ * branches.
  */
-export async function containedBranches(folders: OpenFolder[]): Promise<Map<string, string>> {
+export async function containedBranches(
+  folders: OpenFolder[],
+  mirrors: string | null = null,
+): Promise<Map<string, string>> {
   const contained = new Map<string, string>();
   let left = folders;
   while (left.length > 1) {
@@ -40,14 +45,18 @@ export async function containedBranches(folders: OpenFolder[]): Promise<Map<stri
       if (head) here.push({ ...folder, head });
       else if (!heads.has(path) && folder !== left[0]) others.push(folder);
     }
-    for (const [root, container] of await containedHere(here)) contained.set(root, container);
+    for (const [root, container] of await containedHere(here, mirrors))
+      contained.set(root, container);
     left = others;
   }
   return contained;
 }
 
 /** `containedBranches` for the folders of one repository. */
-async function containedHere(folders: FolderAt[]): Promise<Map<string, string>> {
+async function containedHere(
+  folders: FolderAt[],
+  mirrors: string | null,
+): Promise<Map<string, string>> {
   const contained = new Map<string, string>();
   const root = folders[0]?.root;
   if (!root || folders.length < 2) return contained;
@@ -55,15 +64,34 @@ async function containedHere(folders: FolderAt[]): Promise<Map<string, string>> 
   if (!base) return contained;
   const baseRef = base.startsWith('origin/') ? `refs/remotes/${base}` : `refs/heads/${base}`;
   const baseName = base.replace(/^origin\//, '');
-  const commits = [...new Set(folders.map(({ head }) => head))];
+  const eligible = folders.filter(
+    ({ branch, hasPullRequest, mergesInto }) =>
+      branch !== null && (!hasPullRequest || mergesInto?.branch === baseName),
+  );
+  if (eligible.length === 0) return contained;
+  const commits = [...new Set(eligible.map(({ head }) => head))];
   // The commits that no other one of them reaches.
   const tips = new Set(
     (await tryGit(root, ['merge-base', '--independent', ...commits]))?.split('\n'),
   );
-  const containers = folders.filter(
-    ({ head, branch, hasPullRequest, mergesInto }) =>
-      tips.has(head) && branch !== null && (!hasPullRequest || mergesInto === baseName),
-  );
+  const containers = eligible.filter(({ head }) => tips.has(head));
+  const bases = new Map<FolderAt, Promise<string | null>>();
+  // The fetched base of a pull request can be newer than the refs of the repository, and its diff
+  // leaves out the commits that this base has.
+  const shows = async (container: FolderAt, commit: string) => {
+    const from = container.mergesInto;
+    if (!from) return true;
+    if (!bases.has(container)) {
+      const mirror = mirrors ? { mirrors, slug: from.slug } : null;
+      bases.set(
+        container,
+        resolveBase(container.root, from.branch, mirror).then((base) => base.commit),
+      );
+    }
+    const start = await bases.get(container)!;
+    const common = start && (await tryGit(root, ['merge-base', commit, start]));
+    return !!common && common !== commit;
+  };
   const limited = limiter(CONCURRENCY);
   const check = async (folder: FolderAt) => {
     const candidates = containers.filter(
@@ -86,7 +114,10 @@ async function containedHere(folders: FolderAt[]): Promise<Map<string, string>> 
     const holding = candidates.filter(
       (other) => other !== folder && holders.has(`refs/heads/${other.branch}`),
     );
-    const container = holding.find(({ hasPullRequest }) => hasPullRequest) ?? holding[0];
+    holding.sort((a, b) => Number(b.hasPullRequest) - Number(a.hasPullRequest));
+    let container: FolderAt | undefined;
+    for (const other of holding)
+      if (!container && (await shows(other, folder.head))) container = other;
     if (!container) return;
     const clean = await uncommittedFilesOrFail(folder.root).then(
       (files) => files.length === 0,

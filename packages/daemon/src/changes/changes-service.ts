@@ -639,7 +639,11 @@ export class ChangesService {
           const found = ref.isGit
             ? await folderPullRequest(this.store, ref.sessionId, ref.root)
             : null;
-          return { workspace: await this.folder(ref, found), mergesInto: found?.pr.baseRefName };
+          const branch = found?.pr.baseRefName;
+          return {
+            workspace: await this.folder(ref, found),
+            mergesInto: found && branch ? { branch, slug: found.slug } : null,
+          };
         }),
       ),
     );
@@ -650,8 +654,9 @@ export class ChangesService {
           root: workspace.root,
           branch: workspace.branch ?? null,
           hasPullRequest: !!workspace.pullRequest,
-          mergesInto: mergesInto ?? null,
+          mergesInto,
         })),
+      this.mirrors,
     );
     return listed.map(({ workspace }) => {
       const containedIn = contained.get(workspace.root);

@@ -14,6 +14,7 @@ import { DiffStat } from './DiffStat.tsx';
 import {
   hasHeadings,
   inReviewOrder,
+  isFinished,
   underContainedHeading,
   underFinishedHeading,
 } from './review-order.ts';
@@ -1016,7 +1017,7 @@ export function FileNav({
     } else return;
     event.preventDefault();
   };
-  const ordered = headings ? inReviewOrder(workspaces) : workspaces;
+  const ordered = byPullRequest ? inReviewOrder(workspaces) : workspaces;
   const contained = useSharedHeading(
     headings ? underContainedHeading(ordered) : [],
     selected,
@@ -1031,6 +1032,9 @@ export function FileNav({
   );
   const grouped = [...contained.workspaces, ...finished.workspaces];
   const closed = [contained, finished].flatMap(({ open, workspaces }) => (open ? [] : workspaces));
+  const single = ordered.filter((workspace) => !grouped.includes(workspace));
+  // A merged or closed pull request without a shared heading still comes after the other one.
+  const last = contained.workspaces.length > 0 ? single.filter(isFinished) : [];
   const nameOf = (root: string | undefined) => {
     const folder = workspaces.find((workspace) => workspace.root === root);
     return folder && (folder.branch ?? folder.name);
@@ -1082,7 +1086,7 @@ export function FileNav({
       <div className={styles.navFiles} data-headings={headings || undefined} data-list-scroller>
         {/* One array, so that a section keeps its state when the shared heading comes or goes. */}
         {[
-          ...ordered.filter((workspace) => !grouped.includes(workspace)).map(section),
+          ...single.filter((workspace) => !last.includes(workspace)).map(section),
           contained.workspaces.length > 0 && (
             <SharedHeading
               key="contained"
@@ -1101,6 +1105,7 @@ export function FileNav({
             />
           ),
           ...finished.workspaces.map(section),
+          ...last.map(section),
         ]}
       </div>
     </nav>
