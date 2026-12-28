@@ -1,6 +1,8 @@
 import type { ReviewView } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
+import { Badge } from '../../components/Badge.tsx';
 import { plural } from '../../components/format.ts';
+import { endLabel } from '../../components/sessionState.ts';
 import styles from './ReviewView.module.css';
 
 /** The pull request of the review, its branches and the size of the change. */
@@ -20,7 +22,8 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
           >
             #{pr.number}
           </a>{' '}
-          {pr.title}
+          {pr.title}{' '}
+          {(pr.state === 'merged' || pr.state === 'closed') && <Badge>{endLabel[pr.state]}</Badge>}
         </h2>
         <p className={styles.muted}>
           {pr.author} · {pr.slug} · {pr.headRefName} into {pr.baseRefName} ·{' '}

@@ -5,6 +5,7 @@ import calm from '../../../main/tray/icons/calm.png';
 import calmOneColor from '../../../main/tray/icons/calm-one-color.png';
 import needsYou from '../../../main/tray/icons/needs-you.png';
 import needsYouOneColor from '../../../main/tray/icons/needs-you-one-color.png';
+import { endLabel } from '../../components/sessionState.ts';
 import { StateDot } from '../../components/StateDot.tsx';
 import styles from './TrayPreview.module.css';
 
@@ -24,8 +25,9 @@ function TrayMenu({ view, onPick }: { view: TrayView; onPick: (what: string) => 
       {view.rows.map((session) => (
         <li key={session.id}>
           <button type="button" onClick={() => onPick(`The window opens at “${session.title}”.`)}>
-            <StateDot state={session.state} />
+            <StateDot state={session.state} done={Boolean(session.ended)} />
             {session.title}
+            {session.ended && ` · ${endLabel[session.ended]}`}
           </button>
         </li>
       ))}

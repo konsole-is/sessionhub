@@ -331,8 +331,9 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
         ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
         DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
+        ALTER TABLE reviews DROP COLUMN ended_at;
         ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-        PRAGMA user_version = ${version - 24};`,
+        PRAGMA user_version = ${version - 25};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -383,14 +384,50 @@ it('takes the newest listed review of the reviewed commit, else the newest one, 
     }
     old.db.exec(
       `ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
+       ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       PRAGMA user_version = ${version - 4};`,
+       PRAGMA user_version = ${version - 5};`,
     );
     old.db.close();
     const upgraded = new Store(openDatabase(file));
     const covered = Object.keys(lists).map((id) => upgraded.review(id)!.coveredReview);
     expect(covered).toEqual(['R_2', null, null, 'R_1', 'R_1']);
     upgraded.db.close();
+  } finally {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+it('sets the end of a merged review once in an upgrade, and keeps it across a restart', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
+  try {
+    const file = join(folder, 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    for (const [id, state] of [
+      ['merged', 'merged'],
+      ['open', 'open'],
+    ] as const) {
+      old.insertSession(sessionRecord({ id }));
+      old.insertReview(reviewRecord({ sessionId: id, state }));
+    }
+    const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
+      user_version: number;
+    };
+    old.db.exec(
+      `ALTER TABLE reviews DROP COLUMN ended_at;
+       ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
+       PRAGMA user_version = ${version - 4};`,
+    );
+    old.db.close();
+    const before = Math.floor(Date.now() / 1000) * 1000;
+    const upgraded = new Store(openDatabase(file));
+    expect(upgraded.review('merged')!.endedAt).toBeGreaterThanOrEqual(before);
+    expect(upgraded.review('open')!.endedAt).toBeNull();
+    upgraded.updateReview('merged', { endedAt: 5000 });
+    upgraded.db.close();
+    const restarted = new Store(openDatabase(file));
+    expect(restarted.review('merged')!.endedAt).toBe(5000);
+    restarted.db.close();
   } finally {
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -411,8 +448,9 @@ it('keeps only pending questions as open discussions across an upgrade and resta
        DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
+       ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       PRAGMA user_version = ${version - 17};`,
+       PRAGMA user_version = ${version - 18};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')

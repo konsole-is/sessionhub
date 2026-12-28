@@ -436,6 +436,8 @@ const migrations: string[] = [
     SELECT json_extract(sent.value, '$.id') FROM json_each(host_data, '$.sentReviews') AS sent
     WHERE json_extract(sent.value, '$.commitOid') = reviewed_head ORDER BY sent.key DESC LIMIT 1
   ), json_extract(host_data, '$.sentReviews[#-1].id')) WHERE reviewed_head IS NOT NULL;`,
+  `ALTER TABLE reviews ADD COLUMN ended_at INTEGER;
+  UPDATE reviews SET ended_at = unixepoch() * 1000 WHERE state IN ('merged', 'closed');`,
   `ALTER TABLE threads ADD COLUMN pending_fix TEXT;`,
   `ALTER TABLE threads RENAME COLUMN pending_fix TO pending_comment;
   ALTER TABLE messages ADD COLUMN pending_answer TEXT;`,

@@ -409,7 +409,7 @@ describe('drafts and comment actions', manyGitCommands, () => {
     });
   });
 
-  it('needs the owner while suggestions wait, whatever the idle session says', async () => {
+  it('needs the owner while suggestions wait and can go out, whatever the idle session says', async () => {
     const shown = async () =>
       (await env.client.request('sessions.list', {})).find(({ id }) => id === session.id)!;
     env.daemon.store.updateSession(session.id, { state: 'idle' });
@@ -435,6 +435,10 @@ describe('drafts and comment actions', manyGitCommands, () => {
     env.daemon.store.updateSession(session.id, { state: 'working' });
     expect((await shown()).state).toBe('working');
     env.daemon.store.updateSession(session.id, { state: 'idle' });
+    env.daemon.store.updateReview(session.id, { state: 'merged', endedAt: Date.now() });
+    expect((await shown()).state).toBe('idle');
+    env.daemon.store.updateReview(session.id, { state: 'open', endedAt: null });
+    expect((await shown()).state).toBe('needs_you');
     await update({ id: (await view()).comments[0]!.id, action: 'reject' });
     expect((await shown()).state).toBe('idle');
   });
