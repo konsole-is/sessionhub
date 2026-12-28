@@ -5,6 +5,7 @@ import conversation from '../git/Conversation.module.css';
 import git from '../git/Git.module.css';
 import { useRestartHint } from '../restart/hint.ts';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
+import { Advice } from './Finding.tsx';
 import { ThreadTalk, useDecisions } from './HostThread.tsx';
 import { OpenThread, type OpenFile } from './Place.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
@@ -54,12 +55,12 @@ export function ConcernRow({
   onAct?: () => void;
   onOpenFile: OpenFile;
 }) {
-  const { view, fresh } = useReviewState();
+  const { view, agent, fresh } = useReviewState();
   const { buttons, error } = useDecisions(concern, thread, onAct);
   const { group } = concern;
   const lines = linesOfThread(thread);
   const place = `${filename(thread.path)}${lines && ` · ${lines}`}`;
-  const note = noteOf(view, thread);
+  const note = noteOf(view, thread, concern.checking ? agent : undefined);
   const text = thread.comments[0]?.body ?? '';
   const isNew =
     newInThread(view, thread).length > 0 || thread.comments.some(({ id }) => fresh?.has(id));
@@ -136,6 +137,7 @@ export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: Ope
     );
   return (
     <div className={conversation.conversation}>
+      <Advice view={view} />
       <div className={conversation.bar}>
         <div className={git.filters} role="radiogroup" aria-label="Show concerns">
           {(['all', ...groups] as const).map((id) => (

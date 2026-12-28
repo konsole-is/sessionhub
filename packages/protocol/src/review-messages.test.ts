@@ -3,6 +3,7 @@ import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 import {
   REVIEW_RULE,
   REVIEW_SKILL_NAME,
+  reviewFollowMessage,
   reviewNewHeadMessage,
   reviewProposeMessage,
   reviewReference,
@@ -144,5 +145,44 @@ describe('review messages', () => {
     expect(message).toContain(oldHead);
     expect(message).toContain(`git checkout --detach ${newHead}`);
     expect(message).toContain('explain_changes');
+  });
+});
+
+describe('reviewFollowMessage', () => {
+  const concern = (id: string, body: string) => ({
+    id,
+    place: 'src/retry.ts:19',
+    state: 'not resolved',
+    earlier: null,
+    comments: [{ author: 'owner', body }],
+  });
+  const follow = (patch: Partial<Parameters<typeof reviewFollowMessage>[0]> = {}) => ({
+    pullRequest: pr,
+    events: ['mona pushed.'],
+    head: 'a'.repeat(40),
+    base: 'b'.repeat(40),
+    newHead: false,
+    sameChanges: false,
+    concerns: [concern('T_1', 'Too slow.')],
+    comments: [],
+    ...patch,
+  });
+
+  it('leaves out the end when the owner cleared the instructions', () => {
+    expect(reviewFollowMessage(follow(), 'Be strict.')).toMatch(/instructions:\nBe strict\.$/);
+    expect(reviewFollowMessage(follow(), ' \n')).not.toContain('instructions:');
+  });
+
+  it('cuts long comments, but no concern, to fit the input box of an agent', () => {
+    const many = Array.from({ length: 12 }, (_, index) => concern(`T_${index}`, 'x'.repeat(3000)));
+    const text = reviewFollowMessage(follow({ concerns: many }), 'Be strict.');
+    expect(text.length).toBeLessThan(8000);
+    for (const { id } of many) expect(text).toContain(`${id} · src/retry.ts:19`);
+    expect(text).toContain('read the rest on the host');
+    expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('says that the owner has no open concern', () => {
+    expect(reviewFollowMessage(follow({ concerns: [] }), '')).toContain('no open concern');
   });
 });

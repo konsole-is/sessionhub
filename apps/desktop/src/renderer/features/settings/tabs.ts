@@ -44,6 +44,7 @@ export type GroupId =
   | 'review-feedback'
   | 'ci-results'
   | 'review-start'
+  | 'review-follow'
   | 'worktrees'
   | 'each-repository'
   | 'saved-prompts'
@@ -263,6 +264,12 @@ export const settingsTabs: readonly SettingsTab[] = [
         id: 'review-start',
         title: 'Start of a review',
         description: 'What the agent is told when you start a review.',
+      },
+      {
+        id: 'review-follow',
+        title: 'After you submit',
+        description:
+          'The agent checks each change of the pull request against what you asked for in your review.',
       },
     ],
   },

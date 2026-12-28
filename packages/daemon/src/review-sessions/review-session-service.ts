@@ -571,11 +571,17 @@ export class ReviewSessionService {
     return parts.length > 0 ? parts.join(', ') : null;
   }
 
-  /** The ids of the new comments of each review session of `sessionIds`. */
+  /** What waits for the owner in each review session of `sessionIds`. */
   newComments(sessionIds: string[]): ResultOf<'reviews.newComments'> {
     return sessionIds.map((sessionId) => {
       const review = this.store.review(sessionId);
-      return { sessionId, ids: review ? newComments(review).map(({ id }) => id) : [] };
+      if (!review) return { sessionId, ids: [], concerns: [] };
+      const concerns = concernsOf(review, { agentRuns: this.sessions.agentRunning(sessionId) });
+      return {
+        sessionId,
+        ids: newComments(review).map(({ id }) => id),
+        concerns: concerns.filter(({ group }) => group === 'needs_you').map(({ id }) => id),
+      };
     });
   }
 

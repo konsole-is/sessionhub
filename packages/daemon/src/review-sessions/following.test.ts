@@ -146,6 +146,19 @@ describe('a concern that waits for an assessment', () => {
     });
   });
 
+  it('is not checked when the owner resolved it on GitHub, until someone answers after that', () => {
+    const resolved = { resolved: true, resolvedBy: 'owner' };
+    const settled = { id: 'T1', kind: 'thread', group: 'settled', settledBy: 'you' };
+    const changed = { ...due, code: 'new' };
+    expect(concern(review([thread([asked], resolved)], changed))).toEqual(settled);
+    const own = thread([asked, answer, comment('owner', 3)], resolved);
+    expect(concern(review([own], changed))).toEqual(settled);
+    expect(concern(review([thread([asked, answer], resolved)], changed))).toMatchObject({
+      group: 'settled',
+      checking: true,
+    });
+  });
+
   it('is not checked while nothing happened in it since the review', () => {
     expect(concern(review([thread()], due))).toEqual({
       id: 'T1',
@@ -180,6 +193,7 @@ describe('a concern that the agent assessed', () => {
       kind: 'thread',
       group: 'needs_you',
       note: 'Capped at 5.',
+      assessedAt: question.concerns!.T1!.at,
       suggestedReply: 'Yes.',
     });
     const other = decided(answered, 'ask_owner');

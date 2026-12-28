@@ -20,7 +20,10 @@ import {
   isFollowed,
   keyedComment,
   lastOwn,
+  NO_ANSWER,
   published,
+  sameState,
+  stateOfThread,
   type ConcernAssessment,
   type Following,
 } from './following.ts';
@@ -229,23 +232,28 @@ export class ReviewFollower {
           `The owner has no concern ${unknown.join(', ')}. The open ones are: ${open.map(({ id }) => id).join(', ') || 'none'}.`,
           'invalid',
         );
-      const missing = open.filter(({ id }) => !decisions.has(id));
+      const heard = following.heard ?? heardOf(review);
+      const viewer = hostData.viewer!;
+      // The next message tells the agent of a concern that changed since this one.
+      const missing = open.filter((thread) => {
+        const told = heard.threads[thread.id] ?? NO_ANSWER;
+        return !decisions.has(thread.id) && sameState(told, stateOfThread(thread, viewer));
+      });
       if (missing.length > 0)
         throw new RpcError(
           `Give a decision for each open concern. These have none: ${missing.map((thread) => `${thread.id} (${placeOf(thread)})`).join(', ')}.`,
           'invalid',
         );
-      const unsettled = open.filter(({ id }) => decisions.get(id)!.decision !== 'settled');
+      const decided = open.filter(({ id }) => decisions.has(id));
+      const unsettled = decided.filter(({ id }) => decisions.get(id)!.decision !== 'settled');
       if (input.outcome === 'approve' && unsettled.length > 0)
         throw new RpcError(
           `The outcome cannot be "approve" while a concern is not settled: ${unsettled.map(({ id }) => id).join(', ')}.`,
           'invalid',
         );
       const at = Date.now();
-      const heard = following.heard ?? heardOf(review);
-      const viewer = hostData.viewer!;
       const concerns = { ...following.concerns };
-      for (const thread of open) {
+      for (const thread of decided) {
         const { decision, note, author_asks, fix, suggested_reply } = decisions.get(thread.id)!;
         const own = lastOwn(thread, viewer);
         concerns[thread.id] = {
@@ -255,7 +263,7 @@ export class ReviewFollower {
           ...(fix ? { fix: concernFix(fix) } : {}),
           ...(suggested_reply ? { suggestedReply: suggested_reply } : {}),
           // An answer that arrived after the message still waits for an assessment.
-          ...(heard.threads[thread.id] ?? { replies: [], resolved: false }),
+          ...(heard.threads[thread.id] ?? NO_ANSWER),
           own: own?.id ?? null,
           code: following.code,
           at,

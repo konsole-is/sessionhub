@@ -29,7 +29,7 @@ import concernStyles from './Concerns.module.css';
 type Page = 'concerns' | 'sent' | 'others';
 
 /** What another part of the app can open in the Reviews tab. */
-export type ReviewsPage = ReviewEntry | { kind: 'concerns' };
+export type ReviewsPage = ReviewEntry | { kind: 'concerns'; ids?: string[] };
 
 const tabs = [
   ['concerns', 'Your concerns'],
@@ -51,7 +51,8 @@ export function Count({ count, label }: { count: number; label: string }) {
 
 /** The page that shows `entry`, and the rows to open there. */
 function pageOf(view: View, entry: ReviewsPage): { page: Page; open: string[] } {
-  if (entry.kind !== 'sent') return { page: entry.kind, open: [] };
+  if (entry.kind === 'others') return { page: 'others', open: [] };
+  if (entry.kind === 'concerns') return { page: 'concerns', open: entry.ids ?? [] };
   // An older daemon sends no concerns, so the threads of the owner show with the other ones.
   if (!view.concerns) return { page: 'others', open: [] };
   const threads = concernThreads(view).filter(({ thread }) => thread.reviewId === entry.id);

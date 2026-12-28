@@ -62,6 +62,7 @@ import {
 import { SubmitBar } from './SubmitBar.tsx';
 import { useUnsavedField } from './unsaved.ts';
 import { canFollow, setWriting, useWriting } from './writing.ts';
+import { Advice } from './Finding.tsx';
 import concernStyles from './Concerns.module.css';
 import styles from './ReviewView.module.css';
 
@@ -803,7 +804,10 @@ export function ReviewView({
                           onShowEarlier={setShowEarlier}
                         />
                       ) : (
-                        <NeedsYou view={view} onOpen={openHostThread} />
+                        <>
+                          <Advice view={view} />
+                          <NeedsYou view={view} onOpen={openHostThread} />
+                        </>
                       )}
                       {changed !== null && (
                         <Button

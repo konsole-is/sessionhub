@@ -41,7 +41,10 @@ import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
-function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}, stateDir?: string) {
+function setup(
+  options: Pick<McpToolsOptions, 'pullRequestStates' | 'assessReview'> = {},
+  stateDir?: string,
+) {
   const store = memoryStore();
   const notifier = quietNotifier();
   const config = () => defaultConfig();
@@ -2453,6 +2456,48 @@ describe('propose_review_comments', () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe('assess_review', () => {
+  const caller = { sessionEnv: 'r', parentPid: 0 };
+  const input = {
+    head: 'a1',
+    base: 'b1',
+    base_branch: 'main',
+    outcome: 'wait',
+    reason: 'One of two limits is missing.',
+  };
+  const found = { id: 'T_1', decision: 'waiting', note: 'No limit yet.' };
+
+  it('hands the assessment over with its defaults, and answers what the review says', async () => {
+    const assessReview = vi.fn(async () => 'Recorded the assessment.');
+    const { store, tools } = setup({ assessReview });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    const reply = await tools.call(caller, 'assess_review', { ...input, concerns: [found] });
+    expect(reply).toBe('Recorded the assessment.');
+    expect(assessReview).toHaveBeenCalledWith('r', {
+      ...input,
+      author_asks: false,
+      author_done: false,
+      concerns: [{ ...found, author_asks: false }],
+    });
+  });
+
+  it('refuses a decision or an outcome that it does not know, and an empty note', async () => {
+    const assessReview = vi.fn(async () => '');
+    const { store, tools } = setup({ assessReview });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    for (const wrong of [
+      { ...input, outcome: 'merge' },
+      { ...input, reason: '' },
+      { ...input, concerns: [{ ...found, decision: 'approve' }] },
+      { ...input, concerns: [{ ...found, note: '' }] },
+    ])
+      await expect(tools.call(caller, 'assess_review', wrong)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    expect(assessReview).not.toHaveBeenCalled();
   });
 });
 

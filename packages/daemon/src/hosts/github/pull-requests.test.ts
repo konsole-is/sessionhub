@@ -448,6 +448,54 @@ describe('toSnapshot detail', () => {
     });
   });
 
+  describe('the request for a review of the owner', () => {
+    const asked = (login: string | undefined, by: string | null, at: string) => ({
+      __typename: 'ReviewRequestedEvent' as const,
+      createdAt: at,
+      actor: by === null ? null : { login: by },
+      requestedReviewer: login === undefined ? {} : { login },
+    });
+    const read = (
+      own: string | null,
+      ...nodes: NonNullable<PullRequestNode['reviewEvents']>['nodes']
+    ) =>
+      toSnapshot(
+        {
+          ...prNode(),
+          ownRequest: own === null ? null : { requestedReviewer: { login: own } },
+          reviewEvents: { nodes },
+        } as PullRequestNode,
+        1,
+      ).detail;
+    const [first, second, third] = ['2026-12-01', '2026-12-02', '2026-12-03'].map(
+      (day) => `${day}T10:00:00Z`,
+    ) as [string, string, string];
+
+    it('is the newest event that asked the owner, with the person who asked', () => {
+      const detail = read(
+        'owner',
+        asked('owner', 'mona', first),
+        asked('owner', 'lee', second),
+        asked('kai', 'mona', third),
+        asked(undefined, 'mona', third),
+      );
+      expect(detail.viewerReviewRequest).toEqual({ by: 'lee', at: Date.parse(second) });
+    });
+
+    it('is null once GitHub no longer asks the owner', () => {
+      expect(read(null, asked('owner', 'mona', first)).viewerReviewRequest).toBeNull();
+    });
+
+    it('comes with the last time that the draft was marked as ready', () => {
+      const ready = (createdAt: string) => ({
+        __typename: 'ReadyForReviewEvent' as const,
+        createdAt,
+      });
+      expect(read(null, ready(first), ready(third)).readyAt).toBe(Date.parse(third));
+      expect(read(null).readyAt).toBeNull();
+    });
+  });
+
   it('lists the issue that it closes first, then those that its description mentions', () => {
     expect(detail().issues.map((link) => [link.repo, link.number, link.closes])).toEqual([
       ['acme/widgets', 7, true],

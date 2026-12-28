@@ -690,7 +690,10 @@ export interface WaitingEntry {
 
 export interface SessionAlert {
   sessionId: string;
-  /** The new comments that the alert is about, oldest first, each with its entry of Reviews. */
+  /**
+   * The new comments that the alert is about, oldest first, each with its entry of Reviews. An
+   * alert about concerns can have none, such as when the author resolved a thread in silence.
+   */
   review?: {
     comments: Array<{ id: string; entry: ReviewEntry }>;
     /** The concerns of the owner that the alert is about, by id. */
@@ -1228,6 +1231,8 @@ export interface ReviewConcern {
   checking?: boolean;
   /** What the agent found, in plain words. */
   note?: string;
+  /** When the agent found it. */
+  assessedAt?: number;
   /** Where the agent found the fix. */
   fix?: ConcernFix;
   /** A reply to the author that the agent suggests. Only the owner can send it. */

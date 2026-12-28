@@ -38,6 +38,7 @@ export function ThreadTalk({ thread, onAct }: { thread: HostReviewThread; onAct?
       ))}
       <Answer
         about={{ kind: 'hostThread', id: thread.id }}
+        concern={view.concerns?.find(({ id }) => id === thread.id)}
         target={{ kind: 'thread', threadId: thread.id }}
         onPost={onAct}
       />
@@ -98,7 +99,7 @@ export const hostThreadElementId = (id: string) => `host-thread-${id}`;
  * folds it. At first, only a settled concern and a resolved thread of someone else are folded.
  */
 export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
-  const { view, openThreads } = useReviewState();
+  const { view, agent, openThreads } = useReviewState();
   const concern = view.concerns?.find((each) => each.id === thread.id);
   const drafted = view.comments.some(
     (comment) => comment.replyTo === thread.id && comment.state === 'draft',
@@ -143,7 +144,8 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
           </span>
           {lines && <span>· {lines}</span>}
           <span>
-            {concern && `· ${groupName(view, concern.group)} `}· {noteOf(view, thread)}
+            {concern && `· ${groupName(view, concern.group)} `}·{' '}
+            {noteOf(view, thread, concern?.checking ? agent : undefined)}
           </span>
           {thread.outdated && <Badge>outdated</Badge>}
           {!open && <span className={styles.folded}>{first?.body}</span>}

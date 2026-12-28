@@ -100,6 +100,10 @@ export function concernsOf(
     const mark = concernMarks[thread.id];
     const decided = mark && holds(mark, thread, viewer) ? mark : null;
     if (decided?.group === 'settled') return { ...concern, group: 'settled', settledBy: 'you' };
+    // The owner closed it on the host, and nobody answered since.
+    const closed = thread.resolved && thread.resolvedBy === viewer;
+    if (closed && !decided && published(thread).at(-1)?.author.login === viewer)
+      return { ...concern, group: 'settled', settledBy: 'you' };
     const found = following.concerns[thread.id];
     const state = stateOfThread(thread, viewer);
     const sameThread = found !== undefined && sameState(found, state);
@@ -114,19 +118,18 @@ export function concernsOf(
             following.code !== following.reviewedCode;
     if (waits && isDue) {
       const group = newer ? assessedGroup(newer, done) : 'waiting';
-      // The owner resolved it on the host, and nothing there says when.
-      const own = thread.resolved && thread.resolvedBy === viewer && !newer;
-      return { ...concern, group: own ? 'settled' : group, checking: true };
+      return { ...concern, group: closed && !newer ? 'settled' : group, checking: true };
     }
     if (newer && sameThread) {
       if (newer.own !== (lastOwn(thread, viewer)?.id ?? null))
         return { ...concern, group: 'waiting' };
-      const { note, fix, suggestedReply } = newer;
+      const { note, at, fix, suggestedReply } = newer;
       const group = assessedGroup(newer, done);
       return {
         ...concern,
         group,
         note,
+        assessedAt: at,
         ...(fix ? { fix } : {}),
         ...(suggestedReply && group !== 'settled' ? { suggestedReply } : {}),
         ...(group === 'settled' ? { settledBy: 'agent' } : {}),

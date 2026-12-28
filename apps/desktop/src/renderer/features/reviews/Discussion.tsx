@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { ReviewView, Thread, ThreadAbout } from '@sessionhub/protocol';
+import type { Message, ReviewView, Thread, ThreadAbout } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -27,14 +27,22 @@ export const discuss = (view: ReviewView, about: ThreadAbout, body: string) =>
     about,
   });
 
-/** The messages of a discussion, and whether an answer is on its way. */
-export function DiscussionMessages({ thread }: { thread: Thread | undefined }) {
+/** The messages of a discussion with what the agent found, and whether an answer is on its way. */
+export function DiscussionMessages({
+  thread,
+  finding = null,
+}: {
+  thread: Thread | undefined;
+  finding?: Message | null;
+}) {
   const { agent } = useReviewState();
-  if (!thread) return null;
+  if (!thread && !finding) return null;
+  const said = thread?.messages ?? [];
+  const messages = finding ? [...said, finding].sort((a, b) => a.at - b.at) : said;
   return (
     <>
-      <MessageList messages={thread.messages} renderBody={formatted} />
-      {waitingForSession(thread) && (
+      <MessageList messages={messages} renderBody={formatted} />
+      {thread && waitingForSession(thread) && (
         <ReplyStatus>{`Waiting for the answer of ${agent}`}</ReplyStatus>
       )}
     </>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CI_INSTRUCTIONS, DEFAULT_CI_RULE } from './agent-instructions.ts';
 import { configSchema, stepZoom } from './config.ts';
+import { DEFAULT_FOLLOW_INSTRUCTIONS } from './review-messages.ts';
 
 describe('agent default models', () => {
   it('keeps separate model choices and leaves the arguments alone', () => {
@@ -66,6 +67,16 @@ describe('configSchema review start instructions', () => {
     expect(configSchema.parse({}).reviews.startInstructions).toBe('');
     const { reviews } = configSchema.parse({ reviews: { autoFix: true } });
     expect(reviews.startInstructions).toBe('');
+  });
+});
+
+describe('configSchema instructions after a review', () => {
+  it('have a default that a file can replace, also with nothing', () => {
+    const read = (reviews: object) => configSchema.parse({ reviews }).reviews.follow.instructions;
+    expect(configSchema.parse({}).reviews.follow.instructions).toBe(DEFAULT_FOLLOW_INSTRUCTIONS);
+    expect(read({ autoFix: true })).toBe(DEFAULT_FOLLOW_INSTRUCTIONS);
+    expect(read({ follow: {} })).toBe(DEFAULT_FOLLOW_INSTRUCTIONS);
+    expect(read({ follow: { instructions: '' } })).toBe('');
   });
 });
 

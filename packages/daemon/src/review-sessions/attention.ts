@@ -8,10 +8,9 @@ import {
   isFollowed,
   lastOwn,
   lastReviewAt,
-  published,
   stateOfThread,
 } from './following.ts';
-import { entryOfThread, newComments, type NewComment } from './new-comments.ts';
+import { newComments, type NewComment } from './new-comments.ts';
 
 /** What the owner must do, in the words of the app. */
 export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
@@ -113,10 +112,10 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
     };
   }
   const [first] = threads;
-  const comments = threads.map((thread) => ({
-    id: (published(thread).at(-1) ?? thread.comments[0]!).id,
-    entry: entryOfThread(thread, review),
-  }));
+  const ids = new Set(threads.flatMap((thread) => thread.comments.map(({ id }) => id)));
+  const comments = newComments(review)
+    .filter(({ id }) => ids.has(id))
+    .map(({ id, entry }) => ({ id, entry }));
   return {
     sessionId,
     review: { comments, concerns: threads.map(({ id }) => id) },

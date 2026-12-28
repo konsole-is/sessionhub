@@ -3,10 +3,10 @@ import { concernThreads } from './concerns.ts';
 import {
   commentKey,
   keyedComment,
+  NO_ANSWER,
   sameState,
   stateOfThread,
   type Heard,
-  type ThreadState,
 } from './following.ts';
 
 /** Something on the pull request that the agent must assess. */
@@ -19,8 +19,6 @@ export type FollowEvent =
   | { kind: 'comment'; id: string }
   | { kind: 'dismissed'; reviewId: string }
   | { kind: 'request'; by: string | null };
-
-const NO_ANSWER: ThreadState = { replies: [], resolved: false };
 
 /** What the agent hears about `review` as it is stored now. */
 export function heardOf(review: ReviewRecord): Heard {

@@ -231,8 +231,8 @@ describe('new comments', manyGitCommands, () => {
     expect(
       await env.client.request('reviews.newComments', { sessionIds: [session.id, 'gone'] }),
     ).toEqual([
-      { sessionId: session.id, ids: [] },
-      { sessionId: 'gone', ids: [] },
+      { sessionId: session.id, ids: [], concerns: [] },
+      { sessionId: 'gone', ids: [], concerns: [] },
     ]);
   });
 

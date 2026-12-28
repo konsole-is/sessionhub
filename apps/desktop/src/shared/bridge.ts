@@ -13,7 +13,7 @@ import type { Theme, ThemeSettings } from '@sessionhub/protocol/themes';
 
 export type NoticeSource =
   | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry' | 'entries'>)
-  | { kind: 'session'; sessionId: string }
+  | ({ kind: 'session' } & Pick<SessionAlert, 'sessionId' | 'tab'>)
   | ({ kind: 'review'; sessionId: string } & Required<SessionAlert>['review']);
 
 export interface Notice {

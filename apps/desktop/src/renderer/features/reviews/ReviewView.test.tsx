@@ -206,6 +206,22 @@ describe('ReviewView files', () => {
       expect(toggle(settled)).toHaveAttribute('aria-expanded', 'false');
     });
 
+    it('says in Changes why the owner must review again, and what the agent checks', async () => {
+      const [first, ...rest] = view.concerns!;
+      bridge({
+        ...view,
+        concerns: [{ ...first!, checking: true, note: 'No limit yet.' }, ...rest],
+        advice: { outcome: 'review_again', reason: 'The retry is new.', at: 1 },
+      });
+      show();
+      expect(await screen.findByRole('region', { name: 'Review again' })).toHaveTextContent(
+        'The retry is new.',
+      );
+      const region = await block('Your comment, lines 4-6');
+      expect(toggle(region)).toHaveTextContent('Claude is checking');
+      expect(within(region).getByText('No limit yet.')).toBeVisible();
+    });
+
     it('stays open after the owner resolves it', async () => {
       let now = view;
       const { request } = bridge(view, {

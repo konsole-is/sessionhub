@@ -124,6 +124,8 @@ export const stateOfThread = (thread: HostReviewThread, viewer: string): ThreadS
   resolved: thread.resolved,
 });
 
+export const NO_ANSWER: ThreadState = { replies: [], resolved: false };
+
 export const sameState = (a: ThreadState, b: ThreadState) =>
   a.resolved === b.resolved &&
   a.replies.length === b.replies.length &&
