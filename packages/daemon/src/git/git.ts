@@ -1287,12 +1287,13 @@ async function holdsChange(question: HeldQuestion): Promise<boolean> {
   }
   const content = committed ?? createHash('sha256').update(work!).digest('base64');
   const key = JSON.stringify([path, base, theirs, !!committed, content, conversion]);
-  let answer = heldAnswers.get(key);
-  if (!answer) {
-    answer = compareHeld(question, base, work).catch(() => null);
-    heldAnswers.set(key, answer);
-    if (heldAnswers.size > MAX_HELD_ANSWERS) heldAnswers.delete(heldAnswers.keys().next().value!);
-  }
+  const shared = heldAnswers.get(key);
+  // Another checkout can fail for a reason of its own, so its failure is no answer here.
+  const known = shared && (await shared);
+  if (known != null) return known;
+  const answer = compareHeld(question, base, work).catch(() => null);
+  heldAnswers.set(key, answer);
+  if (heldAnswers.size > MAX_HELD_ANSWERS) heldAnswers.delete(heldAnswers.keys().next().value!);
   const held = await answer;
   if (held === null && heldAnswers.get(key) === answer) heldAnswers.delete(key);
   return held ?? false;

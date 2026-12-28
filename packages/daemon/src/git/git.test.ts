@@ -431,6 +431,26 @@ describe('filesOnRef', () => {
     expect(await landed()).toEqual(['unfinished.txt']);
   });
 
+  it('lets a second worktree compare for itself when the comparison that it waits for fails', async () => {
+    const { dir, git, landed } = heldEdit('waiting.txt');
+    const second = join(mkdtempSync(join(tmpdir(), 'sessionhub-git-')), 'second');
+    git('worktree', 'add', '-q', second, '-b', 'feat/c');
+    const spawnTree = processes.spawnTree;
+    let failures = 0;
+    const failure = vi
+      .spyOn(processes, 'spawnTree')
+      .mockImplementation((command, args, options) => {
+        const fails = args.includes('merge-file') && failures++ === 0;
+        return spawnTree(command, fails ? ['rev-parse', '--verify', 'none'] : args, options);
+      });
+    try {
+      const results = await Promise.all([landed(dir), landed(second)]);
+      expect(results.flat()).toEqual(['waiting.txt']);
+    } finally {
+      failure.mockRestore();
+    }
+  });
+
   it('compares an edit again after its line endings change with the attributes', async () => {
     const { dir, landed } = heldEdit('endings.txt');
     expect(await landed()).toEqual(['endings.txt']);
