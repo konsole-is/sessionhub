@@ -46,6 +46,7 @@ import {
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
   changesChanged,
+  gitChanged,
   overviewChanged,
   terminalsChanged,
   worktreesChanged,
@@ -1229,6 +1230,8 @@ export class SessionService {
     if (reason === 'Stopped' && done && done.clearedAt === null && state !== 'archived')
       this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
+    // A message that the agent did not answer waits for the owner again.
+    gitChanged(this.notifier, this.store, sessionId);
     return true;
   }
 

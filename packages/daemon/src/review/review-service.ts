@@ -115,6 +115,7 @@ interface StoredFeedback extends Pick<WaitingOptions, 'waits' | 'waitingBots' | 
   /** Also holds the entries that waited when auto-fix was turned on. */
   sentOrSkipped: ReturnType<Store['hostSends']>;
   discussions: ReturnType<Store['hostDiscussions']>;
+  discussionWaits: ReturnType<Store['discussionWaits']>;
   questions: ReturnType<Store['hostQuestions']>;
 }
 
@@ -502,6 +503,7 @@ export class ReviewService {
       const row = rows.get(member.key);
       if (row?.kind === 'pr' && member.linkedOnly) continue;
       const kind = row?.kind ?? (member.ref.kind === 'pr' ? 'pr' : 'issue');
+      const { waiting, withAgent } = this.openEntries(member, row, stored);
       items.push({
         key: member.key,
         url: member.url,
@@ -518,7 +520,8 @@ export class ReviewService {
         error: row?.error ?? null,
         pullRequest: kind === 'pr' ? ((row?.detail as PullRequestDetail | null) ?? null) : null,
         issue: kind === 'issue' ? ((row?.detail as IssueDetail | null) ?? null) : null,
-        waiting: this.waitingOf(member, row, stored),
+        waiting,
+        withAgent,
         autoFixed: (stored.fixes.get(member.key) ?? [])
           .filter(
             (fix) =>
@@ -762,8 +765,34 @@ export class ReviewService {
     this.notifier.changed('sessions');
   }
 
-  /** What on an item waits for the owner. Only discussions wait on linked items and before the first read. */
+  /** What on an item waits for the owner. */
   private waitingOf(
+    member: ItemMember,
+    row: HostItemRecord | undefined,
+    stored: StoredFeedback,
+  ): WaitingEntry[] {
+    return this.openEntries(member, row, stored).waiting;
+  }
+
+  /** What on an item waits for the owner, and the discussions that wait for an answer of a session. */
+  private openEntries(
+    member: ItemMember,
+    row: HostItemRecord | undefined,
+    stored: StoredFeedback,
+  ): { waiting: WaitingEntry[]; withAgent: WaitingEntry[] } {
+    const waits = stored.discussionWaits.get(member.key);
+    const answers = (entry: WaitingEntry) => {
+      const wait = waits?.get(entry.threadId ?? entry.id);
+      const session = !wait || wait.stopped ? null : this.store.getSession(wait.sessionId);
+      // An agent that does not run cannot answer.
+      return !!session && !session.needsReopen && !['ended', 'archived'].includes(session.state);
+    };
+    const [withAgent, waiting] = partition(this.unsettled(member, row, stored), answers);
+    return { waiting, withAgent };
+  }
+
+  /** The entries of an item that are not settled. Only discussions count on linked items and before the first read. */
+  private unsettled(
     member: ItemMember,
     row: HostItemRecord | undefined,
     stored: StoredFeedback,
@@ -806,6 +835,7 @@ export class ReviewService {
       sent: this.store.hostSends(),
       sentOrSkipped: this.store.hostSends(true),
       discussions: this.store.hostDiscussions(),
+      discussionWaits: this.store.discussionWaits(),
       questions: this.store.hostQuestions(),
       waits,
       waitingBots,
@@ -963,7 +993,7 @@ export class ReviewService {
 
   /**
    * The sessions as the apps show them. A session needs the owner, whatever its own state
-   * says, while a discussion is open. A session that waits on
+   * says, while a discussion waits for the owner. A session that waits on
    * outside work or is idle also does while other entries wait for the owner, and a session
    * that waits does while a check failed that its agent does not work on. The stored state
    * does not change, because the CI results and the end of a wait depend on it.
@@ -1538,6 +1568,11 @@ function publicReply(thread: Thread, message: Message): string {
     message.privateReplyPending === undefined ? request?.authorName : null,
   );
   return `[${label}]\n\n${body}`;
+}
+
+/** The entries of `list` that match, and the others. */
+function partition<T>(list: T[], matches: (entry: T) => boolean): [T[], T[]] {
+  return [list.filter(matches), list.filter((entry) => !matches(entry))];
 }
 
 function agentLabel(agent: string, requestedBy: string | null | undefined): string {

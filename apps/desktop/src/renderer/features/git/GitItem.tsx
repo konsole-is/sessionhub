@@ -7,7 +7,13 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import { isAutoFixNote, type HostItem, type HostItemLink, type Thread } from '@sessionhub/protocol';
+import {
+  isAutoFixNote,
+  type HostItem,
+  type HostItemLink,
+  type Thread,
+  type WaitingEntry,
+} from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -408,7 +414,9 @@ function Conflicts({
 }) {
   const files = item.pullRequest?.conflictFiles;
   const entry = { kind: 'conflict' as const, id: 'conflict' };
-  const waiting = item.waiting.find((other) => other.kind === 'conflict');
+  const isConflict = (other: WaitingEntry) => other.kind === 'conflict';
+  const waiting = item.waiting.find(isConflict);
+  const open = waiting ?? item.withAgent?.find(isConflict);
   const thread = askedThread(threads, item, entry);
   return (
     <div className={styles.panel}>
@@ -433,8 +441,9 @@ function Conflicts({
         sessionId={sessionId}
         entry={entry}
         thread={thread}
-        discussion={waiting?.discussion ?? false}
-        question={waiting?.question ?? null}
+        discussion={open?.discussion ?? false}
+        question={open?.question ?? null}
+        withAgent={!waiting && !!open}
         waitingId={waiting?.id ?? null}
       />
     </div>

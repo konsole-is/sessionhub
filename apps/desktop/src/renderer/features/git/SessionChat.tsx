@@ -9,6 +9,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { MessageList } from '../../components/chat/MessageList.tsx';
 import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
+import { openEntries } from './git.ts';
 import styles from './Git.module.css';
 
 export type AskEntry = { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
@@ -72,7 +73,9 @@ export function SessionChat({
   question,
   discussion = false,
   waitingId,
+  withAgent = false,
   onMessage,
+  onSettle,
   embedded,
 }: {
   item: HostItem;
@@ -84,9 +87,13 @@ export function SessionChat({
   discussion?: boolean;
   /** The id that marks the entry as read, while it waits for the owner. */
   waitingId?: string | null;
+  /** True while the session owes the owner an answer, so that the chat does not ask for one. */
+  withAgent?: boolean;
   embedded?: { agent: string; active: boolean };
   /** Called when a message to the session starts to send. */
   onMessage?: () => void;
+  /** Called when the owner resolved the discussion. */
+  onSettle?: () => void;
 }) {
   const action = useAction();
   const messages = (thread?.messages ?? []).filter((message) => message.author !== 'host');
@@ -129,7 +136,8 @@ export function SessionChat({
   if (chosen && chosen.attention !== attention) setChosen(null);
   const open = !!embedded || (chosen?.attention === attention ? chosen.open : needsYou);
   const askedAt =
-    item.waiting.find((pending) => (pending.threadId ?? pending.id) === entry.id)?.askedAt ?? null;
+    openEntries(item).find((pending) => (pending.threadId ?? pending.id) === entry.id)?.askedAt ??
+    null;
   const send = (body: string, fix: boolean) => {
     onMessage?.();
     return request('git.ask', {
@@ -158,7 +166,7 @@ export function SessionChat({
   return (
     <section
       className={embedded ? undefined : styles.chat}
-      data-needs-you={needsYou || undefined}
+      data-needs-you={(needsYou && !withAgent) || undefined}
       aria-label={`With ${name}, only you see this`}
     >
       {!embedded && (
@@ -251,9 +259,14 @@ export function SessionChat({
                   size="sm"
                   disabled={action.busy || dictating}
                   onClick={() =>
-                    run(() =>
-                      request('git.resolveDiscussion', { key: item.key, ref: entry.id, askedAt }),
-                    )
+                    run(async () => {
+                      await request('git.resolveDiscussion', {
+                        key: item.key,
+                        ref: entry.id,
+                        askedAt,
+                      });
+                      onSettle?.();
+                    })
                   }
                 >
                   Resolve discussion

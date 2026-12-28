@@ -27,7 +27,7 @@ import {
   type ConversationEntry,
   type ConversationFilter,
 } from './conversation.ts';
-import { step } from './git.ts';
+import { openEntries, step } from './git.ts';
 import gitStyles from './Git.module.css';
 
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
@@ -108,17 +108,17 @@ export function Conversation({
   const listId = useId();
   const filterRow = useRef<HTMLDivElement>(null);
   // An answer can take an entry out of the filter. It stays until the owner chooses a filter,
-  // so that the owner sees the answer and what the session says to it.
+  // or settles the entry, so that the owner sees the answer and what the session says to it.
   const [messaged, setMessaged] = useState<ReadonlySet<string>>(new Set());
   const all = conversation(item);
   const matching = new Set(filterConversation(all, filter));
-  const shown = new Set(
-    all.filter((entry) => matching.has(entry) || (entry.discussion && messaged.has(entry.id))),
-  );
+  const shown = new Set(all.filter((entry) => matching.has(entry) || messaged.has(entry.id)));
   const targetId = target?.entry ? conversationEntryId(target.entry) : null;
   const [expandedIds, setExpandedIds] = useState(() => {
     const initial =
-      targetId ?? initialEntryId ?? all.find((entry) => entry.question || entry.discussion)?.id;
+      targetId ??
+      initialEntryId ??
+      all.find((entry) => !entry.withAgent && (entry.question || entry.discussion))?.id;
     return new Set(initial ? [initial] : []);
   });
   const toggle = (id: string) => {
@@ -128,7 +128,7 @@ export function Conversation({
   };
   const attention = new Map<string, string>();
   for (const entry of all) {
-    if (entry.question || entry.discussion || entry.waitingId) {
+    if (!entry.withAgent && (entry.question || entry.discussion || entry.waitingId)) {
       const messages = askedThread(threads, item, entry)?.messages ?? [];
       attention.set(
         entry.id,
@@ -236,6 +236,9 @@ export function Conversation({
                     targetNonce={targetId === current.id ? target?.nonce : undefined}
                     onOpen={() => toggle(current.id)}
                     onMessage={() => setMessaged((ids) => new Set(ids).add(current.id))}
+                    onSettle={() =>
+                      setMessaged((ids) => new Set([...ids].filter((id) => id !== current.id)))
+                    }
                     {...(open && onOpenInChanges ? { onOpenInChanges } : {})}
                   />
                 </div>
@@ -263,6 +266,7 @@ function Row({
   agentName,
   sessionId,
   onMessage,
+  onSettle,
   onOpenInChanges,
 }: {
   chats: Thread[];
@@ -276,6 +280,8 @@ function Row({
   agentName: string | undefined;
   sessionId: string;
   onMessage: () => void;
+  /** Called when the owner resolved, accepted or read the entry. */
+  onSettle: () => void;
   onOpenInChanges?: (prUrl: string, threadId: string) => void;
 }) {
   const [reopen, setReopen] = useState(false);
@@ -335,7 +341,9 @@ function Row({
   const decide = async (choice: 'accept' | 'reopen' | 'resolve' | 'read') => {
     const success = await requestAction.run(async () => {
       if (choice === 'resolve' && thread) {
-        const askedAt = item.waiting.find((pending) => pending.threadId === thread.id)?.askedAt;
+        const askedAt = openEntries(item).find(
+          (pending) => pending.threadId === thread.id,
+        )?.askedAt;
         await request('git.resolve', {
           key: item.key,
           threadId: thread.id,
@@ -347,7 +355,9 @@ function Row({
       else if ((choice === 'accept' || choice === 'reopen') && auto)
         await request('git.reviewFix', { key: item.key, id: auto.id, reopen: choice === 'reopen' });
     });
-    if (success) setReopen(false);
+    if (!success) return;
+    setReopen(false);
+    if (choice !== 'reopen') onSettle();
   };
   const path = thread?.path ?? '';
   const review = entry.kind === 'review' ? entry.review : null;
@@ -356,6 +366,7 @@ function Row({
   const body = review?.body ?? (messages[0] ? commentBody(messages[0]) : '');
   const preview = previewText(body) || entryHeading(entry);
   const waiting = !!entry.waitingId;
+  const withAgent = entry.withAgent ? `Waiting for ${agent}` : null;
   const action =
     auto && !waiting
       ? 'Review fix'
@@ -399,7 +410,7 @@ function Row({
                 ? 'Auto-fixed'
                 : waiting
                   ? 'Needs you'
-                  : count + (count === 1 ? ' message' : ' messages')}
+                  : (withAgent ?? count + (count === 1 ? ' message' : ' messages'))}
             </span>
           ) : (
             <>
@@ -431,9 +442,11 @@ function Row({
               <span className={styles.action}>
                 {auto && !waiting && <b>Auto-fixed</b>}
                 {waiting && <b>Needs you</b>}
+                {withAgent && expanded && <span>{withAgent}</span>}
                 {expanded
                   ? 'Collapse'
-                  : action || (thread ? (thread.resolved ? 'Resolved' : 'Open') : '')}
+                  : (withAgent ?? action) ||
+                    (thread ? (thread.resolved ? 'Resolved' : 'Open') : '')}
               </span>
             </>
           )}
@@ -600,6 +613,7 @@ function Row({
                 question={entry.question}
                 waitingId={entry.waitingId}
                 onMessage={onMessage}
+                onSettle={onSettle}
                 embedded={{ agent, active: visible && expanded && privateChat }}
               />
             </div>

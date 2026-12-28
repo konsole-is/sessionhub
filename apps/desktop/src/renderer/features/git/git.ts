@@ -1,4 +1,4 @@
-import type { HostItem, HostState } from '@sessionhub/protocol';
+import type { HostItem, HostState, WaitingEntry } from '@sessionhub/protocol';
 import type { ConversationFilter } from './conversation.ts';
 
 export type GitFilter = 'all' | 'waiting' | 'autoFixed' | 'pr' | 'issue';
@@ -129,13 +129,18 @@ export const itemTabLabels: Record<ItemTab, string> = {
   pulls: 'Pull requests',
 };
 
+/** What waits for the owner on an item, and the discussions in which a session owes an answer. */
+export function openEntries(item: HostItem): WaitingEntry[] {
+  return [...item.waiting, ...(item.withAgent ?? [])];
+}
+
 /** The tabs of an item. Conflicts stays available while its discussion is open. */
 export function itemTabs(item: HostItem): ItemTab[] {
   if (item.kind === 'issue') return ['summary', 'conversation', 'pulls'];
   const tabs: ItemTab[] = ['summary', 'conversation'];
   if (
     item.pullRequest?.mergeable === 'conflicting' ||
-    item.waiting.some((entry) => entry.kind === 'conflict' && entry.discussion)
+    openEntries(item).some((entry) => entry.kind === 'conflict' && entry.discussion)
   )
     tabs.push('conflicts');
   tabs.push('commits', 'checks');
