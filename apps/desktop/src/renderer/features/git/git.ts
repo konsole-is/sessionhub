@@ -1,4 +1,11 @@
-import type { AutoFixedEntry, HostItem, HostState, WaitingEntry } from '@sessionhub/protocol';
+import type {
+  AutoFixedEntry,
+  HostItem,
+  HostState,
+  Session,
+  WaitingEntry,
+} from '@sessionhub/protocol';
+import { isLive } from '../../../shared/session-state.ts';
 import type { ConversationFilter } from './conversation.ts';
 
 export type GitFilter = 'all' | 'waiting' | 'autoFixed' | 'pr' | 'issue';
@@ -65,6 +72,22 @@ export function sessionGroups(
   const own = groups.get(sessionId);
   groups.delete(sessionId);
   return [...(own ? [own] : []), ...groups.values()];
+}
+
+/**
+ * The items that signal on the Git tab of the session `sessionId`. A child session that is
+ * live signals its own items, so the tab counts them only after the child ended or was archived.
+ */
+export function signalingItems(
+  items: HostItem[],
+  sessionId: string,
+  sessions: Pick<Session, 'id' | 'state'>[],
+): HostItem[] {
+  const live = new Set(sessions.filter(isLive).map((session) => session.id));
+  return items.filter((item) => {
+    const source = sourceSession(item, sessionId);
+    return source === sessionId || !live.has(source);
+  });
 }
 
 /** How many entries wait for the owner on all the items. */
