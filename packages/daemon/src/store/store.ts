@@ -201,7 +201,10 @@ export interface ReviewRecord {
    * it is the tip of the base branch at that review.
    */
   reviewedBase: string | null;
-  /** The id on the host of the last review that Submit sent, or null for none. */
+  /**
+   * The id on the host of the last review that Submit sent, or null once a read of the host
+   * listed it. It is also null for a review of only replies, which no read lists.
+   */
   sentReview: string | null;
   state: PullRequestStatus['state'];
   isOwn: boolean;
