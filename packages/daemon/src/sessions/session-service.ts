@@ -1216,6 +1216,8 @@ export class SessionService {
     });
     const scans = await Promise.allSettled(remaining.map(({ scan }) => scan()));
     await this.detectWrappedGemini(this.remainingPrograms.keys());
+    for (const exit of this.geminiExits.values()) exit.close();
+    this.geminiExits.clear();
     await this.host.killAll();
     await Promise.all(
       remaining.map(async ({ id, family, scan }, index) => {
@@ -3809,9 +3811,9 @@ export class SessionService {
           rejectControlCharacters(resolve(this.shellStateDir), 'runtime folder');
           const exit = watchGeminiExit(this.shellStateDir, record.id, () => {
             this.gemini.detach(record.id);
+            if (this.stopping) return;
             if (
               this.agentTerminal(record.sessionId)?.id === record.id &&
-              !this.stopping &&
               !this.isStopping(record.sessionId)
             )
               this.detachGemini(record.sessionId);

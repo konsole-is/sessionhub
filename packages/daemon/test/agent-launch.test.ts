@@ -16,6 +16,7 @@ import {
   type Config,
   type Notifications,
 } from '@sessionhub/protocol';
+import * as geminiExit from '../src/agents/gemini-exit.ts';
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
@@ -1134,6 +1135,30 @@ describe('starting agents and typing to them', () => {
           state: 'idle',
           geminiUnconfirmed: true,
         });
+      });
+
+      it('closes Gemini exit watchers before killing terminals and ignores a late exit', async ({
+        onTestFinished,
+      }) => {
+        await useGemini();
+        const watch = vi.spyOn(geminiExit, 'watchGeminiExit');
+        onTestFinished(() => watch.mockRestore());
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await launchArgs(id);
+        const [dir, terminalId, lateExit] = watch.mock.calls[0]!;
+        const marker = join(dir, terminalId + '.agy');
+        expect(existsSync(marker)).toBe(true);
+
+        const killAll = daemon.host.killAll.bind(daemon.host);
+        let markerAtKill: boolean | undefined;
+        vi.spyOn(daemon.host, 'killAll').mockImplementation(() => {
+          markerAtKill = existsSync(marker);
+          return killAll();
+        });
+        client.close();
+        await daemon.stop();
+        expect.soft(markerAtKill).toBe(false);
+        expect(lateExit).not.toThrow();
       });
 
       const failedGeminiReconnect = async () => {
