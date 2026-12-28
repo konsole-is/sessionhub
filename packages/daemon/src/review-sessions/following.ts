@@ -1,5 +1,6 @@
 import type { ConcernFix, HostReviewThread, ReviewOutcome } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
+import type { ConcernMark } from './concerns.ts';
 import { shownAt } from './new-comments.ts';
 
 const MINUTE = 60_000;
@@ -24,7 +25,7 @@ export interface Heard {
   baseRefName: string;
   /** The threads of the owner that someone answered or resolved, by id. */
   threads: Record<string, ThreadState>;
-  /** The id of the newest comment of the owner in each of their threads, by the id of the thread. */
+  /** The `ownKey` of each thread of the owner, by the id of the thread. */
   own: Record<string, string>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
   comments: string[];
@@ -42,7 +43,7 @@ export interface ConcernAssessment extends ThreadState {
   suggestedReply?: string;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
-  /** The newest comment of the owner that the agent knew. */
+  /** The `ownKey` that the agent knew. */
   own: string | null;
   /** `Following.code` then. */
   code: string;
@@ -133,6 +134,16 @@ export const commentKey = ({ id, editedAt }: { id: string; editedAt?: number | n
 /** The id of the comment that `commentKey` made `key` from. */
 export const keyedComment = (key: string) => key.slice(0, key.lastIndexOf('@'));
 
+/** The key of the newest comment of the owner `viewer` in `thread`, or null. */
+export function ownKey(thread: HostReviewThread, viewer: string): string | null {
+  const own = lastOwn(thread, viewer);
+  return own && commentKey(own);
+}
+
+/** Whether `now` is the key of the same comment as `before`, after an edit. */
+export const isRewritten = (before: string | null, now: string | null) =>
+  before !== null && now !== null && before !== now && keyedComment(before) === keyedComment(now);
+
 export const stateOfThread = (thread: HostReviewThread, viewer: string): ThreadState => ({
   replies: byOthers(thread, viewer).map(commentKey),
   resolved: thread.resolved,
@@ -147,8 +158,14 @@ export const sameState = (a: ThreadState, b: ThreadState) =>
 
 /** Whether `found` is about `thread` as it is now, for the owner `viewer`. */
 export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
-  sameState(found, stateOfThread(thread, viewer)) &&
-  found.own === (lastOwn(thread, viewer)?.id ?? null);
+  sameState(found, stateOfThread(thread, viewer)) && found.own === ownKey(thread, viewer);
+
+/** Whether nobody but the owner changed `thread` since the decision `mark`. */
+export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boolean {
+  if (!byOthers(thread, viewer).every(({ id }) => mark.known.includes(id))) return false;
+  if (mark.group === 'settled') return !mark.resolved || thread.resolved;
+  return mark.resolved === thread.resolved;
+}
 
 /** Whether the agent assesses each change of the pull request: from the owner's first review on. */
 export const isFollowed = ({ reviewedHead, endedAt }: ReviewRecord) =>
@@ -178,7 +195,8 @@ export function authorDone(
   if ((readyAt ?? 0) > last || following.assessment?.authorDone) return true;
   if (viewer === null || now - following.headAt < QUIET_MS) return false;
   return threads.every((thread) => {
-    if (thread.resolved || concernMarks[thread.id]?.group === 'settled') return true;
+    const mark = concernMarks[thread.id];
+    if (thread.resolved || (mark?.group === 'settled' && holds(mark, thread, viewer))) return true;
     const found = following.concerns[thread.id];
     if (found?.decision === 'settled' && isAbout(found, thread, viewer)) return true;
     return isAnswered(thread, viewer);

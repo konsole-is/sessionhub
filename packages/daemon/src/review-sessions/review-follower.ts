@@ -408,15 +408,13 @@ const placeOf = ({ path, line, originalLine }: HostReviewThread) => {
 /** The concern in `thread` for the message: its first comment, and what came after it. */
 function followed(thread: HostReviewThread, review: ReviewRecord): FollowedConcern {
   const comments = published(thread).filter(({ author }) => !author.bot);
-  // The start and the newest ones say what a long thread is about.
-  const shown = comments.length > 6 ? [comments[0]!, ...comments.slice(-5)] : comments;
   const { resolved, resolvedBy } = thread;
   return {
     id: thread.id,
     place: placeOf(thread),
     state: resolved ? `resolved${resolvedBy ? ` by ${resolvedBy}` : ''}` : 'not resolved',
     earlier: review.following.concerns[thread.id]?.decision.replace('_', ' ') ?? null,
-    comments: shown.map(({ author, body }) => ({
+    comments: comments.map(({ author, body }) => ({
       author:
         author.login === review.hostData.viewer ? `${author.login} (the owner)` : author.login,
       body,
@@ -444,6 +442,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
       return `${event.by ?? 'Someone'} asked the owner for a review.`;
     default: {
       const thread = hostThreads.find(({ id }) => id === event.threadId)!;
+      if (event.kind === 'rewritten')
+        return `The owner rewrote their comment in the thread ${thread.id} on ${placeOf(thread)}. Your decision was about the earlier text.`;
       const last = byOthers(thread, hostData.viewer!).at(-1);
       const who =
         event.kind === 'resolved'

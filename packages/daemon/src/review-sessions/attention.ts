@@ -5,9 +5,10 @@ import { concernsOf, concernThreads } from './concerns.ts';
 import {
   ASSESS_MS,
   authorDone,
+  awaitsAgent,
   isFollowed,
-  lastOwn,
   lastReviewAt,
+  ownKey,
   stateOfThread,
   type Assessment,
 } from './following.ts';
@@ -49,7 +50,7 @@ function ownerAnswered(review: ReviewRecord, { at, authorAsks }: Assessment): bo
     asked.every(
       (thread) =>
         (concernMarks[thread.id]?.at ?? 0) > at ||
-        lastOwn(thread, viewer)?.id !== following.concerns[thread.id]!.own,
+        ownKey(thread, viewer) !== following.concerns[thread.id]!.own,
     )
   );
 }
@@ -59,25 +60,25 @@ export function adviceOf(review: ReviewRecord, now: number): ReviewAdvice | null
   const { following, isOwn, head, base, baseRefName } = review;
   const { assessment } = following;
   if (!assessment || !isFollowed(review) || assessment.at <= lastReviewAt(review)) return null;
-  const { outcome, reason, at } = assessment;
+  const { outcome, reason, at, authorAsks } = assessment;
   if (outcome === 'wait') return null;
+  const asks = outcome === 'ask_owner' && authorAsks;
+  const isMoved =
+    assessment.head !== head || assessment.base !== base || assessment.baseRefName !== baseRefName;
   if (outcome === 'approve') {
     const { sentReviews } = review.hostData;
     const last = sentReviews.findLast(({ state }) => state !== 'commented');
     const approved = last?.state === 'approved' && last.commitOid === head;
-    const current =
-      assessment.head === head &&
-      assessment.base === base &&
-      assessment.baseRefName === baseRefName &&
-      following.owedSince === null;
-    if (isOwn || approved || !current) return null;
+    if (isOwn || approved || isMoved || following.owedSince !== null) return null;
+    // The owner can open a settled concern again after the assessment.
+    if (concernsOf(review, { now }).some(({ group }) => group !== 'settled')) return null;
+  } else if (isMoved && !asks && (following.owedSince === null || awaitsAgent(following, now))) {
+    return null;
   } else if (outcome === 'ask_owner' && ownerAnswered(review, assessment)) {
     return null;
-  } else if (
-    !(outcome === 'ask_owner' && assessment.authorAsks) &&
-    !authorDone(review, concernThreads(review), now)
-  )
+  } else if (!asks && !authorDone(review, concernThreads(review), now)) {
     return null;
+  }
   return { outcome, reason, at };
 }
 
@@ -102,14 +103,14 @@ export function attentionOf(
     .map(({ id }) => {
       const thread = threads.get(id)!;
       const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
-      const own = lastOwn(thread, hostData.viewer!)?.id;
-      return { key: JSON.stringify([id, own, replies.at(-1), resolved]), thread };
+      const own = ownKey(thread, hostData.viewer!);
+      return { key: JSON.stringify([id, own, replies, resolved]), thread };
     });
   const advice = adviceOf(review, now);
   // The questions on the concerns say it already.
   if (!advice || (advice.outcome === 'ask_owner' && calls.length > 0)) return calls;
   const { outcome } = advice;
-  const about = outcome === 'ask_owner' ? following.heard?.comments.at(-1) : review.head;
+  const about = outcome === 'ask_owner' ? following.heard?.comments : review.head;
   const key = JSON.stringify([
     outcome,
     lastReviewAt(review),

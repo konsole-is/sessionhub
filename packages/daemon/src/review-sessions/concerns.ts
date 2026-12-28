@@ -5,9 +5,12 @@ import {
   authorDone,
   awaitsAgent,
   byOthers,
+  holds,
   isAbout,
   isFollowed,
+  isRewritten,
   newAnswers,
+  ownKey,
   published,
   sameState,
   stateOfThread,
@@ -43,13 +46,6 @@ export const markOf = (
   at: Date.now(),
   code,
 });
-
-/** Whether nobody but the owner changed `thread` since the decision `mark`. */
-function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boolean {
-  if (!byOthers(thread, viewer).every(({ id }) => mark.known.includes(id))) return false;
-  if (mark.group === 'settled') return !mark.resolved || thread.resolved;
-  return mark.resolved === thread.resolved;
-}
 
 /** The group of `thread` by its comments, its state on the host and the last decision `mark`. */
 function plainGroup(
@@ -156,7 +152,9 @@ export function concernsOf(
       decided && !newer
         ? decided.code !== following.code
         : found
-          ? !sameThread || found.code !== following.code
+          ? !sameThread ||
+            found.code !== following.code ||
+            isRewritten(found.own, ownKey(thread, viewer))
           : state.replies.length > 0 ||
             thread.resolved ||
             following.code !== following.reviewedCode;

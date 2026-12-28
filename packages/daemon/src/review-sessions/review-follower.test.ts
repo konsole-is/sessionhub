@@ -34,7 +34,7 @@ describe('following a pull request after the review of the owner', manyGitComman
     id,
     body,
     createdAt: new Date((clock += 1000)).toISOString(),
-    lastEditedAt: null,
+    lastEditedAt: null as string | null,
     author: { login, __typename: 'User' },
   });
   type Comment = ReturnType<typeof comment>;
@@ -148,6 +148,33 @@ describe('following a pull request after the review of the owner', manyGitComman
       for (const value of [head, base, baseRefName]) expect(text).toContain(value);
       expect(text).not.toContain('git checkout');
       expect(text).toMatch(/The owner's instructions:\nBe strict\.$/);
+    });
+
+    it('has each comment of a long thread, and comes again when one in the middle changes', async () => {
+      const q = asked();
+      const talk = Array.from({ length: 9 }, (_, index) => comment(`a${index}`, author));
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, ...talk])]);
+      for (const { body } of talk) expect(sends()[0]).toContain(body);
+      await assess({ concerns: [decide('T_1')] });
+      const changed = { ...talk[2]!, body: 'It was wrong.', lastEditedAt: talk[8]!.createdAt };
+      await poll([thread('T_1', [q, ...talk.with(2, changed)])]);
+      expect(sends()[1]).toContain(`${author}: It was wrong.`);
+    });
+
+    it('comes again when the owner rewrites what the agent assessed', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      await assess({ concerns: [decide('T_1')] });
+      const rewritten = { ...q, body: 'Make it upper case.', lastEditedAt: a.createdAt };
+      await poll([thread('T_1', [rewritten, a])]);
+      expect(sends()[1]).toContain('The owner rewrote their comment in the thread T_1');
+      expect(sends()[1]).toContain('Make it upper case.');
+      await assess({ concerns: [decide('T_1')] });
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'agent' }]);
+      await poll([thread('T_1', [rewritten, a])]);
+      expect(sends()).toHaveLength(2);
     });
 
     it('collects what happens during an assessment for the next message', async () => {
