@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { HostReviewThread } from '@sessionhub/protocol';
+import type { HostReview, HostReviewThread } from '@sessionhub/protocol';
 import { memoryStore, reviewRecord as baseRecord, sessionRecord } from '../../test/helpers.ts';
 import { openDatabase } from './db.ts';
 import { Store, type ReviewRecord } from './store.ts';
@@ -261,6 +261,48 @@ describe('the migration of the heads of private threads', () => {
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
+});
+
+it('takes the newest listed review as the covered one of a reviewed record from before that field', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
+  try {
+    const file = join(folder, 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
+      user_version: number;
+    };
+    const lists = { listed: ['R_1', 'R_2'], empty: [], unsent: ['R_1'] };
+    for (const [sessionId, ids] of Object.entries(lists)) {
+      old.insertSession(sessionRecord({ id: sessionId }));
+      const sentReviews = ids.map((id): HostReview => ({
+        id,
+        author: { login: 'owner', bot: false },
+        state: 'commented',
+        body: '',
+        submittedAt: 1,
+        commitOid: head,
+      }));
+      const { hostData } = reviewRecord();
+      old.insertReview(
+        reviewRecord({
+          sessionId,
+          reviewedHead: sessionId === 'unsent' ? null : head,
+          hostData: { ...hostData, sentReviews },
+        }),
+      );
+    }
+    old.db.exec(
+      `ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
+       PRAGMA user_version = ${version - 1};`,
+    );
+    old.db.close();
+    const upgraded = new Store(openDatabase(file));
+    const covered = Object.keys(lists).map((id) => upgraded.review(id)!.coveredReview);
+    expect(covered).toEqual(['R_2', null, null]);
+    upgraded.db.close();
+  } finally {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 it('keeps only pending questions as open discussions across an upgrade and restart', () => {
