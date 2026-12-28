@@ -190,6 +190,7 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(sends()).toHaveLength(1);
       expect(sends()[0]).toContain(`git checkout --detach ${head.headRefOid}`);
       expect(sends()[0]).toContain('explain_changes');
+      expect(sends()[0]).toContain('read_explanations');
       await assess({ concerns: [decide('T_1', { decision: 'waiting' })] });
       const next = { headRefOid: push({ 'changed.txt': 'one\ntwo\nthree\n' }) };
       await poll([thread('T_1', [q, comment('a', author)])], next);
