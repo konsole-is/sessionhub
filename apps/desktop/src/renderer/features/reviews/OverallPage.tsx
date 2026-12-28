@@ -105,6 +105,8 @@ export function OverallPage() {
   const waits = editing?.proposal !== undefined && !!view.proposedReview;
   const newer = view.overall === undefined || !(kept || typed) ? null : view.proposedReview;
   const canWrite = view.overall !== undefined;
+  // An older daemon puts a suggestion into the review when the owner discusses it.
+  const canDiscuss = !suggested || !!view.discards;
   const busy = act.busy || changing;
   const previous = kept?.previous;
   return (
@@ -137,7 +139,7 @@ export function OverallPage() {
             name={suggested ? 'Suggested overall comment' : 'Overall comment in your review'}
             icon="comment"
             state={suggested ? 'suggested' : 'in'}
-            {...(canWrite && shown ? { about: { kind: 'overall' } as const } : {})}
+            {...(canWrite && canDiscuss && shown ? { about: { kind: 'overall' } as const } : {})}
             updated={!!previous}
             error={act.error}
             text={shown?.body ?? ''}
@@ -232,6 +234,11 @@ export function OverallPage() {
       {canWrite && !view.discussions && (
         <p className={styles.dim}>
           This version of the daemon cannot discuss a comment. {restartHint}
+        </p>
+      )}
+      {canWrite && view.discussions && !canDiscuss && (
+        <p className={styles.dim}>
+          This version of the daemon cannot discuss a suggestion. {restartHint}
         </p>
       )}
       {newer && (
