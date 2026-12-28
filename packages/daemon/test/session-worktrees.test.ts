@@ -86,17 +86,33 @@ describe('session worktrees', () => {
       expect(terminal!.cwd).toBe(session.cwd);
     });
 
-    it('warns at the first hook about a main checkout edit made right after the start', async () => {
+    const startWithSlowSnapshot = async (finish: 'read' | 'timeout') => {
       const { reading, release } = await holdMainCheckoutReads();
-      const spawn = vi.spyOn(daemon.host, 'spawn');
+      const spawnShell = daemon.host.spawn.bind(daemon.host);
+      const spawn = vi.spyOn(daemon.host, 'spawn').mockImplementationOnce((options) => {
+        // The Windows shell polls its state file on a timer.
+        vi.useRealTimers();
+        spawnShell(options);
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const start = client.request('sessions.create', { cwd: repo });
       try {
         await Promise.race([reading, start]);
+        await vi.advanceTimersByTimeAsync(FIRST_SNAPSHOT_WAIT_MS - 1);
         expect(spawn).not.toHaveBeenCalled();
+        if (finish === 'timeout') {
+          await vi.advanceTimersByTimeAsync(1);
+          expect(spawn).toHaveBeenCalledTimes(1);
+        }
       } finally {
+        vi.useRealTimers();
         release();
       }
-      const session = await start;
+      return start;
+    };
+
+    it('warns at the first hook about a main checkout edit made right after the start', async () => {
+      const session = await startWithSlowSnapshot('read');
       writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
       const answer = await client.request(
         'hooks.event',
@@ -108,21 +124,7 @@ describe('session worktrees', () => {
     });
 
     it('waits for the first snapshot of the main checkout at most its limit', async () => {
-      const { reading, release } = await holdMainCheckoutReads();
-      const spawn = vi.spyOn(daemon.host, 'spawn');
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const start = client.request('sessions.create', { cwd: repo });
-      try {
-        await Promise.race([reading, start]);
-        await vi.advanceTimersByTimeAsync(FIRST_SNAPSHOT_WAIT_MS - 1);
-        expect(spawn).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(1);
-        expect(spawn).toHaveBeenCalledTimes(1);
-      } finally {
-        vi.useRealTimers();
-        release();
-        await start;
-      }
+      await startWithSlowSnapshot('timeout');
     });
 
     it('starts in the main checkout when inMainCheckout is set', async () => {
