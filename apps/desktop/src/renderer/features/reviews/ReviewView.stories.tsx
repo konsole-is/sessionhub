@@ -98,6 +98,22 @@ type Story = StoryObj<typeof meta>;
 /** Drafts, a proposal, a thread on GitHub and a private answer under their lines. */
 export const WithComments: Story = {};
 
+/** A file renamed since the last review. The change has its old path too, but the button counts 1. */
+export const RenamedSinceReview: Story = {
+  parameters: {
+    bridge: bridgeFor(
+      reviewView({
+        workspace: workspace({
+          diff: [diffFile(), diffFile({ path: 'clock.go', oldPath: 'time.go', status: 'renamed' })],
+          changes: [change([changeFile(), changeFile({ path: 'clock.go' })])],
+        }),
+        reviewedHead: 'aaaa000',
+        changedSinceReview: ['time.go', 'clock.go'],
+      }),
+    ),
+  },
+};
+
 /** The first look: no comments yet, and no earlier review. */
 export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
 
