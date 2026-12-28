@@ -1,5 +1,5 @@
 import type { ReviewRecord } from '../store/store.ts';
-import { concernsOf, concernThreads } from './concerns.ts';
+import { concernsOf, concernThreads, ownInConcerns } from './concerns.ts';
 import {
   approvalCounts,
   authorComments,
@@ -7,11 +7,11 @@ import {
   keyedComment,
   lastReviewAt,
   NO_ANSWER,
-  requestedAt,
   sameState,
   stateOfThread,
   type Heard,
 } from './following.ts';
+import { shownAt } from './new-comments.ts';
 import { openPoints, ownerComments, pointKey, pointsOf, unreadComments } from './points.ts';
 
 /** Something on the pull request that the agent must assess. */
@@ -60,8 +60,9 @@ export function heardOf(review: ReviewRecord): Heard {
     base,
     baseRefName,
     threads: Object.fromEntries(states.filter(([, state]) => !sameState(state, NO_ANSWER))),
+    own: ownInConcerns(review),
     comments: authorComments(review).map(commentKey),
-    own: ownerComments(review).map(({ key }) => key),
+    ownComments: ownerComments(review).map(({ key }) => key),
     points: openPoints(review)
       .filter(({ changedAt }) => changedAt !== null)
       .map(pointKey),
@@ -72,27 +73,49 @@ export function heardOf(review: ReviewRecord): Heard {
 }
 
 /**
+ * What the agent knows about `review` before the first message: all from before the last review,
+ * and nothing that the owner wrote on the whole pull request.
+ */
+export function heardAtReview(review: ReviewRecord): Heard {
+  const now = heardOf(review);
+  const { comments, reviews, sentReviews, reviewRequest } = review.hostData;
+  const at = lastReviewAt(review);
+  const later = [
+    ...comments.filter((comment) => shownAt(comment) > at),
+    ...reviews.filter(({ submittedAt }) => submittedAt > at),
+  ].map(commentKey);
+  const last = sentReviews.find(({ submittedAt }) => submittedAt === at);
+  return {
+    ...now,
+    head: review.reviewedHead ?? now.head,
+    threads: {},
+    comments: now.comments.filter((key) => !later.includes(key)),
+    ownComments: [],
+    points: [],
+    settled: null,
+    dismissed: now.dismissed.filter((id) => id !== last?.id),
+    request: reviewRequest && reviewRequest.at > at ? null : now.request,
+  };
+}
+
+/**
  * What changed for the agent since it heard `before`. Null in place of `before` starts to follow
- * the pull request: there is one event when someone answered already, when the owner wrote a
- * comment on the whole pull request, when the commit of the review is not the pinned head, or when
- * the author requested a review after it.
+ * the pull request: the events are the ones since the owner's last review, and each comment of the
+ * owner that the agent did not go through, after one that says so. That one is also there when the
+ * owner did not review it.
  */
 export function reviewEvents(before: Heard | null, review: ReviewRecord): FollowEvent[] {
+  if (before === null) {
+    const since = reviewEvents(heardAtReview(review), review);
+    const isDue = since.length > 0 || review.reviewedHead === null;
+    return isDue ? [{ kind: 'first' }, ...since] : [];
+  }
   const now = heardOf(review);
   const { assessment } = review.following;
   const isDone =
     approvalCounts(review) ||
     (assessment?.outcome === 'approve' && assessment.at > lastReviewAt(review));
-  const isSettled = now.settled !== null && now.settled !== (before?.settled ?? null) && !isDone;
-  if (before === null) {
-    const isDue =
-      Object.keys(now.threads).length > 0 ||
-      review.reviewedHead !== review.head ||
-      unreadComments(review).length > 0 ||
-      requestedAt(review) !== null ||
-      isSettled;
-    return isDue ? [{ kind: 'first' }] : [];
-  }
+  const isSettled = now.settled !== null && now.settled !== (before.settled ?? null) && !isDone;
   const events: FollowEvent[] = [];
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
   // A push moves the merge base too. Alone, it moves only with the base branch.
@@ -108,19 +131,18 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
       events.push({ kind: 'answered', threadId: id });
     else if (is.replies.some((key) => !was.replies.includes(key)))
       events.push({ kind: 'edited', threadId: id });
-    const mark = review.concernMarks[id];
     const byOwner = is.resolved
       ? resolvedBy === review.hostData.viewer
-      : mark !== undefined && !mark.resolved;
+      : review.concernMarks[id]?.reopened;
     if (was.resolved !== is.resolved && !byOwner)
       events.push({ kind: is.resolved ? 'resolved' : 'reopened', threadId: id });
   }
   for (const key of now.comments)
     if (!before.comments.includes(key)) events.push({ kind: 'comment', id: keyedComment(key) });
-  const { own = [], points = [] } = before;
-  const knownOwn = new Set(own.map(keyedComment));
+  const { ownComments = [], points = [] } = before;
+  const knownOwn = new Set(ownComments.map(keyedComment));
   for (const { id, key } of unreadComments(review))
-    if (!own.includes(key)) events.push({ kind: 'own', id, edited: knownOwn.has(id) });
+    if (!ownComments.includes(key)) events.push({ kind: 'own', id, edited: knownOwn.has(id) });
   for (const key of now.points ?? [])
     if (!points.includes(key)) events.push({ kind: 'point', pointId: keyedComment(key) });
   if (isSettled) events.push({ kind: 'settled' });

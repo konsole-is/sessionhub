@@ -150,6 +150,14 @@ describe('marksAfterRead', () => {
     expect(group(asksAgain, after(before, asksAgain))).toBe('needs_you');
   });
 
+  it('forgets that the owner reopened a thread once it is resolved again', () => {
+    const mark = { ...markOf(thread([asked]), 'owner', 'waiting'), reopened: true as const };
+    const open = thread([asked]);
+    expect(after(open, open, { T1: mark })).toEqual({ T1: mark });
+    const { reopened: _, ...plain } = mark;
+    expect(after(open, thread([asked], byMona), { T1: mark })).toEqual({ T1: plain });
+  });
+
   it('does not count an answer that came in the same read as the resolve', () => {
     const now = thread([asked, answer, comment('owner', 3)], byMona);
     expect(after(thread([asked, answer]), now)).toEqual({});

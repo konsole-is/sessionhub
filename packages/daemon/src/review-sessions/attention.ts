@@ -1,8 +1,8 @@
-import type { ReviewAdvice, ReviewConcern, SessionAlert } from '@sessionhub/protocol';
+import type { HostComment, ReviewAdvice, ReviewConcern, SessionAlert } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, finishReason, type Moment } from './approval.ts';
-import { concernParts, concernsOf, concernThreads } from './concerns.ts';
+import { concernParts, concernsOf, concernThreads, ownInConcerns } from './concerns.ts';
 import {
   ASSESS_MS,
   authorDone,
@@ -11,8 +11,9 @@ import {
   lastReviewAt,
   stateOfThread,
   type Approval,
+  type Assessment,
 } from './following.ts';
-import { newComments, type NewComment } from './new-comments.ts';
+import { newComments, shownAt, type NewComment } from './new-comments.ts';
 import { openPoints } from './points.ts';
 import { dueReminder } from './reminder.ts';
 
@@ -37,6 +38,32 @@ export function awaitsAssessment(comment: NewComment, review: ReviewRecord): boo
   );
 }
 
+/** Whether the owner answered since `assessment` what the agent asked them there. */
+function ownerAnswered(review: ReviewRecord, { at, authorAsks }: Assessment): boolean {
+  const { hostData, following, concernMarks } = review;
+  const { threads, points } = concernParts(review);
+  // A reply about a point answers only that point.
+  const matched = new Set(
+    points.flatMap(({ since }) => since.map((each) => (each.kind === 'comment' ? each.id : ''))),
+  );
+  const isAnswer = (each: HostComment) =>
+    each.author.login === hostData.viewer && shownAt(each) > at && !matched.has(each.id);
+  if (hostData.comments.some(isAnswer)) return true;
+  const open = new Set([...threads, ...points].map(({ id }) => id));
+  const own = ownInConcerns(review);
+  const asked = Object.entries(following.concerns).filter(
+    ([, found]) => found.at === at && found.decision === 'ask_owner',
+  );
+  return (
+    !authorAsks &&
+    asked.length > 0 &&
+    asked.every(
+      ([id, found]) =>
+        !open.has(id) || (concernMarks[id]?.at ?? 0) > at || (own[id] ?? null) !== found.own,
+    )
+  );
+}
+
 /** What the owner must do about the whole pull request, or null while the author has to act. */
 export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
   const { assessment, refused, reminders } = review.following;
@@ -50,6 +77,8 @@ export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | n
     if (wait === 'failed')
       return { outcome, reason: `sessionhub could not approve it: ${refused!.error}`, at };
     if (wait !== 'permission') return null;
+  } else if (outcome === 'ask_owner' && ownerAnswered(review, assessment)) {
+    return null;
   } else if (
     !(outcome === 'ask_owner' && assessment.authorAsks) &&
     (dueReminder(review, moment) !== null ||
@@ -148,7 +177,8 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
         }
       : {
           title: `${label}: ${concerns.length} concerns need you`,
-          body: firstLine(following.assessment!.reason),
+          // A new review of the owner clears the assessment, but not what it says on a concern.
+          body: firstLine(following.assessment?.reason ?? following.concerns[first!.id]!.note),
         }),
   };
 }
