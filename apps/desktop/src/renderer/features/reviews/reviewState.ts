@@ -1,5 +1,6 @@
 import { createContext, use } from 'react';
 import type { ReviewView } from '@sessionhub/protocol';
+import type { KeptTexts } from './keptTexts.ts';
 
 /** What the blocks of a review share: the view, and the comment that is open for editing. */
 export interface ReviewState {
@@ -13,6 +14,8 @@ export interface ReviewState {
   openThreads?: ReadonlySet<string> | undefined;
   /** The ids of the comments that show as new. */
   fresh?: ReadonlySet<string>;
+  /** Absent where a field stays mounted, and so keeps its text itself. */
+  texts?: KeptTexts;
 }
 
 export const ReviewContext = createContext<ReviewState | null>(null);
