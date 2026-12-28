@@ -226,6 +226,13 @@ describe('ChangesView, one folder at a time', () => {
       expect(screen.queryByRole('button', { name: /already in another branch/ })).toBeNull();
     });
 
+    it('say which branch has them, also when no folder has a pull request', async () => {
+      show([inside('part'), whole], { held: false });
+      await waitFor(() => expect(row('whole')).toHaveAttribute('aria-current', 'true'));
+      expect(titles()).toEqual(['No pull request yet', 'No pull request yet']);
+      expect(document.querySelector('[title="/work/part"]')).toHaveTextContent('in whole');
+    });
+
     it('come before a merged pull request, also when it is the only one', async () => {
       const merged = folder('merged', 9, {}, 'merged');
       show([merged, inside('part'), inside('piece'), whole], { held: false });
@@ -233,14 +240,14 @@ describe('ChangesView, one folder at a time', () => {
       expect(titles()).toEqual(['No pull request yet', '2 already in another branch', 'PR merged']);
     });
 
-    it('leave the first place to open work, also without a shared heading', async () => {
+    it('leave the first place to open work, also when another branch landed', async () => {
       const landed = folder('landed', 0, {
         pullRequest: null,
         isGit: true,
         changes: [{ ...change([changeFile({ path: 'landed.go' })]), kind: 'landed' }],
       });
       const { arrive } = show([landed, inside('part'), whole]);
-      await screen.findByRole('button', { name: /^part/ });
+      await waitFor(() => expect(titles()).toHaveLength(3));
       await arrive('landed');
       await arrive('part');
       expect(document.querySelector('[aria-current]')).toBeNull();

@@ -52,6 +52,6 @@ export const underClosedHeadings = (workspaces: Workspace[]) => [
   ...underFinishedHeading(workspaces),
 ];
 
-/** Whether each folder has a heading: one has a pull request, or several are in other branches. */
+/** Whether each folder has a heading: one has a pull request, or one is in another branch. */
 export const hasHeadings = (workspaces: Workspace[]) =>
-  hasPullRequests(workspaces) || underContainedHeading(workspaces).length > 0;
+  hasPullRequests(workspaces) || workspaces.some(({ containedIn }) => !!containedIn);
