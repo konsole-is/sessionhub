@@ -168,9 +168,11 @@ export function concernsOf(
     const mark = concernMarks[concern.id];
     const decided = mark && isCurrent(mark) ? mark : null;
     if (decided?.group === 'settled') return { ...concern, group: 'settled', settledBy: 'you' };
-    if (closed && answered && !decided) return { ...concern, group: 'settled', settledBy: 'you' };
     const found = following.concerns[concern.id];
     const unchanged = found !== undefined && sameState(found, state);
+    const byAgent = unchanged && found.decision === 'settled';
+    if (closed && answered && !decided && !byAgent)
+      return { ...concern, group: 'settled', settledBy: 'you' };
     const newer = !decided || (found?.at ?? 0) >= decided.at ? found : undefined;
     const isDue =
       decided && !newer

@@ -4,6 +4,7 @@ import { Badge } from '../../components/Badge.tsx';
 import conversation from '../git/Conversation.module.css';
 import git from '../git/Git.module.css';
 import { useRestartHint } from '../restart/hint.ts';
+import { ApprovalRows } from './Approval.tsx';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
 import { Advice } from './Finding.tsx';
 import { ThreadTalk, useDecisions } from './HostThread.tsx';
@@ -132,8 +133,28 @@ export function ConcernItemRow({
   return <PointCard concern={item.concern} point={item.point} {...props} />;
 }
 
-/** Every concern of the owner, with whose turn it is. */
-export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: OpenFile }) {
+/** What the approval waits on, and every concern of the owner, with whose turn it is. */
+export function ConcernsPage({
+  rows,
+  onOpenFile,
+  onWrite,
+}: {
+  rows: Rows;
+  onOpenFile: OpenFile;
+  /** Opens the review in progress. */
+  onWrite: () => void;
+}) {
+  const { view } = useReviewState();
+  return (
+    <>
+      <Advice view={view} onWrite={onWrite} />
+      <ApprovalRows />
+      <ConcernList rows={rows} onOpenFile={onOpenFile} />
+    </>
+  );
+}
+
+function ConcernList({ rows, onOpenFile }: { rows: Rows; onOpenFile: OpenFile }) {
   const { view } = useReviewState();
   const restartHint = useRestartHint();
   const [chosen, setChosen] = useState<ConcernGroup | 'all'>('all');
@@ -161,7 +182,6 @@ export function ConcernsPage({ rows, onOpenFile }: { rows: Rows; onOpenFile: Ope
     );
   return (
     <div className={conversation.conversation}>
-      <Advice view={view} />
       <div className={conversation.bar}>
         <div className={git.filters} role="radiogroup" aria-label="Show concerns">
           {(['all', ...groups] as const).map((id) => (

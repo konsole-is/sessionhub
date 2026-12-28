@@ -3,7 +3,7 @@ import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { adviceName, linesText } from './review.ts';
+import { adviceName, isUnsent, linesText } from './review.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import styles from './Concerns.module.css';
 
@@ -73,13 +73,57 @@ export function SuggestedReply({
 }
 
 /** What the owner must do about the whole pull request, with the reason of the agent. */
-export function Advice({ view }: { view: ReviewView }) {
+export function Advice({
+  view,
+  onWrite,
+}: {
+  view: ReviewView;
+  /** Shows the review in progress. */
+  onWrite: () => void;
+}) {
+  const action = useAction();
   if (!view.advice) return null;
   const { outcome, reason } = view.advice;
+  const { sessionId, head, base } = view;
+  const canApprove = outcome === 'approve' || outcome === 'ask_owner';
   return (
     <section className={styles.advice} aria-label={adviceName[outcome]} data-part>
       <b>{adviceName[outcome]}</b>
       <p className={styles.wrap}>{reason}</p>
+      {outcome !== 'review_again' && isUnsent(view) ? (
+        <div className={styles.adviceActions}>
+          <Button size="sm" onClick={onWrite}>
+            Continue your review
+          </Button>
+        </div>
+      ) : (
+        canApprove && (
+          <div className={styles.adviceActions}>
+            <Button
+              size="sm"
+              variant="primary"
+              aria-disabled={action.busy}
+              onClick={() => {
+                if (action.busy) return;
+                void action.run(() =>
+                  request('reviews.submit', {
+                    sessionId,
+                    event: 'approve',
+                    body: '',
+                    head,
+                    base,
+                    overall: null,
+                    comments: [],
+                  }),
+                );
+              }}
+            >
+              Approve
+            </Button>
+          </div>
+        )
+      )}
+      <ErrorText error={action.error} />
     </section>
   );
 }

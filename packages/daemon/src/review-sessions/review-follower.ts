@@ -13,8 +13,15 @@ import {
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
+import type { Moment } from './approval.ts';
 import { matchesOf, readComments, type FindingInput } from './assessed-points.ts';
-import { adviceOf, attentionAlert, attentionOf, commentsForOwner } from './attention.ts';
+import {
+  adviceOf,
+  approvedAlert,
+  attentionAlert,
+  attentionOf,
+  commentsForOwner,
+} from './attention.ts';
 import { concernsOf, concernThreads } from './concerns.ts';
 import {
   ASSESS_MS,
@@ -91,7 +98,7 @@ export class ReviewFollower {
 
   /**
    * Tells the agent of the session `sessionId` what changed since the last message. Before the
-   * owner's first review, that is only a new head. When the agent does not take the message, a
+   * owner's first review, that is only a new head, unless they allow an approval without it. When the agent does not take the message, a
    * later call tries again. Resolves when the message is out, which can take long.
    */
   async tell(sessionId: string): Promise<void> {
@@ -191,6 +198,8 @@ export class ReviewFollower {
         base,
         newHead: head !== notifiedHead,
         sameChanges: changed?.size === 0,
+        reviewed: review.reviewedHead !== null,
+        approved: following.approvals.at(-1)?.head ?? null,
         concerns: openConcerns(review).map((concern) => followed(concern, review)),
         toRead: unreadComments(review).map((comment) => toRead(comment, review)),
         comments: authorComments(review)
@@ -212,13 +221,13 @@ export class ReviewFollower {
     return reviews.inTurn(sessionId, async () => {
       const review = store.review(sessionId);
       if (!review) throw new RpcError('This tool works only in a review session.', 'invalid');
-      if (review.reviewedHead === null)
-        throw new RpcError('The owner did not submit a review yet.', 'invalid');
       if (review.endedAt !== null)
         throw new RpcError(
           `The pull request is ${review.state}, so nothing is left to do.`,
           'invalid',
         );
+      if (!isFollowed(review))
+        throw new RpcError('The owner did not submit a review yet.', 'invalid');
       const { head, base, baseRefName, following } = review;
       if (input.head !== head || input.base !== base || input.base_branch !== baseRefName)
         throw new RpcError(
@@ -330,19 +339,19 @@ export class ReviewFollower {
   }
 
   /**
-   * Notifies the owner of what needs them and what no notification covered yet: the concerns and
-   * the advice of the agent, and the comments that the agent did not assess in time. While
+   * Notifies the owner of what no notification covered yet: the concerns and the advice of the
+   * agent, an approval by sessionhub, and the comments that the agent did not assess in time. While
    * notifications are off, it only records them, so none arrives late.
    */
   announce(sessionId: string): void {
-    const { store, sessions } = this.deps;
+    const { store } = this.deps;
     const review = store.review(sessionId);
     if (!review || store.getSession(sessionId)?.state === 'archived') return;
-    const now = Date.now();
-    const agentRuns = sessions.agentRunning(sessionId);
+    const moment = this.deps.reviews.momentOf(sessionId);
+    const { now } = moment;
     const { following } = review;
     const covered = new Set(review.notifiedComments);
-    const forOwner = new Set(commentsForOwner(review, { agentRuns, now }).map(({ id }) => id));
+    const forOwner = new Set(commentsForOwner(review, moment).map(({ id }) => id));
     const held: Record<string, number> = {};
     const due = [];
     const done: string[] = [];
@@ -353,11 +362,15 @@ export class ReviewFollower {
       else if (!following.handled.includes(id)) held[id] = following.held[id] ?? now;
       if (!(id in held)) done.push(id);
     }
-    const calls = attentionOf(review, { agentRuns, now });
+    const calls = attentionOf(review, moment);
     const newCalls = calls.filter(({ key }) => !following.notified.includes(key));
+    const approved = following.approvals.filter(
+      ({ reviewId }) => reviewId !== null && !following.notified.includes(reviewId),
+    );
     const changed =
       done.length > 0 ||
       newCalls.length > 0 ||
+      approved.length > 0 ||
       JSON.stringify(held) !== JSON.stringify(following.held);
     if (changed)
       store.updateReview(sessionId, {
@@ -365,24 +378,28 @@ export class ReviewFollower {
         following: {
           ...following,
           held,
-          notified: [...following.notified, ...newCalls.map(({ key }) => key)],
+          notified: [
+            ...following.notified,
+            ...newCalls.map(({ key }) => key),
+            ...approved.map(({ reviewId }) => reviewId!),
+          ],
         },
       });
-    const alerts = [attentionAlert(review, newCalls), commentAlert(review, due)];
+    const alerts = [
+      ...approved.map((approval) => approvedAlert(review, approval)),
+      attentionAlert(review, newCalls),
+      commentAlert(review, due),
+    ];
     if (this.deps.config().reviews.notifications.enabled)
       for (const alert of alerts) if (alert) this.deps.alert(alert);
-    this.showTime(review, agentRuns, now);
+    this.showTime(review, moment);
   }
 
   /** Tells the apps when only the time changed what they show, such as the end of a wait. */
-  private showTime(review: ReviewRecord, agentRuns: boolean, now: number): void {
+  private showTime(review: ReviewRecord, moment: Moment): void {
     const shows = JSON.stringify([
-      concernsOf(review, { agentRuns, now }).map(({ id, group, checking }) => [
-        id,
-        group,
-        checking,
-      ]),
-      adviceOf(review, now)?.at,
+      concernsOf(review, moment).map(({ id, group, checking }) => [id, group, checking]),
+      adviceOf(review, moment)?.at,
     ]);
     const before = this.shown.get(review.sessionId);
     this.shown.set(review.sessionId, shows);
@@ -526,6 +543,7 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
   const { hostThreads, hostData, author, reviewedHead } = review;
   switch (event.kind) {
     case 'first':
+      if (reviewedHead === null) return 'The owner lets you approve it when you find nothing.';
       return `This is the first message about it. The owner reviewed the commit ${reviewedHead}.`;
     case 'head':
       return `New commits arrived: the head moved from ${event.from} to ${event.to}.`;
@@ -539,6 +557,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
       return `The owner ${event.edited ? 'edited the comment' : 'wrote the comment'} ${event.id} on the whole pull request.`;
     case 'point':
       return `The owner changed the concern ${event.pointId}: look at it again.`;
+    case 'settled':
+      return 'The owner settled or removed the last open concern.';
     case 'dismissed':
       return 'The review of the owner was dismissed, so it does not count any more.';
     case 'request':

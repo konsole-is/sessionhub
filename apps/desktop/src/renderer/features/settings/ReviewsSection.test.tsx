@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_FOLLOW_INSTRUCTIONS } from '@sessionhub/protocol';
+import { DEFAULT_FOLLOW_INSTRUCTIONS, defaultConfig } from '@sessionhub/protocol';
 import { openSettings } from './settingsTestSetup.tsx';
 
 const field = () => screen.getByRole('textbox', { name: 'Your instructions' });
@@ -53,8 +53,24 @@ describe('After you submit', () => {
     expect(saved().reviews.follow.instructions).toBe('Ask me about each change of the API.');
   });
 
+  it('saves who approves, for Submit and for a new review', async () => {
+    const { user, saved } = await openSettings('reviews');
+    const submit = screen.getByRole('switch', { name: 'Approve when my concerns are settled' });
+    const start = screen.getByRole('switch', {
+      name: 'Approve a new review if the agent finds nothing',
+    });
+    expect(submit).toBeChecked();
+    expect(start).not.toBeChecked();
+    await user.click(submit);
+    expect(saved().reviews.follow).toMatchObject({ approve: false, approveWithoutReview: false });
+    await user.click(start);
+    expect(saved().reviews.follow).toMatchObject({ approveWithoutReview: true });
+  });
+
   it('goes back to the default', async () => {
-    const { user, saved } = await openSettings('reviews', { follow: { instructions: 'Short.' } });
+    const { user, saved } = await openSettings('reviews', {
+      follow: { ...defaultConfig().reviews.follow, instructions: 'Short.' },
+    });
     await user.click(
       screen.getByRole('button', {
         name: 'Reset your instructions after a review to the default',

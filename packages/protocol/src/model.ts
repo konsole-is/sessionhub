@@ -1116,7 +1116,18 @@ export interface SessionReview {
   author: string;
   /** How the pull request ended. Absent while it is open. */
   ended?: 'merged' | 'closed';
+  /**
+   * Whose turn it is in a review that sessionhub follows. Absent while the session needs the
+   * owner, and before the first review.
+   */
+  turn?: ReviewTurn;
 }
+
+/**
+ * `agent` has to look at a change, `stopped` is the same while the agent does not run, `author`
+ * must act, and `approved` leaves nothing to do.
+ */
+export type ReviewTurn = 'agent' | 'stopped' | 'author' | 'approved';
 
 /**
  * Where a comment of a review is: `proposed` waits for the owner to accept it, `draft` goes out
@@ -1236,6 +1247,62 @@ export interface ReviewView {
    * do, and before the author is done. A daemon before 0.13 omits it.
    */
   advice?: ReviewAdvice | null;
+  /** The approval that sessionhub can send. An older daemon leaves it out. */
+  approval?: ReviewApproval;
+}
+
+/**
+ * What sessionhub can do on the host on its own in a review: nothing with `ask`, and approve and
+ * resolve settled threads from the owner's first review on with `after_review`. With
+ * `without_review` it can also approve before that.
+ */
+export type ReviewPermission = 'ask' | 'after_review' | 'without_review';
+
+/** The first thing that an approval by sessionhub waits on. */
+export type ApprovalWait =
+  /** The owner wrote the pull request. */
+  | 'own'
+  | 'ended'
+  /** An approval of the owner counts already. */
+  | 'approved'
+  /** The owner did not submit a review. */
+  | 'review'
+  | 'draft'
+  /** A concern is not settled. */
+  | 'concerns'
+  /** The agent has to look at a change. */
+  | 'agent'
+  /** The same, while the agent does not run. */
+  | 'stopped'
+  | 'author'
+  /** The agent asks the owner something. */
+  | 'decision'
+  /** The owner has to review a change. */
+  | 'review_again'
+  /** The owner has comments that are not sent, or suggestions to decide. */
+  | 'unfinished'
+  /** The owner has a review on the host that is not submitted. */
+  | 'pending'
+  /** The host refused the approval. */
+  | 'failed'
+  | 'permission';
+
+export interface ReviewApproval {
+  permission: ReviewPermission;
+  /** Whether the choice of Submit to approve later starts turned on. */
+  onSubmit: boolean;
+  /** Null while nothing holds the approval back. */
+  waitsOn: ApprovalWait | null;
+  /** The approvals that sessionhub sent, oldest first. */
+  sent: SentApproval[];
+}
+
+/** An approval that sessionhub sent for the owner. */
+export interface SentApproval {
+  /** Its id in `ReviewHostData.sentReviews`. */
+  reviewId: string;
+  /** Why the agent found nothing left. Only the owner sees it. */
+  reason: string;
 }
 
 /** Whose turn a concern is: the owner, the author of the pull request, or nobody any more. */
@@ -1295,7 +1362,8 @@ export type ReviewOutcome = 'approve' | 'ask_owner' | 'review_again' | 'wait';
 
 /** What the owner must do about the pull request, as its review session found. */
 export interface ReviewAdvice {
-  outcome: Exclude<ReviewOutcome, 'wait'>;
+  /** `finish_review` when only a review that the owner did not send holds the approval back. */
+  outcome: Exclude<ReviewOutcome, 'wait'> | 'finish_review';
   /** In plain words. */
   reason: string;
   at: number;
@@ -1326,6 +1394,8 @@ export interface ReviewHostData {
   reviewRequest?: { by: string | null; at: number } | null;
   /** When a draft last became ready for review, or null for never. */
   readyAt?: number | null;
+  /** True while the repository still requires a review. */
+  reviewRequired?: boolean;
 }
 
 /** The overall comment of a review in progress, as the owner keeps it. */

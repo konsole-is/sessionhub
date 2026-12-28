@@ -1,0 +1,382 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { ReviewPermission } from '@sessionhub/protocol';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
+import { followedReview } from '../../test/followed-review.ts';
+import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
+import { NOT_FOLLOWED } from './following.ts';
+
+describe('an approval by sessionhub', manyGitCommands, () => {
+  const world = followedReview();
+  const { answer, asked, assess, comment, decide, ownReview, ownReviews } = world;
+  const { poll, push, record, sends, setFollowing, thread, view } = world;
+
+  const allow = (permission: ReviewPermission) =>
+    world.env.client.request('reviews.setPermission', { sessionId: world.session.id, permission });
+  /** Resolves when nothing that sessionhub does on its own runs. */
+  const settle = () => world.env.daemon.reviewApprover.run(world.session.id);
+  const approve = { outcome: 'approve' as const, reason: 'All is settled.' };
+  const approvals = () => world.env.host.submitted.map(({ commit }) => commit);
+  const draft = () =>
+    world.env.client.request('reviews.addDraft', {
+      sessionId: world.session.id,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      body: 'Why?',
+      origin: 'you',
+      head: record().head,
+    });
+
+  beforeEach(async () => {
+    await poll([]);
+    await allow('after_review');
+  });
+
+  it('names the assessed commit, has no text, and tells the owner why', async () => {
+    await assess(approve);
+    await settle();
+    expect(world.env.host.submitted).toEqual([
+      {
+        slug: 'acme/widgets',
+        number: 1,
+        commit: world.env.repo.head,
+        event: 'approve',
+        body: '',
+        threads: [],
+        replies: [],
+      },
+    ]);
+    const { approval, advice, host } = await view();
+    expect(approval).toMatchObject({
+      waitsOn: 'approved',
+      sent: [{ reviewId: 'PRR_1', reason: 'All is settled.' }],
+    });
+    expect(advice).toBeNull();
+    expect(host!.sentReviews.at(-1)).toMatchObject({ id: 'PRR_1', state: 'approved' });
+    expect(world.alerts).toEqual([
+      {
+        sessionId: world.session.id,
+        title: expect.stringMatching(/ #1: Approved for you$/),
+        body: 'All is settled.',
+        tab: 'reviews',
+      },
+    ]);
+    await poll([]);
+    await settle();
+    expect(approvals()).toHaveLength(1);
+    expect(world.alerts).toHaveLength(1);
+  });
+
+  it('is not a review of the owner, so the list of what changed stays', async () => {
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    await poll([], { headRefOid: head });
+    await assess(approve);
+    await settle();
+    const { reviewedHead, changedSinceReview } = await poll([], { headRefOid: head });
+    expect(approvals()).toEqual([head]);
+    expect(reviewedHead).toBe(world.env.repo.head);
+    expect(changedSinceReview).toEqual(['added.txt']);
+  });
+
+  it('comes again after a merge of the base branch that made the old one stop counting', async () => {
+    await assess(approve);
+    await settle();
+    const { fork, git } = world.env.repo;
+    git(fork, 'fetch', '-q', 'origin', 'main');
+    git(fork, 'merge', '-q', '--no-edit', 'FETCH_HEAD');
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    const dismissed = () =>
+      ownReviews().map((each) => (each.id === 'PRR_1' ? { ...each, state: 'DISMISSED' } : each));
+    await poll([], { headRefOid: head, reviews: { nodes: dismissed() } });
+    expect((await view()).approval!.waitsOn).toBe('agent');
+    setFollowing({ headAt: Date.now() - 5 * 60_000 });
+    await assess(approve);
+    await settle();
+    expect(approvals()).toEqual([world.env.repo.head, head]);
+  });
+
+  it('does not go out after a push that the agent did not see', async () => {
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer([], { headRefOid: head });
+    await assess(approve);
+    await settle();
+    expect(approvals()).toEqual([]);
+    expect((await view()).head).toBe(head);
+    expect((await view()).approval!.waitsOn).toBe('agent');
+  });
+
+  it('does not go out when the base branch changed right before it', async () => {
+    const { reviewable } = world.env.host;
+    const known = reviewable.get('acme/widgets#1')!;
+    for (const patch of [{ baseRefOid: 'f'.repeat(40) }, { baseRefName: 'next' }]) {
+      reviewable.set('acme/widgets#1', { ...known, ...patch });
+      await assess(approve);
+      await settle();
+    }
+    expect(approvals()).toEqual([]);
+    reviewable.set('acme/widgets#1', known);
+    await settle();
+    expect(approvals()).toHaveLength(1);
+  });
+
+  it('does not go out when the host does not answer', async () => {
+    const { host } = world.env;
+    const last = host.answer;
+    host.answer = () => new Error('offline');
+    await assess(approve);
+    await settle();
+    expect(approvals()).toEqual([]);
+    host.answer = last;
+    await poll([]);
+    await settle();
+    expect(approvals()).toHaveLength(1);
+  });
+
+  it('waits for an open concern and for a draft pull request', async () => {
+    const q = asked();
+    await poll([thread('T_1', [q])]);
+    await expect(assess(approve)).rejects.toMatchObject({ code: 'invalid' });
+    await poll([], { isDraft: true });
+    await assess(approve);
+    await settle();
+    expect(approvals()).toEqual([]);
+    await poll([]);
+    await settle();
+    expect(approvals()).toHaveLength(1);
+  });
+
+  it('waits for the owner to finish their review, and says so', async () => {
+    await draft();
+    await assess(approve);
+    await settle();
+    expect(approvals()).toEqual([]);
+    expect(await view()).toMatchObject({
+      approval: { waitsOn: 'unfinished' },
+      advice: { outcome: 'finish_review' },
+    });
+    expect(world.alerts).toMatchObject([
+      { title: expect.stringMatching(/: Finish your review$/), tab: 'changes' },
+    ]);
+    await world.env.client.request('reviews.discard', { sessionId: world.session.id });
+    await settle();
+    expect(approvals()).toHaveLength(1);
+  });
+
+  it('comes after the owner settled the last concern, once the agent agrees', async () => {
+    const threads = [thread('T_1', [asked()])];
+    await poll(threads);
+    await poll([thread('T_1', [asked(), comment('a', world.author)])]);
+    const open = [thread('T_1', [asked(), comment('a', world.author)])];
+    await poll(open);
+    await assess({ concerns: [decide('T_1', { decision: 'ask_owner' })], outcome: 'ask_owner' });
+    const before = sends().length;
+    await world.env.client.request('reviews.settle', {
+      sessionId: world.session.id,
+      id: 'T_1',
+      settled: true,
+    });
+    await settle();
+    expect(approvals()).toEqual([]);
+    await poll(open);
+    expect(sends().slice(before)).toEqual([
+      expect.stringContaining('The owner settled or removed the last open concern.'),
+    ]);
+    await assess(approve);
+    await settle();
+    expect(approvals()).toHaveLength(1);
+  });
+
+  describe('with "Ask me first"', () => {
+    beforeEach(() => allow('ask'));
+
+    it('sends nothing to the host, and leaves the approval to the owner', async () => {
+      const threads = [thread('T_1', [asked(), comment('a', world.author)])];
+      await poll(threads);
+      await assess({ ...approve, concerns: [decide('T_1')] });
+      await settle();
+      expect([approvals(), world.env.host.writes]).toEqual([[], []]);
+      const { head, base, advice, approval } = await view();
+      expect(advice).toMatchObject({ outcome: 'approve' });
+      expect(approval).toMatchObject({ permission: 'ask', waitsOn: 'permission' });
+      await world.env.client.request('reviews.submit', {
+        sessionId: world.session.id,
+        event: 'approve',
+        body: '',
+        head,
+        base,
+        comments: [],
+      });
+      expect(approvals()).toEqual([head]);
+      expect(world.env.host.writes).toEqual(['resolve T_1']);
+      expect((await view()).approval).toMatchObject({ permission: 'ask', sent: [] });
+    });
+
+    it('goes out once the owner allows it', async () => {
+      await assess(approve);
+      await allow('after_review');
+      await settle();
+      expect(approvals()).toHaveLength(1);
+    });
+  });
+
+  describe('a thread that the agent settled', () => {
+    const settled = async () => {
+      const threads = [
+        thread('T_1', [asked(), comment('a', world.author)]),
+        thread('T_2', [asked(), comment('b', world.author)]),
+      ];
+      await poll(threads);
+      await assess({
+        concerns: [decide('T_1'), decide('T_2', { decision: 'waiting' })],
+      });
+      await settle();
+      return threads;
+    };
+
+    it('is resolved on the host, and stays the decision of the agent', async () => {
+      await settled();
+      expect(world.env.host.writes).toEqual(['resolve T_1']);
+      const { concerns, hostThreads } = await view();
+      expect(concerns).toMatchObject([
+        { id: 'T_1', group: 'settled', settledBy: 'agent', note: 'The text is lower case now.' },
+        { id: 'T_2', group: 'waiting' },
+      ]);
+      expect(hostThreads.map(({ resolved }) => resolved)).toEqual([true, false]);
+      expect((await view()).approval!.waitsOn).toBe('concerns');
+    });
+
+    it('stays settled in sessionhub when the owner cannot resolve it', async () => {
+      let tries = 0;
+      world.env.host.setResolved = async () => {
+        tries += 1;
+        throw new Error('Not allowed');
+      };
+      const threads = await settled();
+      for (let index = 0; index < 5; index += 1) {
+        await poll(threads);
+        await settle();
+      }
+      expect(tries).toBe(3);
+      expect((await view()).concerns![0]).toMatchObject({ group: 'settled', settledBy: 'agent' });
+    });
+  });
+
+  describe('without an answer of the host', () => {
+    it('is found by the next read, also after a restart, and never sent twice', async () => {
+      const { host } = world.env;
+      const send = host.submitReview.bind(host);
+      host.submitReview = async (input) => {
+        await send(input);
+        throw new Error(MAY_HAVE_PUBLISHED_TEXT);
+      };
+      await assess(approve);
+      await settle();
+      expect((await view()).approval!.sent).toEqual([]);
+      expect(world.alerts).toEqual([]);
+      await poll([]);
+      await settle();
+      expect(approvals()).toHaveLength(1);
+      expect((await view()).approval!.sent).toMatchObject([{ reviewId: 'PRR_1' }]);
+      expect(world.alerts).toMatchObject([{ title: expect.stringMatching(/Approved for you$/) }]);
+      expect((await view()).reviewedHead).toBe(world.env.repo.head);
+    });
+
+    it('goes out again when the next read does not find it', async () => {
+      const { host } = world.env;
+      host.submitFail = new Error(MAY_HAVE_PUBLISHED_TEXT);
+      await assess(approve);
+      await settle();
+      host.submitFail = null;
+      await settle();
+      expect(approvals()).toEqual([]);
+      await poll([]);
+      await settle();
+      expect(approvals()).toHaveLength(1);
+    });
+  });
+
+  it('becomes a task of the owner after the host refused it three times', async () => {
+    world.env.host.submitFail = new Error('Review not allowed');
+    await assess(approve);
+    for (let index = 0; index < 4; index += 1) {
+      await settle();
+      await poll([]);
+    }
+    await settle();
+    expect(record().following.refused).toMatchObject({ tries: 3 });
+    expect(await view()).toMatchObject({
+      approval: { waitsOn: 'failed' },
+      advice: { reason: 'sessionhub could not approve it: Review not allowed' },
+    });
+  });
+
+  it('waits for a review of the owner that is open on the host', async () => {
+    await poll([], { ownPending: { totalCount: 1 } });
+    await assess(approve);
+    await settle();
+    expect(approvals()).toEqual([]);
+    expect((await view()).approval!.waitsOn).toBe('pending');
+  });
+
+  describe('without a review of the owner', () => {
+    const none = { reviews: { nodes: [] } };
+    beforeEach(async () => {
+      world.env.daemon.store.updateReview(world.session.id, {
+        reviewedHead: null,
+        coveredReview: null,
+        following: NOT_FOLLOWED,
+      });
+      await poll([], none);
+    });
+
+    it('needs the permission for it, and the agent goes through everything first', async () => {
+      const before = sends().length;
+      await poll([], none);
+      expect(sends()).toHaveLength(before);
+      await expect(assess(approve)).rejects.toMatchObject({ code: 'invalid' });
+      await allow('without_review');
+      await poll([], none);
+      expect(sends().slice(before)).toEqual([
+        expect.stringContaining('Go through all of its changes first.'),
+      ]);
+      await assess(approve);
+      await settle();
+      expect(approvals()).toEqual([world.env.repo.head]);
+    });
+
+    it('is followed after the approval, and still no review of the owner', async () => {
+      await allow('without_review');
+      await assess(approve);
+      await settle();
+      const nodes = [ownReview('PRR_1', 'APPROVED', world.env.repo.head, new Date().toISOString())];
+      const head = push({ 'added.txt': 'new\nmore\n' });
+      await poll([], { reviews: { nodes }, headRefOid: head });
+      expect(await view()).toMatchObject({ reviewedHead: null, approval: { waitsOn: 'agent' } });
+    });
+  });
+
+  it('follows the choice of Submit', async () => {
+    const submit = (approveWhenSettled?: boolean) =>
+      world.env.client.request('reviews.submit', {
+        sessionId: world.session.id,
+        event: 'request_changes',
+        body: 'Please fix.',
+        head: record().head,
+        ...(approveWhenSettled === undefined ? {} : { approveWhenSettled }),
+      });
+    const permission = async () => (await view()).approval!.permission;
+    const kept = async () =>
+      (await world.env.client.request('config.get', {})).reviews.follow.approve;
+    await submit(false);
+    expect(await permission()).toBe('ask');
+    expect(await kept()).toBe(false);
+    await submit();
+    expect(await permission()).toBe('ask');
+    await submit(true);
+    expect(await permission()).toBe('after_review');
+    expect(await kept()).toBe(true);
+    await allow('without_review');
+    await submit(true);
+    expect(await permission()).toBe('without_review');
+  });
+});

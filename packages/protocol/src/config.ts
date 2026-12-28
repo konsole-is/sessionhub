@@ -124,13 +124,21 @@ const previousAutoFixRule = [
   'when it needs the decision of the owner.',
 ].join(' ');
 
-const defaultFollow = { instructions: DEFAULT_FOLLOW_INSTRUCTIONS };
+const defaultFollow = {
+  instructions: DEFAULT_FOLLOW_INSTRUCTIONS,
+  approve: true,
+  approveWithoutReview: false,
+};
 
 /** What a review session does after the owner submitted a review. */
 const followSchema = z
   .object({
     /** The end of each message about a change of the pull request. */
     instructions: z.string().default(DEFAULT_FOLLOW_INSTRUCTIONS),
+    /** Submit starts with the choice to approve when the concerns are settled. */
+    approve: z.boolean().default(true),
+    /** A new review starts with the choice to approve when the agent finds nothing. */
+    approveWithoutReview: z.boolean().default(false),
   })
   .default(() => ({ ...defaultFollow }));
 

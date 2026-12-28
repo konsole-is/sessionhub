@@ -95,7 +95,11 @@ export function configFromOlderDaemon(
       ciRule: reviews.ciRule ?? DEFAULT_CI_RULE,
       ciInstructions: reviews.ciInstructions ?? DEFAULT_CI_INSTRUCTIONS,
       startInstructions: reviews.startInstructions ?? '',
-      follow: reviews.follow ?? { instructions: DEFAULT_FOLLOW_INSTRUCTIONS },
+      follow: reviews.follow ?? {
+        instructions: DEFAULT_FOLLOW_INSTRUCTIONS,
+        approve: true,
+        approveWithoutReview: false,
+      },
       notifications: reviews.notifications ?? {
         enabled: true,
         sound: true,

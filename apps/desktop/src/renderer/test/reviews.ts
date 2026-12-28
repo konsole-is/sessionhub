@@ -3,6 +3,7 @@ import type {
   HostComment,
   HostReview,
   HostReviewThread,
+  ReviewApproval,
   ReviewComment,
   ReviewPullRequest,
   ReviewView,
@@ -96,6 +97,15 @@ export const reviewView = (patch: Partial<ReviewView> = {}): ReviewView => ({
   discussions: true,
   suggestions: null,
   host: { viewer: 'owner', comments: [], reviews: [], sentReviews: [] },
+  ...patch,
+});
+
+/** An approval that sessionhub can send, and that nothing holds back. */
+export const approval = (patch: Partial<ReviewApproval> = {}): ReviewApproval => ({
+  permission: 'after_review',
+  onSubmit: true,
+  waitsOn: null,
+  sent: [],
   ...patch,
 });
 

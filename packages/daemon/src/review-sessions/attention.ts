@@ -1,6 +1,7 @@
 import type { ReviewAdvice, ReviewConcern, SessionAlert } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
+import { approvalWait, finishReason, type Moment } from './approval.ts';
 import { concernParts, concernsOf, concernThreads } from './concerns.ts';
 import {
   ASSESS_MS,
@@ -9,6 +10,7 @@ import {
   lastOwn,
   lastReviewAt,
   stateOfThread,
+  type Approval,
 } from './following.ts';
 import { newComments, type NewComment } from './new-comments.ts';
 import { openPoints } from './points.ts';
@@ -18,6 +20,7 @@ export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
   approve: 'Ready to approve',
   review_again: 'Review again',
   ask_owner: 'Your decision',
+  finish_review: 'Finish your review',
 };
 
 /** Whether the agent hears of `comment`, so that the owner does not hear of it first. */
@@ -34,25 +37,21 @@ export function awaitsAssessment(comment: NewComment, review: ReviewRecord): boo
 }
 
 /** What the owner must do about the whole pull request, or null while the author has to act. */
-export function adviceOf(review: ReviewRecord, now: number): ReviewAdvice | null {
-  const { following, isOwn, head, base, baseRefName } = review;
-  const { assessment } = following;
+export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
+  const { assessment, refused } = review.following;
   if (!assessment || !isFollowed(review) || assessment.at <= lastReviewAt(review)) return null;
   const { outcome, reason, at } = assessment;
   if (outcome === 'wait') return null;
   if (outcome === 'approve') {
-    const { sentReviews } = review.hostData;
-    const last = sentReviews.findLast(({ state }) => state !== 'commented');
-    const approved = last?.state === 'approved' && last.commitOid === head;
-    const current =
-      assessment.head === head &&
-      assessment.base === base &&
-      assessment.baseRefName === baseRefName &&
-      following.owedSince === null;
-    if (isOwn || approved || !current) return null;
+    const wait = approvalWait(review, moment);
+    if (wait === 'unfinished' || wait === 'pending')
+      return { outcome: 'finish_review', reason: finishReason(review, moment.unsent), at };
+    if (wait === 'failed')
+      return { outcome, reason: `sessionhub could not approve it: ${refused!.error}`, at };
+    if (wait !== 'permission') return null;
   } else if (
     !(outcome === 'ask_owner' && assessment.authorAsks) &&
-    !authorDone(review, concernParts(review), now)
+    !authorDone(review, concernParts(review), moment.now)
   )
     return null;
   return { outcome, reason, at };
@@ -67,15 +66,12 @@ export interface Attention {
 }
 
 /** What the agent found that needs the owner now. */
-export function attentionOf(
-  review: ReviewRecord,
-  { agentRuns, now }: { agentRuns: boolean; now: number },
-): Attention[] {
+export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   if (!isFollowed(review)) return [];
   const { following, hostData } = review;
   const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
   const points = new Map(openPoints(review).map((point) => [point.id, point]));
-  const calls: Attention[] = concernsOf(review, { agentRuns, now })
+  const calls: Attention[] = concernsOf(review, moment)
     .filter(({ group, note }) => group === 'needs_you' && note !== undefined)
     .map((concern) => {
       const { id } = concern;
@@ -85,7 +81,7 @@ export function attentionOf(
       const own = lastOwn(thread, hostData.viewer!)?.id;
       return { key: JSON.stringify([id, own, replies.at(-1), resolved]), concern };
     });
-  const advice = adviceOf(review, now);
+  const advice = adviceOf(review, moment);
   // The questions on the concerns say it already.
   if (!advice || (advice.outcome === 'ask_owner' && calls.length > 0)) return calls;
   const { outcome } = advice;
@@ -98,6 +94,17 @@ export function attentionOf(
   ]);
   return [...calls, { key, advice }];
 }
+
+/** The notification about an approval that sessionhub sent. */
+export const approvedAlert = (
+  { sessionId, slug, number }: ReviewRecord,
+  { reason }: Approval,
+): SessionAlert => ({
+  sessionId,
+  title: `${slug} #${number}: Approved for you`,
+  body: firstLine(reason),
+  tab: 'reviews',
+});
 
 /** One notification about `calls`. */
 export function attentionAlert(review: ReviewRecord, calls: Attention[]): SessionAlert | null {
@@ -112,7 +119,7 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
       sessionId,
       title: `${label}: ${ADVICE_TEXT[outcome]}`,
       body: firstLine(reason),
-      tab: outcome === 'review_again' ? 'changes' : 'reviews',
+      tab: outcome === 'review_again' || outcome === 'finish_review' ? 'changes' : 'reviews',
     };
   }
   const [first] = concerns;
@@ -149,7 +156,7 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
  */
 export function commentsForOwner(
   review: ReviewRecord,
-  { agentRuns, now }: { agentRuns: boolean; now: number },
+  { agentRuns, now }: Pick<Moment, 'agentRuns' | 'now'>,
 ): NewComment[] {
   const { handled, held } = review.following;
   return newComments(review).filter(

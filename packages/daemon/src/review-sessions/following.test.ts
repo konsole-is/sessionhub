@@ -17,6 +17,7 @@ import { heardOf, reviewEvents } from './review-events.ts';
 
 const MINUTE = 60_000;
 const NOW = 1000 * MINUTE;
+const unsent = { comments: 0, suggestions: 0 };
 
 const comment = (login: string, at: number, patch: Partial<HostComment> = {}): HostComment => ({
   id: `${login}-${at}`,
@@ -266,7 +267,7 @@ describe('when the author is done', () => {
 
 describe('what needs the owner', () => {
   const calls = (record: ReviewRecord, now = NOW) =>
-    attentionOf(record, { agentRuns: true, now }).map(
+    attentionOf(record, { agentRuns: true, now, unsent }).map(
       ({ concern: called, advice }) => called?.id ?? advice?.outcome,
     );
 
@@ -307,7 +308,7 @@ describe('what needs the owner', () => {
   it('keeps its key when another assessment finds the same', () => {
     const answered = thread([asked, answer]);
     const key = (record: ReviewRecord) =>
-      attentionOf(record, { agentRuns: true, now: NOW + 30 * MINUTE })[0]?.key;
+      attentionOf(record, { agentRuns: true, now: NOW + 30 * MINUTE, unsent })[0]?.key;
     const first = decided(answered, 'ask_owner');
     const second = decided(answered, 'ask_owner', { note: 'Still 5.', code: 'new', at: 20 });
     expect(key(review([answered], first))).toBe(
@@ -351,7 +352,7 @@ describe('reviewEvents', () => {
       review([thread([asked], { resolved: true, resolvedBy })]);
     expect(kinds(before, resolved('mona'))).toEqual(['resolved']);
     expect(kinds(resolved('mona'), before)).toEqual(['reopened']);
-    expect(kinds(before, resolved('owner'))).toEqual([]);
+    expect(kinds(before, resolved('owner'))).toEqual(['settled']);
     const theirs = thread([comment('lee', 1)]);
     expect(kinds(review([theirs]), review([thread([comment('lee', 1), answer])]))).toEqual([]);
   });
@@ -465,7 +466,7 @@ describe('a point of a comment of the owner', () => {
         [request, ...comments],
       );
     const key = (record: ReviewRecord) =>
-      attentionOf(record, { agentRuns: true, now: NOW })[0]?.key;
+      attentionOf(record, { agentRuns: true, now: NOW, unsent })[0]?.key;
     const first = key(asks([{ kind: 'comment', id: 'IC2' }], [later]));
     expect(first).toBeDefined();
     const third = comment('mona', 30, { id: 'IC3' });
@@ -483,7 +484,7 @@ describe('a point of a comment of the owner', () => {
     ).not.toBe(first);
   });
 
-  it('makes an event of a new, an edited and a marked comment, and none of a removed point', () => {
+  it('makes an event of a new, an edited and a marked comment, and of the last removed point', () => {
     const before = withPoint();
     const heard = heardOf(before);
     expect(reviewEvents(null, before)).toEqual([{ kind: 'first' }]);
@@ -497,7 +498,7 @@ describe('a point of a comment of the owner', () => {
     const marked = (patch: Partial<Point>) =>
       reviewEvents(heard, withPoint({ points: [point({ changedAt: 7, ...patch })] }));
     expect(marked({})).toEqual([{ kind: 'point', pointId: 'P1' }]);
-    expect(marked({ removed: true })).toEqual([]);
+    expect(marked({ removed: true })).toEqual([{ kind: 'settled' }]);
   });
 
   it('finds every comment of the owner in what an older version stored', () => {

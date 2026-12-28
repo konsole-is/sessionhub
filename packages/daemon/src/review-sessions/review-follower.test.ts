@@ -1,152 +1,38 @@
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session, SessionAlert } from '@sessionhub/protocol';
+import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
-import { prNode } from '../../test/github-answers.ts';
-import { reviewDaemon } from '../../test/review-daemon.ts';
-import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
-import type { Following } from './following.ts';
+import { followedReview } from '../../test/followed-review.ts';
 import type { AssessmentInput } from './review-follower.ts';
 
 const MINUTE = 60_000;
 
 describe('following a pull request after the review of the owner', manyGitCommands, () => {
-  let env: Awaited<ReturnType<typeof reviewDaemon>>;
-  let session: Session;
-  let alerts: SessionAlert[];
-  let author: string;
-  /** Each comment is later than the one before it. */
-  let clock: number;
-
-  beforeEach(async () => {
-    env = await reviewDaemon();
-    session = await env.start();
-    clock = Date.now();
-    alerts = [];
-    author = env.daemon.store.review(session.id)!.author;
-    env.client.on('session.alert', (alert) => alerts.push(alert));
-    vi.spyOn(env.daemon.sessions, 'deliverToAgent').mockResolvedValue(true);
-  });
-  afterEach(() => env.close());
-
-  const comment = (id: string, login: string, body = `${id}.`) => ({
-    id,
-    body,
-    createdAt: new Date((clock += 1000)).toISOString(),
-    lastEditedAt: null,
-    author: { login, __typename: 'User' },
-  });
-  type Comment = ReturnType<typeof comment>;
-  const thread = (id: string, nodes: Comment[], resolvedBy: string | null = null) => ({
-    id,
-    isResolved: resolvedBy !== null,
-    resolvedBy: resolvedBy && { login: resolvedBy },
-    isOutdated: false,
-    path: 'changed.txt',
-    line: 2,
-    startLine: null,
-    originalLine: 2,
-    originalStartLine: null,
-    comments: { nodes },
-    reviewOf: { nodes: [{ pullRequestReview: { id: 'R_1' } }] },
-  });
-  /** Reads the pull request, which the owner reviewed at the first head. */
-  const poll = async (
-    threads: Array<ReturnType<typeof thread>>,
-    patch: Record<string, unknown> = {},
-  ) => {
-    env.host.answer = () =>
-      toSnapshot(
-        {
-          ...prNode(),
-          headRefOid: env.repo.head,
-          baseRefOid: env.repo.baseTip,
-          comments: { totalCount: 0, nodes: [] },
-          reviews: {
-            nodes: [
-              {
-                id: 'R_1',
-                state: 'CHANGES_REQUESTED',
-                body: '',
-                submittedAt: new Date(session.createdAt).toISOString(),
-                createdAt: new Date(session.createdAt).toISOString(),
-                commit: { oid: env.repo.head },
-                viewerDidAuthor: true,
-                author: { login: 'owner', __typename: 'User' },
-              },
-            ],
-          },
-          reviewThreads: { nodes: threads },
-          ...patch,
-        } as PullRequestNode,
-        Date.now(),
-      );
-    await env.daemon.reviewPoller.poll();
-    return view();
-  };
-  const view = () => env.client.request('reviews.get', { sessionId: session.id });
-  const push = (files: Record<string, string>) => {
-    const { fork, git } = env.repo;
-    for (const [path, text] of Object.entries(files)) writeFileSync(join(fork, path), text);
-    git(fork, 'add', '.');
-    git(fork, 'commit', '-q', '-m', 'push');
-    git(fork, 'push', '-q', '-f', 'origin', 'HEAD:refs/pull/1/head');
-    return git(fork, 'rev-parse', 'HEAD');
-  };
-  const sends = () =>
-    vi.mocked(env.daemon.sessions.deliverToAgent).mock.calls.map(([, text]) => String(text));
-  const record = () => env.daemon.store.review(session.id)!;
-  /** Changes what the daemon stored about the time, as if the time went by. */
-  const setFollowing = (patch: Partial<Following>) =>
-    env.daemon.store.updateReview(session.id, { following: { ...record().following, ...patch } });
-  type Decision = AssessmentInput['concerns'][number];
-  const decide = (id: string, patch: Partial<Decision> = {}): Decision => ({
-    id,
-    decision: 'settled',
-    note: 'The text is lower case now.',
-    author_asks: false,
-    answers: [],
-    commits: [],
-    ...patch,
-  });
-  const assess = (patch: Partial<AssessmentInput> = {}) => {
-    const { head, base, baseRefName } = record();
-    return env.daemon.reviewFollower.assess(session.id, {
-      head,
-      base,
-      base_branch: baseRefName,
-      concerns: [],
-      comments: [],
-      outcome: 'wait',
-      reason: 'The author still works on it.',
-      author_asks: false,
-      author_done: false,
-      ...patch,
-    });
-  };
-  const asked = () => comment('q', 'owner', 'Keep it lower case.');
+  const world = followedReview();
+  const { asked, assess, comment, decide, poll, push, record, sends, setFollowing, thread, view } =
+    world;
 
   describe('the message to the agent', () => {
     it('comes only after something happened, with the concerns, the commits and the instructions', async () => {
-      const config = await env.client.request('config.get', {});
-      await env.client.request('config.set', {
+      const config = await world.env.client.request('config.get', {});
+      await world.env.client.request('config.set', {
         config: {
           ...config,
-          reviews: { ...config.reviews, follow: { instructions: 'Be strict.' } },
+          reviews: {
+            ...config.reviews,
+            follow: { ...config.reviews.follow, instructions: 'Be strict.' },
+          },
         },
       });
       const q = asked();
       await poll([thread('T_1', [q])]);
       await poll([thread('T_1', [q])]);
       expect(sends()).toEqual([]);
-      await poll([thread('T_1', [q, comment('a', author, 'Done.\nReally.')])]);
+      await poll([thread('T_1', [q, comment('a', world.author, 'Done.\nReally.')])]);
       const [text] = sends();
       expect(sends()).toHaveLength(1);
-      expect(text).toContain(`- ${author} answered in the thread T_1 on changed.txt:2.`);
+      expect(text).toContain(`- ${world.author} answered in the thread T_1 on changed.txt:2.`);
       expect(text).toContain('T_1 · changed.txt:2 · not resolved');
       expect(text).toContain('owner (the owner): Keep it lower case.');
-      expect(text).toContain(`${author}: Done.\n  Really.`);
+      expect(text).toContain(`${world.author}: Done.\n  Really.`);
       const { head, base, baseRefName } = record();
       for (const value of [head, base, baseRefName]) expect(text).toContain(value);
       expect(text).not.toContain('git checkout');
@@ -154,10 +40,10 @@ describe('following a pull request after the review of the owner', manyGitComman
     });
 
     it('collects what happens during an assessment for the next message', async () => {
-      const [q, a] = [asked(), comment('a', author)];
+      const [q, a] = [asked(), comment('a', world.author)];
       await poll([thread('T_1', [q])]);
       await poll([thread('T_1', [q, a])]);
-      const b = comment('b', author);
+      const b = comment('b', world.author);
       expect((await poll([thread('T_1', [q, a, b])])).concerns).toMatchObject([{ checking: true }]);
       expect(sends()).toHaveLength(1);
       expect(await assess({ concerns: [decide('T_1')] })).toContain('another message follows');
@@ -172,9 +58,9 @@ describe('following a pull request after the review of the owner', manyGitComman
     });
 
     it('goes out again at a later poll when the agent did not take it', async () => {
-      const [q, a] = [asked(), comment('a', author)];
+      const [q, a] = [asked(), comment('a', world.author)];
       await poll([thread('T_1', [q])]);
-      vi.mocked(env.daemon.sessions.deliverToAgent).mockResolvedValueOnce(false);
+      vi.mocked(world.env.daemon.sessions.deliverToAgent).mockResolvedValueOnce(false);
       await poll([thread('T_1', [q, a])]);
       await poll([thread('T_1', [q, a])]);
       expect(sends()).toHaveLength(2);
@@ -195,12 +81,12 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(sends()[0]).toContain('explain_changes');
       await assess({ concerns: [decide('T_1', { decision: 'waiting' })] });
       const next = { headRefOid: push({ 'changed.txt': 'one\ntwo\nthree\n' }) };
-      await poll([thread('T_1', [q, comment('a', author)])], next);
+      await poll([thread('T_1', [q, comment('a', world.author)])], next);
       expect(sends()).toHaveLength(2);
     });
 
     it('does not wait after a push that only merges the base branch', async () => {
-      const { fork, git, dir, baseTip } = env.repo;
+      const { fork, git, dir, baseTip } = world.env.repo;
       const q = asked();
       await poll([thread('T_1', [q])]);
       git(fork, 'fetch', '-q', dir, baseTip);
@@ -215,14 +101,17 @@ describe('following a pull request after the review of the owner', manyGitComman
     it('does not come for a pull request that merged', async () => {
       const q = asked();
       await poll([thread('T_1', [q])]);
-      await poll([thread('T_1', [q, comment('a', author)])], { state: 'MERGED', merged: true });
+      await poll([thread('T_1', [q, comment('a', world.author)])], {
+        state: 'MERGED',
+        merged: true,
+      });
       expect(sends()).toEqual([]);
     });
   });
 
   describe('an assessment', () => {
     it('is refused when it is about other commits, a different base branch, or not every concern', async () => {
-      const [q, a] = [asked(), comment('a', author)];
+      const [q, a] = [asked(), comment('a', world.author)];
       const threads = [thread('T_1', [q, a]), thread('T_2', [asked()])];
       await poll(threads);
       const both = [decide('T_1'), decide('T_2')];
@@ -249,7 +138,7 @@ describe('following a pull request after the review of the owner', manyGitComman
 
     it('is refused in a session that reviews nothing', async () => {
       await expect(
-        env.daemon.reviewFollower.assess('other', {} as AssessmentInput),
+        world.env.daemon.reviewFollower.assess('other', {} as AssessmentInput),
       ).rejects.toThrow('This tool works only in a review session.');
     });
 
@@ -260,23 +149,23 @@ describe('following a pull request after the review of the owner', manyGitComman
     });
 
     it('needs no decision for what the owner or the agent settled, until it changes', async () => {
-      const [q1, q2, a] = [asked(), asked(), comment('a', author)];
+      const [q1, q2, a] = [asked(), asked(), comment('a', world.author)];
       await poll([thread('T_1', [q1]), thread('T_2', [q2, a])]);
-      await env.client.request('reviews.settle', {
-        sessionId: session.id,
+      await world.env.client.request('reviews.settle', {
+        sessionId: world.session.id,
         id: 'T_1',
         settled: true,
       });
       await assess({ concerns: [decide('T_2')], outcome: 'approve' });
       await expect(assess({ outcome: 'approve' })).resolves.toBe('Recorded the assessment.');
-      const more = [thread('T_1', [q1]), thread('T_2', [q2, a, comment('b', author)])];
+      const more = [thread('T_1', [q1]), thread('T_2', [q2, a, comment('b', world.author)])];
       await poll(more);
       await expect(assess({ outcome: 'approve' })).rejects.toThrow('T_2');
     });
 
     it('shows its note, fix and suggested reply on the concern', async () => {
       const q = asked();
-      await poll([thread('T_1', [q, comment('a', author)])]);
+      await poll([thread('T_1', [q, comment('a', world.author)])]);
       const fix = { commit: 'abc1234', path: 'changed.txt', from_line: 1, line: 2 };
       const shown = {
         id: 'T_1',
@@ -301,8 +190,8 @@ describe('following a pull request after the review of the owner', manyGitComman
         outcome: 'approve',
         reason: 'All is settled.',
       });
-      await env.client.request('reviews.submit', {
-        sessionId: session.id,
+      await world.env.client.request('reviews.submit', {
+        sessionId: world.session.id,
         event: 'comment',
         body: 'One more thing.',
         head: record().head,
@@ -315,7 +204,7 @@ describe('following a pull request after the review of the owner', manyGitComman
     const POINT = 'Can we move the retry to the queue?';
     const BODY = `Nice work.\r\n\r\n${POINT}\r\nThe rest is fine.`;
     const own = () => comment('IC_1', 'owner', BODY);
-    const withComments = (...nodes: Comment[]) => ({
+    const withComments = (...nodes: Array<ReturnType<typeof comment>>) => ({
       comments: { totalCount: nodes.length, nodes },
     });
     type Read = AssessmentInput['comments'][number];
@@ -339,7 +228,7 @@ describe('following a pull request after the review of the owner', manyGitComman
       return { first, id: concerns![0]!.id };
     };
     const edit = (id: string, action: 'remove' | 'restore') =>
-      env.client.request('reviews.editPoint', { sessionId: session.id, id, action });
+      world.env.client.request('reviews.editPoint', { sessionId: world.session.id, id, action });
 
     it('goes to the agent at once, and each point that the agent lists is a concern', async () => {
       const first = own();
@@ -384,9 +273,9 @@ describe('following a pull request after the review of the owner', manyGitComman
             id: 'R_1',
             state: 'COMMENTED',
             body: 'Great work.',
-            submittedAt: new Date(session.createdAt).toISOString(),
-            createdAt: new Date(session.createdAt).toISOString(),
-            commit: { oid: env.repo.head },
+            submittedAt: new Date(world.session.createdAt).toISOString(),
+            createdAt: new Date(world.session.createdAt).toISOString(),
+            commit: { oid: world.env.repo.head },
             viewerDidAuthor: true,
             author: { login: 'owner', __typename: 'User' },
           },
@@ -398,7 +287,7 @@ describe('following a pull request after the review of the owner', manyGitComman
     });
 
     it('is refused with a quote that it does not have, or an id that it does not know', async () => {
-      await poll([], withComments(own(), comment('IC_2', author, 'Hm.')));
+      await poll([], withComments(own(), comment('IC_2', world.author, 'Hm.')));
       const wrong = (points: Listed[], id = 'IC_1') => assess({ comments: [{ id, points }] });
       await expect(wrong([listed({ quote: 'Use a queue.' })])).rejects.toThrow('Use a queue.');
       await expect(wrong([], 'IC_2')).rejects.toThrow('IC_2');
@@ -413,7 +302,7 @@ describe('following a pull request after the review of the owner', manyGitComman
 
     it('needs a decision for its point after each comment of the author, which names what answers it', async () => {
       const { first, id } = await withPoint();
-      const answer = comment('IC_2', author, 'Done in the last commit.');
+      const answer = comment('IC_2', world.author, 'Done in the last commit.');
       const base = record().base;
       const waiting = await poll([], withComments(first, answer));
       expect(waiting.concerns).toMatchObject([{ id, group: 'waiting', checking: true }]);
@@ -427,7 +316,7 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(concerns).toMatchObject([
         { id, group: 'settled', settledBy: 'agent', note: 'It moved.' },
       ]);
-      const subject = env.repo.git(env.repo.dir, 'log', '-1', '--format=%s', head);
+      const subject = world.env.repo.git(world.env.repo.dir, 'log', '-1', '--format=%s', head);
       expect(points).toMatchObject([
         {
           since: expect.arrayContaining([
@@ -468,10 +357,12 @@ describe('following a pull request after the review of the owner', manyGitComman
     it('is still unread when the owner edited it after the message to the agent', async () => {
       const first = own();
       await poll([], withComments(first));
-      const { hostData } = env.daemon.store.review(session.id)!;
+      const { hostData } = world.env.daemon.store.review(world.session.id)!;
       const body = `${BODY} Also add a test.`;
       const comments = hostData.comments.map((each) => ({ ...each, body }));
-      env.daemon.store.updateReview(session.id, { hostData: { ...hostData, comments } });
+      world.env.daemon.store.updateReview(world.session.id, {
+        hostData: { ...hostData, comments },
+      });
       await assess({ comments: [read(listed())] });
       expect(await view()).toMatchObject({ points: [{ quote: POINT }], unreadComments: ['IC_1'] });
       await poll([], withComments({ ...first, body }));
@@ -496,7 +387,7 @@ describe('following a pull request after the review of the owner', manyGitComman
       await poll([], withComments(first));
       await assess({ comments: [read()] });
       const mark = (commentId: string) =>
-        env.client.request('reviews.markConcern', { sessionId: session.id, commentId });
+        world.env.client.request('reviews.markConcern', { sessionId: world.session.id, commentId });
       await mark('IC_1');
       await mark('IC_1');
       const marked = await poll([], withComments(first));
@@ -513,16 +404,16 @@ describe('following a pull request after the review of the owner', manyGitComman
     it('is settled and answered by the owner, with a comment that quotes their words', async () => {
       const { first, id } = await withPoint();
       const settle = (settled: boolean) =>
-        env.client.request('reviews.settle', { sessionId: session.id, id, settled });
+        world.env.client.request('reviews.settle', { sessionId: world.session.id, id, settled });
       await settle(true);
       expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
-      await poll([], withComments(first, comment('IC_2', author)));
+      await poll([], withComments(first, comment('IC_2', world.author)));
       expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
       await assess();
       await settle(false);
       expect((await view()).concerns).toMatchObject([{ group: 'waiting' }]);
-      await env.client.request('reviews.reply', {
-        sessionId: session.id,
+      await world.env.client.request('reviews.reply', {
+        sessionId: world.session.id,
         target: { kind: 'point', id },
         body: 'Later is fine.',
       });
@@ -532,20 +423,20 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(reply.body).toBe(`> ${POINT}\n\nLater is fine.`);
       expect(points![0]!.since).toEqual([{ kind: 'comment', id: reply.id }]);
       const written = comment(reply.id, 'owner', reply.body);
-      await poll([], withComments(first, written, comment('IC_3', author, 'Thanks.')));
+      await poll([], withComments(first, written, comment('IC_3', world.author, 'Thanks.')));
       expect(sends().at(-1)).toContain('Later is fine.');
       expect(sends().at(-1)).not.toContain('Read these comments');
     });
 
     it('goes back to the agent when the owner undoes a wrong match', async () => {
       const { first, id } = await withPoint();
-      const answer = comment('IC_2', author);
+      const answer = comment('IC_2', world.author);
       await poll([], withComments(first, answer));
       const found = decide(id, { answers: ['IC_2'] });
       await assess({ concerns: [found] });
       const undo = (commentId: string) =>
-        env.client.request('reviews.editPoint', {
-          sessionId: session.id,
+        world.env.client.request('reviews.editPoint', {
+          sessionId: world.session.id,
           id,
           action: 'unmatch',
           commentId,
@@ -564,7 +455,7 @@ describe('following a pull request after the review of the owner', manyGitComman
 
     it('notifies the owner of a question about its point, once', async () => {
       const { first, id } = await withPoint();
-      await poll([], withComments(first, comment('IC_2', author, 'Now or later?')));
+      await poll([], withComments(first, comment('IC_2', world.author, 'Now or later?')));
       const asks = {
         decision: 'ask_owner' as const,
         note: 'They ask when.',
@@ -574,8 +465,8 @@ describe('following a pull request after the review of the owner', manyGitComman
       await assess({ concerns: [decide(id, asks)], outcome: 'ask_owner' });
       await assess({ concerns: [decide(id, asks)], outcome: 'ask_owner' });
       await view();
-      expect(alerts).toHaveLength(1);
-      expect(alerts[0]).toMatchObject({
+      expect(world.alerts).toHaveLength(1);
+      expect(world.alerts[0]).toMatchObject({
         title: expect.stringContaining('your concern needs you'),
         body: 'They ask when.',
         review: { concerns: [id], comments: [{ id: 'IC_2' }] },
@@ -585,7 +476,7 @@ describe('following a pull request after the review of the owner', manyGitComman
 
   describe('a notification', () => {
     const answered = async () => {
-      const [q, a] = [asked(), comment('a', author, 'Do you mean this?')];
+      const [q, a] = [asked(), comment('a', world.author, 'Do you mean this?')];
       await poll([thread('T_1', [q])]);
       const threads = [thread('T_1', [q, a])];
       await poll(threads);
@@ -595,7 +486,7 @@ describe('following a pull request after the review of the owner', manyGitComman
     it('waits for the agent, and comes once for a question of the author', async () => {
       const threads = await answered();
       await view();
-      expect(alerts).toEqual([]);
+      expect(world.alerts).toEqual([]);
       const question = decide('T_1', {
         decision: 'ask_owner',
         note: 'They ask which text you mean.',
@@ -605,9 +496,9 @@ describe('following a pull request after the review of the owner', manyGitComman
       await poll(threads);
       await assess({ concerns: [question], outcome: 'ask_owner' });
       await view();
-      expect(alerts).toEqual([
+      expect(world.alerts).toEqual([
         {
-          sessionId: session.id,
+          sessionId: world.session.id,
           title: expect.stringMatching(/ #1: your concern on changed\.txt needs you$/),
           body: 'They ask which text you mean.',
           review: {
@@ -616,35 +507,40 @@ describe('following a pull request after the review of the owner', manyGitComman
           },
         },
       ]);
-      env.daemon.store.updateSession(session.id, { state: 'idle' });
-      const [shown] = env.daemon.reviewSessions.asShown([env.daemon.store.getSession(session.id)!]);
+      world.env.daemon.store.updateSession(world.session.id, { state: 'idle' });
+      const [shown] = world.env.daemon.reviewSessions.asShown([
+        world.env.daemon.store.getSession(world.session.id)!,
+      ]);
       expect([shown!.state, shown!.attention]).toEqual(['needs_you', '1 concern needs you']);
     });
 
     it('about a thread that the author resolved in silence names the concern, and no comment', async () => {
       const q = asked();
       await poll([thread('T_1', [q])]);
-      const resolved = [thread('T_1', [q], author)];
+      const resolved = [thread('T_1', [q], world.author)];
       await poll(resolved);
       setFollowing({ headAt: Date.now() - 30 * MINUTE });
       await assess({ concerns: [decide('T_1', { decision: 'ask_owner' })], outcome: 'ask_owner' });
       await poll(resolved);
-      expect(alerts).toMatchObject([{ review: { comments: [], concerns: ['T_1'] } }]);
-      const waiting = () => env.client.request('reviews.newComments', { sessionIds: [session.id] });
-      expect(await waiting()).toEqual([{ sessionId: session.id, ids: [], concerns: ['T_1'] }]);
-      await env.client.request('reviews.settle', {
-        sessionId: session.id,
+      expect(world.alerts).toMatchObject([{ review: { comments: [], concerns: ['T_1'] } }]);
+      const waiting = () =>
+        world.env.client.request('reviews.newComments', { sessionIds: [world.session.id] });
+      expect(await waiting()).toEqual([
+        { sessionId: world.session.id, ids: [], concerns: ['T_1'] },
+      ]);
+      await world.env.client.request('reviews.settle', {
+        sessionId: world.session.id,
         id: 'T_1',
         settled: true,
       });
-      expect(await waiting()).toEqual([{ sessionId: session.id, ids: [], concerns: [] }]);
+      expect(await waiting()).toEqual([{ sessionId: world.session.id, ids: [], concerns: [] }]);
     });
 
     it('does not come for an answer that the agent settled', async () => {
       const threads = await answered();
       await assess({ concerns: [decide('T_1')] });
       await poll(threads);
-      expect(alerts).toEqual([]);
+      expect(world.alerts).toEqual([]);
     });
 
     it('comes for the comment itself when the agent does not answer in ten minutes', async () => {
@@ -652,7 +548,7 @@ describe('following a pull request after the review of the owner', manyGitComman
       const { held } = record().following;
       setFollowing({ held: { a: held.a! - 10 * MINUTE } });
       await poll(threads);
-      expect(alerts).toMatchObject([
+      expect(world.alerts).toMatchObject([
         { title: expect.stringMatching(/ answered on changed\.txt$/), body: 'Do you mean this?' },
       ]);
     });
@@ -662,13 +558,13 @@ describe('following a pull request after the review of the owner', manyGitComman
       setFollowing({ headAt: Date.now() });
       await assess({ outcome: 'review_again', reason: 'The retry is new.' });
       await view();
-      expect(alerts).toEqual([]);
+      expect(world.alerts).toEqual([]);
       setFollowing({ headAt: Date.now() - 30 * MINUTE });
       await poll([]);
       await poll([]);
-      expect(alerts).toEqual([
+      expect(world.alerts).toEqual([
         {
-          sessionId: session.id,
+          sessionId: world.session.id,
           title: expect.stringMatching(/: Review again$/),
           body: 'The retry is new.',
           tab: 'changes',
@@ -677,10 +573,10 @@ describe('following a pull request after the review of the owner', manyGitComman
     });
 
     it('says that the pull request is ready to approve, and never late', async () => {
-      const config = await env.client.request('config.get', {});
+      const config = await world.env.client.request('config.get', {});
       const { notifications } = config.reviews;
       const enable = (enabled: boolean) =>
-        env.client.request('config.set', {
+        world.env.client.request('config.set', {
           config: {
             ...config,
             reviews: { ...config.reviews, notifications: { ...notifications, enabled } },
@@ -691,12 +587,12 @@ describe('following a pull request after the review of the owner', manyGitComman
       await assess({ outcome: 'approve', reason: 'All is settled.' });
       await enable(true);
       await poll([]);
-      expect(alerts).toEqual([]);
+      expect(world.alerts).toEqual([]);
       const head = { headRefOid: push({ 'added.txt': 'new\nmore\n' }) };
       await poll([], head);
       await assess({ outcome: 'approve', reason: 'All is settled.' });
       await view();
-      expect(alerts).toMatchObject([
+      expect(world.alerts).toMatchObject([
         { title: expect.stringMatching(/: Ready to approve$/), tab: 'reviews' },
       ]);
     });

@@ -158,6 +158,16 @@ The \`note\` tells the owner what you found, in the words of the domain, such as
 stop after 5 attempts now. The delay between them is still fixed." Do not write what you did.
 When a reply to the author helps, put it in \`suggested_reply\`. The owner sends it, or not.
 
+### Before the owner's review
+
+The owner can let you approve a pull request that they did not review. The message then says
+so. Go through the whole pull request as for a briefing, and send the briefing first. Then
+call \`assess_review\` with one of these outcomes:
+
+- \`approve\`: you have no suggestion and no question for the owner. A note in the briefing
+  that needs no answer does not count.
+- \`ask_owner\`: anything else. The \`reason\` says what the owner must look at.
+
 ### Points in a comment
 
 The owner also asks for things in the overall comment of a review, or in a comment on the
@@ -183,7 +193,9 @@ The \`outcome\` is about the whole pull request:
   what is new and which files to look at.
 - \`ask_owner\`: one decision of the owner is left.
 - \`wait\`: the author must still act.
-- \`approve\`: every concern is settled, and nothing new needs a look.
+- \`approve\`: every concern is settled, and nothing new needs a look. If the owner allows it,
+  sessionhub then approves the pull request, and the owner reads your \`reason\` in the
+  notification. Do not approve on the code host yourself.
 
 Set \`author_done\` only when the author wrote that the work is ready for another look. The
 owner's instructions at the end of the message say when to settle, ask or approve. They come

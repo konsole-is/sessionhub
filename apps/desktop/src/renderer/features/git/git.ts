@@ -139,11 +139,6 @@ export function fixedConflict(item: HostItem): AutoFixedEntry | undefined {
   return item.autoFixed.find((entry) => entry.id === 'conflict');
 }
 
-/** An agent id such as "codex" as a name. */
-export function agentLabel(agent: string): string {
-  return agent.charAt(0).toUpperCase() + agent.slice(1);
-}
-
 /** The tabs of an item. Conflicts stays while its discussion or the review of its fix is open. */
 export function itemTabs(item: HostItem): ItemTab[] {
   if (item.kind === 'issue') return ['summary', 'conversation', 'pulls'];

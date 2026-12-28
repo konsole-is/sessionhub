@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { ReviewCandidate } from '@sessionhub/protocol';
+import { defaultConfig, type ReviewCandidate } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { StartReview } from './StartReview.tsx';
@@ -90,6 +90,32 @@ describe('StartReview', () => {
       name: '#14 Fix the cache',
       review: { slug: 'acme/api', number: 14 },
     });
+  });
+
+  it('lets the agent approve when the owner says so, and keeps the focus in the field', async () => {
+    const { user, onStart } = show({ 'config.get': defaultConfig });
+    await openApi(user);
+    const choice = await screen.findByRole('checkbox', {
+      name: /^Let Claude approve if it finds nothing/,
+    });
+    expect(choice).not.toBeChecked();
+    await user.click(choice);
+    expect(choice).toBeChecked();
+    expect(field()).toHaveFocus();
+    await user.keyboard('cache{Enter}');
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        review: { slug: 'acme/api', number: 14, approveWithoutReview: true },
+      }),
+    );
+  });
+
+  it('starts that choice as the settings have it', async () => {
+    const config = defaultConfig();
+    config.reviews.follow.approveWithoutReview = true;
+    const { user } = show({ 'config.get': () => config });
+    await openApi(user);
+    expect(await screen.findByRole('checkbox', { name: /^Let Claude approve/ })).toBeChecked();
   });
 
   it('starts a review with clicks', async () => {

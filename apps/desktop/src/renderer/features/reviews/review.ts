@@ -176,6 +176,7 @@ export const adviceName: Record<ReviewAdvice['outcome'], string> = {
   approve: 'Ready to approve',
   review_again: 'Review again',
   ask_owner: 'Your decision',
+  finish_review: 'Finish your review',
 };
 
 /** Such as "line 5" or "lines 5-7". */

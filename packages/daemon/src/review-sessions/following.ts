@@ -2,6 +2,7 @@ import type {
   ConcernFix,
   HostReviewThread,
   ReviewOutcome,
+  ReviewPermission,
   ReviewPoint,
 } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
@@ -39,13 +40,15 @@ export interface Heard {
   dismissed: string[];
   /** When someone last requested a review of the owner, or null for no open request. */
   request: number | null;
+  /** What the owner settled or removed by hand, as `settledByOwner`. */
+  settled?: string | null;
 }
 
 /** A point of a comment of the owner, as sessionhub keeps it. */
 export interface Point extends ReviewPoint {
   /** The ids of the comments that the owner took out of `since`. */
   unmatched: string[];
-  /** When the owner last marked, restored or corrected it, or null for never. */
+  /** When the owner last marked, removed, restored or corrected it, or null for never. */
   changedAt: number | null;
 }
 
@@ -76,8 +79,25 @@ export interface Assessment {
   at: number;
 }
 
+/** An approval that sessionhub sent, or is about to send, after the assessment of `assessedAt`. */
+export interface Approval {
+  /** Null until the host answered. */
+  reviewId: string | null;
+  head: string;
+  reason: string;
+  assessedAt: number;
+  /** The ids of the reviews of the owner before it. */
+  known: string[];
+}
+
 /** What sessionhub keeps to follow a pull request after the owner's review. */
 export interface Following {
+  /** Null until the owner chose, which is the same as `ask`. */
+  permission: ReviewPermission | null;
+  /** Oldest first. */
+  approvals: Approval[];
+  /** How often the host refused the approval after the assessment of `assessedAt`. */
+  refused: { assessedAt: number; tries: number; error: string } | null;
   /** Null until the agent heard of the pull request after the first review. */
   heard: Heard | null;
   /** Since when something waits for an assessment, or null when nothing does. */
@@ -105,6 +125,9 @@ export interface Following {
 }
 
 export const NOT_FOLLOWED: Following = {
+  permission: null,
+  approvals: [],
+  refused: null,
   heard: null,
   owedSince: null,
   askedAt: null,
@@ -160,13 +183,31 @@ export const sameState = (a: ThreadState, b: ThreadState) =>
   a.replies.length === b.replies.length &&
   a.replies.every((key, index) => key === b.replies[index]);
 
-/** Whether the agent assesses each change of the pull request: from the owner's first review on. */
-export const isFollowed = ({ reviewedHead, endedAt }: ReviewRecord) =>
-  reviewedHead !== null && endedAt === null;
+/**
+ * Whether the agent assesses each change of the pull request: from the first review on, or from
+ * the start when the owner allows an approval without it.
+ */
+export const isFollowed = ({ reviewedHead, endedAt, following }: ReviewRecord) =>
+  endedAt === null &&
+  (reviewedHead !== null ||
+    following.permission === 'without_review' ||
+    following.approvals.length > 0);
 
 /** When the owner last submitted a review, or 0. */
 export const lastReviewAt = ({ hostData: { sentReviews } }: Pick<ReviewRecord, 'hostData'>) =>
   Math.max(0, ...sentReviews.map(({ submittedAt }) => submittedAt));
+
+/** Whether an approval of the owner counts on the host. */
+export function approvalCounts({
+  head,
+  hostData,
+}: Pick<ReviewRecord, 'head' | 'hostData'>): boolean {
+  const { sentReviews, reviewRequest, reviewRequired } = hostData;
+  const last = sentReviews.findLast(({ state }) => state !== 'commented');
+  if (last?.state !== 'approved' || (reviewRequest?.at ?? 0) > last.submittedAt) return false;
+  // Some repositories want an approval of the last push, and keep showing the older one.
+  return !reviewRequired || last.commitOid === head;
+}
 
 /** Whether an assessment that is due since `following.owedSince` can still arrive in time. */
 export const awaitsAgent = ({ owedSince, askedAt }: Following, now: number) =>

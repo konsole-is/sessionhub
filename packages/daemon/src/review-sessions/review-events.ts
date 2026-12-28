@@ -1,15 +1,17 @@
 import type { ReviewRecord } from '../store/store.ts';
-import { concernThreads } from './concerns.ts';
+import { concernsOf, concernThreads } from './concerns.ts';
 import {
+  approvalCounts,
   authorComments,
   commentKey,
   keyedComment,
+  lastReviewAt,
   NO_ANSWER,
   sameState,
   stateOfThread,
   type Heard,
 } from './following.ts';
-import { openPoints, ownerComments, pointKey, unreadComments } from './points.ts';
+import { openPoints, ownerComments, pointKey, pointsOf, unreadComments } from './points.ts';
 
 /** Something on the pull request that the agent must assess. */
 export type FollowEvent =
@@ -23,8 +25,27 @@ export type FollowEvent =
   | { kind: 'own'; id: string; edited: boolean }
   /** The owner marked, restored or corrected a point. */
   | { kind: 'point'; pointId: string }
+  /** The owner settled or removed the last open concern, so nothing holds the agent back. */
+  | { kind: 'settled' }
   | { kind: 'dismissed'; reviewId: string }
   | { kind: 'request'; by: string | null };
+
+/**
+ * Names what the owner settled or removed by hand. Null while a concern is open, and when the
+ * owner did nothing.
+ */
+function settledByOwner(review: ReviewRecord): string | null {
+  const concerns = concernsOf(review);
+  if (concerns.some(({ group }) => group !== 'settled')) return null;
+  const settled = concerns
+    .filter(({ settledBy }) => settledBy === 'you')
+    .map(({ id }) => `${id}@${review.concernMarks[id]?.at ?? ''}`);
+  const removed = pointsOf(review)
+    .filter((point) => point.removed)
+    .map(pointKey);
+  const keys = [...settled, ...removed].sort();
+  return keys.length > 0 ? JSON.stringify(keys) : null;
+}
 
 /** What the agent hears about `review` as it is stored now. */
 export function heardOf(review: ReviewRecord): Heard {
@@ -45,6 +66,7 @@ export function heardOf(review: ReviewRecord): Heard {
       .map(pointKey),
     dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
     request: reviewRequest?.at ?? null,
+    settled: settledByOwner(review),
   };
 }
 
@@ -55,11 +77,17 @@ export function heardOf(review: ReviewRecord): Heard {
  */
 export function reviewEvents(before: Heard | null, review: ReviewRecord): FollowEvent[] {
   const now = heardOf(review);
+  const { assessment } = review.following;
+  const isDone =
+    approvalCounts(review) ||
+    (assessment?.outcome === 'approve' && assessment.at > lastReviewAt(review));
+  const isSettled = now.settled !== null && now.settled !== (before?.settled ?? null) && !isDone;
   if (before === null) {
     const isDue =
       Object.keys(now.threads).length > 0 ||
       review.reviewedHead !== review.head ||
-      unreadComments(review).length > 0;
+      unreadComments(review).length > 0 ||
+      isSettled;
     return isDue ? [{ kind: 'first' }] : [];
   }
   const events: FollowEvent[] = [];
@@ -92,6 +120,7 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     if (!own.includes(key)) events.push({ kind: 'own', id, edited: knownOwn.has(id) });
   for (const key of now.points ?? [])
     if (!points.includes(key)) events.push({ kind: 'point', pointId: keyedComment(key) });
+  if (isSettled) events.push({ kind: 'settled' });
   for (const reviewId of now.dismissed)
     if (!before.dismissed.includes(reviewId)) events.push({ kind: 'dismissed', reviewId });
   if (now.request !== null && now.request !== before.request)

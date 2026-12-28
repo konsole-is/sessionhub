@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
+import { approval, reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 
 const overall = {
@@ -25,7 +25,7 @@ const show = (
 ) => {
   const { request } = installBridge(handlers);
   const on = { onWrite: vi.fn(), onNext: vi.fn(), onSent: vi.fn(), onOpenConcerns: vi.fn() };
-  renderWithQueries(<SubmitBar view={view} writing={writing} {...on} />);
+  renderWithQueries(<SubmitBar view={view} agent="Claude" writing={writing} {...on} />);
   return { request, on, user: userEvent.setup() };
 };
 const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -84,6 +84,41 @@ describe('SubmitBar', () => {
       undecided: [],
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  describe('the choice to approve later', () => {
+    const choice = () =>
+      screen.getByRole('checkbox', { name: /^Let Claude approve when my concerns are settled/ });
+    const sent = (request: ReturnType<typeof show>['request']) =>
+      request.mock.calls.find(([method]) => method === 'reviews.submit')![1];
+
+    it.each([true, false])('starts as the daemon says, here %s, and goes out', async (onSubmit) => {
+      const { request, user } = show(reviewView({ overall, approval: approval({ onSubmit }) }));
+      const menu = await openMenu(user);
+      expect(choice()).toHaveProperty('checked', onSubmit);
+      await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
+      expect(sent(request)).toMatchObject({ approveWhenSettled: onSubmit });
+    });
+
+    it('goes out as the owner changed it', async () => {
+      const { request, user } = show(reviewView({ overall, approval: approval() }));
+      const menu = await openMenu(user);
+      await user.click(choice());
+      await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
+      expect(sent(request)).toMatchObject({ approveWhenSettled: false });
+    });
+
+    it.each([
+      ['for the pull request of the owner', { approval: approval(), isOwn: true }],
+      ['with an older daemon', { isOwn: false }],
+    ])('is not there %s', async (_, { isOwn, ...patch }) => {
+      const pullRequest = reviewPullRequest({ isOwn });
+      const { request, user } = show(reviewView({ overall, pullRequest, ...patch }));
+      const menu = await openMenu(user);
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      await user.click(within(menu).getByRole('menuitem', { name: /^Comment/ }));
+      expect(sent(request)).not.toHaveProperty('approveWhenSettled');
+    });
   });
 
   it('drops the suggestions without a decision, also the overall one, and says how many', async () => {

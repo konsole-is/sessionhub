@@ -208,7 +208,7 @@ export function ReviewsView({
                   hidden={page !== id}
                 >
                   {id === 'concerns' ? (
-                    <ConcernsPage rows={rows} onOpenFile={onOpenFile} />
+                    <ConcernsPage rows={rows} onOpenFile={onOpenFile} onWrite={onWrite} />
                   ) : id === 'sent' ? (
                     <SentReviews rows={rows} onOpenFile={onOpenFile} />
                   ) : (

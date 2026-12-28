@@ -1,0 +1,198 @@
+import { RpcError } from '@sessionhub/protocol';
+import type { Notifier } from '../notifier.ts';
+import type { ReviewRecord, Store } from '../store/store.ts';
+import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
+import { approvalWait, MAX_TRIES, permissionOf } from './approval.ts';
+import { concernsOf } from './concerns.ts';
+import type { Approval, Following } from './following.ts';
+import type { ReviewSessionService } from './review-session-service.ts';
+
+export interface ReviewApproverDeps {
+  store: Store;
+  notifier: Notifier;
+  reviews: ReviewSessionService;
+  /** `ReviewPoller.refresh`. */
+  refresh: (sessionId: string) => Promise<string | null>;
+  /** `ReviewFollower.announce`. */
+  announce: (sessionId: string) => void;
+  /** Writes one line for a write to the host that failed. */
+  log?: (line: string) => void;
+}
+
+/**
+ * Approves a pull request for the owner when nothing holds the approval back, and resolves the
+ * threads that the agent settled. It does so only in a review whose owner allowed it.
+ */
+export class ReviewApprover {
+  private readonly deps: ReviewApproverDeps;
+  private readonly running = new Map<string, Promise<void>>();
+  /** How often the host refused to resolve each thread, by id. */
+  private readonly refused = new Map<string, number>();
+  private stopped = false;
+
+  constructor(deps: ReviewApproverDeps) {
+    this.deps = deps;
+  }
+
+  /**
+   * Does what is due in the review session `sessionId`. A call while one runs gives that one. It
+   * never rejects: a later call tries again what failed.
+   */
+  run(sessionId: string): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    const now = this.running.get(sessionId);
+    if (now) return now;
+    const run = this.runNow(sessionId)
+      .catch((error: unknown) => this.log(sessionId, error))
+      .finally(() => this.running.delete(sessionId));
+    this.running.set(sessionId, run);
+    return run;
+  }
+
+  /** Resolves when nothing runs any more. A later `run` does nothing. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await Promise.all(this.running.values());
+  }
+
+  private log(sessionId: string, error: unknown): void {
+    const write = this.deps.log ?? ((line: string) => process.stderr.write(`${line}\n`));
+    write(`the approval of review session ${sessionId} failed: ${(error as Error).message}`);
+  }
+
+  private liveReview(sessionId: string): ReviewRecord | null {
+    const { store } = this.deps;
+    const review = store.review(sessionId);
+    if (!review || review.endedAt !== null) return null;
+    return store.getSession(sessionId)?.state === 'archived' ? null : review;
+  }
+
+  private async runNow(sessionId: string): Promise<void> {
+    const review = this.liveReview(sessionId);
+    if (!review) return;
+    if (permissionOf(review.following) !== 'ask') await this.resolveSettled(sessionId);
+    if (!this.isDue(sessionId)) return;
+    const baseTip = await this.deps.refresh(sessionId);
+    if (baseTip === null) return;
+    const { reviews, announce } = this.deps;
+    await reviews.inTurn(sessionId, () => this.approve(sessionId, baseTip));
+    announce(sessionId);
+  }
+
+  private isDue(sessionId: string): boolean {
+    const review = this.liveReview(sessionId);
+    return !!review && approvalWait(review, this.deps.reviews.momentOf(sessionId)) === null;
+  }
+
+  /** Resolves on the host each thread that the agent settled and that is open there. */
+  async resolveSettled(sessionId: string): Promise<void> {
+    const { reviews } = this.deps;
+    const due = () => {
+      const review = this.liveReview(sessionId);
+      if (!review || review.isOwn) return [];
+      const settled = new Set(
+        concernsOf(review, reviews.momentOf(sessionId))
+          .filter(({ settledBy, checking }) => settledBy === 'agent' && !checking)
+          .map(({ id }) => id),
+      );
+      return review.hostThreads.filter(
+        ({ id, resolved }) =>
+          settled.has(id) && !resolved && (this.refused.get(id) ?? 0) < MAX_TRIES,
+      );
+    };
+    for (const { id } of due())
+      await reviews.inTurn(sessionId, async () => {
+        if (!due().some((thread) => thread.id === id)) return;
+        await reviews.resolveForAgent(sessionId, id).catch((error: unknown) => {
+          this.refused.set(id, (this.refused.get(id) ?? 0) + 1);
+          this.log(sessionId, error);
+        });
+      });
+  }
+
+  /** Approves the pinned head, unless something changed. `baseTip` is the tip of the base branch. */
+  private async approve(sessionId: string, baseTip: string): Promise<void> {
+    const { store, reviews, notifier } = this.deps;
+    if (!this.isDue(sessionId)) return;
+    const review = store.review(sessionId)!;
+    const { slug, number, head, baseRefName, following, hostData } = review;
+    const { reason, at: assessedAt } = following.assessment!;
+    const host = reviews.hostOf(review);
+    // The host refuses no approval because of the base branch, so this is the last thing to read.
+    const now = await host.pullRequestForReview(slug, number);
+    if (
+      now?.state !== 'open' ||
+      now.headRefOid !== head ||
+      now.baseRefName !== baseRefName ||
+      now.baseRefOid !== baseTip
+    )
+      return;
+    const approval: Approval = {
+      reviewId: null,
+      head,
+      reason,
+      assessedAt,
+      known: hostData.sentReviews.map(({ id }) => id),
+    };
+    const update = (change: (following: Following) => Partial<Following>) => {
+      const current = store.review(sessionId)!.following;
+      store.updateReview(sessionId, { following: { ...current, ...change(current) } });
+    };
+    // Stored first, so that a daemon that stops here finds out later if the approval went out.
+    update(({ approvals }) => ({ approvals: [...approvals, approval] }));
+    try {
+      const reviewId = await host.submitReview({
+        slug,
+        number,
+        commit: head,
+        event: 'approve',
+        body: '',
+        threads: [],
+        replies: [],
+      });
+      update(({ approvals }) => ({
+        approvals: approvals.map((each) => (each.reviewId === null ? { ...each, reviewId } : each)),
+        refused: null,
+      }));
+      store.updateReview(sessionId, {
+        hostData: {
+          ...hostData,
+          sentReviews: [
+            ...hostData.sentReviews,
+            {
+              id: reviewId,
+              author: { login: hostData.viewer ?? '', bot: false },
+              state: 'approved',
+              body: '',
+              submittedAt: Date.now(),
+              commitOid: head,
+            },
+          ],
+          reviewRequest: null,
+        },
+      });
+    } catch (error) {
+      const { message } = error as Error;
+      // The next read of the host finds out.
+      if (message === MAY_HAVE_PUBLISHED_TEXT) throw error;
+      const isPending = error instanceof RpcError && error.code === 'pending_review';
+      if (isPending) store.updateReview(sessionId, { pendingReview: true });
+      update(({ approvals, refused }) => ({
+        approvals: approvals.filter(({ reviewId }) => reviewId !== null),
+        ...(isPending
+          ? {}
+          : {
+              refused: {
+                assessedAt,
+                tries: refused?.assessedAt === assessedAt ? refused.tries + 1 : 1,
+                error: message,
+              },
+            }),
+      }));
+      throw error;
+    } finally {
+      reviews.countWrite(sessionId);
+      notifier.changed('reviews', sessionId);
+    }
+  }
+}
