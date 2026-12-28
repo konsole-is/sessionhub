@@ -47,6 +47,16 @@ describe('trayView', () => {
     expect(view.rows.map(({ id }) => id)).toEqual(['review']);
   });
 
+  it('says how the pull request of a review ended, unless the review needs the user', () => {
+    const review = { ended: 'merged' } as Session['review'];
+    const view = trayView([
+      session({ state: 'needs_you', review }),
+      session({ state: 'idle', review }),
+      session({ state: 'idle', review: {} as Session['review'] }),
+    ]);
+    expect(view.rows.map(({ ended }) => ended)).toEqual([undefined, 'merged', undefined]);
+  });
+
   it('shows eight sessions and counts the others', () => {
     const view = trayView(Array.from({ length: 11 }, () => session({})));
     expect(view.rows).toHaveLength(8);

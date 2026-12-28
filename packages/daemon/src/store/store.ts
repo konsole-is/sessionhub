@@ -227,6 +227,8 @@ export interface ReviewRecord {
   seenComments: string[];
   /** The ids of the comments on the host that a notification covered. */
   notifiedComments: string[];
+  /** When sessionhub found the pull request merged or closed. Null while it is open. */
+  endedAt: number | null;
   createdAt: number;
 }
 
@@ -275,6 +277,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   proposedReview: 'proposed_review',
   overall: 'overall',
   suggestions: 'suggestions',
+  endedAt: 'ended_at',
   createdAt: 'created_at',
 };
 
@@ -326,6 +329,7 @@ function toReview(row: Row): ReviewRecord {
     proposedReview: json<ProposedReview | null>(row.proposed_review, null),
     overall: json<ReviewOverall | null>(row.overall, null),
     suggestions: json<SuggestionRequest | null>(row.suggestions, null),
+    endedAt: (row.ended_at as number | null) ?? null,
     createdAt: row.created_at as number,
   };
 }
@@ -371,7 +375,8 @@ function toReviewComment(row: Row): ReviewCommentRecord {
  * if it has them. Name the session columns as `s.<column>`.
  */
 const SESSION_ROWS = `SELECT s.*, r.slug AS review_slug, r.number AS review_number,
-  r.title AS review_title, r.author AS review_author, ps.project_id AS project_id
+  r.title AS review_title, r.author AS review_author, r.state AS review_state,
+  ps.project_id AS project_id
   FROM sessions s LEFT JOIN reviews r ON r.session_id = s.id
   LEFT JOIN project_sessions ps ON ps.session_id = s.id`;
 
@@ -428,6 +433,9 @@ function toSession(row: Row): SessionRecord {
             number: row.review_number as number,
             title: row.review_title as string,
             author: row.review_author as string,
+            ...(row.review_state === 'merged' || row.review_state === 'closed'
+              ? { ended: row.review_state }
+              : {}),
           } satisfies SessionReview)
         : null,
     projectId: str(row.project_id),

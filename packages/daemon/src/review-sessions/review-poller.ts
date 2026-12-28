@@ -65,8 +65,8 @@ export class ReviewPoller {
   private lastPoll = 0;
   /** When each host takes requests again after its rate limit, by host id. */
   private readonly limitedUntil = new Map<string, number>();
-  /** The review sessions whose pull request a read of this daemon run found merged. */
-  private readonly readMerged = new Set<string>();
+  /** When this daemon run last read each merged or closed pull request, by session id. */
+  private readonly endedReads = new Map<string, number>();
   private readsStarted = 0;
   /** The number of the newest read that each review took, by session id. */
   private readonly takenRead = new Map<string, number>();
@@ -86,12 +86,13 @@ export class ReviewPoller {
     this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
   }
 
-  /** Polls at the live interval of GitHub, while GitHub is turned on. */
+  /** While GitHub is on, polls at its live interval, and ended pull requests at its idle one. */
   start(): void {
     this.timer = setInterval(() => {
       const github = this.config().hosts.github;
-      if (github.enabled && Date.now() - this.lastPoll >= github.liveIntervalMinutes * MINUTE)
-        void this.poll();
+      if (!github.enabled) return;
+      const isLive = Date.now() - this.lastPoll >= github.liveIntervalMinutes * MINUTE;
+      void this.run(isLive ? 'all' : 'ended');
     }, MINUTE);
     this.timer.unref();
   }
@@ -106,23 +107,29 @@ export class ReviewPoller {
 
   /**
    * Reads the pull request of each review session that is not archived, and brings its review
-   * up to date. On a new head, it pins the new head and its merge base, keeps the old head
-   * pinned, clears the reviewed marks of the files whose diff changed, moves the comments,
-   * and tells the review session once. A failed fetch keeps the old pins until
-   * the next poll. A failure of one host or one pull request does not stop the others, and
-   * the poll never rejects. A poll that starts while one runs gives that one.
+   * up to date. A merged or closed one is read at the idle interval, and not after seven days.
+   * On a new head, it pins the new head and its merge base, keeps the old head pinned, clears the
+   * reviewed marks of the files whose diff changed, moves the comments, and tells the review
+   * session once. A failed fetch keeps the old pins until the next poll. A failure of one host or
+   * one pull request does not stop the others, and the poll never rejects. A poll that starts
+   * while one runs gives that one.
    */
   poll(): Promise<void> {
+    return this.run('all');
+  }
+
+  private run(which: 'all' | 'ended'): Promise<void> {
     if (this.stopped) return Promise.resolve();
-    this.running ??= this.pollNow().finally(() => {
+    this.running ??= this.pollNow(which).finally(() => {
       this.running = null;
     });
     return this.running;
   }
 
-  private async pollNow(): Promise<void> {
-    this.lastPoll = Date.now();
-    await this.readAll(this.live());
+  private async pollNow(which: 'all' | 'ended'): Promise<void> {
+    if (which === 'all') this.lastPoll = Date.now();
+    const due = this.live();
+    await this.readAll(which === 'all' ? due : due.filter(({ endedAt }) => endedAt !== null));
   }
 
   /**
@@ -143,9 +150,19 @@ export class ReviewPoller {
       .reviews()
       .filter(
         (review) =>
-          !this.readMerged.has(review.sessionId) &&
-          this.store.getSession(review.sessionId)?.state !== 'archived',
+          this.isDue(review) && this.store.getSession(review.sessionId)?.state !== 'archived',
       );
+  }
+
+  /** Whether the next poll reads the review. An open one is always due. */
+  private isDue({ sessionId, endedAt }: ReviewRecord): boolean {
+    if (endedAt === null) return true;
+    const idle = this.config().hosts.github.idleIntervalMinutes * MINUTE;
+    const now = Date.now();
+    return (
+      now - endedAt < LATE_COMMENTS_MS &&
+      now - (this.endedReads.get(sessionId) ?? -Infinity) >= idle
+    );
   }
 
   private async readAll(live: ReviewRecord[]): Promise<void> {
@@ -251,10 +268,11 @@ export class ReviewPoller {
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
+      if (open !== (current.endedAt === null)) patch.endedAt = open ? null : Date.now();
       // A write after the read stored something that the read does not have.
       const readIsNewer = this.reviews.writes(review.sessionId) === start.writes;
-      if (readIsNewer && detail.state === 'merged') this.readMerged.add(review.sessionId);
-      else this.readMerged.delete(review.sessionId);
+      if (readIsNewer && !open) this.endedReads.set(review.sessionId, Date.now());
+      else this.endedReads.delete(review.sessionId);
       const hostData: ReviewHostData = {
         viewer: viewer ?? current.hostData.viewer,
         comments: detail.comments,
@@ -304,7 +322,7 @@ export class ReviewPoller {
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
       if (Object.keys(patch).length === 0 && !tied) return;
       this.notifier.changed('reviews', review.sessionId);
-      if (patch.title !== undefined) this.notifier.changed('sessions');
+      if (patch.title !== undefined || patch.state !== undefined) this.notifier.changed('sessions');
     });
     // The pins still tell the next poll that the base moved before the review.
     if (waits) return;
@@ -459,6 +477,9 @@ const NEW_HEAD_PURPOSE = 'a new commit on the pull request';
 const NEW_HEAD_WAIT_MS = 2000;
 
 const READ_WAIT_MS = 5000;
+
+/** How long the poller reads a merged or closed pull request for late comments. */
+const LATE_COMMENTS_MS = 7 * 24 * 60 * MINUTE;
 
 /** Resolves when `work` ends, or after `ms` milliseconds while `work` goes on. */
 async function atMost(work: Promise<void>, ms: number): Promise<void> {

@@ -1096,6 +1096,8 @@ export interface SessionReview {
   number: number;
   title: string;
   author: string;
+  /** How the pull request ended. Absent while it is open. */
+  ended?: 'merged' | 'closed';
 }
 
 /**

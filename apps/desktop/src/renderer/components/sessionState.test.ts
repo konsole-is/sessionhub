@@ -62,6 +62,20 @@ describe('isDone', () => {
     expect(statusText({ state: 'ended', attention: null, done })).toBe('Done');
   });
 
+  it('shows a review as done, with how its pull request ended, until something needs the owner', () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
+    const merged = { attention: null, review: { ...review, ended: 'merged' as const } };
+    expect(statusText({ state: 'idle', ...merged })).toBe('Done · Merged');
+    expect(
+      statusText({ state: 'ended', attention: null, review: { ...review, ended: 'closed' } }),
+    ).toBe('Done · Closed');
+    expect(statusText({ state: 'working', ...merged })).toBe('Working');
+    expect(statusText({ state: 'needs_you', ...merged, attention: '1 new comment' })).toBe(
+      '1 new comment',
+    );
+    expect(statusText({ state: 'idle', attention: null, review })).toBe('Idle');
+  });
+
   it('shows the state of a session that works again, or waits for the owner', () => {
     expect(isDone({ state: 'working', done })).toBe(false);
     expect(isDone({ state: 'idle', done: null })).toBe(false);
