@@ -1789,6 +1789,8 @@ export class SessionService {
         verifyCheckout();
         if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
         if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
+        // The new agent can start with no hook, and it does not know what the old one owed.
+        if (this.store.stopDiscussionWaits(sessionId).length > 0) this.notifier.changed('git');
         this.store.updateSession(sessionId, {
           outside: false,
           usesCodex: codex,

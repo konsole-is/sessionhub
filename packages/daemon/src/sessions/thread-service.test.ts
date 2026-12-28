@@ -1520,6 +1520,15 @@ describe('ThreadService and whose turn a discussion is', () => {
     },
   );
 
+  it('still waits for the owner after the session stops and reopens', async () => {
+    const { say, waits, store, sessionService } = asking();
+    await say('Merge it.');
+    await sessionService.stop('A');
+    await sessionService.reopen('A');
+    expect(store.getSession('A')).toMatchObject({ state: 'starting', needsReopen: false });
+    expect(waits()).toMatchObject({ discussion: true });
+  });
+
   it('refreshes the Git tab of every session when the session stops', async () => {
     const { say, notifier, sessionService } = asking();
     await say('Merge it.');
