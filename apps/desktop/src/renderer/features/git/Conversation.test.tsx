@@ -1261,6 +1261,9 @@ describe('The private chat with the session', () => {
     const { rerender } = renderWithQueries(chat(null, [host!, question!]));
     expect(screen.getByRole('region')).toHaveTextContent('Waits for you');
     expect(screen.getByRole('region')).not.toHaveTextContent('works on it');
+    expect(screen.getByRole('region')).not.toHaveTextContent(/Waiting for .* to answer/);
+    rerender(chat('codex', [host!, question!]));
+    expect(screen.getByRole('region')).toHaveTextContent('Waiting for Codex to answer.');
     rerender(chat('codex', [host!, question!, reply!]));
     expect(screen.getByRole('region')).toHaveTextContent('Codex works on it');
     expect(screen.getByRole('region')).not.toHaveTextContent('Waits for you');

@@ -214,7 +214,7 @@ export function SessionChat({
             {...(asked ? { waitingId: asked.id } : {})}
           />
         )}
-        {(waiting || (embedded && fixing)) && (
+        {agentsTurn && (waiting || (embedded && fixing)) && (
           <ReplyStatus>
             {waiting ? `Waiting for ${withAgent ? awaited : name} to answer.` : works}
           </ReplyStatus>
