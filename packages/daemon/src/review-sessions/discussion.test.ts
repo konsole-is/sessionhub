@@ -583,10 +583,47 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
     });
     await setOverall('');
     await expect(agent(thread.id, 'Mine again.')).rejects.toThrow('no longer in the review');
-    await expect(discuss({ kind: 'overall' })).rejects.toMatchObject({ code: 'invalid' });
     expect(await view()).toMatchObject({
       overall: { body: '' },
       proposedReview: { body: 'Good.' },
+    });
+  });
+
+  describe('a proposal that waits after the owner removed their overall comment', () => {
+    beforeEach(async () => {
+      const { head, base } = env.daemon.store.review(session.id)!;
+      const event = 'approve' as const;
+      await setOverall('My concerns.');
+      await env.daemon.reviewSessions.storeProposals(session.id, [], {
+        body: 'Good.',
+        event,
+        at: 6,
+        head,
+        base,
+      });
+      await setOverall('');
+    });
+
+    it('can be discussed, and stays a proposal', async () => {
+      await discuss({ kind: 'overall' });
+      expect(sent.at(-1)).toContain('> Good.');
+      expect(await view()).toMatchObject({
+        overall: { body: 'Good.', proposed: true },
+        proposedReview: null,
+      });
+    });
+
+    it('joins the review with the text that the owner gives it', async () => {
+      await env.client.request('reviews.setOverall', {
+        sessionId: session.id,
+        body: 'Good, mostly.',
+        proposal: 6,
+        replaces: 'Good.',
+      });
+      const { overall, proposedReview } = await view();
+      expect(overall).toMatchObject({ body: 'Good, mostly.', event: 'approve' });
+      expect(overall).not.toHaveProperty('proposed');
+      expect(proposedReview).toBeNull();
     });
   });
 
