@@ -224,6 +224,7 @@ describe('toSnapshot detail', () => {
     expect(detail()).toMatchObject({
       reviewDecision: 'review_required',
       approvals: 1,
+      approvalIds: ['PRR_bob'],
       requiredApprovals: 2,
     });
   });
