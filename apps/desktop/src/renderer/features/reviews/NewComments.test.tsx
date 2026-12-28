@@ -8,7 +8,9 @@ import { hostComment, hostThread, reviewView, sentReview } from '../../test/revi
 import { ReviewsView } from './ReviewsView.tsx';
 
 const by = (login: string) => ({ login, bot: false });
-const view = (newComments: string[], group: ConcernGroup): View =>
+/** The comments that arrived later, by thread. */
+type Later = Partial<Record<'T_1' | 'T_2', string>>;
+const view = (newComments: string[], group: ConcernGroup, later: Later = {}): View =>
   reviewView({
     newComments,
     concerns: [{ id: 'T_1', kind: 'thread', group }],
@@ -28,9 +30,16 @@ const view = (newComments: string[], group: ConcernGroup): View =>
         comments: [
           hostComment({ id: 'q', author: by('owner'), body: 'Why?' }),
           hostComment({ id: 'answer', body: 'It is the default.' }),
+          ...(later.T_1 ? [hostComment({ id: later.T_1 })] : []),
         ],
       }),
-      hostThread({ id: 'T_2', comments: [hostComment({ id: 'wrote', body: 'Too long.' })] }),
+      hostThread({
+        id: 'T_2',
+        comments: [
+          hostComment({ id: 'wrote', body: 'Too long.' }),
+          ...(later.T_2 ? [hostComment({ id: later.T_2 })] : []),
+        ],
+      }),
     ],
   });
 
@@ -42,8 +51,9 @@ beforeEach(() => {
 
 const show = (asked: ReviewEntry | null = null, group: ConcernGroup = 'needs_you') => {
   let left = ['answer', 'IC_1', 'wrote'];
+  let later: Later = {};
   const { request } = installBridge({
-    'reviews.get': () => view(left, group),
+    'reviews.get': () => view(left, group, later),
     'reviews.readCommitFile': () => ({ content: null, gone: true }),
     'reviews.markSeen': ({ ids }) => {
       left = left.filter((id) => !ids.includes(id));
@@ -51,12 +61,12 @@ const show = (asked: ReviewEntry | null = null, group: ConcernGroup = 'needs_you
     },
   });
   const onAskedShown = vi.fn();
-  const ui = (visible = true) => (
+  const ui = (visible = true, entry = asked) => (
     <ReviewsView
       sessionId="s1"
       agent="Claude"
       visible={visible}
-      asked={asked}
+      asked={entry}
       onAskedShown={onAskedShown}
       onOpenFile={() => {}}
       onWrite={() => {}}
@@ -64,9 +74,14 @@ const show = (asked: ReviewEntry | null = null, group: ConcernGroup = 'needs_you
   );
   const result = renderWithQueries(ui());
   const read = () => result.client.invalidateQueries();
+  const arrive = (threadId: keyof Later, id: string) => {
+    left = [...left, id];
+    later = { ...later, [threadId]: id };
+    return read();
+  };
   const marked = () =>
     request.mock.calls.filter(([method]) => method === 'reviews.markSeen').map(([, p]) => p);
-  return { ...result, ui, read, marked, onAskedShown, user: userEvent.setup() };
+  return { ...result, ui, read, arrive, marked, onAskedShown, user: userEvent.setup() };
 };
 const tab = (name: RegExp) => screen.findByRole('tab', { name });
 const concern = async () =>
@@ -99,6 +114,33 @@ it('opens what is new from everyone else, so that the owner sees it', async () =
   await user.click(await tab(/^Everyone else/));
   expect(screen.getByText('Too long.')).toBeVisible();
   expect(screen.getAllByText('New')).toHaveLength(2);
+});
+
+it('keeps a reply new in a thread of someone else that the owner folded', async () => {
+  const { user, marked, arrive } = show();
+  await user.click(await tab(/^Everyone else/));
+  const thread = screen.getByRole('article', { name: /^Thread/ });
+  const toggle = within(thread).getAllByRole('button')[0]!;
+  await user.click(toggle);
+  await arrive('T_2', 'later');
+  expect(await tab(/^Everyone else 1 new comment$/)).toBeVisible();
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(toggle).toHaveTextContent('New');
+  expect(JSON.stringify(marked())).not.toContain('later');
+  await user.click(toggle);
+  await waitFor(() => expect(marked().at(-1)).toEqual({ sessionId: 's1', ids: ['later'] }));
+});
+
+it('keeps a reply new in an open concern that a filter hides', async () => {
+  const { user, marked, arrive } = show(null, 'waiting');
+  await user.click(await concern());
+  await waitFor(() => expect(marked()).toEqual([{ sessionId: 's1', ids: ['answer'] }]));
+  await user.click(screen.getByRole('radio', { name: /Settled/ }));
+  await arrive('T_1', 'later');
+  expect(await tab(/^Your concerns 1 new comment$/)).toBeVisible();
+  expect(marked()).toHaveLength(1);
+  await user.click(screen.getByRole('radio', { name: /All/ }));
+  await waitFor(() => expect(marked().at(-1)).toEqual({ sessionId: 's1', ids: ['later'] }));
 });
 
 it('waits for the focus of the window before it takes a comment as seen', async () => {
@@ -134,6 +176,14 @@ it('opens the concern that a notification is about, and says that it shows', asy
   const { onAskedShown } = show({ kind: 'sent', id: 'PRR_1' });
   expect(await screen.findByText('It is the default.')).toBeVisible();
   expect(onAskedShown).toHaveBeenCalled();
+});
+
+it('shows the concern that a notification is about when a filter hides it', async () => {
+  const { user, rerender, ui } = show();
+  await tab(/^Your concerns/);
+  await user.click(screen.getByRole('radio', { name: /Settled/ }));
+  rerender(ui(true, { kind: 'sent', id: 'PRR_1' }));
+  expect(await screen.findByText('It is the default.')).toBeVisible();
 });
 
 it('opens the overall comment of a sent review that has nothing to act on', async () => {
