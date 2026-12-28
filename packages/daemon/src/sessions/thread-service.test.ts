@@ -646,16 +646,83 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Run the tests']]);
   });
 
-  it('remembers a wrapped agy seen on the last Enter before any scan', async () => {
-    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+  it('keeps a custom agent available after an external setup command', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
     reopen('A');
-    runAgyWrapper('A');
-    vi.spyOn(host, 'foreground').mockReturnValueOnce('agy');
-    sessionService.ownerTypes('term-A', '/quit\r');
-    host.exited.add('term-A');
-    readProcesses.mockResolvedValue([]);
-    await expect(sessionService.archive('A', 'archive')).rejects.toThrow(/Antigravity/);
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command = 'git fetch && aider';
+    readProcesses.mockResolvedValueOnce([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
+      { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
+    ]);
+    sessionService['uncheckedLaunches'].add('term-A');
+    await sessionService.expireStarts(Date.now());
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'aider' },
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Run the tests']]);
   });
+
+  it.each(['Unix', 'Git Bash'])(
+    'recognizes a replacement inside a custom shell script on %s',
+    async (shell) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      const launch = sessionService.launchOf('A')!;
+      launch.command = "sh -c 'aider; exec cat'";
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      try {
+        if (shell === 'Git Bash') {
+          const stateFile = join(dir, 'terminal.state');
+          writeFileSync(stateFile, 'agent');
+          Object.assign(launch, { stateFile });
+          vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        }
+        const terminal = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+        const wrapper = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'sh' };
+        readProcesses.mockResolvedValue([
+          terminal,
+          wrapper,
+          { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'aider' },
+        ]);
+        await sessionService.refreshAutoFixTargets(['A']);
+        readProcesses.mockResolvedValue([terminal, { ...wrapper, name: 'cat' }]);
+        expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+        expect(host.written).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['\r', '\x1b[13u', '\x03', '\x04'])(
+    'remembers a wrapped agy seen on exit before any scan (%j)',
+    async (key) => {
+      const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('agy');
+      sessionService.ownerTypes('term-A', '/quit' + key);
+      foreground.mockRestore();
+      host.exited.add('term-A');
+      readProcesses.mockResolvedValue([]);
+      await expect(sessionService.archive('A', 'archive')).rejects.toThrow(/Antigravity/);
+    },
+  );
 
   it('refuses a message when the refreshed job differs from the process snapshot', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);

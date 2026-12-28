@@ -29,7 +29,6 @@ import {
   modelTemplate,
   RpcError,
   resolveWorktreeSettings,
-  startsMoreThanAgent,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { geminiIdle, geminiServerRunning, stopGemini } from '../agents/gemini-stop.ts';
@@ -86,7 +85,7 @@ import type { PendingComment, SessionRecord, Store, TerminalRecord } from '../st
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SOFT_NEWLINE, SUBMIT, toInputText } from './terminal-input.ts';
-import { DraftTracker } from './draft-tracker.ts';
+import { DraftTracker, KITTY_ENTER } from './draft-tracker.ts';
 import { takesInput } from '../review/takes-input.ts';
 import type { AgentInbox } from '../agents/agent-inbox.ts';
 import {
@@ -286,18 +285,35 @@ function otherProfileCommand(
   if (commands.length < 2) return false;
   const name = programName(program);
   if (agents.includes(name)) return false;
-  const programs = commands.flatMap(({ words }) => {
+  const programs = commands.flatMap(({ words, separator }) => {
     const line = words.map(shellQuote).join(' ');
-    if (codexCommand(line).matches) return 'codex';
-    if (claudeCommand(line).matches) return 'claude';
+    if (codexCommand(line).matches) return [{ executable: 'codex', separator }];
+    if (claudeCommand(line).matches) return [{ executable: 'claude', separator }];
     const index = words.findIndex((word) => !word.includes('='));
     const executable = programName(words[index] ?? '');
     if (['cd', 'export', 'set', 'unset', '.', 'source'].includes(executable)) return [];
     if (!executable || (isAgyExecutableName(executable) && isAgyCheck(words, index + 1))) return [];
-    return executable;
+    return [{ executable, separator }];
   });
-  const position = programs.indexOf(name);
-  return position > 0 || (position === 0 && programs.some((program) => agents.includes(program)));
+  const target =
+    programs.find(({ executable }) => agents.includes(executable)) ??
+    programs.find(({ separator }) => separator !== '&&');
+  return target?.executable !== name && programs.some(({ executable }) => executable === name);
+}
+
+function foregroundClient(rows: ProcessRow[], job: ProcessRow, agents: string[]) {
+  let current = job;
+  const seen = new Set<number>();
+  while (!seen.has(current.pid) && !agents.includes(current.name ?? '')) {
+    seen.add(current.pid);
+    const children = rows.filter((row) => row.ppid === current.pid && !row.zombie);
+    const agent = children.find((row) => row.name && agents.includes(row.name));
+    if (agent) return agent;
+    if (children.length !== 1 || !/^(?:bash|dash|sh|zsh|fish|ksh)$/i.test(current.name ?? ''))
+      break;
+    current = children[0]!;
+  }
+  return current;
 }
 
 /** Shows only the fields of a session record that clients use. */
@@ -455,7 +471,6 @@ export class SessionService {
     AgentLaunch & {
       group?: number;
       stateFile?: string | undefined;
-      child?: number;
       client?: Pick<ProcessRow, 'pid' | 'name'>;
     }
   >();
@@ -2578,7 +2593,10 @@ export class SessionService {
       session &&
       !launch.stateFile &&
       !this.gemini.has(terminalId) &&
-      /[\r\n]/.test(data)
+      (/[\r\n]/.test(data) ||
+        data.includes(KITTY_ENTER) ||
+        data.includes('\x03') ||
+        data.includes('\x04'))
     ) {
       const group = this.host.foregroundGroup(terminalId);
       const foreground = this.host.foreground(terminalId);
@@ -2891,36 +2909,31 @@ export class SessionService {
         const launch = this.launches.get(terminal.id);
         if (found !== false || !launch) continue;
         const shell = rows.find((row) => row.pid === pid)!;
-        const interactive = launch.stateFile ? this.host.interactivePid(terminal.id) : pid;
-        const job = launch.stateFile
-          ? rows.find((row) => row.ppid === interactive)
-          : rows.find((row) => row.pid === shell.tpgid);
+        let job: ProcessRow | undefined;
+        if (launch.stateFile) {
+          // Git Bash keeps one marker across all the commands on a line.
+          const interactive = this.host.interactivePid(terminal.id);
+          const children = rows.filter((row) => row.ppid === interactive && !row.zombie);
+          if (children.length === 1 && readShellJob(launch.stateFile) === 'agent')
+            job = children[0];
+        } else {
+          check.group = shell.tpgid;
+          job = rows.find((row) => row.pid === shell.tpgid && !row.zombie);
+        }
+        if (!job) {
+          if (forPrompt) check.blocked = null;
+          continue;
+        }
         const agents = [this.get(terminal.sessionId).agent, 'claude', 'codex'];
-        if (otherProfileCommand(launch.command, job?.name, agents)) {
+        if (otherProfileCommand(launch.command, job.name, agents)) {
           check.blocked = true;
           continue;
         }
-        if (launch.stateFile) {
-          // Git Bash keeps one marker across all the commands on a line.
-          if (!startsMoreThanAgent(launch.command)) continue;
-          const children = rows.filter((row) => row.ppid === interactive && !row.zombie);
-          if (children.length === 1) launch.child ??= children[0]!.pid;
-          if (forPrompt && (children.length !== 1 || children[0]!.pid !== launch.child))
-            check.blocked = null;
-        } else {
-          check.group = shell.tpgid;
-          launch.group ??= shell.tpgid;
-          const members = rows.filter((row) => row.pgid === shell.tpgid && !row.zombie);
-          const client = launch.client;
-          if (!client) {
-            const current = members.find((row) => row.name && agents.includes(row.name));
-            if (current) launch.client = current;
-          } else if (
-            forPrompt &&
-            !members.some((row) => row.pid === client.pid && row.name === client.name)
-          )
-            check.blocked = true;
-        }
+        if (!launch.stateFile) launch.group ??= shell.tpgid;
+        const client = foregroundClient(rows, job, agents);
+        launch.client ??= client;
+        if (forPrompt && (client.pid !== launch.client.pid || client.name !== launch.client.name))
+          check.blocked = true;
       }
       return result;
     });
