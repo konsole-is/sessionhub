@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { builtInThemes } from '@sessionhub/protocol/themes';
 import mermaid from 'mermaid';
@@ -151,7 +151,12 @@ describe('Markdown', () => {
         const loose = '%%{init: {"securityLevel": "loose"}}%%';
         const text = block(loose, 'flowchart LR', '  Plan --> Rule', `  ${line}`);
         const { container } = render(inTheme(<Markdown text={text} />));
-        await waitFor(() => expect(container.querySelector('svg')).toHaveTextContent('Plan'));
+        // The first valid flowchart loads the layout engine and can take over a second.
+        await act(async () => {
+          await waitFor(() => expect(parsed).toHaveBeenCalled());
+          await parsed.mock.results[0]!.value;
+        });
+        expect(container.querySelector('svg')).toHaveTextContent('Plan');
         const drawn = [...container.querySelectorAll('svg, svg *')];
         const attributes = drawn.flatMap((element) => [...element.attributes]);
         expect(attributes.filter(({ name }) => name.startsWith('on'))).toEqual([]);
