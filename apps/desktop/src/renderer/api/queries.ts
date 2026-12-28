@@ -165,12 +165,14 @@ function readsOf(client: QueryClient): FolderReads {
 
 interface FolderResults {
   data: Array<Workspace | undefined>;
+  updatedAt: number[];
   error: Array<Error | null>;
   settled: boolean[];
 }
 
 const folderResults = (results: Array<UseQueryResult<Workspace>>): FolderResults => ({
   data: results.map(({ data }) => data),
+  updatedAt: results.map(({ dataUpdatedAt }) => dataUpdatedAt),
   error: results.map(({ error }) => error),
   settled: results.map(
     ({ data, isStale, isFetching, error }) =>
@@ -301,17 +303,17 @@ export function useChanges(
      */
     isShown: useCallback(
       (root: string | undefined): boolean => {
-        const shows = (queryKey: readonly unknown[], shown: unknown) => {
+        const shows = (queryKey: readonly unknown[], shownAt: number | undefined) => {
           const state = client.getQueryState(queryKey);
-          return !state || (state.fetchStatus !== 'fetching' && state.data === shown);
+          return !state || (state.fetchStatus !== 'fetching' && state.dataUpdatedAt === shownAt);
         };
-        if (!shows(keys.changes(sessionId), list.data)) return false;
+        if (!shows(keys.changes(sessionId), list.dataUpdatedAt)) return false;
         const at = (
           list.data?.workspaces.filter((workspace) => workspace.filesPending) ?? []
         ).findIndex((workspace) => workspace.root === root);
-        return at < 0 || shows(keys.changesFolder(sessionId, root!), summaries.data[at]);
+        return at < 0 || shows(keys.changesFolder(sessionId, root!), summaries.updatedAt[at]);
       },
-      [client, sessionId, list.data, summaries.data],
+      [client, sessionId, list.data, list.dataUpdatedAt, summaries.updatedAt],
     ),
   };
 }

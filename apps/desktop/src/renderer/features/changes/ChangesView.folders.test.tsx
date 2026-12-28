@@ -255,6 +255,24 @@ describe('ChangesView, one folder at a time', () => {
     await waitFor(() => expect(row('web')).toHaveAttribute('aria-current', 'true'));
   });
 
+  it('scrolls to a linked line also after a change reloaded its folder', async () => {
+    const all = [folder('api', 1), folder('web', 2)];
+    const { asked, change: update, rerender } = show(all, { held: false });
+    await waitFor(() => expect(row('api')).toBeVisible());
+    const more = [changeFile({ path: 'web.go' }), changeFile({ path: 'new.go' })];
+    update([all[0]!, { ...all[1]!, changes: [change(more)] }]);
+    await waitFor(() => expect(asked).toHaveLength(4));
+    rerender(
+      <ChangesView sessionId="s1" focus={{ path: '/work/web/web.go', line: 20, nonce: 1 }} />,
+    );
+    await waitFor(() => expect(row('new')).toBeVisible());
+    const lines = () =>
+      vi
+        .mocked(Element.prototype.scrollIntoView)
+        .mock.contexts.map((element) => (element as HTMLElement).dataset.line);
+    await waitFor(() => expect(lines()).toContain('20'));
+  });
+
   it('opens a comment on an unchanged test at its code file once the folder arrives', async () => {
     const code = changeFile({
       path: 'web.go',
