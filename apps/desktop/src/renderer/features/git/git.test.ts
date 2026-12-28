@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { IssueDetail } from '@sessionhub/protocol';
+import type { IssueDetail, SessionState } from '@sessionhub/protocol';
 import {
   issueDetail,
   issueItem,
@@ -15,6 +15,7 @@ import {
   itemState,
   itemTabs,
   sessionGroups,
+  signalingItems,
   sourceSession,
   step,
   waitingCount,
@@ -45,6 +46,34 @@ describe('filterItems', () => {
         issueItem(7),
       ]),
     ).toBe(2);
+  });
+});
+
+describe('signalingItems', () => {
+  const own = prItem(5, { ownerSessionId: 's1', sessionIds: ['s1'] });
+  const ofChild = prItem(6, { ownerSessionId: 'c1', sessionIds: ['c1'] });
+  const numbers = (state: SessionState) =>
+    signalingItems([own, ofChild], 's1', [
+      { id: 's1', state: 'idle' },
+      { id: 'c1', state },
+    ]).map((item) => item.number);
+
+  it.each(['working', 'waiting', 'needs_you', 'idle'] as const)(
+    'leaves out the items of a child that is %s',
+    (state) => expect(numbers(state)).toEqual([5]),
+  );
+
+  it('keeps the items of a child that ended', () => {
+    expect(numbers('ended')).toEqual([5, 6]);
+  });
+
+  it('keeps the items of a child that the app does not know', () => {
+    expect(signalingItems([ofChild], 's1', [])).toEqual([ofChild]);
+  });
+
+  it('leaves out an item that both the session and its live child list, when the child owns it', () => {
+    const shared = prItem(7, { ownerSessionId: 'c1', sessionIds: ['s1', 'c1'] });
+    expect(signalingItems([shared], 's1', [{ id: 'c1', state: 'idle' }])).toEqual([]);
   });
 });
 
