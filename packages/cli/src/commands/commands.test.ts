@@ -272,6 +272,7 @@ describe('sessionhub mcp', () => {
         'read_change',
         'read_decision',
         'read_design',
+        'read_explanations',
         'read_project',
         'read_status',
         'read_step',
