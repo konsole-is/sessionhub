@@ -4993,3 +4993,27 @@ it('refreshes both thread views when Gemini corrects only the answer time', asyn
   expect(changed).toHaveBeenCalledWith('changes', a.id);
   expect(changed).toHaveBeenCalledWith('git', a.id);
 });
+
+it('restores a withdrawn answer across a large tool result when the canceled prompt arrives late', async () => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  const tool = { type: 'TOOL_RESULT', source: 'TOOL', content: 'x'.repeat(2_000_000) };
+  writeGeminiTurns(file, [prompt, finalAnswer, tool]);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, 1300);
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.']);
+  writeGeminiTurns(file, [
+    prompt,
+    finalAnswer,
+    tool,
+    { ...prompt, content: '<USER_REQUEST>Next</USER_REQUEST>', at: 1200 },
+  ]);
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+});

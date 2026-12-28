@@ -81,7 +81,7 @@ function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
     return { role: 'assistant', text: content.trim(), at };
 }
 
-/** Yields prompts newest first. A reply in the tail may need its prompt beyond a large tool result. */
+/** Yields prompts newest first, including the preceding turn when new rows can change its answer. */
 export function* geminiTurnsFromEnd(
   file: string,
   stoppedAt: readonly number[] = [],
@@ -152,7 +152,7 @@ function* readGeminiTurns(file: string, stoppedAt: readonly number[], maxBytes: 
       interruptedAt ??= Date.parse(entry.created_at ?? '');
     } else if (message && interruptedAt === undefined) answer ??= message;
   }
-  return answer !== undefined || interruptedAt !== undefined ? prompts : undefined;
+  return prompts > 0 || answer !== undefined || interruptedAt !== undefined ? prompts : undefined;
 }
 
 function rolloutMessage(entry: RawEntry): TranscriptEntry | null {

@@ -730,7 +730,8 @@ export class Daemon {
                 tailAt(previous.size)?.equals(previous.tail)))
           ) {
             idleSize = previous.idleSize;
-            maxBytes = Math.max(512_000, size - (idle ? idleSize : previous.size) + 1);
+            const window = Math.max(512_000, size - (idle ? idleSize : previous.size) + 1);
+            if (window < size) maxBytes = window;
           }
         }
         const tail = tailAt(size);
