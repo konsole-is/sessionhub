@@ -1,78 +1,119 @@
-import type { HostComment, HostReview } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
+import { Badge } from '../../components/Badge.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { when } from '../../components/format.ts';
+import conversation from '../git/Conversation.module.css';
 import { Markdown } from '../overview/Markdown.tsx';
 import { useRestartHint } from '../restart/hint.ts';
 import { Answer, PUBLIC_HINT } from './Answer.tsx';
+import { ThreadTalk } from './HostThread.tsx';
 import { NewMark } from './NewMark.tsx';
-import type { OpenFile } from './Place.tsx';
-import { HostThreadBlock } from './ReviewComments.tsx';
-import { otherItems } from './review.ts';
+import { OpenThread, type OpenFile } from './Place.tsx';
+import { ReviewRow } from './ReviewRow.tsx';
+import { linesOfThread, otherItemId, otherItems, type OtherItem } from './review.ts';
 import { useReviewState } from './reviewState.ts';
+import type { Rows } from './rows.ts';
 import { Verdict } from './SentReview.tsx';
-import styles from './ReviewsView.module.css';
+import styles from './Concerns.module.css';
 
-/** A comment on the whole pull request, or the overall comment of another reviewer. */
-function Whole({ comment, review }: { comment: HostComment; review?: HostReview }) {
-  const { login } = comment.author;
+function OtherRow({
+  item,
+  rows,
+  onOpenFile,
+}: {
+  item: OtherItem;
+  rows: Rows;
+  onOpenFile: OpenFile;
+}) {
+  const id = otherItemId(item);
+  const { fresh } = useReviewState();
+  const row = { open: rows.isOpen(id), onOpen: (open: boolean) => rows.setOpen(id, open) };
+  if (item.kind === 'thread') {
+    const { thread } = item;
+    const [first] = thread.comments;
+    const lines = linesOfThread(thread);
+    const place = `on ${thread.path}${lines && `, ${lines}`}`;
+    const meta = `${first?.author.login ?? 'someone'} · ${place} · ${when(first?.createdAt ?? 0)}`;
+    const isNew = thread.comments.some((comment) => fresh?.has(comment.id));
+    return (
+      <ReviewRow
+        {...row}
+        label={`Thread ${place}`}
+        icon="file"
+        kind="Code thread"
+        clamped
+        text={first?.body ?? ''}
+        meta={meta}
+        status={meta}
+        action={isNew ? <Badge tone="attention">New</Badge> : thread.resolved ? 'Resolved' : 'Open'}
+      >
+        <div className={conversation.meta}>
+          <code>
+            {thread.path}
+            {lines && ` · ${lines}`}
+          </code>
+          <OpenThread thread={thread} onOpenFile={onOpenFile} />
+          {thread.outdated && <Badge>outdated</Badge>}
+          <span className={conversation.resolution}>
+            {thread.resolved ? 'Resolved' : 'Unresolved'} on GitHub
+          </span>
+        </div>
+        <ThreadTalk thread={thread} />
+      </ReviewRow>
+    );
+  }
+  const review = item.kind === 'review' ? item.review : null;
+  const { author, body } = item.kind === 'review' ? item.review : item.comment;
+  const at = item.kind === 'review' ? item.review.submittedAt : item.comment.createdAt;
+  const edited = item.kind === 'comment' && item.comment.editedAt !== null;
+  const meta = `${author.login} · ${when(at)}${edited ? ' · edited' : ''}`;
   return (
-    <article
-      className={styles.card}
-      aria-label={`${review ? 'Review' : 'Comment'} by ${login}`}
-      data-part
-      data-part-self
-      tabIndex={-1}
+    <ReviewRow
+      {...row}
+      label={`${review ? 'Review' : 'Comment'} by ${author.login}`}
+      icon={review ? 'pullRequest' : 'comment'}
+      kind={review ? 'Review' : 'Comment'}
+      clamped
+      text={body}
+      meta={meta}
+      status={
+        <>
+          {review && <Verdict state={review.state} />} {meta}
+        </>
+      }
+      action={
+        fresh?.has(id) ? (
+          <Badge tone="attention">New</Badge>
+        ) : (
+          review && <Verdict state={review.state} />
+        )
+      }
     >
-      <header className={styles.cardHead}>
-        <b>{login}</b>
-        {review && <Verdict state={review.state} />}
-        <NewMark id={comment.id} />
-        <span className={styles.dim}>
-          {review ? 'overall comment' : 'on the pull request'}, {when(comment.createdAt)}
-          {comment.editedAt !== null && ' · edited'}
-        </span>
-      </header>
-      <div className={styles.comment}>
-        <Markdown breaks text={comment.body} />
-        <Answer
-          about={{ kind: review ? 'hostReview' : 'hostComment', id: comment.id }}
-          target={{ kind: 'comment', commentId: comment.id }}
-        />
-      </div>
-    </article>
+      <section className={conversation.discussion}>
+        <NewMark id={id} />
+        <Markdown breaks text={body} />
+      </section>
+      <Answer
+        about={{ kind: review ? 'hostReview' : 'hostComment', id }}
+        target={{ kind: 'comment', commentId: id }}
+      />
+    </ReviewRow>
   );
 }
 
 /** What everyone wrote on the pull request outside the owner's reviews, oldest first. */
-export function OtherComments({ onOpenFile }: { onOpenFile: OpenFile }) {
+export function OtherComments({ rows, onOpenFile }: { rows: Rows; onOpenFile: OpenFile }) {
   const { view } = useReviewState();
   const restartHint = useRestartHint();
   const items = otherItems(view);
   return (
-    <div className={styles.page}>
-      <section aria-label="Other comments" className={styles.list} tabIndex={-1}>
-        <div className={styles.sectionHead}>
-          <h3>Other comments</h3>
-          <span className={styles.dim}>
-            Everything on the pull request outside your reviews, oldest first
-          </span>
-        </div>
-        {items.length === 0 && <p className={styles.dim}>No comments yet.</p>}
-        {items.map((item) =>
-          item.kind === 'thread' ? (
-            <HostThreadBlock key={item.thread.id} thread={item.thread} onOpenFile={onOpenFile} />
-          ) : item.kind === 'comment' ? (
-            <Whole key={item.comment.id} comment={item.comment} />
-          ) : (
-            <Whole
-              key={item.review.id}
-              comment={{ ...item.review, createdAt: item.review.submittedAt, editedAt: null }}
-              review={item.review}
-            />
-          ),
-        )}
-      </section>
+    <>
+      {items.length === 0 && <p className={styles.dim}>No comments yet.</p>}
+      <div className={conversation.conversation}>
+        {items.map((item) => (
+          <OtherRow key={otherItemId(item)} item={item} rows={rows} onOpenFile={onOpenFile} />
+        ))}
+      </div>
       {view.host ? (
         <Composer
           placeholder="Comment on the pull request"
@@ -91,6 +132,6 @@ export function OtherComments({ onOpenFile }: { onOpenFile: OpenFile }) {
           This version of the daemon does not read the comments on the pull request. {restartHint}
         </p>
       )}
-    </div>
+    </>
   );
 }

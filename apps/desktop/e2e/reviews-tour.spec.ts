@@ -39,7 +39,7 @@ test('the empty Reviews section offers its tour once, and the tour knows the def
       await page.getByRole('button', { name: 'Submit review…' }).click();
       await page.getByRole('menuitem', { name: /Request changes/ }).click();
       await expect(
-        page.getByRole('region', { name: 'Overall comment' }).getByText('Changes requested'),
+        page.getByRole('article', { name: /^Changes requested/ }).getByText('Changes requested'),
       ).toBeVisible();
     }
 

@@ -2,7 +2,6 @@ import { useId, useRef, useState, type Ref } from 'react';
 import type { ReviewEntry, Session } from '@sessionhub/protocol';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { Badge } from '../../components/Badge.tsx';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { requestsFor } from '../overview/AgentRequest.tsx';
 import { useGit, useOverview, useReview } from '../../api/queries.ts';
@@ -11,10 +10,9 @@ import { GitView } from '../git/GitView.tsx';
 import type { GitTarget, OpenGit } from '../git/target.ts';
 import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
-import { toDecide } from '../reviews/review.ts';
-import { ReviewsView } from '../reviews/ReviewsView.tsx';
+import { waitingIn } from '../reviews/review.ts';
+import { Count, ReviewsView } from '../reviews/ReviewsView.tsx';
 import { ReviewView } from '../reviews/ReviewView.tsx';
-import { plural } from '../../components/format.ts';
 import type { Placement } from '../terminal/placement.ts';
 import type { SideChoice } from '../terminal/side.ts';
 import { TerminalView, type SideActions } from '../terminal/TerminalView.tsx';
@@ -172,8 +170,7 @@ export function SessionView({
   const items = useGit(session.id).data?.items ?? [];
   const waiting = waitingCount(items);
   const review = useReview(session.id, isReview).data;
-  const suggestions = review ? toDecide(review).length : 0;
-  const newComments = review?.newComments?.length ?? 0;
+  const inReviews = review ? waitingIn(review) : { count: 0, label: '' };
   const overview = useOverview(session.id).data;
   const hiddenRequest =
     minimized &&
@@ -235,17 +232,7 @@ export function SessionView({
               onFocus={() => setRovingTab(item.id)}
             >
               {item.label}
-              {item.id === 'reviews' && suggestions + newComments > 0 && (
-                <Badge
-                  tone="attention"
-                  label={[
-                    ...(suggestions > 0 ? [`${plural(suggestions, 'suggestion')} to decide`] : []),
-                    ...(newComments > 0 ? [plural(newComments, 'new comment')] : []),
-                  ].join(', ')}
-                >
-                  {suggestions + newComments}
-                </Badge>
-              )}
+              {item.id === 'reviews' && <Count {...inReviews} />}
               {item.id === 'git' && waiting > 0 && (
                 <span
                   className={styles.waitDot}

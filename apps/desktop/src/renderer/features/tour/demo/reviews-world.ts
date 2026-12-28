@@ -1,6 +1,7 @@
 import {
   defaultConfig,
   type ChangeFile,
+  type ConcernGroup,
   type Overview,
   type ReviewComment,
   type ReviewCommentState,
@@ -77,6 +78,8 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
     emit('changed', { topic: 'sessions', sessionId: GIFT_REVIEW });
     emit('changed', { topic: 'changes', sessionId: GIFT_REVIEW });
   };
+  const concernsWith = (id: string, group: ConcernGroup) =>
+    gift.concerns!.map((concern) => (concern.id === id ? { ...concern, group } : concern));
   const hostComment = (body: string) => ({
     id: `demo-comment-${++lastId}`,
     author: { login: 'you', bot: false },
@@ -222,6 +225,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       const added = hostComment(body);
       if (target.kind === 'thread')
         change({
+          concerns: concernsWith(target.threadId, 'waiting'),
           hostThreads: gift.hostThreads.map((thread) =>
             thread.id === target.threadId
               ? { ...thread, comments: [...thread.comments, added] }
@@ -231,9 +235,26 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       else change({ host: { ...gift.host!, comments: [...gift.host!.comments, added] } });
       return null;
     },
+    'reviews.resolveThread': ({ threadId, resolved }) => {
+      change({
+        concerns: concernsWith(threadId, resolved ? 'settled' : 'waiting'),
+        hostThreads: gift.hostThreads.map((thread) =>
+          thread.id === threadId
+            ? { ...thread, resolved, resolvedBy: resolved ? 'you' : null }
+            : thread,
+        ),
+      });
+      return null;
+    },
+    'reviews.settle': ({ id, settled }) => {
+      change({ concerns: concernsWith(id, settled ? 'settled' : 'waiting') });
+      return null;
+    },
     'reviews.submit': ({ event, body, head }) => {
       const reviewId = `demo-sent-${++lastId}`;
       const drafts = gift.comments.filter(({ state }) => state === 'draft');
+      const threadOf = ({ id }: ReviewComment) => `demo-thread-${id}`;
+      const started = drafts.filter(({ replyTo }) => replyTo === null);
       const replies = (threadId: string) =>
         drafts
           .filter(({ replyTo }) => replyTo === threadId)
@@ -244,25 +265,29 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
         overall: null,
         proposedReview: null,
         comments: gift.comments.filter(({ state }) => state === 'proposed'),
+        concerns: [
+          ...gift.concerns!,
+          ...started.map(
+            (draft) => ({ id: threadOf(draft), kind: 'thread', group: 'waiting' }) as const,
+          ),
+        ],
         hostThreads: [
           ...gift.hostThreads.map((thread) => ({
             ...thread,
             comments: [...thread.comments, ...replies(thread.id)],
           })),
-          ...drafts
-            .filter(({ replyTo }) => replyTo === null)
-            .map((draft) => ({
-              id: `demo-thread-${draft.id}`,
-              path: draft.path,
-              startLine: draft.fromLine,
-              line: draft.toLine,
-              originalStartLine: draft.fromLine,
-              originalLine: draft.toLine,
-              resolved: false,
-              outdated: false,
-              reviewId,
-              comments: [hostComment(draft.body)],
-            })),
+          ...started.map((draft) => ({
+            id: threadOf(draft),
+            path: draft.path,
+            startLine: draft.fromLine,
+            line: draft.toLine,
+            originalStartLine: draft.fromLine,
+            originalLine: draft.toLine,
+            resolved: false,
+            outdated: false,
+            reviewId,
+            comments: [hostComment(draft.body)],
+          })),
         ],
         host: {
           ...gift.host!,

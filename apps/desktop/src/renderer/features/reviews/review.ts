@@ -1,14 +1,16 @@
 import type {
+  ConcernGroup,
   HostComment,
   HostReview,
   HostReviewThread,
-  ReviewEntry,
+  ReviewConcern,
   ReviewComment,
   ReviewOverall,
   ReviewView,
   Thread,
   ThreadAbout,
 } from '@sessionhub/protocol';
+import { plural } from '../../components/format.ts';
 
 /** The suggestions of the agent that the owner can still accept. */
 export const toDecide = (view: ReviewView) =>
@@ -68,28 +70,65 @@ const pathsInOrder = (view: ReviewView) => [
   ...view.workspace.diff.map((diff) => diff.path),
 ];
 
-/** The threads that the sent review `id` started, in the order of the files and their lines. */
-export function sentThreads(view: ReviewView, id: string): HostReviewThread[] {
+/** `items` in the order of the files in Changes and the lines of their threads. */
+function inFileOrder<T extends { thread: HostReviewThread }>(view: ReviewView, items: T[]): T[] {
   const paths = pathsInOrder(view);
-  const at = (thread: HostReviewThread) => {
+  const at = ({ thread }: T) => {
     const file = paths.indexOf(thread.path);
-    const line = thread.originalLine ?? thread.line ?? 0;
+    const line = thread.line ?? thread.originalLine ?? 0;
     return { file: file < 0 ? paths.length : file, path: thread.path, line };
   };
-  return view.hostThreads
-    .filter((thread) => thread.reviewId === id)
-    .map((thread) => ({ thread, at: at(thread) }))
+  return items
+    .map((item) => ({ item, at: at(item) }))
     .sort(
       ({ at: a }, { at: b }) => a.file - b.file || a.path.localeCompare(b.path) || a.line - b.line,
     )
-    .map(({ thread }) => thread);
+    .map(({ item }) => item);
 }
 
-/** What came of a line comment that the owner sent. */
-export function stateOf(thread: HostReviewThread): 'resolved' | 'answered' | 'open' {
-  if (thread.resolved) return 'resolved';
-  const [first, ...answers] = thread.comments;
-  return answers.some(({ author }) => author.login !== first?.author.login) ? 'answered' : 'open';
+/** The groups of the concerns, in the order of the list. */
+export const groups: ConcernGroup[] = ['needs_you', 'waiting', 'settled'];
+
+export const groupName = (view: ReviewView, group: ConcernGroup) =>
+  ({
+    needs_you: 'Needs you',
+    waiting: `Waiting for ${view.pullRequest.author}`,
+    settled: 'Settled',
+  })[group];
+
+/** The concerns of the owner with their threads, in the order of the files and their lines. */
+export function concernThreads(
+  view: ReviewView,
+): Array<{ concern: ReviewConcern; thread: HostReviewThread }> {
+  const threads = new Map(view.hostThreads.map((thread) => [thread.id, thread]));
+  return inFileOrder(
+    view,
+    (view.concerns ?? []).flatMap((concern) => {
+      const thread = threads.get(concern.id);
+      return thread ? [{ concern, thread }] : [];
+    }),
+  );
+}
+
+/** The lines of a thread now, else the ones that it was written on, such as "lines 5-7". */
+export function linesOfThread(thread: HostReviewThread): string {
+  const now = thread.line !== null;
+  const line = now ? thread.line : (thread.originalLine ?? null);
+  if (line === null) return '';
+  const from = (now ? thread.startLine : thread.originalStartLine) ?? line;
+  return from === line ? `line ${line}` : `lines ${from}-${line}`;
+}
+
+/** What happened last in a thread, in a few words. */
+export function noteOf(view: ReviewView, thread: HostReviewThread): string {
+  const viewer = view.host?.viewer;
+  const name = (login: string) => (login === viewer ? 'you' : login);
+  if (thread.resolved)
+    return thread.resolvedBy ? `resolved by ${name(thread.resolvedBy)}` : 'resolved';
+  const comments = thread.comments.filter(({ pending }) => !pending);
+  const last = comments.at(-1);
+  if (comments.length < 2 || !last) return 'no reply yet';
+  return `${name(last.author.login)} replied`;
 }
 
 export type OtherItem =
@@ -97,10 +136,17 @@ export type OtherItem =
   | { kind: 'review'; review: HostReview }
   | { kind: 'thread'; thread: HostReviewThread };
 
-/** Everything on the pull request outside the sent reviews of the owner, oldest first. */
+export const otherItemId = (item: OtherItem) =>
+  item.kind === 'thread'
+    ? item.thread.id
+    : item.kind === 'comment'
+      ? item.comment.id
+      : item.review.id;
+
+/** Everything on the pull request outside the sent reviews and the concerns of the owner, oldest first. */
 export function otherItems(view: ReviewView): OtherItem[] {
-  const { comments = [], reviews = [], sentReviews = [] } = view.host ?? {};
-  const own = new Set(sentReviews.map((review) => review.id));
+  const { comments = [], reviews = [] } = view.host ?? {};
+  const concerns = new Set(view.concerns?.map((concern) => concern.id));
   const items: Array<{ at: number; item: OtherItem }> = [
     ...comments.map((comment) => ({
       at: comment.createdAt,
@@ -111,7 +157,7 @@ export function otherItems(view: ReviewView): OtherItem[] {
       item: { kind: 'review', review } as const,
     })),
     ...view.hostThreads
-      .filter((thread) => !thread.reviewId || !own.has(thread.reviewId))
+      .filter((thread) => !concerns.has(thread.id))
       .map((thread) => ({
         at: thread.comments[0]?.createdAt ?? 0,
         item: { kind: 'thread', thread } as const,
@@ -142,21 +188,67 @@ export function commentsInOrder(view: ReviewView): ReviewComment[] {
     .map(({ comment }) => comment);
 }
 
-/** The same string for each value that names one entry. */
-export const entryKey = (entry: ReviewEntry) =>
-  entry.kind === 'sent' ? `sent ${entry.id}` : entry.kind;
-
-/** The new comments that the entry `entry` of Reviews shows. */
-export function newIn(view: ReviewView, entry: ReviewEntry): string[] {
+/** The comments in `ids` that are new to the owner. */
+const onlyNew = (view: ReviewView, ids: string[]) => {
   const isNew = new Set(view.newComments);
-  if (isNew.size === 0 || entry.kind === 'yours') return [];
-  const ids =
-    entry.kind === 'sent'
-      ? sentThreads(view, entry.id).flatMap((thread) => thread.comments.map(({ id }) => id))
-      : otherItems(view).flatMap((item) =>
-          item.kind === 'thread'
-            ? item.thread.comments.map(({ id }) => id)
-            : [item.kind === 'comment' ? item.comment.id : item.review.id],
-        );
   return ids.filter((id) => isNew.has(id));
+};
+
+/** The new comments in `thread`. */
+export const newInThread = (view: ReviewView, thread: HostReviewThread) =>
+  onlyNew(
+    view,
+    thread.comments.map(({ id }) => id),
+  );
+
+/** The new comments that belong to no concern of the owner. */
+export const newFromOthers = (view: ReviewView) =>
+  onlyNew(
+    view,
+    otherItems(view).flatMap((item) =>
+      item.kind === 'thread' ? item.thread.comments.map(({ id }) => id) : [otherItemId(item)],
+    ),
+  );
+
+interface Waiting {
+  concerns?: number;
+  suggestions?: number;
+  comments?: number;
+}
+
+/** The number of things that wait for the owner, and a text that says what they are. */
+export function countOf({ concerns = 0, suggestions = 0, comments = 0 }: Waiting): {
+  count: number;
+  label: string;
+} {
+  return {
+    count: concerns + suggestions + comments,
+    label: [
+      ...(concerns > 0
+        ? [`${plural(concerns, 'concern')} ${concerns === 1 ? 'needs' : 'need'} you`]
+        : []),
+      ...(suggestions > 0 ? [`${plural(suggestions, 'suggestion')} to decide`] : []),
+      ...(comments > 0 ? [plural(comments, 'new comment')] : []),
+    ].join(', '),
+  };
+}
+
+/** The concerns that need the owner, and the new comments in the other ones. */
+export function waitingInConcerns(view: ReviewView) {
+  const all = concernThreads(view);
+  const rest = all.filter(({ concern }) => concern.group !== 'needs_you');
+  return {
+    concerns: all.length - rest.length,
+    comments: rest.flatMap(({ thread }) => newInThread(view, thread)).length,
+  };
+}
+
+/** What waits for the owner in the Reviews tab. */
+export function waitingIn(view: ReviewView) {
+  const { concerns, comments } = waitingInConcerns(view);
+  return countOf({
+    concerns,
+    suggestions: toDecide(view).length,
+    comments: comments + newFromOthers(view).length,
+  });
 }

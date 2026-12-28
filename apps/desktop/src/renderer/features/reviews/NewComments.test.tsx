@@ -1,17 +1,26 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
-import type { ReviewEntry, ReviewView as View } from '@sessionhub/protocol';
+import type { ConcernGroup, ReviewEntry, ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { hostComment, hostThread, reviewView, sentReview } from '../../test/reviews.ts';
 import { ReviewsView } from './ReviewsView.tsx';
 
 const by = (login: string) => ({ login, bot: false });
-const view = (newComments: string[]): View =>
+const view = (newComments: string[], group: ConcernGroup): View =>
   reviewView({
     newComments,
-    host: { viewer: 'owner', reviews: [], sentReviews: [sentReview()], comments: [hostComment()] },
+    concerns: [{ id: 'T_1', kind: 'thread', group }],
+    host: {
+      viewer: 'owner',
+      reviews: [],
+      sentReviews: [
+        sentReview(),
+        sentReview({ id: 'PRR_2', state: 'approved', body: 'Looks good.' }),
+      ],
+      comments: [hostComment()],
+    },
     hostThreads: [
       hostThread({
         id: 'T_1',
@@ -31,10 +40,10 @@ beforeEach(() => {
   vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
 });
 
-const show = (asked: ReviewEntry | null = null) => {
+const show = (asked: ReviewEntry | null = null, group: ConcernGroup = 'needs_you') => {
   let left = ['answer', 'IC_1', 'wrote'];
   const { request } = installBridge({
-    'reviews.get': () => view(left),
+    'reviews.get': () => view(left, group),
     'reviews.readCommitFile': () => ({ content: null, gone: true }),
     'reviews.markSeen': ({ ids }) => {
       left = left.filter((id) => !ids.includes(id));
@@ -58,33 +67,35 @@ const show = (asked: ReviewEntry | null = null) => {
     request.mock.calls.filter(([method]) => method === 'reviews.markSeen').map(([, p]) => p);
   return { ...result, ui, read, marked, onAskedShown, user: userEvent.setup() };
 };
-const entry = (name: RegExp) => screen.findByRole('button', { name });
+const tab = (name: RegExp) => screen.findByRole('tab', { name });
+const concern = async () =>
+  within(await screen.findByRole('article', { name: /^Your comment/ })).getAllByRole('button')[0]!;
 
-it('clears the count when the entry opens, and keeps the mark until the owner leaves it', async () => {
+it('takes a comment in a concern as seen when the row opens, and keeps the mark until the owner leaves', async () => {
   const { user, marked, read, rerender, ui } = show();
-  expect(await entry(/^Other comments.*2 new/)).toBeVisible();
+  expect(await tab(/^Everyone else 2 new comments/)).toBeVisible();
   expect(marked()).toEqual([]);
-  await user.click(await entry(/^Changes requested.*1 new/));
+  await user.click(await concern());
   expect(marked()).toEqual([{ sessionId: 's1', ids: ['answer'] }]);
   await read();
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: /^Changes requested/ })).not.toHaveTextContent('new'),
-  );
   const card = screen.getByRole('article');
   expect(within(card).getByText('New')).toBeVisible();
   rerender(ui(false));
   rerender(ui(true));
   expect(within(card).queryByText('New')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /^Other comments/ })).toHaveTextContent('2 new');
+  expect(await tab(/^Everyone else 2 new comments/)).toBeVisible();
 });
 
-it('opens a thread with a new comment, so that the owner sees it', async () => {
+it('marks a concern with a new comment that does not need the owner', async () => {
+  const { read } = show(null, 'settled');
+  await read();
+  expect(await tab(/^Your concerns 1 new comment$/)).toBeVisible();
+  expect(await concern()).toHaveTextContent('New');
+});
+
+it('opens what is new from everyone else, so that the owner sees it', async () => {
   const { user } = show();
-  await user.click(await entry(/^Other comments/));
-  expect(screen.getByRole('button', { name: /dana.*on retry.go/ })).toHaveAttribute(
-    'aria-expanded',
-    'true',
-  );
+  await user.click(await tab(/^Everyone else/));
   expect(screen.getByText('Too long.')).toBeVisible();
   expect(screen.getAllByText('New')).toHaveLength(2);
 });
@@ -92,7 +103,7 @@ it('opens a thread with a new comment, so that the owner sees it', async () => {
 it('waits for the focus of the window before it takes a comment as seen', async () => {
   focused = false;
   const { user, marked } = show();
-  await user.click(await entry(/^Changes requested/));
+  await user.click(await concern());
   expect(screen.getByText('New')).toBeVisible();
   expect(marked()).toEqual([]);
   focused = true;
@@ -103,23 +114,29 @@ it('waits for the focus of the window before it takes a comment as seen', async 
 it.each([
   ['a dialog', { role: 'dialog', 'aria-modal': 'true' }],
   ['the inbox', { 'data-inbox-open': '' }],
-])('takes comments as seen only after %s closes, and only in the open entry', async (_, attrs) => {
+])('takes comments as seen only after %s closes, and only on the open page', async (_, attrs) => {
   const { user, marked } = show();
-  await entry(/^Other comments.*2 new/);
+  await tab(/^Everyone else 2 new comments/);
   const cover = document.createElement('div');
   for (const [name, value] of Object.entries(attrs)) cover.setAttribute(name, value);
   document.body.append(cover);
   onTestFinished(() => cover.remove());
-  await user.click(await entry(/^Changes requested/));
+  await user.click(await concern());
   expect(screen.getByText('New')).toBeVisible();
-  await user.click(await entry(/^Other comments/));
+  await user.click(await tab(/^Everyone else/));
   expect(marked()).toEqual([]);
   cover.remove();
   await waitFor(() => expect(marked()).toEqual([{ sessionId: 's1', ids: ['IC_1', 'wrote'] }]));
 });
 
-it('opens the entry of a notification, and says that it shows', async () => {
+it('opens the concern that a notification is about, and says that it shows', async () => {
   const { onAskedShown } = show({ kind: 'sent', id: 'PRR_1' });
   expect(await screen.findByText('It is the default.')).toBeVisible();
   expect(onAskedShown).toHaveBeenCalled();
+});
+
+it('opens the overall comment of a sent review that has nothing to act on', async () => {
+  show({ kind: 'sent', id: 'PRR_2' });
+  expect(await screen.findByText('Looks good.')).toBeVisible();
+  expect(await tab(/^Reviews you sent/)).toHaveAttribute('aria-selected', 'true');
 });

@@ -9,7 +9,7 @@ import {
   thread,
   workspace,
 } from '../../test/changes.ts';
-import { hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
+import { hostComment, hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
 import { ReviewView } from './ReviewView.tsx';
 
 const question: Thread = thread({
@@ -100,3 +100,48 @@ export const WithComments: Story = {};
 
 /** The first look: no comments yet, and no earlier review. */
 export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
+
+const by = (login: string) => ({ login, bot: false });
+
+/** A concern that needs the owner, one that waits for the author, and a settled one. */
+export const WithConcerns: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...full,
+      host: { viewer: 'owner', comments: [], reviews: [], sentReviews: [] },
+      hostThreads: [
+        hostThread({
+          startLine: 4,
+          line: 6,
+          comments: [
+            hostComment({ id: 'c1', author: by('owner'), body: 'This loop has no limit.' }),
+            hostComment({ id: 'c2', body: 'Added `maxRetries` in the last push.' }),
+          ],
+        }),
+        hostThread({
+          id: 'PRRT_2',
+          line: 20,
+          comments: [hostComment({ id: 'c3', author: by('owner'), body: 'Name the constant.' })],
+        }),
+        hostThread({
+          id: 'PRRT_3',
+          line: 21,
+          resolved: true,
+          resolvedBy: 'owner',
+          comments: [
+            hostComment({
+              id: 'c4',
+              author: by('owner'),
+              body: 'The wait between two tries is fixed. If ten workers fail at the same time, they all try again at the same time. Please add a random part to it.',
+            }),
+          ],
+        }),
+      ],
+      concerns: [
+        { id: 'PRRT_1', kind: 'thread', group: 'needs_you' },
+        { id: 'PRRT_2', kind: 'thread', group: 'waiting' },
+        { id: 'PRRT_3', kind: 'thread', group: 'settled' },
+      ],
+    }),
+  },
+};

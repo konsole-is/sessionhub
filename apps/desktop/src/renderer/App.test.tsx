@@ -3088,15 +3088,14 @@ describe('App alerts', () => {
         'notice-1',
       ),
     );
-    const sent = () => screen.findByRole('button', { name: /^Changes requested/ });
-    await waitFor(async () => expect(await sent()).toHaveAttribute('aria-current', 'true'));
+    expect(await screen.findByText('The loop has no limit.')).toBeVisible();
     expect(alerts.mark).not.toHaveBeenCalled();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: /^New review/ }));
+    await user.click(screen.getByRole('tab', { name: 'Everyone else' }));
     await user.click(screen.getByRole('tab', { name: 'Terminal' }));
-    await user.click(screen.getByRole('tab', { name: /^Reviews/ }));
-    expect(await screen.findByRole('button', { name: /^New review/ })).toHaveAttribute(
-      'aria-current',
+    await user.click(screen.getByRole('tab', { name: 'Reviews' }));
+    expect(await screen.findByRole('tab', { name: 'Everyone else' })).toHaveAttribute(
+      'aria-selected',
       'true',
     );
   });
@@ -5240,7 +5239,7 @@ describe('App: starting a session', () => {
     );
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
-    await user.click(await screen.findByRole('button', { name: /^Other comments/ }));
+    await user.click(await screen.findByRole('tab', { name: 'Everyone else' }));
     await chooseReview(bridge);
     await screen.findByText('Preparing the session');
     newComments = ['IC_1'];
