@@ -16,6 +16,7 @@ import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, isAlive, testDaemonPaths } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
+import * as geminiInbox from './gemini-inbox.ts';
 import { GeminiQueue } from './gemini-queue.ts';
 import { geminiSettings } from './gemini-status.ts';
 import { transcriptEntries } from './transcript.ts';
@@ -228,9 +229,11 @@ it('keeps the existing status command and passes its input through unchanged', a
 
 it('waits briefly for status and gives instructions once to the first confirmed invocation', async () => {
   const a = await start();
-  const early = invoke('a');
-  await a.status('a');
-  expect(JSON.parse((await early)!.stdout).injectSteps[0].systemMessage.systemMessage).toContain(
+  const early = await delayRefresh(
+    () => invoke('a'),
+    () => a.status('a'),
+  );
+  expect(JSON.parse(early!.stdout).injectSteps[0].systemMessage.systemMessage).toContain(
     'Act in this session.',
   );
   expect(a.session().state).toBe('working');
@@ -3301,6 +3304,7 @@ it('matches a queued follow-up to its own answer after a delayed Gemini Stop', a
   await a.status('fork');
   await a.status('a');
   expect(messages()).toEqual(['Explain.', 'Investigating.']);
+  const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
   const deliver = vi
     .spyOn(daemon.sessions.gemini, 'deliver')
     .mockImplementationOnce(async ({ text }) => {
@@ -3318,6 +3322,7 @@ it('matches a queued follow-up to its own answer after a delayed Gemini Stop', a
     await daemon.threads.reply(threadId, 'More detail.');
   } finally {
     deliver.mockRestore();
+    support.mockRestore();
   }
   await a.status('a');
   await stop('a');
