@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from './hooks.ts';
 import { testRepo } from './test-repo.ts';
 import { WorktreeService } from './worktree-service.ts';
@@ -135,6 +136,47 @@ describe('WorktreeService.list', () => {
     expect(store.getSession('child')!.workspaces).toEqual([]);
     await service.claim(session());
     expect(store.getSession('child')!.workspaces).toEqual([realpathSync(made)]);
+  });
+
+  it('lists the worktrees of a repository one time, however many of them the session has', async () => {
+    const { home, dir, git, service, session } = setup();
+    for (const name of ['feat-b', 'feat-c', 'feat-d']) {
+      git(dir, 'worktree', 'add', '-q', join(home, name), '-b', name);
+      writeFileSync(join(dir, '.git/worktrees', name, MARKER_FILE), 's\n');
+    }
+    await service.claim(session());
+    expect(session().workspaces).toHaveLength(4);
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      await service.claim(session());
+      expect(calls.mock.calls.filter(([, args]) => args.includes('worktree'))).toHaveLength(1);
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  it('finds the worktrees of a repository that sits inside a worktree of another one', async () => {
+    const { worktree, git, store, service, session } = setup();
+    const inner = join(worktree, 'vendor');
+    git(worktree, 'init', '-q', '-b', 'main', inner);
+    git(
+      inner,
+      '-c',
+      'user.name=T',
+      '-c',
+      'user.email=t@example.com',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'init',
+    );
+    const made = join(inner, '..', 'vendor-fix');
+    git(inner, 'worktree', 'add', '-q', made, '-b', 'fix');
+    writeFileSync(join(inner, '.git/worktrees/vendor-fix', MARKER_FILE), 's\n');
+    store.updateSession('s', { workspaces: [worktree, inner] });
+    await service.claim(session());
+    expect(session().workspaces).toContain(realpathSync(made));
   });
 
   it('does not list a worktree whose marker names a session outside this tree', async () => {

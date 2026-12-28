@@ -201,9 +201,12 @@ export class WorktreeService {
     const seen = new Set<string>();
     const claimed: Claimed[] = [];
     for (const folder of folders) {
+      // The list of one checkout names every other checkout of its repository.
+      if (seen.has(folder.path)) continue;
       const found = await linkedWorktrees(folder.path);
       if (!found || seen.has(found.main)) continue;
       seen.add(found.main);
+      for (const { path } of found.worktrees) seen.add(path);
       for (const worktree of found.worktrees) {
         const owner =
           (worktree.madeBy && ids.has(worktree.madeBy) ? worktree.madeBy : null) ??
