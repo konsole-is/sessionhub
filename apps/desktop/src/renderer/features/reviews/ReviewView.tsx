@@ -143,6 +143,9 @@ function marksByFile(view: View) {
 const outdatedMessage = 'New commits arrived on the pull request. Pick the lines again.';
 const markOutdatedMessage = 'New commits arrived on the pull request. Read the file again.';
 
+const pathsOf = (workspace: Workspace): string[] =>
+  workspace.changes.flatMap((change) => change.files.map((file) => file.path));
+
 /** The workspace with only the files that changed since the owner's last review. */
 function onlyChanged(workspace: Workspace, paths: string[]): Workspace {
   const changed = new Set(paths);
@@ -484,11 +487,12 @@ export function ReviewView({
     [head, base, queryClient, sessionId],
   );
 
-  const changed = view?.changedSinceReview ?? null;
-  const shown =
-    view && changedOnly && changed ? onlyChanged(view.workspace, changed) : view?.workspace;
-  const shownPaths =
-    shown?.changes.flatMap((change) => change.files.map((file) => file.path)) ?? [];
+  const changed =
+    view && view.changedSinceReview !== null
+      ? onlyChanged(view.workspace, view.changedSinceReview)
+      : null;
+  const shown = changedOnly && changed ? changed : view?.workspace;
+  const shownPaths = shown ? pathsOf(shown) : [];
   // The filter or a new head can take the open file away.
   const path =
     selected !== null && shownPaths.includes(selected) ? selected : (shownPaths[0] ?? null);
@@ -616,7 +620,7 @@ export function ReviewView({
                           aria-pressed={changedOnly}
                           onClick={() => setChangedOnly(!changedOnly)}
                         >
-                          Changed since your review ({changed.length})
+                          Changed since your review ({new Set(pathsOf(changed)).size})
                         </Button>
                       )}
                       {changed === null && view.reviewedHead !== null && (

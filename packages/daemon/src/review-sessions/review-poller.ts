@@ -1,6 +1,12 @@
 import { reviewNewHeadMessage } from '@sessionhub/protocol';
-import type { Config, HostReviewThread, ReviewHostData, SessionAlert } from '@sessionhub/protocol';
-import { fetchCommits, isCommitId, mergeBase, tryGit } from '../git/git.ts';
+import type {
+  Config,
+  HostReview,
+  HostReviewThread,
+  ReviewHostData,
+  SessionAlert,
+} from '@sessionhub/protocol';
+import { fetchCommits, isCommitId, mergeBase } from '../git/git.ts';
 import {
   itemKey,
   RateLimitError,
@@ -242,26 +248,17 @@ export class ReviewPoller {
     const commit = (value: string | null | undefined) =>
       value && isCommitId(value) ? value : null;
     const reviewed = commit(detail.viewerReviewCommit);
-    const newReview =
-      reviewed !== null &&
-      reviewed !== review.reviewedHead &&
-      !(
-        review.reviewedHead &&
-        (await isAncestor(review.mainCheckout, reviewed, review.reviewedHead))
-      );
+    const listed = detail.viewerReviews ?? [];
+    const newReview = reviewed !== null && hasNewReview(review, listed);
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
     const baseTip = commit(detail.baseRefOid);
     const sameBranch = detail.baseRefName === review.baseRefName;
     // After a merge, the base branch holds the pull request, so its tip gives no merge base.
-    const reviewTip =
-      newReview && reviewed !== review.head && detail.state !== 'merged' && sameBranch
-        ? baseTip
-        : null;
+    const reviewTip = newReview && detail.state !== 'merged' && sameBranch ? baseTip : null;
     // The next poll takes the review when this one cannot fetch its base.
     const waits = reviewTip !== null && !(await this.reviews.ensureCommit(review, reviewTip));
-    const newest = detail.viewerReviews?.at(-1);
     await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
       if (!current || this.superseded(review.sessionId, start)) return;
@@ -280,7 +277,8 @@ export class ReviewPoller {
         reviews: detail.reviews.filter(
           ({ author, state }) => author.login !== viewer && state !== 'pending',
         ),
-        sentReviews: detail.viewerReviews ?? [],
+        // Once stored, a review is not new any more, and this one still waits for its base.
+        sentReviews: waits ? listed.slice(0, -1) : listed,
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
@@ -296,33 +294,27 @@ export class ReviewPoller {
         patch.hostThreads = threads;
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
-      if (readIsNewer && newReview && !waits && current.reviewedHead === review.reviewedHead) {
-        patch.reviewedHead = reviewed;
-        if (fetched)
-          await this.reviews
-            .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
-            .catch(() => {});
-      }
-      // Submit stores the base of its own review, and the pins can have a newer one by now.
-      const reviewedAgain =
-        readIsNewer &&
-        reviewed !== null &&
-        reviewed === current.reviewedHead &&
-        !!newest &&
-        !current.hostData.sentReviews.some(({ id }) => id === newest.id) &&
-        newest.id !== current.sentReview;
-      const isNew = patch.reviewedHead !== undefined || reviewedAgain;
+      const isNew = readIsNewer && newReview && !waits && hasNewReview(current, listed);
+      if (isNew && reviewed !== current.reviewedHead) patch.reviewedHead = reviewed;
+      if (isNew && fetched)
+        await this.reviews
+          .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
+          .catch(() => {});
+      if (readIsNewer && listed.some(({ id }) => id === current.sentReview))
+        patch.sentReview = null;
       const reviewOfRead = isNew
         ? { ...current, reviewedHead: reviewed, reviewedBase: null }
         : current;
       let reviewedBase = (await reviewedBaseOf(reviewOfRead)) ?? reviewOfRead.reviewedBase;
-      // Nothing says which base branch the owner saw. Without a difference to its base, the
-      // review covers no file, so each file of the pull request counts as changed.
-      if (isNew && !sameBranch) reviewedBase = reviewed;
-      // The pins are older than a review of a commit that the poller did not read before.
-      else if (patch.reviewedHead && patch.reviewedHead !== current.head && reviewTip)
-        reviewedBase =
-          (await mergeBase(current.mainCheckout, patch.reviewedHead, reviewTip)) ?? reviewTip;
+      let baseMoved = !sameBranch;
+      if (isNew && reviewTip) {
+        const pinned = reviewedBase;
+        reviewedBase = (await mergeBase(current.mainCheckout, reviewed, reviewTip)) ?? reviewTip;
+        baseMoved = reviewed === current.head && reviewedBase !== pinned;
+      }
+      // Nothing says which base the owner saw. Without a difference to its base, the review
+      // covers no file, so each file of the pull request counts as changed.
+      if (isNew && baseMoved) reviewedBase = reviewed;
       if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
@@ -517,7 +509,15 @@ function withStoredReplies(threads: HostReviewThread[], stored: ReviewRecord) {
   });
 }
 
-/** True when the commit `ancestor` is an ancestor of the commit `of`, or the same commit. */
-async function isAncestor(root: string, ancestor: string, of: string): Promise<boolean> {
-  return (await tryGit(root, ['merge-base', '--is-ancestor', ancestor, of])) !== null;
+/**
+ * True when the newest review of `listed`, the owner's reviews in a read of the host, is one that
+ * the review `review` does not cover yet. False for a read that is older than the last Submit.
+ */
+function hasNewReview(review: ReviewRecord, listed: HostReview[]): boolean {
+  const newest = listed.at(-1);
+  if (!newest) return false;
+  if (review.sentReview !== null)
+    return newest.id !== review.sentReview && listed.some(({ id }) => id === review.sentReview);
+  if (review.reviewedHead === null) return true;
+  return !review.hostData.sentReviews.some(({ id }) => id === newest.id);
 }
