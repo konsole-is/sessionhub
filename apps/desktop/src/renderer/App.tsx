@@ -434,7 +434,7 @@ export function App({
           sessionId: source.sessionId,
           entry: source.concerns
             ? { kind: 'concerns', ids: source.concerns }
-            : { ...source.comments[0]!.entry },
+            : { ...source.comments[0]!.entry, comment: source.comments[0]!.id },
           onOpened: () => {
             setReviewTarget(null);
             // The daemon says when the owner saw the last comment, but not again for a notice

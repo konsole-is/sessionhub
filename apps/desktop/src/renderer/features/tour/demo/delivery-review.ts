@@ -137,6 +137,7 @@ export function deliveryView(now: number): ReviewView {
     overall: null,
     proposedReview: null,
     discussions: true,
+    discards: true,
     suggestions: null,
     host: {
       viewer: 'you',

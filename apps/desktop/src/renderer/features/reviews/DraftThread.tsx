@@ -6,6 +6,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import changes from '../changes/Changes.module.css';
 import { Discussion } from './Discussion.tsx';
+import { chatName } from './keptTexts.ts';
 import { discussionOf } from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import styles from './WriteReview.module.css';
@@ -46,8 +47,11 @@ export function DraftThread({
   buttons: ReactNode;
   children: ReactNode;
 }) {
-  const { view, agent } = useReviewState();
-  const [asked, setAsked] = useState(false);
+  const { view, agent, texts } = useReviewState();
+  const [restored] = useState(
+    () => about?.kind === 'comment' && !!texts?.names.has(chatName(about.id)),
+  );
+  const [asked, setAsked] = useState(restored);
   const suggested = state === 'suggested';
   const talks = suggested || (!!about && !!discussionOf(view, about)?.messages.length);
   const canDiscuss = !!about && !!view.discussions;
@@ -98,7 +102,7 @@ export function DraftThread({
           <Discussion
             about={about}
             open={talks || asked}
-            autoFocus={asked}
+            autoFocus={asked && !restored}
             updated={updated}
             {...(!talks && { onClose: () => setAsked(false) })}
           />

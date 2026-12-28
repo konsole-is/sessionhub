@@ -9,6 +9,7 @@ import { plural } from '../../components/format.ts';
 import { LoadingDots } from '../../components/LoadingDots.tsx';
 import changes from '../changes/Changes.module.css';
 import { lineLabel, useUpdateComment } from './ReviewComments.tsx';
+import { useRestartHint } from '../restart/hint.ts';
 import {
   commentsInOrder,
   concernThreads,
@@ -19,6 +20,7 @@ import {
   undecided,
   type DraftEntry,
 } from './review.ts';
+import { editName } from './keptTexts.ts';
 import { useReviewState } from './reviewState.ts';
 import { holdingSubmit } from './unsaved.ts';
 import styles from './WriteReview.module.css';
@@ -41,6 +43,7 @@ const states = {
   decide: 'To decide',
   in: 'In review',
   outdated: 'Outdated',
+  unsaved: 'Not saved',
 } as const;
 
 function Item({
@@ -143,8 +146,15 @@ function AddAll() {
 /** Deletes everything that is not sent, after a question. */
 function Discard({ onDiscarded }: { onDiscarded: () => void }) {
   const { view, agent } = useReviewState();
+  const restartHint = useRestartHint();
   const [asks, setAsks] = useState(false);
   const discard = useAction();
+  if (!view.discards)
+    return (
+      <p className={styles.dim}>
+        This version of the daemon cannot discard a review. {restartHint}
+      </p>
+    );
   return (
     <>
       <Button size="sm" variant="ghost" className={styles.discard} onClick={() => setAsks(true)}>
@@ -195,7 +205,7 @@ export function NewReviewList({
   showEarlier: boolean;
   onShowEarlier: (show: boolean) => void;
 }) {
-  const { view } = useReviewState();
+  const { view, texts } = useReviewState();
   const overall = overallOf(view);
   const suggested = suggestedOverall(view);
   const comments = commentsInOrder(view).filter(({ state }) => state !== 'rejected');
@@ -222,7 +232,15 @@ export function NewReviewList({
           <Item
             key={comment.id}
             title={placeOf(view, comment)}
-            state={comment.outdated ? 'outdated' : comment.state === 'proposed' ? 'decide' : 'in'}
+            state={
+              texts?.names.has(editName(comment.id))
+                ? 'unsaved'
+                : comment.outdated
+                  ? 'outdated'
+                  : comment.state === 'proposed'
+                    ? 'decide'
+                    : 'in'
+            }
             text={comment.body}
             current={current === comment.id}
             onOpen={() => onOpen(comment.id)}

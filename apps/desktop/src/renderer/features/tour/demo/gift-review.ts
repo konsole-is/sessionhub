@@ -166,6 +166,7 @@ export function giftView(now: number): ReviewView {
       base: BASE,
     },
     discussions: true,
+    discards: true,
     suggestions: { state: 'done', at: now - 12 * minute, found: 4 },
     concerns: [],
     approval: { permission: 'ask', onSubmit: true, waitsOn: 'review', sent: [] },

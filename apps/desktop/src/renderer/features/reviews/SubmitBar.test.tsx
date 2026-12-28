@@ -25,8 +25,10 @@ const show = (
 ) => {
   const { request } = installBridge(handlers);
   const on = { onWrite: vi.fn(), onNext: vi.fn(), onSent: vi.fn(), onOpenConcerns: vi.fn() };
-  renderWithQueries(<SubmitBar view={view} agent="Claude" writing={writing} {...on} />);
-  return { request, on, user: userEvent.setup() };
+  const { client } = renderWithQueries(
+    <SubmitBar view={view} agent="Claude" writing={writing} {...on} />,
+  );
+  return { client, request, on, user: userEvent.setup() };
 };
 const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('button', { name: 'Submit review…' }));
@@ -135,7 +137,7 @@ describe('SubmitBar', () => {
     );
     const menu = await openMenu(user);
     expect(
-      screen.getByText('Submit drops 2 suggestions that you did not decide on.'),
+      screen.getByText('Submit drops 3 suggestions that you did not decide on.'),
     ).toBeVisible();
     await user.click(within(menu).getByRole('menuitem', { name: /Approve.*Suggested/ }));
     expect(request).toHaveBeenCalledWith(
@@ -146,6 +148,22 @@ describe('SubmitBar', () => {
         proposal: 'Looks good.',
         undecided: [9, 10],
       }),
+    );
+  });
+
+  it('drops no suggestion on a daemon that keeps them', async () => {
+    const { discards: _none, ...older } = reviewView({
+      comments: [reviewComment(proposed), reviewComment({ id: 4 })],
+    });
+    const { client, user } = show(older);
+    client.setQueryData(['reviews', 's1'], older);
+    const menu = await openMenu(user);
+    expect(
+      screen.getByText('Submit leaves out 1 suggestion that you did not decide on.'),
+    ).toBeVisible();
+    await user.click(within(menu).getByRole('menuitem', { name: /^Approve/ }));
+    await waitFor(() =>
+      expect(client.getQueryData<View>(['reviews', 's1'])!.comments).toMatchObject([{ id: 9 }]),
     );
   });
 

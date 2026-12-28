@@ -11,7 +11,16 @@ import { plural } from '../../components/format.ts';
 import { menuStep } from '../../components/menuKeys.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { InTour } from '../tour/in-tour.ts';
-import { afterSubmit, isCurrent, isUnsent, overallOf, sendable, undecided } from './review.ts';
+import {
+  afterSubmit,
+  droppedCount,
+  isCurrent,
+  isUnsent,
+  overallOf,
+  sendable,
+  suggestedOverall,
+  undecided,
+} from './review.ts';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import changes from '../changes/Changes.module.css';
 import styles from './SubmitBar.module.css';
@@ -90,7 +99,9 @@ export function SubmitBar({
   const ended = pr.state === 'merged' || pr.state === 'closed';
   const overall = overallOf(view);
   // A verdict on another diff is not a suggestion for this one.
-  const verdictOf = [view.proposedReview, overall].find((text) => text && isCurrent(view, text));
+  const verdictOf = [view.proposedReview, overall ?? suggestedOverall(view)].find(
+    (text) => text && isCurrent(view, text),
+  );
   const suggested = verdictOf?.event ?? null;
   const unsaved = useHasUnsaved(view.sessionId);
   const held = useSubmitHeld(view.sessionId);
@@ -101,6 +112,7 @@ export function SubmitBar({
   const comments = sendable(view);
   const replies = comments.filter((comment) => comment.replyTo !== null).length;
   const waiting = undecided(view).length;
+  const dropped = droppedCount(view);
   const parts = [
     ...(overall ? ['your overall comment'] : []),
     ...(comments.length > replies ? [plural(comments.length - replies, 'line comment')] : []),
@@ -275,9 +287,10 @@ export function SubmitBar({
               ) : (
                 <p>No overall comment.</p>
               )}
-              {waiting > 0 && (
+              {dropped > 0 && (
                 <p className={styles.warn}>
-                  Submit drops {plural(waiting, 'suggestion')} that you did not decide on.
+                  Submit {view.discards ? 'drops' : 'leaves out'} {plural(dropped, 'suggestion')}{' '}
+                  that you did not decide on.
                 </p>
               )}
             </section>
