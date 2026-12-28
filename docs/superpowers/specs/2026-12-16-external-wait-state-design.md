@@ -1,5 +1,7 @@
 # Waiting: the agent watches something outside the session
 
+> Changed on 2026-12-28: a wait has no time limit anymore. It lasts until the next turn starts, and the attention kind `overdue` is gone. An approval of the pull request now wakes a waiting agent. A slow review is normal, and the limit asked for the owner when there was nothing to do.
+
 ## Intent
 
 An agent often ends its turn while it watches something that runs outside the session, such as a CI run, a background build or a scheduled wakeup. It wakes up by itself when that work finishes. Today the session then shows "Idle", which tells the owner that the work is done. The owner wants a separate state that says the agent waits on something outside, and what.

@@ -27,7 +27,7 @@ import {
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
-import { checksReran, checksRun, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
+import { checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
 import {
@@ -41,7 +41,7 @@ import {
   type WaitingOptions,
 } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import type { CiResultRecord, HostFix, HostItemRecord, Store } from '../store/store.ts';
+import type { CiResultRecord, HostFix, HostItemRecord, Store, ToldReview } from '../store/store.ts';
 
 /** How many base branches the poll fetches at the same time. */
 const FETCH_CONCURRENCY = 3;
@@ -93,10 +93,23 @@ export interface EndedPullRequest {
   /** The session that owned it then. */
   sessionId: string;
   ref: PullRequestRef;
-  state: 'merged' | 'closed';
-  /** False when the first read already found it so, which is no news. */
-  seenOpen: boolean;
 }
+
+/** What the session that owns a pull request does not know about it yet. */
+export interface PullRequestNews {
+  sessionId: string;
+  key: string;
+  ref: PullRequestRef;
+  /** 'partly approved' means that the review still needs something else. */
+  event: 'merged' | 'closed' | 'approved' | 'partly approved';
+  /** What the session knows once it hears this, null for the end of the pull request. */
+  told: ToldReview | null;
+}
+
+const reviewOf = (detail: PullRequestDetail): ToldReview => ({
+  approvals: detail.approvals ?? 0,
+  approved: detail.reviewDecision === 'approved',
+});
 
 /** A CI result that waits to be sent to the session that owns its pull request. */
 export interface DueCiResult {
@@ -608,8 +621,7 @@ export class ReviewService {
   /**
    * Records the CI result that the read `detail` of a pull request finds, as due, and drops a
    * due result that is no longer worth sending: the pull request merged or closed, or its head
-   * moved to another commit. The end of the checks starts the wait of a waiting owning
-   * session again.
+   * moved to another commit.
    */
   private keepCiResult(
     member: ItemMember,
@@ -617,17 +629,13 @@ export class ReviewService {
     detail: PullRequestDetail,
   ): void {
     const before = previous?.kind === 'pr' ? (previous.detail as PullRequestDetail | null) : null;
+    this.keepTold(member, before, detail);
     const known = this.store.ciResult(member.key);
     if (isFinal(detail)) {
       if (known?.status === 'due') this.store.setCiResultStatus(member.key, 'dropped');
       // Logs saved before the setting was turned off are deleted too.
       if (!isFinal(before))
-        this.endedCi.push({
-          sessionId: member.ownerSessionId,
-          ref: member.ref,
-          state: detail.state === 'merged' ? 'merged' : 'closed',
-          seenOpen: before !== null,
-        });
+        this.endedCi.push({ sessionId: member.ownerSessionId, ref: member.ref });
       return;
     }
     if (!this.config().reviews.ciResults) return;
@@ -646,9 +654,6 @@ export class ReviewService {
         member.key,
         result?.commit === now.commit && result.outcome === now.outcome,
       );
-    const owner = this.store.getSession(member.ownerSessionId);
-    if (before && checksRun(before) && !checksRun(detail) && owner?.state === 'waiting')
-      this.store.updateSession(owner.id, { waitingSince: Date.now() });
   }
 
   /**
@@ -719,21 +724,6 @@ export class ReviewService {
     }
   }
 
-  /** True while a check runs on the head commit of a pull request that the session works on. */
-  ciRunning(sessionId: string): boolean {
-    const rows = this.store.hostItems();
-    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
-      this.hosts.parseItemUrl(url),
-    );
-    for (const member of members.values()) {
-      const row = rows.get(member.key);
-      if (member.linkedOnly || !member.sessions.has(sessionId) || row?.kind !== 'pr') continue;
-      const detail = row.detail as PullRequestDetail | null;
-      if (detail && !isFinal(detail) && checksRun(detail)) return true;
-    }
-    return false;
-  }
-
   /**
    * The pull requests that reads found merged or closed since the last call, each once, with
    * the session that owned it then. Forgotten when the daemon stops.
@@ -742,6 +732,63 @@ export class ReviewService {
     const ended = this.endedCi;
     this.endedCi = [];
     return ended;
+  }
+
+  /**
+   * Keeps what the owning session knows of a pull request in step with the read `detail`. The
+   * first read is no news, and an approval that is gone can be news again when it returns.
+   */
+  private keepTold(
+    member: ItemMember,
+    before: PullRequestDetail | null,
+    detail: PullRequestDetail,
+  ): void {
+    const told = this.store.toldReview(member.key);
+    if (!told) {
+      const first = before && !isFinal(before) ? before : detail;
+      if (!isFinal(first)) this.store.setToldReview(member.key, reviewOf(first));
+      return;
+    }
+    if (isFinal(detail)) return;
+    const now = reviewOf(detail);
+    this.store.setToldReview(member.key, {
+      approvals: Math.min(told.approvals, now.approvals),
+      approved: told.approved && now.approved,
+    });
+  }
+
+  /**
+   * The end or the approvals of each pull request that its owning session was not told of, as
+   * the last read gives them. An entry stays until `markTold`, also after a restart.
+   */
+  pullRequestNews(): PullRequestNews[] {
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const news: PullRequestNews[] = [];
+    for (const { key, ref, linkedOnly, ownerSessionId } of members.values()) {
+      const row = rows.get(key);
+      if (linkedOnly || row?.kind !== 'pr' || !row.detail) continue;
+      const known = this.store.toldReview(key);
+      if (!known) continue;
+      const detail = row.detail as PullRequestDetail;
+      const entry = { sessionId: ownerSessionId, key, ref };
+      if (isFinal(detail)) {
+        const event = detail.state === 'merged' ? 'merged' : 'closed';
+        news.push({ ...entry, event, told: null });
+        continue;
+      }
+      const told = reviewOf(detail);
+      if (told.approvals <= known.approvals && (known.approved || !told.approved)) continue;
+      const complete = told.approved || detail.reviewDecision === null;
+      news.push({ ...entry, event: complete ? 'approved' : 'partly approved', told });
+    }
+    return news;
+  }
+
+  markTold({ key, told }: PullRequestNews): void {
+    this.store.setToldReview(key, told);
   }
 
   /**
@@ -758,7 +805,6 @@ export class ReviewService {
       session &&
       session.state !== 'archived' &&
       session.state !== 'waiting' &&
-      session.attentionKind !== 'overdue' &&
       (session.state === 'ended' || session.needsReopen)
     )
       this.store.updateSession(session.id, look);

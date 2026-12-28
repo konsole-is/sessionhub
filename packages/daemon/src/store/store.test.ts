@@ -41,6 +41,7 @@ function toVersion3(db: Database): void {
     ALTER TABLE threads RENAME COLUMN host_ref TO github;
     CREATE UNIQUE INDEX threads_github ON threads (session_id, json_extract(github, '$.threadId'));
     ALTER TABLE messages RENAME COLUMN host_id TO github_id;
+    DROP TABLE told_reviews;
     PRAGMA user_version = 3;`);
 }
 
@@ -415,7 +416,7 @@ describe('Store', () => {
       .exec(`ALTER TABLE sessions DROP COLUMN independent_origin; ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
-       PRAGMA user_version = ${version - 17};`);
+       DROP TABLE told_reviews; PRAGMA user_version = ${version - 19};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -543,6 +544,36 @@ describe('openDatabase', () => {
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('folder')!.titleBy).toBe('folder');
     expect(reopened.getSession('typed')!.titleBy).toBe('owner');
+    reopened.db.close();
+  });
+
+  it('lets a session whose wait ran out in an older version wait again', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const store = new Store(openDatabase(file));
+    const { user_version: version } = store.db.prepare('PRAGMA user_version').get() as {
+      user_version: number;
+    };
+    const hour = 3_600_000;
+    store.insertSession(sessionRecord({ id: 'expired' }));
+    store.updateSession('expired', {
+      state: 'needs_you',
+      attention: 'Waited an hour on Review of #5 without news',
+      attentionKind: 'overdue' as never,
+      updatedAt: 3 * hour,
+    });
+    store.insertSession(sessionRecord({ id: 'asking' }));
+    const question = { state: 'needs_you', attention: 'Push?', attentionKind: 'question' } as const;
+    store.updateSession('asking', question);
+    store.db.exec(`DROP TABLE told_reviews; PRAGMA user_version = ${version - 2}`);
+    store.db.close();
+    const reopened = new Store(openDatabase(file));
+    expect(reopened.getSession('expired')).toMatchObject({
+      state: 'waiting',
+      attention: 'Review of #5',
+      attentionKind: undefined,
+      waitingSince: 2 * hour,
+    });
+    expect(reopened.getSession('asking')).toMatchObject(question);
     reopened.db.close();
   });
 
@@ -857,7 +888,7 @@ describe('Store projects', () => {
       .exec(`ALTER TABLE sessions DROP COLUMN independent_origin; ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
-       PRAGMA user_version = ${version - 18}`);
+       DROP TABLE told_reviews; PRAGMA user_version = ${version - 20}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();
