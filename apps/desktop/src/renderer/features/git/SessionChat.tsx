@@ -151,14 +151,16 @@ export function SessionChat({
   };
   // Another session than the one that replied last can owe the answer.
   const awaited = agentLabel(withAgent ?? name);
-  const status =
-    waiting || fixing
-      ? `${awaited} works on it`
-      : question
-        ? `${agentLabel(name)} asks you`
-        : discussion || waitingId
-          ? 'Waits for you'
-          : 'Nothing to answer';
+  const works = `${awaited} works on it`;
+  // An older daemon does not say whose turn an open discussion is.
+  const agentsTurn = discussion && item.withAgent ? withAgent !== null : waiting || fixing;
+  const status = agentsTurn
+    ? works
+    : question
+      ? `${agentLabel(name)} asks you`
+      : discussion || waitingId
+        ? 'Waits for you'
+        : 'Nothing to answer';
   const last = chat.at(-1);
   const questionStatus = embedded && question && !waiting && !fixing && (
     <span className={styles.chatStatus}>{status}</span>
@@ -214,7 +216,7 @@ export function SessionChat({
         )}
         {(waiting || (embedded && fixing)) && (
           <ReplyStatus>
-            {waiting ? `Waiting for ${withAgent ? awaited : name} to answer.` : status}
+            {waiting ? `Waiting for ${withAgent ? awaited : name} to answer.` : works}
           </ReplyStatus>
         )}
         {canFix && !embedded && (

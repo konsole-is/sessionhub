@@ -1232,6 +1232,40 @@ describe('The private chat with the session', () => {
     );
   });
 
+  it('says in the Conflicts tab whose turn it is, whatever the last message is', async () => {
+    const [host, question, reply] = asked('T1').messages;
+    const entry = {
+      kind: 'conflict' as const,
+      id: 'conflict',
+      threadId: null,
+      author: null,
+      at: 1,
+    };
+    const chat = (agent: string | null, messages: Thread['messages']) => {
+      const discussion = { ...entry, discussion: true };
+      const waits = agent
+        ? { withAgent: [{ ...discussion, agent }] }
+        : { waiting: [discussion], withAgent: [] };
+      return (
+        <SessionChat
+          item={prItem(5, waits)}
+          sessionId="s1"
+          entry={{ kind: 'conflict', id: 'conflict' }}
+          thread={asked('conflict:github:acme/widgets#5', { messages }, 'conflict')}
+          discussion
+          withAgent={agent}
+        />
+      );
+    };
+    installBridge();
+    const { rerender } = renderWithQueries(chat(null, [host!, question!]));
+    expect(screen.getByRole('region')).toHaveTextContent('Waits for you');
+    expect(screen.getByRole('region')).not.toHaveTextContent('works on it');
+    rerender(chat('codex', [host!, question!, reply!]));
+    expect(screen.getByRole('region')).toHaveTextContent('Codex works on it');
+    expect(screen.getByRole('region')).not.toHaveTextContent('Waits for you');
+  });
+
   it('names the agent that works on the conflicts, not the one that replied last', async () => {
     const thread = asked('conflict:github:acme/widgets#5', { fix: true }, 'conflict');
     const entry = {
