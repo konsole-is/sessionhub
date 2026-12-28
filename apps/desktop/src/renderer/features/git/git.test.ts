@@ -193,7 +193,9 @@ describe('actionRows', () => {
       at: 1,
     };
     const tabs = (discussion: boolean) =>
-      itemTabs(prItem(5, { withAgent: discussion ? [{ ...entry, discussion }] : [] }));
+      itemTabs(
+        prItem(5, { withAgent: discussion ? [{ ...entry, discussion, agent: 'claude' }] : [] }),
+      );
     expect(tabs(true)).toContain('conflicts');
     expect(tabs(false)).not.toContain('conflicts');
   });

@@ -1359,6 +1359,32 @@ describe('ThreadService and whose turn a discussion is', () => {
     expect(messages.at(-1)).toBe('I will merge it.');
   });
 
+  /** The session A got a private message, and then B got a request to fix the same comment. */
+  async function askingBoth() {
+    const context = asking();
+    context.reopen('B');
+    context.store.updateSession('B', { needsReopen: false, state: 'working', agent: 'codex' });
+    const id = await context.say('Merge it.');
+    const entry = { kind: 'comment' as const, id: 'IC_2' };
+    const ask = { key: KEY, sessionId: 'B', entry, body: 'Rename it.', fix: true };
+    return { ...context, id, fixId: (await context.threads.ask(ask)).id };
+  }
+
+  it('stays with the session that got the last message when another session replies', async () => {
+    const { threads, item, id, fixId, store } = await askingBoth();
+    expect(item().withAgent).toMatchObject([{ id: 'IC_2', agent: 'codex' }]);
+    await threads.agentReply('A', id, 'I will merge it.', true);
+    expect(item().withAgent).toMatchObject([{ id: 'IC_2', agent: 'codex' }]);
+    await threads.agentReply('B', fixId, 'Renamed.', true);
+    expect(store.hasDiscussion(KEY, 'IC_2')).toBe(false);
+  });
+
+  it('waits for the owner when only another session still has a message to answer', async () => {
+    const { threads, waits, fixId } = await askingBoth();
+    await threads.agentReply('B', fixId, 'Renamed.', true);
+    expect(waits()).toMatchObject({ discussion: true });
+  });
+
   it('waits for the owner after a reply that does not settle it', async () => {
     const { say, threads, waits } = asking();
     await threads.agentReply('A', await say('Why JSON?'), 'For the export.', false);
@@ -1466,6 +1492,14 @@ describe('ThreadService and whose turn a discussion is', () => {
       );
     },
   );
+
+  it('refreshes the Git tab of every session when the session stops', async () => {
+    const { say, notifier, sessionService } = asking();
+    await say('Merge it.');
+    const changed = vi.spyOn(notifier, 'changed');
+    await sessionService.stop('A');
+    expect(changed).toHaveBeenCalledWith('git');
+  });
 
   it('shows the session as working while it owes the answer', async () => {
     const { say, threads, reviews, store } = asking();

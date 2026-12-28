@@ -1390,7 +1390,7 @@ describe('The private chat with the session', () => {
     });
 
     /** Asks the question until the owner answers it. `reply` then closes the discussion with a reply. */
-    const showAnswerable = () => {
+    const showAnswerable = (agent = 'claude') => {
       let answered = false;
       let replied = false;
       installBridge({
@@ -1413,6 +1413,7 @@ describe('The private chat with the session', () => {
                           author: erin,
                           at: 30,
                           discussion: true,
+                          agent,
                         },
                       ],
                 })
@@ -1466,6 +1467,14 @@ describe('The private chat with the session', () => {
       expect(headerOf(box)).not.toHaveTextContent('Answer Claude');
       await user.click(filter('Needs you'));
       expect(screen.queryByRole('article', { name: 'src/export.ts lines 10-12' })).toBeNull();
+    });
+
+    it('names the agent that owes the answer, not the one that replied last', async () => {
+      const user = userEvent.setup();
+      showAnswerable('codex');
+      await openConversation();
+      await answer(user);
+      expect(await screen.findByText('Waiting for Codex')).toBeVisible();
     });
 
     it('keeps the reply that closes the discussion in view until the owner changes the filter', async () => {

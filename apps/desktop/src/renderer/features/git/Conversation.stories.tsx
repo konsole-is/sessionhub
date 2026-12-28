@@ -439,6 +439,7 @@ function Preview({
                 at: Date.now(),
                 author: null,
                 discussion: true,
+                agent: 'claude',
               },
             ],
           }));

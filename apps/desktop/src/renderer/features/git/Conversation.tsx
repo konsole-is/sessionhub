@@ -254,6 +254,8 @@ export function Conversation({
   );
 }
 
+const capitalized = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+
 function Row({
   chats,
   threadCount,
@@ -337,7 +339,7 @@ function Row({
   if (!expanded && channel === 'reply') setChannel('chat');
   const privateChat = channel === 'chat';
   const name = agentName || history?.messages.findLast((m) => m.author === 'agent')?.authorName;
-  const agent = name ? name.charAt(0).toUpperCase() + name.slice(1) : 'the session';
+  const agent = name ? capitalized(name) : 'the session';
   const decide = async (choice: 'accept' | 'reopen' | 'resolve' | 'read') => {
     const success = await requestAction.run(async () => {
       if (choice === 'resolve' && thread) {
@@ -366,7 +368,7 @@ function Row({
   const body = review?.body ?? (messages[0] ? commentBody(messages[0]) : '');
   const preview = previewText(body) || entryHeading(entry);
   const waiting = !!entry.waitingId;
-  const withAgent = entry.withAgent ? `Waiting for ${agent}` : null;
+  const withAgent = entry.withAgent ? `Waiting for ${capitalized(entry.withAgent)}` : null;
   const action =
     auto && !waiting
       ? 'Review fix'

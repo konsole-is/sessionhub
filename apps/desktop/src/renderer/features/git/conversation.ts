@@ -20,8 +20,8 @@ export type ConversationEntry = (
   /** The question of the session, when it handed the entry back to the owner. */
   question: string | null;
   discussion: boolean;
-  /** True while a session owes the owner an answer in the discussion. */
-  withAgent: boolean;
+  /** The agent of the session that owes the owner an answer in the discussion, or null. */
+  withAgent: string | null;
   autoFixed: AutoFixedEntry | null;
 };
 
@@ -38,16 +38,22 @@ export const conversationFilterLabels: Record<ConversationFilter, string> = {
  * waits for the owner on it and whether the session fixed it on its own.
  */
 export function conversation(item: HostItem): ConversationEntry[] {
-  const find = (entries: WaitingEntry[], kind: string, id: string, threadId: string | null) =>
+  const find = <T extends WaitingEntry>(
+    entries: T[],
+    kind: string,
+    id: string,
+    threadId: string | null,
+  ) =>
     entries.find(
       (entry) => entry.kind === kind && (threadId ? entry.threadId === threadId : entry.id === id),
     );
   const waiting = (kind: string, id: string, threadId: string | null = null) => {
     const own = find(item.waiting, kind, id, threadId);
-    const entry = own ?? find(item.withAgent ?? [], kind, id, threadId);
+    const owed = own ? undefined : find(item.withAgent ?? [], kind, id, threadId);
+    const entry = own ?? owed;
     return {
       waitingId: own?.id ?? null,
-      withAgent: !own && !!entry,
+      withAgent: owed?.agent ?? null,
       question: entry?.question ?? null,
       discussion: entry?.discussion ?? false,
     };

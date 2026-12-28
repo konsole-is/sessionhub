@@ -10,6 +10,7 @@ import type {
   Session,
   Thread,
   WaitingEntry,
+  AgentWaitingEntry,
 } from '@sessionhub/protocol';
 import { isAutoFixNote, REVIEW_QUESTION_NOTICE, RpcError } from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
@@ -779,15 +780,18 @@ export class ReviewService {
     member: ItemMember,
     row: HostItemRecord | undefined,
     stored: StoredFeedback,
-  ): { waiting: WaitingEntry[]; withAgent: WaitingEntry[] } {
+  ): { waiting: WaitingEntry[]; withAgent: AgentWaitingEntry[] } {
     const waits = stored.discussionWaits.get(member.key);
-    const answers = (entry: WaitingEntry) => {
+    const waiting: WaitingEntry[] = [];
+    const withAgent: AgentWaitingEntry[] = [];
+    for (const entry of this.unsettled(member, row, stored)) {
       const wait = waits?.get(entry.threadId ?? entry.id);
       const session = !wait || wait.stopped ? null : this.store.getSession(wait.sessionId);
       // An agent that does not run cannot answer.
-      return !!session && !session.needsReopen && !['ended', 'archived'].includes(session.state);
-    };
-    const [withAgent, waiting] = partition(this.unsettled(member, row, stored), answers);
+      if (session && !session.needsReopen && !['ended', 'archived'].includes(session.state))
+        withAgent.push({ ...entry, agent: session.agent });
+      else waiting.push(entry);
+    }
     return { waiting, withAgent };
   }
 
@@ -1568,11 +1572,6 @@ function publicReply(thread: Thread, message: Message): string {
     message.privateReplyPending === undefined ? request?.authorName : null,
   );
   return `[${label}]\n\n${body}`;
-}
-
-/** The entries of `list` that match, and the others. */
-function partition<T>(list: T[], matches: (entry: T) => boolean): [T[], T[]] {
-  return [list.filter(matches), list.filter((entry) => !matches(entry))];
 }
 
 function agentLabel(agent: string, requestedBy: string | null | undefined): string {

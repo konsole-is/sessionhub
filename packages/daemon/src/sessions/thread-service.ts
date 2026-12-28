@@ -113,6 +113,8 @@ const hostReplyInstruction = (hostName: string) =>
 const discussionRef = (host: HostThreadRef) =>
   host.entry === 'conflict' ? 'conflict' : host.threadId;
 
+const hasPendingPrivate = (thread: Thread) => thread.messages.some((m) => m.privateReplyPending);
+
 /** What the owner sends from the Git tab: an entry of the item `key`, to ask about or to fix. */
 export interface AskParams {
   key: string;
@@ -597,9 +599,9 @@ export class ThreadService {
   }
 
   /**
-   * The session answered in a discussion that waits for it, about the message of the owner from
-   * the time `askedAt`. The discussion closes when the answer settles it and no other message
-   * waits for a reply. An answer that does not settle it gives the owner the turn.
+   * The session answered the message of the owner from the time `askedAt`. The discussion
+   * closes when the answer settles it, this session owes it and no other message waits for a
+   * reply. An answer that does not settle it gives the owner the turn.
    */
   private answered(
     key: string,
@@ -608,15 +610,14 @@ export class ThreadService {
     askedAt: number,
     settles: boolean,
   ): void {
-    if (!this.store.discussionWaits().get(key)?.has(ref)) return;
-    if (!settles) this.store.setDiscussionWait(key, ref, null);
-    else if (!this.awaitsPrivateReply(thread))
+    const wait = this.store.discussionWaits().get(key)?.get(ref);
+    if (!wait || (settles && wait.sessionId !== thread.sessionId)) return;
+    const pending = this.copiesOf(thread).filter(hasPendingPrivate);
+    if (settles && pending.length === 0)
       this.store.transaction(() => this.answerQuestion(key, ref, thread, askedAt));
+    else if (!settles || pending.every((copy) => copy.sessionId !== thread.sessionId))
+      this.store.setDiscussionWait(key, ref, null);
     this.reviews.touch(key);
-  }
-
-  private awaitsPrivateReply(thread: Thread): boolean {
-    return this.copiesOf(thread).some((copy) => copy.messages.some((m) => m.privateReplyPending));
   }
 
   /** The agent of the session stopped. What it did not answer waits for the owner until it answers. */
@@ -706,7 +707,8 @@ export class ThreadService {
   }
 
   private answerQuestion(key: string, ref: string, thread: Thread, askedAt: number): void {
-    if (!this.awaitsPrivateReply(thread)) this.reviews.finishDiscussion(key, ref, askedAt);
+    if (!this.copiesOf(thread).some(hasPendingPrivate))
+      this.reviews.finishDiscussion(key, ref, askedAt);
     this.store.clearHostQuestion(key, ref);
   }
 
