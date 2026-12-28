@@ -622,10 +622,10 @@ describe('the review poller', manyGitCommands, () => {
     expect(view.reviewedHead).toBeNull();
   });
 
-  it('keeps only what the owner resolved during the read of a new head', async () => {
+  it('keeps only what the owner resolved or reopened during the read of a new head', async () => {
     const threads = (line: number, resolvedBy: string | null) => ({
       reviewThreads: {
-        nodes: [null, resolvedBy].map((login, index) => ({
+        nodes: [null, resolvedBy, resolvedBy].map((login, index) => ({
           id: `PRRT_${index + 1}`,
           isResolved: login !== null,
           resolvedBy: login && { login },
@@ -644,11 +644,11 @@ describe('the review poller', manyGitCommands, () => {
     const fetchItems = env.host.fetchItems.bind(env.host);
     vi.spyOn(env.host, 'fetchItems').mockImplementationOnce(async (refs) => {
       const read = await fetchItems(refs);
-      await env.client.request('reviews.resolveThread', {
-        sessionId: session.id,
-        threadId: 'PRRT_1',
-        resolved: true,
-      });
+      const resolve = (threadId: string, resolved: boolean) =>
+        env.client.request('reviews.resolveThread', { sessionId: session.id, threadId, resolved });
+      await resolve('PRRT_1', true);
+      await resolve('PRRT_2', true);
+      await resolve('PRRT_2', false);
       return read;
     });
     await env.daemon.reviewPoller.poll();
@@ -656,6 +656,7 @@ describe('the review poller', manyGitCommands, () => {
     expect(view.head).toBe(head);
     expect(view.hostThreads).toMatchObject([
       { resolved: true, resolvedBy: 'owner', line: 3 },
+      { resolved: false, resolvedBy: null, line: 3 },
       { resolved: true, resolvedBy: 'mona', line: 3 },
     ]);
   });
