@@ -88,7 +88,13 @@ export function marksAfterRead(
     const own = published(thread).filter(({ author }) => author.login === viewer);
     if (own.every(({ id }) => had.has(id))) continue;
     const lastOwn = Math.max(...own.map(shownAt));
-    const comments = thread.comments.filter((comment) => shownAt(comment) < lastOwn);
+    const at = thread.comments.findLastIndex(
+      (each) => own.includes(each) && shownAt(each) === lastOwn,
+    );
+    const comments = thread.comments.filter(
+      (comment, index) =>
+        shownAt(comment) < lastOwn || (shownAt(comment) === lastOwn && index < at),
+    );
     marks[thread.id] = markOf({ ...thread, comments }, viewer, 'waiting');
   }
   return marks;

@@ -130,6 +130,15 @@ describe('marksAfterRead', () => {
     expect(group(now, after(thread([asked, answer], byMona), now))).toBe('needs_you');
   });
 
+  it('goes by the order of the comments that came in the same second', () => {
+    const own = comment('owner', 3);
+    const before = thread([asked], byMona);
+    const answered = thread([asked, comment('mona', 3), own], byMona);
+    expect(group(answered, after(before, answered))).toBe('waiting');
+    const asksAgain = thread([asked, own, comment('mona', 3)], byMona);
+    expect(group(asksAgain, after(before, asksAgain))).toBe('needs_you');
+  });
+
   it('does not count an answer that came in the same read as the resolve', () => {
     const now = thread([asked, answer, comment('owner', 3)], byMona);
     expect(after(thread([asked, answer]), now)).toEqual({});
