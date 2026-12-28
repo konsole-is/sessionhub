@@ -841,7 +841,11 @@ section > .navBranch {
 }
 
 .threadDetail > [role='status'] {
-  margin-block: var(--space-2) var(--space-4);
+  margin-block: var(--space-4);
+}
+
+.threadDetail > ol:has(+ [role='status']) > li:last-child {
+  margin-bottom: 0;
 }
 
 .thread > [role='alert'] {
