@@ -1245,7 +1245,7 @@ export class SessionService {
     return family;
   }
 
-  geminiConversation(session: SessionRecord) {
+  private geminiConversation(session: SessionRecord) {
     const state = this.store.value(geminiKey(session.id));
     if (state === 'custom') return null;
     if (state) return state;
@@ -2332,6 +2332,11 @@ export class SessionService {
       supportsGeminiMessages(status.searchPath, this.env.PATH ?? this.env.Path ?? '')
     )
       return status;
+  }
+
+  /** Includes detached Antigravity sessions that never reported a conversation ID. */
+  isGeminiSession(session: SessionRecord): boolean {
+    return this.geminiConversation(session) !== null;
   }
 
   isCodexSession(session: Session): boolean {

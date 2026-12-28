@@ -616,6 +616,10 @@ describe('ReviewService.poll', () => {
     store.updateSession('s', { ...question, agent: 'gemini', agentSessionId: 'original' });
     decision = 'CHANGES_REQUESTED';
     await github.poll(true);
+    expect(store.trackedPullRequests()[0]?.pr?.reviewDecision).toBe('changes_requested');
+    expect(store.activityOf(['s']).map((entry) => entry.text)).toContainEqual(
+      expect.stringContaining('requested changes'),
+    );
     expect(store.getSession('s')).toMatchObject(question);
   });
 
