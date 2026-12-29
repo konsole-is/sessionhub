@@ -134,7 +134,10 @@ export async function findDoneBlockers(
         why: state
           ? `The pull request ${pr.url} is ${state}.`
           : `sessionhub did not read the state of the pull request ${pr.url} yet.`,
-        requiredAction: 'It must merge before the session can be done.',
+        requiredAction:
+          state === 'closed'
+            ? 'It must merge before the session can be done.'
+            : 'It must merge before the session can be done. If it only waits for the owner to merge it, use waiting_for "external".',
         open: true,
       });
   }

@@ -163,13 +163,15 @@ export class AutoFix {
       });
       if (!withItems.length) continue;
       this.sending.add(sessionId);
-      const answers = withItems.some(({ entries }) => entries.some((entry) => entry.answer));
-      const instructions = withOpenQuestion(settings.instructions, session, answers);
+      const settles = withItems.some(({ entries }) => entries.some((entry) => entry.answer))
+        ? 'an answer of the owner'
+        : null;
+      const instructions = withOpenQuestion(settings.instructions, session, settles);
       const delivery = threads.sendAutoFix(sessionId, withItems, instructions, () => {
         const latest = store.getSession(sessionId);
         const { autoFix, sendWhen, instructions: current } = config().reviews;
         if (!autoFix || !latest || !takesInput(latest, sendWhen)) return false;
-        if (withOpenQuestion(current, latest, answers) !== instructions) return false;
+        if (withOpenQuestion(current, latest, settles) !== instructions) return false;
         const rows = store.hostItems();
         return withItems.every(({ item }) => {
           if (!item.pullRequest) return true;

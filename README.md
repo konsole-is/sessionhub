@@ -10,7 +10,8 @@ sessionhub is not another code editor. It is mission control for your agents.
 - Review like a pull request, fix like a chat. Comment on a line, and the agent picks it up.
 - Ship without leaving the app. Your git changes, pull requests and CI checks sit next to the agent that made them.
 - Hand off review feedback. Comments on GitHub go straight to the agent, which answers and resolves them.
-- Review the pull requests of others in the app. An agent groups the files, answers your questions and proposes comments. The agent posts nothing to GitHub: you submit the review. Then read the answers, reply from the app, and get a notification when the author writes.
+- Review the pull requests of others in the app. An agent groups the files, answers your questions and proposes comments. You write the review beside the code, and nothing goes to GitHub before you submit it.
+- Follow a review until it is settled. The agent checks each change against what you asked for, and tells you only what needs you. When nothing is open any more, sessionhub approves for you, if you allow it.
 - Talk instead of type. Hold a key and speak your next instruction.
 - Close the window, and your agents keep working. sessionhub stays in the system tray and tells you when an agent needs you.
 - Nothing gets lost. After a restart of your computer, open sessionhub, and your agents pick up where they left off.
@@ -20,7 +21,7 @@ sessionhub is not another code editor. It is mission control for your agents.
 To see what sessionhub does before you start an agent, take a tour. A tour shows the app with demo data in seven stops, and changes no session, repository or setting of yours.
 
 - The sessions tour shows how you start an agent, answer it, review its changes and follow its pull request.
-- The reviews tour shows how you review a pull request of someone else: read the briefing, ask about a line, decide on the comments that the agent suggests, and submit.
+- The reviews tour shows how you review a pull request of someone else: read the briefing, ask about a line, decide on the comments that the agent suggests, submit, and follow your concerns.
 
 To start a tour, open **Settings** > **General** > **Walkthrough**. If no session is open, you can also click **Take the sessions tour** in the middle of the window. While you have no review, the Reviews section of the sidebar offers the reviews tour. To go back to your own sessions, press Escape.
 

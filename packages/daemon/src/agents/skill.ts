@@ -14,6 +14,9 @@ export const CHILD_REPORT_RULE =
 export const IDLE_RULE =
   'If you only answered a question, investigated a problem or suggested next steps, use waiting_for "nothing" for Idle.';
 
+export const MERGE_RULE =
+  'When a pull request only waits for the owner to merge it, use waiting_for "external" and name the merge in waiting_on, such as "your merge of #120". sessionhub tells you when a pull request of this session merges or closes, so never ask the owner if it merged. Use "answer" only for a decision, such as whether you may merge it.';
+
 export const END_TURN_CHOICES = `Use waiting_for "answer" with your question when you need the owner to reply, and give options when a short answer is enough. Use "external" with waiting_on when you will wake up automatically after outside work finishes. ${IDLE_RULE} Use "done" with your report only after you have completed all the requested work. Otherwise use "nothing".`;
 
 export const SKILL_MARKDOWN = `---
@@ -312,7 +315,7 @@ For work that the refusal gives a key for,
 finish the work or list it under \`left_out\` with \`refers_to\` set to the text of the refusal.
 The session shows "Done" with your report until a new prompt starts the next turn.
 
-A pull request must merge even if you list it under \`left_out\`. When the owner must
-merge it or decide, end the turn with "answer" and ask.
+A pull request must merge even if you list it under \`left_out\`.
+${MERGE_RULE}
 While its checks or an outside review run, end the turn with "external".
 `;

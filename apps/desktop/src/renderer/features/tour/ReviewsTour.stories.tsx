@@ -16,8 +16,8 @@ export const KnowTheChange: Story = { args: { stop: 'briefing' } };
 export const AskAboutTheCode: Story = { args: { stop: 'changes' } };
 export const DecideOnEachSuggestion: Story = { args: { stop: 'suggestions' } };
 export const SendYourReview: Story = { args: { stop: 'submit' } };
-export const SeeWhatTheAuthorAnswers: Story = { args: { stop: 'answers' } };
+export const FollowYourConcerns: Story = { args: { stop: 'concerns' } };
 /** The last stop for a user whose default agent cannot review. */
 export const AnotherDefaultAgent: Story = {
-  args: { tour: reviewsTour('codex'), stop: 'answers' },
+  args: { tour: reviewsTour('codex'), stop: 'concerns' },
 };

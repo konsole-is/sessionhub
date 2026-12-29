@@ -61,10 +61,10 @@ const reviewSession = (
     review: { slug, number, title, author },
   });
 
-/** Two reviews: one waits for decisions, and the author of the other one answered. */
+/** Two reviews: one waits for decisions, and a concern of the other one needs the user. */
 export const demoReviews = (now: number): Session[] => [
   reviewSession(now, GIFT_REVIEW, GIFT_CARDS, 25, '3 suggestions to decide'),
-  reviewSession(now, DELIVERY_REVIEW, DELIVERY_DATE, 1500, '1 new comment'),
+  reviewSession(now, DELIVERY_REVIEW, DELIVERY_DATE, 1500, '1 concern needs you'),
 ];
 
 export const reviewRepositories: ReviewRepository[] = [
