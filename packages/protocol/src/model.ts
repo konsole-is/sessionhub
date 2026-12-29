@@ -38,6 +38,7 @@ export interface Session {
    * Null when the attention has none. An older daemon leaves it out.
    */
   attentionOptions?: string[] | null;
+  questionId?: string;
   /**
    * When the wait of a `waiting` session started, as milliseconds since the epoch. Null in
    * every other state. An older daemon leaves it out.

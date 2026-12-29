@@ -1077,14 +1077,87 @@ describe('starting agents and typing to them', () => {
         },
       );
 
-      it.each(['work', 'gemini'])(
-        'archives a custom worktree when %s only checks the agy server',
-        async (agent) => {
+      it.runIf(process.platform === 'linux').each(['message', 'auto-fix', 'startup', 'shutdown'])(
+        'keeps a wrapped Gemini worktree after the client exits following a %s check',
+        async (source) => {
           await useGeminiWorktree();
-          const command = 'agy server status >/dev/null; ' + fakeAgentCommand;
+          writeProgram(home, 'agy', 'echo indirect-ready\nread -r line');
+          writeProgram(home, 'start-custom', 'exec agy --server');
+          await setConfig({ agents: { work: { command: 'start-custom', resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent: 'work' });
+          const [agent] = daemon.sessions.terminals(id);
+          await waitFor(() => daemon.host.buffer(agent!.id).includes('indirect-ready'));
+          if (source === 'message') {
+            await daemon.sessions.refreshAgents();
+            expect(
+              await daemon.sessions.deliverToAgent(id, 'Check the logs', {
+                label: { from: 'session', purpose: 'a message between sessions' },
+              }),
+            ).toBe(false);
+          } else if (source === 'auto-fix') {
+            await daemon.sessions.refreshAutoFixTargets([id]);
+            expect(daemon.sessions.canAutoFix(id)).toBe(false);
+          } else if (source === 'shutdown') {
+            vi.spyOn(daemon.host, 'foreground').mockReturnValueOnce('sh');
+            const checking = daemon.sessions.expireStarts(Date.now());
+            daemon.sessions.beginStop();
+            await checking;
+          } else await daemon.sessions.expireStarts(Date.now());
+          daemon.host.write(agent!.id, 'quit\r');
+          await waitFor(() => !daemon.sessions.agentRunning(id));
+          if (source === 'message') {
+            daemon.host.write(agent!.id, 'cat\r');
+            await waitFor(() => daemon.sessions.agentRunning(id));
+            expect(await daemon.sessions.sendPrompt(id, 'Private draft', true)).toBe(false);
+          }
+          if (source === 'auto-fix' || source === 'shutdown') await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it.runIf(process.platform === 'linux')(
+        'remembers a wrapped Gemini client that starts after an agy server check',
+        async () => {
+          await useGeminiWorktree();
+          writeProgram(home, 'agy', '[ "$1" = server ] && exit 0\necho ready\nread -r line');
+          writeProgram(home, 'start-custom', 'exec agy --server');
+          const command = 'agy server status && start-custom';
+          await setConfig({ agents: { work: { command, resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent: 'work' });
+          const agent = daemon.sessions.agentTerminal(id)!;
+          await waitFor(() => daemon.host.buffer(agent.id).includes('ready'));
+          await daemon.sessions.refreshAutoFixTargets([id]);
+          expect(daemon.sessions.canAutoFix(id)).toBe(false);
+          daemon.host.write(agent.id, 'quit\r');
+          await waitFor(() => !daemon.sessions.agentRunning(id));
+          expect(daemon.sessions.isGeminiSession(daemon.sessions.get(id))).toBe(true);
+          await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it.each([
+        ['work', 'agy'],
+        ['gemini', 'agy'],
+        ['work', 'NO_COLOR=1 agy'],
+      ])(
+        'archives a custom worktree when %s only checks the server with %s',
+        async (agent, check) => {
+          await useGeminiWorktree();
+          const command = check + ' server status >/dev/null; ' + fakeAgentCommand;
+          writeFileSync(join(home, 'hold'), '');
           await setConfig({ agents: { [agent]: { command, resume: null } }, defaultAgent: agent });
           const { id, cwd } = await daemon.sessions.create({ cwd: repo });
           expect(cwd).not.toBe(repo);
+          await waitFor(() => existsSync(join(home, 'checking')));
+          try {
+            await daemon.sessions.expireStarts(Date.now());
+            await daemon.sessions.refreshAutoFixTargets([id]);
+          } finally {
+            rmSync(join(home, 'hold'));
+          }
           await launchArgs(id);
           await daemon.sessions.archive(id, 'archive');
           expect(existsSync(cwd)).toBe(false);

@@ -379,15 +379,23 @@ function readParameters<T>(
   }
 }
 
-/** The current folder of the process `pid`, or null when this user cannot read it. */
-export function windowsProcessFolder(pid: number): string | null {
+function processString(pid: number, offset: bigint): string | null {
   return readParameters(pid, (memory, parameters) => {
-    // CurrentDirectory.DosPath: a length and an address.
-    const path = memory(parameters + 0x38n, 16);
-    const length = path?.readUInt16LE() ?? 0;
-    const text = length > 0 && path ? memory(path.readBigUInt64LE(8), length) : null;
+    const field = memory(parameters + offset, 16);
+    const length = field?.readUInt16LE() ?? 0;
+    const text = length > 0 && field ? memory(field.readBigUInt64LE(8), length) : null;
     return text?.toString('utf16le') ?? null;
   });
+}
+
+/** The current folder of the process `pid`, or null when this user cannot read it. */
+export function windowsProcessFolder(pid: number): string | null {
+  return processString(pid, 0x38n); // CurrentDirectory.DosPath
+}
+
+/** The original command line with quoting intact, or null when unreadable. */
+export function windowsProcessCommand(pid: number): string | null {
+  return processString(pid, 0x70n); // CommandLine
 }
 
 /**

@@ -1131,6 +1131,49 @@ it.each(['during refresh', 'in a fork'])(
   },
 );
 
+it.each([
+  ['task count', { task_count: 'invalid' }],
+  ['conversation ID', { conversation_id: 'bad/id' }],
+  ['null task count', { task_count: null }],
+  ['null confirmation flag', { tool_confirmation_pending: null }],
+] as const)(
+  'keeps blocking saved prompts after a malformed %s during a fork approval',
+  async (_field, invalid) => {
+    const a = await start();
+    await a.status('a');
+    await a.status('fork', { agent_state: 'tool_use', tool_confirmation_pending: true });
+    await a.status('fork', invalid);
+    const write = vi.spyOn(daemon.host, 'write');
+    expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    await a.status('fork');
+    expect(await daemon.sessions.sendPrompt(a.id, 'Try again', false)).toBe(true);
+  },
+);
+
+it('keeps a fork approval from releasing a competing claim on malformed input', async () => {
+  const a = await start();
+  const b = await start();
+  await a.status('a');
+  await b.status('b');
+  await a.status('b', { tool_confirmation_pending: true });
+  await a.status('b', { task_count: null });
+  expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+  expect(daemon.sessions.geminiStatus(b.id)).toBeUndefined();
+  await a.status('a');
+  expect(daemon.sessions.geminiStatus(b.id)?.conversationId).toBe('b');
+});
+
+it('does not press Enter after Gemini detaches during a saved prompt', async () => {
+  const a = await start();
+  await a.status('a');
+  const sent = await submitSavedAnswer(a.id, async () =>
+    daemon.sessions.gemini.detach(a.terminal.id),
+  );
+  expect(sent).toBe(false);
+  expect(daemon.host.write).toHaveBeenCalledTimes(1);
+});
+
 it('leaves a saved prompt unsubmitted when Gemini requests permission before Enter', async () => {
   const a = await start();
   await a.status('a');
@@ -1500,6 +1543,20 @@ it('falls back to the first confirmed invocation after a missed startup hook', a
   expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build' });
 });
 
+it.each([{ task_count: null }, { tool_confirmation_pending: null }])(
+  'requires fresh shutdown evidence after an explicit null in %j',
+  async (invalid) => {
+    const a = await start();
+    await a.status('a');
+    const check = daemon.sessions.gemini.stopCheck(a.id);
+    expect(check()?.agentState).toBe('idle');
+    await a.status('a', invalid);
+    expect(check()).toBeUndefined();
+    await a.status('a');
+    expect(check()).toMatchObject({ taskCount: 0, toolConfirmationPending: false });
+  },
+);
+
 it('treats a blank or malformed visible status as unavailable', async () => {
   const a = await start();
   await a.status('a');
@@ -1526,6 +1583,39 @@ it.each([true, false])(
   },
 );
 
+it('refuses a saved prompt when another program replaces Gemini in the shell', async () => {
+  const a = await start();
+  await a.status('a');
+  daemon.host.write(a.terminal.id, 'quit\r');
+  await waitFor(() => !daemon.sessions.agentRunning(a.id));
+  daemon.host.write(a.terminal.id, 'cat\r');
+  await waitFor(() => daemon.sessions.agentRunning(a.id));
+  const write = vi.spyOn(daemon.host, 'write');
+  expect(await daemon.sessions.sendPrompt(a.id, 'Private draft', true)).toBe(false);
+  expect(write).not.toHaveBeenCalled();
+  expect(a.session().state).not.toBe('working');
+});
+
+it.skipIf(process.platform === 'win32')(
+  'rejects a stale click even when the replacement Gemini question has identical choices',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const displayed = (await rpc.request('overview.get', { sessionId: a.id })).session;
+    await askWhichBranch();
+    const choose = (questionId?: string) =>
+      rpc.request('sessions.choose', { sessionId: a.id, option: 0, questionId });
+    expect(await choose(displayed.questionId)).toBe(false);
+    expect(await choose()).toBe(false);
+    expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
+    const current = (await rpc.request('sessions.list', {})).find((s) => s.id === a.id)!;
+    expect(current.questionId).toBeTruthy();
+    expect(current.questionId).not.toBe(displayed.questionId);
+    expect(await choose(current.questionId)).toBe(true);
+  },
+);
+
 it.skipIf(process.platform === 'win32')(
   'sends an answer once to the original Gemini conversation',
   async () => {
@@ -1546,8 +1636,13 @@ it.skipIf(process.platform === 'win32')(
       attention: 'Which branch?',
       attentionOptions: ['main', 'release'],
     });
-    expect(await rpc.request('sessions.choose', { sessionId: a.id, option: 0 })).toBe(true);
-    expect(await rpc.request('sessions.choose', { sessionId: a.id, option: 1 })).toBe(false);
+    const { questionId } = daemon.overview(a.id).session;
+    expect(await rpc.request('sessions.choose', { sessionId: a.id, option: 0, questionId })).toBe(
+      true,
+    );
+    expect(await rpc.request('sessions.choose', { sessionId: a.id, option: 1, questionId })).toBe(
+      false,
+    );
     await daemon.sessions.geminiMessages.settle();
     expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('main');
     expect(daemon.host.buffer(a.terminal.id)).not.toContain('Sent through sessionhub');
@@ -1564,7 +1659,7 @@ it('refuses to type a previously saved answer option in a fork', async () => {
     attentionOptions: ['original-only', 'other'],
   });
   await a.status('fork');
-  expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
+  expect(await chooseOption(a.id, 0)).toBe(false);
   expect(a.session().attention).toBe('Which branch?');
   expect(daemon.host.buffer(a.terminal.id)).not.toContain('original-only');
 });
@@ -1998,7 +2093,7 @@ it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
         expect.soft(text).toContain('button');
         await stop('a');
         await a.status('a', { task_count: 1 });
-        expect.soft(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
+        expect.soft(await chooseOption(a.id, 0)).toBe(false);
       }),
     ).rejects.toThrow(/Antigravity/);
 
@@ -2008,7 +2103,7 @@ it.skipIf(process.platform === 'win32').each(['stop', 'archive'])(
       attention: 'Which branch?',
       attentionOptions: ['main', 'release'],
     });
-    expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(true);
+    expect(await chooseOption(a.id, 1)).toBe(true);
     await daemon.sessions.geminiMessages.settle();
     expect(readFileSync(join(home, 'a.jsonl'), 'utf8')).toContain('release');
   },
@@ -3281,7 +3376,7 @@ it.skipIf(process.platform === 'win32')(
       attention: 'Which branch?',
       attentionOptions: [invalid, 'main'],
     });
-    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
+    expect(await chooseOption(a.id, 0)).toBe(false);
     expect(a.session().attention).toBe('Which branch?');
     expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
   },
@@ -3303,7 +3398,7 @@ it.skipIf(process.platform === 'win32').each(['saved prompt', 'terminal', 'retry
       });
       await queue.settle();
     }
-    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    expect(await chooseOption(a.id, 0)).toBe(true);
     await queue.settle();
     const pending = queue.pending(a.id)!;
     expect(pending.count).toBe(source === 'retry' ? 1 : 2);
@@ -3395,7 +3490,7 @@ it.skipIf(process.platform === 'win32')(
     await a.status('a');
     await askWhichBranch();
     const sent = await submitSavedAnswer(a.id, async () => {
-      expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
+      expect(await chooseOption(a.id, 0)).toBe(false);
     });
     expect(sent).toBe(true);
     expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
@@ -3412,7 +3507,7 @@ it.skipIf(process.platform === 'win32').each(['a', 'fork'])(
     writeFileSync(file, '');
     const queue = daemon.sessions.geminiMessages;
     const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
-    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    expect(await chooseOption(a.id, 0)).toBe(true);
     await queue.settle();
     const { id } = queue.pending(a.id)!;
     const sent = await submitSavedAnswer(a.id, async () => {
@@ -3449,7 +3544,7 @@ it.skipIf(process.platform === 'win32')(
     const a = await start();
     await a.status('a');
     await askWhichBranch();
-    const queued = await delayRefresh(() => daemon.sessions.chooseOption(a.id, 0), askWhichBranch);
+    const queued = await delayRefresh(() => chooseOption(a.id, 0), askWhichBranch);
     await daemon.sessions.geminiMessages.settle();
     expect(queued).toBe(false);
     expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
@@ -3465,10 +3560,10 @@ it.skipIf(process.platform === 'win32')(
     await askWhichBranch();
     const blocked = Promise.withResolvers<boolean>();
     vi.spyOn(daemon.sessions.gemini, 'deliver').mockReturnValueOnce(blocked.promise);
-    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    expect(await chooseOption(a.id, 0)).toBe(true);
     try {
       expect(a.session().state).toBe('needs_you');
-      expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(false);
+      expect(await chooseOption(a.id, 1)).toBe(false);
     } finally {
       blocked.resolve(false);
     }
@@ -3574,6 +3669,14 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+function chooseOption(sessionId: string, option: number) {
+  return daemon.sessions.chooseOption(
+    sessionId,
+    option,
+    daemon.overview(sessionId).session.questionId,
+  );
+}
+
 async function askWhichBranch() {
   await invoke('a');
   await call('a', 'end_turn', {
@@ -3608,7 +3711,7 @@ it.skipIf(process.platform === 'win32')(
     writeFileSync(join(home, 'a.jsonl'), '');
     const queue = daemon.sessions.geminiMessages;
     const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValue(false);
-    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    expect(await chooseOption(a.id, 0)).toBe(true);
     await queue.settle();
     const { id } = queue.pending(a.id)!;
 
@@ -3644,7 +3747,7 @@ it.skipIf(process.platform === 'win32')(
 fi
 ${readFileSync(join(home, 'agy'), 'utf8')}`,
     );
-    expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+    expect(await chooseOption(a.id, 0)).toBe(true);
     await waitFor(() => existsSync(join(home, 'sending')));
     daemon.host.write(a.terminal.id, 'quit\r');
     await waitFor(() => a.session().needsReopen);
@@ -3660,7 +3763,7 @@ ${readFileSync(join(home, 'agy'), 'utf8')}`,
     await daemon.sessions.reopen(a.id);
     const resumed = await waitForLaunch(a.id);
     await resumed.status('a');
-    expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(false);
+    expect(await chooseOption(a.id, 1)).toBe(false);
     expect(readFileSync(join(home, 'a.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
   },
 );
@@ -3673,7 +3776,7 @@ it.skipIf(process.platform === 'win32').each([
   await a.status('a');
   await askWhichBranch();
   const send = vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValueOnce(false);
-  expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(true);
+  expect(await chooseOption(a.id, 0)).toBe(true);
   await daemon.sessions.geminiMessages.settle();
   const [{ text, transcriptPath }] = send.mock.calls[0]!;
   rpc.close();
@@ -3687,7 +3790,7 @@ it.skipIf(process.platform === 'win32').each([
   await resumed.status('a');
   await daemon.sessions.geminiMessages.settle();
   expect(a.session().attention).toBe('Which branch?');
-  expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(false);
+  expect(await chooseOption(a.id, 1)).toBe(false);
   if (repeated) await askWhichBranch();
 
   writeFileSync(
@@ -3707,7 +3810,7 @@ it.skipIf(process.platform === 'win32').each([
       ? { state: 'needs_you', attention: 'Which branch?', attentionOptions: ['main', 'release'] }
       : { state: 'working', attention: null, attentionOptions: null },
   );
-  expect(await daemon.sessions.chooseOption(a.id, 1)).toBe(repeated);
+  expect(await chooseOption(a.id, 1)).toBe(repeated);
   if (!repeated) {
     await resumed.status('a');
     expect(a.session().state).toBe('idle');

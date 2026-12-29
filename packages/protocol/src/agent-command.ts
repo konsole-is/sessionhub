@@ -2085,7 +2085,8 @@ function shellScript(shell: string, words: string[], index: number) {
   return { script: scripts.join('\n'), interactive };
 }
 
-function isAgyCheck(words: string[], index: number): boolean {
+/** Start at the first argument after the agy executable. */
+export function isAgyCheck(words: string[], index: number): boolean {
   for (; index < words.length; index++) {
     const word = words[index]!;
     if (word === '--server' || word === '--no-server') continue;

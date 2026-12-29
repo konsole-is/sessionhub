@@ -33,6 +33,11 @@ class FakeHost extends EventEmitter {
     return 10;
   }
 
+  group = 20;
+  foregroundGroup(): number | null {
+    return this.group;
+  }
+
   shellIdentity(): null {
     return null;
   }
@@ -104,13 +109,14 @@ function setup(
   let child = 'claude';
   const notifier = quietNotifier();
   const config = () => defaultConfig();
+  const readProcesses = vi.fn(async () => [
+    { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+    { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'wrapper' },
+    { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: child },
+  ]);
   const sessionService = new SessionService({
     store,
-    readProcesses: async () => [
-      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
-      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'wrapper' },
-      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: child },
-    ],
+    readProcesses,
     host: host as unknown as TerminalHost,
     notifier,
     config,
@@ -178,6 +184,12 @@ function setup(
     }),
   );
   const reopen = (id: string) => host.alive.add(`term-${id}`);
+  const runWrapper = (id: string, program: string) => {
+    child = program;
+    const terminal = 'term-' + id;
+    if (!sessionService.launchOf(id))
+      sessionService['launches'].set(terminal, { command: 'wrapper', hasMessageRule: false });
+  };
   const stop = (id: string) => host.alive.delete(`term-${id}`);
   const view = async (id: string) => (await changes.view(store.getSession(id)!)).threads;
   const authorsIn = (sessionId: string) =>
@@ -185,10 +197,9 @@ function setup(
   return {
     store,
     host,
-    runAgyWrapper(id: string) {
-      child = 'agy';
-      sessionService['launches'].set('term-' + id, { command: 'wrapper', hasMessageRule: false });
-    },
+    readProcesses,
+    runWrapper,
+    runAgyWrapper: (id: string) => runWrapper(id, 'agy'),
     notifier,
     sessionService,
     threads,
@@ -280,6 +291,231 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     await expect(sessionService.stop('A')).rejects.toThrow(/Antigravity/);
     expect(host.isAlive('term-A')).toBe(true);
   });
+
+  it('remembers a foreground Gemini client seen only during refresh', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'wrapper');
+    vi.spyOn(host, 'foreground').mockReturnValueOnce('/opt/tools/agy');
+    await sessionService.refreshAgents();
+    host.exit('term-A');
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
+  });
+
+  it('keeps the worktree when an earlier scan sees Gemini but Archive sees no job', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    const rows = await readProcesses();
+    const snapshot = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<typeof rows>();
+    const second = Promise.withResolvers<void>();
+    readProcesses
+      .mockImplementationOnce(() => {
+        snapshot.resolve();
+        return first.promise;
+      })
+      .mockImplementationOnce(async () => {
+        second.resolve();
+        return [];
+      });
+    const checking = sessionService.refreshAutoFixTargets(['A']);
+    await snapshot.promise;
+    const archive = sessionService.archive('A', 'archive');
+    await second.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    first.resolve(rows);
+    await checking;
+    await expect(archive).rejects.toThrow(/Antigravity/);
+    expect(host.isAlive('term-A')).toBe(true);
+  });
+
+  it('keeps an earlier observation of Gemini when Reopen replaces the terminal', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    const rows = await readProcesses();
+    const scan = Promise.withResolvers<typeof rows>();
+    const started = Promise.withResolvers<void>();
+    readProcesses.mockImplementationOnce(() => {
+      started.resolve();
+      return scan.promise;
+    });
+    const checking = sessionService.refreshAutoFixTargets(['A']);
+    await started.promise;
+    host.exited.add('term-A');
+    const refresh = host.refreshForeground.bind(host);
+    vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+      await refresh();
+      await checking;
+    });
+    const retry = sessionService.reopen('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    scan.resolve(rows);
+    await checking;
+    await expect(retry).rejects.toThrow(/Antigravity/);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['agy', 'missing job', 'new question', 'duplicate'])(
+    'reports whether the answer reached the question after the live check (%s)',
+    async (change) => {
+      const { sessionService, store, reopen, runWrapper, host, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runWrapper('A', change === 'agy' ? 'agy' : 'claude');
+      store.updateSession('A', {
+        state: 'needs_you',
+        attention: 'Which branch?',
+        attentionKind: 'question',
+        attentionOptions: ['trunk', 'release'],
+      });
+      if (change === 'missing job') readProcesses.mockResolvedValueOnce([]);
+      if (change === 'new question') {
+        const rows = await readProcesses();
+        readProcesses.mockImplementationOnce(async () => {
+          store.updateSession('A', { attention: 'Where should I push?' });
+          return rows;
+        });
+      }
+      const answer = () => sessionService.chooseOption('A', 1);
+      if (change === 'duplicate') {
+        expect(await Promise.all([answer(), answer()])).toEqual([true, false]);
+        expect(host.written).toEqual([
+          ['term-A', 'release'],
+          ['term-A', '\r'],
+        ]);
+        expect(sessionService.get('A').state).toBe('working');
+      } else {
+        expect(await answer()).toBe(false);
+        expect(host.written).toEqual([]);
+        expect(sessionService.get('A').state).toBe('needs_you');
+      }
+    },
+  );
+
+  it('refuses a saved prompt when the owner started a new job before the first scan', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'cat');
+    host.group = host.pid();
+    sessionService.ownerTypes('term-A', 'cat\r');
+    host.group = 20;
+    expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+    expect(host.written).toEqual([['term-A', 'cat\r']]);
+  });
+
+  it('does not send Enter when Git Bash starts another job after the draft', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+    const stateFile = join(dir, 'terminal.state');
+    try {
+      writeFileSync(stateFile, 'agent');
+      Object.assign(sessionService.launchOf('A')!, { stateFile });
+      vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+      const write = host.write.bind(host);
+      vi.spyOn(host, 'write').mockImplementationOnce((id, data) => {
+        write(id, data);
+        writeFileSync(stateFile, 'busy');
+      });
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private draft']]);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['before typing', 'before Enter', 'in a new job', 'during refresh', 'after exit'])(
+    'protects a saved prompt when the client changes %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      await sessionService.refreshAutoFixTargets(['A']);
+      const typed = when === 'before Enter' || when === 'in a new job';
+      if (when === 'after exit') host.group = 30;
+      else if (when === 'during refresh')
+        vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+          host.group = 30;
+        });
+      else if (!typed) runWrapper('A', 'agy');
+      else {
+        const write = host.write.bind(host);
+        vi.spyOn(host, 'write').mockImplementationOnce((id, data) => {
+          write(id, data);
+          if (when === 'in a new job') host.group = 30;
+          else runWrapper('A', 'agy');
+        });
+      }
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual(typed ? [['term-A', 'Private draft']] : []);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(!typed);
+      expect(sessionService.get('A').state).toBe('idle');
+    },
+  );
+
+  it.each(['text', 'Enter'])(
+    'withholds saved prompt %s when a new program takes over the same process group',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const foreground = vi.spyOn(host, 'foreground');
+      if (when === 'text') {
+        vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+          foreground.mockReturnValue('cat');
+        });
+      } else {
+        vi.spyOn(host, 'write').mockImplementationOnce((id, data) => {
+          host.written.push([id, data]);
+          foreground.mockReturnValue('cat');
+        });
+      }
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual(when === 'text' ? [] : [['term-A', 'Private draft']]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a saved prompt when the process list lacks the foreground job',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      readProcesses.mockResolvedValueOnce([{ pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' }]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each(['a setup command', 'an unreadable group'])(
+    'accepts a saved prompt after the first check saw %s',
+    async (first) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      if (first === 'a setup command') {
+        sessionService.launchOf('A')!.command = 'git fetch && codex';
+        readProcesses.mockResolvedValueOnce([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
+          { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
+        ]);
+        sessionService['uncheckedLaunches'].add('term-A');
+        await sessionService.expireStarts(Date.now());
+      } else {
+        vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(null);
+        sessionService.ownerTypes('term-A', '\r');
+        await sessionService.refreshAutoFixTargets(['A']);
+      }
+      expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+      expect(host.written.at(-1)).toEqual(['term-A', 'Run the tests']);
+    },
+  );
 
   it('leaves no new thread when a live process check finds an indirect agy launch', async () => {
     const { threads, reopen, host, store, runAgyWrapper } = setup([{ id: 'A' }], []);
@@ -946,6 +1182,29 @@ describe('ThreadService.reply on a GitHub review thread', () => {
         ['term-A', 'two'],
         ['term-A', '\r'],
       ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a queued saved prompt when the previous submission starts a new job', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
+      reopen('A');
+      const first = sessionService.sendPrompt('A', 'one', true);
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      expect(host.written).toEqual([
+        ['term-A', 'one'],
+        ['term-A', '\r'],
+      ]);
+      const next = sessionService.sendPrompt('A', 'two', true);
+      await vi.advanceTimersByTimeAsync(0);
+      host.group++;
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS * 3);
+      expect(await first).toBe(true);
+      expect(await next).toBe(false);
+      expect(host.written).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }

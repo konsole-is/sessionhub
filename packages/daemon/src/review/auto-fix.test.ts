@@ -42,6 +42,9 @@ class FakeTerminals extends EventEmitter {
   pid(): number {
     return 10;
   }
+  foregroundGroup(): number {
+    return 20;
+  }
   async refreshForeground(): Promise<void> {}
   foreground(id: string): string | null {
     return this.alive.has(id) ? 'claude' : null;

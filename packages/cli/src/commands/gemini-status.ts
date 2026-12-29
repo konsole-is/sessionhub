@@ -10,6 +10,8 @@ async function report(raw: string, launchId: string, sessionId: string) {
   } catch {
     data = {};
   }
+  const { tool_confirmation_pending: toolConfirmationPending = false, task_count: taskCount = 0 } =
+    data;
   const client = await connectToDaemon(resolvePaths(), 300, { timeoutMs: 500 });
   try {
     await client.request('gemini.status', {
@@ -18,8 +20,8 @@ async function report(raw: string, launchId: string, sessionId: string) {
       conversationId: data.conversation_id ?? '',
       transcriptPath: data.transcript_path ?? null,
       agentState: data.agent_state ?? '',
-      toolConfirmationPending: data.tool_confirmation_pending ?? false,
-      taskCount: data.task_count ?? 0,
+      toolConfirmationPending,
+      taskCount,
       searchPath: process.env.PATH ?? '',
     });
   } finally {

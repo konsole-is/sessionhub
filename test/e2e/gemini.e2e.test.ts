@@ -67,9 +67,12 @@ it.skipIf(process.platform === 'win32')(
         async () => (await overview()).session.state === 'needs_you',
         'Missing question',
       );
-      expect((await overview()).session.attentionOptions).toEqual(['main', 'release']);
+      const { attentionOptions, questionId } = (await overview()).session;
+      expect(attentionOptions).toEqual(['main', 'release']);
       await type('unfinished draft');
-      expect(await client.request('sessions.choose', { sessionId, option: 1 })).toBe(true);
+      expect(await client.request('sessions.choose', { sessionId, option: 1, questionId })).toBe(
+        true,
+      );
       const transcript = () => readFileSync(join(home, 'original.jsonl'), 'utf8');
       await waitFor(
         async () => transcript().includes('release') && !(await overview()).pendingDelivery,

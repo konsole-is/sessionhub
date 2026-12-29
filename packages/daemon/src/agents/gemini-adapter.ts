@@ -25,7 +25,7 @@ const launchSchema = z.object({
   launchId: z.string(),
 });
 const statusSchema = launchSchema.extend({
-  conversationId: z.string(),
+  conversationId: z.string().regex(/^\w[\w-]*$/),
   transcriptPath: z.string().refine(isAbsolute).nullable(),
   agentState: z.string().trim().min(1),
   taskCount: z.number().int().nonnegative(),
@@ -161,12 +161,14 @@ export class GeminiAdapter {
     return this.launches.has(terminalId);
   }
 
-  /** A permission dialog can take keys before the visible conversation is identified. */
-  permissionPending(terminalId: string) {
+  /** A missing status cannot rule out an approval dialog, even in a fork. */
+  blocksInput(terminalId: string) {
     const launch = this.launches.get(terminalId);
     if (!launch) return false;
     return (
-      launch.claim?.toolConfirmationPending ||
+      !launch.matches?.() ||
+      !launch.claim?.conversationId ||
+      launch.claim.toolConfirmationPending ||
       launch.status?.toolConfirmationPending ||
       this.store.getSession(launch.sessionId)?.attentionKind === 'permission'
     );
@@ -203,7 +205,7 @@ export class GeminiAdapter {
     const generation = launch.generation;
     const parsed = statusSchema.safeParse(params);
     if (!parsed.success) {
-      delete launch.claim;
+      if (!launch.claim?.toolConfirmationPending) delete launch.claim;
       delete launch.status;
       return null;
     }
@@ -235,7 +237,6 @@ export class GeminiAdapter {
       return null;
     const session = this.store.getSession(id)!;
     if (
-      !/^\w[\w-]*$/.test(conversationId) ||
       (session.agentSessionId && session.agentSessionId !== conversationId) ||
       this.soleClaim(conversationId) !== launch
     )
