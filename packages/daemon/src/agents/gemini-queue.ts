@@ -710,6 +710,13 @@ export class GeminiQueue {
           if (attempted) throw error;
           ready = false;
         }
+        if (!ready && attempted && message.prNews) {
+          // A temporary refusal of Retry cannot rule out a receipt for the first attempt.
+          this.listeners.delete(id);
+          listener?.resolve(false);
+          retry = undefined;
+          continue;
+        }
         if (ready) {
           sent = await this.submit({
             id,
