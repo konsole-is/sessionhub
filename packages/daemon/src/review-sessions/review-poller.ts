@@ -1,4 +1,4 @@
-import type { Config, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
+import type { Config, HostReview, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase } from '../git/git.ts';
 import {
   itemKey,
@@ -348,7 +348,7 @@ export class ReviewPoller {
       const { approvals, reminders } = current.following;
       if (readIsNewer && [...approvals, ...reminders].some(({ reviewId }) => reviewId === null)) {
         const following = patch.following ?? this.followingOf(review.sessionId);
-        patch.following = { ...following, ...automaticReviews(current, detail) };
+        patch.following = { ...following, ...automaticReviews(current, listed) };
       }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
@@ -545,25 +545,18 @@ function coveredBy({ coveredReview, hostData }: ReviewRecord, viewer: string | n
   return before !== null && viewer !== null && before !== viewer ? null : coveredReview;
 }
 
-/** What sessionhub sent for the owner in `review`, after the host answered with `detail`. */
-function automaticReviews(
-  { following }: ReviewRecord,
-  { viewerReviews = [], threads }: PullRequestSnapshot['detail'],
-) {
-  // sessionhub starts no thread, so a review that did is of the owner.
-  const startsThread = new Set(threads.map(({ reviewId }) => reviewId));
-  const listed = viewerReviews.filter(({ id }) => !startsThread.has(id));
-  return {
-    approvals: approvalsAfter(following.approvals, listed),
-    reminders: remindersAfter(following.reminders, listed),
-  };
-}
+/** What sessionhub sent for the owner in `review`, after the host listed the reviews `listed`. */
+const automaticReviews = ({ following }: ReviewRecord, listed: HostReview[]) => ({
+  approvals: approvalsAfter(following.approvals, listed),
+  reminders: remindersAfter(following.reminders, listed),
+});
 
 /** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
 function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
-  const { approvals, reminders } = automaticReviews(review, detail);
+  const listed = detail.viewerReviews ?? [];
+  const { approvals, reminders } = automaticReviews(review, listed);
   const automatic = new Set([...approvals, ...reminders].map(({ reviewId }) => reviewId));
-  return detail.viewerReviews?.findLast(({ id }) => !automatic.has(id));
+  return listed.findLast(({ id }) => !automatic.has(id));
 }
 
 /**
