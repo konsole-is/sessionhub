@@ -231,7 +231,28 @@ describe('toSnapshot detail', () => {
 
   it('gives no required approvals when the base branch has no rule that GitHub shows', () => {
     const node = { ...prNode(), baseRef: { branchProtectionRule: null, rules: { nodes: [] } } };
-    expect(toSnapshot(node as PullRequestNode, 1).detail.requiredApprovals).toBeNull();
+    const { requiredApprovals, lastPushApproval } = toSnapshot(node as PullRequestNode, 1).detail;
+    expect([requiredApprovals, lastPushApproval]).toEqual([null, null]);
+  });
+
+  it('tells whether a rule or a ruleset wants an approval of the last push', () => {
+    const wanted = (branch: boolean, ruleset: boolean) => {
+      const baseRef = {
+        branchProtectionRule: { requiredApprovingReviewCount: 1, requireLastPushApproval: branch },
+        rules: {
+          nodes: [
+            { parameters: {} },
+            { parameters: { requiredApprovingReviewCount: 1, requireLastPushApproval: ruleset } },
+          ],
+        },
+      };
+      return toSnapshot({ ...prNode(), baseRef } as PullRequestNode, 1).detail.lastPushApproval;
+    };
+    expect([wanted(false, false), wanted(true, false), wanted(false, true)]).toEqual([
+      false,
+      true,
+      true,
+    ]);
   });
 
   it('reads a conflict, without files, because GitHub does not name them', () => {

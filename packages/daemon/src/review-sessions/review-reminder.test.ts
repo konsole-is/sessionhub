@@ -235,9 +235,8 @@ describe('a reminder of open concerns', manyGitCommands, () => {
   });
 
   it('tries three times when the host refuses it, and then tells the owner', async () => {
-    const submit = vi
-      .spyOn(world.env.host, 'submitReview')
-      .mockRejectedValue(new Error('no permission'));
+    const submit = vi.spyOn(world.env.host, 'submitReview');
+    world.env.host.submitFail = new Error('no permission');
     await poll([thread('T_1', [asked()])], requested());
     await assess({
       concerns: [decide('T_1', waiting)],

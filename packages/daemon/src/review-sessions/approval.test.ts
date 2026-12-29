@@ -187,11 +187,11 @@ describe('an approval of the owner', () => {
     expect(wait(approved({}, { sentReviews: comments }))).toBe('approved');
   });
 
-  it('of an earlier commit counts only while the host requires no other one', () => {
+  it('of an earlier commit counts only while the host wants none of the last push', () => {
     const old = { commitOid: OLD_HEAD };
-    expect(wait(approved(old, { reviewRequired: false }))).toBe('approved');
-    expect(wait(approved(old, { reviewRequired: true }))).toBeNull();
-    expect(wait(approved({}, { reviewRequired: true }))).toBe('approved');
+    expect(wait(approved(old, { headNeedsApproval: false }))).toBe('approved');
+    expect(wait(approved(old, { headNeedsApproval: true }))).toBeNull();
+    expect(wait(approved({}, { headNeedsApproval: true }))).toBe('approved');
   });
 
   it('goes out once for one answer of the agent, also before the host shows it', () => {

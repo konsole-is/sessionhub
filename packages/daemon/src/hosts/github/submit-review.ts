@@ -61,6 +61,7 @@ export async function submitReview(
   };
   // Only a review that is not here yet can be one that this Submit made.
   const before = new Set((await ownReviews(graphql, input)).map((review) => review.id));
+  await input.beforeWrite?.();
   if (!pending) {
     return publish(
       () => addReview(graphql, pullRequestId, input, event),
