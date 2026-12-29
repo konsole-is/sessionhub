@@ -16,6 +16,7 @@ import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from '../review/review-service.ts';
+import { linuxProcess } from '../pty/background-commands.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService, SUBMIT_DELAY_MS } from './session-service.ts';
 import { ThreadService } from './thread-service.ts';
@@ -1066,7 +1067,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         await new Promise<void>((resolve) => setImmediate(resolve));
         return host.written.length ? next : rows;
       })
-      .mockResolvedValue(next);
+      .mockImplementation(async () => (host.written.length ? next : rows));
     sessionService.ownerTypes('term-A', '/quit\r');
     sessionService.ownerTypes('term-A', 'x');
     expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
@@ -1076,24 +1077,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ]);
   });
 
-  it('drops a buffered paste when a concurrent scan saw a replacement', async () => {
-    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
-    reopen('A');
-    runWrapper('A', 'claude');
-    const start = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
-      start.resolve();
-      await finish.promise;
-    });
-    sessionService.ownerTypes('term-A', 'private paste\r');
-    await start.promise;
-    runWrapper('A', 'cat');
-    await sessionService.refreshAutoFixTargets(['A']);
-    finish.resolve();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(host.written).toEqual([]);
-  });
+  it.each([true, false])(
+    'drops a buffered paste when a wrapper replaces its child (concurrent scan %s)',
+    async (concurrent) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const start = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+        start.resolve();
+        await finish.promise;
+      });
+      sessionService.ownerTypes('term-A', 'private paste\r');
+      await start.promise;
+      runWrapper('A', 'cat');
+      if (concurrent) await sessionService.refreshAutoFixTargets(['A']);
+      finish.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(host.written).toEqual([]);
+    },
+  );
 
   it('drops a buffered paste if another client with the same name starts before the scan', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -1160,7 +1164,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const exited = new Promise<void>((resolve) => child.onExit(() => resolve()));
       try {
         await new Promise<void>((resolve) => child.onData(() => resolve()));
-        rows[2]!.pid = child.pid;
+        Object.assign(rows[2]!, { pid: child.pid, started: linuxProcess(child.pid)?.started });
         readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
         await sessionService.refreshAutoFixTargets(['A']);
       } finally {
@@ -1169,6 +1173,29 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       }
       expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(accepts);
       expect(host.written).toEqual(accepts ? [['term-A', 'Private text']] : []);
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'ignores redirected input from a later process at a reused PID',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      const rows = await readProcesses();
+      rows[1]!.name = 'python3';
+      const child = spawn('/bin/sh', ['-c', 'echo ready; read answer']);
+      try {
+        await once(child.stdout, 'data');
+        Object.assign(rows[2]!, { pid: child.pid, started: '0' });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+        expect(host.written).toEqual([]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
     },
   );
 
@@ -1188,7 +1215,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const script = spawn('/bin/sh', ['-c', 'echo ready; read answer']);
       try {
         await once(script.stdout, 'data');
-        rows[2]!.pid = script.pid!;
+        Object.assign(rows[2]!, { pid: script.pid, started: linuxProcess(script.pid!)?.started });
         const client = { ...rows[2]!, pid: 33, ppid: script.pid!, name: 'aider' };
         readProcesses
           .mockResolvedValueOnce([...rows, client])
@@ -1222,7 +1249,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       );
       try {
         await once(helper.stdout!, 'data');
-        rows[2]!.pid = helper.pid!;
+        Object.assign(rows[2]!, { pid: helper.pid, started: linuxProcess(helper.pid!)?.started });
         readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
         await sessionService.refreshAutoFixTargets(['A']);
       } finally {
@@ -1239,8 +1266,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     reopen('A');
     runWrapper('A', 'claude');
     const rows = await readProcesses();
+    readProcesses.mockImplementation(async () =>
+      host.written.length ? [rows[0]!, { ...rows[1]!, name: 'cat' }] : rows,
+    );
     sessionService.ownerTypes('term-A', '/quit\r');
-    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'cat' }]);
     expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
     expect(host.written).toEqual([['term-A', '/quit\r']]);
   });
@@ -1255,6 +1284,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['command aider; bash -i', 'bash', false],
     ['aider; "$SHELL" -i', 'bash', false],
     ["aider; sh -c 'exec tee output.log'", 'tee', false],
+    ["aider; sh -c 'exec codex'", 'codex', false],
     ['claude --profile first; claude --profile second', 'claude', false],
   ])(
     'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
@@ -1387,7 +1417,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const pid = child.pid!;
       host.group = pid;
       const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' };
-      const wrapper = { pid, ppid: 10, pgid: pid, tpgid: pid, name: agent };
+      const wrapper = {
+        pid,
+        ppid: 10,
+        pgid: pid,
+        tpgid: pid,
+        name: agent,
+        started: linuxProcess(pid)?.started,
+      };
       readProcesses
         .mockResolvedValueOnce([
           shell,

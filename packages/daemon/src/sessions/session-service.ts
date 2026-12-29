@@ -75,6 +75,7 @@ import {
 import { makePrivateDir } from '../private-dir.ts';
 import {
   readProcesses,
+  linuxProcess,
   antigravityProcesses,
   runsBackgroundCommands,
   type ProcessRow,
@@ -286,7 +287,7 @@ function programName(path: string): string {
 function otherProfileCommand(
   command: string,
   names: (string | null | undefined)[],
-  agents: string[],
+  agent: string,
   { pid, changedGroup = false }: { pid?: number; changedGroup?: boolean } = {},
 ) {
   const commands = profileCommands(command);
@@ -336,7 +337,7 @@ function otherProfileCommand(
     'git',
     'mkdir',
   ];
-  const targets = programs.filter((name) => agents.includes(name) || !setup.includes(name));
+  const targets = programs.filter((name) => name === agent || !setup.includes(name));
   const target = targets[0];
   const live = names.flatMap((name) => (name ? [programName(name)] : []));
   if (changedGroup && (targets.length !== 1 || !target || !live.includes(target))) return true;
@@ -344,13 +345,13 @@ function otherProfileCommand(
   if (live.some((name) => target !== name && targets.includes(name))) return true;
   if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
   if (live.some((name) => programs.includes(name) || checks.has(name))) return true;
+  const shell = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
+  if (live.length === 1 && shell.test(live[0]!)) return true;
   if (
-    live.length === 1 &&
-    live[0] !== target &&
-    /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/.test(live[0]!)
+    targets.length > 1 &&
+    (!live.includes(agent) || targets.slice(1).some((name) => shell.test(name)))
   )
-    return true;
-  if (targets.length > 1 && !live.some((name) => agents.includes(name))) return undefined;
+    return undefined;
   return false;
 }
 
@@ -360,10 +361,14 @@ interface ForegroundJob {
   readers: Set<number>;
 }
 
-function readsTerminal(pid: number): boolean | undefined {
-  if (process.platform !== 'linux') return;
+function sameLinuxProcess({ pid, started }: ProcessRow) {
+  return process.platform === 'linux' && started && linuxProcess(pid)?.started === started;
+}
+
+function readsTerminal(row: ProcessRow): boolean | undefined {
+  if (!sameLinuxProcess(row)) return;
   try {
-    return /^\/dev\/(?:pts\/\d+|tty\w*|console)$/.test(readlinkSync(`/proc/${pid}/fd/0`));
+    return /^\/dev\/(?:pts\/\d+|tty\w*|console)$/.test(readlinkSync(`/proc/${row.pid}/fd/0`));
   } catch {
     return;
   }
@@ -382,7 +387,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
       children.delete(row.pid);
     }
     if (row !== job && row.name !== 'claude' && row.name !== 'codex') {
-      const reader = readsTerminal(row.pid);
+      const reader = readsTerminal(row);
       if (reader === false) continue;
       if (reader) readers.add(row.pid);
     }
@@ -394,7 +399,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
 function runsScript(job: ProcessRow) {
   const interpreter = /^(?:sh|bash|dash|zsh|ksh|fish|node|python[\d.]*)$/;
   if (interpreter.test(job.name ?? '')) return true;
-  if (process.platform !== 'linux') return false;
+  if (!sameLinuxProcess(job)) return false;
   try {
     // Linux can report the script name in stat and its interpreter in exe.
     return interpreter.test(basename(readlinkSync(`/proc/${job.pid}/exe`)));
@@ -2722,28 +2727,33 @@ export class SessionService {
     ) {
       const group = this.host.foregroundGroup(terminalId);
       const { name: foreground, agy } = this.observeForeground(terminalId);
-      const agents = [session.agent, 'claude', 'codex'];
       if (!agy && group && launch.group === undefined) {
         if (group === this.host.pid(terminalId)) {
           if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
-        } else if (!otherProfileCommand(launch.command, [foreground], agents, { pid: group })) {
+        } else if (
+          !otherProfileCommand(launch.command, [foreground], session.agent, { pid: group })
+        ) {
           if (!launch.job && !this.stopping) {
             // On macOS ps can take its snapshot after an exit key changes the client.
             const keys = [data];
             launch.firstKeys = keys;
             const observed = this.geminiObservations.get(launch);
-            void this.scanGeminiJobs([terminalId])
+            const captured = this.scanGeminiJobs([terminalId])
               .then(async (jobs) => {
                 await this.refreshAgents();
-                const scanned = jobs.get(terminalId);
+                if (this.stopping || this.closing.has(session.id)) return;
+                const initial = jobs.get(terminalId);
+                const scanned = (await this.scanGeminiJobs([terminalId])).get(terminalId);
                 if (
                   this.launches.get(terminalId) !== launch ||
                   this.stopping ||
                   this.closing.has(session.id) ||
                   scanned?.blocked == null ||
+                  initial?.blocked !== scanned.blocked ||
+                  initial.group !== scanned.group ||
                   (scanned.group !== undefined &&
                     scanned.group !== group &&
-                    otherProfileCommand(launch.command, [foreground], agents, {
+                    otherProfileCommand(launch.command, [foreground], session.agent, {
                       changedGroup: true,
                     })) ||
                   launch.clientChanged ||
@@ -2762,8 +2772,10 @@ export class SessionService {
                 process.stderr.write('Could not write keys to the agent terminal.\n');
               })
               .finally(() => {
+                this.geminiScans.delete(captured);
                 delete launch.firstKeys;
               });
+            this.geminiScans.set(captured, new Set([session.id]));
             return;
           }
           launch.group = group;
@@ -3102,7 +3114,7 @@ export class SessionService {
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
-        const other = otherProfileCommand(launch.command, names, agents, { pid: job.pid });
+        const other = otherProfileCommand(launch.command, names, agent, { pid: job.pid });
         if (setup || starting || (other ?? forPrompt)) {
           check.blocked = true;
           continue;
