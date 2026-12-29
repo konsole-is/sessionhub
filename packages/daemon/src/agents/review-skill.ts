@@ -136,8 +136,8 @@ and keep the rest word for word. Say in the \`summary\` what the new commits cha
 
 A review session goes on after the owner submits a review. When something changes on the
 pull request, a message lists what happened and each concern of the owner: a thread that
-they started, or a point of a comment on the whole pull request. The app holds the notifications of the owner back until you answer, so do
-this before anything else:
+they started, or a point of a comment on the whole pull request. The app holds the
+notifications of the owner back until you answer, so do this before anything else:
 
 1. Check out the head that the message names, when it names one.
 2. For each concern, read what the owner asked for, what the author answered, and the
