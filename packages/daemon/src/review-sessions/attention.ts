@@ -111,7 +111,9 @@ function pointCallKey(point: Point, review: ReviewRecord): string {
   const matches = point.since.map((match) =>
     match.kind === 'commit' ? match.oid : (keys.get(match.id) ?? match.id),
   );
-  return JSON.stringify([point.id, wholeKey(point, review), matches]);
+  // The agent asks about its own point again only after it read the edited comment.
+  const asked = wholeKey(point, review) ?? review.following.read[point.commentId];
+  return JSON.stringify([point.id, asked, matches]);
 }
 
 /** What the agent found that needs the owner now. */
