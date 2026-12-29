@@ -215,6 +215,37 @@ describe('change notes', () => {
       expect(queue.pending('b')).toBeUndefined();
     });
 
+    it('sends a later plan change after Gemini confirms the interrupted design update', async () => {
+      const { queue, status, send } = geminiQueue('original');
+      writeFileSync(status.transcriptPath, '{}\n');
+      send.mockResolvedValueOnce(false);
+      projects.review(projectId, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'Export',
+        sections: [{ id: 'api', title: 'API', notes: '', body: 'Export to CSV', global: true }],
+        links: [],
+        steps: [],
+        phases: [],
+      });
+      await notes.run();
+      await queue.settle();
+      const { id } = queue.pending('b')!;
+      queue.finishSession('b');
+      await flush();
+      changeByA();
+      vi.advanceTimersByTime(60_000);
+      await notes.run();
+      await queue.settle();
+      queue.retry('b', id);
+      await queue.settle();
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(send.mock.calls[1]![0].id).toBe(id);
+      expect(send.mock.calls[2]![0].id).not.toBe(id);
+      expect(send.mock.calls[2]![0].text).toContain(PROJECT_CHANGED_NOTE);
+      expect(projects.peekNote('b')).toBeNull();
+    });
+
     it.each([
       { stage: 'queued', rejoin: false },
       { stage: 'unconfirmed', rejoin: false },

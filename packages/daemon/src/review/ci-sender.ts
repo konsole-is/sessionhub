@@ -243,7 +243,12 @@ export class CiSender {
     });
     if (due.length === 0) return;
     await sessions.refreshAgents();
-    for (const [sessionId, all] of Map.groupBy(due, (entry) => entry.sessionId)) {
+    // Gemini receipts must still match when other PRs refresh in a different order.
+    const groups = Map.groupBy(due, (entry) =>
+      sessions.gemini.ownsSession(entry.sessionId) ? entry.key : entry.sessionId,
+    );
+    for (const all of groups.values()) {
+      const { sessionId } = all[0]!;
       if (!sessions.takesMessage(sessionId, NEWS_PURPOSE)) continue;
       const lines = all.map(({ ref, event }) => `[sessionhub] ${labelOf(ref)} ${newsText[event]}.`);
       const next =
@@ -272,11 +277,12 @@ export class CiSender {
       sessions
         .deliverToAgent(sessionId, text, {
           label: { from: 'sessionhub', purpose: NEWS_PURPOSE },
-          expireOnRestart: true,
+          prNews: all[0]!,
           ready,
           canSubmit: ready,
           onSubmitted: () => {
             for (const entry of all) {
+              if (!reviews.currentNews(entry)) continue;
               reviews.markTold(entry);
               store.addActivity(
                 sessionId,

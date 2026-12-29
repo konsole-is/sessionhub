@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { takesInput, withOpenQuestion } from './takes-input.ts';
 import type {
   Config,
@@ -828,9 +829,10 @@ export class ReviewService {
 
   /**
    * The end or the approvals of each pull request that its owning session was not told of, as
-   * the last read gives them. An entry stays until `markTold`, also after a restart.
+   * the last read gives them. An entry stays until `markTold`, also after a restart. Only
+   * receipts can use the last known state while the host is unavailable.
    */
-  pullRequestNews(): PullRequestNews[] {
+  pullRequestNews(phase: 'send' | 'acknowledge' = 'send'): PullRequestNews[] {
     const rows = this.store.hostItems();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
@@ -838,7 +840,8 @@ export class ReviewService {
     const news: PullRequestNews[] = [];
     for (const { key, ref, linkedOnly, ownerSessionId } of members.values()) {
       const row = rows.get(key);
-      if (linkedOnly || row?.kind !== 'pr' || !row.detail || row.missingAt !== null) continue;
+      if (linkedOnly || row?.kind !== 'pr' || !row.detail) continue;
+      if (phase === 'send' && row.missingAt !== null) continue;
       const known = this.store.toldReview(key);
       if (!known) continue;
       const detail = row.detail as PullRequestDetail;
@@ -849,7 +852,7 @@ export class ReviewService {
         continue;
       }
       // The review can have changed while the daemon was stopped.
-      if (!this.hasReadItem(key)) continue;
+      if (phase === 'send' && !this.hasReadItem(key)) continue;
       const told = reviewOf(detail);
       const isNew = told.approvalIds.some((id) => !known.approvalIds.includes(id));
       if (!isNew && (known.approved || !told.approved)) continue;
@@ -857,6 +860,10 @@ export class ReviewService {
       news.push({ ...entry, event: complete ? 'approved' : 'partly approved', told });
     }
     return news;
+  }
+
+  currentNews(entry: PullRequestNews): boolean {
+    return this.pullRequestNews('acknowledge').some((now) => isDeepStrictEqual(now, entry));
   }
 
   /**
