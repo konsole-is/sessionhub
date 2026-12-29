@@ -290,23 +290,21 @@ function otherProfileCommand(
 ) {
   const commands = profileCommands(command);
   if (commands.length < 2) return false;
-  const programs = commands.flatMap(({ words, separator }) => {
+  const programs = commands.flatMap(({ words }) => {
     const line = words.map(shellQuote).join(' ');
-    if (codexCommand(line).matches) return [{ executable: 'codex', separator }];
-    if (claudeCommand(line).matches) return [{ executable: 'claude', separator }];
+    if (codexCommand(line).matches) return ['codex'];
+    if (claudeCommand(line).matches) return ['claude'];
     const index = words.findIndex((word) => !word.includes('=') && word !== 'exec');
     const executable = programName(words[index] ?? '');
-    if (['cd', 'export', 'set', 'shopt', 'unset', '.', 'source'].includes(executable)) return [];
     if (!executable || (isAgyExecutableName(executable) && isAgyCheck(words, index + 1))) return [];
-    return [{ executable, separator }];
+    return [executable];
   });
-  const target = programs.find(
-    ({ executable, separator }) => agents.includes(executable) || separator !== '&&',
-  );
+  const setup = ['cd', 'echo', 'printf', 'export', 'set', 'shopt', 'unset', '.', 'source', 'git'];
+  const target = programs.find((name) => agents.includes(name) || !setup.includes(name));
   return names.some((program) => {
     if (!program) return false;
     const name = programName(program);
-    return target?.executable !== name && programs.some(({ executable }) => executable === name);
+    return target !== name && programs.includes(name);
   });
 }
 
@@ -331,7 +329,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
 
 function runsScript(job: ProcessRow) {
   const shell = /^(?:sh|bash|dash|zsh|ksh|fish)$/;
-  if (shell.test(job.name ?? '') || /^python[\d.]*$/.test(job.name ?? '')) return true;
+  if (shell.test(job.name ?? '') || /^(?:node|python[\d.]*)$/.test(job.name ?? '')) return true;
   if (process.platform !== 'linux') return false;
   try {
     // Linux can report the script name in stat and its interpreter in exe.
@@ -343,7 +341,7 @@ function runsScript(job: ProcessRow) {
 
 function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
   if (previous.pid !== current.pid) return true;
-  let exited = false;
+  const added = [...current.members.values()].filter((row) => !previous.members.has(row.pid));
   for (const [pid, before] of previous.members) {
     const after = current.members.get(pid);
     if (after) {
@@ -355,11 +353,14 @@ function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
         before.name === 'codex'
       )
         return true;
-      exited = true;
+      if (
+        added.length &&
+        !added.some((row) => row.ppid === before.ppid && row.name === before.name)
+      )
+        return true;
     }
   }
-  // A custom client can start or stop a helper. A replacement under the same wrapper does both.
-  return exited && [...current.members.keys()].some((pid) => !previous.members.has(pid));
+  return false;
 }
 
 /** Shows only the fields of a session record that clients use. */

@@ -860,21 +860,24 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('refuses input after the custom client exits back to its wrapper', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
-      [{ id: 'A' }],
-      [],
-    );
-    reopen('A');
-    store.updateSession('A', { agent: 'work' });
-    runWrapper('A', 'aider');
-    sessionService.launchOf('A')!.command = 'python3 run.py';
-    const rows = await readProcesses();
-    rows[1]!.name = 'python3';
-    readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
-    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
-    expect(host.written).toEqual([['term-A', 'Private text']]);
-  });
+  it.each(['python3', 'node'])(
+    'refuses input after the custom client exits back to its wrapper (%s)',
+    async (program) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = program + ' run';
+      const rows = await readProcesses();
+      rows[1]!.name = program;
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private text']]);
+    },
+  );
 
   it('rejects a replacement observed before the startup scan returns', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -911,7 +914,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Next task']]);
   });
 
-  it.each(['direct', 'alias', 'wrapped'])(
+  it.each(['direct', 'alias', 'wrapped', 'immediate restart'])(
     'keeps the custom client available across a helper restart (%s)',
     async (kind) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
@@ -922,7 +925,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       store.updateSession('A', { agent: 'work' });
       runWrapper('A', 'aider');
       const rows = await readProcesses();
-      if (kind !== 'wrapped') {
+      if (kind === 'direct' || kind === 'alias') {
         if (kind === 'direct') store.updateSession('A', { agent: 'aider' });
         sessionService.launchOf('A')!.command = 'aider';
         rows.pop();
@@ -931,7 +934,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const helper = { pid: 22, ppid: rows.at(-1)!.pid, pgid: 20, tpgid: 20, name: 'node' };
       readProcesses.mockResolvedValueOnce([...rows, helper]).mockResolvedValue(rows);
       await sessionService.refreshAutoFixTargets(['A']);
-      await sessionService.refreshAutoFixTargets(['A']);
+      if (kind !== 'immediate restart') await sessionService.refreshAutoFixTargets(['A']);
       readProcesses.mockResolvedValue([...rows, { ...helper, pid: 23 }]);
       expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
       expect(host.written).toEqual([['term-A', 'Next task']]);
@@ -949,25 +952,42 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', '/quit\r']]);
   });
 
-  it('keeps prompts with a custom client when a known agent follows it', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
-      [{ id: 'A' }],
-      [],
-    );
+  it.each([
+    [';', 'codex'],
+    ['&&', 'cat'],
+  ])(
+    'keeps prompts with a custom client when another command follows it (%s %s)',
+    async (separator, next) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = 'aider' + separator + ' ' + next;
+      const rows = await readProcesses();
+      readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      host.group = 30;
+      readProcesses.mockResolvedValue([
+        { ...rows[0]!, tpgid: 30 },
+        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: next },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it('allows the agent to start after a message from the shell', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
-    store.updateSession('A', { agent: 'work' });
-    runWrapper('A', 'aider');
-    sessionService.launchOf('A')!.command = 'aider; codex';
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'echo ready; codex';
     const rows = await readProcesses();
-    readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
-    await sessionService.refreshAutoFixTargets(['A']);
-    host.group = 30;
-    readProcesses.mockResolvedValue([
-      { ...rows[0]!, tpgid: 30 },
-      { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'codex' },
-    ]);
-    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
-    expect(host.written).toEqual([]);
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
   });
 
   it.skipIf(process.platform !== 'linux')(
