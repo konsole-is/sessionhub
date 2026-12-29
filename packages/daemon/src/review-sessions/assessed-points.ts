@@ -135,9 +135,19 @@ export function withMatches(
   return [...byId.values()].sort((a, b) => timeOf(a) - timeOf(b));
 }
 
-/** Refuses with `invalid` an answer that is not a comment of the author on the pull request. */
-export function checkAnswers(review: ReviewRecord, decisions: Iterable<FindingInput>): void {
-  const byAuthor = new Set(authorComments(review).map(({ id }) => id));
+/**
+ * Refuses with `invalid` an answer that is not a comment of the author on the pull request. The
+ * author can delete one that the agent `heard` of.
+ */
+export function checkAnswers(
+  review: ReviewRecord,
+  heard: Heard,
+  decisions: Iterable<FindingInput>,
+): void {
+  const byAuthor = new Set([
+    ...authorComments(review).map(({ id }) => id),
+    ...heard.comments.map(keyedComment),
+  ]);
   const wrong = [...decisions].flatMap(({ answers }) => answers).find((id) => !byAuthor.has(id));
   if (wrong !== undefined)
     throw new RpcError(

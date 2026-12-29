@@ -569,6 +569,38 @@ describe('an update for the author', manyGitCommands, () => {
     expect(record().following.owedSince).toBeNull();
   });
 
+  it.each(['a thread', 'a point of a comment'])(
+    'accepts an answer to %s that went away after the message, and looks again',
+    async (kind) => {
+      const text = 'Move the retry to the queue.';
+      const own = comment('IC_1', 'owner', text);
+      const answer = comment('IC_a', world.author, 'The queue is gone.');
+      const waits = decide('T_2', { decision: 'waiting', note: 'No test yet.' });
+      const point = { text, quote: text, ...waits };
+      await poll(threads, onHost(own));
+      await assess({ concerns: [waits], comments: [{ id: 'IC_1', points: [point] }] });
+      const id = kind === 'a thread' ? 'T_2' : (await view()).points![0]!.id;
+      const decisions = (patch: Parameters<typeof decide>[1]) =>
+        ['T_2', record().following.points[0]!.id].map((each) =>
+          decide(each, each === id ? patch : { decision: 'waiting', note: 'Not yet.' }),
+        );
+      await poll(threads, onHost(own, answer));
+      await poll(threads, onHost(own));
+      const asked = sends().length;
+      await assess({ concerns: decisions({ answers: ['IC_a'] }) });
+      const found = async () => (await view()).concerns!.find((each) => each.id === id);
+      expect(await found()).toMatchObject({ checking: true });
+      await poll(threads, onHost(own));
+      expect(sends()).toHaveLength(asked + 1);
+      expect(sends().at(-1)).toContain(`A comment about the concern ${id} was deleted`);
+      // The message no longer has the answer.
+      await expect(assess({ concerns: decisions({ answers: ['IC_a'] }) })).rejects.toThrow('IC_a');
+      await assess({ concerns: decisions({ decision: 'waiting', note: 'Not done.' }) });
+      expect(await found()).toMatchObject({ group: 'waiting' });
+      expect(record().following.owedSince).toBeNull();
+    },
+  );
+
   it.each([
     ['named', ['IC_a'], 'review_again'],
     ['did not name', [], undefined],

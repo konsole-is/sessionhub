@@ -319,7 +319,7 @@ export class ReviewFollower {
           `The outcome cannot be "approve" while a concern is not settled: ${unsettled.map(({ id, point }) => (point ? `${id} (${point.text})` : id)).join(', ')}.`,
           'invalid',
         );
-      checkAnswers(review, decisions.values());
+      checkAnswers(review, heard, decisions.values());
       const matched = await matchesOf(
         review,
         decided.flatMap(({ point }) => point ?? []),
@@ -342,12 +342,12 @@ export class ReviewFollower {
         // An answer to a thread can be a comment on the whole pull request.
         const earlier = following.concerns[concern.id]?.answers?.map(keyedComment) ?? [];
         // The agent did not see that an answer went away after the message.
-        const gone = earlier.filter((id) => heardKeys.has(id) && !currentKeys.has(id));
+        const matches = [...new Set([...earlier, ...named])];
+        const gone = matches.filter((id) => heardKeys.has(id) && !currentKeys.has(id));
         const answers = concern.thread
-          ? [
-              ...laterAnswers(review, concern.thread, [...new Set([...earlier, ...named])]),
-              ...gone,
-            ].map((id) => heardKeys.get(id) ?? currentKeys.get(id)!)
+          ? [...laterAnswers(review, concern.thread, matches), ...gone].map(
+              (id) => heardKeys.get(id) ?? currentKeys.get(id)!,
+            )
           : [];
         concerns[concern.id] = {
           decision,
