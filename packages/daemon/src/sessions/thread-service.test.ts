@@ -832,6 +832,33 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Private text']]);
   });
 
+  it.each(['a watcher', 'a second agent', 'a helper that exits'])(
+    'keeps the original custom client with %s',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = 'python3 run.py';
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+      const wrapper = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'python3' };
+      const client = { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'aider' };
+      const watcher = { ...client, pid: 22, name: 'tail' };
+      const helper = { ...client, pid: 23, ppid: 21, name: 'node' };
+      const stays = change === 'a helper that exits';
+      const group = change === 'a watcher' ? [shell, wrapper, watcher] : [shell, wrapper];
+      readProcesses.mockResolvedValueOnce([...group, client, ...(stays ? [helper] : [])]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      const next = { ...client, pid: 24, name: change === 'a second agent' ? 'codex' : 'cat' };
+      readProcesses.mockResolvedValue([...group, stays ? client : next]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(stays);
+      expect(host.written).toEqual(stays ? [['term-A', 'Private text']] : []);
+    },
+  );
+
   it('denies Enter when a newer scan already saw the client replaced in its group', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');

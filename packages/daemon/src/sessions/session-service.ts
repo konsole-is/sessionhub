@@ -277,13 +277,11 @@ function programName(path: string): string {
 
 function otherProfileCommand(
   command: string,
-  program: string | null | undefined,
+  names: (string | null | undefined)[],
   agents: string[],
 ) {
-  if (!program) return false;
   const commands = profileCommands(command);
   if (commands.length < 2) return false;
-  const name = programName(program);
   const programs = commands.flatMap(({ words, separator }) => {
     const line = words.map(shellQuote).join(' ');
     if (codexCommand(line).matches) return [{ executable: 'codex', separator }];
@@ -297,31 +295,46 @@ function otherProfileCommand(
   const target =
     programs.find(({ executable }) => agents.includes(executable)) ??
     programs.find(({ separator }) => separator !== '&&');
-  return target?.executable !== name && programs.some(({ executable }) => executable === name);
+  return names.some((program) => {
+    if (!program) return false;
+    const name = programName(program);
+    return target?.executable !== name && programs.some(({ executable }) => executable === name);
+  });
 }
 
-function foregroundClient(
-  rows: ProcessRow[],
-  job: ProcessRow,
-  agents: string[],
-  recipient?: number,
-) {
-  let current = job;
-  const seen = new Set<number>();
-  while (!seen.has(current.pid) && current.name !== 'claude' && current.name !== 'codex') {
-    seen.add(current.pid);
-    const children = rows.filter(
-      (row) => row.ppid === current.pid && row.pgid === job.pgid && !row.zombie,
-    );
-    const agent = children.find((row) => row.name && agents.includes(row.name));
-    if (agent) {
-      current = agent;
-      continue;
-    }
-    if (current.pid === recipient || children.length !== 1) break;
-    current = children[0]!;
+interface ForegroundJob {
+  pid: number;
+  members: Map<number, ProcessRow>;
+}
+
+function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
+  const children = Map.groupBy(rows, (row) => row.ppid);
+  const members = new Map<number, ProcessRow>();
+  const pending = [job];
+  while (pending.length) {
+    const row = pending.pop()!;
+    if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
+    members.set(row.pid, row);
+    if (row.name !== 'claude' && row.name !== 'codex')
+      pending.push(...(children.get(row.pid) ?? []));
   }
-  return current;
+  return { pid: job.pid, members };
+}
+
+function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
+  if (previous.pid !== current.pid) return true;
+  let exited = false;
+  for (const [pid, before] of previous.members) {
+    const after = current.members.get(pid);
+    if (after) {
+      if (before.started !== after.started || before.name !== after.name) return true;
+    } else {
+      if (before.name === 'claude' || before.name === 'codex') return true;
+      exited = true;
+    }
+  }
+  // A custom client can start or stop a helper. A replacement under the same wrapper does both.
+  return exited && [...current.members.keys()].some((pid) => !previous.members.has(pid));
 }
 
 /** Shows only the fields of a session record that clients use. */
@@ -479,8 +492,7 @@ export class SessionService {
     AgentLaunch & {
       group?: number;
       stateFile?: string | undefined;
-      client?: { job: number; process: ProcessRow };
-      promptWritten?: boolean;
+      job?: ForegroundJob;
       clientChange?: symbol;
     }
   >();
@@ -2614,7 +2626,7 @@ export class SessionService {
         if (group === this.host.pid(terminalId)) {
           if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
         } else if (
-          !otherProfileCommand(launch.command, foreground, [session.agent, 'claude', 'codex'])
+          !otherProfileCommand(launch.command, [foreground], [session.agent, 'claude', 'codex'])
         )
           launch.group = group;
       }
@@ -2935,39 +2947,19 @@ export class SessionService {
           continue;
         }
         const agents = [this.get(terminal.sessionId).agent, 'claude', 'codex'];
-        const previous = launch.client?.process;
-        const client = foregroundClient(
-          rows,
-          job,
-          agents,
-          launch.promptWritten ? previous?.pid : undefined,
-        );
-        if (
-          otherProfileCommand(launch.command, job.name, agents) ||
-          (client !== job && otherProfileCommand(launch.command, client.name, agents))
-        ) {
+        const current = foregroundJob(rows, job);
+        const names = Array.from(current.members.values(), (row) => row.name);
+        if (otherProfileCommand(launch.command, names, agents)) {
           launch.clientChange = Symbol();
           check.blocked = true;
           continue;
         }
         if (!launch.stateFile) launch.group ??= shell.tpgid;
-        // A wrapper can run setup commands before it starts the agent.
-        if (
-          !previous ||
-          (!launch.promptWritten &&
-            !agents.includes(previous.name ?? '') &&
-            agents.includes(client.name ?? '') &&
-            launch.client?.job === job.pid)
-        ) {
-          launch.client = { job: job.pid, process: client };
-        } else if (
-          launch.client?.job !== job.pid ||
-          client.pid !== previous.pid ||
-          client.name !== previous.name ||
-          client.started !== previous.started
-        ) {
+        if (launch.job && replacedClient(launch.job, current)) {
           launch.clientChange = Symbol();
           if (forPrompt) check.blocked = true;
+        } else if (!launch.job || current.members.size > launch.job.members.size) {
+          launch.job = current;
         }
       }
       return result;
@@ -3056,7 +3048,6 @@ export class SessionService {
       if (ready && !ready()) return false;
       const input = toInputText(text);
       this.host.write(id, input);
-      if (prompt && launch) launch.promptWritten = true;
       if (!submit) {
         this.drafts.typed(id, input);
         return true;
