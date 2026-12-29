@@ -184,6 +184,22 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(sends()).toHaveLength(2);
     });
 
+    it('comes again when the owner rewrites an earlier one of their comments in a thread', async () => {
+      const [q, a, more] = [
+        asked(),
+        comment('a', author),
+        comment('more', 'owner', 'And test it.'),
+      ];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a, more])]);
+      await assess({ concerns: [decide('T_1')] });
+      expect(sends()).toHaveLength(1);
+      const rewritten = { ...q, body: 'Make it upper case.', lastEditedAt: more.createdAt };
+      await poll([thread('T_1', [rewritten, a, more])]);
+      expect(sends()[1]).toContain('The owner rewrote their comment in the thread T_1');
+      expect((await view()).concerns).toMatchObject([{ checking: true }]);
+    });
+
     it('collects what happens during an assessment for the next message', async () => {
       const [q, a] = [asked(), comment('a', author)];
       await poll([thread('T_1', [q])]);
