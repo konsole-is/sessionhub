@@ -1463,20 +1463,12 @@ describe('starting agents and typing to them', () => {
         expect(text).toContain('with other');
       });
 
-      it.each(['parent', 'root'])(
-        'is the agent of the caller for a %s sibling',
-        async (placement) => {
-          await setConfig({ agents: agents() });
-          const parent = await client.request('sessions.create', { cwd: repo });
-          const caller = await client.request('sessions.create', {
-            cwd: repo,
-            agent: 'other',
-            parentId: parent.id,
-          });
-          const { text } = await spawn(caller.id, { placement }, 'spawn_sibling_session');
-          expect(started(text).agent).toBe('other');
-        },
-      );
+      it('is the agent of the caller for an independent session', async () => {
+        await setConfig({ agents: agents() });
+        const caller = await client.request('sessions.create', { cwd: repo, agent: 'other' });
+        const { text } = await spawn(caller.id, {}, 'spawn_independent_session');
+        expect(started(text).agent).toBe('other');
+      });
 
       it('is the agent that the caller names', async () => {
         await setConfig({ agents: agents() });

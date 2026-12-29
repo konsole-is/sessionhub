@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   gitRepo,
   startScriptSession,
@@ -101,6 +101,23 @@ test('the first close explains the tray, and the app goes on there', async () =>
   }
 });
 
+async function closeMain({ app }: TestApp, page: Page) {
+  // The page can close before Electron tells the app to forget the old main window.
+  const window = await app.browserWindow(page);
+  const state = await window.evaluateHandle((window) => {
+    const state = { closed: false };
+    window.once('closed', () => (state.closed = true));
+    return state;
+  });
+  await Promise.all([
+    page.waitForEvent('close'),
+    page.getByRole('button', { name: 'Close', exact: true }).click(),
+  ]);
+  await expect
+    .poll(() => state.jsonValue(), { message: 'Electron closed the main window' })
+    .toEqual({ closed: true });
+}
+
 test('the floating panel and the Dock open a main window that closed', async () => {
   const daemon = await startTestDaemon();
   let app: TestApp | undefined;
@@ -119,22 +136,21 @@ test('the floating panel and the Dock open a main window that closed', async () 
 
     let main = app.window;
     for (const title of ['Fix cart', 'Add search']) {
-      const closed = main.waitForEvent('close');
-      await main.getByRole('button', { name: 'Close', exact: true }).click();
-      await closed;
+      const session = panel.getByRole('button', { name: title });
+      await expect(session).toBeVisible();
+      await closeMain(app, main);
       const next = app.app.waitForEvent('window');
-      await panel.getByRole('button', { name: title }).click();
+      await session.click();
       main = await next;
       await expect(main.getByRole('heading', { name: title })).toBeVisible();
     }
 
-    const closed = main.waitForEvent('close');
-    await main.getByRole('button', { name: 'Close', exact: true }).click();
-    await closed;
+    await closeMain(app, main);
     const next = app.app.waitForEvent('window');
     // Only macOS sends this event, for a click on the Dock icon.
     await app.app.evaluate(({ app }) => void app.emit('activate'));
-    await next;
+    const reopened = await next;
+    await expect(reopened.getByRole('button', { name: 'Open the floating panel' })).toBeVisible();
   } finally {
     await app?.close().catch(() => {});
     await daemon.stop();

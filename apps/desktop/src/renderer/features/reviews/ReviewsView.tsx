@@ -128,7 +128,7 @@ export function ReviewsView({
   const items = view ? otherItems(view) : [];
   const freshRows = new Set<string>();
   const rows = useRows((id) => freshRows.has(id));
-  const filter = useConcernFilter();
+  const filter = useConcernFilter(sessionId);
   const unseen =
     !view || !visible
       ? []

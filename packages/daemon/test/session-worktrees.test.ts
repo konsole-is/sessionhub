@@ -85,15 +85,34 @@ describe('session worktrees', () => {
       expect(terminal!.cwd).toBe(session.cwd);
     });
 
-    it('warns at the first hook about a main checkout edit made right after the start', async () => {
-      await restartDaemon(() => {}, {
-        readMainCheckout: async (main) => {
-          await new Promise((done) => setTimeout(done, 400));
-          return readMainCheckout(main);
-        },
+    const startWithSlowSnapshot = async (finish: 'read' | 'timeout') => {
+      const { reading, release } = await holdMainCheckoutReads();
+      const spawnShell = daemon.host.spawn.bind(daemon.host);
+      const spawn = vi.spyOn(daemon.host, 'spawn').mockImplementationOnce((options) => {
+        // The Windows shell polls its state file on a timer.
+        vi.useRealTimers();
+        spawnShell(options);
       });
-      await turnOn();
-      const session = await client.request('sessions.create', { cwd: repo });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const start = client.request('sessions.create', { cwd: repo });
+      try {
+        await Promise.race([reading, start]);
+        await vi.advanceTimersByTimeAsync(FIRST_SNAPSHOT_WAIT_MS - 1);
+        expect(spawn).not.toHaveBeenCalled();
+        if (finish === 'timeout') {
+          await vi.advanceTimersByTimeAsync(1);
+          expect(spawn).toHaveBeenCalledTimes(1);
+          return await start;
+        }
+      } finally {
+        vi.useRealTimers();
+        release();
+      }
+      return start;
+    };
+
+    it('warns at the first hook about a main checkout edit made right after the start', async () => {
+      const session = await startWithSlowSnapshot('read');
       writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
       const answer = await client.request(
         'hooks.event',
@@ -105,21 +124,7 @@ describe('session worktrees', () => {
     });
 
     it('waits for the first snapshot of the main checkout at most its limit', async () => {
-      let release = () => {};
-      const hold = new Promise<void>((done) => (release = done));
-      await restartDaemon(() => {}, {
-        readMainCheckout: async (main) => {
-          await hold;
-          return readMainCheckout(main);
-        },
-      });
-      await turnOn();
-      const started = Date.now();
-      await client.request('sessions.create', { cwd: repo });
-      const took = Date.now() - started;
-      release();
-      expect(took).toBeGreaterThanOrEqual(FIRST_SNAPSHOT_WAIT_MS - 50);
-      expect(took).toBeLessThan(FIRST_SNAPSHOT_WAIT_MS + 6000);
+      await startWithSlowSnapshot('timeout');
     });
 
     it('starts in the main checkout when inMainCheckout is set', async () => {
@@ -212,8 +217,7 @@ describe('session worktrees', () => {
       await turnOn();
       const session = await daemon.sessions.create({ cwd: repo });
       const start = (cwd: string) =>
-        daemon.mcp.call({ sessionEnv: session.id, parentPid: 0 }, 'spawn_sibling_session', {
-          placement: 'root',
+        daemon.mcp.call({ sessionEnv: session.id, parentPid: 0 }, 'spawn_independent_session', {
           cwd,
           prompt: 'Improve the docs',
         });
@@ -233,8 +237,7 @@ describe('session worktrees', () => {
       const shell = await daemon.sessions.openShell(owner.id);
       const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
       const start = () =>
-        daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
-          placement: 'root',
+        daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_independent_session', {
           cwd: owner.cwd,
           prompt: 'Improve search',
         });
@@ -257,8 +260,7 @@ describe('session worktrees', () => {
         },
       );
       await expect(
-        daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'spawn_sibling_session', {
-          placement: 'root',
+        daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'spawn_independent_session', {
           cwd: 'lib',
           prompt: 'Improve search',
         }),
@@ -275,8 +277,7 @@ describe('session worktrees', () => {
       await restartDaemon(() => {}, { processFolders: async () => folders });
       const caller = await daemon.sessions.create({ cwd: repo });
       const start = () =>
-        daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
-          placement: 'root',
+        daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_independent_session', {
           cwd: linked,
           prompt: 'Improve search',
         });
@@ -307,8 +308,7 @@ describe('session worktrees', () => {
         if (condition === 'unreadable') writeFileSync(join(repo, '.git', 'config'), '[core\n');
         const before = readdirSync(owner.cwd).sort();
         await expect(
-          daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'spawn_sibling_session', {
-            placement: 'root',
+          daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'spawn_independent_session', {
             cwd: nested,
             prompt: 'Improve search',
           }),
@@ -380,9 +380,8 @@ describe('session worktrees', () => {
         try {
           const reply = await daemon.mcp.call(
             { sessionEnv: owner.id, parentPid: 0 },
-            'spawn_sibling_session',
+            'spawn_independent_session',
             {
-              placement: 'root',
               cwd: repo,
               prompt: 'Check the setup.',
             },
@@ -505,8 +504,7 @@ describe('session worktrees', () => {
       gitRepo(nested);
       writeFileSync(join(repo, '.git', 'config'), '[core\n');
       await expect(
-        daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'spawn_sibling_session', {
-          placement: 'root',
+        daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'spawn_independent_session', {
           cwd: nested,
           prompt: 'Improve search',
         }),
@@ -524,8 +522,7 @@ describe('session worktrees', () => {
       writeFileSync(marker, child.id + '\n');
       expect(daemon.sessions.get(child.id).workspaces).toEqual([]);
       await expect(
-        daemon.mcp.call({ sessionEnv: parent.id, parentPid: 0 }, 'spawn_sibling_session', {
-          placement: 'root',
+        daemon.mcp.call({ sessionEnv: parent.id, parentPid: 0 }, 'spawn_independent_session', {
           cwd: path,
           prompt: 'Improve search',
         }),
@@ -548,8 +545,7 @@ describe('session worktrees', () => {
                 siblingOf: parent.id,
               });
         await expect(
-          daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
-            placement: 'root',
+          daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_independent_session', {
             cwd: child.cwd,
             prompt: 'Improve search',
           }),
@@ -573,8 +569,8 @@ describe('session worktrees', () => {
           for (const cwd of ['link/..', `${repo}/link/..`, '~/link/..']) {
             const reply = await daemon.mcp.call(
               { sessionEnv: caller.id, parentPid: 0 },
-              'spawn_sibling_session',
-              { placement: 'root', cwd, prompt: 'Improve search' },
+              'spawn_independent_session',
+              { cwd, prompt: 'Improve search' },
             );
             const started = daemon.sessions.get(/Started session (\S+) /.exec(reply)![1]!);
             expect(started.cwd).toBe(realpathSync(target));
@@ -592,8 +588,7 @@ describe('session worktrees', () => {
         const caller = await daemon.sessions.create({ cwd: repo });
         writeFileSync(join(repo, 'file.txt'), 'text');
         await expect(
-          daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
-            placement: 'root',
+          daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_independent_session', {
             cwd: kind === 'absolute' ? `${repo}/file.txt/..` : 'file.txt/..',
             prompt: 'Improve search',
           }),
@@ -608,8 +603,7 @@ describe('session worktrees', () => {
       const session = await daemon.sessions.create({ cwd: linked });
       writeFileSync(join(repo, '.git', 'config'), '[core\n');
       await expect(
-        daemon.mcp.call({ sessionEnv: session.id, parentPid: 0 }, 'spawn_sibling_session', {
-          placement: 'root',
+        daemon.mcp.call({ sessionEnv: session.id, parentPid: 0 }, 'spawn_independent_session', {
           cwd: '.',
           prompt: 'Improve search',
         }),
@@ -620,11 +614,14 @@ describe('session worktrees', () => {
     it('counts chained and concurrent independent starts against the original tree’s limit', async () => {
       const top = await daemon.sessions.create({ cwd: repo });
       const start = async (sessionEnv: string) => {
-        const reply = await daemon.mcp.call({ sessionEnv, parentPid: 0 }, 'spawn_sibling_session', {
-          placement: 'root',
-          cwd: repo,
-          prompt: 'Start independent work',
-        });
+        const reply = await daemon.mcp.call(
+          { sessionEnv, parentPid: 0 },
+          'spawn_independent_session',
+          {
+            cwd: repo,
+            prompt: 'Start independent work',
+          },
+        );
         return /Started session (\S+) /.exec(reply)![1]!;
       };
       const next = await start(top.id);
@@ -898,7 +895,6 @@ describe('session worktrees', () => {
       const start = daemon.sessions.create({ cwd: repo, inMainCheckout: true }).catch(() => null);
       await waiting;
       const stopped = daemon.stop();
-      await new Promise((done) => setTimeout(done, 50));
       release();
       await stopped;
       await start;
@@ -1110,37 +1106,8 @@ describe('session worktrees', () => {
       expect(daemon.store.getSession(started.id)?.state).toBe('archived');
     });
 
-    it('reports a cancelled sibling launch when the parent is archived during the snapshot', async () => {
-      const { release, reading, launches } = await holdMainCheckoutReads();
-      const parent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-      const caller = await daemon.sessions.create({
-        cwd: repo,
-        parentId: parent.id,
-        inMainCheckout: true,
-      });
-      launches.mockClear();
-      const start = daemon.mcp.call(
-        { sessionEnv: caller.id, parentPid: 0 },
-        'spawn_sibling_session',
-        {
-          placement: 'parent',
-          cwd: repo,
-          prompt: 'Check the import.',
-        },
-      );
-      await reading;
-      const archive = daemon.sessions.archive(parent.id, 'archive');
-      release();
-      try {
-        await expect(start).rejects.toThrow(/cancelled/i);
-      } finally {
-        await archive;
-      }
-      expect(launches).not.toHaveBeenCalled();
-    });
-
     it.each(['snapshot', 'shell'])(
-      'cancels a sibling launch if the parent is archived with keep during the %s',
+      'starts an independent session when the tree of its caller is archived during the %s',
       async (stage) => {
         const { release, reading } = await holdMainCheckoutReads();
         const parent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
@@ -1149,32 +1116,31 @@ describe('session worktrees', () => {
           parentId: parent.id,
           inMainCheckout: true,
         });
-        const writes = vi.spyOn(daemon.host, 'write');
+        const archive = () => daemon.sessions.archive(parent.id, 'archive');
         if (stage === 'shell') {
           release();
-          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
-            await daemon.sessions.archive(parent.id, 'keep');
-          });
+          changeDuringShellStart(archive);
         }
         const start = daemon.mcp.call(
           { sessionEnv: caller.id, parentPid: 0 },
-          'spawn_sibling_session',
-          { placement: 'parent', cwd: repo, prompt: 'Check the import.' },
+          'spawn_independent_session',
+          { cwd: repo, prompt: 'Check the import.' },
         );
         if (stage === 'snapshot') {
-          await reading;
-          const archive = daemon.sessions.archive(parent.id, 'keep');
+          expect(
+            await Promise.race([reading, start]),
+            'Launch finished before the snapshot began',
+          ).toBeUndefined();
+          const archived = archive();
           release();
-          await Promise.all([archive, expect(start).rejects.toThrow(/cancelled/i)]);
-        } else {
-          await expect(start).rejects.toThrow(/cancelled/i);
+          await Promise.all([start, archived]);
         }
-        const sibling = daemon.store.childrenOf(parent.id).find((s) => s.id !== caller.id)!;
-        expect(sibling.state).toBe('archived');
-        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
-        expect(existsSync(sibling.cwd)).toBe(true);
-        expect(daemon.sessions.get(caller.id).state).not.toBe('archived');
-        expect(writes).not.toHaveBeenCalled();
+        const reply = await start;
+        const session = daemon.sessions.get(/Started session (\S+) /.exec(reply)![1]!);
+        expect(daemon.sessions.get(caller.id).state).toBe('archived');
+        expect(session.parentId).toBeNull();
+        expect(session.state).not.toBe('archived');
+        expect(daemon.sessions.terminals(session.id).some((t) => t.alive)).toBe(true);
       },
     );
 
@@ -1750,8 +1716,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       'undoes only its own marker transfer when the command write fails (%s)',
       async (kind) => {
         await restartDaemon(() => {}, { processFolders: async () => [] });
-        const parent = await daemon.sessions.create({ cwd: repo });
-        const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+        const caller = await daemon.sessions.create({ cwd: repo });
         const cwd = linkedWorktree();
         const dir = join(repo, '.git/worktrees/repo-wt');
         const marker = join(dir, MARKER_FILE);
@@ -1767,7 +1732,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
           throw new Error('terminal write failed');
         });
         await expect(
-          daemon.sessions.create({ cwd, parentId: parent.id }, 'agent', { siblingOf: caller.id }),
+          daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
         ).rejects.toThrow('terminal write failed');
         expect(daemon.sessions.get(claimed).state).toBe('ended');
         if (kind === 'unclaimed') expect(existsSync(marker)).toBe(false);
@@ -1785,19 +1750,17 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
     it('keeps the previous worktree marker when a project change cancels a sibling launch', async () => {
       await restartDaemon(() => {}, { processFolders: async () => [] });
       const project = daemon.projects.create({ name: 'Export' });
-      const parent = await daemon.sessions.create({ cwd: repo, projectId: project.id });
-      const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+      const caller = await daemon.sessions.create({ cwd: repo });
       const cwd = linkedWorktree();
       const marker = join(repo, '.git/worktrees/repo-wt', MARKER_FILE);
       writeFileSync(marker, 'previous-owner\n');
       const writes = vi.spyOn(daemon.host, 'write');
       changeDuringShellStart(async () => {
-        await daemon.projects.removeSession(parent.id);
+        const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+        daemon.projects.addSession(project.id, sibling.id);
       });
       await expect(
-        daemon.sessions.create({ cwd, parentId: parent.id, projectId: project.id }, 'agent', {
-          siblingOf: caller.id,
-        }),
+        daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
       ).rejects.toThrow(/cancelled/i);
       expect(writes).not.toHaveBeenCalled();
       expect(readFileSync(marker, 'utf8')).toBe('previous-owner\n');
@@ -1874,35 +1837,24 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       },
     );
 
-    it.each(['parent', 'sibling', 'root'])(
-      'cancels a sibling launch when the %s changes projects during shell startup',
-      async (target) => {
-        const project = daemon.projects.create({ name: 'Export' });
-        const parent = await daemon.sessions.create({ cwd: repo, projectId: project.id });
-        const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
-        const writes = vi.spyOn(daemon.host, 'write');
-        changeDuringShellStart(async () => {
-          const sibling = daemon.store
-            .listSessions()
-            .find((s) => s.id !== caller.id && s.id !== parent.id)!;
-          if (target === 'root') daemon.projects.addSession(project.id, sibling.id);
-          else await daemon.projects.removeSession(target === 'parent' ? parent.id : sibling.id);
-        });
-        await expect(
-          daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
-            placement: target === 'root' ? 'root' : 'parent',
-            cwd: repo,
-            prompt: 'Write the export guide',
-          }),
-        ).rejects.toThrow(/cancelled/i);
-        expect(writes).not.toHaveBeenCalled();
-        const sibling = daemon.store
-          .listSessions()
-          .find((s) => s.id !== caller.id && s.id !== parent.id)!;
-        expect(sibling.state).toBe('archived');
-        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
-      },
-    );
+    it('cancels a sibling launch when it joins a project during shell startup', async () => {
+      const project = daemon.projects.create({ name: 'Export' });
+      const caller = await daemon.sessions.create({ cwd: repo });
+      const started = () => daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+      const writes = vi.spyOn(daemon.host, 'write');
+      changeDuringShellStart(async () => {
+        daemon.projects.addSession(project.id, started().id);
+      });
+      await expect(
+        daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_independent_session', {
+          cwd: repo,
+          prompt: 'Write the export guide',
+        }),
+      ).rejects.toThrow(/cancelled/i);
+      expect(writes).not.toHaveBeenCalled();
+      expect(started().state).toBe('archived');
+      expect(daemon.sessions.terminals(started().id).some((t) => t.alive)).toBe(false);
+    });
 
     it.each(['snapshot', 'shell'])(
       'cancels a sibling launch if another process enters the checkout during the %s',
@@ -2341,40 +2293,31 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       },
     );
 
-    it.each(['parent', 'root'])(
-      'ends a pending %s sibling launch on crash recovery and reopens a sent one',
-      async (placement) => {
-        const parent = await daemon.sessions.create({ cwd: repo });
-        const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
-        const start = () =>
-          daemon.sessions.create(
-            {
-              cwd: repo,
-              prompt: 'Check the import.',
-              ...(placement === 'parent' ? { parentId: parent.id } : {}),
-            },
-            'agent',
-            { siblingOf: caller.id },
-          );
-        const sent = await start();
-        const database = join(home, 'before-command.db');
-        vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
-          daemon.store.db.prepare('VACUUM INTO ?').run(database);
+    it('ends a pending sibling launch on crash recovery and reopens a sent one', async () => {
+      const parent = await daemon.sessions.create({ cwd: repo });
+      const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+      const start = () =>
+        daemon.sessions.create({ cwd: repo, prompt: 'Check the import.' }, 'agent', {
+          siblingOf: caller.id,
         });
-        const pending = await start();
-        await restartDaemon(() => {
-          replacePaths({ ...paths, database });
-        });
-        await waitFor(() => !daemon.sessions.get(sent.id).needsReopen);
-        expect(daemon.sessions.terminals(sent.id).some((t) => t.alive)).toBe(true);
-        expect(daemon.sessions.get(pending.id)).toMatchObject({
-          state: 'ended',
-          needsReopen: false,
-        });
-        expect(daemon.sessions.terminals(pending.id).some((t) => t.alive)).toBe(false);
-        if (placement === 'root') expect(daemon.store.liveIndependentCount(parent.id)).toBe(1);
-      },
-    );
+      const sent = await start();
+      const database = join(home, 'before-command.db');
+      changeDuringShellStart(() => {
+        daemon.store.db.prepare('VACUUM INTO ?').run(database);
+      });
+      const pending = await start();
+      await restartDaemon(() => {
+        replacePaths({ ...paths, database });
+      });
+      await waitFor(() => !daemon.sessions.get(sent.id).needsReopen);
+      expect(daemon.sessions.terminals(sent.id).some((t) => t.alive)).toBe(true);
+      expect(daemon.sessions.get(pending.id)).toMatchObject({
+        state: 'ended',
+        needsReopen: false,
+      });
+      expect(daemon.sessions.terminals(pending.id).some((t) => t.alive)).toBe(false);
+      expect(daemon.store.liveIndependentCount(parent.id)).toBe(1);
+    });
 
     it.each(['scan', 'shell error'])(
       'avoids SQLite when a late %s finishes after shutdown',
@@ -2422,9 +2365,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
         const writes = vi.spyOn(daemon.host, 'write');
         if (stage === 'shell') {
           release();
-          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
-            daemon.sessions.beginStop();
-          });
+          changeDuringShellStart(() => daemon.sessions.beginStop());
         }
         const start = daemon.sessions.create(
           { cwd: repo, prompt: 'Check the import.', inMainCheckout: stage === 'shell' },
@@ -2705,17 +2646,22 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       execFileSync('git', ['remote', 'add', 'origin', 'ssh://example.invalid/repo.git'], {
         cwd: repo,
       });
-      const saved = process.env.GIT_SSH_COMMAND;
-      // Holds each fetch, and so the start, for a second.
-      process.env.GIT_SSH_COMMAND = 'sleep 1; false';
+      const fetching = Promise.withResolvers<void>();
+      const fetch = Promise.withResolvers<null>();
+      const origin = vi.spyOn(gitCommands, 'fetchFromOrigin').mockImplementationOnce(() => {
+        fetching.resolve();
+        return fetch.promise;
+      });
+      const start = daemon.sessions.create({ cwd: repo });
       try {
-        const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        await daemon.stop();
-        expect(await start).toBeInstanceOf(Error);
+        await Promise.race([fetching.promise, start]);
+        expect(origin).toHaveBeenCalledOnce();
+        const stopped = daemon.stop();
+        fetch.resolve(null);
+        await Promise.all([stopped, expect(start).rejects.toThrow()]);
       } finally {
-        if (saved === undefined) delete process.env.GIT_SSH_COMMAND;
-        else process.env.GIT_SSH_COMMAND = saved;
+        fetch.resolve(null);
+        origin.mockRestore();
       }
       const git = (...args: string[]) =>
         execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
@@ -2769,11 +2715,18 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
           expect(branch).toMatch(/^session\//);
           const path = join(repo, '..', 'repo-' + branch.slice('session/'.length));
           daemon.sessions.beginStop();
-          const stopped = await Promise.race([
-            daemon.sessions.settleStarts(1).then(() => true),
-            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
-          ]);
-          expect(stopped).toBe(true);
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          try {
+            const stopped = vi.fn();
+            const settled = daemon.sessions.settleStarts(1).then(stopped);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(stopped).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(stopped).toHaveBeenCalledOnce();
+            await settled;
+          } finally {
+            vi.useRealTimers();
+          }
           spy.mockRestore();
           await daemon.stop();
           if (stage.endsWith(' index lock')) {

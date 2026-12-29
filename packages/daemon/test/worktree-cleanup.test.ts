@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import * as gitCommands from '../src/git/git.ts';
+import * as childProcess from '../src/sessions/child-process.ts';
 import { isHeldOpen } from '../src/worktrees/folders-in-use.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
@@ -199,8 +201,18 @@ describe('worktrees of archived sessions', () => {
       daemon.store.updateSession(session.id, { createdWorktree: created });
       const archive = daemon.sessions.archive(session.id, 'archive');
       await scanning.promise;
+      const settling = gate();
+      const settle = daemon.sessions.settleStarts.bind(daemon.sessions);
+      vi.spyOn(daemon.sessions, 'settleStarts').mockImplementation((limit) => {
+        settling.release();
+        return settle(limit);
+      });
       const restarting = restartDaemon();
-      setTimeout(release.resolve, 100);
+      try {
+        await expectBlocked(restarting, settling.held);
+      } finally {
+        release.resolve();
+      }
       await Promise.all([archive, restarting]);
       expect(existsSync(created.path)).toBe(false);
       expect(daemon.sessions.get(session.id).createdWorktree).toBeNull();
@@ -229,24 +241,36 @@ describe('worktrees of archived sessions', () => {
     });
 
     it('starts the cleanup after every session of the archive stopped', async () => {
+      const processFolders = vi.fn(async () => []);
+      await restartDaemon(undefined, { processFolders });
       const created = sessionWorktree('slow0h0h');
       const parent = await client.request('sessions.create', { cwd: created.path });
       const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
       daemon.store.updateSession(parent.id, { createdWorktree: created });
       const childTerminals = new Set(daemon.sessions.terminals(child.id).map(({ id }) => id));
       const waitForExit = daemon.host.waitForExit.bind(daemon.host);
-      let folderWhenChildStopped: boolean | null = null;
+      const childExiting = gate();
+      const childStopped = gate();
       vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeoutMs) => {
         await waitForExit(id, timeoutMs);
         if (!childTerminals.has(id)) return;
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        folderWhenChildStopped = existsSync(created.path);
+        childExiting.release();
+        await childStopped.held;
       });
-      await client.request('sessions.archive', {
+      const archive = client.request('sessions.archive', {
         sessionId: parent.id,
         running: 'archive',
       });
-      expect(folderWhenChildStopped).toBe(true);
+      try {
+        await expectBlocked(archive, childExiting.held);
+        await waitFor(() => daemon.sessions.get(parent.id).state === 'archived');
+        expect(processFolders).not.toHaveBeenCalled();
+        expect(existsSync(created.path)).toBe(true);
+      } finally {
+        childStopped.release();
+      }
+      await archive;
+      expect(processFolders).toHaveBeenCalled();
       expect(existsSync(created.path)).toBe(false);
     });
 
@@ -349,31 +373,58 @@ describe('worktrees of archived sessions', () => {
       );
     });
 
-    it('starts a new session in the worktree only after its cleanup ended', async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      let asked = false;
+    const expectBlocked = async (request: Promise<unknown>, waiting: Promise<void>) => {
+      const settled = vi.fn();
+      void request.then(settled, settled);
+      await Promise.race([waiting, request]);
+      await setImmediate();
+      expect(settled).not.toHaveBeenCalled();
+    };
+
+    /** Restarts the daemon with a cleanup that waits for `release` before it reads processes. */
+    const holdCleanup = async () => {
+      const scan = gate();
+      const cleanup = gate();
+      const waiting = gate();
       await restartDaemon(() => {}, {
         processFolders: async () => {
-          asked = true;
-          await gate;
+          scan.release();
+          await cleanup.held;
           return [];
         },
       });
+      const sessions = daemon.sessions as unknown as {
+        cleanupHolding(folder: string): Promise<void> | null;
+      };
+      const holding = sessions.cleanupHolding.bind(sessions);
+      vi.spyOn(sessions, 'cleanupHolding').mockImplementation((folder) => {
+        const done = holding(folder);
+        if (done) waiting.release();
+        return done;
+      });
+      return {
+        release: cleanup.release,
+        started: scan.held,
+        waiting: waiting.held,
+        async releaseWhenBlocked(request: Promise<unknown>) {
+          try {
+            await expectBlocked(request, waiting.held);
+          } finally {
+            cleanup.release();
+          }
+        },
+      };
+    };
+
+    it('starts a new session in the worktree only after its cleanup ended', async () => {
+      const cleanup = await holdCleanup();
       const created = sessionWorktree('late0j0j');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       const archived = daemon.sessions.archive(session.id, 'archive');
-      await waitFor(() => asked);
-      let settled = false;
+      await cleanup.started;
       const late = daemon.sessions.create({ cwd: created.path });
-      void late.then(
-        () => (settled = true),
-        () => (settled = true),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      expect(settled).toBe(false);
-      release();
+      await cleanup.releaseWhenBlocked(late);
       await archived;
       await expect(late).rejects.toThrow(`${created.path} is not a folder`);
       expect(existsSync(created.path)).toBe(false);
@@ -427,25 +478,16 @@ describe('worktrees of archived sessions', () => {
     });
 
     it('refuses a shell for an archived session, also while its cleanup runs', async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      let asked = false;
-      await restartDaemon(() => {}, {
-        processFolders: async () => {
-          asked = true;
-          await gate;
-          return [];
-        },
-      });
+      const cleanup = await holdCleanup();
       const created = sessionWorktree('shell0l0');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       const archived = daemon.sessions.archive(session.id, 'archive');
-      await waitFor(() => asked);
+      await cleanup.started;
       await expect(daemon.sessions.openShell(session.id)).rejects.toThrow(
         'the session is archived',
       );
-      release();
+      cleanup.release();
       await archived;
       await expect(
         client.request('terminals.openShell', { sessionId: session.id }),
@@ -453,60 +495,30 @@ describe('worktrees of archived sessions', () => {
     });
 
     it('opens a shell in a worktree under cleanup only after the cleanup ended', async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      let asked = false;
-      await restartDaemon(() => {}, {
-        processFolders: async () => {
-          asked = true;
-          await gate;
-          return [];
-        },
-      });
+      const cleanup = await holdCleanup();
       const created = sessionWorktree('shell0m0');
       const archivedSession = await client.request('sessions.create', { cwd: created.path });
       const other = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
       const archived = daemon.sessions.archive(archivedSession.id, 'archive');
-      await waitFor(() => asked);
-      let settled = false;
+      await cleanup.started;
       const shell = daemon.sessions.openShell(other.id);
-      void shell.then(
-        () => (settled = true),
-        () => (settled = true),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      expect(settled).toBe(false);
-      release();
+      await cleanup.releaseWhenBlocked(shell);
       await archived;
       expect(existsSync(created.path)).toBe(true);
       expect(await shell).toMatchObject({ kind: 'shell', cwd: created.path, alive: true });
     });
 
-    /** Restarts the daemon with a cleanup that waits for `release` before it reads processes. */
-    const holdCleanup = async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      let asked = false;
-      await restartDaemon(() => {}, {
-        processFolders: async () => {
-          asked = true;
-          await gate;
-          return [];
-        },
-      });
-      return { release, started: () => waitFor(() => asked) };
-    };
-
     it('refuses an external terminal for an archived session, also while its cleanup runs', async () => {
       const cleanup = await holdCleanup();
       await setConfig({ externalTerminal: `sh -c "touch '{dir}/opened'"` });
+      const spawn = vi.spyOn(childProcess, 'spawnDetached');
       const created = sessionWorktree('extern0o');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
       const archived = daemon.sessions.archive(session.id, 'archive');
-      await cleanup.started();
+      await cleanup.started;
       await expect(daemon.sessions.openExternal(session.id)).rejects.toThrow(
         'the session is archived',
       );
@@ -515,7 +527,7 @@ describe('worktrees of archived sessions', () => {
       await expect(
         client.request('terminals.openExternal', { sessionId: session.id }),
       ).rejects.toMatchObject({ code: 'invalid' });
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(spawn).not.toHaveBeenCalled();
       expect(existsSync(join(created.path, 'opened'))).toBe(false);
     });
 
@@ -527,16 +539,9 @@ describe('worktrees of archived sessions', () => {
       const other = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
       const archived = daemon.sessions.archive(archivedSession.id, 'archive');
-      await cleanup.started();
-      let settled = false;
+      await cleanup.started;
       const opened = daemon.sessions.openExternal(other.id);
-      void opened.then(
-        () => (settled = true),
-        () => (settled = true),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      expect(settled).toBe(false);
-      cleanup.release();
+      await cleanup.releaseWhenBlocked(opened);
       await archived;
       await opened;
       await waitFor(() => existsSync(join(created.path, 'opened')));
@@ -545,12 +550,13 @@ describe('worktrees of archived sessions', () => {
     it('refuses the editor for an archived session, also while its cleanup runs', async () => {
       const cleanup = await holdCleanup();
       await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
+      const spawn = vi.spyOn(childProcess, 'spawnDetached');
       const created = sessionWorktree('editor0q');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
       const archived = daemon.sessions.archive(session.id, 'archive');
-      await cleanup.started();
+      await cleanup.started;
       await expect(daemon.sessions.openInEditor(session.id)).rejects.toThrow(
         'the session is archived',
       );
@@ -559,7 +565,7 @@ describe('worktrees of archived sessions', () => {
       await expect(
         client.request('sessions.openInEditor', { sessionId: session.id }),
       ).rejects.toMatchObject({ code: 'invalid' });
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(spawn).not.toHaveBeenCalled();
       expect(existsSync(join(created.path, 'edited'))).toBe(false);
     });
 
@@ -571,16 +577,9 @@ describe('worktrees of archived sessions', () => {
       const other = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
       const archived = daemon.sessions.archive(archivedSession.id, 'archive');
-      await cleanup.started();
-      let settled = false;
+      await cleanup.started;
       const opened = daemon.sessions.openInEditor(other.id);
-      void opened.then(
-        () => (settled = true),
-        () => (settled = true),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      expect(settled).toBe(false);
-      cleanup.release();
+      await cleanup.releaseWhenBlocked(opened);
       await archived;
       await opened;
       await waitFor(() => existsSync(join(created.path, 'edited')));
@@ -594,16 +593,9 @@ describe('worktrees of archived sessions', () => {
       await daemon.sessions.stop(other.id);
       daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
       const archived = daemon.sessions.archive(archivedSession.id, 'archive');
-      await cleanup.started();
-      let settled = false;
+      await cleanup.started;
       const reopened = daemon.sessions.reopen(other.id);
-      void reopened.then(
-        () => (settled = true),
-        () => (settled = true),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      expect(settled).toBe(false);
-      cleanup.release();
+      await cleanup.releaseWhenBlocked(reopened);
       await archived;
       expect(await reopened).toMatchObject({ id: other.id, cwd: created.path });
     });
@@ -623,19 +615,8 @@ describe('worktrees of archived sessions', () => {
       daemon.store.updateSession(session.id, { createdWorktree: created });
       if (holdsWork) writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
       const archived = daemon.sessions.archive(session.id, 'archive');
-      await cleanup.started();
-      return { created, other, archived, release: cleanup.release };
-    };
-
-    /** Whether `promise` settles within 200 ms. */
-    const settlesSoon = async (promise: Promise<unknown>) => {
-      let settled = false;
-      void promise.then(
-        () => (settled = true),
-        () => (settled = true),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      return settled;
+      await cleanup.started;
+      return { created, other, archived, ...cleanup };
     };
 
     it.each([true, false])(
@@ -647,12 +628,17 @@ describe('worktrees of archived sessions', () => {
           worktrees: { startSessionsInWorktree: true, path, copyFiles: [], repositories: {} },
         });
         const ready = gate();
+        const registered = vi.fn();
         const create = sessionWorktrees.createSessionWorktree;
         const spy = vi
           .spyOn(sessionWorktrees, 'createSessionWorktree')
           .mockImplementationOnce((options) =>
             create({
               ...options,
+              recordRegistration(registration) {
+                registered();
+                options.recordRegistration!(registration);
+              },
               reservePath(destination) {
                 const reservation = options.reservePath!(destination);
                 ready.release();
@@ -662,8 +648,8 @@ describe('worktrees of archived sessions', () => {
           );
         const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: other.id });
         try {
-          await Promise.race([ready.held, start]);
-          expect(await settlesSoon(start)).toBe(false);
+          await expectBlocked(start, ready.held);
+          expect(registered).not.toHaveBeenCalled();
           expect(existsSync(path)).toBe(false);
           // The fake process scan finds no processes even while Windows holds the folder open.
           await waitFor(() => !isHeldOpen(created.path));
@@ -675,8 +661,10 @@ describe('worktrees of archived sessions', () => {
         if (kept) {
           expect((await start).cwd).toBe(path);
           expect(readFileSync(join(created.path, 'draft.txt'), 'utf8')).toBe('draft\n');
+          expect(registered).toHaveBeenCalled();
         } else {
           await expect(start).rejects.toMatchObject({ code: 'worktree_failed' });
+          expect(registered).not.toHaveBeenCalled();
           expect(existsSync(created.path)).toBe(false);
         }
       },
@@ -703,7 +691,7 @@ describe('worktrees of archived sessions', () => {
       });
       const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: caller.id });
       try {
-        await ready.held;
+        await expectBlocked(start, ready.held);
         await daemon.sessions.archive(owner.id, 'archive');
         expect(existsSync(join(created.path, '.git'))).toBe(true);
         expect(branchExists(created.branch)).toBe(true);
@@ -722,15 +710,15 @@ describe('worktrees of archived sessions', () => {
       daemon.store.updateSession(owner.id, { createdWorktree: created });
       await daemon.sessions.stop(owner.id);
       const caller = await daemon.sessions.create({ cwd: repo });
+      const archived = daemon.sessions.archive(owner.id, 'archive');
+      await cleanup.started;
       const start = daemon.sessions.create(
         { cwd: created.path, warnIfWorktreeInUse: true },
         'agent',
         { siblingOf: caller.id },
       );
-      const archived = daemon.sessions.archive(owner.id, 'archive');
       try {
-        await cleanup.started();
-        expect(await settlesSoon(start)).toBe(false);
+        await expectBlocked(start, cleanup.waiting);
         daemon.store.updateSession(caller.id, { workspaces: [created.path] });
       } finally {
         cleanup.release();
@@ -742,14 +730,13 @@ describe('worktrees of archived sessions', () => {
     });
 
     it('fails a workspace declaration that waited for a cleanup that removed the folder', async () => {
-      const { created, other, archived, release } = await heldArchive('declare0', false);
+      const { created, other, archived, releaseWhenBlocked } = await heldArchive('declare0', false);
       const declared = client.request('mcp.call', {
         caller: { sessionEnv: other.id, parentPid: 0 },
         tool: 'declare_workspace',
         args: { path: created.path },
       });
-      expect(await settlesSoon(declared)).toBe(false);
-      release();
+      await releaseWhenBlocked(declared);
       await archived;
       await expect(declared).rejects.toMatchObject({
         code: 'invalid',
@@ -759,14 +746,13 @@ describe('worktrees of archived sessions', () => {
     });
 
     it('records a workspace declaration that waited for a cleanup that kept the folder', async () => {
-      const { created, other, archived, release } = await heldArchive('declare1', true);
+      const { created, other, archived, releaseWhenBlocked } = await heldArchive('declare1', true);
       const declared = client.request('mcp.call', {
         caller: { sessionEnv: other.id, parentPid: 0 },
         tool: 'declare_workspace',
         args: { path: created.path },
       });
-      expect(await settlesSoon(declared)).toBe(false);
-      release();
+      await releaseWhenBlocked(declared);
       await archived;
       expect(await declared).toEqual({ text: `Recorded ${created.path}.` });
       expect(daemon.sessions.get(other.id).workspaces).toContain(created.path);
@@ -774,15 +760,14 @@ describe('worktrees of archived sessions', () => {
 
     it('fails a file editor that waited for a cleanup that removed its folder', async () => {
       await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
-      const { created, other, archived, release } = await heldArchive('files0t0', false);
+      const { created, other, archived, releaseWhenBlocked } = await heldArchive('files0t0', false);
       const opened = client.request('files.openInEditor', {
         sessionId: other.id,
         root: created.path,
         path: 'restore.go',
         line: 1,
       });
-      expect(await settlesSoon(opened)).toBe(false);
-      release();
+      await releaseWhenBlocked(opened);
       await archived;
       await expect(opened).rejects.toMatchObject({
         code: 'invalid',
@@ -792,13 +777,16 @@ describe('worktrees of archived sessions', () => {
 
     it('opens a worktree in the editor only after a cleanup that kept it', async () => {
       await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
-      const { created, other, archived, release } = await heldArchive('trees0u0', false, true);
+      const { created, other, archived, releaseWhenBlocked } = await heldArchive(
+        'trees0u0',
+        false,
+        true,
+      );
       const opened = client.request('worktrees.openInEditor', {
         sessionId: other.id,
         path: created.path,
       });
-      expect(await settlesSoon(opened)).toBe(false);
-      release();
+      await releaseWhenBlocked(opened);
       await archived;
       await opened;
       await waitFor(() => existsSync(join(created.path, 'edited')));
@@ -806,7 +794,7 @@ describe('worktrees of archived sessions', () => {
 
     it('fails a worktree editor that waited for a cleanup that removed the worktree', async () => {
       await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
-      const { created, other, archived, release } = await heldArchive('trees1v0', false);
+      const { created, other, archived, releaseWhenBlocked } = await heldArchive('trees1v0', false);
       // The marker says that the other session made the worktree, so its Worktrees tab
       // lists it, but the other session does not work in it.
       writeFileSync(join(repo, '.git', 'worktrees', 'trees1v0', MARKER_FILE), `${other.id}\n`);
@@ -814,8 +802,7 @@ describe('worktrees of archived sessions', () => {
         sessionId: other.id,
         path: created.path,
       });
-      expect(await settlesSoon(opened)).toBe(false);
-      release();
+      await releaseWhenBlocked(opened);
       await archived;
       await expect(opened).rejects.toMatchObject({
         code: 'invalid',
@@ -887,15 +874,20 @@ describe('worktrees of archived sessions', () => {
       const session = await client.request('sessions.create', { cwd: repo });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       const other = await client.request('sessions.create', { cwd: repo });
+      const exited = gate();
       const stopped = gate();
       const waitForExit = daemon.host.waitForExit.bind(daemon.host);
       vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeoutMs) => {
         await waitForExit(id, timeoutMs);
+        exited.release();
         await stopped.held;
       });
       const archived = daemon.sessions.archive(session.id, 'archive');
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      stopped.release();
+      try {
+        await expectBlocked(archived, exited.held);
+      } finally {
+        stopped.release();
+      }
       const declared = daemon.mcp.call(
         { sessionEnv: other.id, parentPid: 0 },
         'declare_workspace',

@@ -1284,6 +1284,14 @@ export interface ReviewView {
    * daemon leaves it out.
    */
   discards?: true;
+  /** True when the daemon takes `settle` in `reviews.reply`. An older daemon leaves it out. */
+  settlesReplies?: true;
+  /**
+   * True when the daemon can save a changed proposal and leave it a proposal, with `proposed` in
+   * `reviews.updateComment` and `reviews.setOverall`. An older daemon leaves it out, and puts the
+   * text into the review.
+   */
+  savesSuggestions?: true;
   /** The newest request for comments of the review session, or null when none is open or answered. */
   suggestions: SuggestionRequest | null;
   /** The pull request on the code host, outside its files. An older daemon leaves it out. */
@@ -1397,6 +1405,8 @@ export interface ReviewConcern {
   suggestedReply?: string;
   /** Who settled it, for a settled concern. */
   settledBy?: 'you' | 'agent';
+  /** The owner has to decide on it once the author is done. An older daemon leaves it out. */
+  held?: true;
 }
 
 /** The commit of a fix, or its lines on the new side of the diff at the pinned head. */
@@ -1476,8 +1486,8 @@ export interface ReviewOverall {
   /** The text from before the agent updated it after a discussion, with its author. */
   previous?: { body: string; by: 'you' | 'agent' };
   /**
-   * True while the text is a proposal that the owner discussed and did not decide on. It does not
-   * go out before the owner saves it.
+   * True while the text is a proposal that the owner discussed or changed, and did not decide on.
+   * It does not go out before the owner adds it to the review.
    */
   proposed?: true;
   /** The verdict that the review session proposed with the text, or null. */

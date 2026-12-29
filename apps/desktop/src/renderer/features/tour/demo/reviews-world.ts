@@ -179,7 +179,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({ comments: [...gift.comments, added] });
       return added;
     },
-    'reviews.updateComment': ({ id, action, body }) => {
+    'reviews.updateComment': ({ id, action, body, proposed }) => {
       const comment = gift.comments.find((each) => each.id === id)!;
       if (action === 'delete') {
         change({ comments: gift.comments.filter((each) => each !== comment) });
@@ -188,7 +188,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       if (action === 'reject') before.set(id, comment.state);
       const state = {
         accept: 'draft',
-        edit: 'draft',
+        edit: proposed ? comment.state : 'draft',
         reject: 'rejected',
         undo: before.get(id) ?? 'proposed',
         restore: comment.state,
@@ -210,7 +210,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       );
       return true;
     },
-    'reviews.setOverall': ({ body }) => {
+    'reviews.setOverall': ({ body, proposed }) => {
       change({
         overall: {
           body,
@@ -219,6 +219,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
           at: Date.now(),
           head: gift.head,
           base: gift.base,
+          ...(proposed ? { proposed } : {}),
         },
         proposedReview: null,
       });
@@ -233,11 +234,11 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({ overall: null, proposedReview: null, comments: [], suggestions: null });
       return null;
     },
-    'reviews.reply': ({ target, body }) => {
+    'reviews.reply': ({ target, body, settle }) => {
       const added = hostComment(body);
       if (target.kind === 'thread')
         change({
-          concerns: concernsWith(target.threadId, 'waiting'),
+          concerns: concernsWith(target.threadId, settle ? 'settled' : 'waiting'),
           hostThreads: gift.hostThreads.map((thread) =>
             thread.id === target.threadId
               ? { ...thread, comments: [...thread.comments, added] }

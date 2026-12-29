@@ -34,6 +34,8 @@ export interface Heard {
   review: string | null;
   /** The threads of the owner that someone answered or resolved, by id. */
   threads: Record<string, ThreadState>;
+  /** The ids of the concerns that someone answered or resolved after the owner last wrote in them. */
+  answered?: string[];
   /** The key of what the owner wrote in each concern, by the id of the concern. */
   own: Record<string, string>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
@@ -70,6 +72,8 @@ export interface ConcernAssessment extends ThreadState {
   suggestedReply?: string;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
+  /** Someone answered or resolved it then. That comment can be gone now. */
+  answered?: boolean;
   /** The key of what the owner wrote in it, as the agent knew it. */
   own: string | null;
   /** `Following.code` then. */
@@ -264,6 +268,12 @@ export function isRewritten(before: string | null, now: string | null): boolean 
   return (now?.split(' ') ?? []).some((key) => (known.get(keyedComment(key)) ?? key) !== key);
 }
 
+/** The ids of the comments in `now` that are not in `before`. Each is an `ownKey`. */
+export function addedIn(before: string | null, now: string | null): string[] {
+  const known = new Set(before?.split(' ').map(keyedComment));
+  return (now?.split(' ') ?? []).map(keyedComment).filter((id) => !known.has(id));
+}
+
 /** Whether a comment of `before` is not in `now` any more. Each is a list of `commentKey`. */
 export function hasLost(before: string[], now: string[]): boolean {
   const ids = new Set(now.map(keyedComment));
@@ -292,6 +302,15 @@ export function wholeKey(
   return marked ? `${marked.id}@${textId(marked.body)}` : null;
 }
 
+/** When each comment on the whole pull request was made, by its id. */
+export const commentTimes = ({
+  hostData: { comments, reviews, sentReviews },
+}: Pick<ReviewRecord, 'hostData'>) =>
+  new Map([
+    ...comments.map(({ id, createdAt }) => [id, createdAt] as const),
+    ...[...reviews, ...sentReviews].map(({ id, submittedAt }) => [id, submittedAt] as const),
+  ]);
+
 /** The key of what the owner wrote about a point, and what belongs to it since. */
 export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostData'>) {
   const { since } = point;
@@ -306,7 +325,13 @@ export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostDa
     wholeKey(point, review),
     ...since.flatMap((match) => (match.kind === 'comment' ? (byOwner.get(match.id) ?? []) : [])),
   ];
-  return { own: keys.filter((key) => key !== null).join(' ') || null, after: since.slice(at + 1) };
+  const times = commentTimes(review);
+  const askedAt = times.get(point.commentId) ?? 0;
+  // The agent can match a comment from before the request, which is no answer to it.
+  const after = since
+    .slice(at + 1)
+    .filter((match) => match.kind === 'commit' || (times.get(match.id) ?? askedAt) >= askedAt);
+  return { own: keys.filter((key) => key !== null).join(' ') || null, after };
 }
 
 /** Whether the author edited or deleted a comment of `known`, as `commentKey`, about a point. */
@@ -443,37 +468,93 @@ export function awaitsRequest(
     : awaitsAgent(following, now);
 }
 
+/** When the author last said that the work is ready for another look, or 0. */
+export function saidReadyAt(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'hostThreads' | 'following'>,
+  now: number,
+): number {
+  const { author, hostData, hostThreads, following } = review;
+  const { assessment } = following;
+  const wrote = [
+    ...hostData.reviews.map((each) => ({ ...each, times: [each.submittedAt] })),
+    ...[...hostData.comments, ...hostThreads.flatMap(published)].map((each) => ({
+      ...each,
+      times: [shownAt(each), each.editedAt ?? 0],
+    })),
+  ].filter((each) => each.author.login === author);
+  const said = assessment?.authorDone
+    ? wrote.flatMap(({ times }) => times).filter((time) => time <= assessment.at)
+    : [];
+  const requested = awaitsRequest(review, now) ? null : requestedAt(review);
+  return Math.max(requested ?? 0, hostData.readyAt ?? 0, ...said);
+}
+
+/** When the owner `viewer` asked for more in the resolved `thread`, as `mark` says, or null. */
+export function askedMoreAt(
+  thread: HostReviewThread,
+  mark: ConcernMark | undefined,
+  viewer: string,
+): number | null {
+  const { own } = aroundLastOwn(thread, viewer);
+  return own && thread.resolved && mark?.group === 'waiting' && mark.resolved ? shownAt(own) : null;
+}
+
+/**
+ * Whether the author said since the last review that the work is ready, or there was no review yet.
+ * The owner can have asked for more after that. A review request that a reminder answered or can
+ * answer does not count.
+ */
+export function saysReady(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'reviewedHead'>,
+  now: number,
+): boolean {
+  const { following, hostData } = review;
+  if (review.reviewedHead === null && following.approvals.length === 0) return true;
+  if (openRequest(review) !== null && !awaitsRequest(review, now)) return true;
+  return (hostData.readyAt ?? 0) > lastReviewAt(review) || !!following.assessment?.authorDone;
+}
+
 /**
  * Whether the author finished the work on the owner's concerns, `threads` and `points`. A commit
- * alone does not say so, and neither does a review request that a reminder answered or can answer.
+ * alone does not say so, and neither does what they said before the owner asked for more.
  */
 export function authorDone(
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'concernMarks' | 'reviewedHead'>,
+  review: Pick<
+    ReviewRecord,
+    'author' | 'hostData' | 'hostThreads' | 'following' | 'concernMarks' | 'reviewedHead'
+  >,
   { threads, points }: { threads: HostReviewThread[]; points: Point[] },
   now: number,
 ): boolean {
   const { following, concernMarks, hostData } = review;
-  const { viewer, readyAt } = hostData;
-  // The author has nothing to work on before the first review.
-  if (review.reviewedHead === null && following.approvals.length === 0) return true;
-  if (openRequest(review) !== null && !awaitsRequest(review, now)) return true;
-  if ((readyAt ?? 0) > lastReviewAt(review) || following.assessment?.authorDone) return true;
-  if (viewer === null || now - following.headAt < QUIET_MS) return false;
+  const { viewer } = hostData;
+  const isReady = saysReady(review, now);
+  if (viewer === null) return isReady;
   const byAuthor = new Set(authorComments(review).map(({ id }) => id));
   const settled = (id: string, isCurrent: (found: ConcernAssessment) => boolean) => {
     const found = following.concerns[id];
     return found?.decision === 'settled' && isCurrent(found);
   };
+  const isHandled = (thread: HostReviewThread) => {
+    const mark = concernMarks[thread.id];
+    const asksMore = mark?.group === 'waiting' && mark.resolved;
+    return (
+      (thread.resolved && !asksMore) ||
+      (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
+      settled(thread.id, (found) => isAbout(found, thread, viewer)) ||
+      isAnswered(thread, viewer)
+    );
+  };
+  if (isReady) {
+    const readyAt = saidReadyAt(review, now);
+    return threads.every((thread) => {
+      const askedAt = askedMoreAt(thread, concernMarks[thread.id], viewer);
+      return askedAt === null || readyAt > askedAt || isHandled(thread);
+    });
+  }
   return (
-    threads.every((thread) => {
-      const mark = concernMarks[thread.id];
-      return (
-        thread.resolved ||
-        (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
-        settled(thread.id, (found) => isAbout(found, thread, viewer)) ||
-        isAnswered(thread, viewer)
-      );
-    }) &&
+    now - following.headAt >= QUIET_MS &&
+    threads.every(isHandled) &&
     points.every((point) => {
       const { after } = aroundLastOwnIn(point, review);
       const mark = concernMarks[point.id];

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -11,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   defaultConfig,
   PROJECT_CHANGED_NOTE,
@@ -37,7 +38,13 @@ import { ProjectService } from '../projects/project-service.ts';
 import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
 import { NOT_FOLLOWED } from '../review-sessions/following.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
-import { CHILD_REPORT_RULE, SKILL_MARKDOWN } from './skill.ts';
+import {
+  CHILD_REPORT_RULE,
+  INDEPENDENT_RULE,
+  PARENT_WORK_RULE,
+  SESSION_MESSAGE_RULE,
+  SKILL_MARKDOWN,
+} from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
@@ -1041,44 +1048,23 @@ describe('guidance on session worktrees', () => {
   });
 });
 
-describe('McpTools spawn_sibling_session', () => {
-  const caller = { sessionEnv: 'caller', parentPid: 0 };
-  const args = { cwd: '.', prompt: 'Write the guide' };
-
-  it('teaches agents how to place work that belongs to the parent or to neither task', () => {
-    for (const text of [SKILL_MARKDOWN, toolDescriptions.spawn_sibling_session]) {
+describe('McpTools spawn_independent_session', () => {
+  it('teaches agents that an independent session reports only to the owner', () => {
+    for (const text of [SKILL_MARKDOWN, toolDescriptions.spawn_independent_session]) {
       expect(text).toContain('spawn_session');
-      expect(text).toContain('parent');
-      expect(text).toContain('root');
-      expect(text).toContain('independent');
+      expect(text).toContain(INDEPENDENT_RULE);
     }
-    expect(SKILL_MARKDOWN).toContain('spawn_sibling_session');
+    expect(SKILL_MARKDOWN).toContain('spawn_independent_session');
   });
 
-  it.each([undefined, 'child'])(
-    'requires an explicit valid placement, got %s',
-    async (placement) => {
-      const { store, tools } = setup();
-      store.insertSession(sessionRecord({ id: 'caller' }));
-      await expect(
-        tools.call(caller, 'spawn_sibling_session', { ...args, placement }),
-      ).rejects.toThrow(/placement/);
-      expect(store.listSessions()).toHaveLength(1);
-    },
-  );
-
-  it.each([null, 'ended', 'archived'] as const)(
-    'refuses parent placement when the parent is %s',
-    async (state) => {
-      const { store, tools } = setup();
-      if (state) store.insertSession(sessionRecord({ id: 'parent', state }));
-      store.insertSession(sessionRecord({ id: 'caller', parentId: state ? 'parent' : null }));
-      await expect(
-        tools.call(caller, 'spawn_sibling_session', { ...args, placement: 'parent' }),
-      ).rejects.toThrow(/parent.*root/);
-      expect(store.listSessions()).toHaveLength(state ? 2 : 1);
-    },
-  );
+  it('sends agents to their parent with other work of its task, not to a new session', () => {
+    for (const text of [
+      SKILL_MARKDOWN,
+      toolDescriptions.spawn_session,
+      toolDescriptions.spawn_independent_session,
+    ])
+      expect(text).toContain(PARENT_WORK_RULE);
+  });
 });
 
 describe('McpTools send_to_session', () => {
@@ -1297,6 +1283,11 @@ it('tells agents to leave a session idle after questions or exploration alone', 
       'If you only answered a question, investigated a problem or suggested next steps, use waiting_for "nothing" for Idle.',
     );
   }
+});
+
+it('tells every agent to message other sessions only through sessionhub', () => {
+  for (const guidance of [SKILL_MARKDOWN, serverInstructions])
+    expect(guidance).toContain(SESSION_MESSAGE_RULE);
 });
 
 it('tells a child to ask the owner itself and to message its parent only when that matters', () => {
@@ -2255,10 +2246,41 @@ describe('end_turn done', () => {
 
   it('checks many folders of a session and names only the dirty one', manyGitCommands, async () => {
     const { store, tools } = setup();
-    const folders = Array.from({ length: 20 }, () => repo());
+    const folders = Array.from({ length: 20 }, folder);
+    const cwd = folders[0]!;
+    const workspaces = folders.slice(1);
+    execFileSync('git', ['init', '-q', '--template='], { cwd });
+    for (const dir of workspaces) cpSync(join(cwd, '.git'), join(dir, '.git'), { recursive: true });
     writeFileSync(join(folders[13]!, 'dirty.txt'), 'x\n');
-    store.insertSession(sessionRecord({ id: 'a', cwd: folders[0]!, workspaces: folders.slice(1) }));
+    store.insertSession(sessionRecord({ id: 'a', cwd, workspaces }));
+
+    // All twenty repositories have no commits. Done still reads each HEAD and working tree.
+    const commits = vi.spyOn(tools['changes'], 'committedWork').mockResolvedValue('no-head');
+    let active = 0;
+    let peak = 0;
+    const read = gitModule.gitRecords;
+    const indexes = vi.spyOn(gitModule, 'gitRecords').mockImplementation(async (...args) => {
+      active++;
+      peak = Math.max(peak, active);
+      try {
+        return await read(...args);
+      } finally {
+        active--;
+      }
+    });
+    const status = vi.spyOn(gitModule, 'uncommittedFilesOrFail');
+    onTestFinished(() => {
+      commits.mockRestore();
+      indexes.mockRestore();
+      status.mockRestore();
+    });
     const refused = await tools.call(caller, 'end_turn', report).catch((e: Error) => e.message);
+    const expected = folders.toSorted();
+    expect(indexes.mock.calls.map(([dir]) => dir).sort()).toEqual(expected);
+    expect(peak).toBeLessThanOrEqual(8);
+    expect(status.mock.calls.map(([dir]) => dir).sort()).toEqual(expected);
+    expect(folders.filter((dir) => refused.includes(dir))).toEqual([folders[13]]);
+    expect(refused).toContain(`${folders[13]} has 1 uncommitted file`);
     expect(refused).toContain(`refers_to "${folders[13]}"`);
     expect(refused.match(/refers_to/g)).toHaveLength(1);
   });

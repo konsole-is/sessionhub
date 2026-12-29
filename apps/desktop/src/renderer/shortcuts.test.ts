@@ -4,6 +4,7 @@ import {
   appShortcut as appShortcutWith,
   focusKey as focusKeyWith,
   isTextField,
+  needsYouStep,
   shellTabStep,
   stepSession,
 } from './shortcuts.ts';
@@ -268,6 +269,39 @@ describe('shellTabStep', () => {
       shellTabStep(key({ code: 'PageDown', ctrlKey: true, isComposing: true }), map),
     ).toBeNull();
     expect(shellTabStep(key({ code: 'PageUp', ctrlKey: true, inTextField: true }), map)).toBeNull();
+  });
+});
+
+describe('needsYouStep', () => {
+  const map = buildShortcutMap({}, 'other');
+  const next = key({ code: 'KeyJ', ctrlKey: true, altKey: true });
+  const previous = { ...next, shiftKey: true };
+
+  it('steps forward on Ctrl+Alt+J and back with Shift', () => {
+    expect(needsYouStep(next, map, false)).toBe(1);
+    expect(needsYouStep(previous, map, false)).toBe(-1);
+  });
+
+  it('steps back without Shift during a switch when the key of the configuration has Shift', () => {
+    const configured = buildShortcutMap({ nextNeedsYou: 'Alt+Shift+N' }, 'other');
+    expect(
+      needsYouStep(key({ code: 'KeyN', altKey: true, shiftKey: true }), configured, false),
+    ).toBe(1);
+    expect(needsYouStep(key({ code: 'KeyN', altKey: true }), configured, true)).toBe(-1);
+    expect(needsYouStep(key({ code: 'KeyN', altKey: true }), configured, false)).toBeNull();
+  });
+
+  it('leaves the key back to the action that has it, except during a switch', () => {
+    const configured = buildShortcutMap({ rename: 'Ctrl+Alt+Shift+J' }, 'other');
+    expect(needsYouStep(previous, configured, false)).toBeNull();
+    expect(needsYouStep(previous, configured, true)).toBe(-1);
+  });
+
+  it('is no step for another key, a composing key, a key in a text field, or when it is off', () => {
+    expect(needsYouStep(key({ code: 'KeyJ', ctrlKey: true }), map, true)).toBeNull();
+    expect(needsYouStep({ ...next, isComposing: true }, map, false)).toBeNull();
+    expect(needsYouStep({ ...next, inTextField: true }, map, false)).toBeNull();
+    expect(needsYouStep(next, buildShortcutMap({ nextNeedsYou: null }, 'other'), false)).toBeNull();
   });
 });
 

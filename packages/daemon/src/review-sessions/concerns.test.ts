@@ -266,6 +266,25 @@ describe('the concerns of a review session', manyGitCommands, () => {
     expect((await view()).concerns).toMatchObject([{ group: 'waiting' }]);
   });
 
+  it('is settled by a reply that settles it, without a change of the thread on the host', async () => {
+    const reply = () =>
+      env.client.request('reviews.reply', {
+        sessionId: session.id,
+        target: { kind: 'thread', threadId: 'T1' },
+        body: 'This is fine for me.',
+        settle: true,
+      });
+    vi.spyOn(env.host, 'reply').mockRejectedValueOnce(new Error('No permission'));
+    await expect(reply()).rejects.toThrow('No permission');
+    expect((await view()).concerns).toMatchObject([{ group: 'needs_you' }]);
+    await reply();
+    expect(await view()).toMatchObject({
+      settlesReplies: true,
+      concerns: [{ group: 'settled', settledBy: 'you' }],
+      hostThreads: [{ resolved: false }, {}],
+    });
+  });
+
   it('refuses a thread that the review does not have, and a concern of someone else', async () => {
     await expect(resolve(true, 'T9')).rejects.toMatchObject({ code: 'invalid' });
     await expect(settle(true, 'T2')).rejects.toMatchObject({ code: 'invalid' });

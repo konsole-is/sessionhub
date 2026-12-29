@@ -1,5 +1,6 @@
 import type { Project, Session } from '@sessionhub/protocol';
 import { awaitsClear, isLive } from '../../../shared/session-state.ts';
+import { needsYou } from '../../components/sessionState.ts';
 
 export { awaitsClear };
 
@@ -155,4 +156,15 @@ export function navigationOrder(
     ...rowsOf(grouped.active),
     ...grouped.reviews.filter(isLive).map((session) => session.id),
   ];
+}
+
+/**
+ * The sessions that need the owner, in the order of the sidebar. It holds the sessions of a
+ * folded project and the ended reviews too, which `navigationOrder` can leave out.
+ */
+export function needsYouOrder(grouped: GroupedSessions): string[] {
+  const groups = [...grouped.projects.flatMap((group) => group.active), ...grouped.active];
+  return [...groups.flatMap(({ session, children }) => [session, ...children]), ...grouped.reviews]
+    .filter(needsYou)
+    .map((session) => session.id);
 }

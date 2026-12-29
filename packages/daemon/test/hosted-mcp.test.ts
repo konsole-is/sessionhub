@@ -19,11 +19,12 @@ import type { RpcClient } from '@sessionhub/protocol';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { parse, stringify } from 'smol-toml';
 import { slashed } from '../../../test/platform.ts';
+import { timeouts, waitTimeout } from '../../../test/timeouts.ts';
 import { prepareMcpLaunch } from '../src/agents/mcp-launch.ts';
 import { Daemon } from '../src/daemon.ts';
 import { installCodex } from '../src/install/codex-install.ts';
 import { fakeAgentCommand, testDaemonPaths } from './helpers.ts';
-import { waitFor, waitForAgentArgs } from './review-daemon.ts';
+import { waitFor, waitForAgentArgs, waitForAgentOutput } from './review-daemon.ts';
 
 let home: string;
 let paths: ReturnType<typeof testDaemonPaths>;
@@ -141,9 +142,17 @@ it('retries an unavailable Git Bash marker and refuses a different job', () => {
   }
 });
 
+async function spawnedTerminal(id: string) {
+  await waitFor(
+    () => envs.has(daemon.sessions.agentTerminal(id)?.id ?? ''),
+    undefined,
+    () => 'the agent terminal to spawn',
+  );
+  return daemon.sessions.agentTerminal(id)!;
+}
+
 async function launched(id: string) {
-  await waitFor(() => envs.has(daemon.sessions.agentTerminal(id)?.id ?? ''));
-  const terminal = daemon.sessions.agentTerminal(id)!;
+  const terminal = await spawnedTerminal(id);
   const args = await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
   const file = join(home, id + '.token');
   const token = existsSync(file) ? readFileSync(file, 'utf8') || undefined : undefined;
@@ -531,16 +540,38 @@ it.each([
   ['codex', 'export http_proxy=http://sensitive.example'],
   ['codex', 'rm -- CONFIG_FILE'],
   ['claude', 'export HTTPS_PROXY=http://sensitive.example'],
-])('respects %s shell startup with %s', async (agent, profile) => {
-  await withProfile(profile);
-  const session = await rpc.request('sessions.create', { agent, cwd: home, prompt: 'Build this.' });
-  const { token, args, terminal } = await launched(session.id);
-  expect(token).toBeUndefined();
-  expect(args).not.toContain('--mcp-config');
-  expect(args).not.toContain('-c');
-  expect(args.join(' ')).toContain('Build this.');
-  expect(daemon.host.buffer(terminal.id)).not.toContain('sensitive.example');
-});
+])(
+  'respects %s shell startup with %s',
+  // Allow the daemon restart and the shell to finish before Vitest cancels the launch wait.
+  { timeout: timeouts.testTimeout ?? 2 * waitTimeout },
+  async (agent, profile) => {
+    await withProfile(profile);
+    // Record exactly what the shell passed, without starting Node or printing the credential.
+    writeFileSync(
+      join(home, agent),
+      `#!/bin/sh
+umask 077
+printf '%s\\000' "\${SESSIONHUB_MCP_TOKEN:+present}" "$@" > "$SESSIONHUB_SESSION.launch" || exit 1
+echo 'launch recorded'
+`,
+    );
+    const session = await rpc.request('sessions.create', {
+      agent,
+      cwd: home,
+      prompt: 'Build this.',
+    });
+    const terminal = await spawnedTerminal(session.id);
+    await waitForAgentOutput(() => daemon.host.buffer(terminal.id), 'launch recorded');
+    const record = readFileSync(join(home, session.id + '.launch'), 'utf8');
+    const [credential, ...args] = record.split('\0').slice(0, -1);
+    expect(credential).toBe('');
+    expect(args).not.toContain('--mcp-config');
+    expect(args).not.toContain('-c');
+    expect(args.join(' ')).toContain('Build this.');
+    expect(record).not.toContain('sensitive.example');
+    expect(daemon.host.buffer(terminal.id)).not.toContain('sensitive.example');
+  },
+);
 
 it.runIf(process.platform !== 'win32').each([
   ['function', 'codex() { CODEX_HOME="$HOME/other" "$HOME/codex" --custom "$@"; }'],
