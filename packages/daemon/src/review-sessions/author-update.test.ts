@@ -214,6 +214,18 @@ describe('an update for the author', manyGitCommands, () => {
     });
   });
 
+  it('can say only that nothing waits for the author', async () => {
+    await assess({
+      concerns: [decide('T_2', { decision: 'ask_owner', note: 'It differs.' })],
+      outcome: 'ask_owner',
+    });
+    await ask();
+    const { decisions } = (await view()).update!.draft!;
+    await expect(post()).rejects.toMatchObject({ code: 'invalid' });
+    await post({ decisions: true });
+    expect(posted().map(({ body }) => body)).toEqual([decisions]);
+  });
+
   it('asks nothing when the agent does not run or no concern is open', async () => {
     message.mockReturnValue(false);
     expect(await ask()).toBe(false);
@@ -237,6 +249,48 @@ describe('an update for the author', manyGitCommands, () => {
     expect(update).toMatchObject({ draft: null, sent: ['IC_9'] });
     expect(unreadComments).toEqual([]);
     expect(sends()).toHaveLength(sent);
+  });
+
+  it('knows that comment also after the owner discarded or replaced the draft', async () => {
+    vi.spyOn(world.env.host, 'addComment').mockRejectedValue(new Error(MAY_HAVE_PUBLISHED_TEXT));
+    const bodies: string[] = [];
+    for (const missing of ['A test.', 'A test for the queue.']) {
+      await ask();
+      await write({ id: 'T_2', missing });
+      bodies.push((await view()).update!.draft!.body);
+      await expect(post()).rejects.toThrow();
+      if (bodies.length === 1)
+        await world.env.client.request('reviews.discardUpdate', { sessionId: sessionId() });
+    }
+    await ask();
+    const onGitHub = bodies.map((body, index) => comment(`IC_${index}`, 'owner', body));
+    const { update, unreadComments } = await poll(threads, onHost(...onGitHub));
+    expect(update).toMatchObject({ draft: { state: 'asked' }, sent: ['IC_0', 'IC_1'] });
+    expect(unreadComments).toEqual([]);
+    // Nothing is left of the text that went out.
+    world.env.daemon.reviewSessions.turnEnded(sessionId(), false);
+    expect((await view()).update!.draft).toBeNull();
+  });
+
+  it('keeps a request that the owner makes while the draft goes out', async () => {
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    let arrive = (_id: string) => {};
+    const adds = vi
+      .spyOn(world.env.host, 'addComment')
+      .mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    const posting = post();
+    await vi.waitFor(() => expect(adds).toHaveBeenCalled());
+    vi.spyOn(world.env.daemon.sessions, 'refreshAgents').mockResolvedValue(undefined as never);
+    const asking = world.env.daemon.reviewSessions.askUpdate(sessionId());
+    await new Promise((resolve) => setImmediate(resolve));
+    arrive('IC_9');
+    await Promise.all([posting, asking]);
+    await write({ id: 'T_2', missing: 'It does not run.' });
+    expect((await view()).update).toMatchObject({
+      draft: { state: 'ready', body: expect.stringContaining('It does not run.') },
+      sent: ['IC_9'],
+    });
   });
 
   it('reaches the agent with an answer of the author, which can be about a thread', async () => {
@@ -275,11 +329,31 @@ describe('an update for the author', manyGitCommands, () => {
     expect(await groupAfter([first!, replied])).toBe('waiting');
   });
 
+  it('remembers such an answer when the agent does not name it again', async () => {
+    const answer = comment('IC_a', world.author, 'The queue is gone, so no test.');
+    await poll(threads, onHost(answer));
+    const asks = { decision: 'ask_owner' as const, note: 'Look.' };
+    await assess({ concerns: [decide('T_2', { ...asks, answers: ['IC_a'] })] });
+    const more = onHost(answer, comment('IC_b', world.author, 'I also renamed a file.'));
+    await poll(threads, more);
+    expect(sends().at(-1)).toMatch(/T_2 .*IC_a/);
+    await assess({ concerns: [decide('T_2', asks)] });
+    const { concerns } = await poll(threads, more);
+    expect(concerns!.find(({ id }) => id === 'T_2')).toMatchObject({ group: 'needs_you' });
+  });
+
   it('stands out while the author handled only some concerns since the last one', async () => {
     expect((await view()).update).toMatchObject({ suggested: true });
     await ask();
     await write({ id: 'T_2', missing: 'A test.' });
     await post();
+    expect((await view()).update).toMatchObject({ suggested: false });
+  });
+
+  it('does not stand out when the author answered the rest on the pull request', async () => {
+    await poll(threads, onHost(comment('IC_a', world.author, 'The test follows tomorrow.')));
+    const waits = { decision: 'waiting' as const, note: 'It follows.', answers: ['IC_a'] };
+    await assess({ concerns: [decide('T_2', waits)] });
     expect((await view()).update).toMatchObject({ suggested: false });
   });
 });

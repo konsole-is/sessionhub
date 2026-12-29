@@ -600,7 +600,8 @@ export interface Methods {
   /**
    * Posts `body` as an update on the pull request at once, and removes the draft. `draft` is the
    * `at` of the draft that the owner saw: with another one, it posts nothing and fails with the
-   * code `outdated`. `decisions` adds the line of the draft about what waits for the owner.
+   * code `outdated`. `decisions` adds the line of the draft about what waits for the owner. Only
+   * with that line can `body` be empty.
    */
   'reviews.postUpdate': {
     params: { sessionId: string; draft: number; body: string; decisions: boolean };

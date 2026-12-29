@@ -37,12 +37,14 @@ function UpdateDraft({ draft, canAsk }: { draft: Draft; canAsk: boolean }) {
   const again = useAskUpdate();
   const [editing, setEditing] = useState(false);
   const [decisions, setDecisions] = useState(true);
+  const line = draft.decisions?.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replaceAll('`', '');
+  const canPost = !!(draft.body || line);
   const post = (body: string) =>
     request('reviews.postUpdate', {
       sessionId,
       draft: draft.at,
       body,
-      decisions: decisions && draft.decisions !== null,
+      decisions: !!line && (decisions || !draft.body),
     });
   const run = (block: Element, send: () => Promise<unknown>) => {
     if (action.busy) return;
@@ -77,7 +79,8 @@ function UpdateDraft({ draft, canAsk }: { draft: Draft; canAsk: boolean }) {
       ) : (
         <Markdown breaks text={draft.body} />
       )}
-      {draft.body && draft.decisions && (
+      {!draft.body && line && <p>{line}</p>}
+      {draft.body && line && (
         <label className={styles.updateLine}>
           <input
             type="checkbox"
@@ -85,30 +88,30 @@ function UpdateDraft({ draft, canAsk }: { draft: Draft; canAsk: boolean }) {
             checked={decisions}
             onChange={({ target }) => setDecisions(target.checked)}
           />
-          <span>{draft.decisions.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replaceAll('`', '')}</span>
+          <span>{line}</span>
         </label>
       )}
       {!editing && (
         <div className={styles.updateActions}>
+          {canPost && (
+            <Button
+              size="sm"
+              variant="primary"
+              aria-disabled={action.busy}
+              onClick={({ currentTarget }) => run(currentTarget, () => post(draft.body))}
+            >
+              Post on GitHub
+            </Button>
+          )}
           {draft.body && (
-            <>
-              <Button
-                size="sm"
-                variant="primary"
-                aria-disabled={action.busy}
-                onClick={({ currentTarget }) => run(currentTarget, () => post(draft.body))}
-              >
-                Post on GitHub
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-disabled={action.busy}
-                onClick={() => !action.busy && setEditing(true)}
-              >
-                Edit first
-              </Button>
-            </>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-disabled={action.busy}
+              onClick={() => !action.busy && setEditing(true)}
+            >
+              Edit first
+            </Button>
           )}
           <Button
             size="sm"
@@ -116,7 +119,7 @@ function UpdateDraft({ draft, canAsk }: { draft: Draft; canAsk: boolean }) {
             aria-disabled={action.busy}
             onClick={({ currentTarget }) => run(currentTarget, discard)}
           >
-            {draft.body ? 'Discard' : 'Close'}
+            {canPost ? 'Discard' : 'Close'}
           </Button>
         </div>
       )}

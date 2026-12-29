@@ -10,7 +10,7 @@ import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import type { Moment } from './approval.ts';
 import { concernsOf, concernThreads } from './concerns.ts';
-import type { Following } from './following.ts';
+import type { Following, SentUpdate } from './following.ts';
 import { openPoints } from './points.ts';
 import { untouched } from './reminder.ts';
 import { heardOf } from './review-events.ts';
@@ -128,27 +128,50 @@ export function publicUpdate(review: ReviewRecord, moment: Moment): ReviewUpdate
 
 /** `draft` after the agent stopped to work on it: the text from before the request, or null. */
 export const unanswered = (draft: Following['update']): Following['update'] =>
-  draft?.state !== 'asked' ? draft : draft.body ? { ...draft, state: 'ready' } : null;
+  draft?.state !== 'asked'
+    ? draft
+    : draft.body || draft.decisions
+      ? { ...draft, state: 'ready' }
+      : null;
 
 const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
 
-/** `following` with the update that the host took, when its answer to sessionhub got lost. */
-export function withFoundUpdate(
-  following: Following,
-  { viewer, comments }: Pick<ReviewHostData, 'viewer' | 'comments'>,
-): Following {
-  const sent = following.update?.sent;
-  if (!sent) return following;
-  const found = comments.find(
-    ({ id, author, body }) =>
-      author.login === viewer && !sent.known.includes(id) && plain(body) === plain(sent.body),
-  );
-  return found ? withUpdate(following, found.id) : following;
+/** `following` with `sent` on its way. The same text can be on its way from an earlier try. */
+export function withSent(following: Following, sent: SentUpdate): Following {
+  const { sentUpdates } = following;
+  const known = sentUpdates.find(({ body }) => body === sent.body)?.known ?? sent.known;
+  const others = sentUpdates.filter(({ body }) => body !== sent.body);
+  return { ...following, sentUpdates: [...others, { ...sent, known }] };
 }
 
-/** `following` after the update went out as the comment `id`. */
-export const withUpdate = (following: Following, id: string): Following => ({
-  ...following,
-  update: null,
-  updates: [...new Set([...following.updates, id])],
-});
+/** `following` with the updates that the host took, when its answer to sessionhub got lost. */
+export const withFoundUpdates = (
+  following: Following,
+  { viewer, comments }: Pick<ReviewHostData, 'viewer' | 'comments'>,
+): Following =>
+  following.sentUpdates.reduce((now, sent) => {
+    const found = comments.find(
+      ({ id, author, body }) =>
+        author.login === viewer &&
+        !sent.known.includes(id) &&
+        !now.updates.includes(id) &&
+        plain(body) === plain(sent.body),
+    );
+    return found ? withUpdate(now, sent, found.id) : now;
+  }, following);
+
+/** `following` after `sent` went out as the comment `id`. A draft from after it stays. */
+export function withUpdate(following: Following, sent: SentUpdate, id: string): Following {
+  const { update, updates, sentUpdates } = following;
+  const isAskedAgain = update?.state === 'asked' && update.at !== sent.draft;
+  return {
+    ...following,
+    update: isAskedAgain
+      ? { ...update, body: '', decisions: null }
+      : update?.at === sent.draft
+        ? null
+        : update,
+    sentUpdates: sentUpdates.filter(({ body }) => body !== sent.body),
+    updates: [...new Set([...updates, id])],
+  };
+}

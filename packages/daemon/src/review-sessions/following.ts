@@ -72,6 +72,11 @@ export interface ConcernAssessment extends ThreadState {
   suggestedReply?: string;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
+  /**
+   * The ids of the comments of the author on the whole pull request that answered this thread
+   * after the last comment of the owner in it.
+   */
+  answers?: string[];
   /** Someone answered or resolved it then. That comment can be gone now. */
   answered?: boolean;
   /** The key of what the owner wrote in it, as the agent knew it. */
@@ -136,8 +141,15 @@ export interface UpdateDraft {
   basis: string;
   /** `updateBasis` when the owner asked for the text that the agent works on. */
   askedBasis?: string;
-  /** The text on its way to the host, and the ids of the comments that were there before it. */
-  sent?: { body: string; known: string[] };
+}
+
+/** An update that sessionhub sent, until it knows its comment. */
+export interface SentUpdate {
+  /** The `at` of its draft. */
+  draft: number;
+  body: string;
+  /** The ids of the comments that were there before it. */
+  known: string[];
 }
 
 /** What sessionhub keeps to follow a pull request after the owner's review. */
@@ -155,6 +167,8 @@ export interface Following {
   /** How often the host refused the reminder after the request of `requestAt`. */
   reminderRefused: { requestAt: number; tries: number } | null;
   update: UpdateDraft | null;
+  /** The updates on their way to the host, and the ones for which its answer got lost. */
+  sentUpdates: SentUpdate[];
   /** The ids of the comments that went out as an update, oldest first. */
   updates: string[];
   /** Null until the agent heard of the pull request after the first review. */
@@ -195,6 +209,7 @@ export const NOT_FOLLOWED: Following = {
   reminders: [],
   reminderRefused: null,
   update: null,
+  sentUpdates: [],
   updates: [],
   heard: null,
   owedSince: null,
@@ -333,6 +348,18 @@ export const commentTimes = ({
     ...comments.map(({ id, createdAt }) => [id, createdAt] as const),
     ...[...reviews, ...sentReviews].map(({ id, submittedAt }) => [id, submittedAt] as const),
   ]);
+
+/** The comments `ids` on the whole pull request that came after the owner last wrote in `thread`. */
+export function laterAnswers(
+  review: Pick<ReviewRecord, 'hostData'>,
+  thread: HostReviewThread,
+  ids: string[],
+): string[] {
+  const { own } = aroundLastOwn(thread, review.hostData.viewer!);
+  const times = commentTimes(review);
+  const since = own ? shownAt(own) : 0;
+  return ids.filter((id) => (times.get(id) ?? 0) > since);
+}
 
 /** The key of what the owner wrote about a point, and what belongs to it since. */
 export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostData'>) {

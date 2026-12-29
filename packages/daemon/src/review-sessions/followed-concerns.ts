@@ -1,7 +1,13 @@
 import type { FollowedConcern, HostReviewThread } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { concernThreads } from './concerns.ts';
-import { published, stateOfThread, type Point, type ThreadState } from './following.ts';
+import {
+  laterAnswers,
+  published,
+  stateOfThread,
+  type Point,
+  type ThreadState,
+} from './following.ts';
 import { hasQuote, matchesNow, openPoints, stateOfPoint } from './points.ts';
 
 /** A concern as the agent hears of it: a thread of the owner or a point of a comment. */
@@ -41,7 +47,7 @@ export function followed(
   { id, place, thread, point }: OpenConcern,
   review: ReviewRecord,
 ): FollowedConcern {
-  const { viewer } = review.hostData;
+  const { viewer, comments: onPullRequest, reviews } = review.hostData;
   const nameOf = (login: string) => (login === viewer ? `${login} (the owner)` : login);
   const earlier = review.following.concerns[id]?.decision.replace('_', ' ') ?? null;
   if (point) {
@@ -50,9 +56,10 @@ export function followed(
     const known = since.map((match) =>
       match.kind === 'commit' ? match.oid.slice(0, 7) : match.id,
     );
-    const { comments, reviews } = review.hostData;
     const talk = since.flatMap((match) =>
-      match.kind === 'comment' ? [...comments, ...reviews].filter(({ id }) => id === match.id) : [],
+      match.kind === 'comment'
+        ? [...onPullRequest, ...reviews].filter(({ id }) => id === match.id)
+        : [],
     );
     return {
       id,
@@ -75,12 +82,17 @@ export function followed(
   }
   const comments = published(thread!).filter(({ author }) => !author.bot);
   const { resolved, resolvedBy } = thread!;
+  const answers = laterAnswers(review, thread!, review.following.concerns[id]?.answers ?? []);
+  const talk = [...onPullRequest, ...reviews].filter((each) => answers.includes(each.id));
   return {
     id,
     place,
-    state: resolved ? `resolved${resolvedBy ? ` by ${resolvedBy}` : ''}` : 'not resolved',
+    state: [
+      resolved ? `resolved${resolvedBy ? ` by ${resolvedBy}` : ''}` : 'not resolved',
+      ...(answers.length > 0 ? [`answered on the pull request in ${answers.join(', ')}`] : []),
+    ].join(' · '),
     earlier,
-    comments: comments.map(({ author, body }) => ({
+    comments: [...comments, ...talk].map(({ author, body }) => ({
       author: nameOf(author.login),
       body,
     })),

@@ -25,13 +25,12 @@ import { answeredConcerns, concernsOf, concernThreads, isChangedSince } from './
 import {
   ASSESS_MS,
   authorComments,
-  aroundLastOwn,
   byOthers,
   commentKey,
-  commentTimes,
   isFollowed,
   isOvertaken,
   keyedComment,
+  laterAnswers,
   NO_ANSWER,
   sameState,
   type Following,
@@ -39,7 +38,7 @@ import {
   type ThreadState,
 } from './following.ts';
 import { allConcerns, followed, placeOf, type OpenConcern } from './followed-concerns.ts';
-import { commentAlert, newComments, shownAt } from './new-comments.ts';
+import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
 import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
 import {
@@ -335,13 +334,20 @@ export class ReviewFollower {
           author_asks,
           fix,
           suggested_reply,
+          answers: named,
         } = decisions.get(concern.id)!;
+        // An answer to a thread can be a comment on the whole pull request.
+        const earlier = following.concerns[concern.id]?.answers ?? [];
+        const answers = concern.thread
+          ? laterAnswers(review, concern.thread, [...new Set([...earlier, ...named])])
+          : [];
         concerns[concern.id] = {
           decision,
           note,
           authorAsks: author_asks,
           ...(fix ? { fix: concernFix(fix) } : {}),
           ...(suggested_reply ? { suggestedReply: suggested_reply } : {}),
+          ...(answers.length > 0 ? { answers } : {}),
           // The agent did not see what anyone wrote after the message.
           ...toldState(concern),
           own: heard.own[concern.id] ?? null,
@@ -379,14 +385,7 @@ export class ReviewFollower {
         handled: [...new Set([...following.handled, ...covered])],
       };
       const answered = answeredConcerns({ ...review, following: next });
-      // An answer to a thread can be a comment on the whole pull request.
-      const times = commentTimes(review);
-      for (const { id, thread } of decided) {
-        if (!thread) continue;
-        const { own } = aroundLastOwn(thread, review.hostData.viewer!);
-        const isLater = (answer: string) => (times.get(answer) ?? 0) > (own ? shownAt(own) : 0);
-        if (decisions.get(id)!.answers.some(isLater)) answered.add(id);
-      }
+      for (const { id } of decided) if (concerns[id]!.answers) answered.add(id);
       // Someone can delete an answer after the message.
       for (const id of heard.answered ?? []) answered.add(id);
       for (const { id } of decided) concerns[id] = { ...concerns[id]!, answered: answered.has(id) };

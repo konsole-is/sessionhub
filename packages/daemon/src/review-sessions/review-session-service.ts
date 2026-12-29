@@ -73,6 +73,7 @@ import {
   publicUpdate,
   unanswered,
   updateBasis,
+  withSent,
   withUpdate,
   type UpdateEntry,
 } from './author-update.ts';
@@ -1589,13 +1590,17 @@ export class ReviewSessionService {
   /** Asks the review session for an update for the author, as `reviews.askUpdate` says. */
   async askUpdate(sessionId: string): Promise<ResultOf<'reviews.askUpdate'>> {
     await this.sessions.refreshAgents();
+    return this.inTurn(sessionId, async () => this.askUpdateNow(sessionId));
+  }
+
+  private askUpdateNow(sessionId: string): boolean {
     const review = this.reviewOf(sessionId);
     const { author, owner } = concernsForUpdate(review, this.momentOf(sessionId));
     if (review.endedAt !== null || author.length + owner.length === 0)
       throw new RpcError('No concern is open.', 'invalid');
     if (author.length === 0) {
       this.openUpdate(review);
-      await this.writeUpdate(sessionId, []);
+      this.writeUpdateNow(sessionId, []);
       return true;
     }
     const waiting = new Set(author.map(({ id }) => id));
@@ -1635,16 +1640,20 @@ export class ReviewSessionService {
   /** Stores what the agent wrote for the update that the owner asked for, and answers the agent. */
   writeUpdate(sessionId: string, entries: UpdateEntry[]): Promise<string> {
     return this.inTurn(sessionId, async () => {
-      const review = this.store.review(sessionId);
-      if (!review) throw new RpcError('This tool works only in a review session.', 'invalid');
-      const { update } = review.following;
-      if (update?.state !== 'asked')
-        throw new RpcError('The owner did not ask for an update.', 'invalid');
-      const draft = draftOf(review, this.momentOf(sessionId), entries);
-      const basis = update.askedBasis ?? update.basis;
-      this.storeUpdate(sessionId, { ...update, ...draft, basis, state: 'ready' });
+      this.writeUpdateNow(sessionId, entries);
       return 'The owner has the draft. They edit it and post it, or not.';
     });
+  }
+
+  private writeUpdateNow(sessionId: string, entries: UpdateEntry[]): void {
+    const review = this.store.review(sessionId);
+    if (!review) throw new RpcError('This tool works only in a review session.', 'invalid');
+    const { update } = review.following;
+    if (update?.state !== 'asked')
+      throw new RpcError('The owner did not ask for an update.', 'invalid');
+    const draft = draftOf(review, this.momentOf(sessionId), entries);
+    const basis = update.askedBasis ?? update.basis;
+    this.storeUpdate(sessionId, { ...update, ...draft, basis, state: 'ready' });
   }
 
   /** Posts an update on the pull request, as `reviews.postUpdate` says. */
@@ -1660,7 +1669,7 @@ export class ReviewSessionService {
       if (draft?.state !== 'ready' || draft.at !== shown)
         throw new RpcError('The draft changed since you read it.', 'outdated');
       const line = decisions ? draft.decisions : null;
-      const text = checkedBody(line ? `${checkedBody(body).trimEnd()}\n\n${line}` : body);
+      const text = checkedBody(line ? [body.trimEnd(), line].filter(Boolean).join('\n\n') : body);
       const ref = this.hosts.parseUrl(url);
       const host = ref ? this.hosts.get(ref) : null;
       if (!ref || !host)
@@ -1668,7 +1677,8 @@ export class ReviewSessionService {
       const item = { ...ref, kind: 'pr' } as const;
       const known = hostData.comments.map(({ id }) => id);
       // A read can find the comment before the host answers.
-      this.storeUpdate(sessionId, { ...draft, sent: { body: text, known } });
+      const update = { draft: draft.at, body: text, known };
+      this.store.updateReview(sessionId, { following: withSent(following, update) });
       try {
         const { id, sent } = await this.postOnce(
           JSON.stringify([sessionId, 'update', text]),
@@ -1687,7 +1697,7 @@ export class ReviewSessionService {
         };
         this.store.updateReview(sessionId, {
           hostData: { ...now.hostData, comments: withComment(now.hostData.comments, comment) },
-          following: withUpdate(now.following, id),
+          following: withUpdate(now.following, update, id),
         });
       } finally {
         this.countWrite(sessionId);

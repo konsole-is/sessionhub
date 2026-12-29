@@ -166,6 +166,21 @@ describe('an update for the author', () => {
     expect(request).toHaveBeenCalledWith('reviews.discardUpdate', { sessionId: 's1' });
   });
 
+  it('can tell the author that only the owner has something to do', async () => {
+    const decisions = 'I still have to decide about [`a.ts`, line 4](https://host/1).';
+    const { user, request } = await show(withUpdate({ draft: draft({ body: '', decisions }) }));
+    expect(screen.getByText('I still have to decide about a.ts, line 4.')).toBeVisible();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    noButton('Edit first');
+    await user.click(button('Post on GitHub'));
+    expect(request).toHaveBeenCalledWith('reviews.postUpdate', {
+      sessionId: 's1',
+      draft: 7,
+      body: '',
+      decisions: true,
+    });
+  });
+
   it('is no comment to make a concern of', async () => {
     const comments = [hostComment({ id: 'IC_1', author: owner, body: 'Still open: the test.' })];
     const host = { ...withUpdate().host!, comments };

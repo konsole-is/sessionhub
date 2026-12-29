@@ -7,6 +7,7 @@ import {
   isAnswered,
   isReminded,
   lastReviewAt,
+  laterAnswers,
   ownKey,
   requestedAt,
   type Reminder,
@@ -29,6 +30,7 @@ export function untouched(review: ReviewRecord, moment: Moment): OpenPoint[] {
     if (thread) {
       if (thread.resolved || isAnswered(thread, viewer) || ownKey(thread, viewer) !== found.own)
         return [];
+      if (laterAnswers(review, thread, found.answers ?? []).length > 0) return [];
       const [first] = thread.comments;
       const { path, startLine, line } = thread;
       return [{ path, from: startLine, to: line, words: first!.body, url: first!.url ?? null }];
