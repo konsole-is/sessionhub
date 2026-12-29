@@ -823,7 +823,7 @@ describe('following a pull request after the review of the owner', manyGitComman
     it('stays when the owner opens it again while the agent reads the edited comment without it', async () => {
       const { first, id } = await withPoint();
       const settle = (settled: boolean) =>
-        env.client.request('reviews.settle', { sessionId: session.id, id, settled });
+        world.env.client.request('reviews.settle', { sessionId: world.session.id, id, settled });
       await settle(true);
       await poll([], withComments({ ...first, body: `${BODY} Thanks.` }));
       await settle(false);
