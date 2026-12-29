@@ -597,12 +597,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           Object.assign(launch, { stateFile });
           vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
           vi.spyOn(host, 'interactivePid').mockReturnValue(launcher.pid);
-          readProcesses.mockResolvedValue([
-            { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' },
-            launcher,
-            { pid: 20, ppid: launcher.pid, pgid: 20, tpgid: 20, name: 'claude' },
-          ]);
         }
+        const rows = await readProcesses();
+        readProcesses.mockResolvedValue([
+          rows[0]!,
+          ...(shell === 'Git Bash' ? [launcher] : []),
+          { ...rows[1]!, ppid: host.interactivePid(), name: 'run-agent' },
+          rows[2]!,
+        ]);
         expect(await sessionService.sendPrompt('A', 'Finish', true)).toBe(true);
         host.group = 30;
         readProcesses.mockResolvedValue([
@@ -618,6 +620,25 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    },
+  );
+
+  it.each(['aider; launch-next', 'run-agent; cat'])(
+    'refuses a saved prompt when only the configured agent matches a live process (%s)',
+    async (command) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'codex' });
+      runWrapper('A', 'codex');
+      sessionService.launchOf('A')!.command = command;
+      vi.spyOn(host, 'foreground').mockReturnValue('codex');
+      const rows = await readProcesses();
+      readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([]);
     },
   );
 

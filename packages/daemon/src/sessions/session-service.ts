@@ -358,12 +358,7 @@ function otherProfileCommand(
   if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
   if (live.some((name) => programs.includes(name))) return true;
   if (live.length === 1 && shellProgram.test(live[0]!)) return true;
-  if (
-    targets.length > 1 &&
-    (!live.includes(agent) || targets.slice(1).some((name) => shellProgram.test(name)))
-  )
-    return undefined;
-  return false;
+  return targets.length > 1 ? undefined : false;
 }
 
 interface JobCheck {
