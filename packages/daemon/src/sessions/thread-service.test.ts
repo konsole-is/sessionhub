@@ -79,6 +79,10 @@ class FakeHost extends EventEmitter {
     if (this.alive.has(id)) this.exit(id);
   }
 
+  async killAll(): Promise<void> {
+    for (const id of this.alive) this.kill(id);
+  }
+
   async waitForExit(): Promise<void> {}
 
   write(id: string, data: string): void {
@@ -376,6 +380,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       }
     },
   );
+
+  it('refuses Archive but still shuts down when the process reader throws', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    readProcesses.mockRejectedValue(new Error('process scan failed'));
+    await expect.soft(sessionService.archive('A', 'archive')).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(host.isAlive('term-A')).toBe(true);
+    sessionService.beginStop();
+    await sessionService.shutdownTerminals();
+    expect(host.isAlive('term-A')).toBe(false);
+  });
 
   it('keeps the worktree when an earlier scan sees Gemini but Archive sees no job', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);

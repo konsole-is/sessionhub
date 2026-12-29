@@ -1486,7 +1486,7 @@ export class SessionService {
       else if (this.host.isAlive(terminal.id)) identified = false;
     }
     if (!jobs.length) return identified;
-    const snapshot = await this.readProcesses(true);
+    const snapshot = await this.readProcesses(true).catch(() => []);
     for (const { terminal, pid } of jobs) {
       const rows = this.terminalRows(terminal, pid, snapshot);
       const { blocked } = this.checkGeminiJob(terminal.sessionId, rows, pid);
