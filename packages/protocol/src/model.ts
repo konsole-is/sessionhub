@@ -523,6 +523,8 @@ export interface HostReview {
   submittedAt: number;
   /** The commit that the review was made at, or null when the host does not say. Missing in older stored data. */
   commitOid?: string | null;
+  /** How many comments on lines it has, with replies. Missing in older stored data. */
+  commentCount?: number;
 }
 
 /** A review thread on lines of a file of a pull request. */

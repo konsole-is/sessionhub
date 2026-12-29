@@ -216,9 +216,13 @@ describe('an approval that has no answer of the host', () => {
     expect(approvalsAfter([open], [written])).toEqual([]);
   });
 
-  it('leaves an approval with a text to the owner, who wrote it', () => {
+  it('leaves an approval with a text or with comments to the owner, who wrote it', () => {
     const written = sent(30, { state: 'approved', body: 'Nice work.' });
-    expect(approvalsAfter([open], [written])).toEqual([]);
+    const commented = sent(31, { state: 'approved', commentCount: 1 });
+    const dismissed = sent(32, { state: 'dismissed', commentCount: 2 });
+    expect(approvalsAfter([open], [written, commented, dismissed])).toEqual([]);
+    const empty = sent(33, { state: 'approved', commentCount: 0 });
+    expect(approvalsAfter([open], [commented, empty])).toEqual([{ ...open, reviewId: 'R33' }]);
   });
 
   it('did not go out when the host lists none', () => {

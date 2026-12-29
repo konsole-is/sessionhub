@@ -77,7 +77,7 @@ export function stateOf(node: StateNode): PullRequestState {
   return node.isDraft ? 'draft' : 'open';
 }
 
-const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields}`;
+const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor comments { totalCount } ${userFields}`;
 const page = 'pageInfo { hasNextPage endCursor }';
 const threadFields = `id isResolved resolvedBy { login } isOutdated path line startLine originalLine originalStartLine diffSide
   comments(first: 50) { ${page} nodes { ${commentFields} state } }
@@ -201,6 +201,7 @@ export interface ReviewNode {
   author: UserNode | null;
   commit?: { oid: string } | null;
   viewerDidAuthor?: boolean;
+  comments?: { totalCount: number };
 }
 
 export interface PullRequestNode {
@@ -394,6 +395,7 @@ const toReview = (review: ReviewNode): HostReview => ({
   body: review.body,
   submittedAt: Date.parse(review.submittedAt ?? review.createdAt),
   commitOid: review.commit?.oid ?? null,
+  ...(review.comments ? { commentCount: review.comments.totalCount } : {}),
 });
 
 function toCheck(node: CheckNode): HostCheck {

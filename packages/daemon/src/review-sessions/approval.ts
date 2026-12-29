@@ -100,10 +100,11 @@ export function approvalsAfter(approvals: Approval[], sentReviews: HostReview[])
   return approvals.flatMap((approval) => {
     if (approval.reviewId !== null) return approval;
     const made = sentReviews.find(
-      ({ id, state, body, commitOid }) =>
-        // A push can dismiss it before this read. A review with a text is one of the owner.
+      ({ id, state, body, commentCount, commitOid }) =>
+        // A push can dismiss it before this read. A review with any text is one of the owner.
         (state === 'approved' || state === 'dismissed') &&
         body.trim() === '' &&
+        !commentCount &&
         commitOid === approval.head &&
         !approval.known.includes(id),
     );
