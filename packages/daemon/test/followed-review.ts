@@ -98,13 +98,14 @@ export function followedReview() {
         reviewThreads: { nodes: threads },
         ...patch,
       }) as PullRequestNode;
-    const { headRefOid, baseRefOid, baseRefName } = node();
+    const { headRefOid, baseRefOid, baseRefName, ownRequest } = node();
     const known = env.host.reviewable.get('acme/widgets#1')!;
     env.host.reviewable.set('acme/widgets#1', {
       ...known,
       headRefOid: headRefOid!,
       baseRefOid: baseRefOid!,
       baseRefName,
+      reviewRequested: !!ownRequest,
     });
     env.host.answer = () => toSnapshot(node(), Date.now());
   };

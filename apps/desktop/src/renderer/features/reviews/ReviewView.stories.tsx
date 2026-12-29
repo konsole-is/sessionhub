@@ -14,6 +14,7 @@ import {
   approval,
   hostComment,
   hostThread,
+  reminder,
   reviewComment,
   reviewPullRequest,
   reviewView,
@@ -151,9 +152,11 @@ export const Reading: Story = {
   },
 };
 
-/** The menu of Submit, with the choice to let the agent approve later. */
+/** The menu of Submit, with the choices for later. */
 export const SubmitMenu: Story = {
-  parameters: { bridge: bridgeFor({ ...full, approval: approval({ waitsOn: 'review' }) }) },
+  parameters: {
+    bridge: bridgeFor({ ...full, approval: approval({ waitsOn: 'review' }), reminder: reminder() }),
+  },
   play: async ({ canvasElement }) => {
     await userEvent.click(
       await within(canvasElement).findByRole('button', { name: 'Submit review…' }),

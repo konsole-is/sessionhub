@@ -261,11 +261,17 @@ describe('when the author is done', () => {
     threads = [other],
   ) => concern(review(threads, { ...waits, ...following }, {}, host), true, now)?.group;
 
-  it('is after the author asked for a review again, and not after someone else did', () => {
-    expect(group({ reviewRequest: { by: 'mona', at: 2 } })).toBe('needs_you');
-    expect(group({ reviewRequest: { by: 'lee', at: 2 } })).toBe('waiting');
+  it('is after the agent went through a new request of the author, and of nobody else', () => {
+    const asks = (by: string, at: number, isHeard = true) => {
+      const host = { reviewRequest: { by, at } };
+      const heard = isHeard ? heardOf(review([other], waits, {}, host)) : null;
+      return group(host, { heard });
+    };
+    expect(asks('mona', 2)).toBe('needs_you');
+    expect(asks('mona', 2, false)).toBe('waiting');
+    expect(asks('lee', 2)).toBe('waiting');
     // It asked for the review that the owner sent.
-    expect(group({ reviewRequest: { by: 'mona', at: 1 } })).toBe('waiting');
+    expect(asks('mona', 1)).toBe('waiting');
   });
 
   it('is after the draft is ready', () => {

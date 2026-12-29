@@ -472,6 +472,11 @@ export class ReviewSessionService {
       unreadComments: unreadComments(review).map(({ id }) => id),
       advice: adviceOf(review, this.momentOf(sessionId)),
       approval: this.approvalOf(review),
+      reminder: {
+        on: review.following.remind ?? false,
+        onSubmit: review.following.remind ?? this.settings().follow.remind,
+        sent: review.following.reminders.flatMap(({ reviewId }) => reviewId ?? []),
+      },
     };
   }
 
@@ -499,6 +504,19 @@ export class ReviewSessionService {
         throw new RpcError(`unknown permission ${String(permission)}`, 'invalid');
       const { following } = this.reviewOf(sessionId);
       this.store.updateReview(sessionId, { following: { ...following, permission } });
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /** Changes whether the author gets reminders, as `reviews.setReminder` says. */
+  setReminder({
+    sessionId,
+    on,
+  }: ParamsOf<'reviews.setReminder'>): Promise<ResultOf<'reviews.setReminder'>> {
+    return this.inTurn(sessionId, async () => {
+      const { following } = this.reviewOf(sessionId);
+      this.store.updateReview(sessionId, { following: { ...following, remind: on === true } });
       this.notifier.changed('reviews', sessionId);
       return null;
     });
@@ -1617,6 +1635,7 @@ export class ReviewSessionService {
     comments,
     undecided = [],
     approveWhenSettled,
+    remindEarly,
   }: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
     const review = this.reviewOf(sessionId);
     // A draft written at an earlier head goes out only at the lines of the same code now.
@@ -1696,6 +1715,7 @@ export class ReviewSessionService {
           reviewedBaseRef: review.baseRefName,
         }),
         permission: afterSubmit(following.permission, approveWhenSettled),
+        remind: remindEarly ?? following.remind,
       },
       pendingReview: false,
       proposedReview: null,

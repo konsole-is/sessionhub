@@ -95,15 +95,27 @@ export interface Assessment {
   at: number;
 }
 
-/** An approval that sessionhub sent, or is about to send, after the assessment of `assessedAt`. */
-export interface Approval {
+/** A review that sessionhub sent for the owner, or is about to send. */
+export interface AutomaticReview {
   /** Null until the host answered. */
   reviewId: string | null;
   head: string;
-  reason: string;
-  assessedAt: number;
   /** The ids of the reviews of the owner before it. */
   known: string[];
+}
+
+/** An approval after the assessment of `assessedAt`. */
+export interface Approval extends AutomaticReview {
+  reason: string;
+  assessedAt: number;
+}
+
+/** A reminder of open concerns, after the assessment of `assessedAt`. */
+export interface Reminder extends AutomaticReview {
+  body: string;
+  /** When the author made the review request that it answers. */
+  requestAt: number;
+  assessedAt: number;
 }
 
 /** What sessionhub keeps to follow a pull request after the owner's review. */
@@ -114,6 +126,12 @@ export interface Following {
   approvals: Approval[];
   /** How often the host refused the approval after the assessment of `assessedAt`. */
   refused: { assessedAt: number; tries: number; error: string } | null;
+  /** Whether the author gets reminders. Null until the owner chose, which is the same as false. */
+  remind: boolean | null;
+  /** Oldest first. */
+  reminders: Reminder[];
+  /** How often the host refused the reminder after the request of `requestAt`. */
+  reminderRefused: { requestAt: number; tries: number } | null;
   /** Null until the agent heard of the pull request after the first review. */
   heard: Heard | null;
   /** Since when something waits for an assessment, or null when nothing does. */
@@ -140,7 +158,7 @@ export interface Following {
   held: Record<string, number>;
   /** The `commentKey` of each comment that an assessment covers. */
   handled: string[];
-  /** What the owner got a notification about, as `Attention.key`. */
+  /** What the owner got a notification about: an `Attention`, a `requestCall` or an approval. */
   notified: string[];
 }
 
@@ -148,6 +166,9 @@ export const NOT_FOLLOWED: Following = {
   permission: null,
   approvals: [],
   refused: null,
+  remind: null,
+  reminders: [],
+  reminderRefused: null,
   heard: null,
   owedSince: null,
   askedAt: null,
@@ -351,9 +372,35 @@ export const isFollowed = ({ reviewedHead, endedAt, following }: ReviewRecord) =
     following.permission === 'without_review' ||
     following.approvals.length > 0);
 
-/** When the owner last submitted a review, or 0. */
-export const lastReviewAt = ({ hostData: { sentReviews } }: Pick<ReviewRecord, 'hostData'>) =>
-  Math.max(0, ...sentReviews.map(({ submittedAt }) => submittedAt));
+/** The reviews of the owner on the host, without the reminders. */
+export const withoutReminders = ({
+  hostData: { sentReviews },
+  following: { reminders },
+}: Pick<ReviewRecord, 'hostData' | 'following'>) =>
+  sentReviews.filter(({ id }) => !reminders.some(({ reviewId }) => reviewId === id));
+
+/** When the owner last submitted a review, or 0. A reminder is none. */
+export const lastReviewAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>) =>
+  Math.max(0, ...withoutReminders(review).map(({ submittedAt }) => submittedAt));
+
+/**
+ * When the author last requested a review after the last one of the owner, or null. A reminder
+ * ends the request on the host, but not here.
+ */
+export function requestedAt(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
+): number | null {
+  const { reviewRequest } = review.hostData;
+  const at = Math.max(
+    reviewRequest?.by === review.author ? reviewRequest.at : 0,
+    review.following.reminders.at(-1)?.requestAt ?? 0,
+  );
+  return at > lastReviewAt(review) ? at : null;
+}
+
+/** Whether a reminder answered the review request of `requestAt`. */
+export const isReminded = ({ following }: Pick<ReviewRecord, 'following'>, requestAt: number) =>
+  following.reminders.some((reminder) => reminder.requestAt === requestAt);
 
 /** Whether an approval of the owner counts on the host. */
 export function approvalCounts({
@@ -371,9 +418,34 @@ export function approvalCounts({
 export const awaitsAgent = ({ owedSince, askedAt }: Following, now: number) =>
   owedSince !== null && now - (askedAt ?? owedSince) < ASSESS_MS;
 
+/** When the author made the review request that no reminder answered, or null. */
+export function openRequest(review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>) {
+  const at = requestedAt(review);
+  return at === null || isReminded(review, at) ? null : at;
+}
+
+/** The entry in `following.notified` for a notification since the request of `requestAt`. */
+export const requestKey = (requestAt: number) => JSON.stringify(['request', requestAt]);
+
+/**
+ * Whether the open request can still lead to a reminder in place of a notification: the owner
+ * did not hear of it, and the agent can still go through it in time.
+ */
+export function awaitsRequest(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
+  now: number,
+): boolean {
+  const { following } = review;
+  const request = openRequest(review);
+  if (request === null || following.notified.includes(requestKey(request))) return false;
+  return following.owedSince === null
+    ? following.heard?.request !== request
+    : awaitsAgent(following, now);
+}
+
 /**
  * Whether the author finished the work on the owner's concerns, `threads` and `points`. A commit
- * alone does not say so.
+ * alone does not say so, and neither does a review request that a reminder answered or can answer.
  */
 export function authorDone(
   review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'concernMarks' | 'reviewedHead'>,
@@ -381,12 +453,11 @@ export function authorDone(
   now: number,
 ): boolean {
   const { following, concernMarks, hostData } = review;
-  const { viewer, reviewRequest, readyAt } = hostData;
+  const { viewer, readyAt } = hostData;
   // The author has nothing to work on before the first review.
   if (review.reviewedHead === null && following.approvals.length === 0) return true;
-  const last = lastReviewAt(review);
-  if (reviewRequest?.by === review.author && reviewRequest.at > last) return true;
-  if ((readyAt ?? 0) > last || following.assessment?.authorDone) return true;
+  if (openRequest(review) !== null && !awaitsRequest(review, now)) return true;
+  if ((readyAt ?? 0) > lastReviewAt(review) || following.assessment?.authorDone) return true;
   if (viewer === null || now - following.headAt < QUIET_MS) return false;
   const byAuthor = new Set(authorComments(review).map(({ id }) => id));
   const settled = (id: string, isCurrent: (found: ConcernAssessment) => boolean) => {

@@ -21,6 +21,7 @@ import {
   attentionAlert,
   attentionOf,
   commentsForOwner,
+  requestCall,
 } from './attention.ts';
 import { concernsOf, concernThreads, isChangedSince } from './concerns.ts';
 import {
@@ -414,7 +415,12 @@ export class ReviewFollower {
       else if (!following.handled.includes(key)) held[key] = following.held[key] ?? now;
     }
     const calls = attentionOf(review, moment);
-    const newCalls = calls.filter(({ key }) => !following.notified.includes(key));
+    const request = requestCall(review, moment);
+    const isNewRequest = request !== null && !following.notified.includes(request.key);
+    const newCalls =
+      isNewRequest && request.isDue
+        ? calls
+        : calls.filter(({ key }) => !following.notified.includes(key));
     const approved = following.approvals.filter(
       ({ reviewId }) => reviewId !== null && !following.notified.includes(reviewId),
     );
@@ -432,8 +438,8 @@ export class ReviewFollower {
           ...following,
           held,
           notified: [
-            ...following.notified,
-            ...newCalls.map(({ key }) => key),
+            ...new Set([...following.notified, ...newCalls.map(({ key }) => key)]),
+            ...(isNewRequest && newCalls.length > 0 ? [request.key] : []),
             ...approved.map(({ reviewId }) => reviewId!),
           ],
         },
