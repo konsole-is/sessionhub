@@ -369,6 +369,8 @@ export class ReviewFollower {
       // An answer to a thread can be a comment on the whole pull request.
       for (const { id, thread } of decided)
         if (thread && decisions.get(id)!.answers.length > 0) answered.add(id);
+      // Someone can delete an answer after the message.
+      for (const id of heard.answered ?? []) answered.add(id);
       for (const { id } of decided) concerns[id] = { ...concerns[id]!, answered: answered.has(id) };
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
       const assessed = new Set(covered.map(keyedComment));

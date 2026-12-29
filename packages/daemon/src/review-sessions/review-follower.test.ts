@@ -1256,6 +1256,33 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect((await poll(deleted)).concerns).toMatchObject([{ group: 'waiting', held: true }]);
     });
 
+    it('leaves the decision with the owner when the answer goes while the agent assesses it', async () => {
+      const [{ comments }] = (await answered()) as [ReturnType<typeof thread>];
+      const open = thread('T_2', [comment('q2', 'owner', 'Rename it.')]);
+      await poll([thread('T_1', comments.nodes), open]);
+      await poll([thread('T_1', [comments.nodes[0]!]), open]);
+      const waiting = decide('T_2', { decision: 'waiting' });
+      const differs = decide('T_1', { decision: 'ask_owner', note: 'It differs.' });
+      await assess({ concerns: [differs, waiting], outcome: 'ask_owner' });
+      expect((await view()).concerns).toMatchObject([
+        { id: 'T_1', group: 'needs_you', checking: true },
+        { id: 'T_2', group: 'waiting' },
+      ]);
+    });
+
+    it('still counts as a decision that waits while the agent checks a push', async () => {
+      const threads = [thread('T_1', [asked()])];
+      await poll(threads);
+      await poll(threads, { headRefOid: world.push({ 'other.txt': 'one\n' }) });
+      setFollowing({ headAt: 0 });
+      await poll(threads);
+      await assess({ concerns: [decide('T_1', { decision: 'ask_owner', note: 'It differs.' })] });
+      const headRefOid = world.push({ 'other.txt': 'two\n' });
+      expect((await poll(threads, { headRefOid })).concerns).toMatchObject([
+        { id: 'T_1', group: 'waiting', held: true, checking: true },
+      ]);
+    });
+
     it('comes once for a decision that the author answered, while another concern has no answer', async () => {
       const threads = await answered();
       const both = [...threads, thread('T_2', [comment('q2', 'owner', 'Rename it.')])];

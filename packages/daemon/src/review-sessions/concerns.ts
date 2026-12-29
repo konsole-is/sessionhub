@@ -118,7 +118,7 @@ function assessedGroup(found: ConcernAssessment, done: boolean): ConcernGroup {
 }
 
 /** Whether the comment `id` was there at the assessment `found`. */
-const knew = (found: ConcernAssessment, id: string) =>
+const knew = (found: ThreadState, id: string) =>
   found.replies.some((key) => keyedComment(key) === id);
 
 /** Whether the owner `viewer` started `thread`, and others can see it. */
@@ -186,7 +186,7 @@ interface Subject {
    * Whether someone answered or resolved it after the last comment of the owner, as `found` knew
    * it. `mark` is the last decision of the owner, also when it is no longer current.
    */
-  isAnswered: (found: ConcernAssessment, mark: ConcernMark | undefined) => boolean;
+  isAnswered: (found: ThreadState, mark: ConcernMark | undefined) => boolean;
   /** The group without an assessment, when the last decision `mark` is no longer current. */
   plain: (mark: ConcernMark | undefined) => ConcernGroup;
 }
@@ -241,6 +241,12 @@ export function answeredConcerns(review: ReviewRecord): Set<string> {
   });
   return new Set(answered.map(({ concern }) => concern.id));
 }
+
+/** The ids of the concerns that someone answered or resolved after the owner last wrote in them. */
+export const answeredNow = (review: ReviewRecord): string[] =>
+  subjectsOf(review, review.hostData.viewer ?? '')
+    .filter(({ concern, state, isAnswered }) => isAnswered(state, review.concernMarks[concern.id]))
+    .map(({ concern }) => concern.id);
 
 /** The threads that the owner started and the points of their comments. */
 export const concernParts = (review: ReviewRecord) => ({
@@ -301,14 +307,20 @@ export function concernsOf(
             following.code !== following.reviewedCode);
     const isDone =
       newer !== undefined && (done || newer.answered || subject.isAnswered(newer, mark));
+    const assessed = newer ? assessedGroup(newer, isDone) : 'waiting';
+    const isHeld =
+      newer?.decision === 'ask_owner' &&
+      newer.own === subject.own &&
+      assessed === 'waiting' &&
+      review.endedAt === null;
+    const held = isHeld ? { held: true as const } : {};
     if (waits && isDue) {
-      const group = newer ? assessedGroup(newer, isDone) : 'waiting';
-      return { ...concern, group: closed && !newer ? 'settled' : group, checking: true };
+      const group = closed && !newer ? 'settled' : assessed;
+      return { ...concern, group, checking: true, ...held };
     }
     if (newer && about(newer)) {
-      const { note, at, fix, suggestedReply, decision } = newer;
-      const group = assessedGroup(newer, isDone);
-      const held = decision === 'ask_owner' && group === 'waiting' && review.endedAt === null;
+      const { note, at, fix, suggestedReply } = newer;
+      const group = assessed;
       return {
         ...concern,
         group,
@@ -317,7 +329,7 @@ export function concernsOf(
         ...(fix ? { fix } : {}),
         ...(suggestedReply && group !== 'settled' ? { suggestedReply } : {}),
         ...(group === 'settled' ? { settledBy: 'agent' } : {}),
-        ...(held ? { held: true as const } : {}),
+        ...held,
       };
     }
     if (decided) return { ...concern, group: decided.group };
