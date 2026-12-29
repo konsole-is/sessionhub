@@ -551,13 +551,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const program = first === 'a profile assignment' ? 'CODEX_HOME=/dir codex' : 'codex';
       sessionService.launchOf('A')!.command =
         first === 'a version check' ? 'node --version && codex' : `${setup} fetch && ${program}`;
+      const pid = first === 'a version check' ? 2_147_483_647 : 15;
       readProcesses.mockResolvedValueOnce([
-        { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
+        { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
         {
-          pid: 15,
+          pid,
           ppid: 10,
-          pgid: 15,
-          tpgid: 15,
+          pgid: pid,
+          tpgid: pid,
           name: first === 'a version check' ? 'node' : 'git',
         },
       ]);
@@ -1744,6 +1745,33 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Next task']]);
   });
 
+  it('lets a standalone Node client receive input after its interpreter version check', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'node');
+    sessionService.launchOf('A')!.command = 'node --version && ./agent';
+    const child = spawn(process.execPath, ['-e', 'console.log(1);process.stdin.resume()']);
+    try {
+      await once(child.stdout, 'data');
+      const pid = child.pid!;
+      host.group = pid;
+      vi.spyOn(host, 'foreground').mockReturnValue('node');
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+        { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'node' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    } finally {
+      child.stdin.end();
+      await once(child, 'exit');
+    }
+  });
+
   it('does not let a status probe authorize the last program in a profile', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
       [{ id: 'A' }],
@@ -1770,6 +1798,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'builtin command -v agy && codex',
     'command -pv agy && codex',
     'command -p -V agy && codex',
+    'command agy models >/dev/null 2>&1 && codex',
+    "bash -c 'agy mcp list' >/dev/null && codex",
     'command codex --version && codex',
     'builtin command -p -- codex --help && codex',
     'node --version && codex',

@@ -286,17 +286,24 @@ function programName(path: string): string {
 
 const shellProgram = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
 
-function otherProfileCommand(command: string, names: (string | null | undefined)[], agent: string) {
+function otherProfileCommand(
+  command: string,
+  names: (string | null | undefined)[],
+  agent: string,
+  job?: ForegroundJob,
+) {
   const commands = profileCommands(command);
   if (commands.length < 2) return false;
   const checks = new Set<string>();
   const programs = commands.flatMap(({ words }) => {
-    const index = words.findIndex(
+    let index = words.findIndex(
       (word) => !word.includes('=') && word !== 'exec' && programName(word) !== 'env',
     );
     const line = words.map(shellQuote).join(' ');
     const codex = codexCommand(line);
     if (codex.lookupOnly) return [];
+    if (words[index] === 'command')
+      index = words.findIndex((word, position) => position > index && !word.startsWith('-'));
     const client = codex.matches ? codex : claudeCommand(line);
     const executable = codex.matches
       ? 'codex'
@@ -316,11 +323,6 @@ function otherProfileCommand(command: string, names: (string | null | undefined)
       (isAgyExecutableName(executable) && (isAgyCheck(words, index + 1) || !isAgyCommand(command)))
     )
       return [];
-    if (executable === 'command') {
-      return [
-        programName(words.slice(index + 1).find((word) => !word.startsWith('-')) ?? executable),
-      ];
-    }
     return [executable];
   });
   const setup = [
@@ -348,7 +350,15 @@ function otherProfileCommand(command: string, names: (string | null | undefined)
   const live = names.flatMap((name) => (name ? [programName(name)] : []));
   if (live.some((name) => target !== name && targets.includes(name))) return true;
   if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
-  if (live.some((name) => programs.includes(name) || checks.has(name))) return true;
+  if (live.some((name) => programs.includes(name))) return true;
+  if (
+    live.some((name) => checks.has(name)) &&
+    (!job ||
+      [...job.members.values()].some(
+        (row) => row.name && checks.has(row.name) && isProfileCheck(row.pid) !== false,
+      ))
+  )
+    return true;
   if (live.length === 1 && shellProgram.test(live[0]!)) return true;
   if (
     targets.length > 1 &&
@@ -3179,7 +3189,7 @@ export class SessionService {
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
         const loneShell = names.length === 1 && shellProgram.test(job.name ?? '');
-        const other = otherProfileCommand(launch.command, names, agent);
+        const other = otherProfileCommand(launch.command, names, agent, current);
         if (launch.firstKeys) check.recipients = current.members;
         if (loneShell || setup || starting || (other ?? forPrompt)) {
           check.blocked = true;

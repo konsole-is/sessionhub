@@ -16,15 +16,16 @@ function processArgs(pid: number) {
   if (argv.pop() === '') return argv;
 }
 
-/** True for a live --version or --help check. False if the arguments are unreadable. */
-export function isProfileCheck(pid: number): boolean {
+/** True for a live --version or --help check. Undefined if the arguments are unreadable. */
+export function isProfileCheck(pid: number): boolean | undefined {
   try {
     const argv = processArgs(pid);
-    if (!argv || argv.includes('--')) return false;
+    if (!argv?.[0]) return;
+    if (argv.includes('--')) return false;
     const option = argv.at(-1);
     return option === '--version' || option === '--help';
   } catch {
-    return false;
+    return;
   }
 }
 

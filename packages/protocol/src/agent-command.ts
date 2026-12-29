@@ -1480,18 +1480,18 @@ export function bashCommands(command: string) {
   }));
 }
 
-/** Includes the commands inside a single shell invocation such as sh -c 'setup && agent'. */
+/** Includes the commands inside shell invocations such as sh -c 'setup && agent'. */
 export function profileCommands(command: string) {
-  const commands = bashCommands(command);
-  if (commands.length !== 1) return commands;
-  const { words } = commands[0]!;
-  const index = words.findIndex(
-    (word) => !assignment.test(word) && word !== 'exec' && word.split(/[\\/]/).at(-1) !== 'env',
-  );
-  const shell = words[index]?.split(/[\\/]/).at(-1);
-  if (!shell || !commandShells.has(shell)) return commands;
-  const script = shellScript(shell, words, index + 1)?.script;
-  return script ? bashCommands(script) : commands;
+  return bashCommands(command).flatMap((call) => {
+    const { words } = call;
+    const index = words.findIndex(
+      (word) => !assignment.test(word) && word !== 'exec' && word.split(/[\\/]/).at(-1) !== 'env',
+    );
+    const shell = words[index]?.split(/[\\/]/).at(-1);
+    if (!shell || !commandShells.has(shell)) return [call];
+    const script = shellScript(shell, words, index + 1)?.script;
+    return script ? bashCommands(script) : [call];
+  });
 }
 
 interface Heredoc {
