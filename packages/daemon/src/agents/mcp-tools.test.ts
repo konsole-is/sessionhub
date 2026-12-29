@@ -37,7 +37,13 @@ import { ProjectService } from '../projects/project-service.ts';
 import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
 import { NOT_FOLLOWED } from '../review-sessions/following.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
-import { CHILD_REPORT_RULE, INDEPENDENT_RULE, SKILL_MARKDOWN } from './skill.ts';
+import {
+  CHILD_REPORT_RULE,
+  INDEPENDENT_RULE,
+  PARENT_WORK_RULE,
+  SESSION_MESSAGE_RULE,
+  SKILL_MARKDOWN,
+} from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
@@ -1031,6 +1037,15 @@ describe('McpTools spawn_independent_session', () => {
     }
     expect(SKILL_MARKDOWN).toContain('spawn_independent_session');
   });
+
+  it('sends agents to their parent with other work of its task, not to a new session', () => {
+    for (const text of [
+      SKILL_MARKDOWN,
+      toolDescriptions.spawn_session,
+      toolDescriptions.spawn_independent_session,
+    ])
+      expect(text).toContain(PARENT_WORK_RULE);
+  });
 });
 
 describe('McpTools send_to_session', () => {
@@ -1179,6 +1194,11 @@ it('tells agents to leave a session idle after questions or exploration alone', 
       'If you only answered a question, investigated a problem or suggested next steps, use waiting_for "nothing" for Idle.',
     );
   }
+});
+
+it('tells every agent to message other sessions only through sessionhub', () => {
+  for (const guidance of [SKILL_MARKDOWN, serverInstructions])
+    expect(guidance).toContain(SESSION_MESSAGE_RULE);
 });
 
 it('tells a child to ask the owner itself and to message its parent only when that matters', () => {

@@ -12,6 +12,12 @@ export const PRIVATE_COMMENT_RULE =
 export const CHILD_REPORT_RULE =
   'A child session asks the owner its questions in its own session, with end_turn and waiting_for "answer". It messages its parent only when the work that the parent gave it is finished, when a result changes what the parent must do, or when the parent asked for something.';
 
+export const SESSION_MESSAGE_RULE =
+  'Message another sessionhub session only with send_to_session, which reaches your parent and your direct children. Do not use a messaging tool of your own agent program for it, unless the owner asks for it.';
+
+export const PARENT_WORK_RULE =
+  "For another part of your parent's task, start no session. Tell your parent about the work with send_to_session. The parent decides if it starts another child.";
+
 export const INDEPENDENT_RULE =
   'An independent session reports only to the owner. Do not ask it to report back. Neither session messages the other, with sessionhub or with any other tool, unless the owner asks for it.';
 
@@ -196,10 +202,9 @@ Does your task need the result? Decide by the task, even when both tasks concern
 same repository.
 
 - For part of your own task, start a child with \`spawn_session\`. It joins your project if you have one.
-- For work that is unrelated to your task, use \`spawn_independent_session\`. The session
-  starts at the top level, outside the project, even when you have a parent.
-- For another part of your parent's task, start no session. Tell your parent about the
-  work with \`send_to_session\`. The parent decides if it starts another child.
+- For work that is unrelated to your task and to the task of your parent, use
+  \`spawn_independent_session\`. The session starts at the top level, outside the project.
+- ${PARENT_WORK_RULE}
 
 ${INDEPENDENT_RULE}
 
@@ -239,6 +244,8 @@ A message that starts with \`[sessionhub message from session <id> "<title>"]\` 
 from your parent session or from one of your child sessions. Do the work that it asks
 for. If the sender waits for an answer, answer with \`send_to_session\` and that id.
 A report of finished work needs no answer.
+
+${SESSION_MESSAGE_RULE}
 
 ## name_session
 
