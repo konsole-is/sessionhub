@@ -1327,18 +1327,30 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('sees a client leave its wrapper on the first manual exit key', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
-    reopen('A');
-    runWrapper('A', 'claude');
-    const rows = await readProcesses();
-    readProcesses.mockImplementation(async () =>
-      host.written.length ? [rows[0]!, { ...rows[1]!, name: 'cat' }] : rows,
-    );
-    sessionService.ownerTypes('term-A', '/quit\r');
-    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
-    expect(host.written).toEqual([['term-A', '/quit\r']]);
-  });
+  it.each(['Unix', 'Git Bash'])(
+    'sees a client leave its wrapper on the first manual exit key on %s',
+    async (shell) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const rows = await readProcesses();
+      const launch = sessionService.launchOf('A')!;
+      if (shell === 'Git Bash') {
+        launch.command = 'python launch.py';
+        const stateFile = join(mkdtempSync(join(tmpdir(), 'shell-')), 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(launch, { stateFile });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        rows[1]!.name = 'python';
+      }
+      readProcesses.mockImplementation(async () =>
+        host.written.length ? [rows[0]!, rows[1]!, { ...rows[2]!, pid: 22, name: 'cat' }] : rows,
+      );
+      sessionService.ownerTypes('term-A', '/quit\r');
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([['term-A', '/quit\r']]);
+    },
+  );
 
   it.each([
     ['aider; codex', 'codex', true],
@@ -1378,23 +1390,29 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.skipIf(process.platform === 'win32')(
-    'does not pin a version check with the same name as the client',
-    async () => {
+  it.skipIf(process.platform === 'win32').each(['direct', 'shell'])(
+    'does not pin a version check with the same name as the client (%s)',
+    async (kind) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
       reopen('A');
       runWrapper('A', 'aider');
-      sessionService.launchOf('A')!.command = 'aider --version && aider';
-      const script = join(mkdtempSync(join(tmpdir(), 'probe-')), 'aider');
+      const wrapped = kind === 'shell';
+      sessionService.launchOf('A')!.command = wrapped
+        ? "sh -c 'claude --version && exec claude'"
+        : 'aider --version && aider';
+      const name = wrapped ? 'claude' : 'aider';
+      const script = join(mkdtempSync(join(tmpdir(), 'probe-')), name);
       writeFileSync(script, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
       const child = spawn(script, ['--version']);
       try {
         await once(child.stdout, 'data');
         const pid = child.pid!;
-        host.group = pid;
+        const group = wrapped ? 20 : pid;
+        host.group = group;
         readProcesses.mockResolvedValueOnce([
-          { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
-          { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'aider' },
+          { pid: 10, ppid: 1, pgid: 10, tpgid: group, name: 'sh' },
+          ...(wrapped ? [{ pid: group, ppid: 10, pgid: group, tpgid: group, name: 'sh' }] : []),
+          { pid, ppid: wrapped ? group : 10, pgid: group, tpgid: group, name },
         ]);
         await sessionService.refreshAutoFixTargets(['A']);
       } finally {
@@ -1402,6 +1420,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         await once(child, 'exit');
       }
       host.group = 20;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name },
+      ]);
       expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
       expect(host.written).toEqual([['term-A', 'Next task']]);
     },

@@ -288,7 +288,7 @@ function otherProfileCommand(
   command: string,
   names: (string | null | undefined)[],
   agent: string,
-  { pid, changedGroup = false }: { pid?: number; changedGroup?: boolean } = {},
+  { pids, changedGroup = false }: { pids?: Iterable<number>; changedGroup?: boolean } = {},
 ) {
   const commands = profileCommands(command);
   if (commands.length < 2) return changedGroup;
@@ -342,7 +342,7 @@ function otherProfileCommand(
   const target = targets[0];
   const live = names.flatMap((name) => (name ? [programName(name)] : []));
   if (changedGroup && (targets.length !== 1 || !target || !live.includes(target))) return true;
-  if (target && checks.has(target) && pid && isProfileCheck(pid)) return true;
+  if (target && checks.has(target) && pids && Array.from(pids).some(isProfileCheck)) return true;
   if (live.some((name) => target !== name && targets.includes(name))) return true;
   if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
   if (live.some((name) => programs.includes(name) || checks.has(name))) return true;
@@ -597,7 +597,7 @@ export class SessionService {
   private readonly launches = new Map<
     string,
     AgentLaunch & {
-      group?: number;
+      group?: number | null;
       stateFile?: string | undefined;
       job?: ForegroundJob;
       clientChanged?: boolean;
@@ -2725,7 +2725,7 @@ export class SessionService {
     if (
       launch &&
       session &&
-      !launch.stateFile &&
+      (!launch.stateFile || (!launch.job && readShellJob(launch.stateFile) === 'agent')) &&
       !this.gemini.has(terminalId) &&
       (/[\r\n]/.test(data) ||
         data.includes(KITTY_ENTER) ||
@@ -2734,11 +2734,13 @@ export class SessionService {
     ) {
       const group = this.host.foregroundGroup(terminalId);
       const { name: foreground, agy } = this.observeForeground(terminalId);
-      if (!agy && group && launch.group === undefined) {
-        if (group === this.host.pid(terminalId)) {
+      if (!agy && (group || launch.stateFile) && launch.group === undefined) {
+        if (group && group === this.host.pid(terminalId)) {
           if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
         } else if (
-          !otherProfileCommand(launch.command, [foreground], session.agent, { pid: group })
+          launch.stateFile ||
+          (group &&
+            !otherProfileCommand(launch.command, [foreground], session.agent, { pids: [group] }))
         ) {
           if (!launch.job && !this.stopping) {
             // On macOS ps can take its snapshot after an exit key changes the client.
@@ -2756,6 +2758,7 @@ export class SessionService {
                   this.stopping ||
                   this.closing.has(session.id) ||
                   scanned?.blocked == null ||
+                  (launch.stateFile && readShellJob(launch.stateFile) !== 'agent') ||
                   pending.changed ||
                   (scanned.group !== undefined &&
                     scanned.group !== group &&
@@ -3106,7 +3109,7 @@ export class SessionService {
           job = rows.find((row) => row.pid === shell.tpgid && !row.zombie);
         }
         if (!job) {
-          if (forPrompt) check.blocked = null;
+          if (forPrompt || launch.firstKeys) check.blocked = null;
           continue;
         }
         const agent = this.get(terminal.sessionId).agent;
@@ -3124,7 +3127,9 @@ export class SessionService {
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
-        const other = otherProfileCommand(launch.command, names, agent, { pid: job.pid });
+        const other = otherProfileCommand(launch.command, names, agent, {
+          pids: current.members.keys(),
+        });
         if (setup || starting || (other ?? forPrompt)) {
           check.blocked = true;
           continue;
