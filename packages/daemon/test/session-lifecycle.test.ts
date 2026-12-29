@@ -985,12 +985,11 @@ describe('the life of a session', () => {
   });
 
   it('ends the session when its agent terminal exits', async () => {
-    const session = await client.request('sessions.create', { cwd: repo });
-    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    const { session, terminal } = await startSession();
     const shell = await daemon.sessions.openShell(session.id);
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
-    await client.request('terminals.write', { terminalId: terminal!.id, data: 'quit\r' });
-    await client.request('terminals.write', { terminalId: terminal!.id, data: 'exit\r' });
+    await client.request('terminals.write', { terminalId: terminal.id, data: 'quit\r' });
+    await waitFor(() => daemon.host.runsJob(terminal.id) === false);
+    await client.request('terminals.write', { terminalId: terminal.id, data: 'exit\r' });
     await waitFor(() => daemon.sessions.get(session.id).state === 'ended');
     expect(daemon.host.isAlive(shell.id)).toBe(false);
     expect(daemon.sessions.get(session.id).endedAt).toEqual(expect.any(Number));
