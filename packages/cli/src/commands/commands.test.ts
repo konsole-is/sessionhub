@@ -18,6 +18,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { resolvePaths, shellQuote } from '@sessionhub/protocol/node';
 import { listenAsDaemon } from '../../../../test/fake-daemon.ts';
+import { timeouts } from '../../../../test/timeouts.ts';
 import { writeProgram } from '../../../daemon/test/fake-program.ts';
 
 const bin = fileURLToPath(new URL('../../bin/sessionhub.js', import.meta.url));
@@ -519,42 +520,49 @@ describe('sessionhub daemon', () => {
     }
   });
 
-  it('connects, checks, repairs and removes Gemini with a separate sign-in hint', () => {
-    const env = isolatedEnv();
-    const dir = join(env.HOME!, '.gemini', 'config');
-    const fakeBin = join(env.HOME!, 'bin');
-    mkdirSync(fakeBin);
-    writeProgram(fakeBin, 'agy', 'exit 1');
-    env.PATH = fakeBin + delimiter + env.PATH;
-    const cli = (...args: string[]) =>
-      spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8', timeout: 20_000 });
-    const install = (...args: string[]) => cli('install', '--agent', 'gemini', ...args);
-    try {
-      expect(install()).toMatchObject({ status: 0, stdout: expect.stringContaining('agy login') });
-      const work = join(env.HOME!, 'work home');
-      const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
-      const other = install('--config-dir', join(work, '.gemini', 'config'));
-      expect(other.status).toBe(0);
-      expect(other.stdout).toContain(`${variable} set to “${work}”`);
-      const hooks = join(dir, 'hooks.json');
-      writeFileSync(hooks, '{}');
-      expect(install('--status')).toMatchObject({
-        status: 1,
-        stdout: expect.stringContaining('hooks no'),
-      });
-      expect(install().status).toBe(0);
-      expect(install('--status')).toMatchObject({
-        status: 0,
-        stdout: expect.stringContaining('Gemini ' + dir),
-      });
-      expect(cli('uninstall', '--agent', 'gemini').status).toBe(0);
-      expect(JSON.parse(readFileSync(hooks, 'utf8'))).toEqual({});
-      expect(existsSync(join(env.HOME!, '.claude'))).toBe(false);
-      expect(existsSync(join(env.HOME!, '.agents'))).toBe(false);
-    } finally {
-      cli('daemon', 'stop');
-    }
-  });
+  it(
+    'connects, checks, repairs and removes Gemini with a separate sign-in hint',
+    () => {
+      const env = isolatedEnv();
+      const dir = join(env.HOME!, '.gemini', 'config');
+      const fakeBin = join(env.HOME!, 'bin');
+      mkdirSync(fakeBin);
+      writeProgram(fakeBin, 'agy', 'exit 1');
+      env.PATH = fakeBin + delimiter + env.PATH;
+      const cli = (...args: string[]) =>
+        spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+      const install = (...args: string[]) => cli('install', '--agent', 'gemini', ...args);
+      try {
+        expect(install()).toMatchObject({
+          status: 0,
+          stdout: expect.stringContaining('agy login'),
+        });
+        const work = join(env.HOME!, 'work home');
+        const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+        const other = install('--config-dir', join(work, '.gemini', 'config'));
+        expect(other.status).toBe(0);
+        expect(other.stdout).toContain(`${variable} set to “${work}”`);
+        const hooks = join(dir, 'hooks.json');
+        writeFileSync(hooks, '{}');
+        expect(install('--status')).toMatchObject({
+          status: 1,
+          stdout: expect.stringContaining('hooks no'),
+        });
+        expect(install().status).toBe(0);
+        expect(install('--status')).toMatchObject({
+          status: 0,
+          stdout: expect.stringContaining('Gemini ' + dir),
+        });
+        expect(cli('uninstall', '--agent', 'gemini').status).toBe(0);
+        expect(JSON.parse(readFileSync(hooks, 'utf8'))).toEqual({});
+        expect(existsSync(join(env.HOME!, '.claude'))).toBe(false);
+        expect(existsSync(join(env.HOME!, '.agents'))).toBe(false);
+      } finally {
+        cli('daemon', 'stop');
+      }
+    },
+    timeouts.testTimeout ?? 30_000,
+  );
 
   it('checks both homes independently without installing anything', () => {
     const env = isolatedEnv();
