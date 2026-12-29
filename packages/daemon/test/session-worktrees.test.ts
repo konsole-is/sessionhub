@@ -93,7 +93,7 @@ describe('session worktrees', () => {
         vi.useRealTimers();
         spawnShell(options);
       });
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
       const start = client.request('sessions.create', { cwd: repo });
       try {
         await Promise.race([reading, start]);
