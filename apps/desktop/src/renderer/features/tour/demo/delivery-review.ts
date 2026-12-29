@@ -49,7 +49,7 @@ export const deliveryFile = { current: current.content, reviewed: reviewed.conte
 
 export const deliveryStatus = (now: number): StatusReport => ({
   summary:
-    'Sam shows the delivery date in the cart. You asked for one change, and Sam pushed a fix for the language of the date.',
+    'Sam shows the delivery date in the cart. The date now follows the language of the shopper, as you asked. Sam asks you if one date is enough.',
   phases: [],
   diagram: null,
   at: now - 30 * minute,
@@ -58,10 +58,19 @@ export const deliveryStatus = (now: number): StatusReport => ({
 /** The review that the user sent yesterday. */
 export const SENT_REVIEW = 'demo-sent-delivery';
 
-/** The review after the author answered one of the two comments of the user. */
+const HEAD = 'e07c44b1d8';
+
+/** The review after the author fixed one of the three concerns of the user, and answered another. */
 export function deliveryView(now: number): ReviewView {
   const yesterday = now - 24 * 60 * minute;
   const commit = '5d20be9a14';
+  const answer = (id: string, body: string): HostReviewThread['comments'][number] => ({
+    id,
+    author: { login: 'sam', bot: false },
+    body,
+    createdAt: now - 32 * minute,
+    editedAt: null,
+  });
   const thread = (
     id: string,
     text: string,
@@ -94,7 +103,7 @@ export function deliveryView(now: number): ReviewView {
   return {
     sessionId: DELIVERY_REVIEW,
     pullRequest: DELIVERY_DATE,
-    head: 'e07c44b1d8',
+    head: HEAD,
     base: '4be1c07e55',
     reviewedHead: commit,
     changedSinceReview: [DELIVERY_PATH],
@@ -105,25 +114,43 @@ export function deliveryView(now: number): ReviewView {
         'demo-language',
         'toDateString',
         'This always shows the date in English. Can it follow the language of the shopper?',
-        [
-          {
-            id: 'demo-language-2',
-            author: { login: 'sam', bot: false },
-            body: 'Good catch. It now uses the language of the shopper.',
-            createdAt: now - 32 * minute,
-            editedAt: null,
-          },
-        ],
+        [answer('demo-language-2', 'Good catch. It now uses the language of the shopper.')],
       ),
       thread(
         'demo-parcels',
+        'The day on which',
+        'Can we show the first parcel too, when they arrive on different days?',
+        [answer('demo-parcels-2', 'Two dates do not fit on a phone. Is the last date enough?')],
+      ),
+      thread(
+        'demo-empty',
         'Math.max',
-        'Do we want to show the first parcel too, when they arrive on different days?',
+        'An empty cart has no last parcel. What does the shopper see then?',
       ),
     ],
     concerns: [
-      { id: 'demo-language', kind: 'thread', group: 'needs_you' },
-      { id: 'demo-parcels', kind: 'thread', group: 'waiting' },
+      {
+        id: 'demo-language',
+        kind: 'thread',
+        group: 'settled',
+        settledBy: 'agent',
+        note: 'The date now follows the language of the shopper.',
+        assessedAt: now - 30 * minute,
+        fix: {
+          commit: HEAD,
+          path: DELIVERY_PATH,
+          line: lineWith(current.content, 'toLocaleDateString'),
+        },
+      },
+      {
+        id: 'demo-parcels',
+        kind: 'thread',
+        group: 'needs_you',
+        note: 'Sam asks if one date is enough. The code still shows only the last date, so this is your decision.',
+        assessedAt: now - 30 * minute,
+        suggestedReply: 'The last date is enough for now. Thanks for the check on a phone.',
+      },
+      { id: 'demo-empty', kind: 'thread', group: 'waiting' },
     ],
     approval: {
       permission: 'after_review',
@@ -155,6 +182,6 @@ export function deliveryView(now: number): ReviewView {
         },
       ],
     },
-    newComments: ['demo-language-2'],
+    newComments: ['demo-parcels-2'],
   };
 }

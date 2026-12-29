@@ -63,6 +63,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
   const change = (patch: Partial<ReviewView>) => {
     gift = { ...gift, ...patch };
     const waiting = undecided(gift).length;
+    const turn = gift.approval!.waitsOn === 'approved' ? 'approved' : 'author';
     sessions = sessions.map((session) =>
       session.id === GIFT_REVIEW
         ? {
@@ -73,6 +74,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
                 ? `${waiting} ${waiting === 1 ? 'suggestion' : 'suggestions'} to decide`
                 : null,
             attentionKind: waiting > 0 ? 'review' : null,
+            review: { ...session.review!, ...(gift.reviewedHead && waiting === 0 && { turn }) },
           }
         : session,
     );

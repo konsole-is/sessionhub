@@ -30,7 +30,7 @@ test('the empty Reviews section offers its tour once, and the tour knows the def
       'Ask about the code',
       'Decide on each suggestion',
       'Send your review',
-      'See what the author answers',
+      'Follow your concerns',
     ]) {
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await expect(page.getByRole('dialog', { name: title })).toBeVisible();
