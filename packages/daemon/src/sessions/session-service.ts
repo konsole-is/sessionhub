@@ -401,7 +401,8 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
 }
 
 function runsScript(job: ProcessRow) {
-  const interpreter = /^(?:sh|bash|dash|zsh|ksh|fish|node|python[\d.]*|ruby[\d.]*|perl|php|lua)$/;
+  const interpreter =
+    /^(?:sh|bash|dash|zsh|ksh|fish|node|python[\d.]*|ruby[\d.]*|perl|php|lua|g?make)$/;
   if (interpreter.test(job.name ?? '')) return true;
   if (!sameLinuxProcess(job)) return false;
   try {
@@ -2742,7 +2743,7 @@ export class SessionService {
         !agy &&
         (group || launch.stateFile) &&
         !launch.checkedKeys &&
-        (launch.group === undefined || (wrapper && launch.group === group))
+        (launch.group === undefined || ((!launch.job || wrapper) && launch.group === group))
       ) {
         if (group && group === this.host.pid(terminalId)) {
           if (
@@ -2785,6 +2786,7 @@ export class SessionService {
                 launch.checkedKeys = true;
                 delete launch.firstKeys;
                 for (const key of keys) this.ownerTypes(terminalId, key);
+                if (!launch.job && !scanned.clients) delete launch.checkedKeys;
               })
               .catch(() => {
                 launch.clientChanged = true;

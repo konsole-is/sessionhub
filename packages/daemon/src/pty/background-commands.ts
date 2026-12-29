@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { macProcessIds, macProcessInfo } from '@sessionhub/protocol/node';
-import { windowsProcesses } from '@sessionhub/protocol/windows';
+import { windowsProcesses, windowsProcessStart } from '@sessionhub/protocol/windows';
 
 /**
  * One process: its id, its parent, its process group, the foreground group of its
@@ -14,7 +14,7 @@ export interface ProcessRow {
   pgid: number;
   tpgid: number;
   zombie?: boolean;
-  /** Start time on Unix, to distinguish a process from a later one with the same id. */
+  /** Start time when available, to distinguish processes that reuse an id. */
   started?: string;
   /** The program name. On Windows the process groups are zero. */
   name?: string;
@@ -101,10 +101,10 @@ export function runsBackgroundCommands(
 
 /**
  * The processes on this machine, or an empty list if unreadable. Pass forInput
- * before typing so macOS reads the job without waiting for ps to exit.
+ * for a live macOS snapshot and Windows creation times before typing.
  */
 export async function readProcesses(forInput = false): Promise<ProcessRow[]> {
-  if (process.platform === 'win32') return processesFromWindows();
+  if (process.platform === 'win32') return processesFromWindows(forInput);
   if (forInput && process.platform === 'darwin') {
     return macProcessIds().flatMap((pid) => {
       const info = macProcessInfo(pid);
@@ -114,9 +114,12 @@ export async function readProcesses(forInput = false): Promise<ProcessRow[]> {
   return process.platform === 'linux' ? processesFromProc() : processesFromPs();
 }
 
-function processesFromWindows(): ProcessRow[] {
+function processesFromWindows(forInput: boolean): ProcessRow[] {
   try {
-    return windowsProcesses().map((row) => ({ ...row, pgid: 0, tpgid: 0 }));
+    return windowsProcesses().map((row) => {
+      const started = forInput && windowsProcessStart(row.pid);
+      return { ...row, pgid: 0, tpgid: 0, ...(started && { started }) };
+    });
   } catch {
     return [];
   }

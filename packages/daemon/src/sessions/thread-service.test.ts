@@ -309,6 +309,31 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
   });
 
+  it('remembers a wrapped Gemini client after interactive setup', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    sessionService.launchOf('A')!.command = 'bash wrapper.sh';
+    const rows = await readProcesses();
+    rows[1]!.name = 'bash';
+    vi.spyOn(host, 'foreground').mockReturnValue('bash');
+    readProcesses.mockResolvedValue(rows.slice(0, 2));
+    sessionService['uncheckedLaunches'].add('term-A');
+    await sessionService.expireStarts(Date.now());
+    sessionService.ownerTypes('term-A', 'work\r');
+    await sessionService['waitForGeminiScans']('A');
+    readProcesses.mockResolvedValue(rows);
+    sessionService.ownerTypes('term-A', '/quit\r');
+    await sessionService['waitForGeminiScans']('A');
+    expect(host.written).toEqual([
+      ['term-A', 'work\r'],
+      ['term-A', '/quit\r'],
+    ]);
+    host.exit('term-A');
+    readProcesses.mockResolvedValue([]);
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
+  });
+
   it('keeps the worktree when an earlier scan sees Gemini but Archive sees no job', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -1035,19 +1060,22 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('refuses Enter when a Ruby launcher restarts a client with the same name', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
-    reopen('A');
-    runWrapper('A', 'aider');
-    sessionService.launchOf('A')!.command = 'ruby launcher.rb';
-    const rows = await readProcesses();
-    rows[1]!.name = 'ruby';
-    readProcesses
-      .mockResolvedValueOnce(rows)
-      .mockResolvedValue([rows[0]!, rows[1]!, { ...rows[2]!, pid: 22 }]);
-    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
-    expect(host.written).toEqual([['term-A', 'Private text']]);
-  });
+  it.each(['ruby', 'make'])(
+    'refuses Enter when a %s launcher restarts a client with the same name',
+    async (launcher) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = launcher + ' work';
+      const rows = await readProcesses();
+      rows[1]!.name = launcher;
+      readProcesses
+        .mockResolvedValueOnce(rows)
+        .mockResolvedValue([rows[0]!, rows[1]!, { ...rows[2]!, pid: 22 }]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private text']]);
+    },
+  );
 
   it.each(['python3', 'node', 'sh'])(
     'refuses input after the custom client exits back to its wrapper (%s)',

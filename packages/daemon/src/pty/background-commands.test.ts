@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import * as native from '@sessionhub/protocol/node';
+import * as windows from '@sessionhub/protocol/windows';
 import {
   readProcesses,
   antigravityProcesses,
@@ -106,6 +107,25 @@ describe('readProcesses', () => {
     const own = (await readProcesses()).find((entry) => entry.pid === process.pid);
     expect(own?.ppid).toBe(process.ppid);
     expect(own?.name).toBeTruthy();
+  });
+
+  it('distinguishes Windows clients with a reused process id before typing', async () => {
+    const platform = process.platform;
+    const list = vi.spyOn(windows, 'windowsProcesses');
+    const start = vi.spyOn(windows, 'windowsProcessStart');
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      list.mockReturnValue([{ pid: 22, ppid: 20, name: 'agy' }]);
+      start.mockReturnValueOnce('100').mockReturnValueOnce('200');
+      const before = await readProcesses(true);
+      const after = await readProcesses(true);
+      expect(before[0]?.started).toBe('100');
+      expect(after[0]?.started).toBe('200');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      list.mockRestore();
+      start.mockRestore();
+    }
   });
 
   it('uses the live macOS wrapper child for input without waiting for ps', async () => {
