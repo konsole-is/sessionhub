@@ -34,6 +34,8 @@ export interface Heard {
   own: Record<string, string>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
   comments: string[];
+  /** The `commentKey` of each comment of the owner on the whole pull request. */
+  ownReplies: string[];
   /** The reviews of the owner that are dismissed, by id. */
   dismissed: string[];
   /** When someone last requested a review of the owner, or null for no open request. */
@@ -64,6 +66,10 @@ export interface Assessment {
   reason: string;
   authorDone: boolean;
   authorAsks: boolean;
+  /** The ids of the concerns that the agent asked the owner about. */
+  asked: string[];
+  /** `Heard.ownReplies` then. */
+  ownReplies: string[];
   at: number;
 }
 

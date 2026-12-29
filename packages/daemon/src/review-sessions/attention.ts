@@ -1,4 +1,9 @@
-import type { HostReviewThread, ReviewAdvice, SessionAlert } from '@sessionhub/protocol';
+import type {
+  HostComment,
+  HostReviewThread,
+  ReviewAdvice,
+  SessionAlert,
+} from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import { concernsOf, concernThreads } from './concerns.ts';
@@ -6,13 +11,14 @@ import {
   ASSESS_MS,
   authorDone,
   awaitsAgent,
+  commentKey,
   isFollowed,
   lastReviewAt,
   ownKey,
   stateOfThread,
   type Assessment,
 } from './following.ts';
-import { newComments, shownAt, type NewComment } from './new-comments.ts';
+import { newComments, type NewComment } from './new-comments.ts';
 
 /** What the owner must do, in the words of the app. */
 export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
@@ -34,25 +40,29 @@ export function awaitsAssessment(comment: NewComment, review: ReviewRecord): boo
   );
 }
 
-/** Whether the owner answered since `assessment` what the agent asked them there. */
-function ownerAnswered(review: ReviewRecord, { at, authorAsks }: Assessment): boolean {
+/** Whether the owner answered what the agent asked, also while the agent worked on `assessment`. */
+function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number): boolean {
   const { hostData, following, concernMarks } = review;
   const viewer = hostData.viewer!;
-  if (hostData.comments.some((each) => each.author.login === viewer && shownAt(each) > at))
-    return true;
-  const asked = concernThreads(review).filter(({ id }) => {
-    const found = following.concerns[id];
-    return found?.at === at && found.decision === 'ask_owner';
-  });
-  return (
-    !authorAsks &&
-    asked.length > 0 &&
-    asked.every(
-      (thread) =>
-        (concernMarks[thread.id]?.at ?? 0) > at ||
-        ownKey(thread, viewer) !== following.concerns[thread.id]!.own,
-    )
+  const { at, authorAsks, asked, ownReplies } = assessment;
+  const isNew = (each: HostComment) =>
+    each.author.login === viewer && !ownReplies.includes(commentKey(each));
+  if (hostData.comments.some(isNew)) return true;
+  if (authorAsks || asked.length === 0) return false;
+  const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
+  const settled = new Set(
+    concernsOf(review, { now }).flatMap(({ id, settledBy }) => (settledBy === 'you' ? id : [])),
   );
+  return asked.every((id) => {
+    const thread = threads.get(id);
+    const found = following.concerns[id];
+    return (
+      !thread ||
+      settled.has(id) ||
+      (concernMarks[id]?.at ?? 0) > at ||
+      (found?.at === at && ownKey(thread, viewer) !== found.own)
+    );
+  });
 }
 
 /** What the owner must do about the whole pull request, or null while the author has to act. */
@@ -74,7 +84,7 @@ export function adviceOf(review: ReviewRecord, now: number): ReviewAdvice | null
     if (concernsOf(review, { now }).some(({ group }) => group !== 'settled')) return null;
   } else if (isMoved && !asks && (following.owedSince === null || awaitsAgent(following, now))) {
     return null;
-  } else if (outcome === 'ask_owner' && ownerAnswered(review, assessment)) {
+  } else if (outcome === 'ask_owner' && ownerAnswered(review, assessment, now)) {
     return null;
   } else if (!asks && !authorDone(review, concernThreads(review), now)) {
     return null;
@@ -107,8 +117,10 @@ export function attentionOf(
       return { key: JSON.stringify([id, own, replies, resolved]), thread };
     });
   const advice = adviceOf(review, now);
-  // The questions on the concerns say it already.
-  if (!advice || (advice.outcome === 'ask_owner' && calls.length > 0)) return calls;
+  if (!advice) return calls;
+  // The questions on the concerns say it already, but not a question outside them.
+  const { authorAsks } = following.assessment!;
+  if (advice.outcome === 'ask_owner' && !authorAsks && calls.length > 0) return calls;
   const { outcome } = advice;
   const about = outcome === 'ask_owner' ? following.heard?.comments : review.head;
   const key = JSON.stringify([

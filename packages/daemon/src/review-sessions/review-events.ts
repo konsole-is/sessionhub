@@ -43,6 +43,7 @@ export function heardOf(review: ReviewRecord): Heard {
       author === viewer
         ? []
         : [...comments, ...reviews].filter((each) => each.author.login === author).map(commentKey),
+    ownReplies: comments.filter((each) => each.author.login === viewer).map(commentKey),
     dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
     request: reviewRequest?.at ?? null,
   };

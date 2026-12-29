@@ -301,6 +301,10 @@ export class ReviewFollower {
           reason: input.reason,
           authorAsks: input.author_asks,
           authorDone: input.author_done,
+          asked: input.concerns
+            .filter(({ decision }) => decision === 'ask_owner')
+            .map(({ id }) => id),
+          ownReplies: heard.ownReplies,
           at,
         },
         handled: [
