@@ -113,6 +113,33 @@ type Story = StoryObj<typeof meta>;
 /** The new review: its list, with each comment, a thread on GitHub and a private answer under their lines. */
 export const WithComments: Story = {};
 
+const many: View = {
+  ...full,
+  comments: Array.from({ length: 9 }, (_, index) =>
+    reviewComment({
+      id: index + 1,
+      fromLine: 4,
+      toLine: 5 + index,
+      state: 'proposed',
+      origin: 'agent',
+      body: 'What tries this again after an error of the store? The delay is 0 here and the state does not change between two reads, so it looks like the next try only comes with the regular check. Is that intended?',
+    }),
+  ),
+};
+
+/** Many suggestions: they scroll in their own part, and the files stay in view. */
+export const ManySuggestions: Story = { parameters: { bridge: bridgeFor(many) } };
+
+/** The owner folded the list of the new review to look at the files. */
+export const Folded: Story = {
+  args: { sessionId: 'folded' },
+  parameters: { bridge: bridgeFor({ ...many, sessionId: 'folded' }) },
+  play: async ({ canvasElement }) => {
+    const fold = await within(canvasElement).findByRole('button', { name: /^Your new review/ });
+    if (fold.getAttribute('aria-expanded') === 'true') await userEvent.click(fold);
+  },
+};
+
 /** The new review in a light theme. */
 export const InDaylight: Story = { parameters: { theme: 'daylight' } };
 

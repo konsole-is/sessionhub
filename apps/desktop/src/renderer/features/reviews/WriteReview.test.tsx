@@ -388,6 +388,60 @@ describe('the list of the new review', () => {
     }
   });
 
+  it('folds to one line that says what waits, and stays so when the owner comes back', async () => {
+    const view = reviewView({ comments: [suggestion(), reviewComment({ id: 3 })] });
+    const { user, unmount } = show(view);
+    const heading = { name: /^Your new review/ };
+    await user.click(await screen.findByRole('button', heading));
+    const folded = within(await list());
+    expect(folded.queryAllByRole('listitem')).toEqual([]);
+    expect(folded.getAllByRole('button')).toEqual([screen.getByRole('button', heading)]);
+    expect(folded.getByText('1 to decide')).toBeVisible();
+    expect(await block(/^Suggested comment/)).toBeVisible();
+    unmount();
+    show(view);
+    const again = await screen.findByRole('button', heading);
+    expect(again).toHaveAttribute('aria-expanded', 'false');
+    await user.click(again);
+    expect(await entry(/line 5/)).toBeVisible();
+    expect(within(await list()).queryByText('1 to decide')).toBeNull();
+  });
+
+  it('stays folded when the owner adds a comment on a line', async () => {
+    const { user, request } = show(reviewView({ comments: [suggestion()] }), {
+      'reviews.addDraft': () => reviewComment({ id: 3 }),
+    });
+    await user.click(await entry(/^Your new review/));
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    const field = screen.getByRole('textbox', { name: 'Comment on line 5' });
+    await user.type(field, 'Too short{Enter}');
+    await waitFor(() => expect(field).not.toBeInTheDocument());
+    expect(request).toHaveBeenCalledWith('reviews.addDraft', expect.anything());
+    expect(await entry(/^Your new review/)).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('is open again when the owner continues the review', async () => {
+    const { user } = show(followed({ comments: [suggestion()] }));
+    const next = async () =>
+      user.click(await screen.findByRole('button', { name: 'Continue your review' }));
+    await next();
+    await user.click(await entry(/^Your new review/));
+    await user.click(await entry(/^Close$/));
+    await next();
+    expect(await entry(/line 5/)).toBeVisible();
+  });
+
+  it('keeps the entry that the owner goes to in view', async () => {
+    const { user } = show(reviewView({ comments: [suggestion()] }));
+    const next = await screen.findByRole('button', { name: 'Next to decide' });
+    await user.click(next);
+    expect(scrolled.mock.contexts).toContain(await entry(/line 5/));
+    // The owner scrolled the list since, and the same suggestion is the next one again.
+    scrolled.mockClear();
+    await user.click(next);
+    expect(scrolled.mock.contexts).toContain(await entry(/line 5/));
+  });
+
   it('discards the review after a question', async () => {
     const { user, request } = show(reviewView({ comments: [reviewComment(), suggestion()] }), {
       'reviews.discard': () => null,

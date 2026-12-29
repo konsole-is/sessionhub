@@ -119,7 +119,7 @@ The review is part of Changes instead. Changes shows one of two things, and neve
 
 Before the first review there is nothing to follow, so Changes starts in the writing state.
 
-**The list.** While the owner writes, "Your new review" stands above the files. It has one entry for the overall comment and one for each line comment, with the text and a state: "Not written", "To decide" or "In review". An entry about more than one line shows the whole range, such as "retry.go · lines 5-7" (owner, 2026-12-28), and every line of it has the mark in the code. The concerns show the range in the same way. A click goes to the comment. "Let Claude suggest comments" is a button in this list, until the agent answered.
+**The list.** While the owner writes, "Your new review" stands above the files. It has one entry for the overall comment and one for each line comment, with the text and a state: "Not written", "To decide" or "In review". An entry about more than one line shows the whole range, such as "retry.go · lines 5-7" (owner, 2026-12-28), and every line of it has the mark in the code. The concerns show the range in the same way. A click goes to the comment. "Let Claude suggest comments" is a button in this list, until the agent answered. The list scrolls in at most about half of the column, and it folds to one line, so that the files stay in view (owner, 2026-12-29).
 
 **The overall comment** is an entry like the others. It opens in the place of the file. Without a text, it shows a field to type or dictate in. When the agent wrote one, it shows as a suggestion.
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReviewComment, ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -6,6 +6,7 @@ import { Button } from '../../components/Button.tsx';
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural } from '../../components/format.ts';
+import { Icon } from '../../components/Icon.tsx';
 import { LoadingDots } from '../../components/LoadingDots.tsx';
 import changes from '../changes/Changes.module.css';
 import { lineLabel, useUpdateComment } from './ReviewComments.tsx';
@@ -23,6 +24,7 @@ import {
 import { editName } from './keptTexts.ts';
 import { useReviewState } from './reviewState.ts';
 import { holdingSubmit } from './unsaved.ts';
+import { setListFolded, useListFolded } from './writing.ts';
 import styles from './WriteReview.module.css';
 
 /** The file and the lines of a comment. A push moves the lines of a thread, not of a reply to it. */
@@ -187,9 +189,13 @@ function Discard({ onDiscarded }: { onDiscarded: () => void }) {
   );
 }
 
-/** What the new review holds, and what waits for a decision. It stands above the files. */
+/**
+ * What the new review holds, and what waits for a decision. It stands above the files, and folds
+ * to one line.
+ */
 export function NewReviewList({
   current,
+  reveal,
   onOpen,
   onClose,
   onDiscarded,
@@ -198,6 +204,8 @@ export function NewReviewList({
 }: {
   /** The entry that the owner opened last. */
   current: DraftEntry | null;
+  /** Another number scrolls the list to `current`, also when that is the same entry. */
+  reveal: number;
   onOpen: (entry: DraftEntry) => void;
   /** Goes back to the concerns. Absent while there is nothing to follow. */
   onClose?: (() => void) | undefined;
@@ -210,62 +218,85 @@ export function NewReviewList({
   const suggested = suggestedOverall(view);
   const comments = commentsInOrder(view).filter(({ state }) => state !== 'rejected');
   const earlier = concernThreads(view).length;
+  const isFolded = useListFolded(view.sessionId);
+  const waiting = undecided(view).length;
+  const entries = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    entries.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [current, reveal, isFolded]);
   return (
     <section className={styles.review} aria-label="Your new review" data-part>
       <header>
-        <h3>Your new review</h3>
+        <h3>
+          <button
+            type="button"
+            className={styles.fold}
+            aria-expanded={!isFolded}
+            onClick={() => setListFolded(view.sessionId, !isFolded)}
+          >
+            <Icon name="chevron" size={12} />
+            Your new review
+          </button>
+        </h3>
+        {isFolded && waiting > 0 && (
+          <span className={styles.state} data-state="decide">
+            {waiting} to decide
+          </span>
+        )}
         {onClose && (
           <Button size="sm" variant="ghost" onClick={onClose}>
             Close
           </Button>
         )}
       </header>
-      <ul>
-        <Item
-          title="Overall comment"
-          state={overall ? 'in' : suggested ? 'decide' : 'none'}
-          text={(overall ?? suggested)?.body ?? ''}
-          current={current === 'overall'}
-          onOpen={() => onOpen('overall')}
-        />
-        {comments.map((comment) => (
+      <div className={styles.content} hidden={isFolded}>
+        <ul ref={entries}>
           <Item
-            key={comment.id}
-            title={placeOf(view, comment)}
-            state={
-              texts?.names.has(editName(comment.id))
-                ? 'unsaved'
-                : comment.outdated
-                  ? 'outdated'
-                  : comment.state === 'proposed'
-                    ? 'decide'
-                    : 'in'
-            }
-            text={comment.body}
-            current={current === comment.id}
-            onOpen={() => onOpen(comment.id)}
+            title="Overall comment"
+            state={overall ? 'in' : suggested ? 'decide' : 'none'}
+            text={(overall ?? suggested)?.body ?? ''}
+            current={current === 'overall'}
+            onOpen={() => onOpen('overall')}
           />
-        ))}
-      </ul>
-      {comments.length === 0 && (
-        <p className={styles.dim}>
-          Click a line number in the code to comment on it. Drag to select more lines.
-        </p>
-      )}
-      <Suggestions />
-      <AddAll />
-      {earlier > 0 && (
-        <label className={changes.reviewed}>
-          <input
-            type="checkbox"
-            className={changes.checkbox}
-            checked={showEarlier}
-            onChange={(event) => onShowEarlier(event.target.checked)}
-          />
-          Show {plural(earlier, 'earlier concern')}
-        </label>
-      )}
-      {isUnsent(view) && <Discard onDiscarded={onDiscarded} />}
+          {comments.map((comment) => (
+            <Item
+              key={comment.id}
+              title={placeOf(view, comment)}
+              state={
+                texts?.names.has(editName(comment.id))
+                  ? 'unsaved'
+                  : comment.outdated
+                    ? 'outdated'
+                    : comment.state === 'proposed'
+                      ? 'decide'
+                      : 'in'
+              }
+              text={comment.body}
+              current={current === comment.id}
+              onOpen={() => onOpen(comment.id)}
+            />
+          ))}
+        </ul>
+        {comments.length === 0 && (
+          <p className={styles.dim}>
+            Click a line number in the code to comment on it. Drag to select more lines.
+          </p>
+        )}
+        <Suggestions />
+        <AddAll />
+        {earlier > 0 && (
+          <label className={changes.reviewed}>
+            <input
+              type="checkbox"
+              className={changes.checkbox}
+              checked={showEarlier}
+              onChange={(event) => onShowEarlier(event.target.checked)}
+            />
+            Show {plural(earlier, 'earlier concern')}
+          </label>
+        )}
+        {isUnsent(view) && <Discard onDiscarded={onDiscarded} />}
+      </div>
     </section>
   );
 }
