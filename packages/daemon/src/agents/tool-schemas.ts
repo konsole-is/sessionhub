@@ -462,7 +462,6 @@ export const toolSchemas = {
           note: finding.note.min(1),
         }),
       )
-      .max(500)
       .default([])
       .describe('One decision for each concern that the message lists.'),
     comments: z
@@ -493,7 +492,6 @@ export const toolSchemas = {
             ),
         }),
       )
-      .max(200)
       .default([])
       .describe(
         'Each comment of the owner that the message tells you to read, also one without a point.',

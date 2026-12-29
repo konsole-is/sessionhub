@@ -342,7 +342,8 @@ export class ReviewPoller {
       if (isNew) {
         const following = this.followingOf(review.sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
-        patch.following = { ...following, reviewedCode };
+        const reviewedBaseRef = sameBranch ? current.baseRefName : null;
+        patch.following = { ...following, reviewedCode, reviewedBaseRef };
       }
       const { approvals, reminders } = current.following;
       if (readIsNewer && [...approvals, ...reminders].some(({ reviewId }) => reviewId === null)) {
