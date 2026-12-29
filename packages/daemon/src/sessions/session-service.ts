@@ -2854,11 +2854,16 @@ export class SessionService {
 
   /**
    * Writes the keys that the owner pressed while text was submitted. They are for the input box
-   * of the agent, so they wait while a dialog is open, and are dropped when the agent exited.
+   * of the agent, so they wait while a dialog is open and are dropped if the client changes.
    */
-  private async releaseKeys(sessionId: string, terminalId: string): Promise<void> {
+  private async releaseKeys(
+    sessionId: string,
+    terminalId: string,
+    canWrite: () => Promise<boolean>,
+    changed: () => boolean,
+  ): Promise<void> {
     while (this.heldKeys.get(terminalId)?.length) {
-      if (!(await this.stillRuns(sessionId, terminalId))) break;
+      if (!(await canWrite()) || changed()) break;
       if (!this.dialogOpen(sessionId)) {
         const held = this.heldKeys.get(terminalId) ?? [];
         this.heldKeys.delete(terminalId);
@@ -2867,7 +2872,6 @@ export class SessionService {
       }
       await this.nextChange();
     }
-    this.heldKeys.delete(terminalId);
   }
 
   private blocksMessages(id: string): boolean {
@@ -3280,21 +3284,22 @@ export class SessionService {
     const launch = this.launches.get(id);
     const observed = launch && this.geminiObservations.get(launch);
     let scannedGroup: number | undefined;
-    const blocked = () => {
-      if (prompt && !prompt.current()) return true;
-      if (native) return !this.gemini.has(id) || this.gemini.blocksInput(id);
+    const changed = () => {
+      if (this.launches.get(id) !== launch) return true;
+      if (native) return !this.gemini.has(id);
       if (this.observeForeground(id).agy) return true;
       if (scannedGroup !== undefined && this.host.foregroundGroup(id, true) !== scannedGroup)
         return true;
       if (launch && this.geminiObservations.get(launch) !== observed) return true;
-      if (ready) return this.launches.get(id) !== launch || !!launch?.message?.changed;
+      if (ready) return !!launch?.message?.changed;
       return launch?.clientChanged || this.store.value(geminiKey(sessionId)) === 'active';
     };
+    const blocked = () =>
+      (prompt && !prompt.current()) || changed() || (native && this.gemini.blocksInput(id));
     if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = !native && this.launches.has(id);
-    const canWrite = async () => {
-      if (!checkJob) return this.stillRuns(sessionId, id);
+    const checkRecipient = async () => {
       await this.waitForGeminiScans(sessionId);
       if (!(await this.stillRuns(sessionId, id)) || this.stopping || this.closing.has(sessionId))
         return false;
@@ -3304,6 +3309,7 @@ export class SessionService {
       scannedGroup = job.group;
       return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
     };
+    const canWrite = checkJob ? checkRecipient : () => this.stillRuns(sessionId, id);
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
     // submit it. A separate write a moment later is a key press. A message waits for the one
     // before it, so that two messages do not run together. The agent can exit during a wait,
@@ -3355,9 +3361,13 @@ export class SessionService {
     const afterWait = () => type(true);
     const typed = before ? before.then(afterWait, afterWait) : type(false);
     // The next text waits for the held keys too, but the sender of this one does not.
-    const release = () => {
-      if (ready && launch) delete launch.message;
-      return this.releaseKeys(sessionId, id);
+    const release = async () => {
+      try {
+        await this.releaseKeys(sessionId, id, canWrite, changed);
+      } finally {
+        this.heldKeys.delete(id);
+        if (ready && launch) delete launch.message;
+      }
     };
     const released = typed.then(release, release);
     this.typing.set(id, released);

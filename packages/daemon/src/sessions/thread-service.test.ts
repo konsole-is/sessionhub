@@ -937,6 +937,46 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.each(['before Enter', 'after Enter', 'during a dialog', 'same client'])(
+    'checks the recipient again before releasing held owner input (%s)',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, store, notifier } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runWrapper('A', 'claude');
+      const sent = sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await vi.waitFor(() => expect(host.written).toHaveLength(1));
+      const released = sessionService['typing'].get('term-A');
+      sessionService.ownerTypes('term-A', 'private draft');
+      if (when === 'before Enter') runWrapper('A', 'cat');
+      else {
+        await vi.waitFor(() => expect(host.written).toHaveLength(2));
+        if (when === 'after Enter') runWrapper('A', 'cat');
+        if (when === 'during a dialog') {
+          store.updateSession('A', {
+            state: 'needs_you',
+            attention: 'ls',
+            attentionKind: 'permission',
+          });
+          await sent;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          runWrapper('A', 'cat');
+          store.updateSession('A', { state: 'working' });
+          notifier.changed('sessions', 'A');
+        }
+      }
+      expect(await sent).toBe(when !== 'before Enter');
+      await released;
+      const expected = when === 'before Enter' ? ['review'] : ['review', '\r'];
+      if (when === 'same client') expected.push('private draft');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+    },
+  );
+
   it('rejects a stale message snapshot after a newer scan saw a replacement', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
