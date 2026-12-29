@@ -693,6 +693,25 @@ describe('a point of a comment of the owner', () => {
     expect(concern(matched)).toMatchObject({ group: 'needs_you' });
   });
 
+  it('does not count what the author wrote before the request as an answer', () => {
+    const earlier = comment('mona', 0, { id: 'IC0' });
+    const since = [{ kind: 'comment' as const, id: 'IC0' }];
+    const about = {
+      ...found({ decision: 'ask_owner', replies: ['IC0@'] }),
+      points: [point({ since })],
+    };
+    const inComment = withPoint(about, [earlier, { ...request, createdAt: 3 }]);
+    expect(concern(inComment)).toMatchObject({ group: 'waiting', held: true });
+    expect(authorDone(inComment, concernParts(inComment), NOW + 31 * MINUTE)).toBe(false);
+    const inReview = review(
+      [],
+      { ...about, points: [point({ since, commentId: 'R1' })] },
+      {},
+      { comments: [earlier], sentReviews: [sent(1, { body: request.body })] },
+    );
+    expect(concern(inReview)).toMatchObject({ group: 'waiting', held: true });
+  });
+
   it('counts an assessment and an answer only while the owner asked for nothing more in it', () => {
     const since = ['IC2', 'IC3'].map((id) => ({ kind: 'comment' as const, id }));
     const asksMore = comment('owner', 30, { id: 'IC3' });
