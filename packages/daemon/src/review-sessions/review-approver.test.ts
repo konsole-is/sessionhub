@@ -467,6 +467,25 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       expect(approval!.sent).toMatchObject([{ reviewId: 'PRR_1', reason: 'All is settled.' }]);
     });
 
+    it('is not the approval of the owner that has only comments on lines', async () => {
+      const { host } = world.env;
+      const head = push({ 'added.txt': 'new\nmore\n' });
+      await poll([], { headRefOid: head });
+      host.submitFail = new Error(MAY_HAVE_PUBLISHED_TEXT);
+      await assess(approve);
+      await settle();
+      const at = new Date(Date.now() + 1000).toISOString();
+      const nodes = [...ownReviews(), ownReview('R_2', 'APPROVED', head, at)];
+      const reviewOf = { nodes: [{ pullRequestReview: { id: 'R_2' } }] };
+      const threads = [{ ...thread('T_1', [asked()]), reviewOf }];
+      const { approval, reviewedHead } = await poll(threads, {
+        headRefOid: head,
+        reviews: { nodes },
+      });
+      expect(approval!.sent).toEqual([]);
+      expect(reviewedHead).toBe(head);
+    });
+
     it('goes out again when the next read does not find it', async () => {
       const { host } = world.env;
       host.submitFail = new Error(MAY_HAVE_PUBLISHED_TEXT);

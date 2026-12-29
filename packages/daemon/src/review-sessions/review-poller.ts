@@ -346,7 +346,7 @@ export class ReviewPoller {
       const { approvals } = current.following;
       if (readIsNewer && approvals.some(({ reviewId }) => reviewId === null)) {
         const following = patch.following ?? this.followingOf(review.sessionId);
-        patch.following = { ...following, approvals: approvalsAfter(approvals, listed) };
+        patch.following = { ...following, approvals: approvalsIn(current, detail) };
       }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
@@ -543,11 +543,22 @@ function coveredBy({ coveredReview, hostData }: ReviewRecord, viewer: string | n
   return before !== null && viewer !== null && before !== viewer ? null : coveredReview;
 }
 
-/** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
-function newestReview({ following }: ReviewRecord, { detail }: PullRequestSnapshot) {
-  const listed = detail.viewerReviews ?? [];
-  return byOwner(listed, approvalsAfter(following.approvals, listed)).at(-1);
+/** The approvals that sessionhub sent in `review`, after the host answered with `detail`. */
+function approvalsIn(
+  { following }: ReviewRecord,
+  { viewerReviews = [], threads }: PullRequestSnapshot['detail'],
+) {
+  // sessionhub approves without a thread, so a review that started one is of the owner.
+  const startsThread = new Set(threads.map(({ reviewId }) => reviewId));
+  return approvalsAfter(
+    following.approvals,
+    viewerReviews.filter(({ id }) => !startsThread.has(id)),
+  );
 }
+
+/** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
+const newestReview = (review: ReviewRecord, { detail }: PullRequestSnapshot) =>
+  byOwner(detail.viewerReviews ?? [], approvalsIn(review, detail)).at(-1);
 
 /**
  * True when the newest review of the owner, `viewer`, in the read `read` of the host is newer than
