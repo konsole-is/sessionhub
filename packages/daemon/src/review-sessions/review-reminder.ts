@@ -30,6 +30,7 @@ export class ReviewReminder extends AutomaticReviewer {
       event: 'comment',
       state: 'commented',
       body,
+      allowedBy: ({ reviewRequested }) => reviewRequested,
       start: ({ reminders }, kept) => ({
         reminders: [...reminders, { ...kept, body, requestAt, assessedAt }],
       }),

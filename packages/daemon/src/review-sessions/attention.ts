@@ -1,7 +1,7 @@
 import type { HostComment, ReviewAdvice, ReviewConcern, SessionAlert } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvalWait, finishReason, type Moment } from './approval.ts';
+import { approvalWait, finishReason, isAssessed, type Moment } from './approval.ts';
 import { concernParts, concernsOf, concernThreads, ownInConcerns } from './concerns.ts';
 import {
   ASSESS_MS,
@@ -9,8 +9,10 @@ import {
   awaitsAgent,
   commentKey,
   isFollowed,
+  isReminded,
   lastReviewAt,
   ownKey,
+  requestedAt,
   stateOfThread,
   wholeKey,
   type Approval,
@@ -73,13 +75,35 @@ function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number
   });
 }
 
+/**
+ * Whether a review request of the author gets no reminder and no other notification, once the
+ * agent assessed it or took too long.
+ */
+function isUnanswered(review: ReviewRecord, moment: Moment): boolean {
+  const { following } = review;
+  const request = requestedAt(review);
+  if (request === null || isReminded(review, request) || dueReminder(review, moment)) return false;
+  const concerns = concernsOf(review, moment);
+  if (concerns.some(({ group }) => group === 'needs_you')) return false;
+  return following.owedSince === null
+    ? isAssessed(review, concerns)
+    : !awaitsAgent(following, moment.now);
+}
+
 /** What the owner must do about the whole pull request, or null while the author has to act. */
 export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
   const { following, head, base, baseRefName } = review;
   const { assessment, refused, reminders } = following;
   if (!assessment || !isFollowed(review) || assessment.at <= lastReviewAt(review)) return null;
   const { outcome, reason, at, authorAsks } = assessment;
-  if (outcome === 'wait') return null;
+  if (outcome === 'wait') {
+    if (!isUnanswered(review, moment)) return null;
+    return {
+      outcome: 'review_again',
+      reason: `${review.author} requests your review. ${reason}`,
+      at,
+    };
+  }
   const asks = outcome === 'ask_owner' && authorAsks;
   const isMoved =
     assessment.head !== head || assessment.base !== base || assessment.baseRefName !== baseRefName;
@@ -157,6 +181,7 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
     lastReviewAt(review),
     // The owner knows after the first call that a new review is due.
     ...(outcome === 'review_again' ? [] : [about]),
+    ...(following.assessment!.outcome === 'wait' ? [requestedAt(review)] : []),
   ]);
   return [...calls, { key, advice }];
 }

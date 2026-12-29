@@ -180,6 +180,47 @@ describe('a reminder of open concerns', manyGitCommands, () => {
     expect(points).toHaveLength(1);
   });
 
+  it.each([
+    ['the owner replied to the answer', true],
+    ['the author deleted the answer', false],
+  ])('names a point again after %s', async (_name, isReply) => {
+    const { id: sessionId } = world.session;
+    const own = comment('C_1', 'owner', 'Can we split the file?');
+    const answer = comment('a', world.author, 'It is fine.');
+    const talk = (nodes: Array<typeof own>) => ({ comments: { totalCount: nodes.length, nodes } });
+    await poll([], talk([own, answer]));
+    const point = { text: 'Split the file.', quote: own.body, ...waiting, answers: ['a'] };
+    await assess({
+      comments: [{ id: 'C_1', points: [{ ...point, commits: [], author_asks: false }] }],
+    });
+    const { id } = record().following.points[0]!;
+    if (isReply)
+      await world.env.client.request('reviews.reply', {
+        sessionId,
+        target: { kind: 'point', id },
+        body: 'No, split it.',
+      });
+    const reply = record().hostData.comments.find((each) => !['C_1', 'a'].includes(each.id));
+    const later = reply ? [answer, comment(reply.id, 'owner', reply.body)] : [];
+    await poll([], { ...talk([own, ...later]), ...requested() });
+    await assess({ concerns: [decide(id, waiting)] });
+    await settle();
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]!.body).toContain('- "Can we split the file?"');
+  });
+
+  it('does not go out when the request ended after the last poll', async () => {
+    const { host } = world.env;
+    const read = host.pullRequestForReview.bind(host);
+    vi.spyOn(host, 'pullRequestForReview').mockImplementation(async (...params) => {
+      const now = await read(...params);
+      return now && { ...now, reviewRequested: false };
+    });
+    await askEarly();
+    expect(sent()).toEqual([]);
+    expect(record().following).toMatchObject({ reminders: [], reminderRefused: null });
+  });
+
   it('names a concern again after the owner replied to the answer', async () => {
     const talk = [asked(), comment('a', world.author, 'It is fine.'), comment('b', 'owner', 'No.')];
     await poll([thread('T_1', talk)], requested());
@@ -234,18 +275,48 @@ describe('a reminder of open concerns', manyGitCommands, () => {
     expect(sent()).toHaveLength(1);
   });
 
-  it('tries three times when the host refuses it, and then tells the owner', async () => {
-    const submit = vi.spyOn(world.env.host, 'submitReview');
-    world.env.host.submitFail = new Error('no permission');
-    await poll([thread('T_1', [asked()])], requested());
-    await assess({
-      concerns: [decide('T_1', waiting)],
-      outcome: 'review_again',
-      reason: 'New code came in.',
-    });
-    for (let index = 0; index < 5; index += 1) await settle();
-    expect(submit).toHaveBeenCalledTimes(3);
+  it.each(['review_again', 'wait'] as const)(
+    'tries three times when the host refuses it, and then tells the owner, after %s',
+    async (outcome) => {
+      const submit = vi.spyOn(world.env.host, 'submitReview');
+      world.env.host.submitFail = new Error('no permission');
+      const threads = [thread('T_1', [asked()])];
+      const request = requested();
+      await poll(threads, request);
+      await assess({ concerns: [decide('T_1', waiting)], outcome, reason: 'Nothing changed.' });
+      expect(world.alerts).toEqual([]);
+      for (let index = 0; index < 5; index += 1) await settle();
+      expect(submit).toHaveBeenCalledTimes(3);
+      expect((await view()).advice).toMatchObject({ outcome: 'review_again' });
+      await poll(threads, request);
+      expect(world.alerts).toHaveLength(1);
+      expect(world.alerts[0]!.body).toContain('Nothing changed.');
+    },
+  );
+
+  it('leaves each early request to the owner while it is off', async () => {
+    await remind(false);
+    const { threads, request } = await askEarly();
+    expect(sent()).toEqual([]);
     expect((await view()).advice).toMatchObject({ outcome: 'review_again' });
+    expect(world.alerts).toHaveLength(1);
+    expect(world.alerts[0]!.title).toContain('Review again');
+    expect(world.alerts[0]!.body).toContain(`${world.author} requests your review.`);
+    await poll(threads, request);
+    expect(world.alerts).toHaveLength(1);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
+    try {
+      const later = requested();
+      expect((await poll(threads, later)).advice).toBeNull();
+      expect(world.alerts).toHaveLength(1);
+      await assess({ concerns: [decide('T_1', waiting)] });
+      expect((await view()).advice).not.toBeNull();
+      expect(world.alerts).toHaveLength(2);
+      // Without the request, only the author has something to do.
+      expect((await poll(threads)).advice).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('follows the choice of Submit, and is off for a review from the browser', async () => {

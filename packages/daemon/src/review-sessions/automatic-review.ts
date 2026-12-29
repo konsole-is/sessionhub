@@ -1,5 +1,5 @@
 import { RpcError, type HostReview, type ReviewEvent } from '@sessionhub/protocol';
-import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
+import { MAY_HAVE_PUBLISHED_TEXT, type PullRequestForReview } from '../hosts/code-host.ts';
 import type { Notifier } from '../notifier.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import type { AutomaticReview, Following } from './following.ts';
@@ -24,6 +24,8 @@ export interface Outgoing {
   event: ReviewEvent;
   state: HostReview['state'];
   body: string;
+  /** Whether the pull request, as the host shows it last, still allows the review. */
+  allowedBy?: (now: PullRequestForReview) => boolean;
   /** Adds the review before it goes out, as `kept`. */
   start: (following: Following, kept: AutomaticReview) => Partial<Following>;
   /** Changes it after the host took it as the review `reviewId`. */
@@ -121,6 +123,7 @@ export abstract class AutomaticReviewer {
         now.headRefOid !== head ||
         now.baseRefName !== baseRefName ||
         now.baseRefOid !== baseTip ||
+        outgoing.allowedBy?.(now) === false ||
         // The owner can start to type during that read.
         !this.dueNow(sessionId)
       )
