@@ -11,6 +11,7 @@ import {
   lastReviewAt,
   ownKey,
   stateOfThread,
+  wholeKey,
   type Assessment,
   type Point,
 } from './following.ts';
@@ -103,12 +104,14 @@ export interface Attention {
   advice?: ReviewAdvice;
 }
 
-/** What belongs to `point`, each comment with the time of its last edit. */
-function matchKeys({ since }: Point, { hostData: { comments, reviews } }: ReviewRecord): string[] {
+/** Names what the owner asks for in `point` and what belongs to it. An edit makes another key. */
+function pointCallKey(point: Point, review: ReviewRecord): string {
+  const { comments, reviews } = review.hostData;
   const keys = new Map([...comments, ...reviews].map((each) => [each.id, commentKey(each)]));
-  return since.map((match) =>
+  const matches = point.since.map((match) =>
     match.kind === 'commit' ? match.oid : (keys.get(match.id) ?? match.id),
   );
+  return JSON.stringify([point.id, wholeKey(point, review), matches]);
 }
 
 /** What the agent found that needs the owner now. */
@@ -125,8 +128,7 @@ export function attentionOf(
     .map((concern) => {
       const { id } = concern;
       const thread = threads.get(id);
-      if (!thread)
-        return { key: JSON.stringify([id, matchKeys(points.get(id)!, review)]), concern };
+      if (!thread) return { key: pointCallKey(points.get(id)!, review), concern };
       const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
       const own = ownKey(thread, hostData.viewer!);
       return { key: JSON.stringify([id, own, replies, resolved]), concern };
