@@ -346,6 +346,7 @@ export class Daemon {
       hosts: options.hosts ?? (this.pollHosts ? hosts : null),
       env: this.env,
       pollPullRequests: (sessionId) => void this.reviews.poll(true, sessionId),
+      isGemini: (session) => this.sessions.isGeminiSession(session),
       dropDone: (sessionId) => void this.turns.dropDone(sessionId),
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });

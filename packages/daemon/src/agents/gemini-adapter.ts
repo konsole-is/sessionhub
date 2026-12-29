@@ -161,6 +161,12 @@ export class GeminiAdapter {
     return this.launches.has(terminalId);
   }
 
+  /** A fork can request permission without changing the original session's attention. */
+  awaitsPermission(terminalId: string) {
+    const launch = this.launches.get(terminalId);
+    return launch?.claim?.toolConfirmationPending || launch?.status?.toolConfirmationPending;
+  }
+
   /** A missing status cannot rule out an approval dialog, even in a fork. */
   blocksInput(terminalId: string) {
     const launch = this.launches.get(terminalId);
@@ -168,8 +174,7 @@ export class GeminiAdapter {
     return (
       !launch.matches?.() ||
       !launch.claim?.conversationId ||
-      launch.claim.toolConfirmationPending ||
-      launch.status?.toolConfirmationPending ||
+      this.awaitsPermission(terminalId) ||
       this.store.getSession(launch.sessionId)?.attentionKind === 'permission'
     );
   }

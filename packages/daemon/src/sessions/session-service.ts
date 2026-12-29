@@ -1483,12 +1483,21 @@ export class SessionService {
       const pid = this.host.pid(terminal.id);
       if (pid) jobs.push({ terminal, pid });
     }
-    if (!jobs.length) return;
-    const snapshot = await this.readProcesses(process.platform === 'win32');
+    if (!jobs.length) return true;
+    const snapshot = await this.readProcesses(true);
+    let identified = true;
     for (const { terminal, pid } of jobs) {
       const rows = this.terminalRows(terminal, pid, snapshot);
-      this.checkGeminiJob(terminal.sessionId, rows, pid);
+      const { blocked } = this.checkGeminiJob(terminal.sessionId, rows, pid);
+      // A bare shell has no job to identify. A live wrapper can hide a client.
+      if (
+        blocked === null &&
+        this.host.isAlive(terminal.id) &&
+        this.host.foregroundGroup(terminal.id, true) !== pid
+      )
+        identified = false;
     }
+    return identified;
   }
 
   private geminiConversation(session: SessionRecord) {
@@ -1549,9 +1558,14 @@ export class SessionService {
     this.closing.set(sessionId, scanned.promise);
     try {
       if (!native && reason === 'Stopped') {
-        await this.detectWrappedGemini([sessionId]);
+        const identified = await this.detectWrappedGemini([sessionId]);
         await this.waitForGeminiScans(sessionId);
         native = this.geminiConversation(session);
+        if (!native && !identified)
+          throw new RpcError(
+            'Could not check the terminal for Antigravity. Try again. The worktree is safe.',
+            'unavailable',
+          );
       }
       const recheck =
         native === 'stopped' && this.archiving.has(sessionId) && this.usesSessionWorktree(session);
@@ -2744,6 +2758,10 @@ export class SessionService {
 
   /** Writes what the owner types in the app into a terminal. */
   ownerTypes(terminalId: string, data: string): void {
+    if (this.gemini.awaitsPermission(terminalId)) {
+      this.host.write(terminalId, data);
+      return;
+    }
     const terminal = this.store.getTerminal(terminalId);
     const session = terminal?.kind === 'agent' ? this.store.getSession(terminal.sessionId) : null;
     const held = this.heldKeys.get(terminalId);
@@ -2858,7 +2876,8 @@ export class SessionService {
 
   /**
    * Writes the keys that the owner pressed while text was submitted. They are for the input box
-   * of the agent, so they wait while a dialog is open and are dropped if the client changes.
+   * of the agent. Drop them if the client changes or Gemini cannot rule out an approval.
+   * A fork can close its dialog without sending a session change to wake us.
    */
   private async releaseKeys(
     sessionId: string,
@@ -2867,7 +2886,7 @@ export class SessionService {
     changed: () => boolean,
   ): Promise<void> {
     while (this.heldKeys.get(terminalId)?.length) {
-      if (!(await canWrite()) || changed()) break;
+      if (!(await canWrite()) || changed() || this.gemini.blocksInput(terminalId)) break;
       if (this.dialogOpen(sessionId)) {
         await this.nextChange();
         continue;

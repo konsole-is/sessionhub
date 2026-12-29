@@ -344,6 +344,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.each(['agy', 'claude'])(
+    'keeps a live wrapper on an unreadable Archive scan and checks %s again on retry',
+    async (program) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', program);
+      readProcesses.mockResolvedValueOnce([]);
+      const archive = () => sessionService.archive('A', 'archive');
+      await expect(archive()).rejects.toMatchObject({ code: 'unavailable' });
+      expect(host.isAlive('term-A')).toBe(true);
+      expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(false);
+      if (program === 'agy') {
+        await expect(archive()).rejects.toThrow(/Antigravity/);
+        expect(host.isAlive('term-A')).toBe(true);
+      } else {
+        await archive();
+        expect(sessionService.get('A').state).toBe('archived');
+      }
+    },
+  );
+
   it('keeps the worktree when an earlier scan sees Gemini but Archive sees no job', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
