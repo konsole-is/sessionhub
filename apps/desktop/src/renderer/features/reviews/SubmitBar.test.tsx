@@ -171,6 +171,17 @@ describe('SubmitBar', () => {
       );
     });
 
+    it('starts as the daemon says again after the owner turned reminders off', async () => {
+      const shown = (on: boolean) =>
+        reviewView({ overall, pullRequest, reminder: reminder({ on, onSubmit: false }) });
+      const { read, user } = show(shown(true));
+      await openMenu(user);
+      await user.click(screen.getByRole('checkbox', { name }));
+      expect(screen.getByRole('checkbox', { name })).toBeChecked();
+      read(shown(false));
+      expect(screen.getByRole('checkbox', { name })).not.toBeChecked();
+    });
+
     it('is not there for the pull request of the owner', async () => {
       const { request, user } = show(
         reviewView({
