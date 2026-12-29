@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type {
   DiffFile,
@@ -59,9 +60,18 @@ import {
 import { newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
 import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
-import { concernsOf, isConcern, markOf, type ConcernMark } from './concerns.ts';
-import { afterReview, NOT_FOLLOWED } from './following.ts';
+import { withMatches } from './assessed-points.ts';
+import { concernsOf, isConcern, markOf, markOfPoint, type ConcernMark } from './concerns.ts';
+import { afterReview, NOT_FOLLOWED, type Point } from './following.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
+import {
+  openPoints,
+  ownerComments,
+  pointsOf,
+  publicPoint,
+  unreadComments,
+  withPoint,
+} from './points.ts';
 import type { ProposalRow } from './proposals.ts';
 import {
   diffLinesRefusal,
@@ -436,6 +446,8 @@ export class ReviewSessionService {
       host: review.hostData,
       newComments: newComments(review).map((comment) => comment.id),
       concerns: concernsOf(review, { agentRuns: this.sessions.agentRunning(sessionId) }),
+      points: pointsOf(review).map((point) => publicPoint(point, review)),
+      unreadComments: unreadComments(review).map(({ id }) => id),
       advice: adviceOf(review, Date.now()),
     };
   }
@@ -574,7 +586,7 @@ export class ReviewSessionService {
     const at = { agentRuns: this.sessions.agentRunning(sessionId), now: Date.now() };
     const comments = review ? commentsForOwner(review, at).length : 0;
     const calls = review ? attentionOf(review, at) : [];
-    const concerns = calls.filter(({ thread }) => thread).length;
+    const concerns = calls.filter(({ concern }) => concern).length;
     const advice = calls.find((call) => call.advice)?.advice;
     const parts = [
       ...(advice ? [ADVICE_TEXT[advice.outcome]] : []),
@@ -961,6 +973,25 @@ export class ReviewSessionService {
             hostThreads: hostThreads.map((each) => (each === thread ? answered : each)),
             ...this.marked(review, answered, 'waiting'),
           });
+        } else if (target.kind === 'point') {
+          const point = this.pointOf(review, target.id);
+          const quoted = `> ${point.quote.replaceAll('\n', '\n> ')}\n\n${text}`;
+          const comment = await once(
+            quoted.length > MAX_BODY ? quoteStart(hostData.viewer!, point.quote, text) : quoted,
+            hostData.comments,
+            ({ sent, since, held }) =>
+              host.findOwnComment({ ...ref, kind: 'pr' }, sent, since, held),
+            (sent) => host.addComment({ ...ref, kind: 'pr' }, sent),
+          );
+          const answered = {
+            ...review,
+            hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
+          };
+          const since = withMatches(point.since, [{ kind: 'comment', id: comment.id }], answered);
+          this.store.updateReview(sessionId, {
+            hostData: answered.hostData,
+            ...this.pointMarked(answered, { ...point, since }, 'waiting'),
+          });
         } else {
           const answered =
             target.kind === 'comment'
@@ -1007,6 +1038,107 @@ export class ReviewSessionService {
       ...(reopened ? { reopened: true as const } : {}),
     };
     return { concernMarks: { ...concernMarks, [id]: mark } };
+  }
+
+  /** The point `id` that is a concern. Rejects with `invalid` when the review does not have it. */
+  private pointOf(review: ReviewRecord, id: string): Point {
+    const point = openPoints(review).find((each) => each.id === id);
+    if (!point) throw new RpcError(`the review has no concern ${id}`, 'invalid');
+    return point;
+  }
+
+  /** The change that stores `point` and what the owner decided about it. */
+  private pointMarked(
+    review: ReviewRecord,
+    point: Point,
+    group: ConcernMark['group'],
+  ): Partial<ReviewRecord> {
+    const { concernMarks } = review;
+    const { seenComments, following } = this.reviewOf(review.sessionId);
+    const matched = point.since.flatMap((each) => (each.kind === 'comment' ? each.id : []));
+    return {
+      concernMarks: { ...concernMarks, [point.id]: markOfPoint(review, point, group) },
+      seenComments: [...new Set([...seenComments, ...matched])],
+      following: withPoint(following, point),
+    };
+  }
+
+  /** The change that stores `point` as open, for a new decision of the agent. */
+  private pointOpened(
+    { following, concernMarks }: ReviewRecord,
+    point: Point,
+  ): Partial<ReviewRecord> {
+    const { [point.id]: _, ...concerns } = following.concerns;
+    const { [point.id]: mark, ...others } = concernMarks;
+    return {
+      following: withPoint({ ...following, concerns }, point),
+      ...(mark?.group === 'settled' ? { concernMarks: others } : {}),
+    };
+  }
+
+  /** Changes a point of a comment of the owner, as `reviews.editPoint` says. */
+  editPoint({
+    sessionId,
+    id,
+    action,
+    commentId,
+  }: ParamsOf<'reviews.editPoint'>): Promise<ResultOf<'reviews.editPoint'>> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      const { following } = review;
+      const point = pointsOf(review).find((each) => each.id === id);
+      if (!point) throw new RpcError(`the review has no point ${id}`, 'invalid');
+      const changedAt = Date.now();
+      if (action === 'unmatch') {
+        const since = point.since.filter((each) => each.kind === 'commit' || each.id !== commentId);
+        if (commentId === undefined || since.length === point.since.length)
+          throw new RpcError(`the comment ${commentId} is not matched to ${id}`, 'invalid');
+        // The agent and the owner decided with the wrong comment in mind.
+        const unmatched = [...point.unmatched, commentId];
+        const next = { ...point, since, unmatched, changedAt };
+        this.store.updateReview(sessionId, this.pointOpened(review, next));
+      } else if (action === 'remove') {
+        this.store.updateReview(sessionId, {
+          following: withPoint(following, { ...point, removed: true }),
+        });
+      } else {
+        const next = { ...point, removed: false, changedAt };
+        this.store.updateReview(sessionId, this.pointOpened(review, next));
+      }
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /** Makes a concern of a comment of the owner, as `reviews.markConcern` says. */
+  markConcern({
+    sessionId,
+    commentId,
+  }: ParamsOf<'reviews.markConcern'>): Promise<ResultOf<'reviews.markConcern'>> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      const comment = ownerComments(review).find(({ id }) => id === commentId);
+      if (!comment) throw new RpcError(`the owner has no comment ${commentId}`, 'invalid');
+      const marked = pointsOf(review).find(
+        (point) => point.commentId === commentId && point.by === 'you',
+      );
+      if (marked && !marked.removed) return null;
+      const point: Point = {
+        id: `point-${randomUUID().slice(0, 8)}`,
+        commentId,
+        text: comment.body,
+        quote: comment.body,
+        by: 'you',
+        since: [],
+        unmatched: [],
+        ...marked,
+        removed: false,
+        changedAt: Date.now(),
+      };
+      this.store.updateReview(sessionId, this.pointOpened(review, point));
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
   }
 
   /** Stores the decision of the owner about `thread`, whose comments they saw. */
@@ -1056,9 +1188,13 @@ export class ReviewSessionService {
     return this.inTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const thread = review.hostThreads.find((each) => each.id === id);
-      if (!thread || !isConcern(thread, review.hostData.viewer))
-        throw new RpcError(`the review has no concern ${id}`, 'invalid');
-      this.decided(review, thread, settled);
+      if (thread && isConcern(thread, review.hostData.viewer)) {
+        this.decided(review, thread, settled);
+        return null;
+      }
+      const group = settled ? 'settled' : 'waiting';
+      this.store.updateReview(sessionId, this.pointMarked(review, this.pointOf(review, id), group));
+      this.notifier.changed('reviews', sessionId);
       return null;
     });
   }

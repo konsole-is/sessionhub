@@ -10,8 +10,17 @@ import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
 import { Advice } from './Finding.tsx';
 import { ThreadTalk, useDecisions } from './HostThread.tsx';
 import { OpenThread, type OpenFile } from './Place.tsx';
+import { PointCard } from './PointCard.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
-import { concernThreads, groupName, groups, linesOfThread, newInThread, noteOf } from './review.ts';
+import {
+  concernItems,
+  groupName,
+  groups,
+  linesOfThread,
+  newInThread,
+  noteOf,
+  type ConcernItem,
+} from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import type { Rows } from './rows.ts';
 import styles from './Concerns.module.css';
@@ -112,6 +121,21 @@ export function ConcernRow({
   );
 }
 
+/** A concern as a row: a thread, or a point of a comment on the whole pull request. */
+export function ConcernItemRow({
+  item,
+  ...rest
+}: {
+  item: ConcernItem;
+  rows: Rows;
+  onAct?: () => void;
+  onOpenFile: OpenFile;
+}) {
+  if (item.thread) return <ConcernRow concern={item.concern} thread={item.thread} {...rest} />;
+  const { onOpenFile: _, ...props } = rest;
+  return <PointCard concern={item.concern} point={item.point} {...props} />;
+}
+
 /** Every concern of the owner, with whose turn it is. */
 export function ConcernsPage({
   rows,
@@ -124,7 +148,7 @@ export function ConcernsPage({
 }) {
   const { view } = useReviewState();
   const restartHint = useRestartHint();
-  const all = concernThreads(view);
+  const all = concernItems(view);
   const inOrder = groups.flatMap((group) =>
     all.filter(({ concern }) => filter.placeOf(concern) === group),
   );
@@ -140,7 +164,7 @@ export function ConcernsPage({
         <Advice view={view} />
         <p className={styles.dim}>
           {view.host?.sentReviews.length
-            ? 'You raised no concern on a line of this pull request.'
+            ? 'You raised no concern on this pull request.'
             : 'You did not send a review yet.'}
         </p>
       </div>
@@ -185,14 +209,13 @@ export function ConcernsPage({
         <p className={styles.dim}>No concern is in this group.</p>
       )}
       <ol className={conversation.list} aria-label="Your concerns">
-        {inOrder.map(({ concern, thread }) => (
+        {inOrder.map((item) => (
           // A row that the filter hides keeps the texts in its fields.
-          <li key={concern.id} hidden={!filter.shows(concern)}>
-            <ConcernRow
-              concern={concern}
-              thread={thread}
+          <li key={item.concern.id} hidden={!filter.shows(item.concern)}>
+            <ConcernItemRow
+              item={item}
               rows={rows}
-              onAct={() => filter.hold(concern)}
+              onAct={() => filter.hold(item.concern)}
               onOpenFile={onOpenFile}
             />
           </li>

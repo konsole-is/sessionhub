@@ -188,6 +188,56 @@ const spawnSession = z.object({
     ),
 });
 
+/** What `assess_review` takes about each concern. */
+const finding = {
+  decision: z
+    .enum(['settled', 'waiting', 'ask_owner'])
+    .describe(
+      'settled: the code or an answer does what the owner asked for. waiting: the author must still act. ask_owner: only the owner can decide, such as on a fix that differs from the request.',
+    ),
+  note: z
+    .string()
+    .max(2000)
+    .describe(
+      'What you found, for the owner, in one to three plain sentences: what the author did, and what is still missing.',
+    ),
+  author_asks: z
+    .boolean()
+    .default(false)
+    .describe(
+      'True when the author waits for an answer of the owner here: a question, a disagreement, or a wish to do it later. The owner then hears of it at once.',
+    ),
+  fix: z
+    .object({
+      commit: z.string().max(100).optional(),
+      path: z.string().max(1000).optional(),
+      from_line: z.number().int().positive().optional(),
+      line: z.number().int().positive().optional(),
+    })
+    .optional()
+    .describe('For a fix in the code: its commit, or its lines at the head.'),
+  suggested_reply: z
+    .string()
+    .min(1)
+    .max(65_536)
+    .optional()
+    .describe('A reply to the author, in the words of the owner. Only the owner can send it.'),
+  answers: z
+    .array(z.string().max(200))
+    .max(100)
+    .default([])
+    .describe(
+      'Only for a concern from a comment on the whole pull request: the ids of the comments of the author that are about it.',
+    ),
+  commits: z
+    .array(z.string().max(100))
+    .max(100)
+    .default([])
+    .describe(
+      'Only for a concern from a comment on the whole pull request: the commits that are about it.',
+    ),
+};
+
 export const toolSchemas = {
   read_status: z.object({}),
   report_status: z.object({
@@ -408,45 +458,44 @@ export const toolSchemas = {
       .array(
         z.object({
           id: z.string().describe('The id of the concern, as the message gives it.'),
-          decision: z
-            .enum(['settled', 'waiting', 'ask_owner'])
-            .describe(
-              'settled: the code or an answer does what the owner asked for. waiting: the author must still act. ask_owner: only the owner can decide, such as on a fix that differs from the request.',
-            ),
-          note: z
-            .string()
-            .min(1)
-            .max(2000)
-            .describe(
-              'What you found, for the owner, in one to three plain sentences: what the author did, and what is still missing.',
-            ),
-          author_asks: z
-            .boolean()
-            .default(false)
-            .describe(
-              'True when the author waits for an answer of the owner here: a question, a disagreement, or a wish to do it later. The owner then hears of it at once.',
-            ),
-          fix: z
-            .object({
-              commit: z.string().max(100).optional(),
-              path: z.string().max(1000).optional(),
-              from_line: z.number().int().positive().optional(),
-              line: z.number().int().positive().optional(),
-            })
-            .optional()
-            .describe('For a fix in the code: its commit, or its lines at the head.'),
-          suggested_reply: z
-            .string()
-            .min(1)
-            .max(65_536)
-            .optional()
-            .describe(
-              'A reply to the author, in the words of the owner. Only the owner can send it.',
-            ),
+          ...finding,
+          note: finding.note.min(1),
         }),
       )
       .default([])
       .describe('One decision for each concern that the message lists.'),
+    comments: z
+      .array(
+        z.object({
+          id: z.string().describe('The id of the comment of the owner, as the message gives it.'),
+          points: z
+            .array(
+              z.object({
+                ...finding,
+                decision: finding.decision.default('waiting'),
+                note: finding.note.default(''),
+                text: z
+                  .string()
+                  .min(1)
+                  .max(500)
+                  .describe('What the owner asks for, in one short sentence.'),
+                quote: z
+                  .string()
+                  .min(1)
+                  .max(4000)
+                  .describe('The words of the comment that ask for it, copied exactly.'),
+              }),
+            )
+            .max(50)
+            .describe(
+              'Each point that the author must act on or answer. Empty for a comment that only praises or remarks.',
+            ),
+        }),
+      )
+      .default([])
+      .describe(
+        'Each comment of the owner that the message tells you to read, also one without a point.',
+      ),
     outcome: z
       .enum(['approve', 'ask_owner', 'review_again', 'wait'])
       .describe(
@@ -663,7 +712,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   propose_review_comments:
     'Only in a review session: propose review comments on lines of the pull request, and the overall comment and verdict of the review. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
   assess_review:
-    'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, and what the owner must do. It posts nothing on the code host.',
+    'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, list the points of each comment that the message tells you to read, and say what the owner must do. It posts nothing on the code host.',
   update_review_comment:
     'Only in a review session: replace the text of the review comment that a private discussion with the owner is about. Call it only after the owner agreed on the new text. The lines stay. The owner still decides if the comment goes out.',
   ask_owner:

@@ -498,6 +498,30 @@ export interface Methods {
     result: null;
   };
   /**
+   * Changes the point `id` of a comment of the owner. `remove` says that it is no concern, and
+   * `restore` takes that back. `unmatch` says that the comment `commentId` does not belong to it:
+   * the agent then looks at the point again, also at a settled one. Fails with the code `invalid`
+   * for a point that the review does not have, and for a comment that is not matched to it.
+   */
+  'reviews.editPoint': {
+    params: {
+      sessionId: string;
+      id: string;
+      action: 'remove' | 'restore' | 'unmatch';
+      commentId?: string;
+    };
+    result: null;
+  };
+  /**
+   * Makes a concern of a whole comment of the owner on the pull request, or of the overall comment
+   * of a sent review. It changes nothing when that is one already. Fails with the code `invalid`
+   * for another comment.
+   */
+  'reviews.markConcern': {
+    params: { sessionId: string; commentId: string };
+    result: null;
+  };
+  /**
    * The ids of the comments that are new to the owner in each review session of `sessionIds`:
    * none for a session that is gone.
    */

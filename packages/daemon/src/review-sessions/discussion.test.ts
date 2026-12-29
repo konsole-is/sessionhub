@@ -631,6 +631,29 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
     expect((await view()).threads).toMatchObject([{ id: thread.id, about: { kind: 'overall' } }]);
   });
 
+  it('gives the agent the concern from a comment on the whole pull request', async () => {
+    const { hostData } = env.daemon.store.review(session.id)!;
+    const own = {
+      id: 'IC_1',
+      author: { login: 'owner', bot: false },
+      body: 'Please add a test.',
+      createdAt: 1,
+      editedAt: null,
+    };
+    env.daemon.store.updateReview(session.id, {
+      hostData: { ...hostData, viewer: 'owner', comments: [own] },
+    });
+    await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+    const about = { kind: 'point' as const, id: (await view()).points![0]!.id };
+    const thread = await discuss(about);
+    expect(thread).toMatchObject({ about });
+    expect(sent.at(-1)).toContain('> Please add a test.');
+    expect(sent.at(-1)).toContain('Is this worth it?');
+    await expect(discuss({ kind: 'point', id: 'point-9' })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+  });
+
   it('gives the discussion of the overall comment to the review that went out', async () => {
     await setOverall('Two concerns.');
     const thread = await discuss({ kind: 'overall' });

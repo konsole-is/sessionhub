@@ -1485,6 +1485,29 @@ export async function headCommitOrFail(root: string, timeout = GIT_TIMEOUT): Pro
   return (await git(root, ['rev-parse', '--verify', 'HEAD'], undefined, undefined, timeout)).trim();
 }
 
+/** A commit, with the first line of its message and the time in ms. */
+export interface CommitLine {
+  oid: string;
+  subject: string;
+  at: number;
+}
+
+/** The commits that `head` has and `base` has not, newest first. Rejects when git fails. */
+export async function commitsBetween(
+  root: string,
+  base: string,
+  head: string,
+): Promise<CommitLine[]> {
+  const out = await git(root, ['log', '--format=%H %ct %s', `${base}..${head}`]);
+  return out
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [oid = '', seconds = '', ...subject] = line.split(' ');
+      return { oid, subject: subject.join(' '), at: Number(seconds) * 1000 };
+    });
+}
+
 /**
  * The files of the commits that HEAD of `root` has and `commit` has not, or with a null
  * `commit` all commits of HEAD, leaving out commits that a remote branch holds and commits

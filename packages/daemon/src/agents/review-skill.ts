@@ -136,14 +136,16 @@ and keep the rest word for word. Say in the \`summary\` what the new commits cha
 
 A review session goes on after the owner submits a review. When something changes on the
 pull request, a message lists what happened and each concern of the owner: a thread that
-they started. The app holds the notifications of the owner back until you answer, so do
-this before anything else:
+they started, or a point of a comment on the whole pull request. The app holds the
+notifications of the owner back until you answer, so do this before anything else:
 
 1. Check out the head that the message names, when it names one.
 2. For each concern, read what the owner asked for, what the author answered, and the
    code at the head. An answer such as "done" is a claim: look at the code.
 3. Read what the pull request changed besides that, since the last review of the owner.
-4. Call \`assess_review\` once, with the \`message\` number, \`head\`, \`base_branch\` and \`base\`
+4. Go through each comment of the owner that the message tells you to read. "Points in a
+   comment" below says how.
+5. Call \`assess_review\` once, with the \`message\` number, \`head\`, \`base_branch\` and \`base\`
    of the message.
 
 Give each listed concern a \`decision\`:
@@ -157,6 +159,25 @@ Give each listed concern a \`decision\`:
 The \`note\` tells the owner what you found, in the words of the domain, such as "Retries
 stop after 5 attempts now. The delay between them is still fixed." Do not write what you did.
 When a reply to the author helps, put it in \`suggested_reply\`. The owner sends it, or not.
+
+### Points in a comment
+
+The owner also asks for things in the overall comment of a review, or in a comment on the
+whole pull request. The code host has no thread for these, so you find them. Give each such
+comment in \`comments\`, with a point for each thing that the author must act on or answer:
+
+- \`text\` says it in one short sentence, such as "Move the retry to the queue."
+- \`quote\` has the exact words of the comment that ask for it.
+- The other fields are those of a concern. Without a \`decision\`, the point waits for the author.
+
+Praise, a remark and a summary of the comments on the lines give no point. Lines that start
+with \`>\` quote someone, so they give no point either. Give a comment without a point with an
+empty list. Do not bring back a point that the owner said is no concern.
+
+For a concern from a comment, name the comments of the author that are about it in
+\`answers\`, and the commits in \`commits\`. The owner sees them below the concern.
+
+### The outcome
 
 The \`outcome\` is about the whole pull request:
 
