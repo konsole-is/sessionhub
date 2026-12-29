@@ -304,7 +304,13 @@ function otherProfileCommand(
   return names.some((program) => {
     if (!program) return false;
     const name = programName(program);
-    if (agents.includes(name) && !agents.includes(target ?? '')) return false;
+    if (
+      agents.includes(name) &&
+      !agents.includes(target ?? '') &&
+      commands.some(({ words }) => words.some(isAgyExecutableName)) &&
+      !isAgyCommand(command)
+    )
+      return false;
     return target !== name && programs.includes(name);
   });
 }
@@ -314,6 +320,16 @@ interface ForegroundJob {
   members: Map<number, ProcessRow>;
 }
 
+function readsFromPipe(pid: number) {
+  if (process.platform !== 'linux') return false;
+  try {
+    const input = statSync(`/proc/${pid}/fd/0`);
+    return input.isFIFO() || input.isSocket();
+  } catch {
+    return false;
+  }
+}
+
 function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
   const members = new Map<number, ProcessRow>();
@@ -321,6 +337,8 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   while (pending.length) {
     const row = pending.pop()!;
     if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
+    if (row !== job && row.name !== 'claude' && row.name !== 'codex' && readsFromPipe(row.pid))
+      continue;
     members.set(row.pid, row);
     if (row.name !== 'claude' && row.name !== 'codex')
       pending.push(...(children.get(row.pid) ?? []));
@@ -329,12 +347,12 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
 }
 
 function runsScript(job: ProcessRow) {
-  const shell = /^(?:sh|bash|dash|zsh|ksh|fish)$/;
-  if (shell.test(job.name ?? '') || /^(?:node|python[\d.]*)$/.test(job.name ?? '')) return true;
+  const interpreter = /^(?:sh|bash|dash|zsh|ksh|fish|node|python[\d.]*)$/;
+  if (interpreter.test(job.name ?? '')) return true;
   if (process.platform !== 'linux') return false;
   try {
     // Linux can report the script name in stat and its interpreter in exe.
-    return shell.test(basename(readlinkSync(`/proc/${job.pid}/exe`)));
+    return interpreter.test(basename(readlinkSync(`/proc/${job.pid}/exe`)));
   } catch {
     return false;
   }
@@ -2667,15 +2685,28 @@ export class SessionService {
             const keys = [data];
             launch.firstKeys = keys;
             void this.scanGeminiJobs([terminalId])
-              .catch(() => {
-                launch.clientChanged = true;
-              })
-              .then(() => {
+              .then(async (jobs) => {
+                await this.refreshAgents();
+                if (
+                  this.launches.get(terminalId) !== launch ||
+                  this.stopping ||
+                  this.closing.has(session.id) ||
+                  jobs.get(terminalId)?.blocked == null ||
+                  !this.agentRunning(session.id) ||
+                  this.host.foregroundGroup(terminalId) !== group ||
+                  this.host.foreground(terminalId) !== foreground
+                )
+                  return;
                 delete launch.firstKeys;
-                if (this.launches.get(terminalId) !== launch || this.stopping) return;
                 for (const key of keys) this.ownerTypes(terminalId, key);
               })
-              .catch(() => process.stderr.write('Could not write keys to the agent terminal.\n'));
+              .catch(() => {
+                launch.clientChanged = true;
+                process.stderr.write('Could not write keys to the agent terminal.\n');
+              })
+              .finally(() => {
+                delete launch.firstKeys;
+              });
             return;
           }
         }

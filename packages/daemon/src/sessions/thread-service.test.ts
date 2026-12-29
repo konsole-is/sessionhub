@@ -983,6 +983,49 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ]);
   });
 
+  it('drops buffered keys if the shell regains control during the scan', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    readProcesses.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      host.group = host.pid();
+      host.exited.add('term-A');
+      return rows;
+    });
+    sessionService.ownerTypes('term-A', 'private paste\r');
+    sessionService.ownerTypes('term-A', 'more\r');
+    await sessionService['waitForGeminiScans']('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(host.written).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== 'linux')('ignores a helper that reads from a pipe', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'rg');
+    sessionService.launchOf('A')!.command = 'node agent.js';
+    const rows = await readProcesses();
+    rows[1]!.name = 'node';
+    const helper = spawn(process.execPath, ['-e', 'process.stdin.resume(); console.log("ready")']);
+    try {
+      await once(helper.stdout, 'data');
+      rows[2]!.pid = helper.pid!;
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+    } finally {
+      helper.stdin.end();
+      await once(helper, 'exit');
+    }
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
   it('sees a client leave its wrapper on the first manual exit key', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -995,11 +1038,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
   });
 
   it.each([
-    [';', 'codex'],
-    ['&&', 'cat'],
+    [';', 'codex', true],
+    [';', 'codex', false],
+    ['&&', 'cat', true],
   ])(
-    'keeps prompts with a custom client when another command follows it (%s %s)',
-    async (separator, next) => {
+    'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
+    async (separator, next, scanned) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
         [{ id: 'A' }],
         [],
@@ -1009,8 +1053,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       runWrapper('A', 'aider');
       sessionService.launchOf('A')!.command = 'aider' + separator + ' ' + next;
       const rows = await readProcesses();
-      readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
-      await sessionService.refreshAutoFixTargets(['A']);
+      if (scanned) {
+        readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      }
       host.group = 30;
       readProcesses.mockResolvedValue([
         { ...rows[0]!, tpgid: 30 },
@@ -1036,9 +1082,9 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Next task']]);
   });
 
-  it.skipIf(process.platform !== 'linux')(
-    'looks through a script named after its profile',
-    async () => {
+  it.skipIf(process.platform !== 'linux').each(['sh', 'node'])(
+    'looks through a script named after its profile (%s)',
+    async (interpreter) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
         [{ id: 'A' }],
         [],
@@ -1048,7 +1094,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       runWrapper('A', 'aider');
       sessionService.launchOf('A')!.command = 'work';
       const script = join(mkdtempSync(join(tmpdir(), 'profile-')), 'work');
-      writeFileSync(script, '#!/bin/sh\necho ready\nread answer\n', { mode: 0o755 });
+      writeFileSync(
+        script,
+        interpreter === 'sh'
+          ? '#!/bin/sh\necho ready\nread answer\n'
+          : '#!/usr/bin/env node\nprocess.stdin.resume(); console.log("ready")\n',
+        { mode: 0o755 },
+      );
       const child = spawn(script);
       try {
         await once(child.stdout, 'data');
