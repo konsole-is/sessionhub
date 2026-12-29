@@ -206,16 +206,27 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   // The questions on the concerns say it already, but not a question outside them.
   if (outcome === 'ask_owner' && !assessment!.authorAsks && calls.length > 0) return calls;
   const about = outcome === 'ask_owner' ? assessment!.comments : review.head;
-  const request = awaitsRequest(review, moment) ? null : openRequest(review);
   const key = JSON.stringify([
     outcome,
     lastReviewAt(review),
     // The owner knows after the first call that a new review is due.
     ...(outcome === 'review_again' ? [] : [about]),
-    // Each request of the author is another call.
-    ...(request === null ? [] : [request]),
   ]);
   return [...calls, { key, advice }];
+}
+
+/**
+ * The open review request of the author, or null. While it is due, the owner hears again of
+ * everything that needs them, unless a notification since the request said it.
+ */
+export function requestCall(
+  review: ReviewRecord,
+  moment: Moment,
+): { key: string; isDue: boolean } | null {
+  const at = openRequest(review);
+  if (at === null) return null;
+  const isDue = !awaitsRequest(review, moment) && dueReminder(review, moment) === null;
+  return { key: JSON.stringify(['request', at]), isDue };
 }
 
 /** The notification about an approval that sessionhub sent. */
