@@ -13,7 +13,10 @@ import {
   DEFAULT_CI_RULE,
 } from '@sessionhub/protocol/agent-instructions';
 import { DEFAULT_REVIEW_INSTRUCTIONS } from '@sessionhub/protocol/auto-fix';
-import { DEFAULT_FOLLOW_INSTRUCTIONS } from '@sessionhub/protocol/review-messages';
+import {
+  DEFAULT_FOLLOW_INSTRUCTIONS,
+  DEFAULT_REMINDER,
+} from '@sessionhub/protocol/review-messages';
 
 /** A thread as a daemon of the release before the code host rename sends it. */
 type OlderThread = Omit<Thread, 'host' | 'messages' | 'fix'> & {
@@ -65,7 +68,8 @@ type OlderKeys =
   | 'startInstructions'
   | 'follow'
   | 'waitingBots';
-type OlderReviews = Omit<Reviews, OlderKeys> & Partial<Pick<Reviews, OlderKeys>>;
+type OlderReviews = Omit<Reviews, OlderKeys> &
+  Partial<Omit<Pick<Reviews, OlderKeys>, 'follow'>> & { follow?: Partial<Reviews['follow']> };
 
 /**
  * A configuration with the Review alerts and agent instructions of this release, also from a
@@ -95,7 +99,14 @@ export function configFromOlderDaemon(
       ciRule: reviews.ciRule ?? DEFAULT_CI_RULE,
       ciInstructions: reviews.ciInstructions ?? DEFAULT_CI_INSTRUCTIONS,
       startInstructions: reviews.startInstructions ?? '',
-      follow: reviews.follow ?? { instructions: DEFAULT_FOLLOW_INSTRUCTIONS },
+      follow: {
+        instructions: DEFAULT_FOLLOW_INSTRUCTIONS,
+        approve: true,
+        approveWithoutReview: false,
+        remind: true,
+        reminder: DEFAULT_REMINDER,
+        ...reviews.follow,
+      },
       notifications: reviews.notifications ?? {
         enabled: true,
         sound: true,

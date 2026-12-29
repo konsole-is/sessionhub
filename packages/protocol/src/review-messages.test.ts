@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 import {
+  DEFAULT_REMINDER,
   FOLLOW_INSTRUCTIONS_LIMIT,
   REVIEW_RULE,
   REVIEW_SKILL_NAME,
+  reminderText,
   reviewFollowMessage,
   reviewNewHeadMessage,
   reviewProposeMessage,
   reviewReference,
   reviewStartPrompt,
+  type OpenPoint,
 } from './review-messages.ts';
 
 const pr: ReviewPullRequest = {
@@ -171,7 +174,10 @@ describe('reviewFollowMessage', () => {
     base: 'b'.repeat(40),
     newHead: false,
     sameChanges: false,
+    reviewed: true,
+    approved: null,
     concerns: [concern('T_1', 'Too slow.')],
+    toRead: [],
     comments: [],
     ...patch,
   });
@@ -188,6 +194,29 @@ describe('reviewFollowMessage', () => {
     for (const { id } of many) expect(text).toContain(`${id} · src/retry.ts:19`);
     expect(text).toContain('read the rest on the host');
     expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('gives each comment of the owner to go through, with what is no concern in it', () => {
+    const toRead = [
+      { id: 'R_1', what: 'the overall comment of a review', body: 'Nice.\nUse the queue.' },
+      { id: 'C_2', what: 'a comment', body: 'Add a test.', notConcerns: ['Add a test.'] },
+    ];
+    const text = reviewFollowMessage(follow({ concerns: [], toRead }), '');
+    expect(text).toContain('R_1 · the overall comment of a review: Nice.\n  Use the queue.');
+    expect(text).toContain('C_2 · a comment: Add a test.\n  The owner said');
+    expect(text).toContain('no other open concern');
+  });
+
+  it('asks for the whole pull request when the owner did not review it', () => {
+    expect(reviewFollowMessage(follow(), '')).not.toContain('all of its changes');
+    const text = reviewFollowMessage(follow({ reviewed: false }), '');
+    expect(text).toContain('The owner did not review this pull request:');
+    expect(text).toContain('Go through all of its changes first.');
+  });
+
+  it('names the commit that sessionhub approved last', () => {
+    const text = reviewFollowMessage(follow({ approved: 'c'.repeat(40) }), '');
+    expect(text).toContain(`sessionhub approved the commit ${'c'.repeat(40)} for the owner.`);
   });
 
   it('shortens long conversations, but leaves out no concern', () => {
@@ -212,7 +241,11 @@ describe('reviewFollowMessage', () => {
       follow({
         events: Array.from({ length: count }, (_, index) => `mona answered in T_${index}.`),
         concerns: Array.from({ length: count }, (_, index) => concern(`T_${index}`, 'Slow.')),
-        comments: Array.from({ length: count }, () => ({ author: 'mona', body: 'y'.repeat(90) })),
+        comments: Array.from({ length: count }, (_, index) => ({
+          id: `IC_${index}`,
+          author: 'mona',
+          body: 'y'.repeat(90),
+        })),
       }),
       'Be strict.',
     );
@@ -250,5 +283,66 @@ describe('reviewFollowMessage', () => {
 
   it('says that the owner has no open concern', () => {
     expect(reviewFollowMessage(follow({ concerns: [] }), '')).toContain('no open concern');
+  });
+});
+
+describe('reminderText', () => {
+  const concern = (patch: Partial<OpenPoint> = {}): OpenPoint => ({
+    path: 'retry.go',
+    from: 19,
+    to: 19,
+    words: 'What happens when half of the backup is applied?',
+    url: 'https://github.com/acme/widgets/pull/1#discussion_r1',
+    ...patch,
+  });
+
+  it('lists each concern with its place, the words of the owner and a link', () => {
+    const point = concern({ path: null, from: null, to: null, words: 'Can we split this?' });
+    expect(reminderText(DEFAULT_REMINDER, [concern({ from: 17 }), point])).toBe(
+      [
+        'Thanks! These points from my review are still open:',
+        '',
+        '- `retry.go`, lines 17-19: "What happens when half of the backup is applied?" ([link](https://github.com/acme/widgets/pull/1#discussion_r1))',
+        '- "Can we split this?" ([link](https://github.com/acme/widgets/pull/1#discussion_r1))',
+        '',
+        'Can you fix or answer them, and then request my review again? If I missed something, tell me in the thread.',
+      ].join('\n'),
+    );
+  });
+
+  it('keeps the words of a concern on one line, without its code blocks', () => {
+    const words = 'Use a constant.\n\n```suggestion\nconst a = 1;\n```\nIt is  used twice.';
+    expect(reminderText('{concerns}', [concern({ words, url: null })])).toBe(
+      '- `retry.go`, line 19: "Use a constant. It is used twice."',
+    );
+    const block = '```suggestion\nconst a = 1;\n```';
+    expect(reminderText('{concerns}', [concern({ words: block, url: null })])).toBe(
+      '- `retry.go`, line 19',
+    );
+  });
+
+  it('cuts long words after a word', () => {
+    const text = reminderText('{concerns}', [concern({ words: 'word '.repeat(200), url: null })]);
+    expect(text.length).toBeLessThan(350);
+    expect(text).toMatch(/word…"$/);
+  });
+
+  it('names a concern on a whole file, or with lines that are gone, by its file', () => {
+    expect(reminderText('{concerns}', [concern({ from: null, to: null, url: null })])).toBe(
+      '- `retry.go`: "What happens when half of the backup is applied?"',
+    );
+  });
+
+  it('puts the list at the end of a template that does not say where', () => {
+    expect(reminderText('Still open:\n', [concern({ words: 'Why?', url: null })])).toBe(
+      'Still open:\n\n- `retry.go`, line 19: "Why?"',
+    );
+  });
+
+  it('uses the default for a blank template, and takes the words as they are', () => {
+    expect(reminderText('  ', [concern()])).toBe(reminderText(DEFAULT_REMINDER, [concern()]));
+    expect(reminderText('{concerns}', [concern({ words: "$& and $'", url: null })])).toBe(
+      '- `retry.go`, line 19: "$& and $\'"',
+    );
   });
 });

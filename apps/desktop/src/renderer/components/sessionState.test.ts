@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import type { ReviewTurn, SessionState } from '@sessionhub/protocol';
 import { session } from '../test/fixtures.ts';
 import { isDone, liveBelow, statusText } from './sessionState.ts';
+
+const reviewSession = {
+  slug: 'acme/api',
+  number: 9,
+  title: 'Fix the cache',
+  author: 'sam',
+};
 
 describe('statusText', () => {
   it('shows what a session waits for when it needs the owner', () => {
@@ -12,6 +20,20 @@ describe('statusText', () => {
   it('shows what a waiting session waits on', () => {
     expect(statusText({ state: 'waiting', attention: 'CI on #120' })).toBe('Waiting: CI on #120');
     expect(statusText({ state: 'waiting', attention: null })).toBe('Waiting');
+  });
+
+  it('shows whose turn it is in a review that nothing else happens in', () => {
+    const of = (turn: ReviewTurn, state: SessionState = 'idle') => {
+      const { review } = session({ review: { ...reviewSession, turn } });
+      return statusText({ state, attention: null, agent: 'claude', review });
+    };
+    expect(of('agent')).toBe('Claude is checking');
+    expect(of('author')).toBe('Waiting for the author');
+    expect(of('approved')).toBe('Approved');
+    expect(of('stopped')).toBe('Needs you: the pull request changed, and the agent does not run');
+    expect(of('stopped', 'ended')).toBe(of('stopped'));
+    expect(of('author', 'ended')).toBe('Ended');
+    expect(of('agent', 'working')).toBe('Working');
   });
 
   it('shows the state otherwise', () => {

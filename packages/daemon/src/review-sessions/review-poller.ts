@@ -1,4 +1,4 @@
-import type { Config, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
+import type { Config, HostReview, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase } from '../git/git.ts';
 import {
   itemKey,
@@ -10,9 +10,12 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
+import { approvalsAfter } from './approval.ts';
+import type { AutomaticReviewer } from './automatic-review.ts';
 import { marksAfterRead } from './concerns.ts';
 import { afterReview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
+import { remindersAfter } from './reminder.ts';
 import type { ReviewFollower } from './review-follower.ts';
 import { REVIEW_FETCH_TIMEOUT_MS, type ReviewSessionService } from './review-session-service.ts';
 
@@ -32,6 +35,8 @@ export interface ReviewPollerDeps {
   reviews: ReviewSessionService;
   config: () => Config;
   follower: ReviewFollower;
+  /** What sends reviews for the owner. */
+  senders: AutomaticReviewer[];
   fetchTimeoutMs?: number;
   /** How long `read` waits for the host at most. */
   readWaitMs?: number;
@@ -51,6 +56,7 @@ export class ReviewPoller {
   private readonly reviews: ReviewSessionService;
   private readonly config: () => Config;
   private readonly follower: ReviewFollower;
+  private readonly senders: AutomaticReviewer[];
   private readonly fetchTimeoutMs: number;
   private readonly readWaitMs: number;
   private readonly log: (line: string) => void;
@@ -75,6 +81,7 @@ export class ReviewPoller {
     this.reviews = options.reviews;
     this.config = options.config;
     this.follower = options.follower;
+    this.senders = options.senders;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
     this.readWaitMs = options.readWaitMs ?? READ_WAIT_MS;
     this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
@@ -137,6 +144,33 @@ export class ReviewPoller {
     const reading = this.readAll([review]).finally(() => this.reading.delete(reading));
     this.reading.add(reading);
     await atMost(reading, this.readWaitMs);
+  }
+
+  /**
+   * Reads the pull request of the review session `sessionId` now. Resolves to the tip of its base
+   * branch, or to null when the stored review is not up to date with the read. It tells neither
+   * the agent nor the owner. Rejects when the host does not answer.
+   */
+  async refresh(sessionId: string): Promise<string | null> {
+    const review = this.store.review(sessionId);
+    const ref = review && this.hosts.parseUrl(review.url);
+    const host = ref && this.hosts.get(ref);
+    if (this.stopped || !host || (this.limitedUntil.get(ref.host) ?? 0) > Date.now()) return null;
+    const start = { read: ++this.readsStarted, writes: this.reviews.writes(sessionId) };
+    const item: ItemRef = { ...ref, kind: 'pr' };
+    const read = (await host.fetchItems([item], true)).get(itemKey(item));
+    if (read instanceof Error) throw read;
+    if (!read || read === 'missing' || read.kind !== 'pr') return null;
+    await this.follow(review, read, start, host.viewer());
+    const now = this.store.review(sessionId);
+    const { headRefOid, baseRefName, baseRefOid } = read.detail;
+    const isTaken =
+      this.takenRead.get(sessionId) === start.read &&
+      this.reviews.writes(sessionId) === start.writes;
+    if (!now || !isTaken || now.head !== headRefOid || now.baseRefName !== baseRefName) return null;
+    if (!baseRefOid || !isCommitId(baseRefOid)) return null;
+    const base = await mergeBase(now.mainCheckout, now.head, baseRefOid);
+    return base === now.base ? baseRefOid : null;
   }
 
   private live(): ReviewRecord[] {
@@ -205,6 +239,8 @@ export class ReviewPoller {
           // A delivery that takes long must not hold the poll of the other reviews.
           await atMost(this.follower.tell(review.sessionId), TELL_WAIT_MS);
           this.follower.announce(review.sessionId);
+          // A review can take long too, and it reads the pull request itself.
+          for (const sender of this.senders) void sender.run(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
         }
@@ -226,8 +262,9 @@ export class ReviewPoller {
     // Commit ids of the host go into git command lines.
     const commit = (value: string | null | undefined) =>
       value && isCommitId(value) ? value : null;
-    const reviewed = commit(detail.viewerReviewCommit);
     const listed = detail.viewerReviews ?? [];
+    const newest = newestReview(review, read);
+    const reviewed = commit(newest?.commitOid);
     const newReview = reviewed !== null && hasNewReview(review, read, viewer);
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
@@ -261,6 +298,9 @@ export class ReviewPoller {
         sentReviews: listed,
         reviewRequest: detail.viewerReviewRequest ?? null,
         readyAt: detail.readyAt ?? null,
+        // Without an answer about the last push, a missing review can be the one of the owner.
+        headNeedsApproval:
+          detail.reviewDecision === 'review_required' && detail.lastPushApproval !== false,
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
@@ -284,7 +324,7 @@ export class ReviewPoller {
         await this.reviews
           .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
           .catch(() => {});
-      const covered = isNew ? listed.at(-1)!.id : coveredBy(current, viewer);
+      const covered = isNew ? newest!.id : coveredBy(current, viewer);
       if (readIsNewer && covered !== current.coveredReview) patch.coveredReview = covered;
       const reviewOfRead = isNew
         ? { ...current, reviewedHead: reviewed, reviewedBase: null }
@@ -306,6 +346,11 @@ export class ReviewPoller {
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
         const reviewedBaseRef = sameBranch ? current.baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
+      }
+      const { approvals, reminders } = current.following;
+      if (readIsNewer && [...approvals, ...reminders].some(({ reviewId }) => reviewId === null)) {
+        const following = patch.following ?? this.followingOf(review.sessionId);
+        patch.following = { ...following, ...automaticReviews(current, listed) };
       }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
@@ -502,6 +547,20 @@ function coveredBy({ coveredReview, hostData }: ReviewRecord, viewer: string | n
   return before !== null && viewer !== null && before !== viewer ? null : coveredReview;
 }
 
+/** What sessionhub sent for the owner in `review`, after the host listed the reviews `listed`. */
+const automaticReviews = ({ following }: ReviewRecord, listed: HostReview[]) => ({
+  approvals: approvalsAfter(following.approvals, listed),
+  reminders: remindersAfter(following.reminders, listed),
+});
+
+/** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
+function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
+  const listed = detail.viewerReviews ?? [];
+  const { approvals, reminders } = automaticReviews(review, listed);
+  const automatic = new Set([...approvals, ...reminders].map(({ reviewId }) => reviewId));
+  return listed.findLast(({ id }) => !automatic.has(id));
+}
+
 /**
  * True when the newest review of the owner, `viewer`, in the read `read` of the host is newer than
  * the one that the review `review` covers. False for a read that is older than the last Submit.
@@ -511,7 +570,7 @@ function hasNewReview(
   read: PullRequestSnapshot,
   viewer: string | null,
 ): boolean {
-  const newest = read.detail.viewerReviews?.at(-1);
+  const newest = newestReview(review, read);
   if (!newest) return false;
   const covered = coveredBy(review, viewer);
   if (covered === null) return true;

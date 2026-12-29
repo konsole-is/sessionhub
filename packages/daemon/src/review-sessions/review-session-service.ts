@@ -1,13 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type {
+  Config,
   DiffFile,
   HostComment,
   ParamsOf,
   ProposedReview,
   RepositoryRow,
   ResultOf,
+  ReviewApproval,
   ReviewComment,
   ReviewPullRequest,
+  ReviewTurn,
   Session,
   SuggestionRequest,
   Thread,
@@ -58,11 +62,22 @@ import {
 } from '../store/store.ts';
 import { newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
+import { afterSubmit, approvalWait, permissionOf, type Moment } from './approval.ts';
 import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
-import { concernsOf, isConcern, markOf, type ConcernMark } from './concerns.ts';
-import { afterReview, NOT_FOLLOWED } from './following.ts';
+import { withMatches } from './assessed-points.ts';
+import { concernsOf, isConcern, markOf, markOfPoint, type ConcernMark } from './concerns.ts';
+import { afterReview, isFollowed, NOT_FOLLOWED, stateOfThread, type Point } from './following.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
+import {
+  openPoints,
+  ownerComments,
+  pointsOf,
+  publicPoint,
+  unreadComments,
+  withPoint,
+} from './points.ts';
 import type { ProposalRow } from './proposals.ts';
+import { reviewEvents } from './review-events.ts';
 import {
   diffLinesRefusal,
   fileAt,
@@ -82,6 +97,9 @@ export const MAX_BODY = 65_536;
 /** How long a commit that a fetch did not find counts as gone before the next fetch of it. */
 const MISSING_COMMIT_MS = 5 * 60_000;
 
+/** How long `reviews.setWriting` holds an approval back. */
+const WRITING_MS = 3 * 60_000;
+
 /** The start of a file that the classification of the file reads, as the Changes tab reads it. */
 const HEAD_BYTES = 2000;
 
@@ -92,8 +110,8 @@ export interface ReviewSessionDeps {
   hosts: HostRegistry;
   /** The main checkouts of `repositories.list`. */
   repositories: () => Promise<RepositoryRow[]>;
-  /** The owner's text for the first prompt of each review session, as the configuration has it now. */
-  startInstructions: () => string;
+  /** The settings of Reviews, as the configuration has them now. */
+  settings: () => Config['reviews'];
   fetchTimeoutMs?: number;
 }
 
@@ -117,7 +135,7 @@ export class ReviewSessionService {
   private readonly notifier: Notifier;
   private readonly hosts: HostRegistry;
   private readonly repositories: () => Promise<RepositoryRow[]>;
-  private readonly startInstructions: () => string;
+  private readonly settings: () => Config['reviews'];
   private readonly fetchTimeoutMs: number;
   /** The review sessions whose Submit runs now. */
   private readonly submitting = new Set<string>();
@@ -135,7 +153,9 @@ export class ReviewSessionService {
   /** The number of the last write that resolved or reopened a thread, by session and thread id. */
   private readonly resolveWrites = new Map<string, number>();
   /** What the apps last heard that each session waits for, by session id. */
-  private readonly shownWaiting = new Map<string, string | null>();
+  private readonly shownWaiting = new Map<string, string>();
+  /** Until when the owner counts as typing in each review session, by the editor. */
+  private readonly writingUntil = new Map<string, Map<string, number>>();
 
   constructor(options: ReviewSessionDeps) {
     this.store = options.store;
@@ -143,7 +163,7 @@ export class ReviewSessionService {
     this.notifier = options.notifier;
     this.hosts = options.hosts;
     this.repositories = options.repositories;
-    this.startInstructions = options.startInstructions;
+    this.settings = options.settings;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
   }
 
@@ -227,7 +247,11 @@ export class ReviewSessionService {
    * `invalid` when its origin is on no code host that sessionhub reaches, `not_found` when the
    * host has no such pull request, and `unavailable` when the fetch fails.
    */
-  async start({ repo, number }: ParamsOf<'reviews.start'>): Promise<ResultOf<'reviews.start'>> {
+  async start({
+    repo,
+    number,
+    approveWithoutReview = false,
+  }: ParamsOf<'reviews.start'>): Promise<ResultOf<'reviews.start'>> {
     const mainCheckout = await this.mainCheckoutOf(repo);
     const repoRef = await this.repoOf(mainCheckout);
     const live = this.liveReview(repoRef.slug, number);
@@ -235,7 +259,7 @@ export class ReviewSessionService {
     const key = `${repoRef.slug}#${number}`;
     const running = this.starting.get(key);
     if (running) return running;
-    const start = this.startNow(mainCheckout, repoRef, number);
+    const start = this.startNow(mainCheckout, repoRef, number, approveWithoutReview);
     this.starting.set(key, start);
     try {
       return await start;
@@ -244,7 +268,12 @@ export class ReviewSessionService {
     }
   }
 
-  private async startNow(mainCheckout: string, repo: RepoRef, number: number): Promise<Session> {
+  private async startNow(
+    mainCheckout: string,
+    repo: RepoRef,
+    number: number,
+    approveWithoutReview: boolean,
+  ): Promise<Session> {
     const host = this.hosts.get(repo);
     if (!host) throw new RpcError(`sessionhub cannot reach ${repo.host}`, 'unavailable');
     const found = await host.pullRequestForReview(repo.slug, number).catch((error: unknown) => {
@@ -280,7 +309,7 @@ export class ReviewSessionService {
     const session = await this.sessions.create(
       {
         cwd: mainCheckout,
-        prompt: reviewStartPrompt(pr, this.startInstructions()),
+        prompt: reviewStartPrompt(pr, this.settings().startInstructions),
         // A session title must hold no control character.
         title: `#${number} ${found.title}`.replace(/\p{Cc}/gu, ' '),
       },
@@ -318,7 +347,10 @@ export class ReviewSessionService {
               notifiedComments: [],
               endedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : null,
               concernMarks: {},
-              following: NOT_FOLLOWED,
+              following: {
+                ...NOT_FOLLOWED,
+                permission: approveWithoutReview ? 'without_review' : null,
+              },
               createdAt: Date.now(),
             });
           } catch (error) {
@@ -436,8 +468,79 @@ export class ReviewSessionService {
       host: review.hostData,
       newComments: newComments(review).map((comment) => comment.id),
       concerns: concernsOf(review, { agentRuns: this.sessions.agentRunning(sessionId) }),
-      advice: adviceOf(review, Date.now()),
+      points: pointsOf(review).map((point) => publicPoint(point, review)),
+      unreadComments: unreadComments(review).map(({ id }) => id),
+      advice: adviceOf(review, this.momentOf(sessionId)),
+      approval: this.approvalOf(review),
+      reminder: {
+        on: review.following.remind ?? false,
+        onSubmit: review.following.remind ?? this.settings().follow.remind,
+        sent: review.following.reminders.flatMap(({ reviewId }) => reviewId ?? []),
+      },
     };
+  }
+
+  private approvalOf(review: ReviewRecord): ReviewApproval {
+    const { following, sessionId } = review;
+    const permission = permissionOf(following);
+    return {
+      permission,
+      onSubmit:
+        following.permission === null ? this.settings().follow.approve : permission !== 'ask',
+      waitsOn: approvalWait(review, this.momentOf(sessionId)),
+      sent: following.approvals.flatMap(({ reviewId, reason }) =>
+        reviewId === null ? [] : { reviewId, reason },
+      ),
+    };
+  }
+
+  /** Changes what sessionhub can do on its own, as `reviews.setPermission` says. */
+  setPermission({
+    sessionId,
+    permission,
+  }: ParamsOf<'reviews.setPermission'>): Promise<ResultOf<'reviews.setPermission'>> {
+    return this.inTurn(sessionId, async () => {
+      if (!['ask', 'after_review', 'without_review'].includes(permission))
+        throw new RpcError(`unknown permission ${String(permission)}`, 'invalid');
+      const { following } = this.reviewOf(sessionId);
+      this.store.updateReview(sessionId, { following: { ...following, permission } });
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /** Changes whether the author gets reminders, as `reviews.setReminder` says. */
+  setReminder({
+    sessionId,
+    on,
+  }: ParamsOf<'reviews.setReminder'>): Promise<ResultOf<'reviews.setReminder'>> {
+    return this.inTurn(sessionId, async () => {
+      const { following } = this.reviewOf(sessionId);
+      this.store.updateReview(sessionId, { following: { ...following, remind: on === true } });
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /** Holds an approval back while the owner types, as `reviews.setWriting` says. */
+  setWriting({
+    sessionId,
+    editor,
+    writing,
+  }: ParamsOf<'reviews.setWriting'>): ResultOf<'reviews.setWriting'> {
+    this.reviewOf(sessionId);
+    const before = this.isWriting(sessionId);
+    const editors = this.writingUntil.get(sessionId) ?? new Map<string, number>();
+    if (writing) editors.set(editor, Date.now() + WRITING_MS);
+    else editors.delete(editor);
+    this.writingUntil.set(sessionId, editors);
+    if (before !== this.isWriting(sessionId)) this.notifier.changed('reviews', sessionId);
+    return null;
+  }
+
+  private isWriting(sessionId: string): boolean {
+    const editors = this.writingUntil.get(sessionId)?.values() ?? [];
+    return [...editors].some((until) => until > Date.now());
   }
 
   /** The proposed overall comment, unless it reviewed another diff than the pinned one. */
@@ -549,7 +652,7 @@ export class ReviewSessionService {
 
   /** Tells the apps to read the state of the session again when `asShown` can give another one. */
   reviewChanged(sessionId: string): void {
-    const waiting = this.waitingFor(sessionId);
+    const waiting = JSON.stringify([this.waitingFor(sessionId), this.turnOf(sessionId)]);
     if (waiting === this.shownWaiting.get(sessionId)) return;
     this.shownWaiting.set(sessionId, waiting);
     this.notifier.changed('sessions');
@@ -566,16 +669,51 @@ export class ReviewSessionService {
     return comments + (overall ? 1 : 0);
   }
 
+  /** What decides, beside the stored review, what the review waits on. */
+  momentOf(sessionId: string): Moment {
+    const review = this.reviewOf(sessionId);
+    const drafts = this.store
+      .reviewComments(sessionId)
+      .filter(({ state }) => state === 'draft').length;
+    const comments = drafts + (review.overall?.body && !review.overall.proposed ? 1 : 0);
+    return {
+      agentRuns: this.sessions.agentRunning(sessionId),
+      now: Date.now(),
+      unsent: {
+        // The text can be an edit of a comment that counts already.
+        comments: Math.max(comments, this.isWriting(sessionId) ? 1 : 0),
+        suggestions: this.waitingSuggestions(sessionId, review),
+      },
+    };
+  }
+
+  /** Whose turn it is, as `SessionReview.turn` says. */
+  private turnOf(sessionId: string): ReviewTurn | undefined {
+    const review = this.store.review(sessionId);
+    if (!review || !isFollowed(review)) return undefined;
+    const moment = this.momentOf(sessionId);
+    const wait = approvalWait(review, moment);
+    // An open concern and an earlier approval do not say if the agent has to look at a change.
+    const isDue =
+      wait === 'agent' ||
+      wait === 'stopped' ||
+      review.following.owedSince !== null ||
+      reviewEvents(review.following.heard, review).length > 0;
+    if (isDue) return moment.agentRuns ? 'agent' : 'stopped';
+    return wait === 'approved' ? 'approved' : 'author';
+  }
+
   /** What a review session waits for from the owner, in words, or null when nothing waits. */
   private waitingFor(sessionId: string): string | null {
     const review = this.store.review(sessionId);
-    // Nothing can go out any more, so no suggestion waits for a decision.
-    const suggestions = !review || review.endedAt ? 0 : this.waitingSuggestions(sessionId, review);
-    const at = { agentRuns: this.sessions.agentRunning(sessionId), now: Date.now() };
-    const comments = review ? commentsForOwner(review, at).length : 0;
-    const calls = review ? attentionOf(review, at) : [];
-    const concerns = calls.filter(({ thread }) => thread).length;
+    if (!review) return null;
+    const at = this.momentOf(sessionId);
+    const comments = commentsForOwner(review, at).length;
+    const calls = attentionOf(review, at);
+    const concerns = calls.filter(({ concern }) => concern).length;
     const advice = calls.find((call) => call.advice)?.advice;
+    const isTold = review.endedAt !== null || advice?.outcome === 'finish_review';
+    const suggestions = isTold ? 0 : at.unsent.suggestions;
     const parts = [
       ...(advice ? [ADVICE_TEXT[advice.outcome]] : []),
       ...(concerns > 0
@@ -620,11 +758,15 @@ export class ReviewSessionService {
    * stored state does not change.
    */
   asShown<T extends Session>(sessions: T[]): T[] {
+    const withTurn = (session: T): T => {
+      const turn = this.turnOf(session.id);
+      return turn ? { ...session, review: { ...session.review!, turn } } : session;
+    };
     return sessions.map((session) => {
       if (!session.review || session.needsReopen) return session;
-      if (session.state !== 'waiting' && session.state !== 'idle') return session;
+      if (session.state !== 'waiting' && session.state !== 'idle') return withTurn(session);
       const attention = this.waitingFor(session.id);
-      if (attention === null) return session;
+      if (attention === null) return withTurn(session);
       return {
         ...session,
         state: 'needs_you',
@@ -961,6 +1103,25 @@ export class ReviewSessionService {
             hostThreads: hostThreads.map((each) => (each === thread ? answered : each)),
             ...this.marked(review, answered, 'waiting'),
           });
+        } else if (target.kind === 'point') {
+          const point = this.pointOf(review, target.id);
+          const quoted = `> ${point.quote.replaceAll('\n', '\n> ')}\n\n${text}`;
+          const comment = await once(
+            quoted.length > MAX_BODY ? quoteStart(hostData.viewer!, point.quote, text) : quoted,
+            hostData.comments,
+            ({ sent, since, held }) =>
+              host.findOwnComment({ ...ref, kind: 'pr' }, sent, since, held),
+            (sent) => host.addComment({ ...ref, kind: 'pr' }, sent),
+          );
+          const answered = {
+            ...review,
+            hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
+          };
+          const since = withMatches(point.since, [{ kind: 'comment', id: comment.id }], answered);
+          this.store.updateReview(sessionId, {
+            hostData: answered.hostData,
+            ...this.pointMarked(answered, { ...point, since }, 'waiting'),
+          });
         } else {
           const answered =
             target.kind === 'comment'
@@ -1009,6 +1170,107 @@ export class ReviewSessionService {
     return { concernMarks: { ...concernMarks, [id]: mark } };
   }
 
+  /** The point `id` that is a concern. Rejects with `invalid` when the review does not have it. */
+  private pointOf(review: ReviewRecord, id: string): Point {
+    const point = openPoints(review).find((each) => each.id === id);
+    if (!point) throw new RpcError(`the review has no concern ${id}`, 'invalid');
+    return point;
+  }
+
+  /** The change that stores `point` and what the owner decided about it. */
+  private pointMarked(
+    review: ReviewRecord,
+    point: Point,
+    group: ConcernMark['group'],
+  ): Partial<ReviewRecord> {
+    const { concernMarks } = review;
+    const { seenComments, following } = this.reviewOf(review.sessionId);
+    const matched = point.since.flatMap((each) => (each.kind === 'comment' ? each.id : []));
+    return {
+      concernMarks: { ...concernMarks, [point.id]: markOfPoint(review, point, group) },
+      seenComments: [...new Set([...seenComments, ...matched])],
+      following: withPoint(following, point),
+    };
+  }
+
+  /** The change that stores `point` as open, for a new decision of the agent. */
+  private pointOpened(
+    { following, concernMarks }: ReviewRecord,
+    point: Point,
+  ): Partial<ReviewRecord> {
+    const { [point.id]: _, ...concerns } = following.concerns;
+    const { [point.id]: mark, ...others } = concernMarks;
+    return {
+      following: withPoint({ ...following, concerns }, point),
+      ...(mark?.group === 'settled' ? { concernMarks: others } : {}),
+    };
+  }
+
+  /** Changes a point of a comment of the owner, as `reviews.editPoint` says. */
+  editPoint({
+    sessionId,
+    id,
+    action,
+    commentId,
+  }: ParamsOf<'reviews.editPoint'>): Promise<ResultOf<'reviews.editPoint'>> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      const { following } = review;
+      const point = pointsOf(review).find((each) => each.id === id);
+      if (!point) throw new RpcError(`the review has no point ${id}`, 'invalid');
+      const changedAt = Date.now();
+      if (action === 'unmatch') {
+        const since = point.since.filter((each) => each.kind === 'commit' || each.id !== commentId);
+        if (commentId === undefined || since.length === point.since.length)
+          throw new RpcError(`the comment ${commentId} is not matched to ${id}`, 'invalid');
+        // The agent and the owner decided with the wrong comment in mind.
+        const unmatched = [...point.unmatched, commentId];
+        const next = { ...point, since, unmatched, changedAt };
+        this.store.updateReview(sessionId, this.pointOpened(review, next));
+      } else if (action === 'remove') {
+        this.store.updateReview(sessionId, {
+          following: withPoint(following, { ...point, removed: true, changedAt }),
+        });
+      } else {
+        const next = { ...point, removed: false, changedAt };
+        this.store.updateReview(sessionId, this.pointOpened(review, next));
+      }
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /** Makes a concern of a comment of the owner, as `reviews.markConcern` says. */
+  markConcern({
+    sessionId,
+    commentId,
+  }: ParamsOf<'reviews.markConcern'>): Promise<ResultOf<'reviews.markConcern'>> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      const comment = ownerComments(review).find(({ id }) => id === commentId);
+      if (!comment) throw new RpcError(`the owner has no comment ${commentId}`, 'invalid');
+      const marked = pointsOf(review).find(
+        (point) => point.commentId === commentId && point.by === 'you',
+      );
+      if (marked && !marked.removed) return null;
+      const point: Point = {
+        id: `point-${randomUUID().slice(0, 8)}`,
+        commentId,
+        text: comment.body,
+        quote: comment.body,
+        by: 'you',
+        since: [],
+        unmatched: [],
+        ...marked,
+        removed: false,
+        changedAt: Date.now(),
+      };
+      this.store.updateReview(sessionId, this.pointOpened(review, point));
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
   /** Stores the decision of the owner about `thread`, whose comments they saw. */
   private decided(review: ReviewRecord, thread: HostReviewThread, settled: boolean): void {
     const { sessionId, hostThreads } = review;
@@ -1021,6 +1283,16 @@ export class ReviewSessionService {
     this.notifier.changed('reviews', sessionId);
   }
 
+  private async setResolved(
+    host: CodeHost,
+    sessionId: string,
+    threadId: string,
+    resolved: boolean,
+  ): Promise<void> {
+    await host.setResolved(threadId, resolved);
+    this.resolveWrites.set(`${sessionId} ${threadId}`, this.writes(sessionId) + 1);
+  }
+
   /** Resolves or reopens a thread on the host, as `reviews.resolveThread` says. */
   resolveThread({
     sessionId,
@@ -1031,20 +1303,48 @@ export class ReviewSessionService {
       const review = this.reviewOf(sessionId);
       const thread = review.hostThreads.find((each) => each.id === threadId);
       if (!thread) throw new RpcError(`the review has no host thread ${threadId}`, 'invalid');
-      const ref = this.hosts.parseUrl(review.url);
-      const host = ref ? this.hosts.get(ref) : null;
-      if (!host)
-        throw new RpcError(`sessionhub cannot reach the host of ${review.url}`, 'unavailable');
+      const host = this.hostOf(review);
       try {
-        await host.setResolved(threadId, resolved);
+        await this.setResolved(host, sessionId, threadId, resolved);
         const resolvedBy = resolved ? (review.hostData.viewer ?? host.viewer()) : null;
         this.decided(review, { ...thread, resolved, resolvedBy }, resolved);
-        this.resolveWrites.set(`${sessionId} ${threadId}`, this.writes(sessionId) + 1);
       } finally {
         this.countWrite(sessionId);
       }
       return null;
     });
+  }
+
+  /**
+   * Resolves the thread `threadId` on the host, where the agent settled it. The agent hears
+   * nothing of it. Call it in a turn of the review.
+   */
+  async resolveForAgent(sessionId: string, threadId: string): Promise<void> {
+    const host = this.hostOf(this.reviewOf(sessionId));
+    try {
+      await this.setResolved(host, sessionId, threadId, true);
+      const { hostThreads, hostData, following } = this.reviewOf(sessionId);
+      const viewer = hostData.viewer ?? host.viewer();
+      const now = hostThreads.map((thread) =>
+        thread.id === threadId ? { ...thread, resolved: true, resolvedBy: viewer } : thread,
+      );
+      const { concerns, heard } = following;
+      const state = stateOfThread(
+        now.find(({ id }) => id === threadId)!,
+        viewer ?? '',
+      );
+      this.store.updateReview(sessionId, {
+        hostThreads: now,
+        following: {
+          ...following,
+          concerns: { ...concerns, [threadId]: { ...concerns[threadId]!, resolved: true } },
+          heard: heard && { ...heard, threads: { ...heard.threads, [threadId]: state } },
+        },
+      });
+      this.notifier.changed('reviews', sessionId);
+    } finally {
+      this.countWrite(sessionId);
+    }
   }
 
   /** Settles or opens a concern in sessionhub only, as `reviews.settle` says. */
@@ -1056,9 +1356,13 @@ export class ReviewSessionService {
     return this.inTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const thread = review.hostThreads.find((each) => each.id === id);
-      if (!thread || !isConcern(thread, review.hostData.viewer))
-        throw new RpcError(`the review has no concern ${id}`, 'invalid');
-      this.decided(review, thread, settled);
+      if (thread && isConcern(thread, review.hostData.viewer)) {
+        this.decided(review, thread, settled);
+        return null;
+      }
+      const group = settled ? 'settled' : 'waiting';
+      this.store.updateReview(sessionId, this.pointMarked(review, this.pointOf(review, id), group));
+      this.notifier.changed('reviews', sessionId);
       return null;
     });
   }
@@ -1318,7 +1622,17 @@ export class ReviewSessionService {
         this.store.updateReviewComment(comment.id, { rejectedFrom: null });
   }
 
-  private countWrite(sessionId: string): void {
+  /** The host of the pull request. Fails with `unavailable` while sessionhub cannot reach it. */
+  hostOf(review: ReviewRecord): CodeHost {
+    const ref = this.hosts.parseUrl(review.url);
+    const host = ref ? this.hosts.get(ref) : null;
+    if (!host)
+      throw new RpcError(`sessionhub cannot reach the host of ${review.url}`, 'unavailable');
+    return host;
+  }
+
+  /** Makes the poller drop what a read from before now says. Call it after each write to the host. */
+  countWrite(sessionId: string): void {
     this.finishedWrites.set(sessionId, this.writes(sessionId) + 1);
   }
 
@@ -1332,6 +1646,8 @@ export class ReviewSessionService {
     proposal,
     comments,
     undecided = [],
+    approveWhenSettled,
+    remindEarly,
   }: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
     const review = this.reviewOf(sessionId);
     // A draft written at an earlier head goes out only at the lines of the same code now.
@@ -1350,10 +1666,7 @@ export class ReviewSessionService {
       throw new RpcError('on your own pull request, GitHub takes only a Comment review', 'invalid');
     if (review.state === 'merged' || review.state === 'closed')
       throw new RpcError(`pull request #${review.number} is ${review.state}`, 'invalid');
-    const ref = this.hosts.parseUrl(review.url);
-    const host = ref ? this.hosts.get(ref) : null;
-    if (!host)
-      throw new RpcError(`sessionhub cannot reach the host of ${review.url}`, 'unavailable');
+    const host = this.hostOf(review);
     // A new base can take the lines of a draft out of the diff before the poller sees it.
     if (await this.outdateOutsideDiffNow(sessionId)) this.notifier.changed('reviews', sessionId);
     const drafts = this.store
@@ -1408,10 +1721,14 @@ export class ReviewSessionService {
       reviewedHead: review.head,
       reviewedBase: review.base,
       coveredReview: reviewId,
-      following: afterReview(following, {
-        reviewedCode: following.code,
-        reviewedBaseRef: review.baseRefName,
-      }),
+      following: {
+        ...afterReview(following, {
+          reviewedCode: following.code,
+          reviewedBaseRef: review.baseRefName,
+        }),
+        permission: afterSubmit(following.permission, approveWhenSettled),
+        remind: remindEarly ?? following.remind,
+      },
       pendingReview: false,
       proposedReview: null,
       overall: null,

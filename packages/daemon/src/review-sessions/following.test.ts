@@ -3,19 +3,23 @@ import type { HostComment, HostReview, HostReviewThread } from '@sessionhub/prot
 import { reviewRecord } from '../../test/helpers.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import { attentionAlert, attentionOf } from './attention.ts';
-import { concernsOf, markOf } from './concerns.ts';
+import { concernParts, concernsOf, markOf, markOfPoint } from './concerns.ts';
 import {
-  NOT_FOLLOWED,
+  aroundLastOwnIn,
+  authorDone,
   commentKey,
+  NOT_FOLLOWED,
   stateOfThread,
   type Assessment,
   type ConcernAssessment,
   type Following,
+  type Point,
 } from './following.ts';
 import { heardOf, reviewEvents } from './review-events.ts';
 
 const MINUTE = 60_000;
 const NOW = 1000 * MINUTE;
+const unsent = { comments: 0, suggestions: 0 };
 
 const comment = (login: string, at: number, patch: Partial<HostComment> = {}): HostComment => ({
   id: `${login}-${at}`,
@@ -257,11 +261,17 @@ describe('when the author is done', () => {
     threads = [other],
   ) => concern(review(threads, { ...waits, ...following }, {}, host), true, now)?.group;
 
-  it('is after the author asked for a review again, and not after someone else did', () => {
-    expect(group({ reviewRequest: { by: 'mona', at: 2 } })).toBe('needs_you');
-    expect(group({ reviewRequest: { by: 'lee', at: 2 } })).toBe('waiting');
+  it('is after the agent went through a new request of the author, and of nobody else', () => {
+    const asks = (by: string, at: number, isHeard = true) => {
+      const host = { reviewRequest: { by, at } };
+      const heard = isHeard ? heardOf(review([other], waits, {}, host)) : null;
+      return group(host, { heard });
+    };
+    expect(asks('mona', 2)).toBe('needs_you');
+    expect(asks('mona', 2, false)).toBe('waiting');
+    expect(asks('lee', 2)).toBe('waiting');
     // It asked for the review that the owner sent.
-    expect(group({ reviewRequest: { by: 'mona', at: 1 } })).toBe('waiting');
+    expect(asks('mona', 1)).toBe('waiting');
   });
 
   it('is after the draft is ready', () => {
@@ -301,8 +311,8 @@ describe('when the author is done', () => {
 
 describe('what needs the owner', () => {
   const calls = (record: ReviewRecord, now = NOW) =>
-    attentionOf(record, { agentRuns: true, now }).map(
-      ({ thread, advice }) => thread?.id ?? advice?.outcome,
+    attentionOf(record, { agentRuns: true, now, unsent }).map(
+      ({ concern: called, advice }) => called?.id ?? advice?.outcome,
     );
 
   it('is a question of the author at once, and one thing for a concern and the outcome', () => {
@@ -347,7 +357,7 @@ describe('what needs the owner', () => {
       ...threads.map((each) => decided(each, 'ask_owner', { authorAsks: true }).concerns),
     ) as Following['concerns'];
     const record = review(threads, { concerns, assessment: null });
-    const due = attentionOf(record, { agentRuns: true, now: NOW });
+    const due = attentionOf(record, { agentRuns: true, now: NOW, unsent });
     expect(attentionAlert(record, due)).toMatchObject({
       title: expect.stringMatching(/2 concerns need you$/),
       body: 'Capped at 5.',
@@ -401,7 +411,7 @@ describe('what needs the owner', () => {
     const later = comment('mona', 5);
     const edited = { ...answer, editedAt: 9 };
     const key = (record: ReviewRecord) =>
-      attentionOf(record, { agentRuns: true, now: NOW + 30 * MINUTE })[0]?.key;
+      attentionOf(record, { agentRuns: true, now: NOW + 30 * MINUTE, unsent })[0]?.key;
     const inThread = (comments: HostComment[]) => {
       const at = thread([asked, ...comments]);
       return key(review([at], decided(at, 'ask_owner')));
@@ -419,7 +429,7 @@ describe('what needs the owner', () => {
   it('keeps its key when another assessment finds the same', () => {
     const answered = thread([asked, answer]);
     const key = (record: ReviewRecord) =>
-      attentionOf(record, { agentRuns: true, now: NOW + 30 * MINUTE })[0]?.key;
+      attentionOf(record, { agentRuns: true, now: NOW + 30 * MINUTE, unsent })[0]?.key;
     const first = decided(answered, 'ask_owner');
     const second = decided(answered, 'ask_owner', { note: 'Still 5.', code: 'new', at: 20 });
     expect(key(review([answered], first))).toBe(
@@ -463,7 +473,7 @@ describe('reviewEvents', () => {
       review([thread([asked], { resolved: true, resolvedBy })]);
     expect(kinds(before, resolved('mona'))).toEqual(['resolved']);
     expect(kinds(resolved('mona'), before)).toEqual(['reopened']);
-    expect(kinds(before, resolved('owner'))).toEqual([]);
+    expect(kinds(before, resolved('owner'))).toEqual(['settled']);
     const theirs = thread([comment('lee', 1)]);
     expect(kinds(review([theirs]), review([thread([comment('lee', 1), answer])]))).toEqual([]);
   });
@@ -474,7 +484,7 @@ describe('reviewEvents', () => {
     expect(reviewEvents(heard, review([rewritten]))).toEqual([]);
     const settled = decided(thread(), 'settled');
     expect(reviewEvents(heard, review([rewritten], settled))).toEqual([
-      { kind: 'rewritten', threadId: 'T1' },
+      { kind: 'rewritten', concernId: 'T1' },
     ]);
     const owed = { ...settled, owedSince: NOW - MINUTE };
     expect(concern(review([rewritten], owed))).toMatchObject({ group: 'settled', checking: true });
@@ -547,5 +557,282 @@ describe('reviewEvents', () => {
       'first',
       'comment',
     ]);
+  });
+});
+
+describe('a point of a comment of the owner', () => {
+  const request = comment('owner', 1, { id: 'IC1', body: 'Use the queue.' });
+  const point = (patch: Partial<Point> = {}): Point => ({
+    id: 'P1',
+    commentId: 'IC1',
+    text: 'Use the queue.',
+    quote: 'Use the queue.',
+    by: 'agent',
+    since: [],
+    unmatched: [],
+    changedAt: null,
+    ...patch,
+  });
+  const withPoint = (
+    following: Partial<Following> = {},
+    comments: HostComment[] = [request],
+    patch: Partial<ReviewRecord> = {},
+  ) => review([], { points: [point()], ...following }, patch, { comments });
+  const found = (patch: Partial<ConcernAssessment> = {}): Partial<Following> => ({
+    concerns: {
+      P1: {
+        replies: [],
+        resolved: false,
+        decision: 'waiting',
+        note: 'Not yet.',
+        authorAsks: false,
+        own: null,
+        code: '',
+        at: 10,
+        ...patch,
+      },
+    },
+  });
+  const later = comment('mona', 20, { id: 'IC2' });
+
+  it('waits for the author, and is no concern without its comment or on a pull request of the owner', () => {
+    expect(concern(withPoint())).toEqual({ id: 'P1', kind: 'point', group: 'waiting' });
+    expect(concern(withPoint({}, []))).toBeUndefined();
+    expect(concern(withPoint({}, [request], { author: 'owner' }))).toBeUndefined();
+  });
+
+  it('is checked again after a comment of the author, and keeps the last finding without the agent', () => {
+    const answered = [request, later];
+    expect(concern(withPoint({ ...found(), ...due }, answered))).toMatchObject({
+      group: 'waiting',
+      checking: true,
+    });
+    expect(concern(withPoint(found(), answered), false)).toMatchObject({
+      group: 'waiting',
+      note: 'Not yet.',
+    });
+  });
+
+  it('counts for a finished author with a matched comment only', () => {
+    const quiet = NOW + 31 * MINUTE;
+    const asks = found({ decision: 'ask_owner' });
+    expect(concern(withPoint(asks), true, quiet)).toMatchObject({ group: 'waiting' });
+    const since = [{ kind: 'comment' as const, id: 'IC2' }];
+    const matched = withPoint(
+      { ...found({ decision: 'ask_owner', replies: ['IC2@'] }), points: [point({ since })] },
+      [request, later],
+    );
+    expect(concern(matched, true, quiet)).toMatchObject({ group: 'needs_you' });
+  });
+
+  it('counts an assessment and an answer only while the owner asked for nothing more in it', () => {
+    const since = ['IC2', 'IC3'].map((id) => ({ kind: 'comment' as const, id }));
+    const asksMore = comment('owner', 30, { id: 'IC3' });
+    const settled = found({ decision: 'settled', replies: ['IC2@'] });
+    const record = withPoint({ ...settled, points: [point({ since })] }, [
+      request,
+      later,
+      asksMore,
+    ]);
+    expect(concern(record, false)).toEqual({ id: 'P1', kind: 'point', group: 'waiting' });
+    const parts = concernParts(record);
+    expect(authorDone(record, parts, NOW + 31 * MINUTE)).toBe(false);
+  });
+
+  it('is no question any more once the owner answered it or said that it is no concern', () => {
+    const reply = comment('owner', 30, { id: 'IC3' });
+    const calls = (patch: Partial<Point>, comments: HostComment[], authorAsks = false) =>
+      attentionOf(
+        withPoint(
+          {
+            ...found({ decision: 'ask_owner' }),
+            points: [point(patch)],
+            assessment: said('ask_owner', {
+              authorDone: true,
+              authorAsks,
+              asked: ['P1'],
+              ownReplies: [commentKey(request)],
+            }),
+          },
+          [request, ...comments],
+        ),
+        { agentRuns: true, now: NOW, unsent },
+      ).map(({ concern: called, advice }) => called?.id ?? advice?.outcome);
+    const since = [{ kind: 'comment' as const, id: 'IC3' }];
+    expect(calls({}, [])).toEqual(['P1']);
+    expect(calls({ since }, [reply])).toEqual([]);
+    expect(calls({ removed: true }, [])).toEqual([]);
+    // The author asked something else on the whole pull request.
+    expect(calls({ since }, [reply], true)).toEqual(['ask_owner']);
+  });
+
+  it('keeps the key of its notification until a new comment answers it', () => {
+    const asks = (since: Point['since'], comments: HostComment[], at = 10) =>
+      withPoint(
+        {
+          ...found({
+            decision: 'ask_owner',
+            authorAsks: true,
+            at,
+            replies: comments.map(commentKey),
+          }),
+          points: [point({ since })],
+        },
+        [request, ...comments],
+      );
+    const key = (record: ReviewRecord) =>
+      attentionOf(record, { agentRuns: true, now: NOW, unsent })[0]?.key;
+    const first = key(asks([{ kind: 'comment', id: 'IC2' }], [later]));
+    expect(first).toBeDefined();
+    const third = comment('mona', 30, { id: 'IC3' });
+    expect(key(asks([{ kind: 'comment', id: 'IC2' }], [later, third], 11))).toBe(first);
+    expect(
+      key(
+        asks(
+          [
+            { kind: 'comment', id: 'IC2' },
+            { kind: 'comment', id: 'IC3' },
+          ],
+          [later, third],
+        ),
+      ),
+    ).not.toBe(first);
+  });
+
+  it('stays settled by the owner until the author edits a comment about it', () => {
+    const settledWith = (since: Point['since'], comments: HostComment[]) => {
+      const points = [point({ since })];
+      const before = withPoint({ points }, [request, later]);
+      const concernMarks = { P1: markOfPoint(before, points[0]!, 'settled') };
+      return withPoint({ points, ...due }, [request, ...comments], { concernMarks });
+    };
+    const about = [{ kind: 'comment' as const, id: 'IC2' }];
+    const edited = { ...later, editedAt: 40 };
+    const settled = { group: 'settled', settledBy: 'you' };
+    expect(concern(settledWith(about, [later, comment('mona', 30)]))).toMatchObject(settled);
+    expect(concern(settledWith([], [edited]))).toMatchObject(settled);
+    expect(concern(settledWith(about, [edited]))).toMatchObject({ checking: true });
+  });
+
+  it('is open for the agent again after the owner settled it and edited a reply about it', () => {
+    const reply = comment('owner', 30, { id: 'IC3' });
+    const points = [point({ since: [{ kind: 'comment', id: 'IC3' }] })];
+    const before = withPoint({ points }, [request, reply]);
+    const concernMarks = { P1: markOfPoint(before, points[0]!, 'settled') };
+    const settledWith = (...comments: HostComment[]) =>
+      withPoint({ points }, [request, ...comments], { concernMarks });
+    expect(concern(settledWith(reply, later))).toMatchObject({ group: 'settled' });
+    const edited = settledWith({ ...reply, editedAt: 40 });
+    expect(concern(edited, false)).toEqual({ id: 'P1', kind: 'point', group: 'waiting' });
+    expect(reviewEvents(heardOf(settledWith(reply)), edited)).toEqual([
+      { kind: 'rewritten', concernId: 'P1' },
+    ]);
+  });
+
+  it('is checked again, and can notify again, after an edit of a comment about it', () => {
+    const since = ['IC2', 'IC3'].map((id) => ({ kind: 'comment' as const, id }));
+    const reply = comment('owner', 30, { id: 'IC3' });
+    const asks = (comments: HostComment[], patch: Partial<Following> = {}) =>
+      withPoint(
+        {
+          ...found({ decision: 'ask_owner', authorAsks: true, replies: ['IC2@'], own: 'IC3@' }),
+          points: [point({ since })],
+          ...patch,
+        },
+        [request, ...comments],
+      );
+    const rewritten = asks([later, { ...reply, editedAt: 40 }]);
+    const heard = heardOf(asks([later, reply]));
+    expect(reviewEvents(heard, rewritten)).toEqual([{ kind: 'rewritten', concernId: 'P1' }]);
+    expect(concern(rewritten, false)).toEqual({ id: 'P1', kind: 'point', group: 'waiting' });
+    const key = (comments: HostComment[], replies: string[]) => {
+      const now = found({ decision: 'ask_owner', authorAsks: true, replies, own: 'IC3@' });
+      return attentionOf(asks(comments, now), { agentRuns: true, now: NOW, unsent })[0]?.key;
+    };
+    const first = key([later, reply], ['IC2@']);
+    expect(first).toBeDefined();
+    expect(key([{ ...later, editedAt: 40 }, reply], ['IC2@40'])).not.toBe(first);
+  });
+
+  it('can notify again after an edit of the comment that the owner marked as a whole', () => {
+    const points = [point({ by: 'you' })];
+    const key = (body: string) => {
+      const comments = [{ ...request, body }];
+      const { own } = aroundLastOwnIn(points[0]!, withPoint({}, comments));
+      const asks = found({ decision: 'ask_owner', authorAsks: true, own });
+      const now = withPoint({ ...asks, points }, comments);
+      return attentionOf(now, { agentRuns: true, now: NOW, unsent })[0]?.key;
+    };
+    const first = key(request.body);
+    expect(first).toBeDefined();
+    expect(key('Use the queue for restores too.')).not.toBe(first);
+  });
+
+  it('is not settled by the agent any more after an edit of the comment that answered it', () => {
+    const points = [point({ since: [{ kind: 'comment', id: 'IC2' }] })];
+    const settled = { ...found({ decision: 'settled', replies: ['IC2@'] }), points };
+    const groupOf = (...comments: HostComment[]) =>
+      concern(withPoint(settled, [request, ...comments]), false)?.group;
+    expect(groupOf(later)).toBe('settled');
+    expect(groupOf(later, comment('mona', 30))).toBe('settled');
+    expect(groupOf({ ...later, editedAt: 40 })).toBe('waiting');
+  });
+
+  it('is not settled by the agent any more after an edit of the review that answered it', () => {
+    const answered = sent(2, { id: 'R2', author: later.author, body: 'Done.' });
+    const points = [point({ since: [{ kind: 'comment', id: 'R2' }] })];
+    const settled = found({ decision: 'settled', replies: [commentKey(answered)] });
+    const withReview = (patch: Partial<HostReview> = {}) =>
+      review(
+        [],
+        { ...settled, points },
+        {},
+        {
+          comments: [request],
+          reviews: [{ ...answered, ...patch }],
+        },
+      );
+    expect(concern(withReview(), false)?.group).toBe('settled');
+    const edited = withReview({ body: 'Done, but not for restores.' });
+    expect(concern(edited, false)?.group).toBe('waiting');
+    expect(reviewEvents(heardOf(withReview()), edited)).toEqual([{ kind: 'comment', id: 'R2' }]);
+  });
+
+  it('is checked again after an edit of any reply of the owner about it', () => {
+    const replies = [30, 31].map((at) => comment('owner', at, { id: `IC${at}` }));
+    const points = [point({ since: replies.map(({ id }) => ({ kind: 'comment' as const, id })) })];
+    const own = replies.map(commentKey).join(' ');
+    const settled = { ...found({ decision: 'settled', own }), points };
+    const [first, last] = replies;
+    const before = withPoint(settled, [request, first!, last!]);
+    const edited = withPoint(settled, [request, { ...first!, editedAt: 40 }, last!]);
+    expect(concern(before, false)?.group).toBe('settled');
+    expect(concern(edited, false)?.group).toBe('waiting');
+    expect(reviewEvents(heardOf(before), edited)).toEqual([{ kind: 'rewritten', concernId: 'P1' }]);
+  });
+
+  it('makes an event of a new, an edited and a marked comment, and of the last removed point', () => {
+    const before = withPoint();
+    const heard = heardOf(before);
+    expect(reviewEvents(null, before)).toEqual([
+      { kind: 'first' },
+      { kind: 'own', id: 'IC1', edited: false },
+    ]);
+    expect(reviewEvents(heard, before)).toEqual([]);
+    const next = comment('owner', 5, { id: 'IC3', body: 'One more.' });
+    const edited = { ...request, body: 'Use a queue.' };
+    expect(reviewEvents(heard, withPoint({}, [edited, next]))).toEqual([
+      { kind: 'own', id: 'IC1', edited: true },
+      { kind: 'own', id: 'IC3', edited: false },
+    ]);
+    const marked = (patch: Partial<Point>) =>
+      reviewEvents(heard, withPoint({ points: [point({ changedAt: 7, ...patch })] }));
+    expect(marked({})).toEqual([{ kind: 'point', pointId: 'P1' }]);
+    expect(marked({ removed: true })).toEqual([{ kind: 'settled' }]);
+  });
+
+  it('finds every comment of the owner in what an older version stored', () => {
+    const { ownComments: _own, points: _points, ...older } = heardOf(withPoint());
+    expect(reviewEvents(older, withPoint())).toEqual([{ kind: 'own', id: 'IC1', edited: false }]);
   });
 });

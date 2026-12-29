@@ -12,10 +12,10 @@ import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { when } from '../../components/format.ts';
+import { agentLabel, when } from '../../components/format.ts';
 import { MessageList } from '../../components/chat/MessageList.tsx';
 import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
-import { agentLabel, openEntries } from './git.ts';
+import { openEntries } from './git.ts';
 import styles from './Git.module.css';
 
 export type AskEntry = { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };

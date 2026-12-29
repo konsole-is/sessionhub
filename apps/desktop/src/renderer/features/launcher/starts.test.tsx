@@ -53,6 +53,22 @@ describe('useStarts', () => {
     expect(result.current.list[0]?.sessionId).toBe('s1');
   });
 
+  it('says that the agent can approve without the review of the owner', async () => {
+    const { request } = installBridge({ 'reviews.start': () => session() });
+    const { result } = setup();
+    await act(async () => {
+      result.current.begin({
+        ...review,
+        review: { ...review.review, approveWithoutReview: true },
+      });
+    });
+    expect(request).toHaveBeenLastCalledWith('reviews.start', {
+      repo: '/work/api',
+      number: 9,
+      approveWithoutReview: true,
+    });
+  });
+
   it('refreshes an unknown session list without replacing it with just the review', async () => {
     installBridge({ 'reviews.start': () => session({ id: 'r1' }) });
     const { client, result } = setup();

@@ -10,7 +10,7 @@ import { Daemon, type DaemonOptions } from '../src/daemon.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { fakeAgentCommand } from './helpers.ts';
-import { waitFor } from './review-daemon.ts';
+import { waitFor, waitForAgentOutput } from './review-daemon.ts';
 
 let snapshot = Promise.resolve();
 const startTurn = TurnReports.prototype.start;
@@ -106,7 +106,7 @@ export const agentChain = (sessionId: string) => {
 export const startSession = async () => {
   const session = await client.request('sessions.create', { cwd: repo });
   const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-  await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+  await waitForAgentOutput(() => daemon.host.buffer(terminal!.id), 'fake agent ready');
   // Without this read, macOS answers agentRunning from a timer that ticks once a second.
   await daemon.sessions.refreshAgents();
   await waitFor(() => daemon.sessions.agentRunning(session.id));

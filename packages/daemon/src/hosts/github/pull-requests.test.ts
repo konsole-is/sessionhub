@@ -231,7 +231,28 @@ describe('toSnapshot detail', () => {
 
   it('gives no required approvals when the base branch has no rule that GitHub shows', () => {
     const node = { ...prNode(), baseRef: { branchProtectionRule: null, rules: { nodes: [] } } };
-    expect(toSnapshot(node as PullRequestNode, 1).detail.requiredApprovals).toBeNull();
+    const { requiredApprovals, lastPushApproval } = toSnapshot(node as PullRequestNode, 1).detail;
+    expect([requiredApprovals, lastPushApproval]).toEqual([null, null]);
+  });
+
+  it('tells whether a rule or a ruleset wants an approval of the last push', () => {
+    const wanted = (branch: boolean, ruleset: boolean) => {
+      const baseRef = {
+        branchProtectionRule: { requiredApprovingReviewCount: 1, requireLastPushApproval: branch },
+        rules: {
+          nodes: [
+            { parameters: {} },
+            { parameters: { requiredApprovingReviewCount: 1, requireLastPushApproval: ruleset } },
+          ],
+        },
+      };
+      return toSnapshot({ ...prNode(), baseRef } as PullRequestNode, 1).detail.lastPushApproval;
+    };
+    expect([wanted(false, false), wanted(true, false), wanted(false, true)]).toEqual([
+      false,
+      true,
+      true,
+    ]);
   });
 
   it('reads a conflict, without files, because GitHub does not name them', () => {
@@ -384,7 +405,7 @@ describe('toSnapshot detail', () => {
         review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false),
         review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', true),
       ]);
-      expect(detail.viewerReviewCommit).toBe('c2');
+      expect(detail.viewerReviews?.at(-1)?.commitOid).toBe('c2');
       expect(detail.reviews.map((each) => [each.id, each.commitOid])).toEqual([['R_1', 'c1']]);
     });
 
@@ -446,7 +467,7 @@ describe('toSnapshot detail', () => {
         } as PullRequestNode,
         1,
       ).detail;
-      expect(detail.viewerReviewCommit).toBe('c0');
+      expect(detail.viewerReviews?.at(-1)?.commitOid).toBe('c0');
       expect(detail.viewerHasPendingReview).toBe(true);
       const none = toSnapshot(
         {
@@ -457,7 +478,7 @@ describe('toSnapshot detail', () => {
         } as PullRequestNode,
         1,
       ).detail;
-      expect(none.viewerReviewCommit).toBeNull();
+      expect(none.viewerReviews).toEqual([]);
       expect(none.viewerHasPendingReview).toBe(false);
     });
 
@@ -472,12 +493,11 @@ describe('toSnapshot detail', () => {
       );
       expect(viewerReviewIds).toEqual(['R_2']);
       expect(detail.viewerReviews?.map(({ id }) => id)).toEqual(['R_2']);
-      expect(detail.viewerReviewCommit).toBe('c2');
     });
 
-    it('gives no commit before the first review of the owner', () => {
+    it('gives none before the first review of the owner', () => {
       const detail = read([review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false)]);
-      expect(detail.viewerReviewCommit).toBeNull();
+      expect(detail.viewerReviews).toEqual([]);
       expect(detail.viewerHasPendingReview).toBe(false);
     });
   });

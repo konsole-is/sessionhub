@@ -1,10 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import type { ReviewView as View } from '@sessionhub/protocol';
+import { userEvent, within } from 'storybook/test';
+import { DEFAULT_REMINDER, reminderText, type ReviewView as View } from '@sessionhub/protocol';
 import { fileContent } from '../../test/changes.ts';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
 import {
+  approval,
   hostComment,
   hostThread,
+  reminder,
+  reviewComment,
   reviewPullRequest,
   reviewView,
   sentReview,
@@ -128,6 +132,225 @@ export const AgentFound: Story = {
       ],
     }),
   },
+};
+
+const settled: View = {
+  ...answered,
+  concerns: answered.concerns!.map((concern) => ({ ...concern, group: 'settled' as const })),
+};
+
+/** What the approval waits on, and who sends it. */
+export const Approval: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...answered,
+      approval: approval({ waitsOn: 'concerns' }),
+      reminder: reminder(),
+    }),
+  },
+};
+
+/** The three levels of who approves. */
+export const WhoApproves: Story = {
+  ...Approval,
+  play: async ({ canvasElement }) => {
+    const row = await within(canvasElement).findByRole('button', { name: /^When settled/ });
+    await userEvent.click(row);
+  },
+};
+
+const reminderBody = reminderText(DEFAULT_REMINDER, [
+  {
+    path: 'src/restore.ts',
+    from: 19,
+    to: 19,
+    words: 'What happens when half of the backup is applied?',
+    url: 'https://github.com/acme/widgets/pull/5#discussion_r1',
+  },
+]);
+const reminded = bridgeFor({
+  ...answered,
+  approval: approval({ waitsOn: 'concerns' }),
+  reminder: reminder({ sent: ['PRR_9'] }),
+  host: {
+    ...answered.host!,
+    sentReviews: [
+      ...answered.host!.sentReviews,
+      sentReview({
+        id: 'PRR_9',
+        state: 'commented',
+        body: reminderBody,
+        submittedAt: Date.now() - 2 * 60_000,
+      }),
+    ],
+  },
+});
+
+/** The author requested a review too early, and sessionhub reminded them. The row is open. */
+export const Reminded: Story = {
+  parameters: { bridge: reminded },
+  play: async ({ canvasElement }) => {
+    const row = await within(canvasElement).findByRole('button', { name: /^Early request/ });
+    await userEvent.click(row);
+  },
+};
+
+/** The reminder under "Reviews you sent", with its text. */
+export const TheReminder: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_9' } },
+  parameters: { bridge: reminded },
+};
+
+/** Every concern is settled, and the owner approves. */
+export const ReadyToApprove: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      approval: approval({ permission: 'ask', waitsOn: 'permission' }),
+      advice: {
+        outcome: 'approve',
+        reason: 'The limit is in the last push, and the constant has a name.',
+        at: Date.now() - 4 * 60_000,
+      },
+    }),
+  },
+};
+
+/** Only the review that the owner did not send holds the approval back. */
+export const FinishYourReview: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      comments: [reviewComment({ id: 1 })],
+      approval: approval({ waitsOn: 'unfinished' }),
+      advice: {
+        outcome: 'finish_review',
+        reason: 'Every concern is settled. Finish your review: 1 comment not sent.',
+        at: Date.now() - 4 * 60_000,
+      },
+    }),
+  },
+};
+
+/** sessionhub approved. The review is under "Reviews you sent", with the reason. */
+export const ApprovedForYou: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_2' } },
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      approval: approval({
+        waitsOn: 'approved',
+        sent: [
+          {
+            reviewId: 'PRR_2',
+            reason: 'The limit is in the last push, and the constant has a name.',
+          },
+        ],
+      }),
+    }),
+  },
+};
+
+const approach =
+  'I would rather see the retry in the queue than in the restore itself. Then a restart does not lose it.';
+/** Two requests that are not on a line: one in an overall comment, one in a comment of the owner. */
+const withPoints: View = {
+  ...answered,
+  host: {
+    ...answered.host!,
+    comments: [
+      hostComment({
+        id: 'IC_7',
+        author: { login: 'owner', bot: false },
+        body: 'Please add a test for a restart.',
+        createdAt: Date.now() - 3 * 60 * 60_000,
+      }),
+      hostComment({
+        id: 'IC_8',
+        body: 'About the queue: it has no delay today. Can we do that in a next pull request?',
+        createdAt: Date.now() - 2 * 60 * 60_000,
+      }),
+    ],
+    sentReviews: answered.host!.sentReviews.map((review) =>
+      review.id === 'PRR_2'
+        ? {
+            ...review,
+            body: `Nice work, this is much easier to follow than the old restore.\n\n${approach}\n\nThe other points are on the lines.`,
+          }
+        : review,
+    ),
+  },
+  concerns: [
+    {
+      id: 'P1',
+      kind: 'point',
+      group: 'needs_you',
+      note: 'dana did not change the approach, and asks to move it to a next pull request. Until then, a restart still loses the retry.',
+      assessedAt: Date.now() - 4 * 60_000,
+      suggestedReply: 'Fine for me, if you open an issue for it and link it here.',
+    },
+    { id: 'P2', kind: 'point', group: 'waiting', checking: true },
+    ...answered.concerns!,
+  ],
+  points: [
+    {
+      id: 'P1',
+      commentId: 'PRR_2',
+      text: 'Move the retry from the restore to the queue, so that a restart does not lose it.',
+      quote: approach,
+      by: 'agent',
+      since: [
+        { kind: 'comment', id: 'IC_8' },
+        {
+          kind: 'commit',
+          oid: '3f9a2c1d5e6b7a8c9d0e1f2a3b4c5d6e7f8a9b0c',
+          subject: 'Stop after five attempts',
+          at: Date.now() - 60 * 60_000,
+        },
+      ],
+    },
+    {
+      id: 'P2',
+      commentId: 'IC_7',
+      text: 'Please add a test for a restart.',
+      quote: 'Please add a test for a restart.',
+      by: 'you',
+      since: [],
+    },
+  ],
+  unreadComments: [],
+};
+
+/** A request of an overall comment, open, with what the author did about it. */
+export const PointOfComment: Story = {
+  args: { asked: { kind: 'concerns', ids: ['P1'] } },
+  parameters: { bridge: bridgeFor(withPoints) },
+};
+
+/** A sent review with the concerns below its overall comment. */
+export const SentWithPoints: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_2' } },
+  parameters: {
+    bridge: bridgeFor({
+      ...withPoints,
+      concerns: withPoints.concerns!.map((concern) => ({ ...concern, group: 'waiting' })),
+      points: [
+        ...withPoints.points!,
+        {
+          ...withPoints.points![0]!,
+          id: 'P3',
+          text: 'Put the other points on the lines.',
+          removed: true,
+        },
+      ],
+    }),
+  },
+};
+
+/** A comment of the author that answers a concern. */
+export const AnswerToPoint: Story = {
+  args: { asked: { kind: 'others' } },
+  parameters: { bridge: bridgeFor({ ...withPoints, newComments: ['IC_8'] }) },
 };
 
 /** The reviews that went out. The asked one is open, because none of its concerns needs the owner. */

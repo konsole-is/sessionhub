@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
+import {
+  approval,
+  reminder,
+  reviewComment,
+  reviewPullRequest,
+  reviewView,
+} from '../../test/reviews.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 
 const overall = {
@@ -25,8 +31,11 @@ const show = (
 ) => {
   const { request } = installBridge(handlers);
   const on = { onWrite: vi.fn(), onNext: vi.fn(), onSent: vi.fn(), onOpenConcerns: vi.fn() };
-  const { client } = renderWithQueries(<SubmitBar view={view} writing={writing} {...on} />);
-  return { client, request, on, user: userEvent.setup() };
+  const bar = (shown: View) => <SubmitBar view={shown} agent="Claude" writing={writing} {...on} />;
+  const { client, rerender } = renderWithQueries(bar(view));
+  /** Shows the next read of the review. */
+  const read = (next: View) => rerender(bar(next));
+  return { client, request, on, read, user: userEvent.setup() };
 };
 const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('button', { name: 'Submit review…' }));
@@ -84,6 +93,111 @@ describe('SubmitBar', () => {
       undecided: [],
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  describe('the choice to approve later', () => {
+    const choice = () =>
+      screen.getByRole('checkbox', { name: /^Let Claude approve when my concerns are settled/ });
+    const sent = (request: ReturnType<typeof show>['request']) =>
+      request.mock.calls.find(([method]) => method === 'reviews.submit')![1];
+
+    it.each([true, false])('starts as the daemon says, here %s, and goes out', async (onSubmit) => {
+      const { request, user } = show(reviewView({ overall, approval: approval({ onSubmit }) }));
+      const menu = await openMenu(user);
+      expect(choice()).toHaveProperty('checked', onSubmit);
+      await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
+      expect(sent(request)).toMatchObject({ approveWhenSettled: onSubmit });
+    });
+
+    it('goes out as the owner changed it', async () => {
+      const { request, user } = show(reviewView({ overall, approval: approval() }));
+      const menu = await openMenu(user);
+      await user.click(choice());
+      await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
+      expect(sent(request)).toMatchObject({ approveWhenSettled: false });
+    });
+
+    it.each([
+      [
+        'the owner submitted',
+        async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(screen.getByRole('menuitem', { name: /Request changes/ }));
+        },
+        'ask',
+      ],
+      ['the owner chose another permission', async () => {}, 'without_review'],
+    ] as const)('starts as the daemon says again after %s', async (_, act, permission) => {
+      const shown = (patch: Parameters<typeof approval>[0]) =>
+        reviewView({ overall, approval: approval(patch) });
+      const { read, user } = show(shown({ permission: 'ask', onSubmit: false }));
+      await openMenu(user);
+      await user.click(choice());
+      expect(choice()).toBeChecked();
+      await act(user);
+      read(shown({ permission, onSubmit: false }));
+      if (!screen.queryByRole('menu')) await openMenu(user);
+      expect(choice()).not.toBeChecked();
+    });
+
+    it.each([
+      ['for the pull request of the owner', { approval: approval(), isOwn: true }],
+      ['with an older daemon', { isOwn: false }],
+    ])('is not there %s', async (_, { isOwn, ...patch }) => {
+      const pullRequest = reviewPullRequest({ isOwn });
+      const { request, user } = show(reviewView({ overall, pullRequest, ...patch }));
+      const menu = await openMenu(user);
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      await user.click(within(menu).getByRole('menuitem', { name: /^Comment/ }));
+      expect(sent(request)).not.toHaveProperty('approveWhenSettled');
+    });
+  });
+
+  describe('the choice to remind the author', () => {
+    const name = /^Remind mona of open concerns/;
+    const pullRequest = reviewPullRequest({ author: 'mona' });
+
+    it.each([true, false])('starts as the daemon says, here %s, and goes out', async (onSubmit) => {
+      const { request, user } = show(
+        reviewView({ overall, pullRequest, reminder: reminder({ onSubmit }) }),
+      );
+      const menu = await openMenu(user);
+      const choice = screen.getByRole('checkbox', { name });
+      expect(choice).toHaveProperty('checked', onSubmit);
+      await user.click(choice);
+      await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
+      expect(request).toHaveBeenCalledWith(
+        'reviews.submit',
+        expect.objectContaining({ remindEarly: !onSubmit }),
+      );
+    });
+
+    it('starts as the daemon says again after the owner turned reminders off', async () => {
+      const shown = (on: boolean) =>
+        reviewView({ overall, pullRequest, reminder: reminder({ on, onSubmit: false }) });
+      const { read, user } = show(shown(true));
+      await openMenu(user);
+      await user.click(screen.getByRole('checkbox', { name }));
+      expect(screen.getByRole('checkbox', { name })).toBeChecked();
+      read(shown(false));
+      expect(screen.getByRole('checkbox', { name })).not.toBeChecked();
+    });
+
+    it('is not there for the pull request of the owner', async () => {
+      const { request, user } = show(
+        reviewView({
+          overall,
+          pullRequest: reviewPullRequest({ isOwn: true }),
+          reminder: reminder(),
+        }),
+      );
+      const menu = await openMenu(user);
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      await user.click(within(menu).getByRole('menuitem', { name: /^Comment/ }));
+      expect(request).toHaveBeenCalledWith(
+        'reviews.submit',
+        expect.not.objectContaining({ remindEarly: expect.anything() }),
+      );
+    });
   });
 
   it('drops the suggestions without a decision, also the overall one, and says how many', async () => {

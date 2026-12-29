@@ -9,15 +9,19 @@ import {
 } from 'react';
 import type { ReviewCandidate, ReviewRepository } from '@sessionhub/protocol';
 import {
+  useConfig,
+  useFeature,
   useReviewPullRequests,
   useReviewRepositories,
   type ReviewSource,
 } from '../../api/queries.ts';
 import type { StartRequest } from '../launcher/starts.ts';
 import { Badge } from '../../components/Badge.tsx';
+import { agentLabel } from '../../components/format.ts';
 import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { LoadingDots } from '../../components/LoadingDots.tsx';
+import changes from '../changes/Changes.module.css';
 import launcher from '../launcher/Launcher.module.css';
 import { filterPullRequests, isLink, matchRepositories } from './pickerFilter.ts';
 import styles from './StartReview.module.css';
@@ -80,6 +84,12 @@ export function StartReview({
   // The key and not the position, so that a list that loads again keeps the marked row.
   const [activeKey, setActiveKey] = useState<string | null>(null);
 
+  const [approves, setApproves] = useState<boolean | null>(null);
+
+  const config = useConfig().data;
+  const canApprove = useFeature('review-approval');
+  const approveWithoutReview =
+    canApprove && (approves ?? config?.reviews.follow.approveWithoutReview ?? false);
   const source = sourceOf(choice, query);
   const repositories = useReviewRepositories();
   const settled = useSettled(query, LINK_SETTLE_MS);
@@ -101,7 +111,11 @@ export function StartReview({
   const begin = ({ slug, number, title }: ReviewCandidate, cwd: string) => {
     if (started.current) return;
     started.current = true;
-    onStart({ cwd, name: `#${number} ${title}`, review: { slug, number } });
+    onStart({
+      cwd,
+      name: `#${number} ${title}`,
+      review: { slug, number, ...(approveWithoutReview ? { approveWithoutReview } : {}) },
+    });
   };
 
   const repositoryRows = (): Row[] => {
@@ -245,6 +259,21 @@ export function StartReview({
           <ErrorText error={read.error?.message ?? null} />
           <ErrorText error={incomplete ? `Some pull requests are missing. ${incomplete}` : null} />
         </div>
+      )}
+      {source && config && canApprove && (
+        // The field keeps the focus, so that Enter still starts the review.
+        <label className={styles.approves} onMouseDown={(event) => event.preventDefault()}>
+          <input
+            type="checkbox"
+            className={changes.checkbox}
+            checked={approveWithoutReview}
+            onChange={(event) => setApproves(event.target.checked)}
+          />
+          <span>
+            Let {agentLabel(config.defaultAgent)} approve if it finds nothing
+            <small>You get a notification with the reason.</small>
+          </span>
+        </label>
       )}
       <footer className={launcher.footer}>
         {rows[active]?.pick && (

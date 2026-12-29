@@ -25,22 +25,22 @@ status: in-progress
 | #551  | 2         | feat/review-ends              | ../sessionhub-69e53f29 | #562 | merged      |
 | #552  | 3         | feat/review-concerns          | ../sessionhub-69e53f29 | #571 | merged      |
 | #553  | 4         | feat/write-review-in-changes  | ../sessionhub-69e53f29 | #572 | merged      |
-| #554  | 5         | feat/assess-changes           | ../sessionhub-69e53f29 |      | in-review   |
-| #555  | 6         |                               |                        |      | not-started |
-| #556  | 7         |                               |                        |      | not-started |
-| #557  | 8         |                               |                        |      | not-started |
+| #554  | 5         | feat/assess-changes           | ../sessionhub-69e53f29 | #582 | merged      |
+| #555  | 6         | feat/concerns-from-comments   | ../sessionhub-69e53f29 | #584 | merged      |
+| #556  | 7         | feat/approve-when-settled     | ../sessionhub-69e53f29 | #585 | merged      |
+| #557  | 8         | feat/remind-early-request     | ../sessionhub-69e53f29 |      | in-review   |
 | #558  | 9         |                               |                        |      | not-started |
 
 The PR of #550 also carries the design, the plan and this file.
 
 ## Contracts
 
-| Name             | Realized in | Status  |
-| ---------------- | ----------- | ------- |
-| `review-concern` | #552        | locked  |
-| `thread-block`   | #552        | locked  |
-| `assessment`     | #554        | pending |
-| `follow-config`  | #554        | pending |
+| Name             | Realized in | Status |
+| ---------------- | ----------- | ------ |
+| `review-concern` | #552        | locked |
+| `thread-block`   | #552        | locked |
+| `assessment`     | #554        | locked |
+| `follow-config`  | #554        | locked |
 
 ## Bubble-up log
 

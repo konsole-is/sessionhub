@@ -3,8 +3,10 @@ import type {
   HostComment,
   HostReview,
   HostReviewThread,
+  ReviewApproval,
   ReviewComment,
   ReviewPullRequest,
+  ReviewReminder,
   ReviewView,
 } from '@sessionhub/protocol';
 import { workspace } from './changes.ts';
@@ -97,6 +99,23 @@ export const reviewView = (patch: Partial<ReviewView> = {}): ReviewView => ({
   discards: true,
   suggestions: null,
   host: { viewer: 'owner', comments: [], reviews: [], sentReviews: [] },
+  ...patch,
+});
+
+/** An approval that sessionhub can send, and that nothing holds back. */
+export const approval = (patch: Partial<ReviewApproval> = {}): ReviewApproval => ({
+  permission: 'after_review',
+  onSubmit: true,
+  waitsOn: null,
+  sent: [],
+  ...patch,
+});
+
+/** Reminders are on, and none went out. */
+export const reminder = (patch: Partial<ReviewReminder> = {}): ReviewReminder => ({
+  on: true,
+  onSubmit: true,
+  sent: [],
   ...patch,
 });
 

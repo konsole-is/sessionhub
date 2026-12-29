@@ -37,7 +37,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
 | #540  | fix/gemini-antigravity--keep-conversation    | ../sessionhub-2ad21ee5                     | #544                          | self-merged |
 | #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     | #547                          | self-merged |
-| #576  | fix/gemini-antigravity--protect-client       | ../sessionhub-9a03bd1b                     |                               | in progress |
+| #576  | fix/gemini-antigravity--protect-client       | ../sessionhub-9a03bd1b                     | #586                          | in progress |
 
 ## Contracts
 
@@ -151,10 +151,12 @@ Main through 4ea2543a adds review tracking at schema 42. The Gemini preview used
 
 Draft #565 now includes the first five fixes for #576 through 7e4176fe. The CLI preserves explicit null fields. A malformed status blocks input and keeps any pending approval. The daemon remembers a client seen during refresh, checks the original job before text and Enter, and rejects clicks on an old question. On Linux, 1,765 tests passed and 22 were skipped. Six daemon workflows with stand-in clients and seven focused checks also passed.
 
+Main through 5e17ada2 is in #565 at b4c19998. The macOS check reached its 30-minute limit during `make test`. The other 11 checks passed. The macOS check now has the same 90-minute limit as Windows. The owner authorized merging #565 once CI passes. Live cancellation with two active clients and native macOS and Windows delivery and shutdown remain unverified.
+
 ## Pending snapshot
 
-1. The sibling session owns the remaining fixes and PR for #576. Use feature-dev-workflow:fanning-out-with-worktrees to review the PR against #576 and check the code. When merging `queueTyping`, keep the check for the original prompt recipient before the native client check, along with the sibling's checks for newer process observations. Wait for clean reviews and green CI on the latest commit before merging into feat/gemini-antigravity. Then close #576.
-2. Use feature-dev-workflow:reviewing-feature-progress and feature-dev-workflow:local-review-loop on the combined branch against main. After a clean review and green checks, use feature-dev-workflow:opening-a-pull-request to update #565 and mark it ready. Keep the remaining platform limits in #565 and leave the final merge to the owner.
+1. Use feature-dev-workflow:fanning-out-with-worktrees to review #586 against #576. The sibling branch includes the checks for both the original prompt recipient and newer process observations. Merge #586 into feat/gemini-antigravity after review and green CI, then close #576.
+2. Use feature-dev-workflow:reviewing-feature-progress and feature-dev-workflow:local-review-loop on the combined branch against main. Use feature-dev-workflow:opening-a-pull-request to mark #565 ready. Keep the live test limits in the PR and merge it once the latest commit passes CI.
 
 ## Resume checklist
 

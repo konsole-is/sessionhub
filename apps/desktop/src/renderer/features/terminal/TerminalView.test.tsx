@@ -831,6 +831,7 @@ describe('TerminalView side column', () => {
       const none = () => {};
       const { list } = await setupBeside(
         <SubmitBar
+          agent="Claude"
           view={reviewView()}
           writing
           onWrite={none}

@@ -3,11 +3,13 @@ import type {
   HostComment,
   HostReview,
   HostReviewThread,
+  HostUser,
   ProposedReview,
   ReviewAdvice,
   ReviewConcern,
   ReviewComment,
   ReviewOverall,
+  ReviewPoint,
   ReviewView,
   Thread,
   ThreadAbout,
@@ -146,11 +148,48 @@ export function concernThreads(
   );
 }
 
+/** A concern with its thread, or with the point of a comment. */
+export type ConcernItem =
+  | { concern: ReviewConcern; thread: HostReviewThread; point?: undefined }
+  | { concern: ReviewConcern; point: ReviewPoint; thread?: undefined };
+
+/** The concerns from comments on the whole pull request, in the order of the comments. */
+export function concernPoints(view: ReviewView) {
+  const points = new Map(view.points?.map((point) => [point.id, point]));
+  return (view.concerns ?? []).flatMap((concern) => {
+    const point = points.get(concern.id);
+    return point ? [{ concern, point }] : [];
+  });
+}
+
+/** Every concern: first the ones about the whole pull request, then `concernThreads`. */
+export const concernItems = (view: ReviewView): ConcernItem[] => [
+  ...concernPoints(view),
+  ...concernThreads(view),
+];
+
+/** Whether `id` is a review that the owner sent. */
+export const isReviewId = (view: ReviewView, id: string) =>
+  view.host?.sentReviews.some((review) => review.id === id) ?? false;
+
+/** The comment or the review `id` on the whole pull request. */
+export function commentOf(
+  view: ReviewView,
+  id: string,
+): { author: HostUser; body: string; at: number } | undefined {
+  const { comments = [], reviews = [], sentReviews = [] } = view.host ?? {};
+  const comment = comments.find((each) => each.id === id);
+  if (comment) return { ...comment, at: comment.createdAt };
+  const review = [...reviews, ...sentReviews].find((each) => each.id === id);
+  return review && { ...review, at: review.submittedAt };
+}
+
 /** What the owner must do about the pull request, as the title of the advice. */
 export const adviceName: Record<ReviewAdvice['outcome'], string> = {
   approve: 'Ready to approve',
   review_again: 'Review again',
   ask_owner: 'Your decision',
+  finish_review: 'Finish your review',
 };
 
 /** Such as "line 5" or "lines 5-7". */
@@ -169,6 +208,20 @@ export function linesOfThread(thread: HostReviewThread): string {
 /** What happened last in a thread, in a few words, and that the agent `checking` looks at it. */
 export function noteOf(view: ReviewView, thread: HostReviewThread, checking?: string): string {
   const last = lastEvent(view, thread);
+  return checking ? `${last} · ${checking} is checking` : last;
+}
+
+/** What happened last about a point, in a few words, and that the agent `checking` looks at it. */
+export function noteOfPoint(view: ReviewView, point: ReviewPoint, checking?: string): string {
+  const match = point.since.at(-1);
+  const comment = match?.kind === 'comment' ? commentOf(view, match.id) : undefined;
+  const login = comment?.author.login;
+  const last =
+    match?.kind === 'commit'
+      ? `commit ${match.oid.slice(0, 7)}`
+      : login
+        ? `${login === view.host?.viewer ? 'you' : login} commented`
+        : 'no answer yet';
   return checking ? `${last} · ${checking} is checking` : last;
 }
 
@@ -253,6 +306,17 @@ export const newInThread = (view: ReviewView, thread: HostReviewThread) =>
     thread.comments.map(({ id }) => id),
   );
 
+/** The new comments that belong to `point`. */
+const newInPoint = (view: ReviewView, { since }: ReviewPoint) =>
+  onlyNew(
+    view,
+    since.flatMap((match) => (match.kind === 'comment' ? match.id : [])),
+  );
+
+/** The new comments that a concern shows. */
+export const newInConcern = (view: ReviewView, { thread, point }: ConcernItem) =>
+  thread ? newInThread(view, thread) : newInPoint(view, point);
+
 /** The new comments in `item`. */
 export const newInItem = (view: ReviewView, item: OtherItem) =>
   item.kind === 'thread' ? newInThread(view, item.thread) : onlyNew(view, [otherItemId(item)]);
@@ -284,22 +348,29 @@ export function countOf({ concerns = 0, suggestions = 0, comments = 0 }: Waiting
   };
 }
 
+const needsYou = ({ concern }: ConcernItem) => concern.group === 'needs_you';
+
+/** The new comments in the concerns that do not need the owner, each one time. */
+const newInOtherConcerns = (view: ReviewView) => [
+  ...new Set(
+    concernItems(view)
+      .filter((item) => !needsYou(item))
+      .flatMap((item) => newInConcern(view, item)),
+  ),
+];
+
 /** The concerns that need the owner, and the new comments in the other ones. */
-export function waitingInConcerns(view: ReviewView) {
-  const all = concernThreads(view);
-  const rest = all.filter(({ concern }) => concern.group !== 'needs_you');
-  return {
-    concerns: all.length - rest.length,
-    comments: rest.flatMap(({ thread }) => newInThread(view, thread)).length,
-  };
-}
+export const waitingInConcerns = (view: ReviewView) => ({
+  concerns: concernItems(view).filter(needsYou).length,
+  comments: newInOtherConcerns(view).length,
+});
 
 /** What waits for the owner in the Reviews tab. */
 export function waitingIn(view: ReviewView) {
-  const { concerns, comments } = waitingInConcerns(view);
   return countOf({
-    concerns,
+    concerns: waitingInConcerns(view).concerns,
     suggestions: undecided(view).length,
-    comments: comments + newFromOthers(view).length,
+    // A comment about a point is also in the list of everyone else.
+    comments: new Set([...newInOtherConcerns(view), ...newFromOthers(view)]).size,
   });
 }

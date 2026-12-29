@@ -1,12 +1,17 @@
 import { useId } from 'react';
 import {
+  CONCERNS_PLACEHOLDER,
   DEFAULT_FOLLOW_INSTRUCTIONS,
+  DEFAULT_REMINDER,
+  reminderText,
   reviewFollowMessage,
   reviewStartPrompt,
+  type Config,
   type FollowUp,
+  type OpenPoint,
   type ReviewPullRequest,
 } from '@sessionhub/protocol';
-import { TextAreaSetting } from './fields.tsx';
+import { CheckSetting, TextAreaSetting } from './fields.tsx';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import type { SectionProps } from './SettingsView.tsx';
 import styles from './Settings.module.css';
@@ -45,13 +50,34 @@ const followExample: FollowUp = {
       ],
     },
   ],
+  toRead: [],
   comments: [],
+  reviewed: true,
+  approved: null,
+};
+
+/** A concern that nobody answered, for the preview. */
+const openExample: OpenPoint = {
+  path: 'src/export.ts',
+  from: 19,
+  to: 19,
+  words: 'What happens when the export has no widgets?',
+  url: `${example.url}#discussion_r1`,
 };
 
 /** The Reviews tab of Settings: what a review session is told at its start and after Submit. */
 export function ReviewsSection({ config, save, errors }: SectionProps) {
   const previewId = useId();
   const followId = useId();
+  const reminderId = useId();
+  const saveFollow = (
+    name: keyof Config['reviews']['follow'],
+    patch: Partial<Config['reviews']['follow']>,
+  ) =>
+    save(`reviews.follow.${name}`, (current) => ({
+      ...current,
+      reviews: { ...current.reviews, follow: { ...current.reviews.follow, ...patch } },
+    }));
   return (
     <>
       <SettingsGroup id="review-start">
@@ -86,12 +112,7 @@ export function ReviewsSection({ config, save, errors }: SectionProps) {
           value={config.reviews.follow.instructions}
           defaultValue={DEFAULT_FOLLOW_INSTRUCTIONS}
           error={errors['reviews.follow.instructions']}
-          onSave={(instructions) =>
-            save('reviews.follow.instructions', (current) => ({
-              ...current,
-              reviews: { ...current.reviews, follow: { ...current.reviews.follow, instructions } },
-            }))
-          }
+          onSave={(instructions) => saveFollow('instructions', { instructions })}
         >
           {(text) => (
             <>
@@ -100,6 +121,48 @@ export function ReviewsSection({ config, save, errors }: SectionProps) {
               </span>
               <pre aria-labelledby={followId} className={styles.preview}>
                 {reviewFollowMessage(followExample, text)}
+              </pre>
+            </>
+          )}
+        </TextAreaSetting>
+        <CheckSetting
+          label="Approve when my concerns are settled"
+          hint="The choice that Submit starts with. It changes when you submit with another choice. Each review keeps its own."
+          checked={config.reviews.follow.approve}
+          error={errors['reviews.follow.approve']}
+          onSave={(approve) => saveFollow('approve', { approve })}
+        />
+        <CheckSetting
+          label="Approve a new review if the agent finds nothing"
+          hint="The choice that a new review starts with. The agent then goes through the whole pull request, and can approve before you review it."
+          checked={config.reviews.follow.approveWithoutReview}
+          error={errors['reviews.follow.approveWithoutReview']}
+          onSave={(approveWithoutReview) =>
+            saveFollow('approveWithoutReview', { approveWithoutReview })
+          }
+        />
+        <CheckSetting
+          label="Remind the author when they ask too early"
+          hint="The choice that Submit starts with. The author gets one reminder when they request your review again and did nothing about some of your concerns. It changes when you submit with another choice."
+          checked={config.reviews.follow.remind}
+          error={errors['reviews.follow.remind']}
+          onSave={(remind) => saveFollow('remind', { remind })}
+        />
+        <TextAreaSetting
+          label="The reminder"
+          hint={`sessionhub posts it as your comment on the pull request, with the list of concerns in place of ${CONCERNS_PLACEHOLDER}.`}
+          value={config.reviews.follow.reminder}
+          defaultValue={DEFAULT_REMINDER}
+          error={errors['reviews.follow.reminder']}
+          onSave={(reminder) => saveFollow('reminder', { reminder })}
+        >
+          {(text) => (
+            <>
+              <span id={reminderId} className={styles.label}>
+                A reminder with one concern
+              </span>
+              <pre aria-labelledby={reminderId} className={styles.preview}>
+                {reminderText(text, [openExample])}
               </pre>
             </>
           )}

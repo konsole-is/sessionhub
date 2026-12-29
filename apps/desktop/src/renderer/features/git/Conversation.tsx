@@ -16,7 +16,7 @@ import { conversationEntryId, type GitTarget } from './target.ts';
 import styles from './Conversation.module.css';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { when } from '../../components/format.ts';
+import { agentLabel, when } from '../../components/format.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import {
   commentBody,
@@ -27,7 +27,7 @@ import {
   type ConversationEntry,
   type ConversationFilter,
 } from './conversation.ts';
-import { agentLabel, openEntries, step } from './git.ts';
+import { openEntries, step } from './git.ts';
 import gitStyles from './Git.module.css';
 
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];

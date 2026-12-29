@@ -6,7 +6,11 @@ import {
   DEFAULT_CI_RULE,
 } from './agent-instructions.ts';
 import { ALERT_SOUNDS, DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
-import { DEFAULT_FOLLOW_INSTRUCTIONS, FOLLOW_INSTRUCTIONS_LIMIT } from './review-messages.ts';
+import {
+  DEFAULT_FOLLOW_INSTRUCTIONS,
+  DEFAULT_REMINDER,
+  FOLLOW_INSTRUCTIONS_LIMIT,
+} from './review-messages.ts';
 import { themeSettingsSchema } from './themes/settings.ts';
 
 /** The platform this code runs on. The renderer has no `process`, and uses the Linux defaults. */
@@ -131,7 +135,13 @@ const previousAutoFixRule = [
   'when it needs the decision of the owner.',
 ].join(' ');
 
-const defaultFollow = { instructions: DEFAULT_FOLLOW_INSTRUCTIONS };
+const defaultFollow = {
+  instructions: DEFAULT_FOLLOW_INSTRUCTIONS,
+  approve: true,
+  approveWithoutReview: false,
+  remind: true,
+  reminder: DEFAULT_REMINDER,
+};
 
 /** What a review session does after the owner submitted a review. */
 const followSchema = z
@@ -144,6 +154,14 @@ const followSchema = z
         `the instructions must not be longer than ${FOLLOW_INSTRUCTIONS_LIMIT} characters`,
       )
       .default(DEFAULT_FOLLOW_INSTRUCTIONS),
+    /** Submit starts with the choice to approve when the concerns are settled. */
+    approve: z.boolean().default(true),
+    /** A new review starts with the choice to approve when the agent finds nothing. */
+    approveWithoutReview: z.boolean().default(false),
+    /** Submit starts with the choice to remind the author of open concerns. */
+    remind: z.boolean().default(true),
+    /** The text of that reminder, as `reminderText` takes it. */
+    reminder: z.string().default(DEFAULT_REMINDER),
   })
   .default(() => ({ ...defaultFollow }));
 

@@ -125,6 +125,13 @@ export function deliveryView(now: number): ReviewView {
       { id: 'demo-language', kind: 'thread', group: 'needs_you' },
       { id: 'demo-parcels', kind: 'thread', group: 'waiting' },
     ],
+    approval: {
+      permission: 'after_review',
+      onSubmit: true,
+      waitsOn: 'concerns',
+      sent: [],
+    },
+    reminder: { on: true, onSubmit: true, sent: [] },
     comments: [],
     proposedOnce: false,
     pendingReview: false,
