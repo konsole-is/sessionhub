@@ -47,8 +47,18 @@ test('an agent works on after the app closed', async () => {
     const ended = once(app.app.process(), 'exit');
     await app.window.getByRole('button', { name: 'Close', exact: true }).click();
     const notice = app.window.getByRole('dialog', { name: 'Your agent keeps working' });
-    await notice.getByRole('button', { name: 'Close window' }).click();
-    await ended;
+    const close = notice.getByRole('button', { name: 'Close window' });
+    await expect(close).toBeEnabled();
+    await close.hover();
+    await app.window.mouse.down();
+    // Electron can close the window before Playwright gets the reply to the mouse release.
+    try {
+      await app.window.mouse.up();
+    } catch (error) {
+      const closed = 'Target page, context or browser has been closed';
+      if (!(error instanceof Error) || !error.message.includes(closed)) throw error;
+    }
+    expect(await ended).toEqual([0, null]);
     await expectAgentAnswers(daemon, session.id, 'after-the-close');
   } finally {
     await app?.close().catch(() => {});
