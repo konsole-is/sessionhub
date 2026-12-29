@@ -85,7 +85,7 @@ describe('following a pull request after the review of the owner', manyGitComman
     it('comes again when an answer in a thread or a reply of the owner is deleted', async () => {
       const [q, a, more] = [
         asked(),
-        comment('a', author),
+        comment('a', world.author),
         comment('more', 'owner', 'And test it.'),
       ];
       await poll([thread('T_1', [q])]);
@@ -632,12 +632,16 @@ describe('following a pull request after the review of the owner', manyGitComman
       'needs another decision when its answer is deleted after a settle by %s',
       async (by) => {
         const { first, id } = await withPoint();
-        const answer = comment('IC_2', author, 'Done.');
+        const answer = comment('IC_2', world.author, 'Done.');
         await poll([], withComments(first, answer));
         const found = { answers: ['IC_2'], note: 'They say so.' };
         await assess({ concerns: [decide(id, found)], outcome: 'approve' });
         if (by === 'you')
-          await env.client.request('reviews.settle', { sessionId: session.id, id, settled: true });
+          await world.env.client.request('reviews.settle', {
+            sessionId: world.session.id,
+            id,
+            settled: true,
+          });
         expect(await view()).toMatchObject({
           concerns: [{ id, group: 'settled', settledBy: by }],
           advice: { outcome: 'approve' },
@@ -659,7 +663,7 @@ describe('following a pull request after the review of the owner', manyGitComman
 
     it('says nothing when a comment that belongs to no request is deleted', async () => {
       const { first } = await withPoint();
-      await poll([], withComments(first, comment('IC_2', author, 'By the way.')));
+      await poll([], withComments(first, comment('IC_2', world.author, 'By the way.')));
       const { concerns } = await view();
       await assess({ concerns: [decide(concerns![0]!.id, { decision: 'waiting' })] });
       const count = sends().length;
