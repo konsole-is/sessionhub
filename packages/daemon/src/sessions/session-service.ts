@@ -299,7 +299,19 @@ function otherProfileCommand(
     if (!executable || (isAgyExecutableName(executable) && isAgyCheck(words, index + 1))) return [];
     return [executable];
   });
-  const setup = ['cd', 'echo', 'printf', 'export', 'set', 'shopt', 'unset', '.', 'source', 'git'];
+  const setup = [
+    'cd',
+    'command',
+    'echo',
+    'printf',
+    'export',
+    'set',
+    'shopt',
+    'unset',
+    '.',
+    'source',
+    'git',
+  ];
   const target = programs.find((name) => agents.includes(name) || !setup.includes(name));
   return names.some((program) => {
     if (!program) return false;
@@ -340,7 +352,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
     if (row !== job && row.name !== 'claude' && row.name !== 'codex' && readsFromPipe(row.pid))
       continue;
     members.set(row.pid, row);
-    if (row.name !== 'claude' && row.name !== 'codex')
+    if ((row.name !== 'claude' && row.name !== 'codex') || runsScript(row))
       pending.push(...(children.get(row.pid) ?? []));
   }
   return { pid: job.pid, members };

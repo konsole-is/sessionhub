@@ -1069,6 +1069,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
 
   it.each([
     'echo ready; codex',
+    'command -v codex >/dev/null && codex',
     'command -v agy >/dev/null && codex',
     'false && agy --server; codex',
   ])('allows the agent to start after shell setup (%s)', async (command) => {
@@ -1082,47 +1083,49 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Next task']]);
   });
 
-  it.skipIf(process.platform !== 'linux').each(['sh', 'node'])(
-    'looks through a script named after its profile (%s)',
-    async (interpreter) => {
-      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
-        [{ id: 'A' }],
-        [],
-      );
-      reopen('A');
-      store.updateSession('A', { agent: 'work' });
-      runWrapper('A', 'aider');
-      sessionService.launchOf('A')!.command = 'work';
-      const script = join(mkdtempSync(join(tmpdir(), 'profile-')), 'work');
-      writeFileSync(
-        script,
-        interpreter === 'sh'
-          ? '#!/bin/sh\necho ready\nread answer\n'
-          : '#!/usr/bin/env node\nprocess.stdin.resume(); console.log("ready")\n',
-        { mode: 0o755 },
-      );
-      const child = spawn(script);
-      try {
-        await once(child.stdout, 'data');
-        const pid = child.pid!;
-        host.group = pid;
-        const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' };
-        const wrapper = { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'work' };
-        readProcesses
-          .mockResolvedValueOnce([
-            shell,
-            wrapper,
-            { ...wrapper, pid: 21, ppid: pid, name: 'aider' },
-          ])
-          .mockResolvedValue([shell, wrapper]);
-        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
-        expect(host.written).toEqual([['term-A', 'Private text']]);
-      } finally {
-        child.stdin.end();
-        await once(child, 'exit');
-      }
-    },
-  );
+  it.skipIf(process.platform !== 'linux').each([
+    ['sh', 'work'],
+    ['node', 'work'],
+    ['sh', 'claude'],
+    ['sh', 'codex'],
+  ])('looks through a script named after its profile (%s, %s)', async (interpreter, agent) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent });
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command = agent;
+    const script = join(mkdtempSync(join(tmpdir(), 'profile-')), agent);
+    writeFileSync(
+      script,
+      interpreter === 'sh'
+        ? '#!/bin/sh\necho ready\nread answer\n'
+        : '#!/usr/bin/env node\nprocess.stdin.resume(); console.log("ready")\n',
+      { mode: 0o755 },
+    );
+    const child = spawn(script);
+    try {
+      await once(child.stdout, 'data');
+      const pid = child.pid!;
+      host.group = pid;
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' };
+      const wrapper = { pid, ppid: 10, pgid: pid, tpgid: pid, name: agent };
+      readProcesses
+        .mockResolvedValueOnce([
+          shell,
+          wrapper,
+          { ...wrapper, pid: 21, ppid: pid, name: agent === 'work' ? 'aider' : agent },
+        ])
+        .mockResolvedValue([shell, wrapper]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private text']]);
+    } finally {
+      child.stdin.end();
+      await once(child, 'exit');
+    }
+  });
 
   it('denies Enter when a newer scan already saw the client replaced in its group', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
