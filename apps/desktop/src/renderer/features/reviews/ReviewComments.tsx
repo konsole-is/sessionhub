@@ -42,6 +42,7 @@ export function EditField({
   keepAs,
   onDirty,
   onSave,
+  onKeep,
   onClose,
 }: {
   label: string;
@@ -55,6 +56,8 @@ export function EditField({
   onDirty?: (dirty: boolean) => void;
   /** `replaces` is the newest text that the owner saw. */
   onSave: (body: string, replaces: string) => Promise<unknown>;
+  /** Saves the text of a suggestion, and leaves the decision on it open. */
+  onKeep?: ((body: string, replaces: string) => Promise<unknown>) | undefined;
   /** Called after a save, and on Cancel. */
   onClose: () => void;
 }) {
@@ -88,14 +91,25 @@ export function EditField({
     focusBlock(root.current);
     onClose();
   };
+  const send = (how: typeof onSave) => {
+    if (blocked) return;
+    void save
+      .run(() => how(body.trim(), value))
+      .then((ok) => {
+        const now = keepAs === undefined ? undefined : texts?.read(keepAs);
+        // The field came back during the save, and holds a text that did not go out.
+        if (ok && (!now || now.body === body)) close();
+      });
+  };
+  const saves = onKeep ? 'A save' : saveLabel;
   return (
     <div ref={root} className={styles.editField} data-composer>
       {changed && !save.busy && (
         <div role="status" className={styles.changedText}>
           <p>
             {value
-              ? `The text changed while you edited it. ${saveLabel} replaces this version:`
-              : `The text was removed while you edited it. ${saveLabel} writes it again.`}
+              ? `The text changed while you edited it. ${saves} replaces this version:`
+              : `The text was removed while you edited it. ${saves} writes it again.`}
           </p>
           <Markdown breaks text={value} />
         </div>
@@ -111,23 +125,14 @@ export function EditField({
         onChange={(event) => setBody(event.target.value)}
       />
       <div className={styles.actions}>
-        <Button
-          size="sm"
-          variant="primary"
-          aria-disabled={blocked}
-          onClick={() => {
-            if (blocked) return;
-            void save
-              .run(() => onSave(body.trim(), value))
-              .then((ok) => {
-                const now = keepAs === undefined ? undefined : texts?.read(keepAs);
-                // The field came back during the save, and holds a text that did not go out.
-                if (ok && (!now || now.body === body)) close();
-              });
-          }}
-        >
+        <Button size="sm" variant="primary" aria-disabled={blocked} onClick={() => send(onSave)}>
           {saveLabel}
         </Button>
+        {onKeep && (
+          <Button size="sm" aria-disabled={blocked} onClick={() => send(onKeep)}>
+            Save
+          </Button>
+        )}
         {cancelable && (
           <Button
             size="sm"
@@ -160,7 +165,11 @@ type CommentAction = 'accept' | 'reject' | 'undo' | 'restore' | 'delete' | 'edit
 /** Acts on a comment of the review, and shows the result before the next read of the review. */
 export function useUpdateComment(sessionId: string) {
   const queryClient = useQueryClient();
-  return async (id: number, action: CommentAction, edit?: { body?: string; replaces: string }) => {
+  return async (
+    id: number,
+    action: CommentAction,
+    edit?: { body?: string; replaces: string; proposed?: true },
+  ) => {
     const queryKey = keys.review(sessionId);
     const updated = await request('reviews.updateComment', {
       sessionId,
@@ -257,10 +266,14 @@ export function CommentBlock({ comment }: { comment: ReviewComment }) {
         <EditField
           label="Comment text"
           value={body}
-          // An edit also accepts a suggestion.
           saveLabel={proposed ? 'Add to review' : 'Save'}
           keepAs={editName(id)}
           onSave={(text, replaces) => update(id, 'edit', { body: text, replaces })}
+          onKeep={
+            proposed && view.savesSuggestions
+              ? (text, replaces) => update(id, 'edit', { body: text, replaces, proposed: true })
+              : undefined
+          }
           onClose={() => {
             texts?.keep(editName(id), null);
             setReopened(false);
