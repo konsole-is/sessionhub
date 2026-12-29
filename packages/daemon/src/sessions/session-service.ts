@@ -321,15 +321,21 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   return { pid: job.pid, members };
 }
 
-function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
+function replacedClient(previous: ForegroundJob, current: ForegroundJob, agent: string) {
   if (previous.pid !== current.pid) return true;
+  const wrapper = previous.members.get(previous.pid)?.name !== agent;
   let exited = false;
   for (const [pid, before] of previous.members) {
     const after = current.members.get(pid);
     if (after) {
       if (before.started !== after.started || before.name !== after.name) return true;
     } else {
-      if (before.name === 'claude' || before.name === 'codex') return true;
+      if (
+        (wrapper && before.ppid === previous.pid) ||
+        before.name === 'claude' ||
+        before.name === 'codex'
+      )
+        return true;
       exited = true;
     }
   }
@@ -493,7 +499,7 @@ export class SessionService {
       group?: number;
       stateFile?: string | undefined;
       job?: ForegroundJob;
-      clientChange?: symbol;
+      clientChanged?: boolean;
     }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -2946,21 +2952,23 @@ export class SessionService {
           if (forPrompt) check.blocked = null;
           continue;
         }
-        const agents = [this.get(terminal.sessionId).agent, 'claude', 'codex'];
+        const agent = this.get(terminal.sessionId).agent;
+        const agents = [agent, 'claude', 'codex'];
         const current = foregroundJob(rows, job);
         const names = Array.from(current.members.values(), (row) => row.name);
-        if (otherProfileCommand(launch.command, names, agents)) {
-          launch.clientChange = Symbol();
+        // The hosted MCP launcher checks the configuration in sh before it execs the agent.
+        const starting =
+          ['sh', 'dash', 'bash'].includes(job.name ?? '') &&
+          ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
+            (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
+        if (launch.job && replacedClient(launch.job, current, agent)) launch.clientChanged = true;
+        if (starting || otherProfileCommand(launch.command, names, agents)) {
           check.blocked = true;
           continue;
         }
         if (!launch.stateFile) launch.group ??= shell.tpgid;
-        if (launch.job && replacedClient(launch.job, current)) {
-          launch.clientChange = Symbol();
-          if (forPrompt) check.blocked = true;
-        } else if (!launch.job || current.members.size > launch.job.members.size) {
-          launch.job = current;
-        }
+        if (!launch.clientChanged) launch.job = current;
+        else if (forPrompt) check.blocked = true;
       }
       return result;
     });
@@ -3011,7 +3019,6 @@ export class SessionService {
     const native = this.gemini.has(id);
     const launch = this.launches.get(id);
     const observed = launch && this.geminiObservations.get(launch);
-    const clientChange = launch?.clientChange;
     let scannedGroup: number | undefined;
     const blocked = () => {
       if (native) return !this.gemini.has(id) || this.gemini.blocksInput(id);
@@ -3020,7 +3027,7 @@ export class SessionService {
       if (launch && this.geminiObservations.get(launch) !== observed) return true;
       if (ready) return false;
       return (
-        launch?.clientChange !== clientChange ||
+        launch?.clientChanged ||
         this.store.value(geminiKey(sessionId)) === 'active' ||
         !prompt?.current()
       );

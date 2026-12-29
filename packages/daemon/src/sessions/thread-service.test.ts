@@ -859,6 +859,84 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('refuses input after the custom client exits back to its wrapper', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command = 'python3 run.py';
+    const rows = await readProcesses();
+    rows[1]!.name = 'python3';
+    readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual([['term-A', 'Private text']]);
+  });
+
+  it('rejects a replacement observed before the startup scan returns', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const first = Promise.withResolvers<typeof rows>();
+    readProcesses.mockReturnValueOnce(first.promise);
+    sessionService['uncheckedLaunches'].add('term-A');
+    const checking = sessionService.expireStarts(Date.now());
+    runWrapper('A', 'cat');
+    await sessionService.refreshAutoFixTargets(['A']);
+    first.resolve(rows);
+    await checking;
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['claude', 'codex'])('lets the hosted MCP launcher start %s', async (agent) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', agent);
+    sessionService.launchOf('A')!.command = agent;
+    const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+    const launcher = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'sh' };
+    readProcesses.mockResolvedValueOnce([
+      shell,
+      launcher,
+      { ...launcher, pid: 21, ppid: 20, name: 'head' },
+    ]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    readProcesses.mockResolvedValue([shell, { ...launcher, name: agent }]);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it.each(['direct', 'wrapped'])(
+    'keeps a %s custom client available across a helper restart',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      const rows = await readProcesses();
+      if (kind === 'direct') {
+        store.updateSession('A', { agent: 'aider' });
+        sessionService.launchOf('A')!.command = 'aider';
+        rows.pop();
+        rows[1]!.name = 'aider';
+      }
+      const helper = { pid: 22, ppid: rows.at(-1)!.pid, pgid: 20, tpgid: 20, name: 'node' };
+      readProcesses.mockResolvedValueOnce([...rows, helper]).mockResolvedValue(rows);
+      await sessionService.refreshAutoFixTargets(['A']);
+      await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValue([...rows, { ...helper, pid: 23 }]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
   it('denies Enter when a newer scan already saw the client replaced in its group', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
