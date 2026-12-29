@@ -2250,6 +2250,19 @@ describe('App session switcher', () => {
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 
+  it('goes back to the first session after a click on another one during the switch', async () => {
+    setup(threeSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}{Tab}');
+    await user.click(row(/Ship docs/));
+    expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+    await user.keyboard('{Tab}{Tab}');
+    expect(row(/Add retries/)).toHaveAttribute('data-switch-target', 'true');
+    await user.keyboard('{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+
   it('does nothing with one active session', async () => {
     setup([session({ id: 's1', state: 'idle' })], liveTerminals());
     await agentTextarea();

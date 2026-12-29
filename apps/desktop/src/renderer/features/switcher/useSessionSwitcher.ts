@@ -26,7 +26,6 @@ interface Switch {
   // The order is fixed when the switch starts, so a session that moves in the sidebar during
   // the switch does not move under the mark.
   order: string[];
-  from: string | null;
   marked: string | null;
 }
 
@@ -88,15 +87,20 @@ export function useSessionSwitcher(options: SwitcherOptions): string | null {
       running.current = next;
       setMarked(next?.marked ?? null);
     };
+    // The key for the sessions that need the owner can open the session behind Settings.
+    const openSession = (kind: Kind) => {
+      const { current, showing } = latest.current;
+      return kind === 'active' || showing ? current : null;
+    };
     const start = (kind: Kind): Switch | null => {
-      const { active, needsYou, current, showing } = latest.current;
-      const from = kind === 'active' || showing ? current : null;
+      const { active, needsYou } = latest.current;
+      const from = openSession(kind);
       const order =
         kind === 'active' ? switchOrder(active, from) : needsYouSwitchOrder(needsYou, from);
       const startsAtOpen = from !== null && order[0] === from;
       // With no open session in the order, a single session is a target.
       if (order.length < (startsAtOpen ? 2 : 1)) return null;
-      return { kind, order, from, marked: startsAtOpen ? from : null };
+      return { kind, order, marked: startsAtOpen ? from : null };
     };
     const take = (event: KeyboardEvent) => {
       event.preventDefault();
@@ -139,7 +143,7 @@ export function useSessionSwitcher(options: SwitcherOptions): string | null {
       const now = running.current;
       if (!now || !lifts(event, now.kind, latest.current.shortcuts)) return;
       run(null);
-      if (now.marked && now.marked !== now.from) latest.current.onOpen(now.marked);
+      if (now.marked && now.marked !== openSession(now.kind)) latest.current.onOpen(now.marked);
     };
     const onBlur = () => run(null);
     // The capture phase runs before the terminal sees the key.
