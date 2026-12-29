@@ -25,8 +25,10 @@ import { answeredConcerns, concernsOf, concernThreads, isChangedSince } from './
 import {
   ASSESS_MS,
   authorComments,
+  aroundLastOwn,
   byOthers,
   commentKey,
+  commentTimes,
   isFollowed,
   isOvertaken,
   keyedComment,
@@ -37,7 +39,7 @@ import {
   type ThreadState,
 } from './following.ts';
 import { allConcerns, followed, placeOf, type OpenConcern } from './followed-concerns.ts';
-import { commentAlert, newComments } from './new-comments.ts';
+import { commentAlert, newComments, shownAt } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
 import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
 import {
@@ -378,8 +380,13 @@ export class ReviewFollower {
       };
       const answered = answeredConcerns({ ...review, following: next });
       // An answer to a thread can be a comment on the whole pull request.
-      for (const { id, thread } of decided)
-        if (thread && decisions.get(id)!.answers.length > 0) answered.add(id);
+      const times = commentTimes(review);
+      for (const { id, thread } of decided) {
+        if (!thread) continue;
+        const { own } = aroundLastOwn(thread, review.hostData.viewer!);
+        const isLater = (answer: string) => (times.get(answer) ?? 0) > (own ? shownAt(own) : 0);
+        if (decisions.get(id)!.answers.some(isLater)) answered.add(id);
+      }
       // Someone can delete an answer after the message.
       for (const id of heard.answered ?? []) answered.add(id);
       for (const { id } of decided) concerns[id] = { ...concerns[id]!, answered: answered.has(id) };

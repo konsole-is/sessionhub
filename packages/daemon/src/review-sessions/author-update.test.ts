@@ -257,6 +257,24 @@ describe('an update for the author', manyGitCommands, () => {
     expect(concerns!.find(({ id }) => id === 'T_2')).toMatchObject({ group: 'needs_you' });
   });
 
+  it('counts such an answer only until the owner replies in the thread', async () => {
+    const answer = comment('IC_a', world.author, 'The queue is gone, so no test.');
+    const again = comment('q3', 'owner', 'Then test the list.');
+    const now = onHost(answer);
+    const groupAfter = async (all: typeof threads) => {
+      await poll(all, now);
+      await assess({
+        concerns: [decide('T_2', { decision: 'ask_owner', note: 'Look.', answers: ['IC_a'] })],
+      });
+      return (await view()).concerns!.find(({ id }) => id === 'T_2')?.group;
+    };
+    expect(await groupAfter(threads)).toBe('needs_you');
+    const [first, second] = threads;
+    const replied = { ...second!, comments: { ...second!.comments } };
+    replied.comments.nodes = [...second!.comments.nodes, again];
+    expect(await groupAfter([first!, replied])).toBe('waiting');
+  });
+
   it('stands out while the author handled only some concerns since the last one', async () => {
     expect((await view()).update).toMatchObject({ suggested: true });
     await ask();
