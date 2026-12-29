@@ -63,13 +63,6 @@
   /* The line of a thread stays in view above it, below the header of the file. */
   scroll-margin-top: 120px;
 }
-/* A folded thread shows its full text, on a line of its own when it is long. */
-.folded {
-  flex: 1 1 32ch;
-  min-width: 0;
-  color: var(--text-soft);
-  overflow-wrap: anywhere;
-}
 .decisions {
   display: flex;
   gap: var(--space-2);
