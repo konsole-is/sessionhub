@@ -450,6 +450,84 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'cat\r']]);
   });
 
+  it.each([
+    ['same client', ['Feedback', '\r']],
+    ['saved prompt', ['Feedback', '\r']],
+    ['other terminal', []],
+    ['missing marker', []],
+    ['different job', []],
+    ['two clients', []],
+    ['replacement', ['Feedback']],
+    ['reused PID', ['Feedback']],
+    ['agy', []],
+  ] as const)(
+    'checks a Git Bash client after its exec wrapper has exited (%s)',
+    async (scenario, keys) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runWrapper('A', 'node');
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      const platform = process.platform;
+      const environment = vi
+        .spyOn(windows, 'windowsProcessEnvironment')
+        .mockImplementation((pid) => {
+          if (scenario === 'missing marker') return [];
+          return [
+            pid === 20 && scenario === 'other terminal'
+              ? 'SESSIONHUB_TERMINAL=b'
+              : 'SESSIONHUB_TERMINAL=a',
+          ];
+        });
+      try {
+        const stateFile = join(dir, 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(sessionService.launchOf('A')!, { stateFile, command: 'codex' });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        vi.spyOn(host, 'interactivePid').mockReturnValue(11);
+        const row = (pid: number, ppid: number, name: string) => ({
+          pid,
+          ppid,
+          pgid: 0,
+          tpgid: 0,
+          name,
+          started: String(pid),
+        });
+        const shells = [row(10, 1, 'bash'), row(11, 10, 'bash')];
+        const node = row(20, 19, scenario === 'agy' ? 'agy' : 'node');
+        const other = row(21, 19, 'node');
+        sessionService['family']('A').job = {
+          add: () => false,
+          includes: (pid) => pid !== 20 || scenario !== 'different job',
+          remain: () => true,
+          close: vi.fn(),
+        };
+        readProcesses.mockImplementation(async () => {
+          if (scenario === 'reused PID' && host.written.length)
+            return [...shells, { ...node, started: '99' }];
+          if (scenario === 'replacement' && host.written.length) return [...shells, other];
+          return scenario === 'two clients' ? [...shells, node, other] : [...shells, node];
+        });
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+        const delivered =
+          scenario === 'saved prompt'
+            ? await sessionService.sendPrompt('A', 'Feedback', true)
+            : await sessionService.deliverToAgent('A', 'Feedback', {
+                label: { from: 'sessionhub', purpose: 'test' },
+              });
+        expect(delivered).toBe(keys.length === 2);
+        expect(host.written.map(([, data]) => data)).toEqual(keys);
+        if (scenario === 'agy') expect(store.value('gemini-conversation:A')).toBe('active');
+      } finally {
+        Object.defineProperty(process, 'platform', { value: platform });
+        environment.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('does not send Enter when Git Bash starts another job after the draft', async () => {
     const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
     reopen('A');

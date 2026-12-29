@@ -1481,11 +1481,14 @@ export class SessionService {
       if (!terminal) continue;
       this.observeForeground(terminal.id);
       const pid = this.host.pid(terminal.id);
-      if (pid) jobs.push({ id, pid });
+      if (pid) jobs.push({ terminal, pid });
     }
     if (!jobs.length) return;
-    const rows = await this.readProcesses();
-    for (const { id, pid } of jobs) this.checkGeminiJob(id, rows, pid);
+    const snapshot = await this.readProcesses(process.platform === 'win32');
+    for (const { terminal, pid } of jobs) {
+      const rows = this.terminalRows(terminal, pid, snapshot);
+      this.checkGeminiJob(terminal.sessionId, rows, pid);
+    }
   }
 
   private geminiConversation(session: SessionRecord) {
@@ -3113,6 +3116,13 @@ export class SessionService {
     }
   }
 
+  private terminalRows(terminal: TerminalRecord, pid: number, rows: ProcessRow[]) {
+    const family = this.remainingPrograms.get(terminal.sessionId);
+    if (!family?.job || this.host.pid(terminal.id) !== pid) return rows;
+    const interactive = this.host.interactivePid(terminal.id);
+    return interactive ? family.windowsTerminalRows(rows, pid, interactive) : rows;
+  }
+
   private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number): JobCheck {
     const processes = antigravityProcesses(rows, shell);
     if (!processes) return { blocked: null };
@@ -3147,8 +3157,9 @@ export class SessionService {
     const result = new Map<string, JobCheck>();
     if (!jobs.length) return result;
     const scan = this.trackStop(async () => {
-      const rows = await this.readProcesses(true);
+      const snapshot = await this.readProcesses(true);
       for (const { terminal, pid } of jobs) {
+        const rows = this.terminalRows(terminal, pid, snapshot);
         const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
         result.set(terminal.id, check);
         const launch = this.launches.get(terminal.id);

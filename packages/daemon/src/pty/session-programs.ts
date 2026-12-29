@@ -133,6 +133,32 @@ export class ProcessFamily {
     this.job?.close();
   }
 
+  /** Links clients whose Git Bash wrapper exited to their own terminal for input and stop checks. */
+  windowsTerminalRows(rows: ProcessRow[], launcher: number, interactive: number) {
+    const job = this.job;
+    if (!job) return rows;
+    const shell = rows.find((row) => row.pid === interactive);
+    if (!shell?.started || !job.includes(interactive, shell.started)) return rows;
+    const marker = windowsProcessEnvironment(interactive)?.find((v) =>
+      v.startsWith('SESSIONHUB_TERMINAL='),
+    );
+    if (!marker) return rows;
+    const pids = new Set(rows.map((row) => row.pid));
+    return rows.map((row) => {
+      if (
+        row.pid === launcher ||
+        row.pid === interactive ||
+        !row.ppid ||
+        pids.has(row.ppid) ||
+        !row.started ||
+        !job.includes(row.pid, row.started) ||
+        !windowsProcessEnvironment(row.pid)?.includes(marker)
+      )
+        return row;
+      return { ...row, ppid: interactive };
+    });
+  }
+
   /** True when the Bash reading the startup file has joined this session's job. */
   attachWindowsShell(pid: number, variable: string): boolean {
     if (!this.job) return false;
