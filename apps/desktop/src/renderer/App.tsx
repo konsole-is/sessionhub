@@ -427,12 +427,14 @@ export function App({
       setView('session');
       setSelectedId(source.sessionId);
       setOpenedNotice(pendingNotice);
-      if (source.kind === 'session') setTab('overview');
+      if (source.kind === 'session') setTab(source.tab ?? 'overview');
       else if (source.kind === 'review') {
         setTab('reviews');
         setReviewTarget({
           sessionId: source.sessionId,
-          entry: { ...source.comments[0]!.entry },
+          entry: source.concerns
+            ? { kind: 'concerns', ids: source.concerns }
+            : { ...source.comments[0]!.entry, comment: source.comments[0]!.id },
           onOpened: () => {
             setReviewTarget(null);
             // The daemon says when the owner saw the last comment, but not again for a notice
@@ -464,9 +466,16 @@ export function App({
   useLayoutEffect(() => {
     openedNotice?.recordOrigin?.();
   }, [openedNotice]);
+  // The overview marks its own notices as read once it loaded.
+  useEffect(() => {
+    if (openedNotice?.source.kind === 'session' && openedNotice.source.tab)
+      bridge().alerts.mark([openedNotice.noticeId], true);
+  }, [openedNotice]);
   if (
     openedNotice?.source.kind === 'session' &&
-    (tab !== 'overview' || shownId !== openedNotice.source.sessionId || reader.file)
+    (tab !== (openedNotice.source.tab ?? 'overview') ||
+      shownId !== openedNotice.source.sessionId ||
+      reader.file)
   )
     setOpenedNotice(null);
 
@@ -1025,7 +1034,7 @@ export function App({
                     gitTarget={gitTarget?.sessionId === pageSession.id ? gitTarget : null}
                     reviewTarget={reviewTarget?.sessionId === pageSession.id ? reviewTarget : null}
                     onOverviewResult={
-                      openedNotice?.source.kind === 'session'
+                      openedNotice?.source.kind === 'session' && !openedNotice.source.tab
                         ? (loaded) => {
                             if (loaded) bridge().alerts.mark([openedNotice.noticeId], true);
                             setOpenedNotice(null);

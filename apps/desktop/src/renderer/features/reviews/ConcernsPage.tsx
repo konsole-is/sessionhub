@@ -1,17 +1,32 @@
+import type { KeyboardEvent } from 'react';
 import type { HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
 import { Badge } from '../../components/Badge.tsx';
 import conversation from '../git/Conversation.module.css';
 import git from '../git/Git.module.css';
+import { step } from '../git/git.ts';
 import { useRestartHint } from '../restart/hint.ts';
+import { ApprovalRows } from './Approval.tsx';
 import type { ConcernFilter } from './concernFilter.ts';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
+import { Advice } from './Finding.tsx';
 import { ThreadTalk, useDecisions } from './HostThread.tsx';
 import { OpenThread, type OpenFile } from './Place.tsx';
+import { PointCard } from './PointCard.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
-import { concernThreads, groupName, groups, linesOfThread, newInThread, noteOf } from './review.ts';
+import {
+  concernItems,
+  groupName,
+  groups,
+  linesOfThread,
+  newInThread,
+  noteOf,
+  type ConcernItem,
+} from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import type { Rows } from './rows.ts';
 import styles from './Concerns.module.css';
+
+const filters = ['all', ...groups] as const;
 
 const filename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -54,12 +69,12 @@ export function ConcernRow({
   onAct?: () => void;
   onOpenFile: OpenFile;
 }) {
-  const { view, fresh } = useReviewState();
+  const { view, agent, fresh } = useReviewState();
   const { buttons, error } = useDecisions(concern, thread, onAct);
   const { group } = concern;
   const lines = linesOfThread(thread);
   const place = `${filename(thread.path)}${lines && ` · ${lines}`}`;
-  const note = noteOf(view, thread);
+  const note = noteOf(view, thread, concern.checking ? agent : undefined);
   const text = thread.comments[0]?.body ?? '';
   const isNew =
     newInThread(view, thread).length > 0 || thread.comments.some(({ id }) => fresh?.has(id));
@@ -107,8 +122,45 @@ export function ConcernRow({
   );
 }
 
-/** Every concern of the owner, with whose turn it is. */
+/** A concern as a row: a thread, or a point of a comment on the whole pull request. */
+export function ConcernItemRow({
+  item,
+  ...rest
+}: {
+  item: ConcernItem;
+  rows: Rows;
+  onAct?: () => void;
+  onOpenFile: OpenFile;
+}) {
+  if (item.thread) return <ConcernRow concern={item.concern} thread={item.thread} {...rest} />;
+  const { onOpenFile: _, ...props } = rest;
+  return <PointCard concern={item.concern} point={item.point} {...props} />;
+}
+
+/** What the approval waits on, and every concern of the owner, with whose turn it is. */
 export function ConcernsPage({
+  rows,
+  filter,
+  onOpenFile,
+  onWrite,
+}: {
+  rows: Rows;
+  filter: ConcernFilter;
+  onOpenFile: OpenFile;
+  /** Opens the review in progress. */
+  onWrite: () => void;
+}) {
+  const { view } = useReviewState();
+  return (
+    <>
+      <Advice view={view} onWrite={onWrite} />
+      <ApprovalRows />
+      <ConcernList rows={rows} filter={filter} onOpenFile={onOpenFile} />
+    </>
+  );
+}
+
+function ConcernList({
   rows,
   filter,
   onOpenFile,
@@ -119,7 +171,7 @@ export function ConcernsPage({
 }) {
   const { view } = useReviewState();
   const restartHint = useRestartHint();
-  const all = concernThreads(view);
+  const all = concernItems(view);
   const inOrder = groups.flatMap((group) =>
     all.filter(({ concern }) => filter.placeOf(concern) === group),
   );
@@ -133,21 +185,30 @@ export function ConcernsPage({
     return (
       <p className={styles.dim}>
         {view.host?.sentReviews.length
-          ? 'You raised no concern on a line of this pull request.'
+          ? 'You raised no concern on this pull request.'
           : 'You did not send a review yet.'}
       </p>
     );
+  const onFilterKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = step(event, index, filters.length, 'ArrowLeft', 'ArrowRight');
+    if (next === null) return;
+    event.preventDefault();
+    filter.choose(filters[next]!);
+    event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
+  };
   return (
     <div className={conversation.conversation}>
       <div className={conversation.bar}>
         <div className={git.filters} role="radiogroup" aria-label="Show concerns">
-          {(['all', ...groups] as const).map((id) => (
+          {filters.map((id, index) => (
             <button
               key={id}
               type="button"
               role="radio"
               aria-checked={filter.chosen === id}
+              tabIndex={filter.chosen === id ? 0 : -1}
               onClick={() => filter.choose(id)}
+              onKeyDown={(event) => onFilterKey(event, index)}
             >
               {id === 'all' ? 'All' : groupName(view, id)}{' '}
               <span
@@ -167,14 +228,13 @@ export function ConcernsPage({
         <p className={styles.dim}>No concern is in this group.</p>
       )}
       <ol className={conversation.list} aria-label="Your concerns">
-        {inOrder.map(({ concern, thread }) => (
+        {inOrder.map((item) => (
           // A row that the filter hides keeps the texts in its fields.
-          <li key={concern.id} hidden={!filter.shows(concern)}>
-            <ConcernRow
-              concern={concern}
-              thread={thread}
+          <li key={item.concern.id} hidden={!filter.shows(item.concern)}>
+            <ConcernItemRow
+              item={item}
               rows={rows}
-              onAct={() => filter.hold(concern)}
+              onAct={() => filter.hold(item.concern)}
               onOpenFile={onOpenFile}
             />
           </li>

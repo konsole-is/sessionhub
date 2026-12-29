@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reviewsTour } from './reviews-tour.tsx';
 import { found, layer, part, showTour, withTourLayout } from './tour-test.tsx';
 
@@ -39,8 +39,18 @@ const show = (id: string) =>
     stops.findIndex((stop) => stop.id === id),
   );
 const entry = () => within(part('reviews-entry'));
+const review = () => within(part('review-body'));
+/** Opens a comment of the new review from the list, and gives its block. */
+const openComment = async (user: ReturnType<typeof userEvent.setup>, name: RegExp) => {
+  await user.click(await review().findByRole('button', { name }));
+  const groups = await review().findAllByRole('group', { name: /comment, line/i });
+  return within(groups.find((group) => group.textContent!.includes('encodeURIComponent'))!);
+};
 
 withTourLayout();
+beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+});
 
 describe('the reviews tour', () => {
   it('leaves the card in reach of a screen reader while the review launcher is open', async () => {
@@ -54,6 +64,10 @@ describe('the reviews tour', () => {
     const { refused } = show('changes');
     fireEvent.click(await screen.findByRole('button', { name: 'Select line 18' }), { detail: 0 });
     const file = within(part('review-file'));
+    const form = within(
+      (await file.findByRole('textbox', { name: 'Comment on line 18' })).closest('tr')!,
+    );
+    await user.click(form.getByRole('tab', { name: 'Claude · Private' }));
     await user.type(
       await file.findByRole('textbox', { name: /line 18/ }),
       'What if the card holds more?',
@@ -65,7 +79,9 @@ describe('the reviews tour', () => {
     await user.click(file.getByRole('button', { name: 'Turn into a comment' }));
     await user.click(await file.findByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(part('review-submit')).toHaveTextContent('the overall comment and 1 line comment'),
+      expect(part('review-submit')).toHaveTextContent(
+        'Will be sent: 2 line comments. 4 suggestions to decide.',
+      ),
     );
     expect(refused).toEqual([]);
   });
@@ -74,8 +90,8 @@ describe('the reviews tour', () => {
     const user = userEvent.setup();
     const { refused } = show('suggestions');
     await found();
-    await user.click((await entry().findAllByRole('button', { name: 'Discuss' }))[0]!);
-    const discussion = within(entry().getByRole('region', { name: 'Discussion with Claude' }));
+    const comment = await openComment(user, /^gift-card.*To decide.*address/);
+    const discussion = within(comment.getByRole('region', { name: 'Discussion with Claude' }));
     for (const question of ['Is this a real risk?', 'And with two cards?']) {
       await user.type(discussion.getByRole('textbox'), question);
       await user.click(discussion.getByRole('button', { name: 'Send' }));
@@ -88,54 +104,70 @@ describe('the reviews tour', () => {
     expect(refused).toEqual([]);
   });
 
-  it.each(['suggestions', 'answers'])(
-    'has no way out of the Reviews tab at the stop %s',
-    async (id) => {
-      show(id);
-      await found();
-      await waitFor(() => expect(entry().getAllByRole('article')).not.toHaveLength(0));
-      expect(entry().queryByRole('button', { name: 'Open in Changes' })).toBeNull();
-    },
-  );
+  it('has no way out of the Reviews tab', async () => {
+    show('answers');
+    await found();
+    await waitFor(() => expect(entry().getAllByRole('article')).not.toHaveLength(0));
+    expect(
+      entry().queryByRole('button', { name: /Open in Changes|Write a review|Continue/ }),
+    ).toBeNull();
+  });
 
-  it('counts each decision on a suggestion', async () => {
+  it('counts each decision on a suggestion, also on the overall comment', async () => {
     const user = userEvent.setup();
     const { refused } = show('suggestions');
-    await waitFor(() => expect(entry().getAllByRole('button', { name: 'Accept' })).toHaveLength(3));
-    await user.click(entry().getAllByRole('button', { name: 'Accept' })[0]!);
-    await waitFor(() => expect(entry().getAllByRole('button', { name: 'Accept' })).toHaveLength(2));
-    await user.click(entry().getAllByRole('button', { name: 'Reject' }).at(-1)!);
-    await waitFor(() => expect(entry().getAllByRole('button', { name: 'Accept' })).toHaveLength(1));
-    expect(part('review-submit')).toHaveTextContent('1 suggestion to decide');
+    await found();
+    await user.click(await review().findByRole('button', { name: /^Overall comment/ }));
+    const page = within(await review().findByRole('region', { name: 'Overall comment' }));
+    expect(part('review-submit')).toHaveTextContent('4 suggestions to decide');
+    await user.click(page.getByRole('button', { name: 'Add to review' }));
+    await waitFor(() =>
+      expect(part('review-submit')).toHaveTextContent(
+        'Will be sent: your overall comment and 1 line comment. 3 suggestions to decide.',
+      ),
+    );
     expect(refused).toEqual([]);
   });
 
-  it('shows the submitted review, and keeps the stop', async () => {
+  it('sends a suggestion with the text that the user gave it, and keeps the stop', async () => {
     const user = userEvent.setup();
-    const { refused } = show('submit');
+    const { refused } = show('suggestions');
+    await found();
+    const comment = await openComment(user, /^gift-card.*To decide.*address/);
+    await user.click(comment.getByRole('button', { name: 'Edit' }));
+    const field = comment.getByRole('textbox', { name: 'Comment text' });
+    await user.clear(field);
+    await user.type(field, 'Round this down.');
+    await user.click(comment.getByRole('button', { name: 'Add to review' }));
+    expect(
+      await review().findByRole('button', { name: /In review.*Round this down/ }),
+    ).toBeVisible();
+    await user.click(within(layer()).getByRole('button', { name: 'Next' }));
     await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
     await user.click(await screen.findByRole('menuitem', { name: /Request changes/ }));
-    expect(await entry().findByText('Changes requested')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(part('review-submit')).toHaveTextContent(/^Your review is on GitHub/),
+    );
+    expect(part('review-submit')).not.toHaveTextContent('to decide');
+    expect(review().getByRole('region', { name: /^Your comment/ })).toHaveTextContent(
+      'Round this down.',
+    );
     expect(layer().dataset.tourLayer).toBe('shown');
     expect(refused).toEqual([]);
   });
 
-  it('submits a suggestion with the text that the user gave it', async () => {
+  it('can send the review before any decision on a suggestion', async () => {
     const user = userEvent.setup();
-    const { refused } = show('suggestions');
+    const { refused } = show('submit');
     await found();
-    const suggestion = within((await entry().findAllByRole('article'))[0]!);
-    await user.click(suggestion.getByRole('button', { name: 'Edit' }));
-    const field = suggestion.getByRole('textbox');
-    await user.clear(field);
-    await user.type(field, 'Round this down.');
-    await user.click(suggestion.getByRole('button', { name: 'Save and accept' }));
-    expect(await entry().findByText('Round this down.')).toBeInTheDocument();
-    await user.click(within(layer()).getByRole('button', { name: 'Next' }));
+    expect(part('review-submit')).toHaveTextContent(
+      'Will be sent: 1 line comment. 4 suggestions to decide.',
+    );
     await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
     await user.click(await screen.findByRole('menuitem', { name: /Request changes/ }));
-    expect(await entry().findByText('Changes requested')).toBeInTheDocument();
-    expect(entry().getByText('Round this down.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(part('review-submit')).toHaveTextContent(/^Your review is on GitHub/),
+    );
     expect(refused).toEqual([]);
   });
 

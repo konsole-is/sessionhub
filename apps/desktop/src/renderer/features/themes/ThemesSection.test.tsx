@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
 import {
   builtInThemes,
@@ -18,6 +18,7 @@ import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from '../settings/SettingsView.tsx';
 import { AppTheme } from './AppTheme.tsx';
+import * as previews from './ThemeSample.tsx';
 
 const withTheme = (theme: Record<string, unknown>): Config => ({
   ...defaultConfig(),
@@ -304,9 +305,19 @@ describe('the theme editor', () => {
     });
   });
 
-  it('asks which theme a sixth one replaces, and does not offer the one in use', async () => {
+  function setupAtThemeLimit() {
+    // Each gallery card renders a miniature app. Keep the interactive preview in the editor.
+    const { ThemeSample } = previews;
+    const sample = vi
+      .spyOn(previews, 'ThemeSample')
+      .mockImplementation((props) => (props.onPick ? <ThemeSample {...props} /> : <></>));
+    onTestFinished(() => sample.mockRestore());
     const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
-    const { press, stored, saveConfig } = setup(withTheme({ use: 'a', saved }));
+    return { ...setup(withTheme({ use: 'a', saved })), saved };
+  }
+
+  it('asks which theme a sixth one replaces, and does not offer the one in use', async () => {
+    const { press, stored, saveConfig } = setupAtThemeLimit();
     await press('Customize Neon');
     await press('Save');
     const dialog = await screen.findByRole('dialog', { name: 'Replace a saved theme?' });
@@ -315,31 +326,36 @@ describe('the theme editor', () => {
     expect(saveConfig).not.toHaveBeenCalled();
     await userEvent.click(within(dialog).getByRole('radio', { name: 'c' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }));
+    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(1));
     expect(stored().use).toBe('a');
     const names = stored().saved.map((theme) => theme.name);
     expect(names).toEqual(['a', 'b', 'My Neon', 'd', 'e']);
   });
 
   it('asks again when the chosen theme came into use in another window', async () => {
-    const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
-    const { client, press, saveConfig, stored } = setup(withTheme({ use: 'a', saved }));
+    const { client, press, saved, saveConfig, stored } = setupAtThemeLimit();
     await press('Customize Neon');
     await press('Save');
     const dialog = await screen.findByRole('dialog', { name: 'Replace a saved theme?' });
     await userEvent.click(within(dialog).getByRole('radio', { name: 'c' }));
     act(() => client.setQueryData(keys.config, withTheme({ use: 'c', saved })));
     expect(await within(dialog).findByRole('radio', { name: 'a' })).not.toBeChecked();
+    expect(within(dialog).queryByRole('radio', { name: 'c' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Replace' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }));
     expect(saveConfig).not.toHaveBeenCalled();
     await userEvent.click(within(dialog).getByRole('radio', { name: 'a' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }));
+    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(1));
     expect(stored().use).toBe('c');
     expect(stored().saved.map((theme) => theme.name)).toEqual(['My Neon', 'b', 'c', 'd', 'e']);
   });
 
   it('does not replace a theme that came into use while the save waited', async () => {
-    const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
-    const { press, saveConfig, user } = setup(withTheme({ use: 'a', saved }));
+    const { press, saved, saveConfig, user } = setupAtThemeLimit();
     const end = holdSave(saveConfig);
     await press('Notifications');
     await user.click(await screen.findByRole('switch', { name: 'Play a sound' }));

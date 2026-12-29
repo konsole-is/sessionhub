@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 import {
+  DEFAULT_REMINDER,
+  FOLLOW_INSTRUCTIONS_LIMIT,
   REVIEW_RULE,
   REVIEW_SKILL_NAME,
+  reminderText,
+  reviewFollowMessage,
   reviewNewHeadMessage,
   reviewProposeMessage,
   reviewReference,
   reviewStartPrompt,
+  type OpenPoint,
 } from './review-messages.ts';
 
 const pr: ReviewPullRequest = {
@@ -80,6 +85,12 @@ describe('review messages', () => {
     expect(message).toContain('not what you did');
   });
 
+  it('new head message sends the agent to its earlier groups before it groups the files again', () => {
+    const message = reviewNewHeadMessage(pr, 'a'.repeat(40), 'b'.repeat(40));
+    expect(message).toContain('read_explanations');
+    expect(message.indexOf('read_explanations')).toBeLessThan(message.indexOf('explain_changes'));
+  });
+
   it("start prompt ends with the owner's instructions", () => {
     const prompt = reviewStartPrompt(pr, '\n  Name the risks first.\n\nBe brief.\n');
     expect(prompt).toBe(
@@ -144,5 +155,194 @@ describe('review messages', () => {
     expect(message).toContain(oldHead);
     expect(message).toContain(`git checkout --detach ${newHead}`);
     expect(message).toContain('explain_changes');
+  });
+});
+
+describe('reviewFollowMessage', () => {
+  const concern = (id: string, body: string) => ({
+    id,
+    place: 'src/retry.ts:19',
+    state: 'not resolved',
+    earlier: null,
+    comments: [{ author: 'owner', body }],
+  });
+  const follow = (patch: Partial<Parameters<typeof reviewFollowMessage>[0]> = {}) => ({
+    message: 3,
+    pullRequest: pr,
+    events: ['mona pushed.'],
+    head: 'a'.repeat(40),
+    base: 'b'.repeat(40),
+    newHead: false,
+    sameChanges: false,
+    reviewed: true,
+    approved: null,
+    concerns: [concern('T_1', 'Too slow.')],
+    toRead: [],
+    comments: [],
+    ...patch,
+  });
+
+  it('leaves out the end when the owner cleared the instructions', () => {
+    expect(reviewFollowMessage(follow(), 'Be strict.')).toMatch(/instructions:\nBe strict\.$/);
+    expect(reviewFollowMessage(follow(), ' \n')).not.toContain('instructions:');
+  });
+
+  it('cuts long comments, but no concern, to fit the input box of an agent', () => {
+    const many = Array.from({ length: 12 }, (_, index) => concern(`T_${index}`, 'x'.repeat(3000)));
+    const text = reviewFollowMessage(follow({ concerns: many }), 'Be strict.');
+    expect(text.length).toBeLessThan(8000);
+    for (const { id } of many) expect(text).toContain(`${id} · src/retry.ts:19`);
+    expect(text).toContain('read the rest on the host');
+    expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('gives each comment of the owner to go through, with what is no concern in it', () => {
+    const toRead = [
+      { id: 'R_1', what: 'the overall comment of a review', body: 'Nice.\nUse the queue.' },
+      { id: 'C_2', what: 'a comment', body: 'Add a test.', notConcerns: ['Add a test.'] },
+    ];
+    const text = reviewFollowMessage(follow({ concerns: [], toRead }), '');
+    expect(text).toContain('R_1 · the overall comment of a review: Nice.\n  Use the queue.');
+    expect(text).toContain('C_2 · a comment: Add a test.\n  The owner said');
+    expect(text).toContain('no other open concern');
+  });
+
+  it('asks for the whole pull request when the owner did not review it', () => {
+    expect(reviewFollowMessage(follow(), '')).not.toContain('all of its changes');
+    const text = reviewFollowMessage(follow({ reviewed: false }), '');
+    expect(text).toContain('The owner did not review this pull request:');
+    expect(text).toContain('Go through all of its changes first.');
+  });
+
+  it('names the commit that sessionhub approved last', () => {
+    const text = reviewFollowMessage(follow({ approved: 'c'.repeat(40) }), '');
+    expect(text).toContain(`sessionhub approved the commit ${'c'.repeat(40)} for the owner.`);
+  });
+
+  it('shortens long conversations, but leaves out no concern', () => {
+    const talk = Array.from({ length: 6 }, (_, index) => ({
+      author: 'owner',
+      body: `${index} ${'x'.repeat(3000)}`,
+    }));
+    const many = Array.from({ length: 12 }, (_, index) => ({
+      ...concern(`T_${index}`, ''),
+      comments: talk,
+    }));
+    const text = reviewFollowMessage(follow({ concerns: many }), 'Be strict.');
+    expect(text.length).toBeLessThanOrEqual(8000);
+    for (const { id } of many) expect(text).toContain(`${id} · src/retry.ts:19`);
+    expect(text).toMatch(/more comments, read them on the host/);
+    expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('counts what does not fit, and keeps the start and the instructions', () => {
+    const count = 200;
+    const text = reviewFollowMessage(
+      follow({
+        events: Array.from({ length: count }, (_, index) => `mona answered in T_${index}.`),
+        concerns: Array.from({ length: count }, (_, index) => concern(`T_${index}`, 'Slow.')),
+        comments: Array.from({ length: count }, (_, index) => ({
+          id: `IC_${index}`,
+          author: 'mona',
+          body: 'y'.repeat(90),
+        })),
+      }),
+      'Be strict.',
+    );
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text).toContain('T_0 · src/retry.ts:19');
+    expect(text).toMatch(/and \d+ more concerns/);
+    expect(text).toContain(`Give it message 3, head ${'a'.repeat(40)}`);
+    expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('fits with the longest instructions, names and places that it can get', () => {
+    const at = { ...concern('T', 'x'.repeat(90)), place: `${'d/'.repeat(500)}retry.ts:19` };
+    const own = `${'y'.repeat(FOLLOW_INSTRUCTIONS_LIMIT - 1)}.`;
+    const text = reviewFollowMessage(
+      follow({ events: Array(50).fill(`mona answered on ${at.place}.`), concerns: [at, at, at] }),
+      own,
+    );
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text).toMatch(/and \d+ more concerns/);
+    expect(text.endsWith(own)).toBe(true);
+  });
+
+  it('keeps the start and the last comments of a long conversation before it cuts each short', () => {
+    const comments = Array.from({ length: 60 }, (_, index) => ({
+      author: 'mona',
+      body: `Comment ${index} ${'x'.repeat(250)}`,
+    }));
+    const text = reviewFollowMessage(
+      follow({ concerns: [{ ...concern('T_1', ''), comments }] }),
+      '',
+    );
+    for (const index of [0, 55, 59]) expect(text).toContain(`Comment ${index} ${'x'.repeat(250)}`);
+    expect(text).toContain('54 more comments, read them on the host');
+  });
+
+  it('says that the owner has no open concern', () => {
+    expect(reviewFollowMessage(follow({ concerns: [] }), '')).toContain('no open concern');
+  });
+});
+
+describe('reminderText', () => {
+  const concern = (patch: Partial<OpenPoint> = {}): OpenPoint => ({
+    path: 'retry.go',
+    from: 19,
+    to: 19,
+    words: 'What happens when half of the backup is applied?',
+    url: 'https://github.com/acme/widgets/pull/1#discussion_r1',
+    ...patch,
+  });
+
+  it('lists each concern with its place, the words of the owner and a link', () => {
+    const point = concern({ path: null, from: null, to: null, words: 'Can we split this?' });
+    expect(reminderText(DEFAULT_REMINDER, [concern({ from: 17 }), point])).toBe(
+      [
+        'Thanks! These points from my review are still open:',
+        '',
+        '- `retry.go`, lines 17-19: "What happens when half of the backup is applied?" ([link](https://github.com/acme/widgets/pull/1#discussion_r1))',
+        '- "Can we split this?" ([link](https://github.com/acme/widgets/pull/1#discussion_r1))',
+        '',
+        'Can you fix or answer them, and then request my review again? If I missed something, tell me in the thread.',
+      ].join('\n'),
+    );
+  });
+
+  it('keeps the words of a concern on one line, without its code blocks', () => {
+    const words = 'Use a constant.\n\n```suggestion\nconst a = 1;\n```\nIt is  used twice.';
+    expect(reminderText('{concerns}', [concern({ words, url: null })])).toBe(
+      '- `retry.go`, line 19: "Use a constant. It is used twice."',
+    );
+    const block = '```suggestion\nconst a = 1;\n```';
+    expect(reminderText('{concerns}', [concern({ words: block, url: null })])).toBe(
+      '- `retry.go`, line 19',
+    );
+  });
+
+  it('cuts long words after a word', () => {
+    const text = reminderText('{concerns}', [concern({ words: 'word '.repeat(200), url: null })]);
+    expect(text.length).toBeLessThan(350);
+    expect(text).toMatch(/word…"$/);
+  });
+
+  it('names a concern on a whole file, or with lines that are gone, by its file', () => {
+    expect(reminderText('{concerns}', [concern({ from: null, to: null, url: null })])).toBe(
+      '- `retry.go`: "What happens when half of the backup is applied?"',
+    );
+  });
+
+  it('puts the list at the end of a template that does not say where', () => {
+    expect(reminderText('Still open:\n', [concern({ words: 'Why?', url: null })])).toBe(
+      'Still open:\n\n- `retry.go`, line 19: "Why?"',
+    );
+  });
+
+  it('uses the default for a blank template, and takes the words as they are', () => {
+    expect(reminderText('  ', [concern()])).toBe(reminderText(DEFAULT_REMINDER, [concern()]));
+    expect(reminderText('{concerns}', [concern({ words: "$& and $'", url: null })])).toBe(
+      '- `retry.go`, line 19: "$& and $\'"',
+    );
   });
 });

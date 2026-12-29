@@ -214,6 +214,20 @@ describe('the review poller', manyGitCommands, () => {
       expect((await get()).changedSinceReview).toEqual([]);
     });
 
+    it('takes a second review of the same head as a review of the code that a new base left', async () => {
+      const { first, head } = await twoCommits();
+      const develop = { baseRefName: 'develop', baseRefOid: first };
+      const following = () => env.daemon.store.review(session.id)!.following;
+      answer(head, ownReview(head));
+      await env.daemon.reviewPoller.poll();
+      answer(head, { ...develop, ...ownReview(head) });
+      await env.daemon.reviewPoller.poll();
+      expect(following().reviewedCode).not.toBe(following().code);
+      answer(head, { ...develop, ...ownReviews({ oid: head }, { oid: head, id: 'R_2' }) });
+      await env.daemon.reviewPoller.poll();
+      expect(following().reviewedCode).toBe(following().code);
+    });
+
     it('keeps the pins while a review waits for a base that only a later fetch gets', async () => {
       const { first, head } = await twoCommits();
       const { fork, git, mergeBase } = env.repo;
@@ -608,10 +622,10 @@ describe('the review poller', manyGitCommands, () => {
     expect(view.reviewedHead).toBeNull();
   });
 
-  it('keeps only what the owner resolved or reopened during the read of a new head', async () => {
+  it('keeps only what sessionhub resolved or reopened during the read of a new head', async () => {
     const threads = (line: number, resolvedBy: string | null) => ({
       reviewThreads: {
-        nodes: [null, resolvedBy, resolvedBy].map((login, index) => ({
+        nodes: [null, resolvedBy, resolvedBy, null].map((login, index) => ({
           id: `PRRT_${index + 1}`,
           isResolved: login !== null,
           resolvedBy: login && { login },
@@ -635,6 +649,7 @@ describe('the review poller', manyGitCommands, () => {
       await resolve('PRRT_1', true);
       await resolve('PRRT_2', true);
       await resolve('PRRT_2', false);
+      await env.daemon.reviewSessions.resolveForAgent(session.id, 'PRRT_4');
       return read;
     });
     await env.daemon.reviewPoller.poll();
@@ -644,6 +659,7 @@ describe('the review poller', manyGitCommands, () => {
       { resolved: true, resolvedBy: 'owner', line: 3 },
       { resolved: false, resolvedBy: null, line: 3 },
       { resolved: true, resolvedBy: 'mona', line: 3 },
+      { resolved: true, resolvedBy: 'owner', line: 3 },
     ]);
   });
 
@@ -1048,9 +1064,15 @@ describe('the review poller', manyGitCommands, () => {
   });
 
   it('queues one new-head message at a time, and goes on with the poll', async () => {
-    let deliver!: (sent: boolean) => void;
+    let deliver!: () => void;
     vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
-      () => new Promise((resolve) => (deliver = resolve)),
+      (_id, _text, { onSubmitted }) =>
+        new Promise((resolve) => {
+          deliver = () => {
+            onSubmitted!();
+            resolve(true);
+          };
+        }),
     );
     const head = push({ 'added.txt': 'new\nmore\n' });
     answer(head);
@@ -1058,7 +1080,7 @@ describe('the review poller', manyGitCommands, () => {
     await env.daemon.reviewPoller.poll();
     expect(sends().filter((text) => text.includes(NEW_HEAD_TEXT))).toHaveLength(1);
     expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(env.repo.head);
-    deliver(true);
+    deliver();
     await vi.waitFor(() => expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(head));
   });
 

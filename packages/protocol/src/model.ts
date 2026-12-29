@@ -523,6 +523,8 @@ export interface HostReview {
   submittedAt: number;
   /** The commit that the review was made at, or null when the host does not say. Missing in older stored data. */
   commitOid?: string | null;
+  /** How many comments on lines it has, with replies. Missing in older stored data. */
+  commentCount?: number;
 }
 
 /** A review thread on lines of a file of a pull request. */
@@ -597,6 +599,11 @@ export interface PullRequestDetail {
   approvalIds?: string[];
   /** The approvals that the base branch requires, or null when the host does not say. */
   requiredApprovals: number | null;
+  /**
+   * Whether the base branch wants an approval of the last push, or null when the host does not
+   * say. Missing in older stored data.
+   */
+  lastPushApproval?: boolean | null;
   mergeable: 'clean' | 'conflicting' | 'unknown';
   /** The files with conflicts, or null when the host does not give them. */
   conflictFiles: string[] | null;
@@ -621,13 +628,15 @@ export interface PullRequestDetail {
    * that the host made for replies alone is not in it. Missing in older stored data.
    */
   viewerReviews?: HostReview[];
-  /**
-   * The commit of the newest one of `viewerReviews`, or null before the first. Missing in older
-   * stored data.
-   */
-  viewerReviewCommit?: string | null;
   /** True when the owner has a review that is not submitted. Missing in older stored data. */
   viewerHasPendingReview?: boolean;
+  /**
+   * Who last asked the owner for a review and when, or null when no request is open. Missing in
+   * older stored data.
+   */
+  viewerReviewRequest?: { by: string | null; at: number } | null;
+  /** When a draft last became ready for review, or null for never. Missing in older stored data. */
+  readyAt?: number | null;
   threads: HostReviewThread[];
   /** The issues that it closes, then those that its description mentions. */
   issues: HostItemLink[];
@@ -687,8 +696,17 @@ export interface AgentWaitingEntry extends WaitingEntry {
 
 export interface SessionAlert {
   sessionId: string;
-  /** The new comments that the alert is about, oldest first, each with its entry of Reviews. */
-  review?: { comments: Array<{ id: string; entry: ReviewEntry }> };
+  /**
+   * The new comments that the alert is about, oldest first, each with its entry of Reviews. An
+   * alert about concerns can have none, such as when the author resolved a thread in silence.
+   */
+  review?: {
+    comments: Array<{ id: string; entry: ReviewEntry }>;
+    /** The concerns of the owner that the alert is about, by id. */
+    concerns?: string[];
+  };
+  /** The tab of the session that shows what the alert is about, when it is not the overview. */
+  tab?: 'reviews' | 'changes';
   title: string;
   body: string;
 }
@@ -983,6 +1001,8 @@ export type ThreadAbout =
   | { kind: 'comment'; id: number }
   /** The overall comment of the review in progress. */
   | { kind: 'overall' }
+  /** The `ReviewPoint` with this `id`. */
+  | { kind: 'point'; id: string }
   /** The review, the thread or the comment `id` on the code host. */
   | { kind: 'hostReview' | 'hostThread' | 'hostComment'; id: string };
 
@@ -1100,7 +1120,18 @@ export interface SessionReview {
   author: string;
   /** How the pull request ended. Absent while it is open. */
   ended?: 'merged' | 'closed';
+  /**
+   * Whose turn it is in a review that sessionhub follows. Absent while the session needs the
+   * owner, and before the first review.
+   */
+  turn?: ReviewTurn;
 }
+
+/**
+ * `agent` has to look at a change, `stopped` is the same while the agent does not run, `author`
+ * must act, and `approved` leaves nothing to do.
+ */
+export type ReviewTurn = 'agent' | 'stopped' | 'author' | 'approved';
 
 /**
  * Where a comment of a review is: `proposed` waits for the owner to accept it, `draft` goes out
@@ -1197,6 +1228,11 @@ export interface ReviewView {
   overall?: ReviewOverall | null;
   /** True when the daemon keeps discussions about comments. An older daemon leaves it out. */
   discussions?: true;
+  /**
+   * True when the daemon takes `reviews.discard`, and `undecided` in `reviews.submit`. An older
+   * daemon leaves it out.
+   */
+  discards?: true;
   /** The newest request for comments of the review session, or null when none is open or answered. */
   suggestions: SuggestionRequest | null;
   /** The pull request on the code host, outside its files. An older daemon leaves it out. */
@@ -1208,6 +1244,85 @@ export interface ReviewView {
   newComments?: string[];
   /** The concerns of the owner in all their sent reviews. An older daemon leaves it out. */
   concerns?: ReviewConcern[];
+  /** The points of the owner's comments, also a removed one. An older daemon leaves it out. */
+  points?: ReviewPoint[];
+  /**
+   * The ids of the owner's comments on the whole pull request that the agent did not go through
+   * yet. An older daemon leaves it out.
+   */
+  unreadComments?: string[];
+  /**
+   * What the owner must do about the pull request after a change. Null while nothing is left to
+   * do, and before the author is done. A daemon before 0.13 omits it.
+   */
+  advice?: ReviewAdvice | null;
+  /** The approval that sessionhub can send. An older daemon leaves it out. */
+  approval?: ReviewApproval;
+  /** Absent from an older daemon. */
+  reminder?: ReviewReminder;
+}
+
+/**
+ * What sessionhub can do on the host on its own in a review: nothing with `ask`, and approve and
+ * resolve settled threads from the owner's first review on with `after_review`. With
+ * `without_review` it can also approve before that.
+ */
+export type ReviewPermission = 'ask' | 'after_review' | 'without_review';
+
+/** The first thing that an approval by sessionhub waits on. */
+export type ApprovalWait =
+  /** The owner wrote the pull request. */
+  | 'own'
+  | 'ended'
+  /** An approval of the owner counts already. */
+  | 'approved'
+  /** The owner did not submit a review. */
+  | 'review'
+  | 'draft'
+  /** A concern is not settled. */
+  | 'concerns'
+  /** The agent has to look at a change. */
+  | 'agent'
+  /** The same, while the agent does not run. */
+  | 'stopped'
+  | 'author'
+  /** The agent asks the owner something. */
+  | 'decision'
+  /** The owner has to review a change. */
+  | 'review_again'
+  /** The owner has comments that are not sent, or suggestions to decide. */
+  | 'unfinished'
+  /** The owner has a review on the host that is not submitted. */
+  | 'pending'
+  /** The host refused the approval. */
+  | 'failed'
+  | 'permission';
+
+export interface ReviewApproval {
+  permission: ReviewPermission;
+  /** Whether the choice of Submit to approve later starts turned on. */
+  onSubmit: boolean;
+  /** Null while nothing holds the approval back. */
+  waitsOn: ApprovalWait | null;
+  /** The approvals that sessionhub sent, oldest first. */
+  sent: SentApproval[];
+}
+
+/** An approval that sessionhub sent for the owner. */
+export interface SentApproval {
+  /** Its id in `ReviewHostData.sentReviews`. */
+  reviewId: string;
+  /** Why the agent found nothing left. Only the owner sees it. */
+  reason: string;
+}
+
+/** The reminders of open concerns to an author who requests a review of the owner too early. */
+export interface ReviewReminder {
+  on: boolean;
+  /** Whether the choice of Submit to remind the author starts turned on. */
+  onSubmit: boolean;
+  /** The ids in `ReviewHostData.sentReviews` of the reminders that sessionhub sent, oldest first. */
+  sent: string[];
 }
 
 /** Whose turn a concern is: the owner, the author of the pull request, or nobody any more. */
@@ -1215,19 +1330,74 @@ export type ConcernGroup = 'needs_you' | 'waiting' | 'settled';
 
 /** Something that the owner asked for in a review, which the author must act on or answer. */
 export interface ReviewConcern {
-  /** The id of the host thread that holds it. */
+  /** The id of the host thread that holds it, or of the `ReviewPoint`. */
   id: string;
-  kind: 'thread';
+  kind: 'thread' | 'point';
   group: ConcernGroup;
+  /** True while the agent has to look at it again. Until then, it stays in its group. */
+  checking?: boolean;
+  /** What the agent found, in plain words. */
+  note?: string;
+  /** When the agent found it. */
+  assessedAt?: number;
+  /** Where the agent found the fix. */
+  fix?: ConcernFix;
+  /** A reply to the author that the agent suggests. Only the owner can send it. */
+  suggestedReply?: string;
+  /** Who settled it, for a settled concern. */
+  settledBy?: 'you' | 'agent';
+}
+
+/** The commit of a fix, or its lines on the new side of the diff at the pinned head. */
+export interface ConcernFix {
+  commit?: string;
+  path?: string;
+  fromLine?: number;
+  line?: number;
+}
+
+/** A request that the owner made in a comment on the whole pull request. */
+export interface ReviewPoint {
+  id: string;
+  /** The comment, or the sent review, of the owner that it is from. */
+  commentId: string;
+  /** The request in one sentence. For a comment that the owner marked, the whole comment. */
+  text: string;
+  /** The words of the comment that ask for it. */
+  quote: string;
+  /** Who found it. */
+  by: 'you' | 'agent';
+  /** The owner said that it is no concern. */
+  removed?: boolean;
+  /** What the agent or the owner matched to it, oldest first. */
+  since: PointMatch[];
+}
+
+/** A comment on the pull request, or a commit in it, that belongs to a point. */
+export type PointMatch =
+  { kind: 'comment'; id: string } | { kind: 'commit'; oid: string; subject: string; at: number };
+
+/** What the agent of a review session says about the whole pull request after a change. */
+export type ReviewOutcome = 'approve' | 'ask_owner' | 'review_again' | 'wait';
+
+/** What the owner must do about the pull request, as its review session found. */
+export interface ReviewAdvice {
+  /** `finish_review` when only a review that the owner did not send holds the approval back. */
+  outcome: Exclude<ReviewOutcome, 'wait'> | 'finish_review';
+  /** In plain words. */
+  reason: string;
+  at: number;
 }
 
 /** An entry of the list in the Reviews tab. `id` is the id of a sent review. */
-export type ReviewEntry = { kind: 'yours' } | { kind: 'others' } | { kind: 'sent'; id: string };
+export type ReviewEntry = { kind: 'others' } | { kind: 'sent'; id: string };
 
 /** Where a public reply of a review session goes. */
 export type ReviewReplyTarget =
   | { kind: 'thread'; threadId: string }
   | { kind: 'comment'; commentId: string }
+  /** The point `id`. The reply is a comment that quotes the words of the owner. */
+  | { kind: 'point'; id: string }
   | { kind: 'pullRequest' };
 
 /** What the code host holds of a pull request under review, beside its threads. */
@@ -1240,6 +1410,12 @@ export interface ReviewHostData {
   reviews: HostReview[];
   /** The submitted reviews of the owner, oldest first, as `PullRequestDetail.viewerReviews`. */
   sentReviews: HostReview[];
+  /** The open request for a review of the owner, as `PullRequestDetail.viewerReviewRequest`. */
+  reviewRequest?: { by: string | null; at: number } | null;
+  /** When a draft last became ready for review, or null for never. */
+  readyAt?: number | null;
+  /** True while an approval of an earlier commit does not count, because of the last push. */
+  headNeedsApproval?: boolean;
 }
 
 /** The overall comment of a review in progress, as the owner keeps it. */
@@ -1248,6 +1424,11 @@ export interface ReviewOverall {
   body: string;
   /** The text from before the agent updated it after a discussion, with its author. */
   previous?: { body: string; by: 'you' | 'agent' };
+  /**
+   * True while the text is a proposal that the owner discussed and did not decide on. It does not
+   * go out before the owner saves it.
+   */
+  proposed?: true;
   /** The verdict that the review session proposed with the text, or null. */
   event: ReviewEvent | null;
   /** Who wrote the text as it is now. */

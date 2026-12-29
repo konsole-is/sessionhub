@@ -1,10 +1,16 @@
-import { screen, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
+import {
+  approval,
+  reminder,
+  reviewComment,
+  reviewPullRequest,
+  reviewView,
+} from '../../test/reviews.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 
 const overall = {
@@ -21,10 +27,15 @@ type Handlers = Parameters<typeof installBridge>[0];
 const show = (
   view: View,
   handlers: Handlers = { 'reviews.submit': () => ({ submitted: 0, reviewId: 'PRR_1' }) },
+  writing = true,
 ) => {
   const { request } = installBridge(handlers);
-  renderWithQueries(<SubmitBar view={view} />);
-  return { request, user: userEvent.setup() };
+  const on = { onWrite: vi.fn(), onNext: vi.fn(), onSent: vi.fn(), onOpenConcerns: vi.fn() };
+  const bar = (shown: View) => <SubmitBar view={shown} agent="Claude" writing={writing} {...on} />;
+  const { client, rerender } = renderWithQueries(bar(view));
+  /** Shows the next read of the review. */
+  const read = (next: View) => rerender(bar(next));
+  return { client, request, on, read, user: userEvent.setup() };
 };
 const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('button', { name: 'Submit review…' }));
@@ -32,7 +43,7 @@ const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('SubmitBar', () => {
-  it('says what goes out, and what Submit leaves out', () => {
+  it('says what goes out, and what waits for a decision', () => {
     show(
       reviewView({
         overall,
@@ -47,7 +58,7 @@ describe('SubmitBar', () => {
       }),
     );
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Ready to send: the overall comment, 2 line comments and 1 reply. 1 suggestion to decide. Submit leaves it out.',
+      'Will be sent: your overall comment, 2 line comments and 1 reply. 1 suggestion to decide.',
     );
   });
 
@@ -79,33 +90,220 @@ describe('SubmitBar', () => {
       overall: 'Two concerns.',
       proposal: null,
       comments: [{ id: 4, body: 'Rename it.' }],
+      undecided: [],
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
-  it('sends the text that the agent proposed when the owner wrote none', async () => {
+  describe('the choice to approve later', () => {
+    const choice = () =>
+      screen.getByRole('checkbox', { name: /^Let Claude approve when my concerns are settled/ });
+    const sent = (request: ReturnType<typeof show>['request']) =>
+      request.mock.calls.find(([method]) => method === 'reviews.submit')![1];
+
+    it.each([true, false])('starts as the daemon says, here %s, and goes out', async (onSubmit) => {
+      const { request, user } = show(reviewView({ overall, approval: approval({ onSubmit }) }));
+      const menu = await openMenu(user);
+      expect(choice()).toHaveProperty('checked', onSubmit);
+      await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
+      expect(sent(request)).toMatchObject({ approveWhenSettled: onSubmit });
+    });
+
+    it('goes out as the owner changed it', async () => {
+      const { request, user } = show(reviewView({ overall, approval: approval() }));
+      const menu = await openMenu(user);
+      await user.click(choice());
+      await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
+      expect(sent(request)).toMatchObject({ approveWhenSettled: false });
+    });
+
+    it.each([
+      [
+        'the owner submitted',
+        async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(screen.getByRole('menuitem', { name: /Request changes/ }));
+        },
+        'ask',
+      ],
+      ['the owner chose another permission', async () => {}, 'without_review'],
+    ] as const)('starts as the daemon says again after %s', async (_, act, permission) => {
+      const shown = (patch: Parameters<typeof approval>[0]) =>
+        reviewView({ overall, approval: approval(patch) });
+      const { read, user } = show(shown({ permission: 'ask', onSubmit: false }));
+      await openMenu(user);
+      await user.click(choice());
+      expect(choice()).toBeChecked();
+      await act(user);
+      read(shown({ permission, onSubmit: false }));
+      if (!screen.queryByRole('menu')) await openMenu(user);
+      expect(choice()).not.toBeChecked();
+    });
+
+    it.each([
+      ['for the pull request of the owner', { approval: approval(), isOwn: true }],
+      ['with an older daemon', { isOwn: false }],
+    ])('is not there %s', async (_, { isOwn, ...patch }) => {
+      const pullRequest = reviewPullRequest({ isOwn });
+      const { request, user } = show(reviewView({ overall, pullRequest, ...patch }));
+      const menu = await openMenu(user);
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      await user.click(within(menu).getByRole('menuitem', { name: /^Comment/ }));
+      expect(sent(request)).not.toHaveProperty('approveWhenSettled');
+    });
+  });
+
+  describe('the choice to remind the author', () => {
+    const name = /^Remind mona of open concerns/;
+    const pullRequest = reviewPullRequest({ author: 'mona' });
+
+    it.each([true, false])('starts as the daemon says, here %s, and goes out', async (onSubmit) => {
+      const { request, user } = show(
+        reviewView({ overall, pullRequest, reminder: reminder({ onSubmit }) }),
+      );
+      const menu = await openMenu(user);
+      const choice = screen.getByRole('checkbox', { name });
+      expect(choice).toHaveProperty('checked', onSubmit);
+      await user.click(choice);
+      await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
+      expect(request).toHaveBeenCalledWith(
+        'reviews.submit',
+        expect.objectContaining({ remindEarly: !onSubmit }),
+      );
+    });
+
+    it('starts as the daemon says again after the owner turned reminders off', async () => {
+      const shown = (on: boolean) =>
+        reviewView({ overall, pullRequest, reminder: reminder({ on, onSubmit: false }) });
+      const { read, user } = show(shown(true));
+      await openMenu(user);
+      await user.click(screen.getByRole('checkbox', { name }));
+      expect(screen.getByRole('checkbox', { name })).toBeChecked();
+      read(shown(false));
+      expect(screen.getByRole('checkbox', { name })).not.toBeChecked();
+    });
+
+    it('is not there for the pull request of the owner', async () => {
+      const { request, user } = show(
+        reviewView({
+          overall,
+          pullRequest: reviewPullRequest({ isOwn: true }),
+          reminder: reminder(),
+        }),
+      );
+      const menu = await openMenu(user);
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      await user.click(within(menu).getByRole('menuitem', { name: /^Comment/ }));
+      expect(request).toHaveBeenCalledWith(
+        'reviews.submit',
+        expect.not.objectContaining({ remindEarly: expect.anything() }),
+      );
+    });
+  });
+
+  it('drops the suggestions without a decision, also the overall one, and says how many', async () => {
+    const at = { head: '0123456789abcdef', base: 'fedcba9876543210' };
     const { request, user } = show(
       reviewView({
-        proposedReview: {
-          body: 'Looks good.',
-          event: 'approve',
-          at: 1,
-          head: '0123456789abcdef',
-          base: 'fedcba9876543210',
-        },
+        proposedReview: { body: 'Looks good.', event: 'approve', at: 1, ...at },
+        comments: [
+          reviewComment(proposed),
+          reviewComment({ ...proposed, id: 10, outdated: true }),
+          reviewComment({ id: 4 }),
+        ],
       }),
     );
-    await user.click(
-      within(await openMenu(user)).getByRole('menuitem', { name: /Approve.*Suggested/ }),
-    );
+    const menu = await openMenu(user);
+    expect(
+      screen.getByText('Submit drops 3 suggestions that you did not decide on.'),
+    ).toBeVisible();
+    await user.click(within(menu).getByRole('menuitem', { name: /Approve.*Suggested/ }));
     expect(request).toHaveBeenCalledWith(
       'reviews.submit',
-      expect.objectContaining({ body: 'Looks good.', overall: null, proposal: 'Looks good.' }),
+      expect.objectContaining({
+        body: '',
+        overall: null,
+        proposal: 'Looks good.',
+        undecided: [9, 10],
+      }),
     );
   });
 
+  it('counts a newer overall text of the agent beside the one that goes out', async () => {
+    const at = { head: '0123456789abcdef', base: 'fedcba9876543210' };
+    const overall = { body: 'Mine.', event: null, by: 'you' as const, at: 1, ...at };
+    const { user } = show(
+      reviewView({
+        overall,
+        proposedReview: { body: 'Looks good.', event: 'approve', at: 2, ...at },
+        comments: [],
+      }),
+    );
+    await openMenu(user);
+    expect(screen.getByText('Submit drops 1 suggestion that you did not decide on.')).toBeVisible();
+  });
+
+  it('drops no suggestion on a daemon that keeps them', async () => {
+    const { discards: _none, ...older } = reviewView({
+      comments: [reviewComment(proposed), reviewComment({ id: 4 })],
+    });
+    const { client, user } = show(older);
+    client.setQueryData(['reviews', 's1'], older);
+    const menu = await openMenu(user);
+    expect(
+      screen.getByText('Submit leaves out 1 suggestion that you did not decide on.'),
+    ).toBeVisible();
+    await user.click(within(menu).getByRole('menuitem', { name: /^Approve/ }));
+    await waitFor(() =>
+      expect(client.getQueryData<View>(['reviews', 's1'])!.comments).toMatchObject([{ id: 9 }]),
+    );
+  });
+
+  it('sends the text of the agent on an older daemon, which cannot take a decision on it', async () => {
+    const { overall: _none, ...older } = reviewView({
+      proposedReview: {
+        body: 'Looks good.',
+        event: 'approve',
+        at: 1,
+        head: '0123456789abcdef',
+        base: 'fedcba9876543210',
+      },
+    });
+    const { request, user } = show(older);
+    await user.click(within(await openMenu(user)).getByRole('menuitem', { name: /^Approve/ }));
+    expect(request).toHaveBeenCalledWith(
+      'reviews.submit',
+      expect.objectContaining({ body: 'Looks good.' }),
+    );
+  });
+
+  it('leads to the next suggestion only while one waits', async () => {
+    const { user, on } = show(reviewView({ comments: [reviewComment(proposed)] }));
+    await user.click(screen.getByRole('button', { name: 'Next to decide' }));
+    expect(on.onNext).toHaveBeenCalled();
+    cleanup();
+    show(reviewView({ comments: [reviewComment()] }));
+    expect(screen.queryByRole('button', { name: 'Next to decide' })).toBeNull();
+  });
+
+  it.each([
+    ['nothing is written', {}, 'You have no review in progress.', 'Write a review'],
+    [
+      'a comment waits',
+      { comments: [reviewComment()] },
+      'Your new review, not sent: 1 line comment.',
+      'Continue your review',
+    ],
+  ])('offers the review instead of Submit while the owner follows and %s', async (...row) => {
+    const [, patch, words, name] = row;
+    const { user, on } = show(reviewView(patch), {}, false);
+    expect(screen.getByRole('status')).toHaveTextContent(words);
+    expect(screen.queryByRole('button', { name: 'Submit review…' })).toBeNull();
+    await user.click(screen.getByRole('button', { name }));
+    expect(on.onWrite).toHaveBeenCalled();
+  });
+
   it('takes only an approval while nothing is written', async () => {
-    const { request, user } = show(reviewView());
+    const { request, user, on } = show(reviewView());
     const menu = await openMenu(user);
     const comment = within(menu).getByRole('menuitem', { name: /^Comment/ });
     expect(comment).toHaveAttribute('aria-disabled', 'true');
@@ -117,7 +315,7 @@ describe('SubmitBar', () => {
       'reviews.submit',
       expect.objectContaining({ event: 'approve', body: '' }),
     );
-    expect(await screen.findByText('Your review is on GitHub.')).toBeVisible();
+    await waitFor(() => expect(on.onSent).toHaveBeenCalled());
   });
 
   it.each([{ head: 'older' }, { base: 'older' }])(

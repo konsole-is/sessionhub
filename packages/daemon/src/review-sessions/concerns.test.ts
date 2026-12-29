@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostComment, HostReviewThread, Session } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
+import { reviewRecord } from '../../test/helpers.ts';
 import { reviewDaemon } from '../../test/review-daemon.ts';
 import { concernsOf, markOf, marksAfterRead, type ConcernMarks } from './concerns.ts';
 
@@ -37,11 +38,13 @@ const group = (
   concernMarks: ConcernMarks = {},
   viewer: string | null = 'owner',
 ) =>
-  concernsOf({
-    hostData: { viewer, comments: [], reviews: [], sentReviews: [] },
-    hostThreads: [hostThread],
-    concernMarks,
-  })[0]?.group;
+  concernsOf(
+    reviewRecord({
+      hostData: { viewer, comments: [], reviews: [], sentReviews: [] },
+      hostThreads: [hostThread],
+      concernMarks,
+    }),
+  )[0]?.group;
 
 describe('concernsOf', () => {
   it('waits for the author until someone answers, and again after the owner answers', () => {
@@ -76,6 +79,12 @@ describe('concernsOf', () => {
   it('stays settled for data that does not say who resolved it', () => {
     const { resolvedBy: _, ...old } = thread([asked], { resolved: true });
     expect(group(old)).toBe('settled');
+  });
+
+  it('keeps a decision of an older version, which has the ids of the comments only', () => {
+    const mark = { ...markOf(thread([asked, answer]), 'owner', 'settled'), known: [answer.id] };
+    expect(group(thread([asked, answer]), { T1: mark })).toBe('settled');
+    expect(group(thread([asked, answer, comment('mona', 3)]), { T1: mark })).toBe('needs_you');
   });
 
   it('lists only the threads that the owner started, and none before the login is known', () => {
@@ -127,7 +136,9 @@ describe('marksAfterRead', () => {
   const byMona = { resolved: true, resolvedBy: 'mona' };
   const after = (before: HostReviewThread, now: HostReviewThread, marks: ConcernMarks = {}) => {
     const hostData = { viewer: 'owner', comments: [], reviews: [], sentReviews: [] };
-    return marksAfterRead({ hostData, hostThreads: [before], concernMarks: marks }, [now]);
+    return marksAfterRead(reviewRecord({ hostData, hostThreads: [before], concernMarks: marks }), [
+      now,
+    ]);
   };
 
   it('keeps an answer of someone else open that is newer than the one of the owner', () => {
@@ -143,6 +154,14 @@ describe('marksAfterRead', () => {
     expect(group(answered, after(before, answered))).toBe('waiting');
     const asksAgain = thread([asked, own, comment('mona', 3)], byMona);
     expect(group(asksAgain, after(before, asksAgain))).toBe('needs_you');
+  });
+
+  it('forgets that the owner reopened a thread once it is resolved again', () => {
+    const mark = { ...markOf(thread([asked]), 'owner', 'waiting'), reopened: true as const };
+    const open = thread([asked]);
+    expect(after(open, open, { T1: mark })).toEqual({ T1: mark });
+    const { reopened: _, ...plain } = mark;
+    expect(after(open, thread([asked], byMona), { T1: mark })).toEqual({ T1: plain });
   });
 
   it('does not count an answer that came in the same read as the resolve', () => {

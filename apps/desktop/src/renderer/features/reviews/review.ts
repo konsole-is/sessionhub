@@ -3,35 +3,71 @@ import type {
   HostComment,
   HostReview,
   HostReviewThread,
+  HostUser,
+  ProposedReview,
+  ReviewAdvice,
   ReviewConcern,
   ReviewComment,
   ReviewOverall,
+  ReviewPoint,
   ReviewView,
   Thread,
   ThreadAbout,
 } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
 
-/** The suggestions of the agent that the owner can still accept. */
-export const toDecide = (view: ReviewView) =>
-  view.comments.filter((comment) => comment.state === 'proposed' && !comment.outdated);
-
 /** The comments that the next Submit sends. */
 export const sendable = (view: ReviewView) =>
   view.comments.filter((comment) => comment.state === 'draft' && !comment.outdated);
 
-/**
- * The overall comment that the next Submit sends: the one of the owner, else the proposed one.
- * Null when there is none to send, also when the owner removed the text while a
- * `proposedReview` waited.
- */
+/** The overall comment that the next Submit sends, or null when there is none to send. */
 export function overallOf(view: ReviewView): ReviewOverall | null {
-  if (view.overall) return view.overall.body ? view.overall : null;
+  if (view.overall !== undefined)
+    return view.overall?.body && !view.overall.proposed ? view.overall : null;
+  // An older daemon cannot take a decision on the proposed text, and it always goes out.
   const proposed = view.proposedReview;
   if (!proposed) return null;
   const { body, event, at, head, base } = proposed;
   return { body, event, by: 'agent', at, head, base };
 }
+
+/** The overall comment that the agent suggests, while the review has none. */
+export function suggestedOverall(view: ReviewView): ReviewOverall | ProposedReview | null {
+  if (overallOf(view)) return null;
+  return view.overall?.proposed ? view.overall : (view.proposedReview ?? null);
+}
+
+/** A part of the review in progress: the overall comment, or the comment with that id. */
+export type DraftEntry = 'overall' | number;
+
+/** The suggestions of the agent without a decision, in the order of the review. */
+export const undecided = (view: ReviewView): DraftEntry[] => [
+  ...(suggestedOverall(view) ? ['overall' as const] : []),
+  ...commentsInOrder(view)
+    .filter((comment) => comment.state === 'proposed' && !comment.outdated)
+    .map(({ id }) => id),
+];
+
+/** The next suggestion to decide after `current`, from the top again after the last one. */
+export function nextToDecide(view: ReviewView, current: DraftEntry | null): DraftEntry | undefined {
+  const order: DraftEntry[] = ['overall', ...commentsInOrder(view).map(({ id }) => id)];
+  const from = current === null ? 0 : order.indexOf(current) + 1;
+  const waiting = new Set(undecided(view));
+  return [...order.slice(from), ...order.slice(0, from)].find((entry) => waiting.has(entry));
+}
+
+/** The suggestions that a Submit takes out of the review: also the outdated ones. */
+export const droppedCount = (view: ReviewView) =>
+  (view.overall?.proposed ? 1 : 0) +
+  // An older daemon sends the proposed text.
+  (view.overall !== undefined && view.proposedReview ? 1 : 0) +
+  view.comments.filter(({ state }) => state === 'proposed').length;
+
+/** True while the review has a text that did not go out. */
+export const isUnsent = (view: ReviewView) =>
+  !!overallOf(view) ||
+  !!suggestedOverall(view) ||
+  view.comments.some(({ state }) => state === 'draft' || state === 'proposed');
 
 /** True when `text` was written about the diff that `view` shows. */
 export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | 'base'>) =>
@@ -42,8 +78,10 @@ export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | '
  * rejection that arrived since `sent` stays.
  */
 export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {
-  const rejected = sent.comments.filter((comment) => comment.state === 'rejected');
-  const gone = new Set([...sendable(sent), ...rejected].map((comment) => comment.id));
+  const dropped = sent.comments.filter(
+    ({ state }) => state === 'rejected' || (state === 'proposed' && sent.discards),
+  );
+  const gone = new Set([...sendable(sent), ...dropped].map((comment) => comment.id));
   return {
     ...now,
     reviewedHead: sent.head,
@@ -110,17 +148,84 @@ export function concernThreads(
   );
 }
 
+/** A concern with its thread, or with the point of a comment. */
+export type ConcernItem =
+  | { concern: ReviewConcern; thread: HostReviewThread; point?: undefined }
+  | { concern: ReviewConcern; point: ReviewPoint; thread?: undefined };
+
+/** The concerns from comments on the whole pull request, in the order of the comments. */
+export function concernPoints(view: ReviewView) {
+  const points = new Map(view.points?.map((point) => [point.id, point]));
+  return (view.concerns ?? []).flatMap((concern) => {
+    const point = points.get(concern.id);
+    return point ? [{ concern, point }] : [];
+  });
+}
+
+/** Every concern: first the ones about the whole pull request, then `concernThreads`. */
+export const concernItems = (view: ReviewView): ConcernItem[] => [
+  ...concernPoints(view),
+  ...concernThreads(view),
+];
+
+/** Whether `id` is a review that the owner sent. */
+export const isReviewId = (view: ReviewView, id: string) =>
+  view.host?.sentReviews.some((review) => review.id === id) ?? false;
+
+/** The comment or the review `id` on the whole pull request. */
+export function commentOf(
+  view: ReviewView,
+  id: string,
+): { author: HostUser; body: string; at: number } | undefined {
+  const { comments = [], reviews = [], sentReviews = [] } = view.host ?? {};
+  const comment = comments.find((each) => each.id === id);
+  if (comment) return { ...comment, at: comment.createdAt };
+  const review = [...reviews, ...sentReviews].find((each) => each.id === id);
+  return review && { ...review, at: review.submittedAt };
+}
+
+/** What the owner must do about the pull request, as the title of the advice. */
+export const adviceName: Record<ReviewAdvice['outcome'], string> = {
+  approve: 'Ready to approve',
+  review_again: 'Review again',
+  ask_owner: 'Your decision',
+  finish_review: 'Finish your review',
+};
+
+/** Such as "line 5" or "lines 5-7". */
+export const linesText = (from: number, to: number) =>
+  from === to ? `line ${to}` : `lines ${from}-${to}`;
+
 /** The lines of a thread now, else the ones that it was written on, such as "lines 5-7". */
 export function linesOfThread(thread: HostReviewThread): string {
   const now = thread.line !== null;
   const line = now ? thread.line : (thread.originalLine ?? null);
   if (line === null) return '';
   const from = (now ? thread.startLine : thread.originalStartLine) ?? line;
-  return from === line ? `line ${line}` : `lines ${from}-${line}`;
+  return linesText(from, line);
 }
 
-/** What happened last in a thread, in a few words. */
-export function noteOf(view: ReviewView, thread: HostReviewThread): string {
+/** What happened last in a thread, in a few words, and that the agent `checking` looks at it. */
+export function noteOf(view: ReviewView, thread: HostReviewThread, checking?: string): string {
+  const last = lastEvent(view, thread);
+  return checking ? `${last} · ${checking} is checking` : last;
+}
+
+/** What happened last about a point, in a few words, and that the agent `checking` looks at it. */
+export function noteOfPoint(view: ReviewView, point: ReviewPoint, checking?: string): string {
+  const match = point.since.at(-1);
+  const comment = match?.kind === 'comment' ? commentOf(view, match.id) : undefined;
+  const login = comment?.author.login;
+  const last =
+    match?.kind === 'commit'
+      ? `commit ${match.oid.slice(0, 7)}`
+      : login
+        ? `${login === view.host?.viewer ? 'you' : login} commented`
+        : 'no answer yet';
+  return checking ? `${last} · ${checking} is checking` : last;
+}
+
+function lastEvent(view: ReviewView, thread: HostReviewThread): string {
   const viewer = view.host?.viewer;
   const name = (login: string) => (login === viewer ? 'you' : login);
   if (thread.resolved)
@@ -201,6 +306,17 @@ export const newInThread = (view: ReviewView, thread: HostReviewThread) =>
     thread.comments.map(({ id }) => id),
   );
 
+/** The new comments that belong to `point`. */
+const newInPoint = (view: ReviewView, { since }: ReviewPoint) =>
+  onlyNew(
+    view,
+    since.flatMap((match) => (match.kind === 'comment' ? match.id : [])),
+  );
+
+/** The new comments that a concern shows. */
+export const newInConcern = (view: ReviewView, { thread, point }: ConcernItem) =>
+  thread ? newInThread(view, thread) : newInPoint(view, point);
+
 /** The new comments in `item`. */
 export const newInItem = (view: ReviewView, item: OtherItem) =>
   item.kind === 'thread' ? newInThread(view, item.thread) : onlyNew(view, [otherItemId(item)]);
@@ -232,22 +348,29 @@ export function countOf({ concerns = 0, suggestions = 0, comments = 0 }: Waiting
   };
 }
 
+const needsYou = ({ concern }: ConcernItem) => concern.group === 'needs_you';
+
+/** The new comments in the concerns that do not need the owner, each one time. */
+const newInOtherConcerns = (view: ReviewView) => [
+  ...new Set(
+    concernItems(view)
+      .filter((item) => !needsYou(item))
+      .flatMap((item) => newInConcern(view, item)),
+  ),
+];
+
 /** The concerns that need the owner, and the new comments in the other ones. */
-export function waitingInConcerns(view: ReviewView) {
-  const all = concernThreads(view);
-  const rest = all.filter(({ concern }) => concern.group !== 'needs_you');
-  return {
-    concerns: all.length - rest.length,
-    comments: rest.flatMap(({ thread }) => newInThread(view, thread)).length,
-  };
-}
+export const waitingInConcerns = (view: ReviewView) => ({
+  concerns: concernItems(view).filter(needsYou).length,
+  comments: newInOtherConcerns(view).length,
+});
 
 /** What waits for the owner in the Reviews tab. */
 export function waitingIn(view: ReviewView) {
-  const { concerns, comments } = waitingInConcerns(view);
   return countOf({
-    concerns,
-    suggestions: toDecide(view).length,
-    comments: comments + newFromOthers(view).length,
+    concerns: waitingInConcerns(view).concerns,
+    suggestions: undecided(view).length,
+    // A comment about a point is also in the list of everyone else.
+    comments: new Set([...newInOtherConcerns(view), ...newFromOthers(view)]).size,
   });
 }

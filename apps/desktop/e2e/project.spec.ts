@@ -353,7 +353,14 @@ test('command edits wait for Save and only apply after confirmation in Sessionhu
     expect(await readCommand()).toBe(original);
     const closed = confirm.waitForEvent('close');
     if (action === 'Escape') {
-      await confirm.keyboard.press('Escape');
+      await confirm.keyboard.down('Escape');
+      // The dialog can close on Escape keyup before Playwright acknowledges it.
+      try {
+        await confirm.keyboard.up('Escape');
+      } catch (error) {
+        const targetClosed = 'Target page, context or browser has been closed';
+        if (!(error instanceof Error) || !error.message.includes(targetClosed)) throw error;
+      }
     } else {
       const cancel = confirm.getByRole('button', { name: 'Cancel' });
       await expect(cancel).toBeFocused();

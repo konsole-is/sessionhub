@@ -1,17 +1,10 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { HostReviewThread, ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import {
-  concerns,
-  hostComment,
-  hostThread,
-  reviewComment,
-  reviewView,
-  sentReview,
-} from '../../test/reviews.ts';
+import { concerns, hostComment, hostThread, reviewView, sentReview } from '../../test/reviews.ts';
 import { ReviewsView } from './ReviewsView.tsx';
 
 type Handlers = Parameters<typeof installBridge>[0];
@@ -40,7 +33,7 @@ const show = (view: View, handlers: Handlers = {}) => {
   });
   const onOpenFile = vi.fn();
   const result = renderWithQueries(
-    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={onOpenFile} />,
+    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={onOpenFile} onWrite={() => {}} />,
   );
   return { ...result, request, openUrl, onOpenFile, user: userEvent.setup() };
 };
@@ -208,45 +201,32 @@ describe('Everyone else', () => {
       { sessionId: 's1', target: { kind: 'pullRequest' }, body: 'Done.' },
     ]);
   });
-});
 
-it('stays at the entry that the owner opened while Submit ran, with its text', async () => {
-  let view = reviewView({ comments: [reviewComment()], host: host({ sentReviews: [] }) });
-  let finish!: () => void;
-  const gate = new Promise<void>((resolve) => (finish = resolve));
-  const { user } = show(view, {
-    'reviews.get': () => view,
-    'reviews.submit': async () => {
-      await gate;
-      view = reviewView({ host: host(), ...concerns([mine(), 'waiting']) });
-      return { submitted: 1, reviewId: 'PRR_1' };
-    },
+  it.each([
+    ['Reply on GitHub', true],
+    ['Comment on the pull request', true],
+    ['Ask Claude about this', false],
+  ])('tells the daemon of a text in "%s" until it is posted: %s', async (name, isTold) => {
+    const sent = Promise.withResolvers<null>();
+    const { user, request } = show(view, {
+      'reviews.setWriting': () => null,
+      'reviews.reply': () => sent.promise,
+      'threads.create': () => sent.promise as never,
+    });
+    const told = () =>
+      request.mock.calls.flatMap(([method, params]) =>
+        method === 'reviews.setWriting' ? (params as { writing: boolean }).writing : [],
+      );
+    await user.click(await tab(/^Everyone else/));
+    const card = screen.getByRole('article', { name: 'Comment by dana' });
+    await user.click(within(card).getByRole('button'));
+    if (name === 'Reply on GitHub')
+      await user.click(within(card).getByRole('tab', { name: 'GitHub · Public' }));
+    const field = screen.getAllByRole('textbox', { name })[0]!;
+    await user.type(field, 'Done.{Enter}');
+    expect(told()).toEqual(isTold ? [true] : []);
+    await act(async () => sent.resolve(null));
+    expect(field).toHaveValue('');
+    expect(told()).toEqual(isTold ? [true, false] : []);
   });
-  await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
-  await user.click(screen.getByRole('menuitem', { name: /^Request changes/ }));
-  await user.click(await tab(/^Everyone else/));
-  const field = screen.getAllByRole('textbox').at(-1)!;
-  await user.type(field, 'Thanks');
-  finish();
-  await screen.findByRole('button', { name: 'Write a review' });
-  expect(field).toBeVisible();
-  expect(field).toHaveValue('Thanks');
-  expect(field).toHaveFocus();
-  expect(await tab(/^Everyone else/)).toHaveAttribute('aria-selected', 'true');
-});
-
-it('opens the review that went out, and hides Submit there', async () => {
-  let view = reviewView({ comments: [reviewComment()] });
-  const { user } = show(view, {
-    'reviews.get': () => view,
-    'reviews.submit': () => {
-      view = reviewView({ host: host(), ...concerns([mine(), 'waiting']) });
-      return { submitted: 1, reviewId: 'PRR_1' };
-    },
-  });
-  await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
-  await user.click(screen.getByRole('menuitem', { name: /^Request changes/ }));
-  expect(await screen.findByText('The loop has no limit.')).toBeVisible();
-  expect(await tab(/^Reviews you sent/)).toHaveAttribute('aria-selected', 'true');
-  expect(screen.queryByRole('button', { name: 'Submit review…' })).not.toBeInTheDocument();
 });

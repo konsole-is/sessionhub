@@ -11,6 +11,7 @@ import type {
   HookEventParams,
   McpCallParams,
   Overview,
+  ParamsOf,
   Session,
 } from '@sessionhub/protocol';
 import {
@@ -49,8 +50,12 @@ import { loadIdentity } from './projects/identity.ts';
 import { ChangeNotes } from './projects/change-notes.ts';
 import { ProjectService } from './projects/project-service.ts';
 import { ReviewService } from './review/review-service.ts';
+import type { AutomaticReviewDeps } from './review-sessions/automatic-review.ts';
 import { isReviewSession } from './review-sessions/is-review-session.ts';
+import { ReviewApprover } from './review-sessions/review-approver.ts';
+import { ReviewFollower } from './review-sessions/review-follower.ts';
 import { ReviewPoller } from './review-sessions/review-poller.ts';
+import { ReviewReminder } from './review-sessions/review-reminder.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
@@ -138,7 +143,10 @@ export class Daemon {
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
+  readonly reviewFollower: ReviewFollower;
   readonly reviewPoller: ReviewPoller;
+  readonly reviewApprover: ReviewApprover;
+  readonly reviewReminder: ReviewReminder;
   readonly projects: ProjectService;
   private readonly changeNotes: ChangeNotes;
   readonly worktrees: WorktreeService;
@@ -313,6 +321,7 @@ export class Daemon {
         this.reviewSessions.storeProposals(sessionId, rows, overall),
       updateDiscussed: (sessionId, threadId, readId, body) =>
         this.reviewSessions.updateDiscussed(sessionId, threadId, readId, body),
+      assessReview: (sessionId, input) => this.reviewFollower.assess(sessionId, input),
       store: this.store,
       sessions: this.sessions,
       threads: this.threads,
@@ -401,16 +410,34 @@ export class Daemon {
       notifier: this.notifier,
       hosts,
       repositories: () => this.launcher.repositories(),
-      startInstructions: () => config().reviews.startInstructions,
+      settings: () => config().reviews,
     });
+    this.reviewFollower = new ReviewFollower({
+      store: this.store,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      reviews: this.reviewSessions,
+      config,
+      alert: (alert) => this.server.broadcast('session.alert', alert),
+    });
+    const automatic: AutomaticReviewDeps = {
+      store: this.store,
+      notifier: this.notifier,
+      reviews: this.reviewSessions,
+      refresh: (sessionId) => this.reviewPoller.refresh(sessionId),
+      announce: (sessionId) => this.reviewFollower.announce(sessionId),
+    };
+    this.reviewApprover = new ReviewApprover(automatic);
+    this.reviewReminder = new ReviewReminder(automatic, () => this.config.reviews.follow.reminder);
     this.reviewPoller = new ReviewPoller({
       store: this.store,
       sessions: this.sessions,
       notifier: this.notifier,
       hosts,
       reviews: this.reviewSessions,
+      follower: this.reviewFollower,
+      senders: [this.reviewApprover, this.reviewReminder],
       config,
-      alert: (alert) => this.server.broadcast('session.alert', alert),
     });
     this.server = new SocketServer(this.handlers());
 
@@ -418,8 +445,11 @@ export class Daemon {
       this.server.broadcast('changed', event);
       if (this.stopping) return;
       if (event.topic === 'sessions' && this.prompts) this.alertPrompts();
-      if (event.topic === 'reviews' && event.sessionId)
+      if (event.topic === 'reviews' && event.sessionId) {
         this.reviewSessions.reviewChanged(event.sessionId);
+        void this.reviewApprover.run(event.sessionId);
+        void this.reviewReminder.run(event.sessionId);
+      }
     });
     this.host.on('data', (terminalId, data, start, generation) =>
       this.server.sendToAttached(terminalId, 'terminal.data', {
@@ -516,6 +546,18 @@ export class Daemon {
     }
   }
 
+  /** Makes the choices of a Submit the ones that the next Submit starts with. */
+  private keepSubmitChoices({ approveWhenSettled, remindEarly }: ParamsOf<'reviews.submit'>): void {
+    const { reviews } = this.config;
+    const { approve, remind } = reviews.follow;
+    const next = { approve: approveWhenSettled ?? approve, remind: remindEarly ?? remind };
+    if (next.approve === approve && next.remind === remind) return;
+    this.setConfig({
+      ...this.config,
+      reviews: { ...reviews, follow: { ...reviews.follow, ...next } },
+    });
+  }
+
   private setConfig(config: Config): Config {
     this.config = saveConfig(this.paths.config, config);
     this.launcher.invalidate();
@@ -537,7 +579,11 @@ export class Daemon {
         this.changeNotes.stop();
         this.ciSender.stop();
         this.reviews.stop();
-        const polling = this.reviewPoller.stop();
+        const polling = Promise.all([
+          this.reviewPoller.stop(),
+          this.reviewApprover.stop(),
+          this.reviewReminder.stop(),
+        ]);
         this.sessions.beginStop();
         await this.hostedMcp.close();
         await this.sessions.settleStarts();
@@ -1069,6 +1115,8 @@ export class Daemon {
       'reviews.reply': (params) => this.reviewSessions.reply(params),
       'reviews.resolveThread': (params) => this.reviewSessions.resolveThread(params),
       'reviews.settle': (params) => this.reviewSessions.settle(params),
+      'reviews.editPoint': (params) => this.reviewSessions.editPoint(params),
+      'reviews.markConcern': (params) => this.reviewSessions.markConcern(params),
       'reviews.newComments': ({ sessionIds }) => this.reviewSessions.newComments(sessionIds),
       'reviews.markSeen': ({ sessionId, ids }) => this.reviewSessions.markSeen(sessionId, ids),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
@@ -1076,8 +1124,15 @@ export class Daemon {
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
+      'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
+      'reviews.setPermission': (params) => this.reviewSessions.setPermission(params),
+      'reviews.setReminder': (params) => this.reviewSessions.setReminder(params),
+      'reviews.setWriting': (params) => this.reviewSessions.setWriting(params),
       'reviews.submit': async (params) => {
         const sent = await this.reviewSessions.submit(params);
+        this.keepSubmitChoices(params);
+        // The owner allows it with an approval of their own.
+        if (params.event === 'approve') await this.reviewApprover.resolveForOwner(params.sessionId);
         // The app opens the sent review, with the threads that the host made of its comments.
         await this.reviewPoller.read(params.sessionId);
         return sent;

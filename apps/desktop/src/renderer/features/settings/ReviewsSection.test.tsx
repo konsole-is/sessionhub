@@ -1,5 +1,6 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_FOLLOW_INSTRUCTIONS, DEFAULT_REMINDER, defaultConfig } from '@sessionhub/protocol';
 import { openSettings } from './settingsTestSetup.tsx';
 
 const field = () => screen.getByRole('textbox', { name: 'Your instructions' });
@@ -32,5 +33,68 @@ describe('The Reviews tab', () => {
     const { user } = await openSettings('general');
     await user.type(screen.getByRole('searchbox'), 'first prompt of each new review');
     expect(field()).toBeVisible();
+  });
+});
+
+describe('After you submit', () => {
+  const after = () => screen.getByRole('textbox', { name: 'Your instructions after a review' });
+  const message = () => screen.getByLabelText('A message after an answer of the author');
+
+  it('shows a message that ends with the instructions, and saves an edit on blur', async () => {
+    const { user, saved } = await openSettings('reviews');
+    expect(after()).toHaveValue(DEFAULT_FOLLOW_INSTRUCTIONS);
+    expect(message()).toHaveTextContent('octocat answered in the thread PRRT_1');
+    await user.clear(after());
+    await user.type(after(), 'Ask me about each change of the API.');
+    expect(message()).toHaveTextContent(
+      /The owner's instructions: Ask me about each change of the API\.$/,
+    );
+    await user.tab();
+    expect(saved().reviews.follow.instructions).toBe('Ask me about each change of the API.');
+  });
+
+  it('saves who approves, for Submit and for a new review', async () => {
+    const { user, saved } = await openSettings('reviews');
+    const submit = screen.getByRole('switch', { name: 'Approve when my concerns are settled' });
+    const start = screen.getByRole('switch', {
+      name: 'Approve a new review if the agent finds nothing',
+    });
+    expect(submit).toBeChecked();
+    expect(start).not.toBeChecked();
+    await user.click(submit);
+    expect(saved().reviews.follow).toMatchObject({ approve: false, approveWithoutReview: false });
+    await user.click(start);
+    expect(saved().reviews.follow).toMatchObject({ approveWithoutReview: true });
+  });
+
+  it('saves the reminder of open concerns, and shows how it reads', async () => {
+    const { user, saved } = await openSettings('reviews');
+    await user.click(
+      screen.getByRole('switch', { name: 'Remind the author when they ask too early' }),
+    );
+    expect(saved().reviews.follow.remind).toBe(false);
+    const text = screen.getByRole('textbox', { name: 'The reminder' });
+    expect(text).toHaveValue(DEFAULT_REMINDER);
+    await user.clear(text);
+    await user.type(text, 'Please look at:');
+    expect(screen.getByLabelText('A reminder with one concern')).toHaveTextContent(
+      'Please look at: - `src/export.ts`, line 19: "What happens when the export has no widgets?"',
+    );
+    await user.tab();
+    expect(saved().reviews.follow.reminder).toBe('Please look at:');
+    await user.click(screen.getByRole('button', { name: 'Reset the reminder to the default' }));
+    expect(saved().reviews.follow.reminder).toBe(DEFAULT_REMINDER);
+  });
+
+  it('goes back to the default', async () => {
+    const { user, saved } = await openSettings('reviews', {
+      follow: { ...defaultConfig().reviews.follow, instructions: 'Short.' },
+    });
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Reset your instructions after a review to the default',
+      }),
+    );
+    expect(saved().reviews.follow.instructions).toBe(DEFAULT_FOLLOW_INSTRUCTIONS);
   });
 });

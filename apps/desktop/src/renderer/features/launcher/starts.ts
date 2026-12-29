@@ -10,7 +10,8 @@ export interface StartRequest {
   agent?: string;
   inMainCheckout?: boolean;
   projectId?: string;
-  review?: { slug: string; number: number };
+  /** With `approveWithoutReview`, sessionhub can approve when the agent finds nothing. */
+  review?: { slug: string; number: number; approveWithoutReview?: true };
 }
 
 type Params = { inMainCheckout?: true; warnIfWorktreeInUse?: true };
@@ -80,8 +81,16 @@ function retryFor(failure: unknown, params: Params): Retry | null {
   return null;
 }
 
-async function startReview(client: QueryClient, repo: string, number: number) {
-  const session = await request('reviews.start', { repo, number });
+async function startReview(
+  client: QueryClient,
+  repo: string,
+  { number, approveWithoutReview }: NonNullable<StartRequest['review']>,
+) {
+  const session = await request('reviews.start', {
+    repo,
+    number,
+    ...(approveWithoutReview ? { approveWithoutReview } : {}),
+  });
   // The change notice can arrive later. An existing review can also return without a notice.
   if (client.getQueryData(keys.sessions) === undefined)
     void client.invalidateQueries({ queryKey: keys.sessions });
@@ -117,7 +126,7 @@ export function useStarts(): Starts {
       running.current.add(key);
       write(key, { ...start, error: null, retry: null });
       const pending = start.review
-        ? startReview(client, start.cwd, start.review.number)
+        ? startReview(client, start.cwd, start.review)
         : request('sessions.create', {
             cwd: start.cwd,
             ...params,

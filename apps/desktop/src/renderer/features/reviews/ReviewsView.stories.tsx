@@ -1,163 +1,19 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import type { Message, ReviewView as View } from '@sessionhub/protocol';
-import { fileContent, thread } from '../../test/changes.ts';
+import { userEvent, within } from 'storybook/test';
+import { DEFAULT_REMINDER, reminderText, type ReviewView as View } from '@sessionhub/protocol';
+import { fileContent } from '../../test/changes.ts';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
 import {
+  approval,
   hostComment,
   hostThread,
+  reminder,
   reviewComment,
   reviewPullRequest,
   reviewView,
   sentReview,
 } from '../../test/reviews.ts';
 import { ReviewsView } from './ReviewsView.tsx';
-
-const head = '0123456789abcdef';
-const agent = { state: 'proposed', origin: 'agent' } as const;
-
-const full: View = reviewView({
-  proposedOnce: true,
-  suggestions: { state: 'done', at: 0, found: 2 },
-  overall: {
-    body: 'The retry loop is clear, but it has **no limit**. A restore that always fails then blocks the queue.',
-    event: 'request_changes',
-    by: 'agent',
-    at: 0,
-    head,
-    base: 'fedcba9876543210',
-  },
-  comments: [
-    reviewComment({
-      ...agent,
-      id: 1,
-      fromLine: 4,
-      toLine: 5,
-      body: 'This loop has no limit. Stop after a fixed number of tries.',
-    }),
-    reviewComment({ id: 2, toLine: 6, body: 'Name the constant: `maxRetries`.' }),
-    reviewComment({ ...agent, id: 3, toLine: 6, state: 'rejected', body: 'Rename this.' }),
-    reviewComment({ id: 4, toLine: 21, outdated: true, body: 'Log the error here.' }),
-  ],
-});
-
-const bridgeFor = (view: View): StoryBridgeOptions => ({
-  handlers: {
-    'reviews.get': () => view,
-    'reviews.readCommitFile': () => ({ content: fileContent, gone: false }),
-    'reviews.markSeen': () => null,
-  },
-});
-
-const meta = {
-  title: 'Reviews/ReviewsView',
-  component: ReviewsView,
-  args: { sessionId: 's1', agent: 'Claude', onOpenFile: () => {} },
-  parameters: { bridge: bridgeFor(full) },
-  decorators: [
-    (Story) => (
-      <div style={{ height: '100vh' }}>
-        <Story />
-      </div>
-    ),
-  ],
-} satisfies Meta<typeof ReviewsView>;
-
-export default meta;
-type Story = StoryObj<typeof meta>;
-
-/** A suggestion to decide, a comment of the owner, a rejected one and an outdated one. */
-export const ToDecide: Story = {};
-
-/** The same review in a light theme. */
-export const ToDecideInDaylight: Story = {
-  parameters: { bridge: bridgeFor(full), theme: 'daylight' },
-};
-
-/** Nothing written yet, and the agent was not asked. */
-export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
-
-/** The agent reads the pull request. */
-export const Reading: Story = {
-  parameters: {
-    bridge: bridgeFor(
-      reviewView({ proposedOnce: true, suggestions: { state: 'asked', at: 0, found: 0 } }),
-    ),
-  },
-};
-
-/** The agent wrote another overall comment after the owner changed the first one. */
-export const NewerText: Story = {
-  parameters: {
-    bridge: bridgeFor({
-      ...full,
-      overall: {
-        body: 'Please add a limit.',
-        event: null,
-        by: 'you',
-        at: 0,
-        head: 'older',
-        base: 'older',
-      },
-      proposedReview: {
-        body: 'The new limit is right. One question is left.',
-        event: 'comment',
-        at: 1,
-        head,
-        base: 'fedcba9876543210',
-      },
-    }),
-  },
-};
-
-const say = (id: number, author: 'you' | 'agent', body: string): Message => ({
-  id,
-  threadId: 9,
-  author,
-  authorName: author === 'you' ? 'You' : 'Claude',
-  body,
-  at: id,
-  postedToHost: false,
-  fromTranscript: false,
-});
-
-/** The agent updated a comment after a discussion. Press Discuss to read it. */
-export const Discussed: Story = {
-  parameters: {
-    bridge: bridgeFor({
-      ...full,
-      threads: [
-        thread({
-          id: 9,
-          about: { kind: 'comment', id: 1 },
-          appliedAt: 4,
-          messages: [
-            say(1, 'you', 'Is a fixed number right here? Restores can take hours.'),
-            say(2, 'agent', 'A limit on the **total time** fits better. Shall I say that instead?'),
-            say(3, 'you', 'Yes, do that.'),
-            say(5, 'agent', 'Done. The comment asks for a time limit now.'),
-          ],
-        }),
-      ],
-      comments: full.comments.map((comment) =>
-        comment.id === 1
-          ? {
-              ...comment,
-              body: 'This loop has no limit. Stop when the restore takes longer than a set time.',
-              previous: comment.body,
-              updatedAt: 4,
-            }
-          : comment,
-      ),
-    }),
-  },
-};
-
-/** The pull request merged: Submit and the request for suggestions are off. */
-export const Merged: Story = {
-  parameters: {
-    bridge: bridgeFor(reviewView({ pullRequest: reviewPullRequest({ state: 'merged' }) })),
-  },
-};
 
 const by = (login: string) => ({ login, bot: false });
 const answered: View = reviewView({
@@ -214,13 +70,287 @@ const answered: View = reviewView({
   ],
 });
 
+const bridgeFor = (view: View): StoryBridgeOptions => ({
+  handlers: {
+    'reviews.get': () => view,
+    'reviews.readCommitFile': () => ({ content: fileContent, gone: false }),
+    'reviews.markSeen': () => null,
+  },
+});
+
+const meta = {
+  title: 'Reviews/ReviewsView',
+  component: ReviewsView,
+  args: { sessionId: 's1', agent: 'Claude', onOpenFile: () => {}, onWrite: () => {} },
+  parameters: { bridge: bridgeFor(answered) },
+  decorators: [
+    (Story) => (
+      <div style={{ height: '100vh' }}>
+        <Story />
+      </div>
+    ),
+  ],
+} satisfies Meta<typeof ReviewsView>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** No review went out yet. */
+export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
+
 /** Whose turn each concern is. Open one to read its thread and answer it. */
-export const Concerns: Story = { parameters: { bridge: bridgeFor(answered) } };
+export const Concerns: Story = {};
 
 /** A concern that needs the owner, open. */
 export const OpenConcern: Story = {
   args: { asked: { kind: 'sent', id: 'PRR_1' } },
   parameters: { bridge: bridgeFor(answered) },
+};
+
+/** What the agent found: a fix that differs from the request, and one that it still checks. */
+export const AgentFound: Story = {
+  args: { asked: { kind: 'concerns', ids: ['T1'] } },
+  parameters: {
+    bridge: bridgeFor({
+      ...answered,
+      advice: {
+        outcome: 'review_again',
+        reason: 'The last push adds a second retry loop in upload.go, which you did not review.',
+        at: Date.now() - 4 * 60_000,
+      },
+      concerns: [
+        {
+          ...answered.concerns![0]!,
+          note: 'Retries stop after 5 attempts now. dana asks if that is enough for a long outage.',
+          assessedAt: Date.now() - 4 * 60_000,
+          fix: { commit: '3f9a2c1d', path: 'retry.go', fromLine: 5, line: 7 },
+          suggestedReply:
+            'Five attempts are enough. Can you keep the limit in the configuration, so that we can raise it during an outage?',
+        },
+        { ...answered.concerns![1]!, checking: true },
+        answered.concerns![2]!,
+      ],
+    }),
+  },
+};
+
+const settled: View = {
+  ...answered,
+  concerns: answered.concerns!.map((concern) => ({ ...concern, group: 'settled' as const })),
+};
+
+/** What the approval waits on, and who sends it. */
+export const Approval: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...answered,
+      approval: approval({ waitsOn: 'concerns' }),
+      reminder: reminder(),
+    }),
+  },
+};
+
+/** The three levels of who approves. */
+export const WhoApproves: Story = {
+  ...Approval,
+  play: async ({ canvasElement }) => {
+    const row = await within(canvasElement).findByRole('button', { name: /^When settled/ });
+    await userEvent.click(row);
+  },
+};
+
+const reminderBody = reminderText(DEFAULT_REMINDER, [
+  {
+    path: 'src/restore.ts',
+    from: 19,
+    to: 19,
+    words: 'What happens when half of the backup is applied?',
+    url: 'https://github.com/acme/widgets/pull/5#discussion_r1',
+  },
+]);
+const reminded = bridgeFor({
+  ...answered,
+  approval: approval({ waitsOn: 'concerns' }),
+  reminder: reminder({ sent: ['PRR_9'] }),
+  host: {
+    ...answered.host!,
+    sentReviews: [
+      ...answered.host!.sentReviews,
+      sentReview({
+        id: 'PRR_9',
+        state: 'commented',
+        body: reminderBody,
+        submittedAt: Date.now() - 2 * 60_000,
+      }),
+    ],
+  },
+});
+
+/** The author requested a review too early, and sessionhub reminded them. The row is open. */
+export const Reminded: Story = {
+  parameters: { bridge: reminded },
+  play: async ({ canvasElement }) => {
+    const row = await within(canvasElement).findByRole('button', { name: /^Early request/ });
+    await userEvent.click(row);
+  },
+};
+
+/** The reminder under "Reviews you sent", with its text. */
+export const TheReminder: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_9' } },
+  parameters: { bridge: reminded },
+};
+
+/** Every concern is settled, and the owner approves. */
+export const ReadyToApprove: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      approval: approval({ permission: 'ask', waitsOn: 'permission' }),
+      advice: {
+        outcome: 'approve',
+        reason: 'The limit is in the last push, and the constant has a name.',
+        at: Date.now() - 4 * 60_000,
+      },
+    }),
+  },
+};
+
+/** Only the review that the owner did not send holds the approval back. */
+export const FinishYourReview: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      comments: [reviewComment({ id: 1 })],
+      approval: approval({ waitsOn: 'unfinished' }),
+      advice: {
+        outcome: 'finish_review',
+        reason: 'Every concern is settled. Finish your review: 1 comment not sent.',
+        at: Date.now() - 4 * 60_000,
+      },
+    }),
+  },
+};
+
+/** sessionhub approved. The review is under "Reviews you sent", with the reason. */
+export const ApprovedForYou: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_2' } },
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      approval: approval({
+        waitsOn: 'approved',
+        sent: [
+          {
+            reviewId: 'PRR_2',
+            reason: 'The limit is in the last push, and the constant has a name.',
+          },
+        ],
+      }),
+    }),
+  },
+};
+
+const approach =
+  'I would rather see the retry in the queue than in the restore itself. Then a restart does not lose it.';
+/** Two requests that are not on a line: one in an overall comment, one in a comment of the owner. */
+const withPoints: View = {
+  ...answered,
+  host: {
+    ...answered.host!,
+    comments: [
+      hostComment({
+        id: 'IC_7',
+        author: { login: 'owner', bot: false },
+        body: 'Please add a test for a restart.',
+        createdAt: Date.now() - 3 * 60 * 60_000,
+      }),
+      hostComment({
+        id: 'IC_8',
+        body: 'About the queue: it has no delay today. Can we do that in a next pull request?',
+        createdAt: Date.now() - 2 * 60 * 60_000,
+      }),
+    ],
+    sentReviews: answered.host!.sentReviews.map((review) =>
+      review.id === 'PRR_2'
+        ? {
+            ...review,
+            body: `Nice work, this is much easier to follow than the old restore.\n\n${approach}\n\nThe other points are on the lines.`,
+          }
+        : review,
+    ),
+  },
+  concerns: [
+    {
+      id: 'P1',
+      kind: 'point',
+      group: 'needs_you',
+      note: 'dana did not change the approach, and asks to move it to a next pull request. Until then, a restart still loses the retry.',
+      assessedAt: Date.now() - 4 * 60_000,
+      suggestedReply: 'Fine for me, if you open an issue for it and link it here.',
+    },
+    { id: 'P2', kind: 'point', group: 'waiting', checking: true },
+    ...answered.concerns!,
+  ],
+  points: [
+    {
+      id: 'P1',
+      commentId: 'PRR_2',
+      text: 'Move the retry from the restore to the queue, so that a restart does not lose it.',
+      quote: approach,
+      by: 'agent',
+      since: [
+        { kind: 'comment', id: 'IC_8' },
+        {
+          kind: 'commit',
+          oid: '3f9a2c1d5e6b7a8c9d0e1f2a3b4c5d6e7f8a9b0c',
+          subject: 'Stop after five attempts',
+          at: Date.now() - 60 * 60_000,
+        },
+      ],
+    },
+    {
+      id: 'P2',
+      commentId: 'IC_7',
+      text: 'Please add a test for a restart.',
+      quote: 'Please add a test for a restart.',
+      by: 'you',
+      since: [],
+    },
+  ],
+  unreadComments: [],
+};
+
+/** A request of an overall comment, open, with what the author did about it. */
+export const PointOfComment: Story = {
+  args: { asked: { kind: 'concerns', ids: ['P1'] } },
+  parameters: { bridge: bridgeFor(withPoints) },
+};
+
+/** A sent review with the concerns below its overall comment. */
+export const SentWithPoints: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_2' } },
+  parameters: {
+    bridge: bridgeFor({
+      ...withPoints,
+      concerns: withPoints.concerns!.map((concern) => ({ ...concern, group: 'waiting' })),
+      points: [
+        ...withPoints.points!,
+        {
+          ...withPoints.points![0]!,
+          id: 'P3',
+          text: 'Put the other points on the lines.',
+          removed: true,
+        },
+      ],
+    }),
+  },
+};
+
+/** A comment of the author that answers a concern. */
+export const AnswerToPoint: Story = {
+  args: { asked: { kind: 'others' } },
+  parameters: { bridge: bridgeFor({ ...withPoints, newComments: ['IC_8'] }) },
 };
 
 /** The reviews that went out. The asked one is open, because none of its concerns needs the owner. */

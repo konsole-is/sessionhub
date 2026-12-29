@@ -24,6 +24,7 @@ import type {
   ReviewCandidate,
   ReviewComment,
   ReviewEvent,
+  ReviewPermission,
   ReviewRepository,
   ReviewView,
   Session,
@@ -445,8 +446,12 @@ export interface Methods {
   /**
    * Starts a review session for the pull request `number` of the main checkout `repo`, or
    * returns the live one. Fails with the code `not_cloned` when `repo` is not a main checkout.
+   * With `approveWithoutReview`, sessionhub can approve a new review when the agent finds nothing.
    */
-  'reviews.start': { params: { repo: string; number: number }; result: Session };
+  'reviews.start': {
+    params: { repo: string; number: number; approveWithoutReview?: boolean };
+    result: Session;
+  };
   /** Fails with the code `invalid` for a session that is not a review session. */
   'reviews.get': { params: { sessionId: string }; result: ReviewView };
   /**
@@ -498,12 +503,37 @@ export interface Methods {
     result: null;
   };
   /**
+   * Changes the point `id` of a comment of the owner. `remove` says that it is no concern, and
+   * `restore` takes that back. `unmatch` says that the comment `commentId` does not belong to it:
+   * the agent then looks at the point again, also at a settled one. Fails with the code `invalid`
+   * for a point that the review does not have, and for a comment that is not matched to it.
+   */
+  'reviews.editPoint': {
+    params: {
+      sessionId: string;
+      id: string;
+      action: 'remove' | 'restore' | 'unmatch';
+      commentId?: string;
+    };
+    result: null;
+  };
+  /**
+   * Makes a concern of a whole comment of the owner on the pull request, or of the overall comment
+   * of a sent review. It changes nothing when that is one already. Fails with the code `invalid`
+   * for another comment.
+   */
+  'reviews.markConcern': {
+    params: { sessionId: string; commentId: string };
+    result: null;
+  };
+  /**
    * The ids of the comments that are new to the owner in each review session of `sessionIds`:
    * none for a session that is gone.
    */
   'reviews.newComments': {
     params: { sessionIds: string[] };
-    result: Array<{ sessionId: string; ids: string[] }>;
+    /** `concerns` holds the ids of the concerns that need the owner. An older daemon leaves it out. */
+    result: Array<{ sessionId: string; ids: string[]; concerns?: string[] }>;
   };
   /** Records that the owner saw the new comments `ids`, which `ReviewView.newComments` names. */
   'reviews.markSeen': { params: { sessionId: string; ids: string[] }; result: null };
@@ -566,7 +596,8 @@ export interface Methods {
    * are those of the `ReviewView` that the owner wrote the text at, and the pinned ones without
    * them. When `replaces` is given, fails with the code `outdated` if it is not the overall comment
    * now, empty for none. With `proposal`, it has no effect while a proposal waits and
-   * `ReviewView.overall` is null.
+   * `ReviewView.overall` has no text. A save puts a proposed overall comment into the review. With
+   * `proposed`, it stays a proposal.
    */
   'reviews.setOverall': {
     params: {
@@ -576,6 +607,7 @@ export interface Methods {
       base?: string;
       proposal?: number;
       replaces?: string;
+      proposed?: true;
     };
     result: null;
   };
@@ -586,6 +618,27 @@ export interface Methods {
    */
   'reviews.useProposedOverall': {
     params: { sessionId: string; proposal: number; replaces?: string };
+    result: null;
+  };
+  /**
+   * Deletes what the owner did not send: every draft and proposal, the overall comment, the
+   * proposed one, and the private discussions about them. A rejection can no longer be undone.
+   */
+  'reviews.discard': { params: { sessionId: string }; result: null };
+  /** Changes what sessionhub can do on the code host on its own in the review. */
+  'reviews.setPermission': {
+    params: { sessionId: string; permission: ReviewPermission };
+    result: null;
+  };
+  /** Changes whether sessionhub reminds the author of open concerns in the review. */
+  'reviews.setReminder': { params: { sessionId: string; on: boolean }; result: null };
+  /**
+   * Says whether the owner types a text for the pull request that is not in sessionhub yet. It
+   * holds an automatic approval back for three minutes, so say it again while the owner types.
+   * `editor` is an id of the window: the approval waits until no window has such a text.
+   */
+  'reviews.setWriting': {
+    params: { sessionId: string; editor: string; writing: boolean };
     result: null;
   };
   /**
@@ -603,6 +656,10 @@ export interface Methods {
      * are the texts of the overall comment and of the proposed one that the owner saw, or null for
      * none. `comments` are the comments that the owner saw as ready to send. When the review has
      * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
+     * `undecided` are the ids of the suggestions that the owner saw and did not decide on. They
+     * leave the review with the Submit. Each other suggestion stays. `approveWhenSettled` lets
+     * sessionhub approve later, or forbids it, and `remindEarly` does the same for a reminder of
+     * open concerns. Without them, the choices of the review stay.
      */
     params: {
       sessionId: string;
@@ -613,6 +670,9 @@ export interface Methods {
       overall?: string | null;
       proposal?: string | null;
       comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;
+      undecided?: number[];
+      approveWhenSettled?: boolean;
+      remindEarly?: boolean;
     };
     /**
      * `reviewId` is the id of the review on the host, or null when only replies went out: the

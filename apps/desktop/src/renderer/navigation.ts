@@ -69,6 +69,8 @@ type Detail =
       mode: ViewMode;
       testPath: string | null;
       thread: number | null;
+      /** True while the page of the overall comment shows in place of the file. */
+      overall: boolean;
     }
   | { kind: 'settings'; section: SectionId; query: string }
   | {

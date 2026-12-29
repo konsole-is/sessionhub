@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import type { ReviewView, Thread, ThreadAbout } from '@sessionhub/protocol';
+import { useEffect, useRef, useState } from 'react';
+import type { Message, ReviewView, Thread, ThreadAbout } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -9,6 +9,7 @@ import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { waitingForSession } from '../changes/threads.ts';
 import { Markdown } from '../overview/Markdown.tsx';
+import { chatName } from './keptTexts.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { discussionOf } from './review.ts';
 import styles from './Discussion.module.css';
@@ -27,14 +28,22 @@ export const discuss = (view: ReviewView, about: ThreadAbout, body: string) =>
     about,
   });
 
-/** The messages of a discussion, and whether an answer is on its way. */
-export function DiscussionMessages({ thread }: { thread: Thread | undefined }) {
+/** The messages of a discussion with what the agent found, and whether an answer is on its way. */
+export function DiscussionMessages({
+  thread,
+  finding = null,
+}: {
+  thread: Thread | undefined;
+  finding?: Message | null;
+}) {
   const { agent } = useReviewState();
-  if (!thread) return null;
+  if (!thread && !finding) return null;
+  const said = thread?.messages ?? [];
+  const messages = finding ? [...said, finding].sort((a, b) => a.at - b.at) : said;
   return (
     <>
-      <MessageList messages={thread.messages} renderBody={formatted} />
-      {waitingForSession(thread) && (
+      <MessageList messages={messages} renderBody={formatted} />
+      {thread && waitingForSession(thread) && (
         <ReplyStatus>{`Waiting for the answer of ${agent}`}</ReplyStatus>
       )}
     </>
@@ -43,26 +52,6 @@ export function DiscussionMessages({ thread }: { thread: Thread | undefined }) {
 
 const UPDATE_REQUEST = 'Update the comment with what we agreed.';
 
-/** Opens and closes the discussion about a comment, with the number of its messages. */
-export function DiscussButton({
-  about,
-  open,
-  onOpen,
-}: {
-  about: ThreadAbout;
-  open: boolean;
-  onOpen: (open: boolean) => void;
-}) {
-  const { view } = useReviewState();
-  const count = discussionOf(view, about)?.messages.length ?? 0;
-  if (!view.discussions) return null;
-  return (
-    <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => onOpen(!open)}>
-      Discuss{count > 0 && ` (${count})`}
-    </Button>
-  );
-}
-
 /**
  * The private conversation with the agent about a comment that is not sent yet. Mount it also
  * while it is closed: it then keeps a message that the owner did not send.
@@ -70,16 +59,19 @@ export function DiscussButton({
 export function Discussion({
   about,
   open,
+  autoFocus,
   updated,
   onClose,
 }: {
   about: ThreadAbout;
   open: boolean;
+  autoFocus: boolean;
   /** True while the comment has the text of an update that the agent made. */
   updated: boolean;
-  onClose: () => void;
+  /** Folds the discussion. Absent when it always shows. */
+  onClose?: (() => void) | undefined;
 }) {
-  const { view, agent } = useReviewState();
+  const { view, agent, texts } = useReviewState();
   const ask = useAction();
   const root = useRef<HTMLElement>(null);
   const [used, setUsed] = useState(open);
@@ -88,7 +80,24 @@ export function Discussion({
   const waiting = thread !== undefined && waitingForSession(thread);
   const lastQuestion = thread?.messages.findLast((message) => message.author === 'you');
   const settled = updated && (thread?.appliedAt ?? 0) >= (lastQuestion?.at ?? 0);
-  const send = (body: string) => discuss(view, about, body);
+  const name = about.kind === 'comment' ? chatName(about.id) : null;
+  const [message, setMessage] = useState(() => (name && texts?.read(name)?.body) || '');
+  const keep = texts?.keep;
+  useEffect(() => {
+    if (name) keep?.(name, message ? { start: '', body: message } : null);
+  }, [name, keep, message]);
+  const isKept = !!name && !!texts?.names.has(name);
+  const [wasKept, setWasKept] = useState(isKept);
+  if (isKept !== wasKept) {
+    setWasKept(isKept);
+    // The message went out from this field before it closed and came back.
+    if (!isKept && message) setMessage('');
+  }
+  const send = async (body: string) => {
+    await discuss(view, about, body);
+    // The field can be gone by now, and it would offer the sent text again.
+    if (name && texts?.read(name)?.body.trim() === body) keep?.(name, null);
+  };
   if (!used) return null;
   return (
     <section
@@ -97,7 +106,6 @@ export function Discussion({
       aria-label={`Discussion with ${agent}`}
       hidden={!open}
     >
-      <p className={styles.dim}>Private: only you and {agent} see this.</p>
       <DiscussionMessages thread={thread} />
       {thread && !waiting && !settled && (
         <Button
@@ -114,14 +122,19 @@ export function Discussion({
       )}
       <ErrorText error={ask.error} />
       <Composer
-        autoFocus
+        autoFocus={autoFocus}
         active={open}
-        placeholder={`Ask ${agent} about this comment`}
+        placeholder={`Discuss this comment with ${agent}`}
+        hint={`Only you and ${agent} can see this.`}
+        value={message}
+        onChange={setMessage}
         onSend={send}
-        onCancel={() => {
-          focusBlock(root.current);
-          onClose();
-        }}
+        {...(onClose && {
+          onCancel: () => {
+            focusBlock(root.current);
+            onClose();
+          },
+        })}
       />
     </section>
   );

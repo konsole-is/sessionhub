@@ -1,0 +1,206 @@
+import type { HostComment } from '@sessionhub/protocol';
+import type { ReviewRecord } from '../store/store.ts';
+import { concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
+import {
+  approvalCounts,
+  authorComments,
+  commentKey,
+  hasLost,
+  isOvertaken,
+  isRewritten,
+  keyedComment,
+  lastReviewAt,
+  NO_ANSWER,
+  sameState,
+  stateOfThread,
+  type Heard,
+} from './following.ts';
+import { shownAt } from './new-comments.ts';
+import { openPoints, ownerComments, pointKey, pointsOf, unreadComments } from './points.ts';
+
+/** Something on the pull request that the agent must assess. */
+export type FollowEvent =
+  /** The first message after a review, when something happened already. */
+  | { kind: 'first' }
+  /** Another review of the owner, while something waits for an assessment. */
+  | { kind: 'review' }
+  | { kind: 'head'; from: string; to: string }
+  | { kind: 'base'; from: string; to: string }
+  | { kind: 'answered' | 'edited' | 'resolved' | 'reopened'; threadId: string }
+  /** The owner edited the comment that the assessment of a concern is about. */
+  | { kind: 'rewritten'; concernId: string }
+  /** A comment in a thread or about a point is gone. */
+  | { kind: 'deleted'; concernId: string }
+  | { kind: 'comment'; id: string }
+  /** A comment of the owner that the agent must go through. */
+  | { kind: 'own'; id: string; edited: boolean }
+  /** The owner marked, restored or corrected a point. */
+  | { kind: 'point'; pointId: string }
+  /** The owner settled or removed the last open concern, so nothing holds the agent back. */
+  | { kind: 'settled' }
+  | { kind: 'dismissed'; reviewId: string }
+  | { kind: 'request'; by: string | null };
+
+/**
+ * Names what the owner settled or removed by hand. Null while a concern is open, and when the
+ * owner did nothing.
+ */
+function settledByOwner(review: ReviewRecord): string | null {
+  const concerns = concernsOf(review);
+  if (concerns.some(({ group }) => group !== 'settled')) return null;
+  const settled = concerns
+    .filter(({ settledBy }) => settledBy === 'you')
+    .map(({ id }) => `${id}@${review.concernMarks[id]?.at ?? ''}`);
+  const removed = pointsOf(review)
+    .filter((point) => point.removed)
+    .map(pointKey);
+  const keys = [...settled, ...removed].sort();
+  return keys.length > 0 ? JSON.stringify(keys) : null;
+}
+
+/** What the agent hears about `review` as it is stored now. */
+export function heardOf(review: ReviewRecord): Heard {
+  const { hostData, head, base, baseRefName } = review;
+  const { viewer, sentReviews, reviewRequest } = hostData;
+  const states = concernThreads(review).map(
+    (thread) => [thread.id, stateOfThread(thread, viewer!)] as const,
+  );
+  return {
+    head,
+    base,
+    baseRefName,
+    review: review.coveredReview,
+    threads: Object.fromEntries(states.filter(([, state]) => !sameState(state, NO_ANSWER))),
+    own: ownInConcerns(review),
+    comments: authorComments(review).map(commentKey),
+    ownReplies: hostData.comments.filter((each) => each.author.login === viewer).map(commentKey),
+    ownComments: ownerComments(review).map(({ key }) => key),
+    points: openPoints(review)
+      .filter(({ changedAt }) => changedAt !== null)
+      .map(pointKey),
+    marks: Object.entries(review.concernMarks).map(([id, mark]) => markKey(id, mark)),
+    dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
+    request: reviewRequest?.at ?? null,
+    settled: settledByOwner(review),
+  };
+}
+
+/**
+ * What the agent knows about `review` before the first message: all from before the last review,
+ * and nothing that the owner wrote on the whole pull request. The host does not say when someone
+ * resolved a thread, so each resolved one is news.
+ */
+export function heardAtReview(review: ReviewRecord): Heard {
+  const now = heardOf(review);
+  const { hostData, hostThreads, following } = review;
+  const { comments, reviews, sentReviews, reviewRequest } = hostData;
+  const at = lastReviewAt(review);
+  const known = (all: HostComment[]) =>
+    all
+      .filter((comment) => shownAt(comment) <= at)
+      .map((each) => ((each.editedAt ?? 0) > at ? { ...each, editedAt: null } : each));
+  const then = heardOf({
+    ...review,
+    hostThreads: hostThreads.map((thread) => ({
+      ...thread,
+      resolved: false,
+      comments: known(thread.comments),
+    })),
+    hostData: {
+      ...hostData,
+      comments: known(comments),
+      reviews: reviews.filter(({ submittedAt }) => submittedAt <= at),
+    },
+  });
+  const last = sentReviews.find(({ submittedAt }) => submittedAt === at);
+  return {
+    ...now,
+    head: review.reviewedHead ?? now.head,
+    base: review.reviewedBase ?? now.base,
+    baseRefName: following.reviewedBaseRef ?? now.baseRefName,
+    threads: then.threads,
+    comments: then.comments,
+    ownComments: [],
+    points: [],
+    settled: null,
+    dismissed: now.dismissed.filter((id) => id !== last?.id),
+    request: reviewRequest && reviewRequest.at > at ? null : now.request,
+  };
+}
+
+/**
+ * What changed for the agent since it heard `before`. Null in place of `before` starts to follow
+ * the pull request: the events are the ones since the owner's last review, and each comment of the
+ * owner that the agent did not go through, after one that says so. That one is also there when the
+ * owner did not review it.
+ */
+export function reviewEvents(before: Heard | null, review: ReviewRecord): FollowEvent[] {
+  const owed = review.following.owedSince !== null;
+  if (before === null) {
+    const since = reviewEvents(heardAtReview(review), review);
+    const isDue = owed || since.length > 0 || review.reviewedHead === null;
+    return isDue ? [{ kind: 'first' }, ...since] : [];
+  }
+  const now = heardOf(review);
+  const { assessment } = review.following;
+  const isDone =
+    approvalCounts(review) ||
+    (assessment?.outcome === 'approve' && assessment.at > lastReviewAt(review));
+  const isSettled = now.settled !== null && now.settled !== (before.settled ?? null) && !isDone;
+  const events: FollowEvent[] = [];
+  if (owed && isOvertaken(before, review)) events.push({ kind: 'review' });
+  if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
+  // A push moves the merge base too. Alone, it moves only with the base branch.
+  if (
+    now.baseRefName !== before.baseRefName ||
+    (now.head === before.head && now.base !== before.base)
+  )
+    events.push({ kind: 'base', from: before.baseRefName, to: now.baseRefName });
+  for (const { id, resolvedBy } of concernThreads(review)) {
+    const [was, is] = [before.threads[id] ?? NO_ANSWER, now.threads[id] ?? NO_ANSWER];
+    const known = new Set(was.replies.map(keyedComment));
+    if (is.replies.some((key) => !known.has(keyedComment(key))))
+      events.push({ kind: 'answered', threadId: id });
+    else if (is.replies.some((key) => !was.replies.includes(key)))
+      events.push({ kind: 'edited', threadId: id });
+    const byOwner = is.resolved
+      ? resolvedBy === review.hostData.viewer
+      : review.concernMarks[id]?.reopened;
+    if (was.resolved !== is.resolved && !byOwner)
+      events.push({ kind: is.resolved ? 'resolved' : 'reopened', threadId: id });
+  }
+  const concerns = [
+    ...concernThreads(review)
+      .filter(({ id }) => review.following.concerns[id])
+      .map(({ id }) => ({
+        id,
+        lost: hasLost(before.threads[id]?.replies ?? [], now.threads[id]?.replies ?? []),
+      })),
+    // The owner can settle a point before the agent assesses it, and a change opens it.
+    ...openPoints(review).map(({ id, since }) => {
+      const matched = new Set(since.map((match) => (match.kind === 'comment' ? match.id : '')));
+      const known = before.comments.filter((key) => matched.has(keyedComment(key)));
+      return { id, lost: hasLost(known, now.comments) };
+    }),
+  ];
+  for (const { id: concernId, lost } of concerns) {
+    const [was, is] = [before.own[concernId] ?? null, now.own[concernId] ?? null];
+    if (isRewritten(was, is)) events.push({ kind: 'rewritten', concernId });
+    if (lost || hasLost(was?.split(' ') ?? [], is?.split(' ') ?? []))
+      events.push({ kind: 'deleted', concernId });
+  }
+  for (const key of now.comments)
+    if (!before.comments.includes(key)) events.push({ kind: 'comment', id: keyedComment(key) });
+  const { ownComments = [], points = [] } = before;
+  const knownOwn = new Set(ownComments.map(keyedComment));
+  for (const { id, key } of unreadComments(review))
+    if (!ownComments.includes(key)) events.push({ kind: 'own', id, edited: knownOwn.has(id) });
+  for (const key of now.points ?? [])
+    if (!points.includes(key)) events.push({ kind: 'point', pointId: keyedComment(key) });
+  if (isSettled) events.push({ kind: 'settled' });
+  for (const reviewId of now.dismissed)
+    if (!before.dismissed.includes(reviewId)) events.push({ kind: 'dismissed', reviewId });
+  if (now.request !== null && now.request !== before.request)
+    events.push({ kind: 'request', by: review.hostData.reviewRequest?.by ?? null });
+  return events;
+}

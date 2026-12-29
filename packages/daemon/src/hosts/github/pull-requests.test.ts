@@ -231,7 +231,28 @@ describe('toSnapshot detail', () => {
 
   it('gives no required approvals when the base branch has no rule that GitHub shows', () => {
     const node = { ...prNode(), baseRef: { branchProtectionRule: null, rules: { nodes: [] } } };
-    expect(toSnapshot(node as PullRequestNode, 1).detail.requiredApprovals).toBeNull();
+    const { requiredApprovals, lastPushApproval } = toSnapshot(node as PullRequestNode, 1).detail;
+    expect([requiredApprovals, lastPushApproval]).toEqual([null, null]);
+  });
+
+  it('tells whether a rule or a ruleset wants an approval of the last push', () => {
+    const wanted = (branch: boolean, ruleset: boolean) => {
+      const baseRef = {
+        branchProtectionRule: { requiredApprovingReviewCount: 1, requireLastPushApproval: branch },
+        rules: {
+          nodes: [
+            { parameters: {} },
+            { parameters: { requiredApprovingReviewCount: 1, requireLastPushApproval: ruleset } },
+          ],
+        },
+      };
+      return toSnapshot({ ...prNode(), baseRef } as PullRequestNode, 1).detail.lastPushApproval;
+    };
+    expect([wanted(false, false), wanted(true, false), wanted(false, true)]).toEqual([
+      false,
+      true,
+      true,
+    ]);
   });
 
   it('reads a conflict, without files, because GitHub does not name them', () => {
@@ -384,7 +405,7 @@ describe('toSnapshot detail', () => {
         review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false),
         review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', true),
       ]);
-      expect(detail.viewerReviewCommit).toBe('c2');
+      expect(detail.viewerReviews?.at(-1)?.commitOid).toBe('c2');
       expect(detail.reviews.map((each) => [each.id, each.commitOid])).toEqual([['R_1', 'c1']]);
     });
 
@@ -446,7 +467,7 @@ describe('toSnapshot detail', () => {
         } as PullRequestNode,
         1,
       ).detail;
-      expect(detail.viewerReviewCommit).toBe('c0');
+      expect(detail.viewerReviews?.at(-1)?.commitOid).toBe('c0');
       expect(detail.viewerHasPendingReview).toBe(true);
       const none = toSnapshot(
         {
@@ -457,7 +478,7 @@ describe('toSnapshot detail', () => {
         } as PullRequestNode,
         1,
       ).detail;
-      expect(none.viewerReviewCommit).toBeNull();
+      expect(none.viewerReviews).toEqual([]);
       expect(none.viewerHasPendingReview).toBe(false);
     });
 
@@ -472,13 +493,60 @@ describe('toSnapshot detail', () => {
       );
       expect(viewerReviewIds).toEqual(['R_2']);
       expect(detail.viewerReviews?.map(({ id }) => id)).toEqual(['R_2']);
-      expect(detail.viewerReviewCommit).toBe('c2');
     });
 
-    it('gives no commit before the first review of the owner', () => {
+    it('gives none before the first review of the owner', () => {
       const detail = read([review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false)]);
-      expect(detail.viewerReviewCommit).toBeNull();
+      expect(detail.viewerReviews).toEqual([]);
       expect(detail.viewerHasPendingReview).toBe(false);
+    });
+  });
+
+  describe('the request for a review of the owner', () => {
+    const asked = (login: string | undefined, by: string | null, at: string) => ({
+      __typename: 'ReviewRequestedEvent' as const,
+      createdAt: at,
+      actor: by === null ? null : { login: by },
+      requestedReviewer: login === undefined ? {} : { login },
+    });
+    const read = (
+      own: string | null,
+      ...nodes: NonNullable<PullRequestNode['reviewEvents']>['nodes']
+    ) =>
+      toSnapshot(
+        {
+          ...prNode(),
+          ownRequest: own === null ? null : { requestedReviewer: { login: own } },
+          reviewEvents: { nodes },
+        } as PullRequestNode,
+        1,
+      ).detail;
+    const [first, second, third] = ['2026-12-01', '2026-12-02', '2026-12-03'].map(
+      (day) => `${day}T10:00:00Z`,
+    ) as [string, string, string];
+
+    it('is the newest event that asked the owner, with the person who asked', () => {
+      const detail = read(
+        'owner',
+        asked('owner', 'mona', first),
+        asked('owner', 'lee', second),
+        asked('kai', 'mona', third),
+        asked(undefined, 'mona', third),
+      );
+      expect(detail.viewerReviewRequest).toEqual({ by: 'lee', at: Date.parse(second) });
+    });
+
+    it('is null once GitHub no longer asks the owner', () => {
+      expect(read(null, asked('owner', 'mona', first)).viewerReviewRequest).toBeNull();
+    });
+
+    it('comes with the last time that the draft was marked as ready', () => {
+      const ready = (createdAt: string) => ({
+        __typename: 'ReadyForReviewEvent' as const,
+        createdAt,
+      });
+      expect(read(null, ready(first), ready(third)).readyAt).toBe(Date.parse(third));
+      expect(read(null).readyAt).toBeNull();
     });
   });
 

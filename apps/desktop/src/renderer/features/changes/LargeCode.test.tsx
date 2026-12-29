@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keys } from '../../api/queries.ts';
@@ -161,6 +161,8 @@ describe('large code views', () => {
     const reply = await screen.findByRole('textbox', { name: 'Reply to the session' });
     fireEvent.change(reply, { target: { value: 'Reply in progress' } });
     fireEvent.click(line(6)!);
+    const form = screen.getByRole('textbox', { name: /line 6$/ }).closest('tr')!;
+    fireEvent.click(within(form).getByRole('tab', { name: 'Claude · Private' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Ask Claude about line 6' }), {
       target: { value: 'Check this' },
     });

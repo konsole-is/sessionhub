@@ -255,6 +255,7 @@ describe('sessionhub mcp', () => {
       expect(tools.map((tool) => tool.name).sort()).toEqual([
         'add_artifact',
         'ask_owner',
+        'assess_review',
         'clarify_design',
         'comment_on_decision',
         'declare_workspace',
@@ -271,6 +272,7 @@ describe('sessionhub mcp', () => {
         'read_change',
         'read_decision',
         'read_design',
+        'read_explanations',
         'read_project',
         'read_status',
         'read_step',

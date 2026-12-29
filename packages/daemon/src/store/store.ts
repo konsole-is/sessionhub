@@ -42,6 +42,7 @@ import type {
 } from '@sessionhub/protocol';
 import type { ProjectEvent, ProjectEventBody, ProjectState } from '../projects/project-events.ts';
 import type { ConcernMarks } from '../review-sessions/concerns.ts';
+import { NOT_FOLLOWED, type Following } from '../review-sessions/following.ts';
 import { json, type Database } from './db.ts';
 import { TableCache, type RowSource } from './table-cache.ts';
 
@@ -232,6 +233,7 @@ export interface ReviewRecord {
   endedAt: number | null;
   /** What the owner decided about their concerns. */
   concernMarks: ConcernMarks;
+  following: Following;
   createdAt: number;
 }
 
@@ -282,6 +284,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   suggestions: 'suggestions',
   endedAt: 'ended_at',
   concernMarks: 'concern_marks',
+  following: 'following',
   createdAt: 'created_at',
 };
 
@@ -334,7 +337,14 @@ function toReview(row: Row): ReviewRecord {
     overall: json<ReviewOverall | null>(row.overall, null),
     suggestions: json<SuggestionRequest | null>(row.suggestions, null),
     endedAt: (row.ended_at as number | null) ?? null,
-    concernMarks: json<ConcernMarks>(row.concern_marks, {}),
+    concernMarks: Object.fromEntries(
+      Object.entries(json<ConcernMarks>(row.concern_marks, {})).map(([id, mark]) => [
+        id,
+        // Older versions did not store these.
+        { ...mark, at: mark.at ?? 0, code: mark.code ?? '' },
+      ]),
+    ),
+    following: { ...NOT_FOLLOWED, ...json<Partial<Following>>(row.following, {}) },
     createdAt: row.created_at as number,
   };
 }
@@ -2157,6 +2167,10 @@ export class Store {
       .prepare(`UPDATE review_comments SET ${sets} WHERE id = ?`)
       .run(...entries.map(([, value]) => toColumnValue(value)), id);
     return this.reviewComment(id);
+  }
+
+  deleteThread(id: number): void {
+    this.db.prepare('DELETE FROM threads WHERE id = ?').run(id);
   }
 
   /** Deletes the comment and its discussion. */

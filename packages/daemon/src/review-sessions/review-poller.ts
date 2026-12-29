@@ -1,5 +1,4 @@
-import { reviewNewHeadMessage } from '@sessionhub/protocol';
-import type { Config, HostReviewThread, ReviewHostData, SessionAlert } from '@sessionhub/protocol';
+import type { Config, HostReview, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase } from '../git/git.ts';
 import {
   itemKey,
@@ -11,14 +10,14 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
+import { approvalsAfter } from './approval.ts';
+import type { AutomaticReviewer } from './automatic-review.ts';
 import { marksAfterRead } from './concerns.ts';
-import { commentAlert, newComments } from './new-comments.ts';
-import { pinnedDiffChanges, reviewedBaseOf, reviewRefs } from './pinned-diff.ts';
-import {
-  pullRequestOf,
-  REVIEW_FETCH_TIMEOUT_MS,
-  type ReviewSessionService,
-} from './review-session-service.ts';
+import { afterReview, type Following } from './following.ts';
+import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
+import { remindersAfter } from './reminder.ts';
+import type { ReviewFollower } from './review-follower.ts';
+import { REVIEW_FETCH_TIMEOUT_MS, type ReviewSessionService } from './review-session-service.ts';
 
 const MINUTE = 60_000;
 
@@ -35,8 +34,9 @@ export interface ReviewPollerDeps {
   hosts: HostRegistry;
   reviews: ReviewSessionService;
   config: () => Config;
-  /** Hands an alert to the connected apps. */
-  alert: (alert: SessionAlert) => void;
+  follower: ReviewFollower;
+  /** What sends reviews for the owner. */
+  senders: AutomaticReviewer[];
   fetchTimeoutMs?: number;
   /** How long `read` waits for the host at most. */
   readWaitMs?: number;
@@ -55,7 +55,8 @@ export class ReviewPoller {
   private readonly hosts: HostRegistry;
   private readonly reviews: ReviewSessionService;
   private readonly config: () => Config;
-  private readonly alert: (alert: SessionAlert) => void;
+  private readonly follower: ReviewFollower;
+  private readonly senders: AutomaticReviewer[];
   private readonly fetchTimeoutMs: number;
   private readonly readWaitMs: number;
   private readonly log: (line: string) => void;
@@ -71,8 +72,6 @@ export class ReviewPoller {
   private readsStarted = 0;
   /** The number of the newest read that each review took, by session id. */
   private readonly takenRead = new Map<string, number>();
-  /** The review sessions that a new-head message is on its way to. */
-  private readonly telling = new Set<string>();
 
   constructor(options: ReviewPollerDeps) {
     this.store = options.store;
@@ -81,7 +80,8 @@ export class ReviewPoller {
     this.hosts = options.hosts;
     this.reviews = options.reviews;
     this.config = options.config;
-    this.alert = options.alert;
+    this.follower = options.follower;
+    this.senders = options.senders;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
     this.readWaitMs = options.readWaitMs ?? READ_WAIT_MS;
     this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
@@ -146,6 +146,33 @@ export class ReviewPoller {
     await atMost(reading, this.readWaitMs);
   }
 
+  /**
+   * Reads the pull request of the review session `sessionId` now. Resolves to the tip of its base
+   * branch, or to null when the stored review is not up to date with the read. It tells neither
+   * the agent nor the owner. Rejects when the host does not answer.
+   */
+  async refresh(sessionId: string): Promise<string | null> {
+    const review = this.store.review(sessionId);
+    const ref = review && this.hosts.parseUrl(review.url);
+    const host = ref && this.hosts.get(ref);
+    if (this.stopped || !host || (this.limitedUntil.get(ref.host) ?? 0) > Date.now()) return null;
+    const start = { read: ++this.readsStarted, writes: this.reviews.writes(sessionId) };
+    const item: ItemRef = { ...ref, kind: 'pr' };
+    const read = (await host.fetchItems([item], true)).get(itemKey(item));
+    if (read instanceof Error) throw read;
+    if (!read || read === 'missing' || read.kind !== 'pr') return null;
+    await this.follow(review, read, start, host.viewer());
+    const now = this.store.review(sessionId);
+    const { headRefOid, baseRefName, baseRefOid } = read.detail;
+    const isTaken =
+      this.takenRead.get(sessionId) === start.read &&
+      this.reviews.writes(sessionId) === start.writes;
+    if (!now || !isTaken || now.head !== headRefOid || now.baseRefName !== baseRefName) return null;
+    if (!baseRefOid || !isCommitId(baseRefOid)) return null;
+    const base = await mergeBase(now.mainCheckout, now.head, baseRefOid);
+    return base === now.base ? baseRefOid : null;
+  }
+
   private live(): ReviewRecord[] {
     return this.store
       .reviews()
@@ -203,35 +230,22 @@ export class ReviewPoller {
           if (read instanceof Error) throw read;
           if (read && read !== 'missing' && read.kind === 'pr') {
             await this.follow(review, read, starts.get(review.sessionId)!, host.viewer());
-            this.announce(review.sessionId);
           }
           await this.reviews.moveToHead(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
         }
         try {
-          await this.tellNewHead(review.sessionId);
+          // A delivery that takes long must not hold the poll of the other reviews.
+          await atMost(this.follower.tell(review.sessionId), TELL_WAIT_MS);
+          this.follower.announce(review.sessionId);
+          // A review can take long too, and it reads the pull request itself.
+          for (const sender of this.senders) void sender.run(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
         }
       }
     }
-  }
-
-  /**
-   * Sends one notification about the new comments that no notification covered yet. While
-   * notifications are off, it only records them, so none arrives late.
-   */
-  private announce(sessionId: string): void {
-    const review = this.store.review(sessionId);
-    if (!review || this.store.getSession(sessionId)?.state === 'archived') return;
-    const covered = new Set(review.notifiedComments);
-    const due = newComments(review).filter(({ id, notifies }) => notifies && !covered.has(id));
-    const alert = commentAlert(review, due);
-    if (!alert) return;
-    const notifiedComments = [...review.notifiedComments, ...due.map(({ id }) => id)];
-    this.store.updateReview(sessionId, { notifiedComments });
-    if (this.config().reviews.notifications.enabled) this.alert(alert);
   }
 
   /**
@@ -248,8 +262,9 @@ export class ReviewPoller {
     // Commit ids of the host go into git command lines.
     const commit = (value: string | null | undefined) =>
       value && isCommitId(value) ? value : null;
-    const reviewed = commit(detail.viewerReviewCommit);
     const listed = detail.viewerReviews ?? [];
+    const newest = newestReview(review, read);
+    const reviewed = commit(newest?.commitOid);
     const newReview = reviewed !== null && hasNewReview(review, read, viewer);
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
@@ -281,6 +296,11 @@ export class ReviewPoller {
           ({ author, state }) => author.login !== viewer && state !== 'pending',
         ),
         sentReviews: listed,
+        reviewRequest: detail.viewerReviewRequest ?? null,
+        readyAt: detail.readyAt ?? null,
+        // Without an answer about the last push, a missing review can be the one of the owner.
+        headNeedsApproval:
+          detail.reviewDecision === 'review_required' && detail.lastPushApproval !== false,
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
@@ -304,7 +324,7 @@ export class ReviewPoller {
         await this.reviews
           .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
           .catch(() => {});
-      const covered = isNew ? listed.at(-1)!.id : coveredBy(current, viewer);
+      const covered = isNew ? newest!.id : coveredBy(current, viewer);
       if (readIsNewer && covered !== current.coveredReview) patch.coveredReview = covered;
       const reviewOfRead = isNew
         ? { ...current, reviewedHead: reviewed, reviewedBase: null }
@@ -321,6 +341,17 @@ export class ReviewPoller {
       // covers no file, so each file of the pull request counts as changed.
       if (isNew && baseMoved) reviewedBase = reviewed;
       if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
+      if (isNew) {
+        const following = this.followingOf(review.sessionId);
+        const reviewedCode = reviewed === current.head ? following.code : reviewed;
+        const reviewedBaseRef = sameBranch ? current.baseRefName : null;
+        patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
+      }
+      const { approvals, reminders } = current.following;
+      if (readIsNewer && [...approvals, ...reminders].some(({ reviewId }) => reviewId === null)) {
+        const following = patch.following ?? this.followingOf(review.sessionId);
+        patch.following = { ...following, ...automaticReviews(current, listed) };
+      }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
       if (Object.keys(patch).length === 0 && !tied) return;
@@ -333,6 +364,11 @@ export class ReviewPoller {
       await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (open && head === review.head && baseTip)
       await this.retarget(review, baseTip, detail.baseRefName, start);
+  }
+
+  /** What the store has now: the agent and a notification can change it during a turn. */
+  private followingOf(sessionId: string): Following {
+    return this.store.review(sessionId)!.following;
   }
 
   private superseded(sessionId: string, start: ReadStart): boolean {
@@ -373,7 +409,8 @@ export class ReviewPoller {
       if (this.superseded(sessionId, start)) return false;
       // An archived session pins nothing.
       if (!(await this.reviews.pinNow(current, reviewRefs(sessionId).base, base))) return false;
-      this.store.updateReview(sessionId, { base, baseRefName });
+      const following = { ...this.followingOf(sessionId), ...codeAfter(changed, { base, head }) };
+      this.store.updateReview(sessionId, { base, baseRefName, following });
       this.clearReviewed(sessionId, changed);
       await this.reviews.outdateOutsideDiffNow(sessionId);
       return true;
@@ -422,6 +459,13 @@ export class ReviewPoller {
         return false;
       await this.reviews.pinNow(current, refs.base, base);
       await this.reviews.pinNow(current, refs.head, head);
+      const following = {
+        ...this.followingOf(sessionId),
+        ...codeAfter(changed, { base, head }),
+        headAt: Date.now(),
+      };
+      // The owner can review a new head on the host before sessionhub pins it.
+      if (current.reviewedHead === head) following.reviewedCode = following.code;
       const threads =
         this.reviews.writes(sessionId) === start.writes
           ? hostThreads
@@ -431,6 +475,7 @@ export class ReviewPoller {
       this.store.updateReview(sessionId, {
         head,
         base,
+        following,
         hostThreads: threads,
         concernMarks: marksAfterRead(current, threads),
         ...(baseTip ? { baseRefName } : {}),
@@ -443,45 +488,10 @@ export class ReviewPoller {
     await this.reviews.moveToHead(sessionId);
     this.notifier.changed('reviews', sessionId);
   }
-
-  /**
-   * Tells the review session of the session `sessionId` that the pinned head moved, unless it
-   * heard of that head. When its agent does not take the message, a later poll tries again.
-   */
-  private async tellNewHead(sessionId: string): Promise<void> {
-    const review = this.store.review(sessionId);
-    if (!review || review.notifiedHead === review.head) return;
-    if (review.state === 'merged' || review.state === 'closed') return;
-    if (this.store.getSession(sessionId)?.state === 'archived') return;
-    await this.sessions.refreshAgents();
-    if (this.telling.has(sessionId)) return;
-    if (!this.sessions.takesMessage(sessionId, NEW_HEAD_PURPOSE)) return;
-    const { head } = review;
-    const message = reviewNewHeadMessage(pullRequestOf(review), review.notifiedHead, head);
-    this.telling.add(sessionId);
-    const told = this.sessions
-      .deliverToAgent(sessionId, message, {
-        label: { from: 'sessionhub', purpose: NEW_HEAD_PURPOSE },
-        ready: () => {
-          const now = this.store.review(sessionId);
-          const open = now?.state !== 'merged' && now?.state !== 'closed';
-          return open && now?.head === head && now.notifiedHead !== head;
-        },
-      })
-      .then((sent) => {
-        if (sent && this.store.review(sessionId))
-          this.store.updateReview(sessionId, { notifiedHead: head });
-      })
-      .finally(() => this.telling.delete(sessionId));
-    // A delivery that takes long must not hold the poll of the other reviews.
-    await atMost(told, NEW_HEAD_WAIT_MS);
-  }
 }
 
-const NEW_HEAD_PURPOSE = 'a new commit on the pull request';
-
-/** How long the poller waits for the delivery of a new-head message. */
-const NEW_HEAD_WAIT_MS = 2000;
+/** How long the poller waits for the delivery of a message to the agent. */
+const TELL_WAIT_MS = 2000;
 
 const READ_WAIT_MS = 5000;
 
@@ -496,6 +506,10 @@ async function atMost(work: Promise<void>, ms: number): Promise<void> {
   });
   await Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
+
+/** `Following.code` after the pins moved to `pins`, or nothing when no file of `changed` did. */
+const codeAfter = (changed: Set<string>, { base, head }: Pins) =>
+  changed.size > 0 ? { code: `${base}..${head}` } : {};
 
 /** The threads of a read at another head, with the lines that they have at the pinned one. */
 function atPinnedLines(threads: HostReviewThread[], pinned: ReviewRecord): HostReviewThread[] {
@@ -533,6 +547,20 @@ function coveredBy({ coveredReview, hostData }: ReviewRecord, viewer: string | n
   return before !== null && viewer !== null && before !== viewer ? null : coveredReview;
 }
 
+/** What sessionhub sent for the owner in `review`, after the host listed the reviews `listed`. */
+const automaticReviews = ({ following }: ReviewRecord, listed: HostReview[]) => ({
+  approvals: approvalsAfter(following.approvals, listed),
+  reminders: remindersAfter(following.reminders, listed),
+});
+
+/** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
+function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
+  const listed = detail.viewerReviews ?? [];
+  const { approvals, reminders } = automaticReviews(review, listed);
+  const automatic = new Set([...approvals, ...reminders].map(({ reviewId }) => reviewId));
+  return listed.findLast(({ id }) => !automatic.has(id));
+}
+
 /**
  * True when the newest review of the owner, `viewer`, in the read `read` of the host is newer than
  * the one that the review `review` covers. False for a read that is older than the last Submit.
@@ -542,7 +570,7 @@ function hasNewReview(
   read: PullRequestSnapshot,
   viewer: string | null,
 ): boolean {
-  const newest = read.detail.viewerReviews?.at(-1);
+  const newest = newestReview(review, read);
   if (!newest) return false;
   const covered = coveredBy(review, viewer);
   if (covered === null) return true;

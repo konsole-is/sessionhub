@@ -1,14 +1,14 @@
-import { request } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
-import { Composer } from '../../components/chat/Composer.tsx';
 import { when } from '../../components/format.ts';
 import conversation from '../git/Conversation.module.css';
 import { Markdown } from '../overview/Markdown.tsx';
 import { useRestartHint } from '../restart/hint.ts';
-import { Answer, PUBLIC_HINT } from './Answer.tsx';
+import { Answer } from './Answer.tsx';
 import { ThreadTalk } from './HostThread.tsx';
 import { NewMark } from './NewMark.tsx';
 import { OpenThread, type OpenFile } from './Place.tsx';
+import { AboutConcerns, CommentMarks } from './PointCard.tsx';
+import { PostComposer } from './PostComposer.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
 import { linesOfThread, newInItem, otherItemId, otherItems, type OtherItem } from './review.ts';
 import { useReviewState } from './reviewState.ts';
@@ -20,10 +20,12 @@ function OtherRow({
   item,
   rows,
   onOpenFile,
+  onOpenConcern,
 }: {
   item: OtherItem;
   rows: Rows;
   onOpenFile: OpenFile;
+  onOpenConcern: (id: string) => void;
 }) {
   const id = otherItemId(item);
   const { view, fresh } = useReviewState();
@@ -94,6 +96,8 @@ function OtherRow({
         <NewMark id={id} />
         <Markdown breaks text={body} />
       </section>
+      <AboutConcerns commentId={id} onOpen={onOpenConcern} />
+      {!review && author.login === view.host?.viewer && <CommentMarks commentId={id} />}
       <Answer
         about={{ kind: review ? 'hostReview' : 'hostComment', id }}
         target={{ kind: 'comment', commentId: id }}
@@ -103,7 +107,16 @@ function OtherRow({
 }
 
 /** What everyone wrote on the pull request outside the owner's reviews, oldest first. */
-export function OtherComments({ rows, onOpenFile }: { rows: Rows; onOpenFile: OpenFile }) {
+export function OtherComments({
+  rows,
+  onOpenFile,
+  onOpenConcern,
+}: {
+  rows: Rows;
+  onOpenFile: OpenFile;
+  /** Opens the concern with this id. */
+  onOpenConcern: (id: string) => void;
+}) {
   const { view } = useReviewState();
   const restartHint = useRestartHint();
   const items = otherItems(view);
@@ -112,22 +125,17 @@ export function OtherComments({ rows, onOpenFile }: { rows: Rows; onOpenFile: Op
       {items.length === 0 && <p className={styles.dim}>No comments yet.</p>}
       <div className={conversation.conversation}>
         {items.map((item) => (
-          <OtherRow key={otherItemId(item)} item={item} rows={rows} onOpenFile={onOpenFile} />
+          <OtherRow
+            key={otherItemId(item)}
+            item={item}
+            rows={rows}
+            onOpenFile={onOpenFile}
+            onOpenConcern={onOpenConcern}
+          />
         ))}
       </div>
       {view.host ? (
-        <Composer
-          placeholder="Comment on the pull request"
-          sendLabel="Post"
-          hint={PUBLIC_HINT}
-          onSend={(body) =>
-            request('reviews.reply', {
-              sessionId: view.sessionId,
-              target: { kind: 'pullRequest' },
-              body,
-            })
-          }
-        />
+        <PostComposer target={{ kind: 'pullRequest' }} placeholder="Comment on the pull request" />
       ) : (
         <p className={styles.dim}>
           This version of the daemon does not read the comments on the pull request. {restartHint}

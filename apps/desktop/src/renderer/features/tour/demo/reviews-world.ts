@@ -8,6 +8,7 @@ import {
   type ReviewView,
   type Terminal,
 } from '@sessionhub/protocol';
+import { undecided } from '../../reviews/review.ts';
 import type { FakeBridge, FakeHandlers } from '../../../demo/fake-bridge.ts';
 import { deliveryFile, deliveryStatus, deliveryView } from './delivery-review.ts';
 import { giftFiles } from './gift-code.ts';
@@ -45,7 +46,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
   const now = Date.now();
   let sessions = [...demoSessions(now), ...demoReviews(now)];
   let gift = giftView(now);
-  const delivery = deliveryView(now);
+  let delivery = deliveryView(now);
   let lastId = 100;
   /** The state of each rejected comment before the user rejected it. */
   const before = new Map<number, ReviewCommentState>();
@@ -61,7 +62,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
     sessionId === DELIVERY_REVIEW ? delivery : { ...gift, threads: threads.list() };
   const change = (patch: Partial<ReviewView>) => {
     gift = { ...gift, ...patch };
-    const waiting = gift.comments.filter(({ state }) => state === 'proposed').length;
+    const waiting = undecided(gift).length;
     sessions = sessions.map((session) =>
       session.id === GIFT_REVIEW
         ? {
@@ -221,6 +222,15 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       });
       return null;
     },
+    'reviews.useProposedOverall': () => {
+      const { body, event, at, head, base } = gift.proposedReview!;
+      change({ overall: { body, event, by: 'agent', at, head, base }, proposedReview: null });
+      return null;
+    },
+    'reviews.discard': () => {
+      change({ overall: null, proposedReview: null, comments: [], suggestions: null });
+      return null;
+    },
     'reviews.reply': ({ target, body }) => {
       const added = hostComment(body);
       if (target.kind === 'thread')
@@ -250,7 +260,33 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({ concerns: concernsWith(id, settled ? 'settled' : 'waiting') });
       return null;
     },
-    'reviews.submit': ({ event, body, head }) => {
+    'reviews.setWriting': () => null,
+    'reviews.setPermission': ({ sessionId, permission }) => {
+      const approval = { ...viewOf(sessionId).approval!, permission };
+      if (sessionId === GIFT_REVIEW) change({ approval });
+      else {
+        delivery = { ...delivery, approval };
+        emit('changed', { topic: 'changes', sessionId });
+      }
+      return null;
+    },
+    'reviews.setReminder': ({ sessionId, on }) => {
+      const reminder = { ...viewOf(sessionId).reminder!, on };
+      if (sessionId === GIFT_REVIEW) change({ reminder });
+      else {
+        delivery = { ...delivery, reminder };
+        emit('changed', { topic: 'changes', sessionId });
+      }
+      return null;
+    },
+    'reviews.submit': ({
+      event,
+      body,
+      head,
+      undecided: dropped = [],
+      approveWhenSettled = false,
+      remindEarly = false,
+    }) => {
       const reviewId = `demo-sent-${++lastId}`;
       const drafts = gift.comments.filter(({ state }) => state === 'draft');
       const threadOf = ({ id }: ReviewComment) => `demo-thread-${id}`;
@@ -262,9 +298,18 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({
         reviewedHead: head,
         changedSinceReview: [],
+        approval: {
+          ...gift.approval!,
+          permission: approveWhenSettled ? 'after_review' : 'ask',
+          onSubmit: approveWhenSettled,
+          waitsOn: event === 'approve' ? 'approved' : started.length > 0 ? 'concerns' : 'author',
+        },
+        reminder: { ...gift.reminder!, on: remindEarly, onSubmit: remindEarly },
         overall: null,
         proposedReview: null,
-        comments: gift.comments.filter(({ state }) => state === 'proposed'),
+        comments: gift.comments.filter(
+          ({ id, state }) => state === 'proposed' && !dropped.includes(id),
+        ),
         concerns: [
           ...gift.concerns!,
           ...started.map(

@@ -725,7 +725,18 @@ describe('TerminalView side column', () => {
     });
 
     it('leaves the submit menu of a review open while the focus is on its text', async () => {
-      const { list } = await setupBeside(<SubmitBar view={reviewView()} />);
+      const none = () => {};
+      const { list } = await setupBeside(
+        <SubmitBar
+          agent="Claude"
+          view={reviewView()}
+          writing
+          onWrite={none}
+          onNext={none}
+          onSent={none}
+          onOpenConcerns={none}
+        />,
+      );
       await userEvent.click(screen.getByRole('button', { name: 'Submit review…' }));
       const text = screen.getByRole('region', { name: 'Overall comment to send' });
       act(() => text.focus());

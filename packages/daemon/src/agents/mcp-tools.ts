@@ -38,6 +38,7 @@ import {
   unexcused,
 } from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
+import type { AssessmentInput } from '../review-sessions/review-follower.ts';
 import type { ThemeProposals } from '../themes/theme-proposals.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 import { pathInRepository } from '../fs/folders.ts';
@@ -73,6 +74,8 @@ export interface McpToolsOptions {
     readId: string,
     body: string,
   ) => Promise<string>;
+  /** Runs `assess_review`, and answers the agent. */
+  assessReview?: (sessionId: string, input: AssessmentInput) => Promise<string>;
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -113,16 +116,41 @@ function familyOf(
   };
 }
 
+/** The first of `entries` in progress, else the first that waits for the owner. */
+function currentOf<T extends { state: PhaseState }>(entries: T[] = []): T | undefined {
+  return (
+    entries.find((entry) => entry.state === 'doing') ??
+    entries.find((entry) => entry.state === 'waiting')
+  );
+}
+
+/** The titles of the phase and the step that a session works on, each left out without one. */
+function progressFields(store: Store, session: SessionRecord) {
+  const phase = currentOf(store.getStatus(session.id)?.phases);
+  const step = currentOf(phase?.items);
+  return {
+    ...(phase ? { current_phase: phase.title } : {}),
+    ...(step ? { current_step: step.title } : {}),
+  };
+}
+
 /**
  * The `parent` and `children` fields of read_status, each left out when empty, so that an
- * agent finds the sessions that send_to_session reaches.
+ * agent finds the sessions that send_to_session reaches, and sees how far its children are.
  */
 function familyFields(store: Store, session: SessionRecord) {
   const { parent, children } = familyOf(store, session);
   const brief = ({ id, title, state }: SessionRecord) => ({ id, title, state });
   return {
     ...(parent ? { parent: brief(parent) } : {}),
-    ...(children.length > 0 ? { children: children.map(brief) } : {}),
+    ...(children.length > 0
+      ? {
+          children: children.map((child) => ({
+            ...brief(child),
+            ...progressFields(store, child),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -172,6 +200,7 @@ export class McpTools {
   private readonly pullRequestStates: NonNullable<McpToolsOptions['pullRequestStates']>;
   private readonly storeProposals: McpToolsOptions['storeProposals'];
   private readonly updateDiscussed: McpToolsOptions['updateDiscussed'];
+  private readonly assessReview: McpToolsOptions['assessReview'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
   /** Null until the first question. If CI blocks Stop, the agent can repeat that question and its options. */
@@ -189,6 +218,7 @@ export class McpTools {
     this.pullRequestStates = options.pullRequestStates ?? (async () => new Map());
     this.storeProposals = options.storeProposals;
     this.updateDiscussed = options.updateDiscussed;
+    this.assessReview = options.assessReview;
   }
 
   private canReport(session: SessionRecord): boolean {
@@ -571,6 +601,8 @@ export class McpTools {
         return this.readProject(session);
       case 'propose_plan_change':
         return this.proposePlanChange(session, args);
+      case 'read_explanations':
+        return this.readExplanations(session, args);
       case 'explain_changes':
         return this.explainChanges(session, args);
       case 'link_tests':
@@ -599,6 +631,10 @@ export class McpTools {
           throw new RpcError('This tool works only in a review session.', 'invalid');
         return this.updateDiscussed(session.id, comment_id, text_id, body);
       }
+      case 'assess_review':
+        if (!this.assessReview)
+          throw new RpcError('This tool works only in a review session.', 'invalid');
+        return this.assessReview(session.id, args as z.infer<typeof toolSchemas.assess_review>);
       case 'resolve_owner_question':
         return this.resolveOwnerQuestion(session, args);
       case 'ask_owner':
@@ -819,6 +855,24 @@ export class McpTools {
     const projectId = this.visibleProject(session);
     if (projectId === null) throw new RpcError('This session is not in a project.', 'invalid');
     return projectId;
+  }
+
+  private async readExplanations(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.read_explanations>,
+  ): Promise<string> {
+    const root = await this.changes.rootOf(session, args.root);
+    const explanations = this.store.explanationsOf(session.id, root);
+    if (explanations.length === 0)
+      return `No explanation yet for ${root}. explain_changes writes the first one.`;
+    const changes: z.infer<typeof toolSchemas.explain_changes>['changes'] = explanations.map(
+      ({ title, summary, files }) => ({
+        title,
+        summary,
+        files: files.map(({ path, readOrder, note }) => ({ path, read_order: readOrder, note })),
+      }),
+    );
+    return JSON.stringify({ root, changes }, null, 2);
   }
 
   private async explainChanges(

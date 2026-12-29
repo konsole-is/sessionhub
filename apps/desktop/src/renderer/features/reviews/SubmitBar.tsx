@@ -1,5 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { ReviewEntry } from '@sessionhub/protocol';
+import { use, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { RpcError, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
@@ -11,8 +10,20 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural } from '../../components/format.ts';
 import { menuStep } from '../../components/menuKeys.ts';
 import { Markdown } from '../overview/Markdown.tsx';
-import { afterSubmit, isCurrent, overallOf, sendable, toDecide } from './review.ts';
+import { InTour } from '../tour/in-tour.ts';
+import {
+  afterSubmit,
+  droppedCount,
+  isCurrent,
+  isUnsent,
+  overallOf,
+  sendable,
+  suggestedOverall,
+  undecided,
+} from './review.ts';
+import { StaleReview } from './StaleReview.tsx';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
+import changes from '../changes/Changes.module.css';
 import styles from './SubmitBar.module.css';
 
 const verdicts: Array<{ event: ReviewEvent; label: string; hint: string }> = [
@@ -29,24 +40,39 @@ const outdatedMessage =
   'The review changed: new commits or a new text arrived. Look at it, then submit again.';
 const pendingMessage =
   'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
+const idle = 'You have no review in progress.';
 const emptyHint = 'Write an overall comment or a line comment first.';
 
-/** What the next Submit sends, in words, and Submit, which asks for the verdict. */
+/**
+ * The foot of Changes. While the owner writes a review, it says what the next Submit sends, and
+ * holds Submit, which asks for the verdict. Else it leads to the review in progress.
+ */
 export function SubmitBar({
   view,
-  onReview,
+  agent,
+  writing,
+  onWrite,
+  onNext,
   onSent,
+  onOpenConcerns,
 }: {
   view: ReviewView;
-  /** Opens the review in progress. Absent where it shows already. */
-  onReview?: (() => void) | undefined;
-  /** Called after a Submit with the entry that shows what went out. */
-  onSent?: ((entry: ReviewEntry) => void) | undefined;
+  /** The name of the agent, as the texts show it. */
+  agent: string;
+  writing: boolean;
+  /** Shows the review in progress. */
+  onWrite: () => void;
+  /** Opens the next suggestion without a decision. */
+  onNext: () => void;
+  onSent: () => void;
+  onOpenConcerns: () => void;
 }) {
   const queryClient = useQueryClient();
+  // A stop of the tour shows one tab.
+  const inTour = use(InTour);
   const submit = useAction();
   const [open, setOpen] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState<'nothing' | 'replies' | 'comments'>('nothing');
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -67,22 +93,29 @@ export function SubmitBar({
   }, [open]);
 
   const pr = view.pullRequest;
+  // On their own pull request the owner cannot approve, and an older daemon sends no approval.
+  const canApprove = !!view.approval && !pr.isOwn;
+  const approves = useChoice(view.approval?.onSubmit, view.approval?.permission);
+  const canRemind = !!view.reminder && !pr.isOwn;
+  const reminds = useChoice(view.reminder?.onSubmit, view.reminder?.on);
   const ended = pr.state === 'merged' || pr.state === 'closed';
   const overall = overallOf(view);
   // A verdict on another diff is not a suggestion for this one.
-  const verdictOf = [view.proposedReview, overall].find((text) => text && isCurrent(view, text));
+  const verdictOf = [view.proposedReview, overall ?? suggestedOverall(view)].find(
+    (text) => text && isCurrent(view, text),
+  );
   const suggested = verdictOf?.event ?? null;
   const unsaved = useHasUnsaved(view.sessionId);
   const held = useSubmitHeld(view.sessionId);
   // After a failed read, the view can hold a text that the owner replaced or sent.
   const stale = useReview(view.sessionId, false).isError;
-  const reread = useAction();
   const blocked = submit.busy || unsaved || held || stale;
   const comments = sendable(view);
   const replies = comments.filter((comment) => comment.replyTo !== null).length;
-  const waiting = toDecide(view).length;
+  const waiting = undecided(view).length;
+  const dropped = droppedCount(view);
   const parts = [
-    ...(overall ? ['the overall comment'] : []),
+    ...(overall ? ['your overall comment'] : []),
     ...(comments.length > replies ? [plural(comments.length - replies, 'line comment')] : []),
     ...(replies > 0 ? [plural(replies, 'reply', 'replies')] : []),
   ];
@@ -107,12 +140,10 @@ export function SubmitBar({
   const queryKey = keys.review(view.sessionId);
   const send = (event: ReviewEvent) => {
     close();
-    setSent(false);
-    let result: { reviewId?: string | null } = {};
     void submit
       .run(async () => {
         try {
-          result = await request('reviews.submit', {
+          await request('reviews.submit', {
             sessionId: view.sessionId,
             event,
             body: overall?.body ?? '',
@@ -121,6 +152,11 @@ export function SubmitBar({
             overall: view.overall?.body ?? null,
             proposal: view.proposedReview?.body ?? null,
             comments: comments.map(({ id, body }) => ({ id, body })),
+            undecided: view.comments
+              .filter((comment) => comment.state === 'proposed')
+              .map(({ id }) => id),
+            ...(canApprove ? { approveWhenSettled: approves.on } : {}),
+            ...(canRemind ? { remindEarly: reminds.on } : {}),
           });
         } catch (failure) {
           if (!(failure instanceof RpcError) || failure.code !== 'outdated') throw failure;
@@ -133,14 +169,46 @@ export function SubmitBar({
         void queryClient.invalidateQueries({ queryKey });
       })
       .then((ok) => {
-        setSent(ok);
-        const { reviewId } = result;
-        // An older daemon gives no id. Without the bar, the owner went to another entry.
-        if (!ok || reviewId === undefined || !root.current) return;
-        onSent?.(reviewId === null ? { kind: 'others' } : { kind: 'sent', id: reviewId });
+        if (!ok) return;
+        approves.set(null);
+        reminds.set(null);
+        setSent(comments.length > replies ? 'comments' : 'replies');
+        onSent();
       });
   };
 
+  const all = sentence(parts);
+  const decide = waiting > 0 && (
+    <span className={styles.warn}> {plural(waiting, 'suggestion')} to decide.</span>
+  );
+  if (!writing)
+    return (
+      <footer
+        className={styles.bar}
+        aria-label="Your review"
+        role="group"
+        data-part
+        data-tour="review-submit"
+      >
+        <p className={styles.words} role="status">
+          {sent !== 'nothing' && 'Your review is on GitHub. '}
+          {sent === 'comments' && `Its comments are now concerns that wait for ${pr.author}. `}
+          {all ? `Your new review, not sent: ${all}.` : sent === 'nothing' && !waiting && idle}
+          {decide}
+        </p>
+        {sent === 'comments' && !inTour && (
+          <Button onClick={onOpenConcerns}>See your concerns</Button>
+        )}
+        <Button
+          onClick={() => {
+            setSent('nothing');
+            onWrite();
+          }}
+        >
+          {isUnsent(view) ? 'Continue your review' : 'Write a review'}
+        </Button>
+      </footer>
+    );
   return (
     <footer
       className={styles.bar}
@@ -153,42 +221,25 @@ export function SubmitBar({
         <p role="status">
           {submit.busy
             ? 'Sending your review to GitHub…'
-            : parts.length > 0
-              ? `Ready to send: ${sentence(parts)}.`
-              : sent
-                ? 'Your review is on GitHub.'
-                : 'Nothing to send yet.'}
-          {waiting > 0 && !submit.busy && (
-            <span className={styles.warn}>
-              {' '}
-              {plural(waiting, 'suggestion')} to decide. Submit leaves{' '}
-              {waiting === 1 ? 'it' : 'them'} out.
-            </span>
-          )}
+            : all
+              ? `Will be sent: ${all}.`
+              : 'Nothing to send yet.'}
+          {!submit.busy && decide}
         </p>
         {ended && <p>This pull request is {pr.state}. You cannot submit a review.</p>}
         {view.pendingReview && !submit.error && <p className={styles.warn}>{pendingMessage}</p>}
-        {held && <p className={styles.warn}>Submit waits until every suggestion is accepted.</p>}
+        {held && (
+          <p className={styles.warn}>Submit waits until every suggestion is in your review.</p>
+        )}
         {unsaved && (
           <p className={styles.warn}>
             You have a text that is not saved. Save it or cancel it, then submit.
           </p>
         )}
-        {stale && (
-          <p className={styles.warn}>
-            The app could not read the review again, so it can show old texts.{' '}
-            <Button
-              size="sm"
-              aria-disabled={reread.busy}
-              onClick={() => void reread.run(() => queryClient.refetchQueries({ queryKey }))}
-            >
-              Read it again
-            </Button>
-          </p>
-        )}
+        {stale && <StaleReview sessionId={view.sessionId} />}
         <ErrorText error={submit.error} />
       </div>
-      {waiting > 0 && onReview && <Button onClick={onReview}>Go through {waiting}</Button>}
+      {waiting > 0 && <Button onClick={onNext}>Next to decide</Button>}
       <div
         ref={root}
         className={styles.submit}
@@ -229,7 +280,47 @@ export function SubmitBar({
               ) : (
                 <p>No overall comment.</p>
               )}
+              {dropped > 0 && (
+                <p className={styles.warn}>
+                  Submit {view.discards ? 'drops' : 'leaves out'} {plural(dropped, 'suggestion')}{' '}
+                  that you did not decide on.
+                </p>
+              )}
             </section>
+            {(canApprove || canRemind) && (
+              <div className={styles.choices}>
+                {canApprove && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      className={changes.checkbox}
+                      checked={approves.on}
+                      onChange={(event) => approves.set(event.target.checked)}
+                    />
+                    <span>
+                      Let {agent} approve when my concerns are settled
+                      <span className={styles.hint}>You get a notification with the reason.</span>
+                    </span>
+                  </label>
+                )}
+                {canRemind && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      className={changes.checkbox}
+                      checked={reminds.on}
+                      onChange={(event) => reminds.set(event.target.checked)}
+                    />
+                    <span>
+                      Remind {pr.author} of open concerns
+                      <span className={styles.hint}>
+                        When they request your review again too early.
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
             <div
               ref={menu}
               id={menuId}
@@ -267,6 +358,20 @@ export function SubmitBar({
       </div>
     </footer>
   );
+}
+
+/**
+ * A checkbox that starts as `start`. A later choice in Your concerns, which changes `current`,
+ * counts more than what the owner did with the checkbox. `set(null)` forgets that too.
+ */
+function useChoice(start: boolean | undefined, current: unknown) {
+  const [changed, set] = useState<boolean | null>(null);
+  const [before, setBefore] = useState(current);
+  if (before !== current) {
+    setBefore(current);
+    set(null);
+  }
+  return { on: changed ?? start ?? false, set };
 }
 
 const sentence = (parts: string[]) =>

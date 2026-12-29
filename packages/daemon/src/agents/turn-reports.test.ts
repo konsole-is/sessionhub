@@ -149,6 +149,7 @@ describe('TurnReports', () => {
     const reminder = await turns.end('s1', false);
     expect(reminder).toContain('no explanation covers: restore.go.');
     expect(reminder).toContain('explain_changes');
+    expect(reminder).toContain('read_explanations');
     expect(reminder).toContain('report_status');
   });
 
