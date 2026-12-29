@@ -106,6 +106,23 @@ describe('worktrees of archived sessions', () => {
       return { path, branch, baseCommit: gitIn(repo, 'rev-parse', 'main'), baseRef: 'main' };
     };
 
+    it('keeps the checkout until Archive can identify a live terminal after a failed PID read', async () => {
+      const created = sessionWorktree('retry0aa');
+      const session = await daemon.sessions.create({ cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const terminal = daemon.sessions.agentTerminal(session.id)!;
+      const pid = vi.spyOn(daemon.host, 'pid').mockReturnValue(null);
+      try {
+        await expect(daemon.sessions.archive(session.id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(daemon.host.isAlive(terminal.id)).toBe(true);
+        expect(existsSync(join(created.path, '.git'))).toBe(true);
+      } finally {
+        pid.mockRestore();
+      }
+      await daemon.sessions.archive(session.id, 'archive');
+      expect(existsSync(created.path)).toBe(false);
+    });
+
     it('removes the unused worktree of the session and of its descendant, and logs it', async () => {
       const parentWorktree = sessionWorktree('parent0a');
       const childWorktree = sessionWorktree('child0b0');

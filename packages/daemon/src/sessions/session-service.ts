@@ -1475,6 +1475,7 @@ export class SessionService {
 
   private async detectWrappedGemini(sessionIds: Iterable<string>) {
     const jobs = [];
+    let identified = true;
     for (const id of sessionIds) {
       if (this.store.value(geminiKey(id)) === 'active') continue;
       const terminal = this.agentTerminal(id);
@@ -1482,10 +1483,10 @@ export class SessionService {
       this.observeForeground(terminal.id);
       const pid = this.host.pid(terminal.id);
       if (pid) jobs.push({ terminal, pid });
+      else if (this.host.isAlive(terminal.id)) identified = false;
     }
-    if (!jobs.length) return true;
+    if (!jobs.length) return identified;
     const snapshot = await this.readProcesses(true);
-    let identified = true;
     for (const { terminal, pid } of jobs) {
       const rows = this.terminalRows(terminal, pid, snapshot);
       const { blocked } = this.checkGeminiJob(terminal.sessionId, rows, pid);
