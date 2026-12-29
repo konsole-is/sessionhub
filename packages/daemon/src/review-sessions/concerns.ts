@@ -42,6 +42,9 @@ export interface ConcernMark {
 /** The marks of a review, by the id of the concern. */
 export type ConcernMarks = Record<string, ConcernMark>;
 
+/** Names a decision of the owner on the concern `id`. */
+export const markKey = (id: string, { at }: ConcernMark) => `${id}@${at}`;
+
 /** The mark for `thread` as it is now, at the changes `code` of the pull request. */
 export const markOf = (
   thread: HostReviewThread,

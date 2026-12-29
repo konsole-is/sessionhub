@@ -90,6 +90,12 @@ export function withPoint(following: Following, point: Point): Following {
   };
 }
 
+/** `following` without the assessment of the point `id`. */
+export function unassessed(following: Following, id: string): Following {
+  const { [id]: _, ...concerns } = following.concerns;
+  return { ...following, concerns };
+}
+
 /** Names a change that the owner made to a point. */
 export const pointKey = ({ id, changedAt }: Point) => `${id}@${changedAt}`;
 

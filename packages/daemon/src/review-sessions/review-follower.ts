@@ -22,7 +22,7 @@ import {
   attentionOf,
   commentsForOwner,
 } from './attention.ts';
-import { concernsOf, concernThreads } from './concerns.ts';
+import { concernsOf, concernThreads, markKey } from './concerns.ts';
 import {
   ASSESS_MS,
   authorComments,
@@ -303,19 +303,25 @@ export class ReviewFollower {
         );
       const toldState = ({ id, thread }: OpenConcern): ThreadState =>
         thread ? (heard.threads[id] ?? NO_ANSWER) : { replies: heard.comments, resolved: false };
+      // The agent did not know what the owner did with a concern after the message.
+      const isChangedSince = ({ id, point }: OpenConcern) => {
+        const mark = review.concernMarks[id];
+        return (
+          (point && point.changedAt !== null && !heard.points?.includes(pointKey(point))) ||
+          (mark && heard.marks && !heard.marks.includes(markKey(id, mark)))
+        );
+      };
+      const current = open.filter((concern) => !isChangedSince(concern));
       // The next message tells the agent of a concern that changed since this one.
-      const missing = open.filter((concern) => {
-        const { id, point, state } = concern;
-        const isNew =
-          point && point.changedAt !== null && !(heard.points ?? []).includes(pointKey(point));
-        return !decisions.has(id) && !isNew && sameState(toldState(concern), state);
-      });
+      const missing = current.filter(
+        (concern) => !decisions.has(concern.id) && sameState(toldState(concern), concern.state),
+      );
       if (missing.length > 0)
         throw new RpcError(
           `Give a decision for each open concern. These have none: ${missing.map(({ id, place }) => `${id} (${place})`).join(', ')}.`,
           'invalid',
         );
-      const decided = open.filter(({ id }) => decisions.has(id));
+      const decided = current.filter(({ id }) => decisions.has(id));
       const unsettled = decided.filter(({ id }) => decisions.get(id)!.decision !== 'settled');
       if (input.outcome === 'approve' && unsettled.length > 0)
         throw new RpcError(
