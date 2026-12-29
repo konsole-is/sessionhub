@@ -34,7 +34,7 @@ function status(patch: Partial<PullRequestStatus>): PullRequestStatus {
  */
 function setup(
   options: {
-    geminiUsesFolder?: (folder: string) => Promise<boolean>;
+    checkGeminiUse?: (folder: string) => Promise<() => boolean>;
     graphql?: (query: string) => Promise<unknown>;
     folders?: (worktree: string) => string[];
   } = {},
@@ -58,7 +58,7 @@ function setup(
     config: () => config,
     hosts: new HostRegistry([new GithubHost(graphql)]),
     env: process.env,
-    geminiUsesFolder: options.geminiUsesFolder ?? (async () => false),
+    checkGeminiUse: options.checkGeminiUse ?? (async () => () => false),
     pollPullRequests,
     dropDone,
     processFolders: async () => options.folders?.(worktree) ?? [],
@@ -382,10 +382,37 @@ describe('WorktreeService.list', () => {
 });
 
 describe('WorktreeService.remove', () => {
+  it('keeps a commit made during the final Gemini check', async () => {
+    let checks = 0;
+    const { worktree, service, session, trackPr, pushCommit, git } = setup({
+      checkGeminiUse: async (folder) => {
+        if (++checks === 2) git(folder, 'commit', '--allow-empty', '-m', 'local work');
+        return () => false;
+      },
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    await expect(service.remove(session(), worktree)).rejects.toThrow(/changed/);
+    expect(git(worktree, 'log', '-1', '--format=%s')).toBe('local work');
+  });
+
+  it('keeps a worktree when a process enters during the final Gemini check', async () => {
+    let checks = 0;
+    const { worktree, service, session, trackPr, pushCommit } = setup({
+      checkGeminiUse: async () => {
+        checks++;
+        return () => false;
+      },
+      folders: (folder) => (checks === 2 ? [folder] : []),
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    await expect(service.remove(session(), worktree)).rejects.toThrow(/program uses it/);
+    expect(existsSync(worktree)).toBe(true);
+  });
+
   it('rechecks Gemini sessions that claim a folder during the final pull request lookup', async () => {
     let claimed: string | undefined;
     const { worktree, service, session, trackPr, pushCommit } = setup({
-      geminiUsesFolder: async (folder) => folder === claimed,
+      checkGeminiUse: async (folder) => () => folder === claimed,
     });
     const head = pushCommit();
     trackPr({ state: 'merged', headRefOid: head });
@@ -441,6 +468,30 @@ describe('WorktreeService.remove', () => {
     expect(git(dir, 'branch', '--list', 'feat/a')).toBe('');
     expect(queries[0]).toContain('qualifiedName: "refs/heads/feat/a"');
     expect(queries[1]).toContain('deleteRef(input: { refId: "REF1" })');
+  });
+
+  it('keeps both branches if the local branch moves as Git removes the folder', async () => {
+    const { dir, git, worktree, pushCommit, trackPr, service, session, graphql } = setup();
+    const head = pushCommit();
+    trackPr({ state: 'merged', headRefOid: head });
+    const next = git(dir, 'commit-tree', 'feat/a^{tree}', '-p', head, '-m', 'local work');
+    const run = gitCommands.git;
+    const removal = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      const output = await run(cwd, args, ...rest);
+      if (args[0] === 'worktree' && args[1] === 'remove')
+        git(dir, 'update-ref', 'refs/heads/feat/a', next, head);
+      return output;
+    });
+    try {
+      expect(await service.remove(session(), worktree)).toMatchObject({
+        remoteDeleted: false,
+        message: 'Git kept the local branch feat/a.',
+      });
+      expect(git(dir, 'rev-parse', 'feat/a')).toBe(next);
+      expect(graphql).not.toHaveBeenCalled();
+    } finally {
+      removal.mockRestore();
+    }
   });
 
   it('keeps the remote branch when it has commits that the pull request does not', async () => {
