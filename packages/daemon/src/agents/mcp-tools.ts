@@ -25,6 +25,7 @@ import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { toBriefing, toBriefingArgs } from '../review-sessions/briefing.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
+import { hearsOfMerges } from '../review/takes-input.ts';
 import { proposeComments, type ProposalRow } from '../review-sessions/proposals.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { linkPhases } from '../projects/step-links.ts';
@@ -53,6 +54,8 @@ export interface McpToolsOptions {
   themes: Pick<ThemeProposals, 'read' | 'propose'>;
   /** Drops the "done" choice that the turn of the session recorded. */
   dropDone?: (sessionId: string) => void;
+  /** Whether sessionhub reads pull requests, so that it can find a merge. */
+  readsPullRequests?: () => boolean;
   /**
    * The states that the code hosts give now for the unmerged pull requests of the session, by URL.
    * The check of "done" uses the stored state of a pull request without an entry.
@@ -197,6 +200,7 @@ export class McpTools {
   private readonly projects: ProjectService;
   private readonly themes: McpToolsOptions['themes'];
   private readonly dropDone: (sessionId: string) => void;
+  private readonly readsPullRequests: () => boolean;
   private readonly pullRequestStates: NonNullable<McpToolsOptions['pullRequestStates']>;
   private readonly storeProposals: McpToolsOptions['storeProposals'];
   private readonly updateDiscussed: McpToolsOptions['updateDiscussed'];
@@ -215,6 +219,7 @@ export class McpTools {
     this.projects = options.projects;
     this.themes = options.themes;
     this.dropDone = options.dropDone ?? (() => {});
+    this.readsPullRequests = options.readsPullRequests ?? (() => true);
     this.pullRequestStates = options.pullRequestStates ?? (async () => new Map());
     this.storeProposals = options.storeProposals;
     this.updateDiscussed = options.updateDiscussed;
@@ -293,7 +298,11 @@ export class McpTools {
       }`;
     }
     if (args.waiting_for === 'external')
-      return `When the turn ends, the session waits on ${waitingOn} until your next turn.`;
+      return `When the turn ends, the session waits on ${waitingOn} until your next turn.${
+        this.readsPullRequests() && hearsOfMerges(this.store, this.sessions, session)
+          ? ''
+          : ' sessionhub cannot tell this session when a pull request merges. If you wait for a merge and nothing else wakes you up, call end_turn again with "answer" and ask the owner to tell you.'
+      }`;
     return 'When the turn ends, the session is idle.';
   }
 

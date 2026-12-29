@@ -392,6 +392,35 @@ describe('CiSender', () => {
     expect(typed().match(/acme\/widgets #5 was merged\./g)).toHaveLength(1);
   });
 
+  it('tells a session to keep waiting for the merge of its other pull request', async () => {
+    const { store, sender, settle, typed } = await setup([5, 6]);
+    await settle({ 5: ciRead(passing), 6: ciRead(passing) });
+    store.updateSession('A', { state: 'waiting', attention: 'your merge of #5 and #6' });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED'), 6: ciRead(passing) });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+    expect(typed()).toContain(
+      'If you still wait for other work, such as the merge of another pull request, end the turn with end_turn, waiting_for "external", again.',
+    );
+  });
+
+  it('says that a merge can settle the question that the owner still has to answer', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    store.updateSession('A', {
+      state: 'needs_you',
+      attention: 'Have you merged #5?',
+      attentionKind: 'question',
+    });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    await vi.waitFor(() => expect(typed()).toContain('was merged.'), 3000);
+    const news = typed().slice(typed().indexOf('[sessionhub] acme/widgets #5'));
+    expect(news).toContain('"Have you merged #5?" The news above can settle it');
+    expect(news).not.toContain('This message is not the answer.');
+  });
+
   it('keeps a merge until the working agent can take input', async () => {
     const { store, sender, settle, typed } = await setup();
     await settle({ 5: ciRead(passing) });

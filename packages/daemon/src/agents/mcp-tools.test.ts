@@ -42,7 +42,7 @@ import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schema
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
 function setup(
-  options: Pick<McpToolsOptions, 'pullRequestStates' | 'assessReview'> = {},
+  options: Pick<McpToolsOptions, 'pullRequestStates' | 'assessReview' | 'readsPullRequests'> = {},
   stateDir?: string,
 ) {
   const store = memoryStore();
@@ -226,6 +226,32 @@ describe('McpTools.call', () => {
       await expect(tools.call(caller, 'end_turn', args)).rejects.toMatchObject({
         code: 'invalid',
       });
+  });
+
+  describe('a wait on a merge', () => {
+    const wait = { waiting_for: 'external', waiting_on: 'your merge of #120' };
+    const warning = 'cannot tell this session when a pull request merges';
+
+    it('is accepted as it is when sessionhub tells the session of a merge', async () => {
+      const { store, sessions, tools } = setup();
+      store.insertSession(sessionRecord({ id: 'a' }));
+      vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+      expect(await tools.call(caller, 'end_turn', wait)).not.toContain(warning);
+    });
+
+    it('warns a session that started outside sessionhub', async () => {
+      const { store, sessions, tools } = setup();
+      store.insertSession(sessionRecord({ id: 'a', outside: true }));
+      vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+      expect(await tools.call(caller, 'end_turn', wait)).toContain(warning);
+    });
+
+    it('warns while sessionhub does not read pull requests', async () => {
+      const { store, sessions, tools } = setup({ readsPullRequests: () => false });
+      store.insertSession(sessionRecord({ id: 'a' }));
+      vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+      expect(await tools.call(caller, 'end_turn', wait)).toContain(warning);
+    });
   });
 
   it('refuses an unknown tool', async () => {
@@ -1176,6 +1202,13 @@ it('tells agents to leave a session idle after questions or exploration alone', 
 it('tells a child to ask the owner itself and to message its parent only when that matters', () => {
   for (const guidance of [SKILL_MARKDOWN, serverInstructions, toolDescriptions.send_to_session])
     expect(guidance).toContain(CHILD_REPORT_RULE);
+});
+
+it('tells an agent to wait for the merge of the owner and not to ask about it', () => {
+  for (const guidance of [SKILL_MARKDOWN, toolDescriptions.end_turn]) {
+    expect(guidance).toContain('never ask the owner if it merged');
+    expect(guidance).not.toMatch(/owner must\s+merge it[^.]*ask/);
+  }
 });
 
 describe('guidance on CI', () => {
@@ -2221,6 +2254,20 @@ describe('end_turn done', () => {
     await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('must merge');
     await tools.call(caller, 'end_turn', { waiting_for: 'answer', question: 'Merge the PR?' });
     expect(tools.canPairWithQuestion('a')).toBe(false);
+  });
+
+  it.each([
+    ['open', true],
+    ['closed', false],
+  ] as const)('offers a wait for the merge of a PR in state %s: %s', async (state, offered) => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const { url, status } = openPr(state, 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', status);
+    const refused = tools.call(caller, 'end_turn', report);
+    const message = (await refused.catch((error: Error) => error.message)) as string;
+    expect(message.includes('use waiting_for "external"')).toBe(offered);
   });
 
   it('refuses done while a pull request of the session is open or a draft', async () => {
