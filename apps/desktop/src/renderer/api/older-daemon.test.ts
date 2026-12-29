@@ -107,6 +107,16 @@ describe('configFromOlderDaemon', () => {
     expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
   });
 
+  it('gives missing settings for after a review their defaults, and keeps the rest', () => {
+    const { reviews } = defaultConfig();
+    const follow = { instructions: 'Ask me about each change.' };
+    const read = (sent: Partial<Config['reviews']['follow']>) =>
+      configFromOlderDaemon({ ...defaultConfig(), reviews: { ...reviews, follow: sent } }).reviews
+        .follow;
+    expect(read(follow)).toEqual({ ...reviews.follow, ...follow });
+    expect(read({ ...follow, approve: false })).toMatchObject({ approve: false });
+  });
+
   it('gives Review alerts without the CI results settings their defaults', () => {
     const {
       ciResults: _results,

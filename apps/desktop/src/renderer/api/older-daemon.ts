@@ -68,7 +68,8 @@ type OlderKeys =
   | 'startInstructions'
   | 'follow'
   | 'waitingBots';
-type OlderReviews = Omit<Reviews, OlderKeys> & Partial<Pick<Reviews, OlderKeys>>;
+type OlderReviews = Omit<Reviews, OlderKeys> &
+  Partial<Omit<Pick<Reviews, OlderKeys>, 'follow'>> & { follow?: Partial<Reviews['follow']> };
 
 /**
  * A configuration with the Review alerts and agent instructions of this release, also from a

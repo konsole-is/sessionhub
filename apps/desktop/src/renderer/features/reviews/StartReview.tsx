@@ -10,6 +10,7 @@ import {
 import type { ReviewCandidate, ReviewRepository } from '@sessionhub/protocol';
 import {
   useConfig,
+  useFeature,
   useReviewPullRequests,
   useReviewRepositories,
   type ReviewSource,
@@ -86,7 +87,9 @@ export function StartReview({
   const [approves, setApproves] = useState<boolean | null>(null);
 
   const config = useConfig().data;
-  const approveWithoutReview = approves ?? config?.reviews.follow.approveWithoutReview ?? false;
+  const canApprove = useFeature('review-approval');
+  const approveWithoutReview =
+    canApprove && (approves ?? config?.reviews.follow.approveWithoutReview ?? false);
   const source = sourceOf(choice, query);
   const repositories = useReviewRepositories();
   const settled = useSettled(query, LINK_SETTLE_MS);
@@ -257,7 +260,7 @@ export function StartReview({
           <ErrorText error={incomplete ? `Some pull requests are missing. ${incomplete}` : null} />
         </div>
       )}
-      {source && config && (
+      {source && config && canApprove && (
         // The field keeps the focus, so that Enter still starts the review.
         <label className={styles.approves} onMouseDown={(event) => event.preventDefault()}>
           <input

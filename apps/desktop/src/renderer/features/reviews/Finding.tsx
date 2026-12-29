@@ -1,10 +1,13 @@
 import type { Message, ReviewConcern, ReviewReplyTarget, ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
+import { useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { adviceName, isUnsent, linesText } from './review.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
+import { StaleReview } from './StaleReview.tsx';
+import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import styles from './Concerns.module.css';
 
 /** What the agent found about `concern`, as a message in the private chat about it. */
@@ -82,15 +85,20 @@ export function Advice({
   onWrite: () => void;
 }) {
   const action = useAction();
+  const unsaved = useHasUnsaved(view.sessionId);
+  const held = useSubmitHeld(view.sessionId);
+  // After a failed read, the view can show a review that changed.
+  const stale = useReview(view.sessionId, false).isError;
   if (!view.advice) return null;
   const { outcome, reason } = view.advice;
   const { sessionId, head, base } = view;
   const canApprove = outcome === 'approve' || outcome === 'ask_owner';
+  const blocked = action.busy || held || stale;
   return (
     <section className={styles.advice} aria-label={adviceName[outcome]} data-part>
       <b>{adviceName[outcome]}</b>
       <p className={styles.wrap}>{reason}</p>
-      {outcome !== 'review_again' && isUnsent(view) ? (
+      {outcome !== 'review_again' && (unsaved || isUnsent(view)) ? (
         <div className={styles.adviceActions}>
           <Button size="sm" onClick={onWrite}>
             Continue your review
@@ -102,9 +110,9 @@ export function Advice({
             <Button
               size="sm"
               variant="primary"
-              aria-disabled={action.busy}
+              aria-disabled={blocked}
               onClick={() => {
-                if (action.busy) return;
+                if (blocked) return;
                 void action.run(() =>
                   request('reviews.submit', {
                     sessionId,
@@ -123,6 +131,7 @@ export function Advice({
           </div>
         )
       )}
+      {canApprove && stale && <StaleReview sessionId={sessionId} />}
       <ErrorText error={action.error} />
     </section>
   );

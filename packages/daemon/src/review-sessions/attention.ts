@@ -89,7 +89,7 @@ export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | n
       return { outcome: 'finish_review', reason: finishReason(review, moment.unsent), at };
     if (wait === 'failed')
       return { outcome, reason: `sessionhub could not approve it: ${refused!.error}`, at };
-    if (wait !== 'permission') return null;
+    if (wait !== 'permission' && wait !== 'review') return null;
   } else if (
     isMoved &&
     !asks &&
