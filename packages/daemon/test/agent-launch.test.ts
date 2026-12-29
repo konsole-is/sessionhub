@@ -996,6 +996,7 @@ describe('starting agents and typing to them', () => {
       it.each([
         ['listing', 'offline'],
         ['listing', 'process'],
+        ['listing', 'edit'],
         ['manual', 'offline'],
         ['manual', 'process'],
         ['automatic', 'offline'],
@@ -1018,6 +1019,7 @@ describe('starting agents and typing to them', () => {
                 ++checks === (mode === 'manual' ? 2 : 1)
               ) {
                 if (change === 'offline') rmSync(join(home, 'status'));
+                else if (change === 'edit') writeFileSync(join(dir, 'draft'), 'keep');
                 else entered = dir;
               }
               return tryGit(dir, args, ...rest);
@@ -1029,7 +1031,9 @@ describe('starting agents and typing to them', () => {
           if (mode === 'listing') {
             const { list } = await archivedWorktree();
             conversation();
-            expect(await list()).toMatchObject([{ state: 'in_use' }]);
+            expect(await list()).toMatchObject([
+              { state: change === 'edit' ? 'unsaved' : 'in_use' },
+            ]);
           } else if (mode === 'manual') {
             const { path, remove } = await archivedWorktree();
             conversation();

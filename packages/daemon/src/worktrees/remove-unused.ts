@@ -62,11 +62,21 @@ export async function deleteBranchAt(
   const worktrees = await worktreeList(cwd, env);
   if (!worktrees || worktrees.some((tree) => tree.branch === `refs/heads/${branch}`)) return false;
   const ref = `refs/heads/${branch}`;
-  // A rebase or bisect detaches HEAD. Git still reserves the original branch.
-  for (const tree of worktrees) {
-    if (tree.branch) continue;
-    const dir = await tryGit(tree.path, ['rev-parse', '--absolute-git-dir'], env);
-    if (!dir) return false;
+  // A rebase or bisect reserves the original branch even if HEAD switches to another.
+  const common = await tryGit(
+    cwd,
+    ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+    env,
+  );
+  if (!common) return false;
+  const dirs = [common];
+  if (worktrees.length > 1) {
+    const root = join(common, 'worktrees');
+    const names = await readdir(root).catch(() => null);
+    if (!names) return false;
+    for (const name of names) dirs.push(join(root, name));
+  }
+  for (const dir of dirs) {
     for (const name of [
       'BISECT_START',
       'rebase-merge/head-name',

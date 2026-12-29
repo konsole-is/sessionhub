@@ -322,13 +322,6 @@ export class WorktreeService {
       return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
       return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
-    // A review session pushes no work, so only its uncommitted files count as unsaved.
-    const unsaved = review
-      ? await uncommittedWork(worktree.path)
-      : await this.unsavedWork(worktree, pr);
-    if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
-    if (worktree.locked)
-      return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
     if (gemini.connected) {
       if ((await holdsWorktree(worktree.path)) !== false)
         return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
@@ -343,6 +336,15 @@ export class WorktreeService {
       }
       if (!(await gemini.connected()) || gemini.inUse())
         return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
+    }
+    // A review session pushes no work, so only its uncommitted files count as unsaved.
+    const unsaved = review
+      ? await uncommittedWork(worktree.path)
+      : await this.unsavedWork(worktree, pr);
+    if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
+    if (worktree.locked)
+      return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
+    if (gemini.connected) {
       const current = (await linkedWorktrees(main))?.worktrees.find(
         (tree) => tree.path === worktree.path,
       );
