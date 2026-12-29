@@ -56,6 +56,8 @@ The Changes tab of sessionhub can show which changed lines the tests run. An age
 
 The tests in `packages/daemon/test` that call `useDaemon()` from `daemon-suite.ts` start a real daemon on a temporary socket, with a fake agent (`test/fixtures/fake-agent.mjs`) in a real PTY, and drive it over the socket. The tests of one file run one after the other, and different files run at the same time. So put a new test in the file of its topic, and start a new file for a new topic. The renderer tests run in jsdom with Testing Library.
 
+The tests take much longer on Windows, so CI divides them over three Windows machines. Each machine runs one part, such as `make test SHARD=1/3`. Vitest divides the tests by file and never splits a file, so one slow file can hold up its whole part.
+
 ### End-to-end tests
 
 The end-to-end tests run a whole flow across processes, at two levels. Neither starts a real agent, and neither touches your own daemon, configuration or running app.
