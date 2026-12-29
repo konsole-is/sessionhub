@@ -34,6 +34,17 @@ it('lists profile programs in execution order through prefixes and nested shells
   ]);
 });
 
+it('keeps pipeline stages together across shells and separates later commands', () => {
+  const commands = profileCommands("claude |& tee log; sh -c 'codex | cat; bash'")!;
+  const groups = commands.map(({ pipeline }) => pipeline);
+  expect(groups[0]).toBeDefined();
+  expect(groups[1]).toBe(groups[0]);
+  expect(groups[2]).toBeDefined();
+  expect(groups[2]).not.toBe(groups[0]);
+  expect(groups[3]).toBe(groups[2]);
+  expect(groups[4]).toBeUndefined();
+});
+
 it('keeps profile commands inside groups and quoted shell scripts in order', () => {
   expect(profileCommands("if true; then (cd repo && sh -c 'claude; exec cat'); fi")).toEqual([
     { program: 'true', args: [] },

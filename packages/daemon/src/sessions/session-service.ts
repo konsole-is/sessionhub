@@ -305,18 +305,18 @@ function otherProfileCommand(
   if (!commands) return undefined;
   if (commands.length < 2) return false;
   const checks = new Set<string>();
-  const programs = commands.flatMap(({ program, args }) => {
+  const programs = commands.filter(({ program, args }) => {
     if (hasCheckOption(program, args)) {
       checks.add(program);
-      return [];
+      return false;
     }
     if (
       !program ||
       (program === 'nvm' && args[0] === 'use') ||
       (isAgyExecutableName(program) && (isAgyCheck(args, 0) || !isAgyCommand(command)))
     )
-      return [];
-    return [program];
+      return false;
+    return true;
   });
   const setup = [
     'cd',
@@ -342,12 +342,16 @@ function otherProfileCommand(
     'mkdir',
     'sleep',
   ];
-  const targets = programs.filter((name) => name === agent || !setup.includes(name));
-  const target = targets[0];
+  const targets = programs.filter(({ program }) => program === agent || !setup.includes(program));
   const live = names.flatMap((name) => (name ? [programName(name)] : []));
-  if (live.some((name) => target !== name && targets.includes(name))) return true;
+  const first = targets[0];
+  const target = first && live.includes(first.program) ? first : undefined;
+  for (const { program, pipeline } of targets) {
+    if (program === target?.program || !live.includes(program)) continue;
+    if (!pipeline || pipeline !== target?.pipeline) return true;
+  }
   if (
-    (!target || !live.includes(target) || checks.has(target)) &&
+    (!target || checks.has(target.program)) &&
     live.some((name) => checks.has(name)) &&
     (!job ||
       [...job.members.values()].some(
@@ -355,8 +359,11 @@ function otherProfileCommand(
       ))
   )
     return true;
-  if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
-  if (live.some((name) => programs.includes(name))) return true;
+  if (target)
+    return targets.some((other) => other !== target && other.program === target.program)
+      ? undefined
+      : false;
+  if (programs.some(({ program }) => live.includes(program))) return true;
   if (live.length === 1 && shellProgram.test(live[0]!)) return true;
   return targets.length > 1 ? undefined : false;
 }

@@ -726,6 +726,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
   );
 
   it.each([
+    ['claude | tee output.log', 'cat'],
     ['claude', 'cat'],
     ['run-agent', 'cat'],
     ['claude', 'codex'],
@@ -742,6 +743,29 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       ]);
       expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
       expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each(['saved prompt', 'typed feedback'])(
+    'delivers %s to a direct client with a concurrent pipeline stage',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = 'claude | tee output.log';
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'claude' },
+        { pid: 21, ppid: 10, pgid: 20, tpgid: 20, name: 'tee' },
+      ]);
+      const sent =
+        kind === 'saved prompt'
+          ? await sessionService.sendPrompt('A', 'Review', true)
+          : await sessionService.deliverToAgent('A', 'Review', {
+              label: { from: 'sessionhub', purpose: 'test' },
+            });
+      expect(sent).toBe(true);
+      expect(host.written.map(([, data]) => data)).toEqual(['Review', '\r']);
     },
   );
 
@@ -2201,6 +2225,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['aider; env bash -i', 'bash', false],
     ['command aider; bash -i', 'bash', false],
     ['aider; "$SHELL" -i', 'bash', false],
+    ['claude | tee output.log', 'tee', false],
     ["aider; sh -c 'exec tee output.log'", 'tee', false],
     ["aider; sh -c 'exec codex'", 'codex', false],
     ["env NO_COLOR=1 sh -c 'aider; exec bash -i'", 'bash', false],

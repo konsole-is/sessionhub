@@ -1485,21 +1485,30 @@ function compoundCommands(command: string, shell: string) {
 
 /** Lists nested profile commands without lookups. Undefined for eval or unresolved functions. */
 export function profileCommands(command: string) {
-  const commands: { program: string; args: string[] }[] = [];
-  const frame = (calls: ShellCall[], functions = new Map<string, ShellGroup | null>()) => ({
+  const commands: { program: string; args: string[]; pipeline?: number }[] = [];
+  let pipelineId = 0;
+  const frame = (
+    calls: ShellCall[],
+    functions = new Map<string, ShellGroup | null>(),
+    pipeline?: number,
+  ) => ({
+    pipeline,
     calls: calls.values(),
     functions,
   });
   const stack = [frame(compoundCommands(command, 'bash'))];
   let expansions = 0;
   while (stack.length) {
-    const { calls, functions } = stack.at(-1)!;
+    const current = stack.at(-1)!;
+    const { calls, functions } = current;
     const next = calls.next();
     if (next.done) {
       stack.pop();
       continue;
     }
     const parsed = next.value;
+    const pipeline = current.pipeline ?? (parsed.pipeline ? ++pipelineId : undefined);
+    current.pipeline = parsed.separator === '|' || parsed.separator === '|&' ? pipeline : undefined;
     if (parsed.group?.name) {
       if (!parsed.pipeline)
         functions.set(parsed.group.name, parsed.conditional ? null : parsed.group);
@@ -1512,7 +1521,7 @@ export function profileCommands(command: string) {
     const group = parsed.group ?? body;
     if (group) {
       const isolated = group.subshell || parsed.pipeline;
-      stack.push(frame(group.calls, isolated ? new Map(functions) : functions));
+      stack.push(frame(group.calls, isolated ? new Map(functions) : functions, pipeline));
       continue;
     }
     const first = parsed.spans[0];
@@ -1530,8 +1539,8 @@ export function profileCommands(command: string) {
       }
     }
     const script = commandShells.has(program) && shellScript(program, args, 0)?.script;
-    if (script) stack.push(frame(compoundCommands(script, program)));
-    else commands.push(profile);
+    if (script) stack.push(frame(compoundCommands(script, program), undefined, pipeline));
+    else commands.push(pipeline ? { ...profile, pipeline } : profile);
   }
   return commands;
 }
