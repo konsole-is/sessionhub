@@ -573,6 +573,41 @@ describe('WorktreeService.remove', () => {
     },
   );
 
+  it.each(['a merged branch', 'an archived review'])(
+    'keeps a hidden untracked draft saved during the final Gemini check of %s',
+    async (source) => {
+      let checks = 0;
+      const { git, worktree, pushCommit, trackPr, store, service, session } = setup({
+        checkGeminiUse: async (folder) => {
+          if (++checks === 2) writeFileSync(join(folder, 'draft'), 'keep');
+          return () => false;
+        },
+      });
+      git(worktree, 'config', 'status.showUntrackedFiles', 'no');
+      if (source === 'an archived review') {
+        store.insertReview(reviewRecord({ sessionId: 's', number: 171 }));
+        store.updateSession('s', { state: 'archived' });
+      } else trackPr({ state: 'merged', headRefOid: pushCommit() });
+      await expect(service.remove(session(), worktree)).rejects.toThrow(/uncommitted file/);
+      expect(existsSync(join(worktree, 'draft'))).toBe(true);
+    },
+  );
+
+  it('keeps a worktree if Git cannot read its files after the final Gemini check', async () => {
+    const { worktree, pushCommit, trackPr, service, session } = setup();
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    const status = vi
+      .spyOn(gitCommands, 'uncommittedFilesOrFail')
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('status failed'));
+    try {
+      await expect(service.remove(session(), worktree)).rejects.toThrow(/could not check/);
+      expect(existsSync(worktree)).toBe(true);
+    } finally {
+      status.mockRestore();
+    }
+  });
+
   it('keeps the remote branch when it has commits that the pull request does not', async () => {
     const queries: string[] = [];
     const { worktree, pushCommit, trackPr, service, session } = setup({

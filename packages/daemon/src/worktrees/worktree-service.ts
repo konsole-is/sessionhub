@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Config, PullRequestStatus, Worktree, WorktreeRemoval } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { fillTemplate } from '../config.ts';
-import { git, repoRoot, tryGit, uncommittedFiles } from '../git/git.ts';
+import { git, repoRoot, tryGit, uncommittedFilesOrFail } from '../git/git.ts';
 import {
   queryKey,
   type BranchQuery,
@@ -133,11 +133,9 @@ export class WorktreeService {
           throw new RpcError(NESTED_CHECKOUT, 'invalid');
       }
     }
-    if (pr && pr.headRefOid !== worktree.head && !this.reviewOf(entry)) {
-      const unsaved = await this.unsavedWork(worktree, pr);
-      if (unsaved)
-        throw new RpcError(`${described.name} is not safe to remove: ${unsaved}`, 'invalid');
-    }
+    const unsaved = await this.unsavedWork(entry, pr);
+    if (unsaved)
+      throw new RpcError(`${described.name} is not safe to remove: ${unsaved}`, 'invalid');
     const current = (await linkedWorktrees(main))?.worktrees.find(
       (tree) => tree.path === worktree.path,
     );
@@ -337,10 +335,7 @@ export class WorktreeService {
       if (!(await gemini.connected()) || gemini.inUse())
         return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     }
-    // A review session pushes no work, so only its uncommitted files count as unsaved.
-    const unsaved = review
-      ? await uncommittedWork(worktree.path)
-      : await this.unsavedWork(worktree, pr);
+    const unsaved = await this.unsavedWork(entry, pr);
     if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
     if (worktree.locked)
       return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
@@ -372,14 +367,15 @@ export class WorktreeService {
     };
   }
 
-  /** Why the worktree holds work that is nowhere else, or null when it holds none. */
-  private async unsavedWork(
-    worktree: LinkedWorktree,
-    pr: FoundPullRequest | null,
-  ): Promise<string | null> {
-    const uncommitted = await uncommittedWork(worktree.path);
-    if (uncommitted) return uncommitted;
-    if (!worktree.head) return null;
+  /** A reason to keep the checkout, or null if Git found no unsaved work. */
+  private async unsavedWork(entry: Claimed, pr: FoundPullRequest | null): Promise<string | null> {
+    const { worktree } = entry;
+    const files = await uncommittedFilesOrFail(worktree.path).catch(() => null);
+    if (!files) return 'Git could not check for uncommitted files.';
+    if (files.length)
+      return `${files.length} uncommitted ${files.length === 1 ? 'file' : 'files'}.`;
+    // A review session pushes no work, so only its uncommitted files count as unsaved.
+    if (this.reviewOf(entry) || !worktree.head) return null;
     if (pr?.headRefOid && pr.headRefOid === worktree.head) return null;
     let count: number;
     try {
@@ -576,10 +572,4 @@ async function pushRemoteOf(path: string, branch: string): Promise<string> {
   } catch {
     return 'origin';
   }
-}
-
-/** A note that says how many files of the worktree at `path` are uncommitted, or null for none. */
-async function uncommittedWork(path: string): Promise<string | null> {
-  const files = (await uncommittedFiles(path)).length;
-  return files > 0 ? `${files} uncommitted ${files === 1 ? 'file' : 'files'}.` : null;
 }
