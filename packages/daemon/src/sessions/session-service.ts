@@ -263,7 +263,10 @@ export function publicSession(record: SessionRecord): Session {
 
 /** Options of a session start that only the daemon gives, not a client. */
 export interface InternalCreateOptions {
-  /** Caller of spawn_sibling_session. With no parent the start counts against its original tree. */
+  /**
+   * Caller of spawn_independent_session. The new session has no parent, so do not set
+   * `parentId` with it. The start counts against the original tree of the caller.
+   */
   siblingOf?: string;
   copyWarnings?: string[];
   /** The commit at which the new session worktree starts, in place of the default branch. */
@@ -645,10 +648,9 @@ export class SessionService {
       await wait;
       this.startDeadline.signal.throwIfAborted();
     }
-    const invalidSibling = siblingOf && this.siblingRefusal(siblingOf, params);
-    if (invalidSibling) throw invalidSibling;
+    if (siblingOf) this.requireLiveCaller(siblingOf);
     if (parentId) this.checkParent(parentId);
-    const origin = siblingOf && !parentId ? this.independentOrigin(siblingOf) : null;
+    const origin = siblingOf ? this.independentOrigin(siblingOf) : null;
     const key = origin ? this.checkIndependentStart(origin) : parentId;
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
@@ -733,8 +735,8 @@ export class SessionService {
                 : !existsSync(placed.cwd)
                   ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
                   : null;
-          const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
-          if (error) throw error;
+          if (refusal) throw refusal;
+          if (siblingOf) this.requireLiveCaller(siblingOf);
           this.rejectReservedWorktree(realPathOrSame(placed.cwd), id);
           if (siblingOf) identity = siblingIdentity(placed.cwd, worktrees);
           if (!unchanged())
@@ -755,7 +757,7 @@ export class SessionService {
             if (marker && (siblingOf || path === placed.createdWorktree?.path))
               checks.push(() => marker.read() === marked);
             if (siblingOf) {
-              this.checkSiblingWorktree(path, marked, processes, parentId ? null : siblingOf);
+              this.checkSiblingWorktree(path, marked, processes, siblingOf);
               admitted.push({ path, marked });
             }
             if (path === linked && holders.length === 0 && marker)
@@ -848,15 +850,9 @@ export class SessionService {
       const now = this.get(record.id);
       const sibling = this.startingSiblings.get(record.id);
       const projectId = params.projectId ?? null;
-      // Archiving a parent with "keep" leaves even an unlaunched sibling in starting.
       const mayStart = () => {
         if (!this.mayLaunch(record.id)) return false;
         if (!sibling) return unchanged();
-        if (
-          parentId &&
-          (!this.mayLaunch(parentId) || this.store.projectOfSession(parentId) !== projectId)
-        )
-          return false;
         return (
           sibling.unchanged() &&
           this.store.projectOfSession(record.id) === projectId &&
@@ -865,7 +861,8 @@ export class SessionService {
       };
       const cancelled = async () => {
         if (siblingOf && this.mayLaunch(record.id)) await this.archive(record.id, 'archive');
-        if (siblingOf) throw new RpcError('The sibling launch was cancelled.', 'invalid');
+        if (siblingOf)
+          throw new RpcError('The launch of the independent session was cancelled.', 'invalid');
         if (record.createdWorktree && this.mayLaunch(record.id) && !unchanged()) {
           this.endPendingLaunch(record.id);
           await this.archive(record.id, 'archive');
@@ -1026,19 +1023,10 @@ export class SessionService {
     return root.independentOrigin ?? root.id;
   }
 
-  // A session can stop or change projects while Git prepares the new worktree.
-  private siblingRefusal(callerId: string, params: CreateSessionParams): RpcError | null {
+  // The caller can stop while Git prepares the new worktree.
+  private requireLiveCaller(callerId: string): void {
     if (!this.mayLaunch(callerId))
-      return new RpcError('The calling session has stopped.', 'invalid');
-    if (!params.parentId) return null;
-    if (!this.mayLaunch(params.parentId))
-      return new RpcError('No live parent. Use root only for independent work.', 'invalid');
-    if (this.get(params.parentId).projectId !== (params.projectId ?? null))
-      return new RpcError(
-        'The parent changed projects. Check read_status and try again.',
-        'invalid',
-      );
-    return null;
+      throw new RpcError('The calling session has stopped.', 'invalid');
   }
 
   /**

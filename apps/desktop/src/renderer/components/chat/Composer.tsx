@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { Button } from '../Button.tsx';
 import { Icon } from '../Icon.tsx';
 import { DraftSpeech } from '../../features/speech/DraftSpeech.tsx';
 import styles from './Chat.module.css';
@@ -24,6 +25,8 @@ interface ComposerProps {
    * message shows nothing here, for a parent that shows the error itself.
    */
   onSend: (text: string) => Promise<unknown> | void;
+  /** A second way to send the text, with a button of its own. `onSend` says how it ends. */
+  otherSend?: { label: string; title?: string; onSend: (text: string) => Promise<unknown> | void };
   /** Lets an empty message be sent, for a review comment of a code host that speaks for itself. */
   allowEmpty?: boolean;
   /** False while the text cannot go out, for a parent that says why. */
@@ -53,6 +56,7 @@ export function Composer({
   hint = 'Enter to send, Shift + Enter for newline',
   onDictating,
   onSend,
+  otherSend,
   allowEmpty = false,
   sendable = true,
   preserveWhitespace = false,
@@ -88,13 +92,13 @@ export function Composer({
   );
   const canSend = sendable && !dictating && !sending && (allowEmpty || text.trim().length > 0);
 
-  const send = async () => {
+  const send = async (perform = onSend) => {
     if (!canSend) return;
     setSending(true);
     setError(null);
     try {
       const sent = text;
-      await onSend(preserveWhitespace ? sent : sent.trim());
+      await perform(preserveWhitespace ? sent : sent.trim());
       if (field.current && latest.current === sent) {
         setText('');
         onSent?.();
@@ -169,6 +173,17 @@ export function Composer({
           </span>
         ) : (
           <span>{hint}</span>
+        )}
+        {otherSend && (
+          <Button
+            variant="ghost"
+            size="sm"
+            title={otherSend.title}
+            aria-disabled={!canSend}
+            onClick={() => void send(otherSend.onSend)}
+          >
+            {otherSend.label}
+          </Button>
         )}
         {secondaryAction}
       </div>

@@ -122,6 +122,18 @@
   padding: var(--space-3) var(--space-5);
 }
 
+.described {
+  padding: var(--space-4) var(--space-4) 0;
+}
+
+.described + article {
+  padding-top: 0;
+}
+
+.lineless {
+  padding: 0 0 var(--space-3);
+}
+
 .lineless[hidden],
 .lost[hidden] {
   display: none;

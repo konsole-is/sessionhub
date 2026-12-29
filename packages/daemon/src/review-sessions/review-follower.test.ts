@@ -358,7 +358,9 @@ describe('following a pull request after the review of the owner', manyGitComman
       await poll([thread('T_1', [q, a])]);
       await poll([thread('T_1', [q, a, comment('more', 'owner', 'Also in the test.')])]);
       await assess({ concerns: [decide('T_1')] });
-      expect((await view()).concerns).toEqual([{ id: 'T_1', kind: 'thread', group: 'waiting' }]);
+      expect((await view()).concerns).toEqual([
+        { id: 'T_1', kind: 'thread', group: 'waiting', checking: true },
+      ]);
     });
 
     it('is gone after the next review of the owner', async () => {
@@ -489,6 +491,49 @@ describe('following a pull request after the review of the owner', manyGitComman
       });
       await assess({ concerns: [decide(id)] });
       expect((await view()).concerns).toMatchObject([{ id, group: 'waiting' }]);
+    });
+
+    it('is settled by a reply of the owner that settles it', async () => {
+      const { id } = await withPoint();
+      await world.env.client.request('reviews.reply', {
+        sessionId: world.session.id,
+        target: { kind: 'point', id },
+        body: 'It can stay as it is.',
+        settle: true,
+      });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'settled', settledBy: 'you' }]);
+    });
+
+    it('is settled by the agent after the owner accepted it in a reply', async () => {
+      const { first, id } = await withPoint();
+      await world.env.client.request('reviews.reply', {
+        sessionId: world.session.id,
+        target: { kind: 'point', id },
+        body: 'It can stay as it is.',
+      });
+      const { id: replyId, body } = (await view()).host!.comments.at(-1)!;
+      await poll([], withComments(first, comment(replyId, 'owner', body)));
+      expect(sends().at(-1)).toContain(`The owner replied about the concern ${id}.`);
+      expect(sends().at(-1)).toContain('It can stay as it is.');
+      await assess({ concerns: [decide(id)] });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'settled', settledBy: 'agent' }]);
+    });
+
+    it('gets another decision after the owner answered it with a comment on the host', async () => {
+      const { first, id } = await withPoint();
+      await poll([], withComments(first, comment('IC_2', world.author, 'Is a cache fine?')));
+      const asks = { decision: 'ask_owner', note: 'A cache.', author_asks: true } as const;
+      await assess({ concerns: [decide(id, { ...asks, suggested_reply: 'Yes.' })] });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'needs_you' }]);
+      const all = [first, comment('IC_2', world.author, 'Is a cache fine?')];
+      await poll([], withComments(...all, comment('IC_3', 'owner', 'No, use the queue.')));
+      expect(sends().at(-1)).toContain('No, use the queue.');
+      const comments = [{ id: 'IC_3', points: [] }];
+      await expect(assess({ comments })).rejects.toThrow(id);
+      await assess({ comments, concerns: [decide(id, { decision: 'waiting' })] });
+      const [point] = (await view()).concerns!;
+      expect(point).toMatchObject({ id, group: 'waiting' });
+      expect(point).not.toHaveProperty('suggestedReply');
     });
 
     it('needs a decision for its point after each comment of the author, which names what answers it', async () => {
@@ -1168,6 +1213,102 @@ describe('following a pull request after the review of the owner', manyGitComman
         world.env.daemon.store.getSession(world.session.id)!,
       ]);
       expect([shown!.state, shown!.attention]).toEqual(['needs_you', '1 concern needs you']);
+    });
+
+    it.each(['the app', 'GitHub'])(
+      'does not come for a reply of the owner from %s, which the agent hears of',
+      async (from) => {
+        const threads = await answered();
+        await assess({ concerns: [decide('T_1', { decision: 'ask_owner', note: 'It differs.' })] });
+        await view();
+        expect(world.alerts).toHaveLength(1);
+        const body = 'This is fine for me.';
+        if (from === 'the app')
+          await world.env.client.request('reviews.reply', {
+            sessionId: world.session.id,
+            target: { kind: 'thread', threadId: 'T_1' },
+            body,
+          });
+        const posted = record().hostThreads[0]!.comments[2];
+        const reply = comment(posted?.id ?? 'r', 'owner', body);
+        const replied = [thread('T_1', [...threads[0]!.comments.nodes, reply])];
+        const { concerns } = await poll(replied);
+        expect(concerns).toMatchObject([{ id: 'T_1', group: 'waiting', checking: true }]);
+        expect(sends()).toHaveLength(2);
+        expect(sends()[1]).toContain('The owner replied in the thread T_1 on changed.txt:2.');
+        expect(sends()[1]).toContain(body);
+        await assess({ concerns: [decide('T_1')], outcome: 'approve' });
+        await poll(replied);
+        expect((await view()).concerns).toMatchObject([
+          { id: 'T_1', group: 'settled', settledBy: 'agent' },
+        ]);
+        expect(sends()).toHaveLength(2);
+        expect(world.alerts.slice(1)).toMatchObject([
+          { title: expect.stringMatching(/: Ready to approve$/) },
+        ]);
+      },
+    );
+
+    it('tells the agent nothing of an older reply when the owner reopens the concern', async () => {
+      const both = [
+        thread('T_1', [asked()]),
+        thread('T_2', [comment('q2', 'owner', 'Rename it.')]),
+      ];
+      await poll(both);
+      const push = { headRefOid: world.push({ 'other.txt': 'one\n' }) };
+      setFollowing({ headAt: 0 });
+      await poll(both, push);
+      setFollowing({ headAt: 0 });
+      await poll(both, push);
+      const waiting = { decision: 'waiting' } as const;
+      await assess({ concerns: [decide('T_1', waiting), decide('T_2', waiting)] });
+      const count = sends().length;
+      const { client } = world.env;
+      const sessionId = world.session.id;
+      const target = { kind: 'thread', threadId: 'T_1' } as const;
+      await client.request('reviews.reply', { sessionId, target, body: 'Fine.', settle: true });
+      const posted = record().hostThreads[0]!.comments[1]!;
+      const replied = [thread('T_1', [asked(), comment(posted.id, 'owner', 'Fine.')]), both[1]!];
+      await poll(replied, push);
+      await client.request('reviews.settle', { sessionId, id: 'T_1', settled: false });
+      await poll(replied, push);
+      expect((await view()).concerns).toMatchObject([{ group: 'waiting' }, { group: 'waiting' }]);
+      expect(sends()).toHaveLength(count);
+    });
+
+    it('tells nothing of an older reply either when the concern opens while the agent works', async () => {
+      const second = comment('q2', 'owner', 'Rename it.');
+      const both = [thread('T_1', [asked()]), thread('T_2', [second])];
+      await poll(both);
+      both[1] = thread('T_2', [second, comment('a2', world.author, 'Renamed.')]);
+      await poll(both);
+      const count = sends().length;
+      const { client } = world.env;
+      const sessionId = world.session.id;
+      const target = { kind: 'thread', threadId: 'T_1' } as const;
+      await client.request('reviews.reply', { sessionId, target, body: 'Fine.', settle: true });
+      const posted = record().hostThreads[0]!.comments[1]!;
+      both[0] = thread('T_1', [asked(), comment(posted.id, 'owner', 'Fine.')]);
+      await poll(both);
+      await client.request('reviews.settle', { sessionId, id: 'T_1', settled: false });
+      await poll(both);
+      expect(await assess({ concerns: [decide('T_2')] })).toBe('Recorded the assessment.');
+      await poll(both);
+      expect(count).toBe(1);
+      expect(sends()).toHaveLength(count);
+    });
+
+    it('does not come for a reply that asks for more, also in a resolved thread', async () => {
+      const [q, a] = [asked(), comment('a', world.author, 'Done.')];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a], world.author)]);
+      await assess({ concerns: [decide('T_1', { decision: 'ask_owner', note: 'It differs.' })] });
+      const more = [thread('T_1', [q, a, comment('r', 'owner', 'Add a test.')], world.author)];
+      await poll(more);
+      await assess({ concerns: [decide('T_1', { decision: 'waiting', note: 'No test yet.' })] });
+      await poll(more);
+      expect((await view()).concerns).toMatchObject([{ group: 'waiting', note: 'No test yet.' }]);
+      expect(world.alerts).toHaveLength(1);
     });
 
     it('leaves the decision with the owner when the author deletes the answer', async () => {
