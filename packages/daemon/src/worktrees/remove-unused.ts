@@ -5,6 +5,7 @@ import type { CreatedWorktree } from '@sessionhub/protocol';
 import { tryGit, withoutRepoFilters } from '../git/git.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 import { isWithin, realPathOrSame } from '../fs/folders.ts';
+import { readRegularFile } from '../fs/regular-file.ts';
 
 /**
  * Removes the worktree and branch only at the base commit on the original branch, with
@@ -61,6 +62,25 @@ export async function deleteBranchAt(
   const worktrees = await worktreeList(cwd, env);
   if (!worktrees || worktrees.some((tree) => tree.branch === `refs/heads/${branch}`)) return false;
   const ref = `refs/heads/${branch}`;
+  // A rebase or bisect detaches HEAD. Git still reserves the original branch.
+  for (const tree of worktrees) {
+    if (tree.branch) continue;
+    const dir = await tryGit(tree.path, ['rev-parse', '--absolute-git-dir'], env);
+    if (!dir) return false;
+    for (const name of [
+      'BISECT_START',
+      'rebase-merge/head-name',
+      'rebase-apply/head-name',
+      'rebase-merge/update-refs',
+    ]) {
+      const path = join(dir, name);
+      if (!existsSync(path)) continue;
+      const file = readRegularFile(path, 256 * 1024);
+      if (!file || file.truncated) return false;
+      const lines = file.bytes.toString('utf8').split(/\r?\n/);
+      if (lines.includes(ref) || (name === 'BISECT_START' && lines.includes(branch))) return false;
+    }
+  }
   // `git branch -d` would compare with HEAD of the main checkout, which a base from a fresh
   // fetch is often ahead of. Deleting with the expected old value needs no such check.
   return (await tryGit(cwd, ['update-ref', '--no-deref', '-d', ref, commit])) !== null;

@@ -1794,7 +1794,9 @@ export class SessionService {
     // A worktree can belong to several sessions. Wait for all stops before removing it.
     const owners = new Set(archived);
     const sessions = this.store.listSessions();
-    const stopped = sessions.filter((session) => owners.has(session.id));
+    const stopped = sessions.filter(
+      ({ id }) => owners.has(id) && !starting.has(id) && !this.store.value(pendingLaunchKey(id)),
+    );
     for (const { id, state, createdWorktree } of sessions) {
       if (owners.has(id) || state !== 'archived' || !createdWorktree) continue;
       const folder = realPathOrSame(createdWorktree.path);

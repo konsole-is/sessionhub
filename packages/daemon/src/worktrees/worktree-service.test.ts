@@ -550,6 +550,27 @@ describe('WorktreeService.remove', () => {
     }
   });
 
+  it.each(['rebase', 'bisect'])(
+    'keeps both branches during a %s in another worktree',
+    async (operation) => {
+      const { dir, git, home, worktree, pushCommit, trackPr, service, session, graphql } = setup();
+      pushCommit();
+      const head = pushCommit();
+      trackPr({ state: 'merged', headRefOid: head });
+      const other = join(home, 'other');
+      git(dir, 'worktree', 'add', '-q', '--force', other, 'feat/a');
+      if (operation === 'bisect') git(other, 'bisect', 'start', 'HEAD', 'HEAD~2');
+      else expect(() => git(other, 'rebase', '-x', 'false', 'HEAD~1')).toThrow();
+      expect(git(other, 'branch', '--show-current')).toBe('');
+      expect(await service.remove(session(), worktree)).toMatchObject({
+        remoteDeleted: false,
+        message: 'Git kept the local branch feat/a.',
+      });
+      expect(git(dir, 'rev-parse', 'feat/a')).toBe(head);
+      expect(graphql).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps the remote branch when it has commits that the pull request does not', async () => {
     const queries: string[] = [];
     const { worktree, pushCommit, trackPr, service, session } = setup({

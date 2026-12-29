@@ -31,7 +31,7 @@ import * as folderUse from '../src/worktrees/folders-in-use.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { writeProgram } from './fake-program.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
-import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine } from './helpers.ts';
+import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
 import { fakeClaude, waitFor, waitForAgentArgs, waitForAgentOutput } from './review-daemon.ts';
 import {
   agentChain,
@@ -1144,6 +1144,26 @@ describe('starting agents and typing to them', () => {
         conversation();
         await remove();
         expect(existsSync(path)).toBe(false);
+      });
+
+      it('keeps an archived Gemini worktree when an interrupted launch is archived later', async () => {
+        const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+        onTestFinished(() => {
+          scan.mockRestore();
+        });
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        scan.mockResolvedValueOnce([cwd]);
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(true);
+        writeFileSync(join(repo, '.git', 'info', 'exclude'), 'ignored\n');
+        writeFileSync(join(cwd, 'ignored'), 'keep');
+        daemon.store.insertSession(
+          sessionRecord({ id: 'interrupted', cwd, state: 'ended', agent: 'fake' }),
+        );
+        daemon.store.setValue('pendingSiblingLaunch:interrupted', 'cancelled');
+        await daemon.sessions.archiveEnded(['interrupted']);
+        expect(readFileSync(join(cwd, 'ignored'), 'utf8')).toBe('keep');
       });
 
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
