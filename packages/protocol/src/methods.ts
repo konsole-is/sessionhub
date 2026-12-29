@@ -505,8 +505,8 @@ export interface Methods {
   /**
    * Changes the point `id` of a comment of the owner. `remove` says that it is no concern, and
    * `restore` takes that back. `unmatch` says that the comment `commentId` does not belong to it:
-   * the agent then looks at the point again. Fails with the code `invalid` for a point that the
-   * review does not have, and for a comment that is not matched to it.
+   * the agent then looks at the point again, also at a settled one. Fails with the code `invalid`
+   * for a point that the review does not have, and for a comment that is not matched to it.
    */
   'reviews.editPoint': {
     params: {

@@ -732,6 +732,16 @@ describe('a point of a comment of the owner', () => {
     expect(key([{ ...later, editedAt: 40 }, reply], ['IC2@40'])).not.toBe(first);
   });
 
+  it('is not settled by the agent any more after an edit of the comment that answered it', () => {
+    const points = [point({ since: [{ kind: 'comment', id: 'IC2' }] })];
+    const settled = { ...found({ decision: 'settled', replies: ['IC2@'] }), points };
+    const groupOf = (...comments: HostComment[]) =>
+      concern(withPoint(settled, [request, ...comments]), false)?.group;
+    expect(groupOf(later)).toBe('settled');
+    expect(groupOf(later, comment('mona', 30))).toBe('settled');
+    expect(groupOf({ ...later, editedAt: 40 })).toBe('waiting');
+  });
+
   it('makes an event of a new, an edited and a marked comment, and of the last removed point', () => {
     const before = withPoint();
     const heard = heardOf(before);
