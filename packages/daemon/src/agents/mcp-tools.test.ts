@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -11,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   defaultConfig,
   PROJECT_CHANGED_NOTE,
@@ -2167,10 +2168,40 @@ describe('end_turn done', () => {
 
   it('checks many folders of a session and names only the dirty one', manyGitCommands, async () => {
     const { store, tools } = setup();
-    const folders = Array.from({ length: 20 }, () => repo());
+    const folders = Array.from({ length: 20 }, folder);
+    const cwd = folders[0]!;
+    const workspaces = folders.slice(1);
+    execFileSync('git', ['init', '-q', '--template='], { cwd });
+    for (const dir of workspaces) cpSync(join(cwd, '.git'), join(dir, '.git'), { recursive: true });
     writeFileSync(join(folders[13]!, 'dirty.txt'), 'x\n');
-    store.insertSession(sessionRecord({ id: 'a', cwd: folders[0]!, workspaces: folders.slice(1) }));
+    store.insertSession(sessionRecord({ id: 'a', cwd, workspaces }));
+
+    // All twenty repositories have no commits. Done still reads each HEAD and working tree.
+    const commits = vi.spyOn(tools['changes'], 'committedWork').mockResolvedValue('no-head');
+    let active = 0;
+    let peak = 0;
+    const read = gitModule.gitRecords;
+    const indexes = vi.spyOn(gitModule, 'gitRecords').mockImplementation(async (...args) => {
+      active++;
+      peak = Math.max(peak, active);
+      try {
+        return await read(...args);
+      } finally {
+        active--;
+      }
+    });
+    const status = vi.spyOn(gitModule, 'uncommittedFilesOrFail');
+    onTestFinished(() => {
+      commits.mockRestore();
+      indexes.mockRestore();
+      status.mockRestore();
+    });
     const refused = await tools.call(caller, 'end_turn', report).catch((e: Error) => e.message);
+    const expected = folders.toSorted();
+    expect(indexes.mock.calls.map(([dir]) => dir).sort()).toEqual(expected);
+    expect(peak).toBeLessThanOrEqual(8);
+    expect(status.mock.calls.map(([dir]) => dir).sort()).toEqual(expected);
+    expect(refused).toContain(`${folders[13]} has 1 uncommitted file`);
     expect(refused).toContain(`refers_to "${folders[13]}"`);
     expect(refused.match(/refers_to/g)).toHaveLength(1);
   });
