@@ -2269,7 +2269,8 @@ function agentCommand(
       if (variable === 'PATH') home = null;
       index++;
     }
-    if (/^-p*[vV]/.test(words[index + 1] ?? '')) break;
+    if (/^-p*[vV]/.test(words[index + 1] ?? ''))
+      return { matches: false, home: null, exec: false, lookupOnly: true };
   }
   return { matches: false, home: null, exec: false };
 }

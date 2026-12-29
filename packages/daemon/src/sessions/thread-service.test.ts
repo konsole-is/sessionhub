@@ -1767,6 +1767,9 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'nvm use 22 && codex',
     'command -v codex >/dev/null && codex',
     'command -v agy >/dev/null && codex',
+    'builtin command -v agy && codex',
+    'command -pv agy && codex',
+    'command -p -V agy && codex',
     'node --version && codex',
     'false && agy --server; codex',
   ])('allows the agent to start after shell setup (%s)', async (command) => {

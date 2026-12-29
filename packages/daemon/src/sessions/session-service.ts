@@ -307,10 +307,11 @@ function otherProfileCommand(command: string, names: (string | null | undefined)
     )
       return [];
     const line = words.map(shellQuote).join(' ');
-    if (codexCommand(line).matches) return ['codex'];
+    const codex = codexCommand(line);
+    if (codex.lookupOnly) return [];
+    if (codex.matches) return ['codex'];
     if (claudeCommand(line).matches) return ['claude'];
     if (executable === 'command') {
-      if (option === '-v' || option === '-V') return [];
       return [
         programName(words.slice(index + 1).find((word) => !word.startsWith('-')) ?? executable),
       ];
