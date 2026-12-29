@@ -725,6 +725,38 @@ describe('ReviewView comments', () => {
     });
   });
 
+  it('leaves the other groups unmarked while it marks one group reviewed', async () => {
+    const base = reviewView();
+    const group = base.workspace.changes[0]!;
+    bridge(
+      reviewView({
+        workspace: {
+          ...base.workspace,
+          diff: [diffFile(), diffFile({ path: 'clock.go' })],
+          changes: [
+            { ...group, files: [changeFile()] },
+            {
+              ...group,
+              id: 'clock',
+              title: 'A clock for tests',
+              files: [changeFile({ path: 'clock.go' })],
+            },
+          ],
+        },
+      }),
+      { 'files.setReviewed': () => new Promise(() => {}) },
+    );
+    show();
+    const user = userEvent.setup();
+    const box = () => screen.findByRole('checkbox', { name: 'Whole group reviewed' });
+    await user.click(await box());
+    expect(await box()).toBeChecked();
+    await user.click(screen.getByRole('button', { name: /clock\.go/ }));
+    await screen.findByText('clock.go', { selector: 'code' });
+    expect(await box()).not.toBeChecked();
+    expect(await box()).toHaveAttribute('aria-disabled', 'false');
+  });
+
   it('unticks Reviewed when the review read after the mark still says not reviewed', async () => {
     bridge(reviewView(), { 'files.setReviewed': () => null });
     show();

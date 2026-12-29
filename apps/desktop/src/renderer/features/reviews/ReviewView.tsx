@@ -913,6 +913,7 @@ export function ReviewView({
                       {located && (
                         <div className={styles.described} hidden={testLink !== null}>
                           <FileDescription
+                            key={`${located.file.path}@${view.head}`}
                             workspace={view.workspace}
                             change={located.change}
                             file={located.file}
