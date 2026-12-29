@@ -2739,7 +2739,7 @@ export class SessionService {
         data.includes('\x03') ||
         data.includes('\x04'))
     ) {
-      const group = this.host.foregroundGroup(terminalId);
+      const group = this.host.foregroundGroup(terminalId, true);
       const { name: foreground, agy } = this.observeForeground(terminalId);
       const wrapper =
         launch.job?.members.size === 1 && runsScript(launch.job.members.get(launch.job.pid)!);
@@ -2783,7 +2783,7 @@ export class SessionService {
                     otherProfileCommand(launch.command, [foreground], session.agent, true)) ||
                   (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                   !this.agentRunning(session.id) ||
-                  this.host.foregroundGroup(terminalId) !== (scanned.group ?? group) ||
+                  this.host.foregroundGroup(terminalId, true) !== (scanned.group ?? group) ||
                   this.observeForeground(terminalId).name !== foreground
                 )
                   return;
@@ -3129,6 +3129,12 @@ export class SessionService {
             job = children[0];
         } else {
           job = rows.find((row) => row.pid === shell.tpgid && !row.zombie);
+          if (!job && launch.firstKeys)
+            check.recipients = new Map(
+              rows
+                .filter((row) => row.pgid === shell.tpgid && !row.zombie)
+                .map((row) => [row.pid, row]),
+            );
         }
         if (!job) {
           if (forPrompt || (launch.firstKeys && !check.recipients)) check.blocked = null;
@@ -3183,7 +3189,7 @@ export class SessionService {
     if (!agy || this.gemini.has(id)) return { name, agy };
     const terminal = this.store.getTerminal(id);
     if (terminal) this.noteGeminiJob(terminal.sessionId);
-    const group = this.host.foregroundGroup(id);
+    const group = this.host.foregroundGroup(id, true);
     if (
       terminal &&
       this.store.value(geminiKey(terminal.sessionId)) !== 'active' &&
@@ -3227,7 +3233,8 @@ export class SessionService {
       if (prompt && !prompt.current()) return true;
       if (native) return !this.gemini.has(id) || this.gemini.blocksInput(id);
       if (this.observeForeground(id).agy) return true;
-      if (scannedGroup !== undefined && this.host.foregroundGroup(id) !== scannedGroup) return true;
+      if (scannedGroup !== undefined && this.host.foregroundGroup(id, true) !== scannedGroup)
+        return true;
       if (launch && this.geminiObservations.get(launch) !== observed) return true;
       if (ready) return false;
       return launch?.clientChanged || this.store.value(geminiKey(sessionId)) === 'active';
@@ -3325,14 +3332,14 @@ export class SessionService {
   ): Promise<boolean> {
     const terminalId = this.agentTerminal(sessionId)?.id;
     if (!terminalId) return false;
-    const originalGroup = this.host.foregroundGroup(terminalId);
+    const originalGroup = this.host.foregroundGroup(terminalId, true);
     const foreground = this.observeForeground(terminalId).name;
     const questionId =
       submit && this.gemini.has(terminalId) ? this.geminiMessages.questionId(sessionId) : undefined;
     await this.refreshAgents();
     if (this.agentTerminal(sessionId)?.id !== terminalId) return false;
     if (question && this.typing.has(terminalId)) return false;
-    const group = this.host.foregroundGroup(terminalId);
+    const group = this.host.foregroundGroup(terminalId, true);
     if (originalGroup !== null && originalGroup !== group) return false;
     const before = this.get(sessionId);
     const current = () => {
@@ -3352,7 +3359,7 @@ export class SessionService {
       return (
         group !== null &&
         (launch?.group === undefined || launch.group === group) &&
-        this.host.foregroundGroup(terminalId) === group
+        this.host.foregroundGroup(terminalId, true) === group
       );
     };
     const submitted = () => {

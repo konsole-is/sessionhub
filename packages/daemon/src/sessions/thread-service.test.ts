@@ -41,7 +41,7 @@ class FakeHost extends EventEmitter {
   }
 
   group = 20;
-  foregroundGroup(): number | null {
+  foregroundGroup(_id?: string, _fresh?: boolean): number | null {
     return this.group;
   }
 
@@ -883,6 +883,33 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([]);
   });
 
+  it.each(['message', 'text', 'Enter'])(
+    'checks the live group after a delayed process snapshot with a stale cache (%s)',
+    async (step) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const rows = await readProcesses();
+      let actual = host.group;
+      vi.spyOn(host, 'foregroundGroup').mockImplementation((_id, fresh) =>
+        fresh ? actual : host.group,
+      );
+      if (step === 'Enter') readProcesses.mockResolvedValueOnce(rows);
+      readProcesses.mockImplementationOnce(async () => {
+        actual = step === 'message' ? host.pid() : 30;
+        return rows;
+      });
+      const sent =
+        step === 'message'
+          ? sessionService.deliverToAgent('A', 'review', {
+              label: { from: 'sessionhub', purpose: 'test' },
+            })
+          : sessionService.sendPrompt('A', 'Private text', true);
+      expect(await sent).toBe(false);
+      expect(host.written).toEqual(step === 'Enter' ? [['term-A', 'Private text']] : []);
+    },
+  );
+
   it('keeps the custom client when it starts a helper before Enter', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
       [{ id: 'A' }],
@@ -1381,7 +1408,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['exec', 'Git Bash helper', 'Git Bash builtin'])(
+  it.each(['exec', 'Git Bash helper', 'Git Bash builtin', 'pipeline'])(
     'lets the owner send manual control keys after setup (%s)',
     async (setupKind) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -1393,7 +1420,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const shell = rows[0]!;
       const codex = { ...rows[1]!, name: 'codex' };
       vi.spyOn(host, 'foreground').mockReturnValue('codex');
-      if (setupKind === 'exec') {
+      if (setupKind === 'pipeline') {
+        launch.command = 'git diff | less; codex';
+        vi.spyOn(host, 'foreground').mockReturnValue(null);
+        readProcesses.mockResolvedValue([shell, { ...codex, pid: 21, name: 'less' }]);
+      } else if (setupKind === 'exec') {
         readProcesses
           .mockResolvedValueOnce([shell, { ...codex, name: 'python3' }])
           .mockResolvedValue([shell, codex]);

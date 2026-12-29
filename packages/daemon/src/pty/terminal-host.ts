@@ -341,11 +341,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return group === null ? null : group !== pid;
   }
 
-  /** Null for unreadable groups. Await refreshForeground first on macOS. */
-  foregroundGroup(id: string): number | null {
+  /** Null for unreadable groups. Pass fresh before a write to bypass the cached batch. */
+  foregroundGroup(id: string, fresh = false): number | null {
     const pid = this.pid(id);
     if (!pid || this.running.get(id)?.stateFile) return null;
-    return this.readGroups ? (this.groups.get(id) ?? null) : foregroundGroupFromProc(pid);
+    if (fresh && process.platform === 'darwin') return macProcessInfo(pid)?.tpgid ?? null;
+    return this.readGroups && !fresh ? (this.groups.get(id) ?? null) : foregroundGroupFromProc(pid);
   }
 
   /**
