@@ -2857,16 +2857,13 @@ export class SessionService {
   ): Promise<void> {
     while (this.heldKeys.get(terminalId)?.length) {
       if (!(await canWrite()) || changed()) break;
-      if (!this.dialogOpen(sessionId)) {
-        const held = this.heldKeys.get(terminalId) ?? [];
-        this.heldKeys.delete(terminalId);
-        for (const data of held) {
-          if (changed()) break;
-          this.ownerTypes(terminalId, data);
-        }
-        return;
+      if (this.dialogOpen(sessionId)) {
+        await this.nextChange();
+        continue;
       }
-      await this.nextChange();
+      const data = this.heldKeys.get(terminalId)?.shift();
+      if (data === undefined) break;
+      this.writeOwnerInput(terminalId, data, this.store.getSession(sessionId));
     }
   }
 

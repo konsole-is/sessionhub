@@ -1070,6 +1070,46 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written.map(([, data]) => data)).toEqual(['review', '\r', 'first']);
   });
 
+  it.each(['same client', 'replacement'])(
+    'keeps new input behind held keys while checking the wrapped child (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      vi.spyOn(host, 'foreground').mockReturnValue('wrapper');
+      const rows = await readProcesses();
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      readProcesses.mockImplementation(async () => {
+        if (host.written.at(-1)?.[1] === '/quit\r') {
+          started.resolve();
+          await resume.promise;
+          if (change === 'replacement')
+            return [rows[0]!, rows[1]!, { ...rows[2]!, pid: 22, name: 'cat' }];
+        }
+        return rows;
+      });
+      const sent = sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+        onSubmitted: () => {
+          sessionService.ownerTypes('term-A', '/quit\r');
+          sessionService.ownerTypes('term-A', 'private');
+        },
+      });
+      const released = sessionService['typing'].get('term-A');
+      expect(await sent).toBe(true);
+      await Promise.race([started.promise, released]);
+      sessionService.ownerTypes('term-A', ' draft');
+      const during = host.written.map(([, data]) => data);
+      resume.resolve();
+      await released;
+      const expected = ['review', '\r', '/quit\r'];
+      expect(during).toEqual(expected);
+      if (change === 'same client') expected.push('private', ' draft');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+    },
+  );
+
   it('rejects a stale message snapshot after a newer scan saw a replacement', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -2976,6 +3016,7 @@ describe('SessionService with a draft or an inbox', () => {
     sessionService.ownerTypes('term-A', 'my ');
     sessionService.ownerTypes('term-A', 'draft');
     expect(await sent).toBe(true);
+    await sessionService['typing'].get('term-A');
     expect(host.written.map(([, data]) => data)).toEqual(['one', '\r', 'my ', 'draft']);
     expect(sessionService.takesMessage('A', 'a comment')).toBe(false);
   });
