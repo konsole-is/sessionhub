@@ -16,16 +16,21 @@ function processArgs(pid: number) {
   if (argv.pop() === '') return argv;
 }
 
+/** Looks for --version or --help before -- in the arguments after the program name. */
+export function hasCheckOption(args: string[]): boolean {
+  for (const option of args) {
+    if (option === '--') break;
+    if (option === '--version' || option === '--help') return true;
+  }
+  return false;
+}
+
 /** True for a live --version or --help check. Undefined if the arguments are unreadable. */
 export function isProfileCheck(pid: number): boolean | undefined {
   try {
     const argv = processArgs(pid);
     if (!argv?.[0]) return;
-    for (const option of argv.slice(1)) {
-      if (option === '--') break;
-      if (option === '--version' || option === '--help') return true;
-    }
-    return false;
+    return hasCheckOption(argv.slice(1));
   } catch {
     return;
   }

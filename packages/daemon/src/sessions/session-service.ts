@@ -44,7 +44,12 @@ import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
 import { geminiSettings } from '../agents/gemini-status.ts';
-import { isGeminiCheck, isGitBatch, isProfileCheck } from '../agents/gemini-process.ts';
+import {
+  hasCheckOption,
+  isGeminiCheck,
+  isGitBatch,
+  isProfileCheck,
+} from '../agents/gemini-process.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
@@ -305,18 +310,14 @@ function otherProfileCommand(
     if (words[index] === 'command')
       index = words.findIndex((word, position) => position > index && !word.startsWith('-'));
     const client = codex.matches ? codex : claudeCommand(line);
+    if (client.program) index = words.indexOf(client.program);
     const executable = codex.matches
       ? 'codex'
       : client.matches
         ? 'claude'
         : programName(words[index] ?? '');
     const option = words[index + 1];
-    const single = words.length === index + 2 ? option : undefined;
-    const firstOption =
-      client.argumentsAt === undefined
-        ? single
-        : line.slice(client.argumentsAt).trim().split(' ', 1)[0];
-    if (firstOption === '--version' || firstOption === '--help') {
+    if (hasCheckOption(words.slice(index + 1))) {
       checks.add(executable);
       return [];
     }
@@ -330,6 +331,8 @@ function otherProfileCommand(
   });
   const setup = [
     'cd',
+    'pwd',
+    'which',
     'true',
     'false',
     'test',

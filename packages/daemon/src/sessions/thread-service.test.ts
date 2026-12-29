@@ -1798,7 +1798,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Next task']]);
   });
 
-  it('lets a standalone Node client receive input after its interpreter version check', async () => {
+  it.each([
+    'node --version && ./agent',
+    'node --no-warnings --version && node agent.js',
+    '/bin/pwd -P > "$HOME/agent-dir" && node agent.js',
+  ])('lets a standalone Node client receive input after setup (%s)', async (command) => {
     const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
       [{ id: 'A' }],
       [],
@@ -1806,7 +1810,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     reopen('A');
     store.updateSession('A', { agent: 'work' });
     runWrapper('A', 'node');
-    sessionService.launchOf('A')!.command = 'node --version && ./agent';
+    sessionService.launchOf('A')!.command = command;
     const child = spawn(process.execPath, ['-e', 'console.log(1);process.stdin.resume()']);
     try {
       await once(child.stdout, 'data');
@@ -1846,6 +1850,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'echo ready; codex',
     'test -f .env && codex',
     'nvm use 22 && codex',
+    'which codex && codex',
     'command -v codex >/dev/null && codex',
     'command -v agy >/dev/null && codex',
     'builtin command -v agy && codex',
@@ -1854,6 +1859,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'command agy models >/dev/null 2>&1 && codex',
     "bash -c 'agy mcp list' >/dev/null && codex",
     'command codex --version && codex',
+    'codex --no-daemon --version && codex',
     'builtin command -p -- codex --help && codex',
     'node --version && codex',
     'false && agy --server; codex',
