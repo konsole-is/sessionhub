@@ -8,6 +8,7 @@ import { useGit, useOverview, useReview, useSessions } from '../../api/queries.t
 import { ChangesView } from '../changes/ChangesView.tsx';
 import { GitView } from '../git/GitView.tsx';
 import type { GitTarget, OpenGit } from '../git/target.ts';
+import { agentLabel } from '../../components/format.ts';
 import { signalingItems, waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { waitingIn } from '../reviews/review.ts';
@@ -56,9 +57,6 @@ export const shownTabOf = (tab: Tab, review: boolean): Tab => {
   if (review) return tab === 'changes' ? 'review' : tab === 'git' ? 'reviews' : tab;
   return tab === 'review' ? 'changes' : tab === 'reviews' ? 'git' : tab;
 };
-
-/** The name of an agent as a sentence starts with it, such as `Claude` for `claude`. */
-const titleCase = (agent: string) => agent.charAt(0).toUpperCase() + agent.slice(1);
 
 interface SessionViewProps {
   session: Session;
@@ -300,7 +298,7 @@ export function SessionView({
               {reviewOpened && (
                 <ReviewView
                   sessionId={session.id}
-                  agent={titleCase(session.agent)}
+                  agent={agentLabel(session.agent)}
                   onOpenReviews={(entry) => {
                     setAskedReview(entry);
                     onTab('reviews');
@@ -315,7 +313,7 @@ export function SessionView({
               {reviewsOpened && (
                 <ReviewsView
                   sessionId={session.id}
-                  agent={titleCase(session.agent)}
+                  agent={agentLabel(session.agent)}
                   visible={visible && tab === 'reviews'}
                   asked={askedReview}
                   onAskedShown={reviewTarget?.onOpened}

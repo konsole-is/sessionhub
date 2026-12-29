@@ -31,9 +31,13 @@ const verdictTones = {
   pending: 'neutral',
 } as const;
 
-export const Verdict = ({ state }: { state: HostReview['state'] }) => (
-  <Badge tone={verdictTones[state]}>{verdictLabels[state]}</Badge>
-);
+export const Verdict = ({
+  state,
+  label = verdictLabels[state],
+}: {
+  state: HostReview['state'];
+  label?: string;
+}) => <Badge tone={verdictTones[state]}>{label}</Badge>;
 
 /** A review that the owner sent, as a row that opens to its overall comment and its concerns. */
 function SentReview({
@@ -45,9 +49,11 @@ function SentReview({
   rows: Rows;
   onOpenFile: OpenFile;
 }) {
-  const { view } = useReviewState();
+  const { view, agent } = useReviewState();
   const browser = useAction();
   const { id, url, body, state, submittedAt } = review;
+  const own = view.approval?.sent.find(({ reviewId }) => reviewId === id);
+  const verdict = own && state === 'approved' ? 'Approved for you' : verdictLabels[state];
   const concerns = concernItems(view).filter(
     ({ thread, point }) => (thread ? thread.reviewId : point.commentId) === id,
   );
@@ -58,14 +64,14 @@ function SentReview({
   ].join(' · ');
   return (
     <ReviewRow
-      label={`${verdictLabels[state]}, ${when(submittedAt)}`}
+      label={`${verdict}, ${when(submittedAt)}`}
       icon="pullRequest"
       kind="Review"
-      text={verdictLabels[state]}
+      text={verdict}
       meta={meta}
       status={
         <>
-          <Verdict state={state} /> {meta}
+          <Verdict state={state} label={verdict} /> {meta}
         </>
       }
       action={null}
@@ -84,8 +90,19 @@ function SentReview({
           </button>
         </div>
       )}
-      <section className={conversation.discussion} aria-label="Overall comment">
-        {body.trim() ? <Markdown breaks text={body} /> : <p>This review has no overall comment.</p>}
+      <section
+        className={conversation.discussion}
+        aria-label={own ? 'Why it was approved' : 'Overall comment'}
+      >
+        {own ? (
+          <p>
+            {agent}: {own.reason} <span className={styles.dim}>Only you can see this.</span>
+          </p>
+        ) : body.trim() ? (
+          <Markdown breaks text={body} />
+        ) : (
+          <p>This review has no overall comment.</p>
+        )}
       </section>
       {body.trim() && (
         <>

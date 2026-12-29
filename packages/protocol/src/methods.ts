@@ -24,6 +24,7 @@ import type {
   ReviewCandidate,
   ReviewComment,
   ReviewEvent,
+  ReviewPermission,
   ReviewRepository,
   ReviewView,
   Session,
@@ -445,8 +446,12 @@ export interface Methods {
   /**
    * Starts a review session for the pull request `number` of the main checkout `repo`, or
    * returns the live one. Fails with the code `not_cloned` when `repo` is not a main checkout.
+   * With `approveWithoutReview`, sessionhub can approve a new review when the agent finds nothing.
    */
-  'reviews.start': { params: { repo: string; number: number }; result: Session };
+  'reviews.start': {
+    params: { repo: string; number: number; approveWithoutReview?: boolean };
+    result: Session;
+  };
   /** Fails with the code `invalid` for a session that is not a review session. */
   'reviews.get': { params: { sessionId: string }; result: ReviewView };
   /**
@@ -620,6 +625,20 @@ export interface Methods {
    * proposed one, and the private discussions about them. A rejection can no longer be undone.
    */
   'reviews.discard': { params: { sessionId: string }; result: null };
+  /** Changes what sessionhub can do on the code host on its own in the review. */
+  'reviews.setPermission': {
+    params: { sessionId: string; permission: ReviewPermission };
+    result: null;
+  };
+  /**
+   * Says whether the owner types a text for the pull request that is not in sessionhub yet. It
+   * holds an automatic approval back for three minutes, so say it again while the owner types.
+   * `editor` is an id of the window: the approval waits until no window has such a text.
+   */
+  'reviews.setWriting': {
+    params: { sessionId: string; editor: string; writing: boolean };
+    result: null;
+  };
   /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
@@ -636,7 +655,8 @@ export interface Methods {
      * none. `comments` are the comments that the owner saw as ready to send. When the review has
      * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
      * `undecided` are the ids of the suggestions that the owner saw and did not decide on. They
-     * leave the review with the Submit. Each other suggestion stays.
+     * leave the review with the Submit. Each other suggestion stays. `approveWhenSettled` lets
+     * sessionhub approve later, or forbids it. Without it, the permission stays.
      */
     params: {
       sessionId: string;
@@ -648,6 +668,7 @@ export interface Methods {
       proposal?: string | null;
       comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;
       undecided?: number[];
+      approveWhenSettled?: boolean;
     };
     /**
      * `reviewId` is the id of the review on the host, or null when only replies went out: the

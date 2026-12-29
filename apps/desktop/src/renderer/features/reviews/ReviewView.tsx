@@ -855,7 +855,7 @@ export function ReviewView({
                         />
                       ) : (
                         <>
-                          <Advice view={view} />
+                          <Advice view={view} onWrite={() => setWriting(sessionId, true)} />
                           <NeedsYou
                             view={view}
                             onOpen={openHostThread}
@@ -1050,6 +1050,7 @@ export function ReviewView({
                   </div>
                   <SubmitBar
                     view={view}
+                    agent={agent}
                     writing={writing}
                     onWrite={() => setWriting(sessionId, true)}
                     onNext={() => openEntry(nextToDecide(view, entry))}

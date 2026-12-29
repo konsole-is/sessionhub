@@ -50,6 +50,7 @@ import { ChangeNotes } from './projects/change-notes.ts';
 import { ProjectService } from './projects/project-service.ts';
 import { ReviewService } from './review/review-service.ts';
 import { isReviewSession } from './review-sessions/is-review-session.ts';
+import { ReviewApprover } from './review-sessions/review-approver.ts';
 import { ReviewFollower } from './review-sessions/review-follower.ts';
 import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
@@ -141,6 +142,7 @@ export class Daemon {
   readonly reviewSessions: ReviewSessionService;
   readonly reviewFollower: ReviewFollower;
   readonly reviewPoller: ReviewPoller;
+  readonly reviewApprover: ReviewApprover;
   readonly projects: ProjectService;
   private readonly changeNotes: ChangeNotes;
   readonly worktrees: WorktreeService;
@@ -404,7 +406,7 @@ export class Daemon {
       notifier: this.notifier,
       hosts,
       repositories: () => this.launcher.repositories(),
-      startInstructions: () => config().reviews.startInstructions,
+      settings: () => config().reviews,
     });
     this.reviewFollower = new ReviewFollower({
       store: this.store,
@@ -414,6 +416,13 @@ export class Daemon {
       config,
       alert: (alert) => this.server.broadcast('session.alert', alert),
     });
+    this.reviewApprover = new ReviewApprover({
+      store: this.store,
+      notifier: this.notifier,
+      reviews: this.reviewSessions,
+      refresh: (sessionId) => this.reviewPoller.refresh(sessionId),
+      announce: (sessionId) => this.reviewFollower.announce(sessionId),
+    });
     this.reviewPoller = new ReviewPoller({
       store: this.store,
       sessions: this.sessions,
@@ -421,6 +430,7 @@ export class Daemon {
       hosts,
       reviews: this.reviewSessions,
       follower: this.reviewFollower,
+      approver: this.reviewApprover,
       config,
     });
     this.server = new SocketServer(this.handlers());
@@ -429,8 +439,10 @@ export class Daemon {
       this.server.broadcast('changed', event);
       if (this.stopping) return;
       if (event.topic === 'sessions' && this.prompts) this.alertPrompts();
-      if (event.topic === 'reviews' && event.sessionId)
+      if (event.topic === 'reviews' && event.sessionId) {
         this.reviewSessions.reviewChanged(event.sessionId);
+        void this.reviewApprover.run(event.sessionId);
+      }
     });
     this.host.on('data', (terminalId, data, start, generation) =>
       this.server.sendToAttached(terminalId, 'terminal.data', {
@@ -527,6 +539,16 @@ export class Daemon {
     }
   }
 
+  /** Makes the choice of a Submit to approve later the one that the next Submit starts with. */
+  private keepSubmitChoice(approve: boolean | undefined): void {
+    const { reviews } = this.config;
+    if (approve === undefined || approve === reviews.follow.approve) return;
+    this.setConfig({
+      ...this.config,
+      reviews: { ...reviews, follow: { ...reviews.follow, approve } },
+    });
+  }
+
   private setConfig(config: Config): Config {
     this.config = saveConfig(this.paths.config, config);
     this.launcher.invalidate();
@@ -548,7 +570,7 @@ export class Daemon {
         this.changeNotes.stop();
         this.ciSender.stop();
         this.reviews.stop();
-        const polling = this.reviewPoller.stop();
+        const polling = Promise.all([this.reviewPoller.stop(), this.reviewApprover.stop()]);
         this.sessions.beginStop();
         await this.hostedMcp.close();
         await this.sessions.settleStarts();
@@ -1090,8 +1112,13 @@ export class Daemon {
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
       'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
+      'reviews.setPermission': (params) => this.reviewSessions.setPermission(params),
+      'reviews.setWriting': (params) => this.reviewSessions.setWriting(params),
       'reviews.submit': async (params) => {
         const sent = await this.reviewSessions.submit(params);
+        this.keepSubmitChoice(params.approveWhenSettled);
+        // The owner allows it with an approval of their own.
+        if (params.event === 'approve') await this.reviewApprover.resolveForOwner(params.sessionId);
         // The app opens the sent review, with the threads that the host made of its comments.
         await this.reviewPoller.read(params.sessionId);
         return sent;

@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { ReviewConcern, ReviewReplyTarget, ThreadAbout } from '@sessionhub/protocol';
-import { request } from '../../api/bridge.ts';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ReplySides } from '../../components/chat/ReplySides.tsx';
 import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
@@ -9,11 +8,11 @@ import git from '../git/Git.module.css';
 import { useRestartHint } from '../restart/hint.ts';
 import { discuss, DiscussionMessages } from './Discussion.tsx';
 import { findingMessage, SuggestedReply } from './Finding.tsx';
+import { PostComposer } from './PostComposer.tsx';
 import { discussionOf } from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import styles from './Concerns.module.css';
 
-export const PUBLIC_HINT = 'Everyone on the pull request can see this. It goes out at once.';
 const POINT_HINT =
   'GitHub has no thread for a comment on the whole pull request, so this goes out as a new comment that quotes you.';
 
@@ -86,17 +85,14 @@ export function Answer({
         />
       </div>
       <div className={git.chatBody} hidden={side !== 'public'}>
-        <Composer
+        <PostComposer
+          target={target}
           active={side === 'public'}
           value={text}
           onChange={setText}
           placeholder="Reply on GitHub"
-          sendLabel="Post"
-          hint={target.kind === 'point' ? POINT_HINT : PUBLIC_HINT}
-          onSend={(body) => {
-            onPost?.();
-            return request('reviews.reply', { sessionId: view.sessionId, target, body });
-          }}
+          {...(target.kind === 'point' ? { hint: POINT_HINT } : {})}
+          onPost={onPost}
         />
       </div>
     </ReplySides>

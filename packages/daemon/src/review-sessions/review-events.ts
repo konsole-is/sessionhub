@@ -1,7 +1,8 @@
 import type { HostComment } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
-import { concernThreads, markKey, ownInConcerns } from './concerns.ts';
+import { concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
 import {
+  approvalCounts,
   authorComments,
   commentKey,
   hasLost,
@@ -15,7 +16,7 @@ import {
   type Heard,
 } from './following.ts';
 import { shownAt } from './new-comments.ts';
-import { openPoints, ownerComments, pointKey, unreadComments } from './points.ts';
+import { openPoints, ownerComments, pointKey, pointsOf, unreadComments } from './points.ts';
 
 /** Something on the pull request that the agent must assess. */
 export type FollowEvent =
@@ -35,8 +36,27 @@ export type FollowEvent =
   | { kind: 'own'; id: string; edited: boolean }
   /** The owner marked, restored or corrected a point. */
   | { kind: 'point'; pointId: string }
+  /** The owner settled or removed the last open concern, so nothing holds the agent back. */
+  | { kind: 'settled' }
   | { kind: 'dismissed'; reviewId: string }
   | { kind: 'request'; by: string | null };
+
+/**
+ * Names what the owner settled or removed by hand. Null while a concern is open, and when the
+ * owner did nothing.
+ */
+function settledByOwner(review: ReviewRecord): string | null {
+  const concerns = concernsOf(review);
+  if (concerns.some(({ group }) => group !== 'settled')) return null;
+  const settled = concerns
+    .filter(({ settledBy }) => settledBy === 'you')
+    .map(({ id }) => `${id}@${review.concernMarks[id]?.at ?? ''}`);
+  const removed = pointsOf(review)
+    .filter((point) => point.removed)
+    .map(pointKey);
+  const keys = [...settled, ...removed].sort();
+  return keys.length > 0 ? JSON.stringify(keys) : null;
+}
 
 /** What the agent hears about `review` as it is stored now. */
 export function heardOf(review: ReviewRecord): Heard {
@@ -61,6 +81,7 @@ export function heardOf(review: ReviewRecord): Heard {
     marks: Object.entries(review.concernMarks).map(([id, mark]) => markKey(id, mark)),
     dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
     request: reviewRequest?.at ?? null,
+    settled: settledByOwner(review),
   };
 }
 
@@ -101,6 +122,7 @@ export function heardAtReview(review: ReviewRecord): Heard {
     comments: then.comments,
     ownComments: [],
     points: [],
+    settled: null,
     dismissed: now.dismissed.filter((id) => id !== last?.id),
     request: reviewRequest && reviewRequest.at > at ? null : now.request,
   };
@@ -109,15 +131,22 @@ export function heardAtReview(review: ReviewRecord): Heard {
 /**
  * What changed for the agent since it heard `before`. Null in place of `before` starts to follow
  * the pull request: the events are the ones since the owner's last review, and each comment of the
- * owner that the agent did not go through, after one that says so.
+ * owner that the agent did not go through, after one that says so. That one is also there when the
+ * owner did not review it.
  */
 export function reviewEvents(before: Heard | null, review: ReviewRecord): FollowEvent[] {
   const owed = review.following.owedSince !== null;
   if (before === null) {
     const since = reviewEvents(heardAtReview(review), review);
-    return owed || since.length > 0 ? [{ kind: 'first' }, ...since] : [];
+    const isDue = owed || since.length > 0 || review.reviewedHead === null;
+    return isDue ? [{ kind: 'first' }, ...since] : [];
   }
   const now = heardOf(review);
+  const { assessment } = review.following;
+  const isDone =
+    approvalCounts(review) ||
+    (assessment?.outcome === 'approve' && assessment.at > lastReviewAt(review));
+  const isSettled = now.settled !== null && now.settled !== (before.settled ?? null) && !isDone;
   const events: FollowEvent[] = [];
   if (owed && isOvertaken(before, review)) events.push({ kind: 'review' });
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
@@ -168,6 +197,7 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     if (!ownComments.includes(key)) events.push({ kind: 'own', id, edited: knownOwn.has(id) });
   for (const key of now.points ?? [])
     if (!points.includes(key)) events.push({ kind: 'point', pointId: keyedComment(key) });
+  if (isSettled) events.push({ kind: 'settled' });
   for (const reviewId of now.dismissed)
     if (!before.dismissed.includes(reviewId)) events.push({ kind: 'dismissed', reviewId });
   if (now.request !== null && now.request !== before.request)

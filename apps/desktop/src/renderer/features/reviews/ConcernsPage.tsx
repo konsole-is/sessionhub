@@ -5,6 +5,7 @@ import conversation from '../git/Conversation.module.css';
 import git from '../git/Git.module.css';
 import { step } from '../git/git.ts';
 import { useRestartHint } from '../restart/hint.ts';
+import { ApprovalRows } from './Approval.tsx';
 import type { ConcernFilter } from './concernFilter.ts';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
 import { Advice } from './Finding.tsx';
@@ -136,8 +137,30 @@ export function ConcernItemRow({
   return <PointCard concern={item.concern} point={item.point} {...props} />;
 }
 
-/** Every concern of the owner, with whose turn it is. */
+/** What the approval waits on, and every concern of the owner, with whose turn it is. */
 export function ConcernsPage({
+  rows,
+  filter,
+  onOpenFile,
+  onWrite,
+}: {
+  rows: Rows;
+  filter: ConcernFilter;
+  onOpenFile: OpenFile;
+  /** Opens the review in progress. */
+  onWrite: () => void;
+}) {
+  const { view } = useReviewState();
+  return (
+    <>
+      <Advice view={view} onWrite={onWrite} />
+      <ApprovalRows />
+      <ConcernList rows={rows} filter={filter} onOpenFile={onOpenFile} />
+    </>
+  );
+}
+
+function ConcernList({
   rows,
   filter,
   onOpenFile,
@@ -160,14 +183,11 @@ export function ConcernsPage({
     );
   if (all.length === 0)
     return (
-      <div className={conversation.conversation}>
-        <Advice view={view} />
-        <p className={styles.dim}>
-          {view.host?.sentReviews.length
-            ? 'You raised no concern on this pull request.'
-            : 'You did not send a review yet.'}
-        </p>
-      </div>
+      <p className={styles.dim}>
+        {view.host?.sentReviews.length
+          ? 'You raised no concern on this pull request.'
+          : 'You did not send a review yet.'}
+      </p>
     );
   const onFilterKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const next = step(event, index, filters.length, 'ArrowLeft', 'ArrowRight');
@@ -178,7 +198,6 @@ export function ConcernsPage({
   };
   return (
     <div className={conversation.conversation}>
-      <Advice view={view} />
       <div className={conversation.bar}>
         <div className={git.filters} role="radiogroup" aria-label="Show concerns">
           {filters.map((id, index) => (

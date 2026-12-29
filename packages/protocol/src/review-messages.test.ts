@@ -171,6 +171,8 @@ describe('reviewFollowMessage', () => {
     base: 'b'.repeat(40),
     newHead: false,
     sameChanges: false,
+    reviewed: true,
+    approved: null,
     concerns: [concern('T_1', 'Too slow.')],
     toRead: [],
     comments: [],
@@ -200,6 +202,18 @@ describe('reviewFollowMessage', () => {
     expect(text).toContain('R_1 · the overall comment of a review: Nice.\n  Use the queue.');
     expect(text).toContain('C_2 · a comment: Add a test.\n  The owner said');
     expect(text).toContain('no other open concern');
+  });
+
+  it('asks for the whole pull request when the owner did not review it', () => {
+    expect(reviewFollowMessage(follow(), '')).not.toContain('all of its changes');
+    const text = reviewFollowMessage(follow({ reviewed: false }), '');
+    expect(text).toContain('The owner did not review this pull request:');
+    expect(text).toContain('Go through all of its changes first.');
+  });
+
+  it('names the commit that sessionhub approved last', () => {
+    const text = reviewFollowMessage(follow({ approved: 'c'.repeat(40) }), '');
+    expect(text).toContain(`sessionhub approved the commit ${'c'.repeat(40)} for the owner.`);
   });
 
   it('shortens long conversations, but leaves out no concern', () => {

@@ -49,6 +49,19 @@
   font-size: var(--text-sm);
 }
 
+.approves {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
+  cursor: pointer;
+}
+
+.approves .hint {
+  display: block;
+}
+
 .verdicts {
   padding: var(--space-1);
 }

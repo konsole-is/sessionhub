@@ -173,6 +173,10 @@ export interface FollowUp {
   newHead: boolean;
   /** True when the pull request itself changes the same as at the owner's last review. */
   sameChanges: boolean;
+  /** False when the owner did not submit a review, and lets the agent approve without one. */
+  reviewed: boolean;
+  /** The commit of the last approval that sessionhub sent, or null. */
+  approved: string | null;
   /** Each concern that needs a decision of the agent. */
   concerns: FollowedConcern[];
   toRead: CommentToRead[];
@@ -241,11 +245,13 @@ function quoted({ author, body }: { author: string; body: string }, most: number
  */
 export function reviewFollowMessage(follow: FollowUp, instructions: string): string {
   const { message, pullRequest: pr, events, head, base, newHead, sameChanges } = follow;
-  const { concerns, toRead, comments } = follow;
+  const { concerns, toRead, comments, reviewed, approved } = follow;
   const own = instructions.trim();
   const write = (cut: Cut) =>
     [
-      `${reference(pr)} The pull request changed after the owner's review:`,
+      reviewed
+        ? `${reference(pr)} The pull request changed after the owner's review:`
+        : `${reference(pr)} The owner did not review this pull request:`,
       ...limited(
         events,
         cut.rows,
@@ -255,7 +261,14 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
       ...(sameChanges
         ? ['The pull request itself changes the same as at the last review of the owner.']
         : []),
+      ...(approved ? [`sessionhub approved the commit ${approved} for the owner.`] : []),
       '',
+      ...(reviewed
+        ? []
+        : [
+            'Go through all of its changes first. Use the outcome approve only when you have no',
+            'suggestion and no question for the owner. Otherwise use ask_owner, and say what you found.',
+          ]),
       ...(newHead ? [`Run git checkout --detach ${head} in your worktree first.`] : []),
       'Find out what this means for the concerns of the owner, and answer with assess_review',
       `before you do anything else. Give it message ${message}, head ${head},`,

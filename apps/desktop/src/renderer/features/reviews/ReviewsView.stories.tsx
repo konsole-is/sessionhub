@@ -1,10 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { userEvent, within } from 'storybook/test';
 import type { ReviewView as View } from '@sessionhub/protocol';
 import { fileContent } from '../../test/changes.ts';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
 import {
+  approval,
   hostComment,
   hostThread,
+  reviewComment,
   reviewPullRequest,
   reviewView,
   sentReview,
@@ -126,6 +129,76 @@ export const AgentFound: Story = {
         { ...answered.concerns![1]!, checking: true },
         answered.concerns![2]!,
       ],
+    }),
+  },
+};
+
+const settled: View = {
+  ...answered,
+  concerns: answered.concerns!.map((concern) => ({ ...concern, group: 'settled' as const })),
+};
+
+/** What the approval waits on, and who sends it. */
+export const Approval: Story = {
+  parameters: {
+    bridge: bridgeFor({ ...answered, approval: approval({ waitsOn: 'concerns' }) }),
+  },
+};
+
+/** The three levels of who approves. */
+export const WhoApproves: Story = {
+  ...Approval,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await within(canvasElement).findByRole('button', { name: /Change/ }));
+  },
+};
+
+/** Every concern is settled, and the owner approves. */
+export const ReadyToApprove: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      approval: approval({ permission: 'ask', waitsOn: 'permission' }),
+      advice: {
+        outcome: 'approve',
+        reason: 'The limit is in the last push, and the constant has a name.',
+        at: Date.now() - 4 * 60_000,
+      },
+    }),
+  },
+};
+
+/** Only the review that the owner did not send holds the approval back. */
+export const FinishYourReview: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      comments: [reviewComment({ id: 1 })],
+      approval: approval({ waitsOn: 'unfinished' }),
+      advice: {
+        outcome: 'finish_review',
+        reason: 'Every concern is settled. Finish your review: 1 comment not sent.',
+        at: Date.now() - 4 * 60_000,
+      },
+    }),
+  },
+};
+
+/** sessionhub approved. The review is under "Reviews you sent", with the reason. */
+export const ApprovedForYou: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_2' } },
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      approval: approval({
+        waitsOn: 'approved',
+        sent: [
+          {
+            reviewId: 'PRR_2',
+            reason: 'The limit is in the last push, and the constant has a name.',
+          },
+        ],
+      }),
     }),
   },
 };

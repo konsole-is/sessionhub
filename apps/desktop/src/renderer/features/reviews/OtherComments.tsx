@@ -1,15 +1,14 @@
-import { request } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
-import { Composer } from '../../components/chat/Composer.tsx';
 import { when } from '../../components/format.ts';
 import conversation from '../git/Conversation.module.css';
 import { Markdown } from '../overview/Markdown.tsx';
 import { useRestartHint } from '../restart/hint.ts';
-import { Answer, PUBLIC_HINT } from './Answer.tsx';
+import { Answer } from './Answer.tsx';
 import { ThreadTalk } from './HostThread.tsx';
 import { NewMark } from './NewMark.tsx';
 import { OpenThread, type OpenFile } from './Place.tsx';
 import { AboutConcerns, CommentMarks } from './PointCard.tsx';
+import { PostComposer } from './PostComposer.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
 import { linesOfThread, newInItem, otherItemId, otherItems, type OtherItem } from './review.ts';
 import { useReviewState } from './reviewState.ts';
@@ -136,18 +135,7 @@ export function OtherComments({
         ))}
       </div>
       {view.host ? (
-        <Composer
-          placeholder="Comment on the pull request"
-          sendLabel="Post"
-          hint={PUBLIC_HINT}
-          onSend={(body) =>
-            request('reviews.reply', {
-              sessionId: view.sessionId,
-              target: { kind: 'pullRequest' },
-              body,
-            })
-          }
-        />
+        <PostComposer target={{ kind: 'pullRequest' }} placeholder="Comment on the pull request" />
       ) : (
         <p className={styles.dim}>
           This version of the daemon does not read the comments on the pull request. {restartHint}

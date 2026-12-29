@@ -26,8 +26,8 @@ status: in-progress
 | #552  | 3         | feat/review-concerns          | ../sessionhub-69e53f29 | #571 | merged      |
 | #553  | 4         | feat/write-review-in-changes  | ../sessionhub-69e53f29 | #572 | merged      |
 | #554  | 5         | feat/assess-changes           | ../sessionhub-69e53f29 | #582 | merged      |
-| #555  | 6         | feat/concerns-from-comments   | ../sessionhub-69e53f29 |      | in-review   |
-| #556  | 7         |                               |                        |      | not-started |
+| #555  | 6         | feat/concerns-from-comments   | ../sessionhub-69e53f29 | #584 | merged      |
+| #556  | 7         | feat/approve-when-settled     | ../sessionhub-69e53f29 |      | in-review   |
 | #557  | 8         |                               |                        |      | not-started |
 | #558  | 9         |                               |                        |      | not-started |
 

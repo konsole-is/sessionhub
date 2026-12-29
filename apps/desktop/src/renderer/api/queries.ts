@@ -9,6 +9,7 @@ import {
 import {
   RpcError,
   type DiffFile,
+  type Feature,
   type LauncherEntry,
   type ParamsOf,
   type Project,
@@ -553,6 +554,16 @@ export const useRepositories = () =>
     // The daemon sends no notice when a repository appears on disk.
     staleTime: 0,
   });
+
+/** Whether the daemon names `feature`. False until it answers. */
+export const useFeature = (feature: Feature) =>
+  useQuery({
+    queryKey: ['daemon-feature', feature],
+    queryFn: async () => (await bridge().daemonInfo()).features.includes(feature),
+    // The next daemon can be of another version.
+    staleTime: 0,
+    gcTime: 0,
+  }).data ?? false;
 
 const supportsSetupChecks = async () =>
   (await bridge().daemonInfo()).features.includes('setup-checks');

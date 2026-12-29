@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { HostReviewThread, ReviewView as View } from '@sessionhub/protocol';
@@ -200,5 +200,33 @@ describe('Everyone else', () => {
       { sessionId: 's1', target: { kind: 'comment', commentId: 'IC_1' }, body: 'Good.' },
       { sessionId: 's1', target: { kind: 'pullRequest' }, body: 'Done.' },
     ]);
+  });
+
+  it.each([
+    ['Reply on GitHub', true],
+    ['Comment on the pull request', true],
+    ['Ask Claude about this', false],
+  ])('tells the daemon of a text in "%s" until it is posted: %s', async (name, isTold) => {
+    const sent = Promise.withResolvers<null>();
+    const { user, request } = show(view, {
+      'reviews.setWriting': () => null,
+      'reviews.reply': () => sent.promise,
+      'threads.create': () => sent.promise as never,
+    });
+    const told = () =>
+      request.mock.calls.flatMap(([method, params]) =>
+        method === 'reviews.setWriting' ? (params as { writing: boolean }).writing : [],
+      );
+    await user.click(await tab(/^Everyone else/));
+    const card = screen.getByRole('article', { name: 'Comment by dana' });
+    await user.click(within(card).getByRole('button'));
+    if (name === 'Reply on GitHub')
+      await user.click(within(card).getByRole('tab', { name: 'GitHub · Public' }));
+    const field = screen.getAllByRole('textbox', { name })[0]!;
+    await user.type(field, 'Done.{Enter}');
+    expect(told()).toEqual(isTold ? [true] : []);
+    await act(async () => sent.resolve(null));
+    expect(field).toHaveValue('');
+    expect(told()).toEqual(isTold ? [true, false] : []);
   });
 });
