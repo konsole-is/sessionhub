@@ -4,7 +4,24 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { isGeminiCheck } from './gemini-process.ts';
+import { isGeminiCheck, isProfileCheck } from './gemini-process.ts';
+
+it.each([
+  ['--help', true],
+  ['--version', true],
+  ['--help', false],
+  ['--version', false],
+] as const)('checks whether %s is a probe (literal prompt %s)', async (text, literal) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'profile-'));
+  writeFileSync(join(cwd, 'claude'), 'console.log("ready"); process.stdin.resume()');
+  const child = spawn(process.execPath, ['claude', ...(literal ? ['--'] : []), text], { cwd });
+  try {
+    await once(child.stdout, 'data');
+    expect(isProfileCheck(child.pid!)).toBe(!literal);
+  } finally {
+    child.kill();
+  }
+});
 
 it.each([
   ['agy', 'server', true],

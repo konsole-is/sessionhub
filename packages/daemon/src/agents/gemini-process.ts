@@ -19,7 +19,9 @@ function processArgs(pid: number) {
 /** True for a live --version or --help check. False if the arguments are unreadable. */
 export function isProfileCheck(pid: number): boolean {
   try {
-    const option = processArgs(pid)?.at(-1);
+    const argv = processArgs(pid);
+    if (!argv || argv.includes('--')) return false;
+    const option = argv.at(-1);
     return option === '--version' || option === '--help';
   } catch {
     return false;
