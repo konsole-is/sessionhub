@@ -32,6 +32,7 @@ const actionLabels: Record<ActionId, string> = {
   back: 'Back',
   prevSession: 'Previous session',
   nextSession: 'Next session',
+  nextNeedsYou: 'Next session that needs you (hold)',
   editor: 'Open the session in the editor',
   external: 'Open the session in an external terminal',
   rename: 'Rename the session',

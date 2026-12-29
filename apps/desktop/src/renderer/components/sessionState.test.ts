@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReviewTurn, SessionState } from '@sessionhub/protocol';
 import { session } from '../test/fixtures.ts';
-import { isDone, liveBelow, statusText } from './sessionState.ts';
+import { isDone, liveBelow, needsYou, statusText } from './sessionState.ts';
 
 const reviewSession = {
   slug: 'acme/api',
@@ -9,6 +9,25 @@ const reviewSession = {
   title: 'Fix the cache',
   author: 'sam',
 };
+
+describe('needsYou', () => {
+  const inReview = (turn: ReviewTurn, state: SessionState, ended?: 'merged') =>
+    session({ state, review: { ...reviewSession, turn, ...(ended && { ended }) } });
+
+  it('is true for the state "Needs you" only, outside a review', () => {
+    const states: SessionState[] = ['starting', 'working', 'needs_you', 'idle', 'waiting', 'ended'];
+    expect(states.filter((state) => needsYou(session({ state })))).toEqual(['needs_you']);
+  });
+
+  it('is true for an open review that changed while its agent does not run', () => {
+    expect(needsYou(inReview('stopped', 'idle'))).toBe(true);
+    expect(needsYou(inReview('stopped', 'ended'))).toBe(true);
+    expect(needsYou(inReview('stopped', 'working'))).toBe(false);
+    expect(needsYou(inReview('stopped', 'archived'))).toBe(false);
+    expect(needsYou(inReview('stopped', 'ended', 'merged'))).toBe(false);
+    expect(needsYou(inReview('author', 'idle'))).toBe(false);
+  });
+});
 
 describe('statusText', () => {
   it('shows what a session waits for when it needs the owner', () => {

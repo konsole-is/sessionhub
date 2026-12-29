@@ -103,6 +103,27 @@ export function shellTabStep(
   return id === 'nextShellTab' ? 1 : id === 'prevShellTab' ? -1 : null;
 }
 
+/**
+ * The step that a key event is through the sessions that need the owner: 1 for the next one, -1
+ * for the previous one, or null. The previous one has the key of `nextNeedsYou` with Shift, unless
+ * another action has that key. While a switch is under way, which `switching` says, it has the key
+ * also when another action does, and the key without Shift when `nextNeedsYou` itself has Shift.
+ * A key that an input method is composing is no step, and neither is a key with Alt and no Meta
+ * in a text field.
+ */
+export function needsYouStep(
+  input: KeyInput & { isComposing?: boolean; inTextField?: boolean },
+  map: ShortcutMap,
+  switching: boolean,
+): 1 | -1 | null {
+  if (input.isComposing || (input.inTextField && input.altKey && !input.metaKey)) return null;
+  const id = matchShortcut(map, input);
+  if (id === 'nextNeedsYou') return 1;
+  if (!switching && (id || !input.shiftKey)) return null;
+  const reversed = { ...input, shiftKey: !input.shiftKey };
+  return matchShortcut(map, reversed) === 'nextNeedsYou' ? -1 : null;
+}
+
 /** Whether a key event target is the input of a terminal. */
 export function isTerminal(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.classList.contains('xterm-helper-textarea');
