@@ -42,7 +42,10 @@ import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schema
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
 function setup(
-  options: Pick<McpToolsOptions, 'pullRequestStates' | 'assessReview' | 'readsPullRequests'> = {},
+  options: Pick<
+    McpToolsOptions,
+    'pullRequestStates' | 'assessReview' | 'readsPullRequests' | 'toldToOthers'
+  > = {},
   stateDir?: string,
 ) {
   const store = memoryStore();
@@ -244,6 +247,15 @@ describe('McpTools.call', () => {
       store.insertSession(sessionRecord({ id: 'a', outside: true }));
       vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
       expect(await tools.call(caller, 'end_turn', wait)).toContain(warning);
+    });
+
+    it('names a pull request whose merge sessionhub tells to another session', async () => {
+      const { store, sessions, tools } = setup({ toldToOthers: () => ['acme/widgets #5'] });
+      store.insertSession(sessionRecord({ id: 'a' }));
+      vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+      const answer = await tools.call(caller, 'end_turn', wait);
+      expect(answer).toContain('Another session also has acme/widgets #5');
+      expect(answer).toContain('ask the owner to tell you');
     });
 
     it('warns while sessionhub does not read pull requests', async () => {

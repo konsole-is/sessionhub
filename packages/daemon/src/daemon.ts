@@ -330,6 +330,7 @@ export class Daemon {
       projects: this.projects,
       dropDone: (sessionId) => this.turns.dropDone(sessionId),
       readsPullRequests: () => this.config.hosts.github.enabled,
+      toldToOthers: (sessionId) => this.reviews.toldToOthers(sessionId),
       pullRequestStates: (sessionId) => this.reviews.pullRequestStates(sessionId),
     });
     this.turns = new TurnReports({
