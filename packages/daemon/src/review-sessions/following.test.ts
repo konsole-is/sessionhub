@@ -708,6 +708,21 @@ describe('a point of a comment of the owner', () => {
     expect(concern(settledWith(about, [edited]))).toMatchObject({ checking: true });
   });
 
+  it('is open for the agent again after the owner settled it and edited a reply about it', () => {
+    const reply = comment('owner', 30, { id: 'IC3' });
+    const points = [point({ since: [{ kind: 'comment', id: 'IC3' }] })];
+    const before = withPoint({ points }, [request, reply]);
+    const concernMarks = { P1: markOfPoint(before, points[0]!, 'settled') };
+    const settledWith = (...comments: HostComment[]) =>
+      withPoint({ points }, [request, ...comments], { concernMarks });
+    expect(concern(settledWith(reply, later))).toMatchObject({ group: 'settled' });
+    const edited = settledWith({ ...reply, editedAt: 40 });
+    expect(concern(edited, false)).toEqual({ id: 'P1', kind: 'point', group: 'waiting' });
+    expect(reviewEvents(heardOf(settledWith(reply)), edited)).toEqual([
+      { kind: 'rewritten', concernId: 'P1' },
+    ]);
+  });
+
   it('is checked again, and can notify again, after an edit of a comment about it', () => {
     const since = ['IC2', 'IC3'].map((id) => ({ kind: 'comment' as const, id }));
     const reply = comment('owner', 30, { id: 'IC3' });

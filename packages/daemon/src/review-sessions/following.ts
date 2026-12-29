@@ -341,7 +341,7 @@ export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: strin
 
 /**
  * Whether the decision `mark` on `point` is still current. Only the agent can say if a new comment
- * is about the point, so a settled one ends only with an edit of such a comment, or of `whole`.
+ * is about the point, so a settled one ends only with an edit of such a comment, or of `own`.
  */
 export function holdsForPoint(
   mark: ConcernMark,
@@ -350,8 +350,10 @@ export function holdsForPoint(
 ): boolean {
   if (mark.group === 'waiting')
     return authorComments(review).every((answer) => isKnown(mark, answer));
-  if (mark.whole !== undefined && mark.whole !== wholeKey(point, review)) return false;
-  return !isAnswerEdited(mark.known, point, review);
+  return (
+    !isRewritten(mark.own ?? null, aroundLastOwnIn(point, review).own) &&
+    !isAnswerEdited(mark.known, point, review)
+  );
 }
 
 /**
