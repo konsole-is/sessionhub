@@ -20,7 +20,9 @@ import {
   published,
   sameState,
   stateOfThread,
+  wholeKey,
   type ConcernAssessment,
+  type Point,
   type ThreadState,
 } from './following.ts';
 import { openPoints, stateOfPoint } from './points.ts';
@@ -31,6 +33,8 @@ export interface ConcernMark {
   resolved: boolean;
   /** The `commentKey` of each comment of other people that sessionhub knew. */
   known: string[];
+  /** The `wholeKey` of a point then. */
+  whole?: string | null;
   at: number;
   /** `Following.code` then. */
   code: string;
@@ -58,14 +62,16 @@ export const markOf = (
   code,
 });
 
-/** The mark for a point of `review` as it is now. */
+/** The mark for `point` of `review` as it is now. */
 export const markOfPoint = (
   review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
+  point: Point,
   group: ConcernMark['group'],
 ): ConcernMark => ({
   group,
   resolved: false,
   known: authorComments(review).map(commentKey),
+  whole: wholeKey(point, review),
   at: Date.now(),
   code: review.following.code,
 });

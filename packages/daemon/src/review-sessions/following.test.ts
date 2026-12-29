@@ -696,7 +696,7 @@ describe('a point of a comment of the owner', () => {
     const settledWith = (since: Point['since'], comments: HostComment[]) => {
       const points = [point({ since })];
       const before = withPoint({ points }, [request, later]);
-      const concernMarks = { P1: markOfPoint(before, 'settled') };
+      const concernMarks = { P1: markOfPoint(before, points[0]!, 'settled') };
       return withPoint({ points, ...due }, [request, ...comments], { concernMarks });
     };
     const about = [{ kind: 'comment' as const, id: 'IC2' }];

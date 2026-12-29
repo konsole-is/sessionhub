@@ -737,6 +737,44 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect((await view()).concerns).toMatchObject([{ id: marked!.id, group: 'waiting' }]);
     });
 
+    it('is open again after "Not a concern" and back, also when the owner settled it', async () => {
+      const { first, id } = await withPoint();
+      const settle = (point: string) =>
+        env.client.request('reviews.settle', { sessionId: session.id, id: point, settled: true });
+      const mark = () =>
+        env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      await settle(id);
+      await edit(id, 'remove');
+      await edit(id, 'restore');
+      expect((await view()).concerns).toEqual([{ id, kind: 'point', group: 'waiting' }]);
+      await edit(id, 'remove');
+      await mark();
+      const whole = (await view()).concerns![0]!.id;
+      await settle(whole);
+      await edit(whole, 'remove');
+      await mark();
+      expect((await view()).concerns).toEqual([{ id: whole, kind: 'point', group: 'waiting' }]);
+      await poll([], withComments(first));
+      await expect(assess({ outcome: 'approve' })).rejects.toThrow(whole);
+    });
+
+    it('is open again after an edit when the owner marked and settled it as a whole', async () => {
+      const first = own();
+      await poll([], withComments(first));
+      await assess({ comments: [read()] });
+      await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      const { id } = (await view()).concerns![0]!;
+      await env.client.request('reviews.settle', { sessionId: session.id, id, settled: true });
+      const answer = comment('IC_2', author);
+      expect((await poll([], withComments(first, answer))).concerns).toMatchObject([
+        { id, group: 'settled', settledBy: 'you' },
+      ]);
+      await assess();
+      await poll([], withComments({ ...first, body: `${BODY} Also add a test.` }, answer));
+      expect((await view()).concerns).toMatchObject([{ id, group: 'waiting' }]);
+      await expect(assess({ comments: [read()], outcome: 'approve' })).rejects.toThrow(id);
+    });
+
     it('is not settled by an answer from before the owner undid a match', async () => {
       const { first, id } = await withPoint();
       const [wrong, next] = [
