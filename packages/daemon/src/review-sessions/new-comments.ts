@@ -62,7 +62,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
       author: login,
       body: comment.body,
       at,
-      ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
+      ...(comment.editedAt === undefined ? {} : { editedAt: comment.editedAt }),
       ...place,
       notifies: toOwner || login === review.author,
     });

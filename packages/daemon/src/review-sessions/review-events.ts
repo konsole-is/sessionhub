@@ -1,6 +1,6 @@
 import type { HostComment } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
-import { concernsOf, concernThreads, ownInConcerns } from './concerns.ts';
+import { concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
 import {
   approvalCounts,
   authorComments,
@@ -75,6 +75,7 @@ export function heardOf(review: ReviewRecord): Heard {
     points: openPoints(review)
       .filter(({ changedAt }) => changedAt !== null)
       .map(pointKey),
+    marks: Object.entries(review.concernMarks).map(([id, mark]) => markKey(id, mark)),
     dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
     request: reviewRequest?.at ?? null,
     settled: settledByOwner(review),
