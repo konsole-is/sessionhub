@@ -611,7 +611,10 @@ describe('following a pull request after the review of the owner', manyGitComman
       const first = own();
       await poll([], withComments(first));
       await assess({ comments: [read()] });
-      await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      await world.env.client.request('reviews.markConcern', {
+        sessionId: world.session.id,
+        commentId: 'IC_1',
+      });
       await poll([], withComments(first));
       const { id } = (await view()).concerns![0]!;
       await assess({ concerns: [decide(id)] });
@@ -628,7 +631,10 @@ describe('following a pull request after the review of the owner', manyGitComman
       const first = own();
       await poll([], withComments(first));
       await assess({ comments: [read()] });
-      await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      await world.env.client.request('reviews.markConcern', {
+        sessionId: world.session.id,
+        commentId: 'IC_1',
+      });
       await edit((await view()).concerns![0]!.id, 'remove');
       await poll([], withComments({ ...first, body: `${BODY} Thanks.` }));
       await assess({ comments: [read(listed())] });
@@ -693,12 +699,12 @@ describe('following a pull request after the review of the owner', manyGitComman
 
     it('is open again when the owner undoes a match after they settled it', async () => {
       const { first, id } = await withPoint();
-      const answer = comment('IC_2', author);
+      const answer = comment('IC_2', world.author);
       await poll([], withComments(first, answer));
       await assess({ concerns: [decide(id, { answers: ['IC_2'] })] });
-      const target = { sessionId: session.id, id };
-      await env.client.request('reviews.settle', { ...target, settled: true });
-      await env.client.request('reviews.editPoint', {
+      const target = { sessionId: world.session.id, id };
+      await world.env.client.request('reviews.settle', { ...target, settled: true });
+      await world.env.client.request('reviews.editPoint', {
         ...target,
         action: 'unmatch',
         commentId: 'IC_2',
