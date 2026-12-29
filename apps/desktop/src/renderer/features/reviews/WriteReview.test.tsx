@@ -388,6 +388,42 @@ describe('the list of the new review', () => {
     }
   });
 
+  it('folds to one line that says what waits, and stays so when the owner comes back', async () => {
+    const view = reviewView({ comments: [suggestion(), reviewComment({ id: 3 })] });
+    const { user, unmount } = show(view);
+    const heading = { name: /^Your new review/ };
+    await user.click(await screen.findByRole('button', heading));
+    const folded = within(await list());
+    expect(folded.queryAllByRole('listitem')).toEqual([]);
+    expect(folded.getAllByRole('button')).toEqual([screen.getByRole('button', heading)]);
+    expect(folded.getByText('1 to decide')).toBeVisible();
+    expect(await block(/^Suggested comment/)).toBeVisible();
+    unmount();
+    show(view);
+    const again = await screen.findByRole('button', heading);
+    expect(again).toHaveAttribute('aria-expanded', 'false');
+    await user.click(again);
+    expect(await entry(/line 5/)).toBeVisible();
+    expect(within(await list()).queryByText('1 to decide')).toBeNull();
+  });
+
+  it('is open again when the owner continues the review', async () => {
+    const { user } = show(followed({ comments: [suggestion()] }));
+    const next = async () =>
+      user.click(await screen.findByRole('button', { name: 'Continue your review' }));
+    await next();
+    await user.click(await entry(/^Your new review/));
+    await user.click(await entry(/^Close$/));
+    await next();
+    expect(await entry(/line 5/)).toBeVisible();
+  });
+
+  it('keeps the entry that the owner goes to in view', async () => {
+    const { user } = show(reviewView({ comments: [suggestion()] }));
+    await user.click(await screen.findByRole('button', { name: 'Next to decide' }));
+    expect(scrolled.mock.contexts).toContain(await entry(/line 5/));
+  });
+
   it('discards the review after a question', async () => {
     const { user, request } = show(reviewView({ comments: [reviewComment(), suggestion()] }), {
       'reviews.discard': () => null,

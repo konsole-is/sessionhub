@@ -26,25 +26,64 @@
   display: flex;
   flex: none;
   flex-direction: column;
+  max-height: 55%;
+  padding: var(--space-1) var(--space-2);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
   align-items: flex-start;
-  padding: var(--space-1) var(--space-2) var(--space-3);
-  border-bottom: var(--border-width) var(--border-style) var(--border);
+  min-height: 0;
+  padding: var(--space-2) 0;
+  overflow: auto;
+}
+
+.content[hidden] {
+  display: none;
 }
 
 .review header {
   display: flex;
+  flex: none;
+  gap: var(--space-2);
   align-items: center;
-  align-self: stretch;
   justify-content: space-between;
   min-height: 26px;
-  padding-left: var(--space-2);
 }
 
 .review h3 {
   margin: 0;
   font-size: var(--text-md);
   font-weight: 600;
+}
+
+.fold {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 var(--space-2) 0 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.fold:hover {
+  background: var(--surface-hover);
+}
+
+.fold svg {
+  color: var(--text-faint);
+  transition: transform 120ms;
+}
+
+.fold[aria-expanded='true'] svg {
+  transform: rotate(90deg);
 }
 
 .review ul {
@@ -54,14 +93,25 @@
   list-style: none;
 }
 
-.review > p,
-.review > label,
-.review > button {
+.content > * {
+  flex: none;
+}
+
+/* A long list scrolls by itself, so that the buttons under it stay in view. */
+.content > ul:has(li:nth-child(3)) {
+  flex: 0 1 auto;
+  min-height: 120px;
+  overflow: auto;
+}
+
+.content > p,
+.content > label,
+.content > button {
   margin: 0 var(--space-2);
 }
 
 /* The words of a button without a border stand in line with the text above. */
-.review > .discard {
+.content > .discard {
   margin-left: 0;
 }
 
