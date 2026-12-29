@@ -261,6 +261,17 @@ describe('a concern that the agent assessed', () => {
     expect(concern(review([answered], question, marked))).toMatchObject({ group: 'waiting' });
   });
 
+  it('is checked again after a reply of the owner, and waits for the author until then', () => {
+    const replied = thread([asked, answer, comment('owner', 20)]);
+    const checking = { id: 'T1', kind: 'thread', group: 'waiting', checking: true };
+    const marked = { concernMarks: { T1: markOf(replied, 'owner', 'waiting') } };
+    for (const decision of ['ask_owner', 'settled'] as const) {
+      const found = { ...due, ...decided(answered, decision, { authorAsks: true }) };
+      expect(concern(review([replied], found))).toEqual(checking);
+      expect(concern(review([replied], found, marked))).toEqual(checking);
+    }
+  });
+
   it('needs the owner when it was resolved again after the owner answered', () => {
     const resolved = { resolved: true, resolvedBy: 'mona' };
     const found = decided(thread([asked, answer], resolved), 'ask_owner');
@@ -321,6 +332,16 @@ describe('when the author is done', () => {
     expect(done({}, {}, later - 1)).toBe(false);
     expect(done({}, {}, later)).toBe(true);
     expect(done({}, {}, later, [other, thread([asked], { id: 'T2' })])).toBe(false);
+  });
+
+  it('does not count a resolved thread where the owner asked for more after that', () => {
+    const later = NOW + 30 * MINUTE;
+    const resolved = thread([asked, comment('owner', 20)], { resolved: true, resolvedBy: 'mona' });
+    const marked = { concernMarks: { T1: markOf(resolved, 'owner', 'waiting') } };
+    expect(isDone(review([resolved]), later)).toBe(true);
+    expect(isDone(review([resolved], {}, marked), later)).toBe(false);
+    const again = { ...resolved, comments: [...resolved.comments, comment('mona', 30)] };
+    expect(isDone(review([again], {}, marked), later)).toBe(true);
   });
 
   it('counts a settled concern only while the owner asked for nothing more in it', () => {
@@ -498,7 +519,6 @@ describe('reviewEvents', () => {
     expect(
       kinds(answered, review([thread([asked, { ...answer, body: 'No.', editedAt: 9 }])])),
     ).toEqual(['edited']);
-    expect(kinds(before, review([thread([asked, comment('owner', 3)])]))).toEqual([]);
     expect(
       kinds(
         before,
@@ -512,6 +532,21 @@ describe('reviewEvents', () => {
     expect(kinds(before, resolved('owner'))).toEqual(['settled']);
     const theirs = thread([comment('lee', 1)]);
     expect(kinds(review([theirs]), review([thread([comment('lee', 1), answer])]))).toEqual([]);
+  });
+
+  it('finds a reply of the owner in a concern that they did not settle', () => {
+    const before = review([thread([asked, answer])]);
+    const replied = thread([asked, answer, comment('owner', 3)]);
+    expect(reviewEvents(heardOf(before), review([replied]))).toEqual([
+      { kind: 'replied', concernId: 'T1' },
+    ]);
+    expect(kinds(review([replied]), review([replied]))).toEqual([]);
+    // The first comment of a new thread is no reply.
+    expect(kinds(review([]), review([thread()]))).toEqual([]);
+    const settled = { concernMarks: { T1: markOf(replied, 'owner', 'settled') } };
+    expect(kinds(before, review([replied], {}, settled))).toEqual(['settled']);
+    const theirs = [comment('lee', 1), comment('owner', 3)];
+    expect(kinds(review([thread([comment('lee', 1)])]), review([thread(theirs)]))).toEqual([]);
   });
 
   it('finds an edit of the comment that the assessment of a concern is about', () => {
@@ -846,6 +881,17 @@ describe('a point of a comment of the owner', () => {
     expect(concern(before, false)?.group).toBe('settled');
     expect(concern(edited, false)?.group).toBe('waiting');
     expect(reviewEvents(heardOf(before), edited)).toEqual([{ kind: 'rewritten', concernId: 'P1' }]);
+  });
+
+  it('makes an event of a reply of the owner about it', () => {
+    const reply = comment('owner', 30, { id: 'IC3' });
+    const since = [{ kind: 'comment' as const, id: 'IC3' }];
+    const events = (before: ReviewRecord) =>
+      reviewEvents(heardOf(before), withPoint({ points: [point({ since })] }, [request, reply]));
+    const replied = { kind: 'replied', concernId: 'P1' };
+    expect(events(withPoint())).toContainEqual(replied);
+    expect(events(withPoint({ points: [point({ by: 'you' })] }))).toContainEqual(replied);
+    expect(events(withPoint({ points: [point({ since })] }, [request, reply]))).toEqual([]);
   });
 
   it('makes an event of a new, an edited and a marked comment, and of the last removed point', () => {

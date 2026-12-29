@@ -2,6 +2,7 @@ import type { HostComment } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
 import {
+  addedIn,
   approvalCounts,
   authorComments,
   commentKey,
@@ -31,6 +32,8 @@ export type FollowEvent =
   | { kind: 'rewritten'; concernId: string }
   /** A comment in a thread or about a point is gone. */
   | { kind: 'deleted'; concernId: string }
+  /** The owner wrote another comment in a concern that is still open. */
+  | { kind: 'replied'; concernId: string }
   | { kind: 'comment'; id: string }
   /** A comment of the owner that the agent must go through. */
   | { kind: 'own'; id: string; edited: boolean }
@@ -183,6 +186,19 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
       return { id, lost: hasLost(known, now.comments) };
     }),
   ];
+  const settled = new Set(
+    concernsOf(review).flatMap(({ id, settledBy }) => (settledBy === 'you' ? id : [])),
+  );
+  const replied = [
+    ...concernThreads(review).filter(
+      ({ id }) => before.own[id] && addedIn(before.own[id], now.own[id] ?? null).length > 0,
+    ),
+    ...openPoints(review).filter(({ id, commentId }) =>
+      addedIn(before.own[id] ?? null, now.own[id] ?? null).some((added) => added !== commentId),
+    ),
+  ];
+  for (const { id: concernId } of replied)
+    if (!settled.has(concernId)) events.push({ kind: 'replied', concernId });
   for (const { id: concernId, lost } of concerns) {
     const [was, is] = [before.own[concernId] ?? null, now.own[concernId] ?? null];
     if (isRewritten(was, is)) events.push({ kind: 'rewritten', concernId });

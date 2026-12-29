@@ -633,6 +633,13 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
       const isThread = hostThreads.some(({ id }) => id === event.concernId);
       return `A comment ${isThread ? 'in the thread' : 'about the concern'} ${event.concernId} was deleted. Look at the concern without it.`;
     }
+    case 'replied': {
+      const thread = hostThreads.find(({ id }) => id === event.concernId);
+      const where = thread
+        ? `in the thread ${thread.id} on ${placeOf(thread)}`
+        : `about the concern ${event.concernId}`;
+      return `The owner replied ${where}. Settle it if the reply accepts what the author did.`;
+    }
     case 'dismissed':
       return 'The review of the owner was dismissed, so it does not count any more.';
     case 'request':

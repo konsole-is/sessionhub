@@ -264,6 +264,12 @@ export function isRewritten(before: string | null, now: string | null): boolean 
   return (now?.split(' ') ?? []).some((key) => (known.get(keyedComment(key)) ?? key) !== key);
 }
 
+/** The ids of the comments in `now` that are not in `before`. Each is an `ownKey`. */
+export function addedIn(before: string | null, now: string | null): string[] {
+  const known = new Set(before?.split(' ').map(keyedComment));
+  return (now?.split(' ') ?? []).map(keyedComment).filter((id) => !known.has(id));
+}
+
 /** Whether a comment of `before` is not in `now` any more. Each is a list of `commentKey`. */
 export function hasLost(before: string[], now: string[]): boolean {
   const ids = new Set(now.map(keyedComment));
@@ -467,8 +473,9 @@ export function authorDone(
   return (
     threads.every((thread) => {
       const mark = concernMarks[thread.id];
+      const asksMore = mark?.group === 'waiting' && mark.resolved && holds(mark, thread, viewer);
       return (
-        thread.resolved ||
+        (thread.resolved && !asksMore) ||
         (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
         settled(thread.id, (found) => isAbout(found, thread, viewer)) ||
         isAnswered(thread, viewer)

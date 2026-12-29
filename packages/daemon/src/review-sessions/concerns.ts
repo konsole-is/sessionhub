@@ -1,6 +1,7 @@
 import type { ConcernGroup, HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import {
+  addedIn,
   aroundLastOwn,
   aroundLastOwnIn,
   authorComments,
@@ -275,13 +276,18 @@ export function concernsOf(
     const byAgent = unchanged && found.decision === 'settled';
     if (closed && answered && !decided && !byAgent)
       return { ...concern, group: 'settled', settledBy: 'you' };
-    const newer = !decided || (found?.at ?? 0) >= decided.at ? found : undefined;
+    const isReplied = found !== undefined && addedIn(found.own, subject.own).length > 0;
+    const isNewer = !isReplied && (!decided || (found?.at ?? 0) >= decided.at);
+    const newer = isNewer ? found : undefined;
     const isDue =
-      decided && !newer
+      isReplied ||
+      (decided && !newer
         ? decided.code !== following.code
         : found
           ? !unchanged || found.code !== following.code || isRewritten(found.own, subject.own)
-          : state.replies.length > 0 || state.resolved || following.code !== following.reviewedCode;
+          : state.replies.length > 0 ||
+            state.resolved ||
+            following.code !== following.reviewedCode);
     const isDone = newer !== undefined && (done || subject.isAnswered(newer, decided));
     if (waits && isDue) {
       const group = newer ? assessedGroup(newer, isDone) : 'waiting';
