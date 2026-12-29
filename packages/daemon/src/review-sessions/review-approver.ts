@@ -2,7 +2,7 @@ import { RpcError } from '@sessionhub/protocol';
 import type { Notifier } from '../notifier.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
-import { approvalWait, MAX_TRIES, permissionOf } from './approval.ts';
+import { approvalWait, MAX_TRIES, permissionWait } from './approval.ts';
 import { concernsOf } from './concerns.ts';
 import type { Approval, Following } from './following.ts';
 import type { ReviewSessionService } from './review-session-service.ts';
@@ -96,7 +96,8 @@ export class ReviewApprover {
     const due = () => {
       const review = this.liveReview(sessionId);
       if (!review || review.isOwn) return [];
-      if (!byOwner && permissionOf(review.following) === 'ask') return [];
+      if (!byOwner && permissionWait(review) !== null) return [];
+      const { code, concerns } = review.following;
       const settled = new Set(
         concernsOf(review, reviews.momentOf(sessionId))
           .filter(({ settledBy, checking }) => settledBy === 'agent' && !checking)
@@ -104,7 +105,11 @@ export class ReviewApprover {
       );
       return review.hostThreads.filter(
         ({ id, resolved }) =>
-          settled.has(id) && !resolved && (this.refused.get(id) ?? 0) < MAX_TRIES,
+          settled.has(id) &&
+          // After a push, the agent has to look at it again.
+          concerns[id]?.code === code &&
+          !resolved &&
+          (this.refused.get(id) ?? 0) < MAX_TRIES,
       );
     };
     if (due().length === 0) return;

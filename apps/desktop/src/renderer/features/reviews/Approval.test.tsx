@@ -136,6 +136,7 @@ describe('the advice', () => {
         head: '0123456789abcdef',
         base: 'fedcba9876543210',
         overall: null,
+        proposal: null,
         comments: [],
       });
     },

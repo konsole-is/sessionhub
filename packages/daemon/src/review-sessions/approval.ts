@@ -29,6 +29,16 @@ export interface Moment {
 
 export const permissionOf = ({ permission }: Following): ReviewPermission => permission ?? 'ask';
 
+/** What the permission of the owner waits for before sessionhub writes to the host, or null. */
+export function permissionWait({
+  following,
+  reviewedHead,
+}: Pick<ReviewRecord, 'following' | 'reviewedHead'>): 'permission' | 'review' | null {
+  const permission = permissionOf(following);
+  if (permission === 'ask') return 'permission';
+  return permission === 'after_review' && reviewedHead === null ? 'review' : null;
+}
+
 /**
  * The first thing that holds an approval of the pinned commits back, or null when sessionhub can
  * send one.
@@ -68,10 +78,8 @@ export function approvalWait(
   if (unsent.comments + unsent.suggestions > 0) return 'unfinished';
   if (review.pendingReview) return 'pending';
   if (refused?.assessedAt === assessment.at && refused.tries >= MAX_TRIES) return 'failed';
-  const permission = permissionOf(following);
-  if (permission === 'ask') return 'permission';
   // An approval without a review also starts to follow the pull request.
-  return permission === 'after_review' && review.reviewedHead === null ? 'review' : null;
+  return permissionWait(review);
 }
 
 /** The permission after a Submit whose choice to approve later is `approves`, or missing. */

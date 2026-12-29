@@ -13,7 +13,10 @@ describe('a field with a text that is not saved', () => {
     const { request } = installBridge({ 'reviews.setWriting': () => null });
     return () => request.mock.calls.map(([method, params]) => [method, params]);
   };
-  const says = (writing: boolean) => ['reviews.setWriting', { sessionId: 's1', writing }];
+  const says = (writing: boolean) => [
+    'reviews.setWriting',
+    { sessionId: 's1', editor: expect.any(String), writing },
+  ];
 
   it('tells the daemon, and says so again while it stays', () => {
     const told = install();

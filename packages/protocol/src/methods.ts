@@ -632,9 +632,13 @@ export interface Methods {
   };
   /**
    * Says whether the owner types a text for the review that the daemon does not have yet. It holds
-   * an automatic approval back for three minutes, so say it again while the owner types.
+   * an automatic approval back for three minutes, so say it again while the owner types. `editor`
+   * is an id of the window: the approval waits until no window has such a text.
    */
-  'reviews.setWriting': { params: { sessionId: string; writing: boolean }; result: null };
+  'reviews.setWriting': {
+    params: { sessionId: string; editor: string; writing: boolean };
+    result: null;
+  };
   /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
