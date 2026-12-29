@@ -450,6 +450,112 @@ describe('following a pull request after the review of the owner', manyGitComman
     });
   });
 
+  describe('a new review of the owner while the agent works on a message', () => {
+    // Without the read that follows a Submit in the app.
+    const submit = () =>
+      env.daemon.reviewSessions.submit({
+        sessionId: session.id,
+        event: 'comment',
+        body: 'One more thing.',
+        head: record().head,
+      });
+    const waiting = async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      return [thread('T_1', [q, a])];
+    };
+    const late = { message: 1, concerns: [decide('T_1')], outcome: 'approve' as const };
+
+    it('refuses the answer to that message, and sends another one at once', async () => {
+      const threads = await waiting();
+      await poll(threads);
+      await submit();
+      await expect(assess(late)).rejects.toMatchObject({
+        code: 'outdated',
+        message: expect.stringContaining('submitted another review'),
+      });
+      expect(await view()).toMatchObject({ advice: null, concerns: [{ checking: true }] });
+      await poll(threads);
+      expect(sends()).toHaveLength(2);
+      expect(sends()[1]).toContain('- The owner submitted another review.');
+      expect(sends()[1]).toContain('T_1 · changed.txt:2 · not resolved');
+      await assess({ ...late, message: 2 });
+      expect((await view()).advice).toMatchObject({ outcome: 'approve' });
+    });
+
+    it('does the same for a review that the owner sent on the host', async () => {
+      const threads = await waiting();
+      await poll(threads);
+      const own = (id: string) => ({
+        id,
+        state: 'CHANGES_REQUESTED',
+        body: 'See below.',
+        submittedAt: new Date(clock).toISOString(),
+        createdAt: new Date(clock).toISOString(),
+        commit: { oid: env.repo.head },
+        viewerDidAuthor: true,
+        author: { login: 'owner', __typename: 'User' },
+      });
+      await poll(threads, { reviews: { nodes: [own('R_1'), own('R_2')] } });
+      expect(sends()).toHaveLength(2);
+      expect(sends()[1]).toContain('- The owner submitted another review.');
+      await expect(assess(late)).rejects.toMatchObject({ code: 'outdated' });
+    });
+
+    it('holds back a message that still waits for its turn', async () => {
+      const threads = await waiting();
+      const ready: Array<boolean | undefined> = [];
+      vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
+        async (_id, _text, sent) => {
+          ready.push(sent.ready?.());
+          await submit();
+          ready.push(sent.ready?.());
+          return false;
+        },
+      );
+      await poll(threads);
+      expect(ready).toEqual([true, false]);
+      await poll(threads);
+      expect(sends()[1]).toContain('Give it message 1,');
+    });
+
+    it('sends another message when the first one was on its way already', async () => {
+      const threads = await waiting();
+      vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
+        async (_id, _text, sent) => {
+          await submit();
+          sent.onSubmitted?.();
+          return true;
+        },
+      );
+      await poll(threads);
+      await expect(assess(late)).rejects.toMatchObject({ code: 'outdated' });
+      await poll(threads);
+      expect(sends()[1]).toContain('- The owner submitted another review.');
+    });
+
+    it('sends no message when nothing waits for an answer, except after a refused one', async () => {
+      const threads = await waiting();
+      await poll(threads);
+      await assess({ ...late, outcome: 'wait' });
+      await submit();
+      await poll(threads);
+      expect(sends()).toHaveLength(1);
+      await expect(assess(late)).rejects.toMatchObject({ code: 'outdated' });
+      await poll(threads);
+      expect(sends()).toHaveLength(2);
+    });
+  });
+
+  it('waits for nothing any more when the author takes a push back before the message', async () => {
+    await poll([]);
+    await poll([], { headRefOid: push({ 'added.txt': 'one\n' }) });
+    expect(record().following.owedSince).not.toBeNull();
+    await poll([]);
+    expect(sends()).toEqual([]);
+    expect(record().following.owedSince).toBeNull();
+  });
+
   it('tells the agent of a new base branch from right after the first Submit', async () => {
     const first = push({ 'added.txt': 'one\n' });
     const head = { headRefOid: push({ 'more.txt': 'two\n' }), reviews: { nodes: [] } };
@@ -542,6 +648,25 @@ describe('following a pull request after the review of the owner', manyGitComman
           body: reason,
           tab: 'reviews',
         },
+      ]);
+    });
+
+    it('comes once for each question on the whole pull request, also after a later message', async () => {
+      const talk = (...nodes: Comment[]) => ({ comments: { totalCount: nodes.length, nodes } });
+      const first = comment('IC_1', author, 'Can this wait for the next release?');
+      const ask = (reason: string) => assess({ outcome: 'ask_owner', author_asks: true, reason });
+      await poll([], talk(first));
+      await ask('They ask if it can wait.');
+      const second = talk(first, comment('IC_2', author, 'And who writes the docs?'));
+      await poll([], second);
+      await poll([], second);
+      expect(sends()).toHaveLength(2);
+      expect(alerts.map(({ body }) => body)).toEqual(['They ask if it can wait.']);
+      await ask('They ask who writes the docs.');
+      await poll([], second);
+      expect(alerts.map(({ body }) => body)).toEqual([
+        'They ask if it can wait.',
+        'They ask who writes the docs.',
       ]);
     });
 

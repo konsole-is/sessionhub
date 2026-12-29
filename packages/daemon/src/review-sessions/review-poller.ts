@@ -11,7 +11,7 @@ import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import { marksAfterRead } from './concerns.ts';
-import type { Following } from './following.ts';
+import { afterReview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import type { ReviewFollower } from './review-follower.ts';
 import { REVIEW_FETCH_TIMEOUT_MS, type ReviewSessionService } from './review-session-service.ts';
@@ -305,7 +305,7 @@ export class ReviewPoller {
         const following = this.followingOf(review.sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
         const reviewedBaseRef = sameBranch ? current.baseRefName : null;
-        patch.following = { ...following, reviewedCode, reviewedBaseRef };
+        patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
       }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
