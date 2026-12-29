@@ -607,6 +607,21 @@ describe('following a pull request after the review of the owner', manyGitComman
       await expect(mark('IC_9')).rejects.toMatchObject({ code: 'invalid' });
     });
 
+    it('can ask for more after the owner marked it as a whole and said that it is no concern', async () => {
+      const first = own();
+      await poll([], withComments(first));
+      await assess({ comments: [read()] });
+      await world.env.client.request('reviews.markConcern', {
+        sessionId: world.session.id,
+        commentId: 'IC_1',
+      });
+      const { id, quote } = (await view()).points![0]!;
+      await edit(id, 'remove');
+      await poll([], withComments({ ...first, body: `${BODY} Also add a test.` }));
+      expect((await view()).points).toMatchObject([{ id, quote, removed: true }]);
+      expect(sends().at(-1)!.split('Also add a test.')).toHaveLength(2);
+    });
+
     it('needs another decision after an edit when the owner marked it as a whole', async () => {
       const first = own();
       await poll([], withComments(first));
@@ -881,6 +896,21 @@ describe('following a pull request after the review of the owner', manyGitComman
         settled: true,
       });
       expect((await view()).advice).toBeNull();
+    });
+
+    it('notifies again when the agent asks again after the owner edited the comment', async () => {
+      const ask = (note: string) => ({ decision: 'ask_owner' as const, author_asks: true, note });
+      const { first } = await withPoint(ask('Is a queue needed?'));
+      await view();
+      expect(world.alerts).toHaveLength(1);
+      await poll([], withComments({ ...first, body: `${BODY} The retry blocks.` }));
+      expect(world.alerts).toHaveLength(1);
+      await assess({ comments: [read(listed(ask('It no longer blocks. Is a queue needed?')))] });
+      await view();
+      expect(world.alerts.map(({ body }) => body)).toEqual([
+        'Is a queue needed?',
+        'It no longer blocks. Is a queue needed?',
+      ]);
     });
 
     it('notifies the owner of a question about its point, once', async () => {
