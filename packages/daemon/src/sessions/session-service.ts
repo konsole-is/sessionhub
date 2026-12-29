@@ -3146,35 +3146,42 @@ export class SessionService {
     const job = family.job;
     const linked = family.windowsTerminalRows(rows, pid, interactive);
     // Git Bash can exit between the process snapshot and the creation time lookup.
-    const missingStart = (list: ProcessRow[]) =>
-      list.some(
-        (parent) =>
-          !parent.started &&
-          /^(sh|bash)$/i.test(parent.name ?? '') &&
-          list.some(
-            (child) =>
-              child.ppid === parent.pid &&
-              child.pid !== pid &&
-              child.started &&
-              job.includes(child.pid, child.started),
-          ),
-      );
-    if (!missingStart(rows)) return linked;
+    const wrappers = new Set<number>();
+    for (const parent of rows) {
+      if (parent.started || !/^(sh|bash)$/i.test(parent.name ?? '')) continue;
+      if (
+        rows.some(
+          (child) =>
+            child.ppid === parent.pid &&
+            child.pid !== pid &&
+            child.started &&
+            job.includes(child.pid, child.started),
+        )
+      )
+        wrappers.add(parent.pid);
+    }
+    if (!wrappers.size) return linked;
     // A fresh list can lose evidence of Gemini or reveal another recipient.
     if (antigravityProcesses(linked, pid)?.length) return linked;
     const snapshot = await this.readProcesses(true).catch(() => []);
     const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
     if (antigravityProcesses(fresh, pid)?.length) return fresh;
-    if (missingStart(snapshot)) return [];
-    for (const row of fresh) {
-      if (row.ppid !== interactive || row.zombie) continue;
-      const original = rows.find((before) => before.pid === row.pid);
-      if (!original || !row.started) return [];
-      const before = foregroundJob(rows, original);
-      const after = foregroundJob(fresh, row);
-      if (before.members.size !== after.members.size || replacedClient(before, after)) return [];
+    if (snapshot.some((row) => wrappers.has(row.pid))) return [];
+    // A surviving helper must not inherit a message from a client that exited.
+    const roots = new Set<number>();
+    for (const row of [...linked, ...fresh]) {
+      if (wrappers.has(row.pid)) continue;
+      if (row.ppid === interactive || wrappers.has(row.ppid)) roots.add(row.pid);
     }
-    return fresh;
+    const recipients = (list: ProcessRow[]) =>
+      new Map(
+        list
+          .filter((row) => roots.has(row.pid))
+          .flatMap((row) => [...foregroundJob(list, row).members]),
+      );
+    const before = recipients(rows);
+    if ([...before.values()].some((row) => !row.started)) return [];
+    return isDeepStrictEqual(before, recipients(snapshot)) ? fresh : [];
   }
 
   private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number): JobCheck {

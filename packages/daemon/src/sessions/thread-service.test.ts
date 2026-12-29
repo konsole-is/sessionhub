@@ -530,6 +530,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['exiting parent with unmarked agy', []],
     ['exiting parent followed by agy', []],
     ['exiting parent with two clients', []],
+    ['exiting parent with surviving helper', []],
     ['exiting parent with replacement', []],
     ['exiting parent with replaced child', []],
     ['exiting parent in other terminal', []],
@@ -605,6 +606,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           }
           if (scenario.startsWith('exiting parent') || scenario === 'unreadable parent') {
             const live = [...shells, row(19, 18, 'sh'), node];
+            if (scenario === 'exiting parent with surviving helper') {
+              if (!initial) return [...shells, row(19, 18, 'sh'), other];
+              live.push(other);
+            }
             if (scenario === 'exiting parent with replaced child')
               live.push(initial ? row(21, 20, 'aider') : row(22, 20, 'cat'));
             if (initial || scenario === 'unreadable parent') {
