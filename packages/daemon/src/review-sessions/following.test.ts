@@ -580,6 +580,7 @@ describe('reviewEvents', () => {
     expect(kinds(review([replied]), review([replied]))).toEqual([]);
     // The first comment of a new thread is no reply.
     expect(kinds(review([]), review([thread()]))).toEqual([]);
+    expect(kinds(review([]), review([thread([asked, comment('owner', 3)])]))).toEqual(['replied']);
     const settled = { concernMarks: { T1: markOf(replied, 'owner', 'settled') } };
     expect(kinds(before, review([replied], {}, settled))).toEqual(['settled']);
     const theirs = [comment('lee', 1), comment('owner', 3)];
@@ -635,6 +636,7 @@ describe('reviewEvents', () => {
     const host = (patch: Partial<ReviewRecord['hostData']>) => first(review([], {}, {}, patch));
     expect(first(review([thread()]))).toEqual([]);
     expect(first(review([thread([asked, answer])]))).toEqual(['first', 'answered']);
+    expect(first(review([thread([asked, comment('owner', 3)])]))).toEqual(['first', 'replied']);
     expect(first(review([], {}, { head: 'c'.repeat(40) }))).toEqual(['first', 'head']);
     expect(host({ comments: [answer] })).toEqual(['first', 'comment']);
     expect(host({ reviews: [sent(2, { author: answer.author })] })).toEqual(['first', 'comment']);
