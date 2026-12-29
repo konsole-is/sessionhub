@@ -182,9 +182,12 @@ export class ReviewFollower {
       // Such as a push that the author took back before the message went out.
       else if (owedSince !== null && following.askedAt === null)
         this.update(sessionId, { owedSince: null });
-      // The owner resolved or reopened a thread, so the opposite is news again.
-      else if (owedSince === null && JSON.stringify(heard.threads) !== JSON.stringify(now.threads))
-        this.update(sessionId, { heard: { ...heard, threads: now.threads } });
+      // What the owner did with a thread is no news, but the opposite is, and so is a later reply.
+      else if (
+        owedSince === null &&
+        JSON.stringify([heard.threads, heard.own]) !== JSON.stringify([now.threads, now.own])
+      )
+        this.update(sessionId, { heard: { ...heard, threads: now.threads, own: now.own } });
       return null;
     }
     // The events of the time that the agent works on an answer go out together after it.

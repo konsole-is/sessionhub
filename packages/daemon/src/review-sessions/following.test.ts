@@ -322,6 +322,27 @@ describe('a concern that the agent assessed', () => {
     expect(concern(review([thread(edited)], { ...due, ...waits }))?.group).toBe('waiting');
   });
 
+  it('needs the owner only when the author was ready after they asked for more', () => {
+    const resolved = thread([asked, comment('owner', 20)], { resolved: true, resolvedBy: 'mona' });
+    const waits = decided(resolved, 'waiting', { own: 'owner-1@ owner-20@', answered: false });
+    const marked = { concernMarks: { T1: { ...markOf(resolved, 'owner', 'waiting'), at: 5 } } };
+    const groups = (at: (time: number) => ReviewRecord) =>
+      [10, 30].map((time) => concern(at(time))?.group);
+    const both = ['waiting', 'needs_you'];
+    expect(groups((readyAt) => review([resolved], waits, marked, { readyAt }))).toEqual(both);
+    const asks = (at: number) => {
+      const host = { reviewRequest: { by: 'mona', at } };
+      const heard = heardOf(review([resolved], waits, marked, host));
+      return review([resolved], { ...waits, heard }, marked, host);
+    };
+    expect(groups(asks)).toEqual(both);
+    const wrote = (at: number) =>
+      review([resolved], { ...waits, assessment: said('wait', { authorDone: true }) }, marked, {
+        comments: [comment('mona', at)],
+      });
+    expect(groups(wrote)).toEqual(both);
+  });
+
   it('goes by the later one of the agent and the owner', () => {
     const marked = { concernMarks: { T1: { ...markOf(answered, 'owner', 'waiting'), at: 5 } } };
     const question = decided(answered, 'ask_owner', { authorAsks: true });

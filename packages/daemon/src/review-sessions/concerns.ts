@@ -23,12 +23,14 @@ import {
   published,
   requestedAt,
   sameState,
+  saidReadyAt,
   stateOfThread,
   type ConcernAssessment,
   type Heard,
   type Point,
   type ThreadState,
 } from './following.ts';
+import { shownAt } from './new-comments.ts';
 import { openPoints, pointKey, stateOfPoint } from './points.ts';
 
 /** What the owner last decided about a concern, and what the thread held then. */
@@ -187,6 +189,8 @@ interface Subject {
    * it. `mark` is the last decision of the owner, also when it is no longer current.
    */
   isAnswered: (found: ThreadState, mark: ConcernMark | undefined) => boolean;
+  /** When the owner asked for more after someone resolved it, as `mark` says, or null. */
+  askedMoreAt: (mark: ConcernMark | undefined) => number | null;
   /** The group without an assessment, when the last decision `mark` is no longer current. */
   plain: (mark: ConcernMark | undefined) => ConcernGroup;
 }
@@ -204,6 +208,12 @@ function threadSubject(thread: HostReviewThread, viewer: string): Subject {
       // The host does not say when someone resolved it, but the mark of a reply does.
       (found.resolved && thread.resolvedBy !== viewer && !mark?.resolved) ||
       newAnswers(thread, viewer).some(({ id }) => knew(found, id)),
+    askedMoreAt: (mark) => {
+      const { own } = aroundLastOwn(thread, viewer);
+      return own && thread.resolved && mark?.group === 'waiting' && mark.resolved
+        ? shownAt(own)
+        : null;
+    },
     plain: (mark) => plainGroup(thread, viewer, mark),
   };
 }
@@ -223,6 +233,7 @@ function pointSubjects(review: ReviewRecord): Subject[] {
       aroundLastOwnIn(point, review).after.some(
         (match) => match.kind === 'comment' && byAuthor.has(match.id) && knew(found, match.id),
       ),
+    askedMoreAt: () => null,
     plain: () => 'waiting',
   }));
 }
@@ -305,8 +316,10 @@ export function concernsOf(
           : state.replies.length > 0 ||
             state.resolved ||
             following.code !== following.reviewedCode);
+    const askedMoreAt = newer?.decision === 'waiting' ? subject.askedMoreAt(mark) : null;
+    const isReady = done && (askedMoreAt === null || saidReadyAt(review, now) > askedMoreAt);
     const isDone =
-      newer !== undefined && (done || (newer.answered ?? subject.isAnswered(newer, mark)));
+      newer !== undefined && (isReady || (newer.answered ?? subject.isAnswered(newer, mark)));
     const assessed = newer ? assessedGroup(newer, isDone) : 'waiting';
     const isHeld =
       newer?.decision === 'ask_owner' &&

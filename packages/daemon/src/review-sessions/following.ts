@@ -468,6 +468,26 @@ export function awaitsRequest(
     : awaitsAgent(following, now);
 }
 
+/** When the author last said that the work is ready for another look, or 0. */
+export function saidReadyAt(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'hostThreads' | 'following'>,
+  now: number,
+): number {
+  const { author, hostData, hostThreads, following } = review;
+  const times = commentTimes(review);
+  const said = following.assessment?.authorDone
+    ? [
+        ...authorComments(review).map(({ id }) => times.get(id) ?? 0),
+        ...hostThreads
+          .flatMap(published)
+          .filter((comment) => comment.author.login === author)
+          .map(shownAt),
+      ]
+    : [];
+  const requested = awaitsRequest(review, now) ? null : requestedAt(review);
+  return Math.max(requested ?? 0, hostData.readyAt ?? 0, ...said);
+}
+
 /**
  * Whether the author finished the work on the owner's concerns, `threads` and `points`. A commit
  * alone does not say so, and neither does a review request that a reminder answered or can answer.
