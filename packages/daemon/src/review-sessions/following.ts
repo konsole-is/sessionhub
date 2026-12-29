@@ -5,6 +5,7 @@ import type {
   ReviewPermission,
   ReviewPoint,
 } from '@sessionhub/protocol';
+import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import type { ConcernMark } from './concerns.ts';
 import { shownAt } from './new-comments.ts';
@@ -263,11 +264,14 @@ export const sameState = (a: ThreadState, b: ThreadState) =>
   a.replies.length === b.replies.length &&
   a.replies.every((key, index) => key === b.replies[index]);
 
-/** The key of the owner's newest comment that belongs to a point, and what belongs to it since. */
+/** The key of what the owner wrote about a point, and what belongs to it since. */
 export function aroundLastOwnIn(
-  { since }: Point,
-  { hostData: { viewer, comments } }: Pick<ReviewRecord, 'hostData'>,
+  { by, commentId, since }: Point,
+  { hostData: { viewer, comments, sentReviews } }: Pick<ReviewRecord, 'hostData'>,
 ) {
+  // A point that the owner marked is about the whole comment, so an edit changes the request.
+  const marked =
+    by === 'you' ? [...comments, ...sentReviews].find(({ id }) => id === commentId) : undefined;
   const byOwner = new Map(
     comments
       .filter(({ author }) => author.login === viewer)
@@ -275,11 +279,32 @@ export function aroundLastOwnIn(
   );
   const at = since.findLastIndex((match) => match.kind === 'comment' && byOwner.has(match.id));
   const last = since[at];
-  return {
-    own: last?.kind === 'comment' ? byOwner.get(last.id)! : null,
-    after: since.slice(at + 1),
-  };
+  const keys = [
+    ...(marked ? [`${marked.id}@${textId(marked.body)}`] : []),
+    ...(last?.kind === 'comment' ? [byOwner.get(last.id)!] : []),
+  ];
+  return { own: keys.join(' ') || null, after: since.slice(at + 1) };
 }
+
+/** Whether the author edited a comment that belongs to a point after `known`, as `commentKey`. */
+const isAnswerEdited = (
+  known: string[],
+  { since }: Point,
+  review: Pick<ReviewRecord, 'author' | 'hostData'>,
+) =>
+  authorComments(review).some(
+    (answer) =>
+      since.some((match) => match.kind === 'comment' && match.id === answer.id) &&
+      known.some((key) => isRewritten(key, commentKey(answer))),
+  );
+
+/** Whether `found` still says something about `point`. Only the agent can match a new comment. */
+export const isAboutPoint = (
+  found: ConcernAssessment,
+  point: Point,
+  review: Pick<ReviewRecord, 'author' | 'hostData'>,
+) =>
+  found.own === aroundLastOwnIn(point, review).own && !isAnswerEdited(found.replies, point, review);
 
 /** Whether `found` is about `thread` as it is now, for the owner `viewer`. */
 export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
@@ -303,16 +328,12 @@ export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: strin
  */
 export function holdsForPoint(
   mark: ConcernMark,
-  { since }: Point,
+  point: Point,
   review: Pick<ReviewRecord, 'author' | 'hostData'>,
 ): boolean {
-  const answers = authorComments(review);
-  if (mark.group === 'waiting') return answers.every((answer) => isKnown(mark, answer));
-  const matched = new Set(since.map((match) => (match.kind === 'comment' ? match.id : null)));
-  return !answers.some(
-    (answer) =>
-      matched.has(answer.id) && mark.known.some((key) => isRewritten(key, commentKey(answer))),
-  );
+  if (mark.group === 'waiting')
+    return authorComments(review).every((answer) => isKnown(mark, answer));
+  return !isAnswerEdited(mark.known, point, review);
 }
 
 /**
@@ -404,11 +425,11 @@ export function authorDone(
       );
     }) &&
     points.every((point) => {
-      const { own, after } = aroundLastOwnIn(point, review);
+      const { after } = aroundLastOwnIn(point, review);
       const mark = concernMarks[point.id];
       return (
         (mark?.group === 'settled' && holdsForPoint(mark, point, review)) ||
-        settled(point.id, (found) => found.own === own) ||
+        settled(point.id, (found) => isAboutPoint(found, point, review)) ||
         after.some((match) => match.kind === 'comment' && byAuthor.has(match.id))
       );
     })

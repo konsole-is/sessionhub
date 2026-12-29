@@ -12,12 +12,14 @@ import { OtherComments } from './OtherComments.tsx';
 import type { OpenFile } from './Place.tsx';
 import { ReviewContext, type ReviewState } from './reviewState.ts';
 import {
+  concernItems,
   concernPoints,
   concernThreads,
   countOf,
   isUnsent,
   newFromOthers,
   newInItem,
+  newInPoint,
   newInThread,
   otherItemId,
   otherItems,
@@ -135,12 +137,16 @@ export function ReviewsView({
             .filter((item) => !rows.isFolded(otherItemId(item)))
             .flatMap((item) => newInItem(view, item))
         : page === 'concerns' || page === 'sent'
-          ? concernThreads(view)
-              .filter(({ thread }) => rows.isOpen(thread.id))
-              .filter(({ concern, thread }) =>
-                page === 'concerns' ? filter.shows(concern) : rows.isOpen(thread.reviewId ?? ''),
+          ? concernItems(view)
+              .filter(({ concern }) => rows.isOpen(concern.id))
+              .filter(({ concern, thread, point }) =>
+                page === 'concerns'
+                  ? filter.shows(concern)
+                  : rows.isOpen((thread ? thread.reviewId : point.commentId) ?? ''),
               )
-              .flatMap(({ thread }) => newInThread(view, thread))
+              .flatMap(({ thread, point }) =>
+                thread ? newInThread(view, thread) : newInPoint(view, point),
+              )
           : [];
   const fresh = useNewComments(sessionId, visible ? page : null, unseen);
   // What someone else wrote since the last visit starts open.

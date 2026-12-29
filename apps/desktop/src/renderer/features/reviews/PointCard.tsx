@@ -8,6 +8,7 @@ import { when } from '../../components/format.ts';
 import conversation from '../git/Conversation.module.css';
 import { Markdown } from '../overview/Markdown.tsx';
 import { Answer } from './Answer.tsx';
+import { NewMark } from './NewMark.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
 import { commentOf, groupName, isReviewId, noteOfPoint } from './review.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
@@ -73,7 +74,7 @@ function SinceThen({ point }: { point: ReviewPoint }) {
               <div className={styles.sinceHead}>
                 <span>
                   <b>{own ? 'You' : comment.author.login} commented on the pull request</b>{' '}
-                  <small>{when(comment.at)}</small>
+                  <small>{when(comment.at)}</small> <NewMark id={match.id} />
                 </span>
                 {!own && <Unmatch point={point} commentId={match.id} />}
               </div>
@@ -217,7 +218,7 @@ export function CommentMarks({ commentId }: { commentId: string }) {
   const { view, agent } = useReviewState();
   const action = useAction();
   const { sessionId } = view;
-  if (!view.points) return null;
+  if (!view.points || view.pullRequest.isOwn) return null;
   const points = view.points.filter((point) => point.commentId === commentId);
   const removed = points.filter((point) => point.removed);
   const unread = view.unreadComments?.includes(commentId);

@@ -112,8 +112,15 @@ export const publicPoint = ({
   since,
 });
 
+const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
+
 /** Whether `quote` is in `body`. Only the space between the words can differ. */
-export function hasQuote(body: string, quote: string): boolean {
-  const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
-  return plain(quote) !== '' && plain(body).includes(plain(quote));
-}
+export const hasQuote = (body: string, quote: string): boolean =>
+  plain(quote) !== '' && plain(body).includes(plain(quote));
+
+/** Whether `quote` is a part of `whole` and nowhere else in `body`. */
+export const isOnlyIn = (body: string, whole: string, quote: string): boolean =>
+  hasQuote(whole, quote) &&
+  !plain(body)
+    .split(plain(whole))
+    .some((rest) => hasQuote(rest, quote));

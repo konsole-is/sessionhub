@@ -3,7 +3,7 @@ import { RpcError, type PointMatch } from '@sessionhub/protocol';
 import { commitsBetween } from '../git/git.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import { authorComments, keyedComment, type ConcernAssessment, type Point } from './following.ts';
-import { hasQuote, ownerComments, unreadComments } from './points.ts';
+import { hasQuote, isOnlyIn, ownerComments, unreadComments } from './points.ts';
 
 /** What the agent found about one concern. */
 export interface FindingInput {
@@ -67,12 +67,17 @@ export function readComments(review: ReviewRecord, input: ReadComment[], told: s
         throw new RpcError(`Give a note for the point ${JSON.stringify(text)}.`, 'invalid');
     }
     const earlier = points.filter((point) => point.commentId === commentId);
-    const free = new Set(earlier.filter(({ by }) => by === 'agent'));
-    const current = found.map(({ text, quote, ...finding }) => {
-      const same = [...free].find(
+    const byAgent = earlier.filter(({ by }) => by === 'agent');
+    const free = new Set(byAgent);
+    const current = found.flatMap(({ text, quote, ...finding }) => {
+      const matching = [...free].filter(
         (point) => hasQuote(point.quote, quote) && hasQuote(quote, point.quote),
       );
+      const same = matching.find((point) => point.text === text) ?? matching[0];
       if (same) free.delete(same);
+      // The agent can quote fewer words of what the owner removed.
+      else if (byAgent.some((point) => point.removed && isOnlyIn(body, point.quote, quote)))
+        return [];
       const point: Point = same
         ? { ...same, text }
         : {
