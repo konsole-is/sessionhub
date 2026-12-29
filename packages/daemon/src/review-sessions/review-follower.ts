@@ -23,7 +23,7 @@ import {
   commentsForOwner,
   requestCall,
 } from './attention.ts';
-import { concernsOf, concernThreads, isChangedSince } from './concerns.ts';
+import { answeredConcerns, concernsOf, concernThreads, isChangedSince } from './concerns.ts';
 import {
   ASSESS_MS,
   authorComments,
@@ -375,6 +375,8 @@ export class ReviewFollower {
         },
         handled: [...new Set([...following.handled, ...covered])],
       };
+      const answered = answeredConcerns({ ...review, following: next });
+      for (const { id } of decided) concerns[id] = { ...concerns[id]!, answered: answered.has(id) };
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
       const assessed = new Set(covered.map(keyedComment));
       store.updateReview(sessionId, {

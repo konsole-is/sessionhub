@@ -724,6 +724,16 @@ describe('following a pull request after the review of the owner', manyGitComman
       );
     });
 
+    it('needs the owner after the author deleted the answer to it, until the agent looked', async () => {
+      const { first, id } = await withPoint();
+      await poll([], withComments(first, comment('IC_2', world.author, 'Not now.')));
+      const found = { decision: 'ask_owner' as const, note: 'They want to wait.' };
+      await assess({ concerns: [decide(id, { ...found, answers: ['IC_2'] })] });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'needs_you' }]);
+      const { concerns } = await poll([], withComments(first));
+      expect(concerns).toMatchObject([{ id, group: 'needs_you', checking: true }]);
+    });
+
     it('is settled and answered by the owner, with a comment that quotes their words', async () => {
       const { first, id } = await withPoint();
       const settle = (settled: boolean) =>
@@ -1158,6 +1168,17 @@ describe('following a pull request after the review of the owner', manyGitComman
         world.env.daemon.store.getSession(world.session.id)!,
       ]);
       expect([shown!.state, shown!.attention]).toEqual(['needs_you', '1 concern needs you']);
+    });
+
+    it('leaves the decision with the owner when the author deletes the answer', async () => {
+      const [{ comments }] = (await answered()) as [ReturnType<typeof thread>];
+      const differs = decide('T_1', { decision: 'ask_owner', note: 'It differs.' });
+      await assess({ concerns: [differs] });
+      const deleted = [thread('T_1', [comments.nodes[0]!])];
+      const checking = { id: 'T_1', group: 'needs_you', checking: true };
+      expect((await poll(deleted)).concerns).toMatchObject([checking]);
+      await assess({ concerns: [differs] });
+      expect((await poll(deleted)).concerns).toMatchObject([{ group: 'waiting', held: true }]);
     });
 
     it('comes once for a decision that the author answered, while another concern has no answer', async () => {

@@ -70,6 +70,8 @@ export interface ConcernAssessment extends ThreadState {
   suggestedReply?: string;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
+  /** Someone answered or resolved it then. That comment can be gone now. */
+  answered?: boolean;
   /** The key of what the owner wrote in it, as the agent knew it. */
   own: string | null;
   /** `Following.code` then. */
