@@ -1099,6 +1099,32 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.each(['same client', 'new PID', 'reused PID'])(
+    'checks whether the wrapped Gemini client changes before releasing a paste (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      vi.spyOn(host, 'foreground').mockReturnValue('wrapper');
+      const rows = await readProcesses();
+      const first = { ...rows[2]!, started: '100' };
+      const next = {
+        ...first,
+        pid: change === 'new PID' ? 22 : first.pid,
+        started: change === 'reused PID' ? '200' : first.started,
+      };
+      readProcesses
+        .mockResolvedValueOnce([rows[0]!, rows[1]!, first])
+        .mockResolvedValue([rows[0]!, rows[1]!, next]);
+      sessionService.ownerTypes('term-A', 'Private paste\r');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual(change === 'same client' ? [['term-A', 'Private paste\r']] : []);
+    },
+  );
+
   it('drops a buffered paste if another client with the same name starts before the scan', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -1372,6 +1398,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
 
   it.each([
     'mkdir -p .cache && codex',
+    'sleep 1 && codex',
     'echo ready; codex',
     'test -f .env && codex',
     'command -v codex >/dev/null && codex',
@@ -1385,6 +1412,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     sessionService.launchOf('A')!.command = command;
     const rows = await readProcesses();
     readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    expect(sessionService.canAutoFix('A')).toBe(true);
     expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
     expect(host.written).toEqual([['term-A', 'Next task']]);
   });

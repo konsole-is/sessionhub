@@ -336,6 +336,7 @@ function otherProfileCommand(
     'source',
     'git',
     'mkdir',
+    'sleep',
   ];
   const targets = programs.filter((name) => name === agent || !setup.includes(name));
   const target = targets[0];
@@ -353,6 +354,12 @@ function otherProfileCommand(
   )
     return undefined;
   return false;
+}
+
+interface JobCheck {
+  blocked: boolean | null;
+  group?: number;
+  clients?: Map<number, string | undefined>;
 }
 
 interface ForegroundJob {
@@ -2751,6 +2758,7 @@ export class SessionService {
                   scanned?.blocked == null ||
                   initial?.blocked !== scanned.blocked ||
                   initial.group !== scanned.group ||
+                  !isDeepStrictEqual(initial.clients, scanned.clients) ||
                   (scanned.group !== undefined &&
                     scanned.group !== group &&
                     otherProfileCommand(launch.command, [foreground], session.agent, {
@@ -3046,13 +3054,17 @@ export class SessionService {
     }
   }
 
-  private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number) {
+  private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number): JobCheck {
     const processes = antigravityProcesses(rows, shell);
-    if (!processes) return null;
-    if (processes.length) this.noteGeminiJob(sessionId);
+    if (!processes) return { blocked: null };
+    if (!processes.length) return { blocked: false };
+    this.noteGeminiJob(sessionId);
     if (processes.some((pid) => !isGeminiCheck(pid)))
       this.store.setValue(geminiKey(sessionId), 'active');
-    return processes.length > 0;
+    const clients = new Map(
+      processes.map((pid) => [pid, rows.find((row) => row.pid === pid)?.started]),
+    );
+    return { blocked: true, clients };
   }
 
   private noteGeminiJob(sessionId: string) {
@@ -3073,17 +3085,18 @@ export class SessionService {
       const pid = this.host.pid(id);
       return terminal && pid && !this.closing.has(terminal.sessionId) ? [{ terminal, pid }] : [];
     });
-    const result = new Map<string, { blocked: boolean | null; group?: number }>();
+    const result = new Map<string, JobCheck>();
     if (!jobs.length) return result;
     const scan = this.trackStop(async () => {
       const rows = await this.readProcesses();
       for (const { terminal, pid } of jobs) {
-        const found = this.checkGeminiJob(terminal.sessionId, rows, pid);
-        const check: { blocked: boolean | null; group?: number } = { blocked: found };
+        const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
         result.set(terminal.id, check);
         const launch = this.launches.get(terminal.id);
-        if (found !== false || !launch) continue;
+        if (check.blocked === null || !launch) continue;
         const shell = rows.find((row) => row.pid === pid)!;
+        if (!launch.stateFile) check.group = shell.tpgid;
+        if (check.blocked) continue;
         let job: ProcessRow | undefined;
         if (launch.stateFile) {
           // Git Bash keeps one marker across all the commands on a line.
@@ -3092,7 +3105,6 @@ export class SessionService {
           if (children.length === 1 && readShellJob(launch.stateFile) === 'agent')
             job = children[0];
         } else {
-          check.group = shell.tpgid;
           job = rows.find((row) => row.pid === shell.tpgid && !row.zombie);
         }
         if (!job) {
