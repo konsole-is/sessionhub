@@ -27,6 +27,7 @@ import {
   ASSESS_MS,
   authorComments,
   byOthers,
+  commentKey,
   isFollowed,
   isOvertaken,
   keyedComment,
@@ -343,6 +344,10 @@ export class ReviewFollower {
           at,
         };
       }
+      const covered = [
+        ...heard.comments,
+        ...Object.values(heard.threads).flatMap(({ replies }) => replies),
+      ];
       const next: Following = {
         ...following,
         heard: { ...heard, head, base, baseRefName },
@@ -366,16 +371,16 @@ export class ReviewFollower {
           ownReplies: heard.ownReplies,
           at,
         },
-        handled: [
-          ...new Set([
-            ...following.handled,
-            ...heard.comments.map(keyedComment),
-            ...Object.values(heard.threads).flatMap(({ replies }) => replies.map(keyedComment)),
-          ]),
-        ],
+        handled: [...new Set([...following.handled, ...covered])],
       };
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
-      store.updateReview(sessionId, { following: next, notifiedHead: head });
+      const assessed = new Set(covered.map(keyedComment));
+      store.updateReview(sessionId, {
+        following: next,
+        notifiedHead: head,
+        // An edit after the assessment is news for the owner again.
+        notifiedComments: review.notifiedComments.filter((id) => !assessed.has(id)),
+      });
       notifier.changed('reviews', sessionId);
       this.announce(sessionId);
       return next.owedSince === null
@@ -400,13 +405,12 @@ export class ReviewFollower {
     const forOwner = new Set(commentsForOwner(review, moment).map(({ id }) => id));
     const held: Record<string, number> = {};
     const due = [];
-    const done: string[] = [];
     for (const comment of newComments(review)) {
       const { id, notifies } = comment;
+      const key = commentKey(comment);
       if (!notifies || covered.has(id)) continue;
       if (forOwner.has(id)) due.push(comment);
-      else if (!following.handled.includes(id)) held[id] = following.held[id] ?? now;
-      if (!(id in held)) done.push(id);
+      else if (!following.handled.includes(key)) held[key] = following.held[key] ?? now;
     }
     const calls = attentionOf(review, moment);
     const newCalls = calls.filter(({ key }) => !following.notified.includes(key));
@@ -414,13 +418,15 @@ export class ReviewFollower {
       ({ reviewId }) => reviewId !== null && !following.notified.includes(reviewId),
     );
     const changed =
-      done.length > 0 ||
+      due.length > 0 ||
       newCalls.length > 0 ||
       approved.length > 0 ||
       JSON.stringify(held) !== JSON.stringify(following.held);
     if (changed)
       store.updateReview(sessionId, {
-        ...(done.length > 0 ? { notifiedComments: [...review.notifiedComments, ...done] } : {}),
+        ...(due.length > 0
+          ? { notifiedComments: [...review.notifiedComments, ...due.map(({ id }) => id)] }
+          : {}),
         following: {
           ...following,
           held,

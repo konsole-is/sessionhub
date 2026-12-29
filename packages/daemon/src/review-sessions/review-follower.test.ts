@@ -915,10 +915,15 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(world.alerts).toEqual([]);
     });
 
+    /** Lets the ten minutes go by in which a comment waits for the agent. */
+    const waitTenMinutes = () => {
+      const held = Object.entries(record().following.held);
+      setFollowing({ held: Object.fromEntries(held.map(([id, at]) => [id, at - 10 * MINUTE])) });
+    };
+
     it('comes for the comment itself when the agent does not answer in ten minutes', async () => {
       const threads = await answered();
-      const { held } = record().following;
-      setFollowing({ held: { a: held.a! - 10 * MINUTE } });
+      waitTenMinutes();
       await poll(threads);
       expect(world.alerts).toMatchObject([
         { title: expect.stringMatching(/ answered on changed\.txt$/), body: 'Do you mean this?' },
@@ -934,6 +939,36 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(attention()).toBe('1 new comment');
       await assess({ concerns: [decide('T_1')] });
       expect(attention()).toBeNull();
+    });
+
+    it('comes for an edit of a comment that the agent assessed and that the owner did not see', async () => {
+      const [q, a] = [asked(), comment('a', world.author, 'Done.')];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      waitTenMinutes();
+      await poll([thread('T_1', [q, a])]);
+      await assess({ concerns: [decide('T_1')] });
+      const edited = { ...a, body: 'I cannot do this.', lastEditedAt: a.createdAt };
+      await poll([thread('T_1', [q, edited])]);
+      expect(sends()).toHaveLength(2);
+      expect(world.alerts.map(({ body }) => body)).toEqual(['Done.']);
+      waitTenMinutes();
+      await poll([thread('T_1', [q, edited])]);
+      expect(world.alerts.map(({ body }) => body)).toEqual(['Done.', 'I cannot do this.']);
+    });
+
+    it('comes for an edit that arrived while the agent worked on the text before it', async () => {
+      const [q, a] = [asked(), comment('a', world.author, 'Done.')];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      waitTenMinutes();
+      const edited = { ...a, body: 'I cannot do this.', lastEditedAt: a.createdAt };
+      await poll([thread('T_1', [q, edited])]);
+      await assess({ concerns: [decide('T_1')] });
+      expect(world.alerts).toEqual([]);
+      waitTenMinutes();
+      await poll([thread('T_1', [q, edited])]);
+      expect(world.alerts.map(({ body }) => body)).toEqual(['I cannot do this.']);
     });
 
     it('says that a new review is due only once the author is done', async () => {

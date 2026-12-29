@@ -13,6 +13,7 @@ export interface NewComment {
   author: string;
   body: string;
   at: number;
+  editedAt?: number | null;
   /** The entry of the Reviews tab that shows it. */
   entry: ReviewEntry;
   /** What its author did, such as "commented". */
@@ -47,7 +48,8 @@ export function newComments(review: ReviewRecord): NewComment[] {
   const seen = new Set(review.seenComments);
   const found: NewComment[] = [];
   const add = (
-    comment: Pick<HostComment, 'id' | 'author' | 'body' | 'createdAt' | 'publishedAt'>,
+    comment: Pick<HostComment, 'id' | 'author' | 'body' | 'createdAt' | 'publishedAt'> &
+      Partial<Pick<HostComment, 'editedAt'>>,
     place: Pick<NewComment, 'entry' | 'did'>,
     toOwner = false,
   ) => {
@@ -60,6 +62,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
       author: login,
       body: comment.body,
       at,
+      ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
       ...place,
       notifies: toOwner || login === review.author,
     });

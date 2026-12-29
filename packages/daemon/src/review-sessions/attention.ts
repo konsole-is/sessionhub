@@ -226,12 +226,12 @@ export function commentsForOwner(
   return newComments(review).filter(
     (comment) =>
       comment.notifies &&
-      !handled.includes(comment.id) &&
+      !handled.includes(commentKey(comment)) &&
       !(
         agentRuns &&
         !notifiedComments.includes(comment.id) &&
         awaitsAssessment(comment, review) &&
-        now - (held[comment.id] ?? now) < ASSESS_MS
+        now - (held[commentKey(comment)] ?? now) < ASSESS_MS
       ),
   );
 }
