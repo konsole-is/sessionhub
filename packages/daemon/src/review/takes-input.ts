@@ -1,8 +1,20 @@
+import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import type { SessionService } from '../sessions/session-service.ts';
-import type { SessionRecord } from '../store/store.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
 
 export function expectsTurnHooks(sessions: SessionService, session: SessionRecord): boolean {
   return sessions.isCodexSession(session) || sessions.tracksTurns(session.id);
+}
+
+/** Whether sessionhub tells the agent of `session` that its pull requests merged or closed. */
+export function hearsOfMerges(
+  store: Store,
+  sessions: SessionService,
+  session: SessionRecord,
+): boolean {
+  return (
+    !session.outside && !isReviewSession(store, session.id) && expectsTurnHooks(sessions, session)
+  );
 }
 
 /**
@@ -48,18 +60,21 @@ export function takesInput(session: SessionRecord, sendWhen: 'idle' | 'now'): bo
 /**
  * The text `instructions` for a message to `session`, with a reminder of the question that
  * the agent asked the owner, if one waits. The message starts a new turn, which takes the
- * question off the screen of the owner, so the agent must ask it again. `answers` is true when
- * the message holds an answer of the owner, which can settle that question too.
+ * question off the screen of the owner, so the agent must ask it again. `settles` names what
+ * the message holds that can settle that question too, if anything.
  */
 export function withOpenQuestion(
   instructions: string,
   session: SessionRecord,
-  answers = false,
+  settles: 'an answer of the owner' | 'news of a pull request' | null = null,
 ): string {
   if (session.state !== 'needs_you' || session.attentionKind !== 'question') return instructions;
-  const relation = answers
-    ? 'The answer of the owner above can settle it, in whole or in part.'
-    : 'This message is not the answer.';
+  const relation =
+    settles === 'an answer of the owner'
+      ? 'The answer of the owner above can settle it, in whole or in part.'
+      : settles === 'news of a pull request'
+        ? 'The news above can settle it, in whole or in part. Do not ask the owner if a pull request merged: sessionhub tells you.'
+        : 'This message is not the answer.';
   return [
     instructions.trim(),
     `Note from sessionhub: your question to the owner still waits for an answer: "${session.attention ?? ''}" ${relation} If you still need one after this work, ask again with end_turn, waiting_for "answer", and the same options.`,

@@ -392,6 +392,35 @@ describe('CiSender', () => {
     expect(typed().match(/acme\/widgets #5 was merged\./g)).toHaveLength(1);
   });
 
+  it('tells a session to keep waiting for the merge of its other pull request', async () => {
+    const { store, sender, settle, typed } = await setup([5, 6]);
+    await settle({ 5: ciRead(passing), 6: ciRead(passing) });
+    store.updateSession('A', { state: 'waiting', attention: 'your merge of #5 and #6' });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED'), 6: ciRead(passing) });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+    expect(typed()).toContain(
+      'If you still wait for other work, such as the merge of another pull request, end the turn with end_turn, waiting_for "external", again.',
+    );
+  });
+
+  it('says that a merge can settle the question that the owner still has to answer', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    store.updateSession('A', {
+      state: 'needs_you',
+      attention: 'Have you merged #5?',
+      attentionKind: 'question',
+    });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    await vi.waitFor(() => expect(typed()).toContain('was merged.'), 3000);
+    const news = typed().slice(typed().indexOf('[sessionhub] acme/widgets #5'));
+    expect(news).toContain('"Have you merged #5?" The news above can settle it');
+    expect(news).not.toContain('This message is not the answer.');
+  });
+
   it('keeps a merge until the working agent can take input', async () => {
     const { store, sender, settle, typed } = await setup();
     await settle({ 5: ciRead(passing) });
@@ -659,6 +688,38 @@ describe('CiSender', () => {
     await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
     await sender.run();
     expect(typed()).toContain('acme/widgets #5 was merged.');
+  });
+
+  it.each([
+    ['after', 1000, true],
+    ['long before', -120_000, false],
+  ])(
+    'on a first read, tells of a merge from %s the session added the pull request',
+    async (_when, offset, told) => {
+      const { store, sender, settle, typed } = await setup([5], wait);
+      const { createdAt } = store.trackedItems()[0]!;
+      const read = ciRead(passing, '3f2a9c1d0e', 'MERGED');
+      read.detail.updatedAt = createdAt + offset;
+      await settle({ 5: read });
+      await sender.run();
+      expect(typed().includes('acme/widgets #5 was merged.')).toBe(told);
+      await vi.waitFor(() => expect(typed()).toMatch(told ? /\r$/ : /^$/), 3000);
+      await settle({ 5: read });
+      await sender.run();
+      expect(typed().match(/was merged/g) ?? []).toHaveLength(told ? 1 : 0);
+    },
+  );
+
+  it('names the pull requests that another session added later, until they merge', async () => {
+    const { store, reviews, settle } = await setup([5, 6]);
+    store.insertSession(sessionRecord({ id: 'B' }));
+    vi.setSystemTime(Date.now() + 1000);
+    onTestFinished(() => void vi.useRealTimers());
+    store.addArtifact('B', { kind: 'pr', title: '#5', url: url(5) });
+    expect(reviews.toldToOthers('A')).toEqual(['acme/widgets #5']);
+    expect(reviews.toldToOthers('B')).toEqual([]);
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED'), 6: ciRead(passing) });
+    expect(reviews.toldToOthers('A')).toEqual([]);
   });
 
   it('tells only of the merge when the pull request merges after an approval', async () => {

@@ -154,7 +154,8 @@ Give each listed concern a \`decision\`:
 - \`waiting\`: the author must still act. An answer such as "will do" is \`waiting\`.
 - \`ask_owner\`: only the owner can decide, such as when the fix differs from the request
   or the author disagrees. Set \`author_asks\` when the author waits for the owner to
-  answer. Without it, the owner hears of the concern when the author is done.
+  answer. Without it, the owner hears of the concern once the author answered or resolved
+  it. When there is only a commit for it, the owner hears of it when the author is done.
 
 The \`note\` tells the owner what you found, in the words of the domain, such as "Retries
 stop after 5 attempts now. The delay between them is still fixed." Do not write what you did.

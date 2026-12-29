@@ -331,6 +331,65 @@ describe('a decision on a concern', () => {
     await user.click(needsYou);
     expect(screen.getAllByRole('article')).toHaveLength(1);
   });
+
+  const settledOnGitHub = answered('T1', 'Add a limit.', resolved);
+  it.each([
+    ['Settle', 'waiting', 'settled', /Waiting for dana/, settledOnGitHub],
+    ['Reopen', 'settled', 'waiting', /Settled/, answered('T1', 'Add a limit.')],
+  ] as const)(
+    'moves the row out of the chosen group after %s, also when the owner replied before',
+    async (name, from, to, chosen, first) => {
+      const second = answered('T2', 'Name the constant.', { line: 21 });
+      const { user, change } = show(
+        reviewView({ host, ...concerns([first, from], [second, from]) }),
+      );
+      await user.click(await screen.findByRole('radio', { name: chosen }));
+      const article = await row(/line 20/);
+      await user.click(toggle(article));
+      await user.click(within(article).getByRole('tab', { name: 'GitHub · Public' }));
+      await user.type(within(article).getByRole('textbox'), 'I look at it.{Enter}');
+      await user.click(within(article).getByRole('button', { name }));
+      await change(reviewView({ host, ...concerns([first, to], [second, from]) }));
+      await waitFor(() => expect(article).not.toBeVisible());
+      expect(screen.getAllByRole('article')).toEqual([await row(/line 21/)]);
+    },
+  );
+
+  it('moves the row out of the chosen group after a decision below its sent review', async () => {
+    const first = answered('T1', 'Add a limit.');
+    const { user, change } = show(reviewView({ host, ...concerns([first, 'needs_you']) }));
+    await user.click(await screen.findByRole('radio', { name: /Needs you/ }));
+    const article = await row(/Your comment/);
+    await user.click(toggle(article));
+    await user.click(within(article).getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(within(article).getByRole('textbox'), 'Fine.{Enter}');
+    await change(reviewView({ host, ...concerns([first, 'waiting']) }));
+    await user.click(screen.getByRole('tab', { name: /^Reviews you sent/ }));
+    await user.click(toggle(screen.getAllByRole('article')[0]!));
+    await user.click(screen.getByRole('button', { name: 'Resolve' }));
+    await change(reviewView({ host, ...concerns([first, 'settled']) }));
+    await user.click(screen.getByRole('tab', { name: /^Your concerns/ }));
+    await waitFor(() => expect(article).not.toBeVisible());
+    expect(screen.getByText('No concern is in this group.')).toBeVisible();
+  });
+
+  it('keeps the row and the error in the chosen group when the decision fails', async () => {
+    const first = answered('T1', 'Add a limit.');
+    const { user, change } = show(reviewView({ host, ...concerns([first, 'needs_you']) }), {
+      'reviews.resolveThread': () => {
+        throw new Error('GitHub is not reachable.');
+      },
+    });
+    await user.click(await screen.findByRole('radio', { name: /Needs you/ }));
+    const article = await row(/Your comment/);
+    await user.click(toggle(article));
+    await user.click(within(article).getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(within(article).getByRole('textbox'), 'Not yet.{Enter}');
+    await change(reviewView({ host, ...concerns([first, 'waiting']) }));
+    expect(await within(article).findByText(/Waiting for dana/)).toBeVisible();
+    await user.click(within(article).getByRole('button', { name: 'Resolve' }));
+    expect(await within(article).findByRole('alert')).toBeVisible();
+  });
 });
 
 describe('what the agent found', () => {
@@ -376,6 +435,30 @@ describe('what the agent found', () => {
     const { article, inside } = await open(found({ checking: true }));
     expect(toggle(article)).toHaveTextContent('dana replied · Claude is checking');
     expect(inside.getByRole('status', { name: 'Claude is checking what changed' })).toBeVisible();
+  });
+
+  it.each([
+    [1, '1 decision for you waits until dana is done.'],
+    [2, '2 decisions for you wait until dana is done.'],
+  ])('says that %i of its questions wait until the author is done', async (count, text) => {
+    const at = (id: string, line: number) => mine(id, 'Add a limit.', { line, originalLine: line });
+    const { concerns: all, hostThreads } = concerns(
+      [at('T1', 20), 'waiting'],
+      [at('T2', 21), 'waiting'],
+    );
+    const held = all!.map((each, index) =>
+      index < count ? { ...each, note: 'The fix differs.', held: true as const } : each,
+    );
+    show(reviewView({ host, hostThreads, concerns: held }));
+    expect(await screen.findByText(text)).toBeVisible();
+    const rows = screen.getAllByRole('article').map((article) => article.textContent);
+    expect(rows.filter((row) => row.includes('you decide once dana is done'))).toHaveLength(count);
+  });
+
+  it('says nothing about held questions when there are none', async () => {
+    show(reviewView({ host, ...concerns([mine('T1', 'Add a limit.'), 'waiting']) }));
+    await row(/Your comment/);
+    expect(screen.queryByText(/until dana is done/)).not.toBeInTheDocument();
   });
 
   it('posts the suggested reply as it is, only on the click of the owner', async () => {

@@ -11,14 +11,15 @@ import changes from '../changes/Changes.module.css';
 import conversation from '../git/Conversation.module.css';
 import { Markdown } from '../overview/Markdown.tsx';
 import { Answer } from './Answer.tsx';
+import { releaseConcern } from './concernFilter.ts';
 import { NewMark } from './NewMark.tsx';
 import { CommentBlock } from './ReviewComments.tsx';
-import { groupName, linesOfThread, noteOf } from './review.ts';
+import { groupName, linesOfThread, noteOf, waitOf } from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import styles from './Concerns.module.css';
 
 /** The comments of a thread on GitHub, the draft replies in it, and the fields to answer it. */
-export function ThreadTalk({ thread, onAct }: { thread: HostReviewThread; onAct?: () => void }) {
+export function ThreadTalk({ thread, onPost }: { thread: HostReviewThread; onPost?: () => void }) {
   const { view } = useReviewState();
   const replies = view.comments.filter(
     (comment) => comment.replyTo === thread.id && comment.state === 'draft',
@@ -40,25 +41,22 @@ export function ThreadTalk({ thread, onAct }: { thread: HostReviewThread; onAct?
         about={{ kind: 'hostThread', id: thread.id }}
         concern={view.concerns?.find(({ id }) => id === thread.id)}
         target={{ kind: 'thread', threadId: thread.id }}
-        onPost={onAct}
+        onPost={onPost}
       />
     </>
   );
 }
 
 /** Settles or opens a concern. Resolve and Reopen act on GitHub. */
-export function useDecisions(
-  concern: ReviewConcern | undefined,
-  thread: HostReviewThread,
-  onAct?: () => void,
-) {
+export function useDecisions(concern: ReviewConcern | undefined, thread: HostReviewThread) {
   const { view } = useReviewState();
   const action = useAction();
   const { sessionId } = view;
   const run = (send: () => Promise<unknown>) => {
     if (action.busy) return;
-    onAct?.();
-    void action.run(send);
+    void action.run(send).then((done) => {
+      if (done) releaseConcern(sessionId, thread.id);
+    });
   };
   const resolve = (resolved: boolean) =>
     run(() => request('reviews.resolveThread', { sessionId, threadId: thread.id, resolved }));
@@ -150,7 +148,7 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
           {lines && <span>· {lines}</span>}
           <span>
             {concern && `· ${groupName(view, concern.group)} `}·{' '}
-            {noteOf(view, thread, concern?.checking ? agent : undefined)}
+            {noteOf(view, thread, waitOf(view, concern, agent))}
           </span>
           {thread.outdated && <Badge>outdated</Badge>}
           {!open && <span className={styles.folded}>{first?.body}</span>}

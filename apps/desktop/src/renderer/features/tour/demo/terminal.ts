@@ -60,7 +60,7 @@ export const giftScreen = lines(
   '> Suggest comments for this review.',
   '',
   `${green('●')} I suggest 3 comments and an overall`,
-  '  comment. You decide on them in Reviews.',
+  '  comment. You decide on them in Changes.',
   '',
   '',
 );

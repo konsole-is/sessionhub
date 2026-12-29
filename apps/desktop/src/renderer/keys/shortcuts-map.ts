@@ -14,6 +14,7 @@ export type ActionId =
   | 'back'
   | 'prevSession'
   | 'nextSession'
+  | 'nextNeedsYou'
   | 'editor'
   | 'external'
   | 'rename'
@@ -88,6 +89,8 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string 
     back: 'Shift+Backspace',
     prevSession: 'Alt+ArrowUp',
     nextSession: 'Alt+ArrowDown',
+    // Ctrl+J adds a new line in the prompt of Claude Code.
+    nextNeedsYou: 'Ctrl+Alt+J',
     editor: 'Mod+Shift+E',
     external: 'Mod+Shift+X',
     // Option and a letter types a character on macOS, and Control+Option types none.
@@ -220,7 +223,7 @@ const reservedCodes = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLef
 const zoomIds: ShortcutId[] = ['zoomIn', 'zoomOut', 'zoomReset'];
 
 // These actions have a key listener of their own, which competes with the one of the switcher.
-const besideSwitcher = new Set<ShortcutId>(['switchPanel', ...zoomIds]);
+const besideSwitcher = new Set<ShortcutId>(['switchPanel', 'nextNeedsYou', ...zoomIds]);
 
 // The terminal keeps Escape and Shift+Backspace. Outside the terminal, Enter, Tab
 // and the plain arrows act on the focused item, so no single key can take them.
@@ -241,7 +244,7 @@ function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
 }
 
 // These defaults came later than the others, so an owner can already have the key on another action.
-const yieldingDefaults: ShortcutId[] = ['switchPanel', ...zoomIds];
+const yieldingDefaults: ShortcutId[] = ['switchPanel', 'nextNeedsYou', ...zoomIds];
 
 /**
  * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts` entry
@@ -250,8 +253,8 @@ const yieldingDefaults: ShortcutId[] = ['switchPanel', ...zoomIds];
  * or `Minus` for an action other than the zoom, Escape, Enter, Tab or a plain arrow for a single
  * key, a key without any modifier for a move, and a key without Ctrl, Mod or Alt for an action
  * other than a single key or a move. Back also accepts Shift+Backspace. A rejected override leaves
- * the default in place. The panel and the zoom keys are off when their default is the key of
- * another action.
+ * the default in place. The keys of the panel, of the sessions that need the owner and of the zoom
+ * are off when their default is the key of another action.
  */
 export function buildShortcutMap(
   overrides: Record<string, unknown>,

@@ -37,6 +37,7 @@ describe('defaultShortcuts', () => {
       back: 'Shift+Backspace',
       prevSession: 'Alt+ArrowUp',
       nextSession: 'Alt+ArrowDown',
+      nextNeedsYou: 'Ctrl+Alt+J',
       editor: 'Mod+Shift+E',
       external: 'Mod+Shift+X',
       rename: 'Alt+R',
@@ -131,7 +132,7 @@ describe('buildShortcutMap and matchShortcut', () => {
       expect(buildShortcutMap({ switchPanel: text }, 'other').get('switchPanel')?.text).toBe(
         'Ctrl+P',
       );
-      for (const id of ['zoomIn', 'zoomOut', 'zoomReset'] as const)
+      for (const id of ['nextNeedsYou', 'zoomIn', 'zoomOut', 'zoomReset'] as const)
         expect(checkShortcut({}, id, text, 'other')).toEqual({ refused: 'sessionSwitcher' });
     }
   });
@@ -140,6 +141,12 @@ describe('buildShortcutMap and matchShortcut', () => {
     const map = buildShortcutMap({ prompts: 'Mod+P' }, 'other');
     expect(matchShortcut(map, key({ code: 'KeyP', ctrlKey: true }))).toBe('prompts');
     expect(map.has('switchPanel')).toBe(false);
+  });
+
+  it('keeps an existing Ctrl+Alt+J override when the key for sessions that need you gains its default', () => {
+    const map = buildShortcutMap({ prompts: 'Mod+Alt+J' }, 'other');
+    expect(matchShortcut(map, key({ code: 'KeyJ', ctrlKey: true, altKey: true }))).toBe('prompts');
+    expect(map.has('nextNeedsYou')).toBe(false);
   });
 
   const linux = buildShortcutMap({}, 'other');

@@ -63,6 +63,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
   const change = (patch: Partial<ReviewView>) => {
     gift = { ...gift, ...patch };
     const waiting = undecided(gift).length;
+    const turn = gift.approval!.waitsOn === 'approved' ? 'approved' : 'author';
     sessions = sessions.map((session) =>
       session.id === GIFT_REVIEW
         ? {
@@ -73,6 +74,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
                 ? `${waiting} ${waiting === 1 ? 'suggestion' : 'suggestions'} to decide`
                 : null,
             attentionKind: waiting > 0 ? 'review' : null,
+            review: { ...session.review!, ...(gift.reviewedHead && waiting === 0 && { turn }) },
           }
         : session,
     );
@@ -177,7 +179,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({ comments: [...gift.comments, added] });
       return added;
     },
-    'reviews.updateComment': ({ id, action, body }) => {
+    'reviews.updateComment': ({ id, action, body, proposed }) => {
       const comment = gift.comments.find((each) => each.id === id)!;
       if (action === 'delete') {
         change({ comments: gift.comments.filter((each) => each !== comment) });
@@ -186,7 +188,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       if (action === 'reject') before.set(id, comment.state);
       const state = {
         accept: 'draft',
-        edit: 'draft',
+        edit: proposed ? comment.state : 'draft',
         reject: 'rejected',
         undo: before.get(id) ?? 'proposed',
         restore: comment.state,
@@ -208,7 +210,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       );
       return true;
     },
-    'reviews.setOverall': ({ body }) => {
+    'reviews.setOverall': ({ body, proposed }) => {
       change({
         overall: {
           body,
@@ -217,6 +219,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
           at: Date.now(),
           head: gift.head,
           base: gift.base,
+          ...(proposed ? { proposed } : {}),
         },
         proposedReview: null,
       });
