@@ -79,6 +79,10 @@ class FakeHost extends EventEmitter {
     if (this.alive.has(id)) this.exit(id);
   }
 
+  async killAll(): Promise<void> {
+    for (const id of this.alive) this.kill(id);
+  }
+
   async waitForExit(): Promise<void> {}
 
   write(id: string, data: string): void {
@@ -344,6 +348,74 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.each([
+    ['agy', 'foreground job'],
+    ['claude', 'foreground job'],
+    ['agy', 'exec'],
+    ['claude', 'exec'],
+  ] as const)(
+    'keeps a live wrapper on an unreadable Archive scan and checks %s again on retry (%s)',
+    async (program, launch) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', program);
+      if (launch === 'exec') {
+        host.group = host.pid();
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 10, name: 'python3' },
+          { pid: 21, ppid: 10, pgid: 10, tpgid: 10, name: program },
+        ]);
+      }
+      readProcesses.mockResolvedValueOnce([]);
+      const archive = () => sessionService.archive('A', 'archive');
+      await expect(archive()).rejects.toMatchObject({ code: 'unavailable' });
+      expect(host.isAlive('term-A')).toBe(true);
+      expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(false);
+      if (program === 'agy') {
+        await expect(archive()).rejects.toThrow(/Antigravity/);
+        expect(host.isAlive('term-A')).toBe(true);
+      } else {
+        await archive();
+        expect(sessionService.get('A').state).toBe('archived');
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32').each(['claude', 'agy', 'unknown'])(
+    'checks a foreground job started during the Archive scan (%s)',
+    async (program) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', program);
+      const [shell] = await readProcesses();
+      readProcesses.mockResolvedValueOnce([shell!]);
+      if (program === 'unknown') readProcesses.mockResolvedValue([shell!]);
+      const archive = sessionService.archive('A', 'archive');
+      if (program === 'claude') {
+        await archive;
+        expect(sessionService.get('A').state).toBe('archived');
+      } else {
+        await expect(archive).rejects.toMatchObject({ code: 'unavailable' });
+        expect(host.isAlive('term-A')).toBe(true);
+        expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(program === 'agy');
+      }
+    },
+  );
+
+  it('refuses Archive but still shuts down when the process reader throws', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    readProcesses.mockRejectedValue(new Error('process scan failed'));
+    await expect.soft(sessionService.archive('A', 'archive')).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(host.isAlive('term-A')).toBe(true);
+    sessionService.beginStop();
+    await sessionService.shutdownTerminals();
+    expect(host.isAlive('term-A')).toBe(false);
+  });
+
   it('keeps the worktree when an earlier scan sees Gemini but Archive sees no job', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -453,6 +525,19 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
   it.each([
     ['same client', ['Feedback', '\r']],
     ['detached shell', ['Feedback', '\r']],
+    ['exiting parent', ['Feedback', '\r']],
+    ['exiting parent with agy', []],
+    ['exiting parent with unmarked agy', []],
+    ['exiting parent followed by agy', []],
+    ['exiting parent with two clients', []],
+    ['exiting parent with surviving helper', []],
+    ['exiting parent with another unreadable wrapper', []],
+    ['exiting parent with replacement', []],
+    ['exiting parent with replaced child', []],
+    ['exiting parent in other terminal', []],
+    ['exiting parent scan fails', []],
+    ['unreadable parent', []],
+    ['exiting agy', []],
     ['other terminal shell', []],
     ['two wrapped clients', []],
     ['parent PID reused', ['Feedback', '\r']],
@@ -481,8 +566,9 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         .mockImplementation((pid) => {
           if (pid === 19 && scenario === 'other terminal shell') return ['SESSIONHUB_TERMINAL=b'];
           if (scenario === 'missing marker' || pid === 19) return [];
+          if (pid === 20 && scenario === 'exiting parent with unmarked agy') return [];
           return [
-            pid === 20 && scenario === 'other terminal'
+            pid === 20 && scenario.endsWith('other terminal')
               ? 'SESSIONHUB_TERMINAL=b'
               : 'SESSIONHUB_TERMINAL=a',
           ];
@@ -502,7 +588,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           started: String(pid),
         });
         const shells = [row(10, 1, 'bash'), row(11, 10, 'bash')];
-        const node = row(20, 19, scenario.endsWith('agy') ? 'agy' : 'node');
+        const clientIsAgy =
+          scenario.endsWith('agy') &&
+          scenario !== 'exiting agy' &&
+          scenario !== 'exiting parent followed by agy';
+        const node = row(20, 19, clientIsAgy ? 'agy' : 'node');
         const other = row(21, 19, 'node');
         sessionService['family']('A').job = {
           add: () => false,
@@ -510,7 +600,36 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           remain: () => true,
           close: vi.fn(),
         };
+        let initial = true;
         readProcesses.mockImplementation(async () => {
+          if (scenario === 'exiting agy') {
+            return [...shells, { ...row(19, 11, 'agy'), started: undefined }, node];
+          }
+          if (scenario.startsWith('exiting parent') || scenario === 'unreadable parent') {
+            const live = [...shells, row(19, 18, 'sh'), node];
+            if (scenario === 'exiting parent with surviving helper') {
+              if (!initial) return [...shells, row(19, 18, 'sh'), other];
+              live.push(other);
+            }
+            if (scenario === 'exiting parent with replaced child')
+              live.push(initial ? row(21, 20, 'aider') : row(22, 20, 'cat'));
+            if (initial || scenario === 'unreadable parent') {
+              initial = false;
+              const linked =
+                scenario === 'exiting parent' ||
+                scenario === 'exiting parent with unmarked agy' ||
+                scenario === 'unreadable parent';
+              return [...live, { ...row(18, linked ? 11 : 1, 'sh'), started: undefined }];
+            }
+            if (scenario === 'exiting parent scan fails')
+              throw new Error('Windows did not list the processes');
+            if (scenario === 'exiting parent followed by agy') return [...live, row(21, 20, 'agy')];
+            if (scenario === 'exiting parent with two clients') return [...live, other];
+            if (scenario === 'exiting parent with another unreadable wrapper')
+              return [...live, { ...row(22, 1, 'sh'), started: undefined }, row(23, 22, 'agy')];
+            if (scenario === 'exiting parent with replacement') return [...shells, other];
+            return live;
+          }
           if (['detached shell', 'other terminal shell', 'wrapped agy'].includes(scenario))
             return [...shells, row(19, 18, 'sh'), node];
           if (scenario === 'two wrapped clients')

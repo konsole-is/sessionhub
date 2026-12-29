@@ -2599,7 +2599,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
         waiting.resolve();
         await release.promise;
       });
-      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+      changeDuringShellStart(async () => {
         shell.resolve();
         await waiting.promise;
       });

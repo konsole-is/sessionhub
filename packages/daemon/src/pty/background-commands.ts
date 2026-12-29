@@ -56,7 +56,7 @@ export function antigravityProcesses(
   if (!shell) return null;
   const agents = rows.filter((row) => !row.zombie && /^agy(?:\.exe)?$/i.test(row.name ?? ''));
   if (platform !== 'win32') {
-    if (shell.tpgid <= 0 || shell.tpgid === shell.pgid) return null;
+    if (shell.tpgid <= 0) return null;
     if (!rows.some((row) => row.pgid === shell.tpgid && !row.zombie)) return null;
     return agents.filter((row) => row.pgid === shell.tpgid).map((row) => row.pid);
   }

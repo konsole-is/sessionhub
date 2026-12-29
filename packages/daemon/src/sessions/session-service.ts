@@ -1475,6 +1475,7 @@ export class SessionService {
 
   private async detectWrappedGemini(sessionIds: Iterable<string>) {
     const jobs = [];
+    let identified = true;
     for (const id of sessionIds) {
       if (this.store.value(geminiKey(id)) === 'active') continue;
       const terminal = this.agentTerminal(id);
@@ -1482,13 +1483,24 @@ export class SessionService {
       this.observeForeground(terminal.id);
       const pid = this.host.pid(terminal.id);
       if (pid) jobs.push({ terminal, pid });
+      else if (this.host.isAlive(terminal.id)) identified = false;
     }
-    if (!jobs.length) return;
-    const snapshot = await this.readProcesses(process.platform === 'win32');
+    if (!jobs.length) return identified;
+    const scan = () => this.readProcesses(true).catch(() => []);
+    const snapshot = await scan();
+    let retry: ProcessRow[] | undefined;
     for (const { terminal, pid } of jobs) {
-      const rows = this.terminalRows(terminal, pid, snapshot);
-      this.checkGeminiJob(terminal.sessionId, rows, pid);
+      const rows = await this.terminalRows(terminal, pid, snapshot);
+      const { blocked } = this.checkGeminiJob(terminal.sessionId, rows, pid);
+      if (blocked !== null || !this.host.isAlive(terminal.id)) continue;
+      // The shell can start a job between listing PIDs and reading its foreground group.
+      if (rows.some((row) => row.pid === pid && row.tpgid > 0)) {
+        retry ??= await scan();
+        if (this.checkGeminiJob(terminal.sessionId, retry, pid).blocked !== null) continue;
+      }
+      identified = false;
     }
+    return identified;
   }
 
   private geminiConversation(session: SessionRecord) {
@@ -1549,9 +1561,14 @@ export class SessionService {
     this.closing.set(sessionId, scanned.promise);
     try {
       if (!native && reason === 'Stopped') {
-        await this.detectWrappedGemini([sessionId]);
+        const identified = await this.detectWrappedGemini([sessionId]);
         await this.waitForGeminiScans(sessionId);
         native = this.geminiConversation(session);
+        if (!native && !identified)
+          throw new RpcError(
+            'Could not check the terminal for Antigravity. Try again. The worktree is safe.',
+            'unavailable',
+          );
       }
       const recheck =
         native === 'stopped' && this.archiving.has(sessionId) && this.usesSessionWorktree(session);
@@ -2744,6 +2761,10 @@ export class SessionService {
 
   /** Writes what the owner types in the app into a terminal. */
   ownerTypes(terminalId: string, data: string): void {
+    if (this.gemini.awaitsPermission(terminalId)) {
+      this.host.write(terminalId, data);
+      return;
+    }
     const terminal = this.store.getTerminal(terminalId);
     const session = terminal?.kind === 'agent' ? this.store.getSession(terminal.sessionId) : null;
     const held = this.heldKeys.get(terminalId);
@@ -2858,7 +2879,7 @@ export class SessionService {
 
   /**
    * Writes the keys that the owner pressed while text was submitted. They are for the input box
-   * of the agent, so they wait while a dialog is open and are dropped if the client changes.
+   * of the agent. Drop them if the client changes or Gemini cannot rule out an approval.
    */
   private async releaseKeys(
     sessionId: string,
@@ -2867,7 +2888,8 @@ export class SessionService {
     changed: () => boolean,
   ): Promise<void> {
     while (this.heldKeys.get(terminalId)?.length) {
-      if (!(await canWrite()) || changed()) break;
+      // A fork can close its dialog without sending a session change to wake us.
+      if (!(await canWrite()) || changed() || this.gemini.blocksInput(terminalId)) break;
       if (this.dialogOpen(sessionId)) {
         await this.nextChange();
         continue;
@@ -3116,11 +3138,50 @@ export class SessionService {
     }
   }
 
-  private terminalRows(terminal: TerminalRecord, pid: number, rows: ProcessRow[]) {
+  private async terminalRows(terminal: TerminalRecord, pid: number, rows: ProcessRow[]) {
     const family = this.remainingPrograms.get(terminal.sessionId);
     if (!family?.job || this.host.pid(terminal.id) !== pid) return rows;
     const interactive = this.host.interactivePid(terminal.id);
-    return interactive ? family.windowsTerminalRows(rows, pid, interactive) : rows;
+    if (!interactive) return rows;
+    const job = family.job;
+    const linked = family.windowsTerminalRows(rows, pid, interactive);
+    // Git Bash can exit between the process snapshot and the creation time lookup.
+    const unresolved = (list: ProcessRow[]) => {
+      const shells = new Set(
+        list
+          .filter((row) => !row.started && /^(sh|bash)$/i.test(row.name ?? ''))
+          .map((row) => row.pid),
+      );
+      const parents = new Set<number>();
+      for (const child of list) {
+        if (child.pid === pid || !shells.has(child.ppid) || !child.started) continue;
+        if (job.includes(child.pid, child.started)) parents.add(child.ppid);
+      }
+      return parents;
+    };
+    const wrappers = unresolved(rows);
+    if (!wrappers.size) return linked;
+    // A fresh list can lose evidence of Gemini or reveal another recipient.
+    if (antigravityProcesses(linked, pid)?.length) return linked;
+    const snapshot = await this.readProcesses(true).catch(() => []);
+    const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
+    if (antigravityProcesses(fresh, pid)?.length) return fresh;
+    if (unresolved(snapshot).size || snapshot.some((row) => wrappers.has(row.pid))) return [];
+    // A surviving helper must not inherit a message from a client that exited.
+    const roots = new Set<number>();
+    for (const row of [...linked, ...fresh]) {
+      if (wrappers.has(row.pid)) continue;
+      if (row.ppid === interactive || wrappers.has(row.ppid)) roots.add(row.pid);
+    }
+    const recipients = (list: ProcessRow[]) =>
+      new Map(
+        list
+          .filter((row) => roots.has(row.pid))
+          .flatMap((row) => [...foregroundJob(list, row).members]),
+      );
+    const before = recipients(rows);
+    if ([...before.values()].some((row) => !row.started)) return [];
+    return isDeepStrictEqual(before, recipients(snapshot)) ? fresh : [];
   }
 
   private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number): JobCheck {
@@ -3159,12 +3220,17 @@ export class SessionService {
     const scan = this.trackStop(async () => {
       const snapshot = await this.readProcesses(true);
       for (const { terminal, pid } of jobs) {
-        const rows = this.terminalRows(terminal, pid, snapshot);
+        const rows = await this.terminalRows(terminal, pid, snapshot);
         const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
         result.set(terminal.id, check);
         const launch = this.launches.get(terminal.id);
         if (check.blocked === null || !launch) continue;
         const shell = rows.find((row) => row.pid === pid)!;
+        // An exec wrapper can keep the shell's group. Check it for Gemini, but never type into it.
+        if (!launch.stateFile && shell.tpgid === shell.pgid) {
+          check.blocked = null;
+          continue;
+        }
         if (!launch.stateFile) check.group = shell.tpgid;
         if (check.blocked) continue;
         let job: ProcessRow | undefined;

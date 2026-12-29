@@ -17,6 +17,7 @@ import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, isAlive, testDaemonPaths } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
+import { testRepo } from '../worktrees/test-repo.ts';
 import * as geminiInbox from './gemini-inbox.ts';
 import { GeminiQueue } from './gemini-queue.ts';
 import { labelled } from './message-label.ts';
@@ -368,6 +369,27 @@ async function detachGemini(a: Awaited<ReturnType<typeof start>>) {
   await daemon.host.waitForExit(a.terminal.id, 2000);
   await waitFor(() => a.session().needsReopen);
 }
+
+it('keeps a merged worktree in use while a detached Gemini conversation has tasks', async () => {
+  const { dir, git } = testRepo();
+  git(dir, 'worktree', 'add', '-q', '-b', 'feat/export', cwd());
+  const a = await start();
+  await a.status('a', { task_count: 1 });
+  await detachGemini(a);
+  const { id } = daemon.store.addArtifact(a.id, {
+    kind: 'pr',
+    title: '#5',
+    url: 'https://github.com/acme/widgets/pull/5',
+  });
+  const headRefOid = git(dir, 'rev-parse', 'HEAD');
+  daemon.store.setPullRequest(id, 'Export', prRead({ state: 'MERGED', headRefOid }).status);
+  const [listed] = await rpc.request('worktrees.list', { sessionId: a.id });
+  expect.soft(listed).toMatchObject({ state: 'in_use', pullRequest: { state: 'merged' } });
+  await expect(rpc.request('worktrees.remove', { sessionId: a.id, path: cwd() })).rejects.toThrow(
+    /Antigravity/,
+  );
+  expect(existsSync(join(cwd(), '.git'))).toBe(true);
+});
 
 function writeGeminiTurns(
   file: string,
@@ -1163,6 +1185,47 @@ it('keeps a fork approval from releasing a competing claim on malformed input', 
   await a.status('a');
   expect(daemon.sessions.geminiStatus(b.id)?.conversationId).toBe('b');
 });
+
+it.each(['during refresh', 'after refresh'])(
+  'keeps a buffered Enter out of a fork approval %s and accepts the owner’s decision',
+  async (when) => {
+    const a = await start();
+    await a.status('a');
+    const status = daemon.sessions.geminiStatus(a.id)!;
+    await a.status('fork');
+    const { id } = a.terminal;
+    const resume = Promise.withResolvers<void>();
+    let report: Promise<unknown> | undefined;
+    const sent = await submitSavedAnswer(a.id, async () => {
+      daemon.sessions.ownerTypes(id, '\r');
+      if (when === 'during refresh')
+        vi.spyOn(daemon.sessions, 'refreshAgents').mockReturnValueOnce(resume.promise);
+      report = daemon.sessions.gemini.report(
+        {
+          ...status,
+          sessionId: a.id,
+          launchId: id,
+          conversationId: 'fork',
+          toolConfirmationPending: true,
+        },
+        vi.fn(),
+      );
+      if (when === 'after refresh') await report;
+      expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+      daemon.sessions.ownerTypes(id, '2');
+    });
+    await daemon.sessions['typing'].get(id);
+    resume.resolve();
+    await report;
+    expect(sent).toBe(false);
+    expect(vi.mocked(daemon.host.write).mock.calls).toEqual([
+      [id, 'Use release'],
+      [id, '2'],
+    ]);
+    await a.status('fork');
+    expect(await daemon.sessions.sendPrompt(a.id, 'Try again', false)).toBe(true);
+  },
+);
 
 it('does not press Enter after Gemini detaches during a saved prompt', async () => {
   const a = await start();
