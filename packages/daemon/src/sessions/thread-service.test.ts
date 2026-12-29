@@ -1191,6 +1191,26 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('keeps a buffered paste when a helper exits under the same client', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'sleep');
+    sessionService.launchOf('A')!.command = 'node agent.js';
+    const rows = await readProcesses();
+    rows[1]!.name = 'node';
+    vi.spyOn(host, 'foreground').mockReturnValue('node');
+    readProcesses.mockResolvedValue(rows.slice(0, 2));
+    await sessionService.refreshAutoFixTargets(['A']);
+    readProcesses.mockResolvedValueOnce(rows);
+    sessionService.ownerTypes('term-A', 'Run tests\r');
+    sessionService.ownerTypes('term-A', 'x');
+    await sessionService['waitForGeminiScans']('A');
+    expect(host.written).toEqual([
+      ['term-A', 'Run tests\r'],
+      ['term-A', 'x'],
+    ]);
+  });
+
   it('captures a delayed process list before an exit key changes the client', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');

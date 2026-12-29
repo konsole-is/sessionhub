@@ -3148,7 +3148,6 @@ export class SessionService {
         const agent = this.get(terminal.sessionId).agent;
         const agents = [agent, 'claude', 'codex'];
         const current = foregroundJob(rows, job);
-        if (launch.firstKeys) check.recipients = current.members;
         const names = Array.from(current.members.values(), (row) => row.name);
         const setup =
           !launch.job &&
@@ -3165,9 +3164,14 @@ export class SessionService {
         const loneShell = names.length === 1 && shellProgram.test(job.name ?? '');
         const other = otherProfileCommand(launch.command, names, agent);
         if (loneShell || setup || starting || (other ?? forPrompt)) {
+          if (launch.firstKeys) check.recipients = current.members;
           check.blocked = true;
           continue;
         }
+        if (launch.firstKeys)
+          check.recipients = new Map(
+            [...current.members].filter(([pid, row]) => pid === current.pid || !isHelper(row.name)),
+          );
         if (!launch.stateFile) launch.group ??= shell.tpgid;
         if (!launch.clientChanged) launch.job = current;
         else if (forPrompt) check.blocked = true;
