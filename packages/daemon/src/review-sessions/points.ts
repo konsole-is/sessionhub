@@ -20,11 +20,12 @@ export interface OwnerComment {
   key: string;
 }
 
-/** The comments of the owner that can ask for something, oldest first. */
+/** The comments of the owner that can ask for something, oldest first. An update cannot. */
 export function ownerComments(
   review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
 ): OwnerComment[] {
   const { viewer, comments } = review.hostData;
+  const { updates } = review.following;
   if (viewer === null || viewer === review.author) return [];
   const found = [
     ...withoutReminders(review).map(({ id, body, submittedAt }) => ({
@@ -34,7 +35,7 @@ export function ownerComments(
       at: submittedAt,
     })),
     ...comments
-      .filter(({ author }) => author.login === viewer)
+      .filter(({ id, author }) => author.login === viewer && !updates.includes(id))
       .map(({ id, body, createdAt }) => ({ id, kind: 'comment' as const, body, at: createdAt })),
   ];
   return found

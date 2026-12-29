@@ -57,6 +57,7 @@ function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number
   const isAnswer = (each: HostComment) =>
     each.author.login === hostData.viewer &&
     !ownReplies.includes(commentKey(each)) &&
+    !following.updates.includes(each.id) &&
     !matched.has(each.id);
   if (hostData.comments.some(isAnswer)) return true;
   if (authorAsks || asked.length === 0) return false;

@@ -13,6 +13,7 @@ import type { ReviewRecord, Store } from '../store/store.ts';
 import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
 import { marksAfterRead } from './concerns.ts';
+import { withFoundUpdate } from './author-update.ts';
 import { afterReview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
@@ -351,6 +352,10 @@ export class ReviewPoller {
       if (readIsNewer && [...approvals, ...reminders].some(({ reviewId }) => reviewId === null)) {
         const following = patch.following ?? this.followingOf(review.sessionId);
         patch.following = { ...following, ...automaticReviews(current, listed) };
+      }
+      if (patch.hostData && current.following.update?.sent) {
+        const following = patch.following ?? this.followingOf(review.sessionId);
+        patch.following = withFoundUpdate(following, patch.hostData);
       }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);

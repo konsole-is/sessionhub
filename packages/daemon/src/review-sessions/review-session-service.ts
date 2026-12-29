@@ -21,7 +21,9 @@ import type {
 import {
   RpcError,
   asksForProposals,
+  asksForUpdate,
   reviewProposeMessage,
+  reviewUpdateMessage,
   reviewStartPrompt,
 } from '@sessionhub/protocol';
 import { groupChanges } from '../changes/changes-service.ts';
@@ -65,8 +67,25 @@ import { localClones, withClones, type Clone } from './candidates.ts';
 import { afterSubmit, approvalWait, permissionOf, type Moment } from './approval.ts';
 import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
 import { withMatches } from './assessed-points.ts';
+import {
+  concernsForUpdate,
+  draftOf,
+  publicUpdate,
+  unanswered,
+  updateBasis,
+  withUpdate,
+  type UpdateEntry,
+} from './author-update.ts';
 import { concernsOf, isConcern, markOf, markOfPoint, type ConcernMark } from './concerns.ts';
-import { afterReview, isFollowed, NOT_FOLLOWED, stateOfThread, type Point } from './following.ts';
+import {
+  afterReview,
+  isFollowed,
+  NOT_FOLLOWED,
+  stateOfThread,
+  type Following,
+  type Point,
+} from './following.ts';
+import { allConcerns, followed } from './followed-concerns.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import {
   openPoints,
@@ -473,6 +492,7 @@ export class ReviewSessionService {
       unreadComments: unreadComments(review).map(({ id }) => id),
       advice: adviceOf(review, this.momentOf(sessionId)),
       approval: this.approvalOf(review),
+      update: publicUpdate(review, this.momentOf(sessionId)),
       reminder: {
         on: review.following.remind ?? false,
         onSubmit: review.following.remind ?? this.settings().follow.remind,
@@ -626,19 +646,26 @@ export class ReviewSessionService {
   }
 
   /**
-   * Opens the request for suggestions again when `prompt` carries it: a request that arrives in a
+   * Opens a request of the owner again when `prompt` carries it: a request that arrives in a
    * working turn can wait for the next one, and the end of the first turn closed or removed it.
    */
   promptStarted(sessionId: string, prompt: unknown): void {
-    if (typeof prompt !== 'string' || !asksForProposals(prompt)) return;
-    const suggestions = this.store.review(sessionId)?.suggestions;
+    if (typeof prompt !== 'string') return;
+    const review = this.store.review(sessionId);
+    if (review && asksForUpdate(prompt) && review.following.update?.state !== 'asked')
+      this.openUpdate(review);
+    if (!asksForProposals(prompt)) return;
+    const suggestions = review?.suggestions;
     if (suggestions?.state === 'asked') return;
     this.updateSuggestions(sessionId, { at: Date.now(), found: 0, ...suggestions, state: 'asked' });
   }
 
-  /** Closes the request for suggestions when the turn of the agent ends, complete or `stopped`. */
+  /** Closes each request of the owner when the turn of the agent ends, complete or `stopped`. */
   turnEnded(sessionId: string, stopped: boolean): void {
-    const suggestions = this.store.review(sessionId)?.suggestions;
+    const review = this.store.review(sessionId);
+    if (review?.following.update?.state === 'asked')
+      this.storeUpdate(sessionId, unanswered(review.following.update));
+    const suggestions = review?.suggestions;
     if (suggestions?.state !== 'asked') return;
     this.updateSuggestions(
       sessionId,
@@ -1557,6 +1584,112 @@ export class ReviewSessionService {
     });
     this.notifier.changed('reviews', sessionId);
     return true;
+  }
+
+  /** Asks the review session for an update for the author, as `reviews.askUpdate` says. */
+  async askUpdate(sessionId: string): Promise<ResultOf<'reviews.askUpdate'>> {
+    await this.sessions.refreshAgents();
+    const review = this.reviewOf(sessionId);
+    const { author, owner } = concernsForUpdate(review, this.momentOf(sessionId));
+    if (review.endedAt !== null || author.length + owner.length === 0)
+      throw new RpcError('No concern is open.', 'invalid');
+    const waiting = new Set(author.map(({ id }) => id));
+    const message = reviewUpdateMessage(
+      pullRequestOf(review),
+      allConcerns(review)
+        .filter(({ id }) => waiting.has(id))
+        .map((concern) => followed(concern, review)),
+    );
+    const label = { from: 'owner', purpose: 'a request to write an update' } as const;
+    if (!this.sessions.sendToAgent(sessionId, message, { label })) return false;
+    this.openUpdate(review);
+    return true;
+  }
+
+  /** Stores that the agent works on an update from now on, and keeps the text from before. */
+  private openUpdate(review: ReviewRecord): void {
+    const { sessionId, following } = review;
+    const { body = '', decisions = null } = following.update ?? {};
+    const basis = updateBasis(review, this.momentOf(sessionId));
+    this.storeUpdate(sessionId, { state: 'asked', at: Date.now(), body, decisions, basis });
+  }
+
+  private storeUpdate(sessionId: string, update: Following['update']): void {
+    const { following } = this.reviewOf(sessionId);
+    this.store.updateReview(sessionId, { following: { ...following, update } });
+    this.notifier.changed('reviews', sessionId);
+  }
+
+  /** Stores what the agent wrote for the update that the owner asked for, and answers the agent. */
+  writeUpdate(sessionId: string, entries: UpdateEntry[]): Promise<string> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.store.review(sessionId);
+      if (!review) throw new RpcError('This tool works only in a review session.', 'invalid');
+      const { update } = review.following;
+      if (update?.state !== 'asked')
+        throw new RpcError('The owner did not ask for an update.', 'invalid');
+      const draft = draftOf(review, this.momentOf(sessionId), entries);
+      this.storeUpdate(sessionId, { ...update, ...draft, state: 'ready' });
+      return 'The owner has the draft. They edit it and post it, or not.';
+    });
+  }
+
+  /** Posts an update on the pull request, as `reviews.postUpdate` says. */
+  postUpdate({
+    sessionId,
+    draft: shown,
+    body,
+    decisions,
+  }: ParamsOf<'reviews.postUpdate'>): Promise<ResultOf<'reviews.postUpdate'>> {
+    return this.inTurn(sessionId, async () => {
+      const { hostData, following, url } = this.reviewOf(sessionId);
+      const draft = following.update;
+      if (draft?.state !== 'ready' || draft.at !== shown)
+        throw new RpcError('The draft changed since you read it.', 'outdated');
+      const line = decisions ? draft.decisions : null;
+      const text = checkedBody(line ? `${checkedBody(body).trimEnd()}\n\n${line}` : body);
+      const ref = this.hosts.parseUrl(url);
+      const host = ref ? this.hosts.get(ref) : null;
+      if (!ref || !host)
+        throw new RpcError(`sessionhub cannot reach the host of ${url}`, 'unavailable');
+      const item = { ...ref, kind: 'pr' } as const;
+      const known = hostData.comments.map(({ id }) => id);
+      // A read can find the comment before the host answers.
+      this.storeUpdate(sessionId, { ...draft, sent: { body: text, known } });
+      try {
+        const { id, sent } = await this.postOnce(
+          JSON.stringify([sessionId, 'update', text]),
+          text,
+          new Set(known),
+          ({ sent, since, held }) => host.findOwnComment(item, sent, since, held),
+          (sent) => host.addComment(item, sent),
+        );
+        const now = this.reviewOf(sessionId);
+        const comment: HostComment = {
+          id,
+          author: { login: hostData.viewer ?? host.viewer() ?? '', bot: false },
+          body: sent,
+          createdAt: Date.now(),
+          editedAt: null,
+        };
+        this.store.updateReview(sessionId, {
+          hostData: { ...now.hostData, comments: withComment(now.hostData.comments, comment) },
+          following: withUpdate(now.following, id),
+        });
+      } finally {
+        this.countWrite(sessionId);
+      }
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /** Removes the draft of an update, as `reviews.discardUpdate` says. */
+  discardUpdate(sessionId: string): Promise<ResultOf<'reviews.discardUpdate'>> {
+    return this.inTurn(sessionId, async () => {
+      this.storeUpdate(sessionId, null);
+      return null;
+    });
   }
 
   /**

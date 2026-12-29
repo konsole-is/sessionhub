@@ -1,0 +1,154 @@
+import {
+  RpcError,
+  updateText,
+  type OpenPoint,
+  type ReviewConcern,
+  type ReviewHostData,
+  type ReviewUpdate,
+} from '@sessionhub/protocol';
+import { textId } from '../sessions/text-id.ts';
+import type { ReviewRecord } from '../store/store.ts';
+import type { Moment } from './approval.ts';
+import { concernsOf, concernThreads } from './concerns.ts';
+import type { Following } from './following.ts';
+import { openPoints } from './points.ts';
+import { untouched } from './reminder.ts';
+import { heardOf } from './review-events.ts';
+
+/** What the agent says about one concern for an update. */
+export interface UpdateEntry {
+  id: string;
+  /** Absent when nothing is missing any more. */
+  missing?: string | undefined;
+}
+
+/** The concerns that an update can name: the ones for the author, and the ones for the owner. */
+export function concernsForUpdate(review: ReviewRecord, moment: Moment) {
+  const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
+  const isDecision = ({ group, held }: ReviewConcern) => group === 'needs_you' || held === true;
+  return {
+    author: open.filter((concern) => !isDecision(concern)),
+    owner: open.filter(isDecision),
+  };
+}
+
+/** It gets another value when a commit, an answer or a decision can make an update out of date. */
+export function updateBasis(review: ReviewRecord, moment: Moment): string {
+  const { head, threads, comments } = heardOf(review);
+  const { author, owner } = concernsForUpdate(review, moment);
+  const ids = [author, owner].map((all) => all.map(({ id }) => id));
+  return textId(JSON.stringify([head, threads, comments, ids]));
+}
+
+/** Where the concern `id` is on the host, for the author. */
+function placeOf(review: ReviewRecord, id: string): Omit<OpenPoint, 'words'> {
+  const thread = concernThreads(review).find((each) => each.id === id);
+  if (thread) {
+    const { path, startLine, line, comments } = thread;
+    return { path, from: startLine, to: line, url: comments[0]?.url ?? null };
+  }
+  const { hostData } = review;
+  const commentId = openPoints(review).find((point) => point.id === id)?.commentId;
+  const comment = [...hostData.comments, ...hostData.sentReviews].find(
+    (each) => each.id === commentId,
+  );
+  return { path: null, from: null, to: null, url: comment?.url ?? null };
+}
+
+/**
+ * The draft of an update from the `entries` of the agent. Refuses with `invalid` when one of the
+ * concerns that wait for the author has no entry, and an entry about something else.
+ */
+export function draftOf(
+  review: ReviewRecord,
+  moment: Moment,
+  entries: UpdateEntry[],
+): { body: string; decisions: string | null } {
+  const { author, owner } = concernsForUpdate(review, moment);
+  const given = new Map(entries.map((entry) => [entry.id, entry]));
+  const known = new Set(concernsOf(review, moment).map(({ id }) => id));
+  const unknown = [...given.keys()].filter((id) => !known.has(id));
+  if (unknown.length > 0)
+    throw new RpcError(`The owner has no concern ${unknown.join(', ')}.`, 'invalid');
+  const left = author.filter(({ id }) => !given.has(id));
+  if (left.length > 0)
+    throw new RpcError(
+      `Give an entry for each concern that waits for the author. These have none: ${left.map(({ id }) => id).join(', ')}.`,
+      'invalid',
+    );
+  const open = author.flatMap(({ id }): OpenPoint[] => {
+    const words = given.get(id)?.missing?.trim();
+    return words ? [{ ...placeOf(review, id), words }] : [];
+  });
+  return updateText(
+    open,
+    owner.map(({ id }) => placeOf(review, id)),
+  );
+}
+
+/** When the owner last told the author what is open, with an update or a reminder, or 0. */
+function lastToldAt({ hostData, following }: ReviewRecord): number {
+  const reminders = new Set(following.reminders.map(({ reviewId }) => reviewId));
+  return Math.max(
+    0,
+    ...hostData.comments
+      .filter(({ id }) => following.updates.includes(id))
+      .map(({ createdAt }) => createdAt),
+    ...hostData.sentReviews.filter(({ id }) => reminders.has(id)).map((each) => each.submittedAt),
+  );
+}
+
+/** Whether the author acted on some concerns since the last update, and did nothing about others. */
+function isWorthIt(review: ReviewRecord, moment: Moment): boolean {
+  const concerns = concernsOf(review, moment);
+  const since = lastToldAt(review);
+  const isHandled = ({ group, held, assessedAt = 0 }: ReviewConcern) =>
+    (group !== 'waiting' || held === true) && assessedAt > since;
+  return concerns.some(isHandled) && untouched(review, moment).length > 0;
+}
+
+/** The update as the apps show it. A request without an answer ends with the agent. */
+export function publicUpdate(review: ReviewRecord, moment: Moment): ReviewUpdate {
+  const { hostData, following } = review;
+  const { update: draft, updates } = following;
+  const there = new Set(hostData.comments.map(({ id }) => id));
+  const shown = moment.agentRuns ? draft : unanswered(draft);
+  return {
+    draft: shown && {
+      state: shown.state,
+      at: shown.at,
+      body: shown.body,
+      decisions: shown.decisions,
+      outdated: shown.state === 'ready' && shown.basis !== updateBasis(review, moment),
+    },
+    suggested: isWorthIt(review, moment),
+    sent: updates.filter((id) => there.has(id)),
+  };
+}
+
+/** `draft` after the agent stopped to work on it: the text from before the request, or null. */
+export const unanswered = (draft: Following['update']): Following['update'] =>
+  draft?.state !== 'asked' ? draft : draft.body ? { ...draft, state: 'ready' } : null;
+
+const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
+
+/** `following` with the update that the host took, when its answer to sessionhub got lost. */
+export function withFoundUpdate(
+  following: Following,
+  { viewer, comments }: Pick<ReviewHostData, 'viewer' | 'comments'>,
+): Following {
+  const sent = following.update?.sent;
+  if (!sent) return following;
+  const found = comments.find(
+    ({ id, author, body }) =>
+      author.login === viewer && !sent.known.includes(id) && plain(body) === plain(sent.body),
+  );
+  return found ? withUpdate(following, found.id) : following;
+}
+
+/** `following` after the update went out as the comment `id`. */
+export const withUpdate = (following: Following, id: string): Following => ({
+  ...following,
+  update: null,
+  updates: [...new Set([...following.updates, id])],
+});

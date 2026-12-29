@@ -233,7 +233,7 @@ const finding = {
     .max(100)
     .default([])
     .describe(
-      'Only for a concern from a comment on the whole pull request: the ids of the comments of the author that are about it.',
+      'The ids of the comments of the author on the whole pull request that are about this concern. An answer in the thread of the concern does not belong here.',
     ),
   commits: z
     .array(z.string().max(100))
@@ -451,6 +451,26 @@ export const toolSchemas = {
       .describe(
         'The overall comment and verdict that you propose for the review. It replaces your earlier one.',
       ),
+  }),
+  write_update: z.object({
+    entries: z
+      .array(
+        z.object({
+          id: z.string().max(200).describe('The id of the concern, as the message gives it.'),
+          missing: z
+            .string()
+            .trim()
+            .min(1)
+            .max(1000)
+            .optional()
+            .describe(
+              'What is still missing, for the author, in one or two sentences and in the words of the owner. Leave it out when nothing is missing any more.',
+            ),
+        }),
+      )
+      .max(200)
+      .default([])
+      .describe('One entry for each concern that the message lists.'),
   }),
   assess_review: z.object({
     message: z
@@ -719,6 +739,8 @@ export const toolDescriptions: Record<ToolName, string> = {
     'Only in a review session: propose review comments on lines of the pull request, and the overall comment and verdict of the review. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
   assess_review:
     'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, list the points of each comment that the message tells you to read, and say what the owner must do. It posts nothing on the code host.',
+  write_update:
+    'Only in a review session, after the owner asked for an update for the author: say for each concern that waits for the author what is still missing. sessionhub makes one comment of it, which the owner edits and posts. It posts nothing on the code host.',
   update_review_comment:
     'Only in a review session: replace the text of the review comment that a private discussion with the owner is about. Call it only after the owner agreed on the new text. The lines stay. The owner still decides if the comment goes out.',
   ask_owner:

@@ -141,10 +141,20 @@ export function withMatches(
   return [...byId.values()].sort((a, b) => timeOf(a) - timeOf(b));
 }
 
+/** Refuses with `invalid` an answer that is not a comment of the author on the pull request. */
+export function checkAnswers(review: ReviewRecord, decisions: Iterable<FindingInput>): void {
+  const byAuthor = new Set(authorComments(review).map(({ id }) => id));
+  const wrong = [...decisions].flatMap(({ answers }) => answers).find((id) => !byAuthor.has(id));
+  if (wrong !== undefined)
+    throw new RpcError(
+      `${wrong} is no comment of the author on the whole pull request.`,
+      'invalid',
+    );
+}
+
 /**
  * What belongs to each of `points` after the `decisions` of the agent, by the id of the point.
- * Refuses with `invalid` a comment that is not of the author, and a commit that the pull request
- * does not have.
+ * Refuses with `invalid` a commit that the pull request does not have.
  */
 export async function matchesOf(
   review: ReviewRecord,
@@ -152,14 +162,7 @@ export async function matchesOf(
   decisions: ReadonlyMap<string, FindingInput>,
 ): Promise<Map<string, PointMatch[]>> {
   const { mainCheckout, base, head } = review;
-  const byAuthor = new Set(authorComments(review).map(({ id }) => id));
   const found = points.map((point) => ({ point, ...decisions.get(point.id)! }));
-  const wrong = found.flatMap(({ answers }) => answers).find((id) => !byAuthor.has(id));
-  if (wrong !== undefined)
-    throw new RpcError(
-      `${wrong} is no comment of the author on the whole pull request.`,
-      'invalid',
-    );
   const named = found.some((each) => each.commits.length > 0)
     ? await commitsBetween(mainCheckout, base, head)
     : [];

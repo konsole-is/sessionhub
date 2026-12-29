@@ -120,6 +120,22 @@ export interface Reminder extends AutomaticReview {
   assessedAt: number;
 }
 
+/** A comment that tells the author what is open, before the owner posts it. */
+export interface UpdateDraft {
+  /** `asked` until the agent wrote it. */
+  state: 'asked' | 'ready';
+  /** When the owner asked for it. */
+  at: number;
+  /** Markdown. Empty when nothing is left for the author, or when no draft was there before. */
+  body: string;
+  /** The line about what waits for the owner, or null without such a concern. */
+  decisions: string | null;
+  /** `updateBasis` when the owner asked for it. */
+  basis: string;
+  /** The text on its way to the host, and the ids of the comments that were there before it. */
+  sent?: { body: string; known: string[] };
+}
+
 /** What sessionhub keeps to follow a pull request after the owner's review. */
 export interface Following {
   /** Null until the owner chose, which is the same as `ask`. */
@@ -134,6 +150,9 @@ export interface Following {
   reminders: Reminder[];
   /** How often the host refused the reminder after the request of `requestAt`. */
   reminderRefused: { requestAt: number; tries: number } | null;
+  update: UpdateDraft | null;
+  /** The ids of the comments that went out as an update, oldest first. */
+  updates: string[];
   /** Null until the agent heard of the pull request after the first review. */
   heard: Heard | null;
   /** Since when something waits for an assessment, or null when nothing does. */
@@ -171,6 +190,8 @@ export const NOT_FOLLOWED: Following = {
   remind: null,
   reminders: [],
   reminderRefused: null,
+  update: null,
+  updates: [],
   heard: null,
   owedSince: null,
   askedAt: null,

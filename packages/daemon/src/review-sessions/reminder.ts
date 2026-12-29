@@ -17,7 +17,7 @@ import { matchesNow, openPoints } from './points.ts';
  * The concerns that the author did nothing about, as the agent found: none has an answer or a
  * fix, and none is resolved.
  */
-function untouched(review: ReviewRecord, moment: Moment): OpenPoint[] {
+export function untouched(review: ReviewRecord, moment: Moment): OpenPoint[] {
   const { following, hostData } = review;
   const viewer = hostData.viewer!;
   const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
