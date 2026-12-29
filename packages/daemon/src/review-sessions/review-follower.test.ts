@@ -891,6 +891,30 @@ describe('following a pull request after the review of the owner', manyGitComman
       await expect(assess({ comments: [read()], outcome: 'approve' })).rejects.toThrow(id);
     });
 
+    it('stays when the owner restores it while the agent reads the edited comment without it', async () => {
+      const { first, id } = await withPoint();
+      await edit(id, 'remove');
+      const edited = { ...first, body: `${BODY} Thanks.` };
+      await poll([], withComments(edited));
+      await edit(id, 'restore');
+      await assess({ comments: [read()], outcome: 'approve' });
+      expect((await view()).concerns).toEqual([{ id, kind: 'point', group: 'waiting' }]);
+      await poll([], withComments(edited));
+      expect(sends().at(-1)).toContain(id);
+      await expect(assess({ outcome: 'approve' })).rejects.toThrow(id);
+    });
+
+    it('stays when the owner opens it again while the agent reads the edited comment without it', async () => {
+      const { first, id } = await withPoint();
+      const settle = (settled: boolean) =>
+        env.client.request('reviews.settle', { sessionId: session.id, id, settled });
+      await settle(true);
+      await poll([], withComments({ ...first, body: `${BODY} Thanks.` }));
+      await settle(false);
+      await assess({ comments: [read()], outcome: 'approve' });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'waiting' }]);
+    });
+
     it('is not settled by an answer from before the owner undid a match', async () => {
       const { first, id } = await withPoint();
       const [wrong, next] = [comment('IC_2', author), comment('IC_3', author, 'Pushed.')];

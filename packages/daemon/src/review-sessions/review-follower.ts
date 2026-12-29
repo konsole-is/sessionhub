@@ -15,7 +15,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import { matchesOf, readComments, type FindingInput } from './assessed-points.ts';
 import { adviceOf, attentionAlert, attentionOf, commentsForOwner } from './attention.ts';
-import { concernsOf, concernThreads, markKey } from './concerns.ts';
+import { concernsOf, concernThreads, isChangedSince } from './concerns.ts';
 import {
   ASSESS_MS,
   authorComments,
@@ -38,7 +38,6 @@ import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
 import {
   hasQuote,
   openPoints,
-  pointKey,
   pointsOf,
   stateOfPoint,
   unreadComments,
@@ -263,11 +262,7 @@ export class ReviewFollower {
           'outdated',
         );
       const heard = following.heard ?? heardAtReview(review);
-      const { points, listed, read } = readComments(
-        review,
-        input.comments,
-        heard.ownComments ?? [],
-      );
+      const { points, listed, read } = readComments(review, input.comments, heard);
       // An edited comment can ask for more than the earlier assessment of its points knew.
       const earlier = Object.fromEntries(
         Object.entries(following.concerns).filter(([id]) => !listed.has(id)),
@@ -294,14 +289,7 @@ export class ReviewFollower {
       const toldState = ({ id, thread }: OpenConcern): ThreadState =>
         thread ? (heard.threads[id] ?? NO_ANSWER) : { replies: heard.comments, resolved: false };
       // The agent did not know what the owner did with a concern after the message.
-      const isChangedSince = ({ id, point }: OpenConcern) => {
-        const mark = review.concernMarks[id];
-        return (
-          (point && point.changedAt !== null && !heard.points?.includes(pointKey(point))) ||
-          (mark && heard.marks && !heard.marks.includes(markKey(id, mark)))
-        );
-      };
-      const current = open.filter((concern) => !isChangedSince(concern));
+      const current = open.filter((concern) => !isChangedSince(heard, review, concern));
       // The next message tells the agent of a concern that changed since this one.
       const missing = current.filter(
         (concern) => !decisions.has(concern.id) && sameState(toldState(concern), concern.state),
