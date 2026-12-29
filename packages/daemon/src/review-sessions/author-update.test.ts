@@ -601,6 +601,21 @@ describe('an update for the author', manyGitCommands, () => {
     },
   );
 
+  it('notifies the owner again when another answer makes the agent ask again', async () => {
+    const asks = (note: string, answer: string) =>
+      decide('T_2', { decision: 'ask_owner', author_asks: true, note, answers: [answer] });
+    const first = comment('IC_a', world.author, 'Is a test needed?');
+    await poll(threads, onHost(first));
+    await assess({ concerns: [asks('They ask why.', 'IC_a')], outcome: 'ask_owner' });
+    await view();
+    expect(world.alerts.map(({ body }) => body)).toEqual(['They ask why.']);
+    await poll(threads, onHost(first, comment('IC_b', world.author, 'Or a type?')));
+    await assess({ concerns: [asks('They offer a type.', 'IC_b')], outcome: 'ask_owner' });
+    await assess({ concerns: [asks('They offer a type.', 'IC_b')], outcome: 'ask_owner' });
+    await view();
+    expect(world.alerts.map(({ body }) => body)).toEqual(['They ask why.', 'They offer a type.']);
+  });
+
   it.each([
     ['named', ['IC_a'], 'review_again'],
     ['did not name', [], undefined],
@@ -644,6 +659,29 @@ describe('an update for the author', manyGitCommands, () => {
     const waits = decide('T_2', { decision: 'waiting', note: 'No test yet.' });
     await assess({ concerns: [waits, decide('T_3')] });
     expect((await view()).update).toMatchObject({ suggested: true });
+  });
+
+  it.each([
+    ['finds the first comment', 'IC_9', true],
+    ['sends it again', null, false],
+  ])('counts from the comment that is there when a retry %s', async (_, found, suggested) => {
+    vi.spyOn(world.env.host, 'addComment')
+      .mockRejectedValueOnce(new Error(MAY_HAVE_PUBLISHED_TEXT))
+      .mockResolvedValueOnce('IC_10');
+    vi.spyOn(world.env.host, 'findOwnComment').mockResolvedValue(found);
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    await expect(post()).rejects.toThrow();
+    const more = thread('T_3', [
+      comment('q3', 'owner', 'Name it.'),
+      comment('a3', world.author, 'Named.'),
+    ]);
+    await poll([...threads, more]);
+    const waits = decide('T_2', { decision: 'waiting', note: 'No test yet.' });
+    await assess({ concerns: [waits, decide('T_3')] });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await post();
+    expect((await view()).update).toMatchObject({ sent: [found ?? 'IC_10'], suggested });
   });
 
   it('stands out for a question to the owner only when the author did something', async () => {

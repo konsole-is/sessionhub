@@ -181,7 +181,9 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
       if (!thread) return { key: pointCallKey(points.get(id)!, review), concern };
       const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
       const own = ownKey(thread, hostData.viewer!);
-      return { key: JSON.stringify([id, own, replies, resolved]), concern };
+      const answers = following.concerns[id]?.answers ?? [];
+      const outside = answers.length > 0 ? [[...answers].sort()] : [];
+      return { key: JSON.stringify([id, own, replies, resolved, ...outside]), concern };
     });
   const advice = adviceOf(review, moment);
   if (!advice) return calls;

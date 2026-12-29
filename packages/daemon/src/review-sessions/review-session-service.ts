@@ -1687,14 +1687,19 @@ export class ReviewSessionService {
       else this.unsure.delete(key);
       // A read can find the comment before the host answers.
       const update = { draft: textAtOf(draft), since: Date.now(), body: text, known };
+      // A comment that a retry finds went out with the earlier try.
+      let since = earlier?.since ?? update.since;
       this.store.updateReview(sessionId, { following: withSent(following, update) });
       try {
         const { id, sent } = await this.postOnce(
           key,
           text,
           new Set(known),
-          ({ sent, since, held }) => host.findOwnComment(item, sent, since, held),
-          (sent) => host.addComment(item, sent),
+          (first) => host.findOwnComment(item, first.sent, first.since, first.held),
+          (sent) => {
+            since = update.since;
+            return host.addComment(item, sent);
+          },
         );
         const now = this.reviewOf(sessionId);
         const comment: HostComment = {
@@ -1706,7 +1711,7 @@ export class ReviewSessionService {
         };
         this.store.updateReview(sessionId, {
           hostData: { ...now.hostData, comments: withComment(now.hostData.comments, comment) },
-          following: withUpdate(now.following, update, id),
+          following: withUpdate(now.following, { ...update, since }, id),
         });
       } finally {
         this.countWrite(sessionId);
