@@ -36,6 +36,19 @@ export function isProfileCheck(pid: number): boolean | undefined {
   }
 }
 
+/** A shell with unreadable arguments could still be running the terminal's MCP launcher. */
+export function mayRunMcpLauncher(pid: number, terminalId: string): boolean {
+  const file = terminalId + '.mcp';
+  try {
+    if (process.platform === 'win32') return windowsProcessCommand(pid)?.includes(file) ?? true;
+    const argv = processArgs(pid);
+    if (!argv?.[0] || !/^(?:sh|dash|bash)$/.test(basename(argv[0]))) return true;
+    return basename(argv[1] ?? '') === file;
+  } catch {
+    return true;
+  }
+}
+
 /** A client can keep git cat-file open for repeated object queries. */
 export function isGitBatch(pid: number): boolean {
   try {

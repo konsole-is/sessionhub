@@ -1189,6 +1189,37 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Next task']]);
   });
 
+  it.skipIf(process.platform === 'win32').each(['term-A.mcp', 'run-claude.sh'])(
+    'distinguishes the hosted MCP launcher from a shell function running Claude (%s)',
+    async (file) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'node');
+      sessionService.launchOf('A')!.command = 'claude';
+      const script = join(mkdtempSync(join(tmpdir(), 'launcher-')), file);
+      writeFileSync(script, 'echo ready\nread answer\n');
+      const child = spawn('/bin/sh', [script]);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const hosted = file === 'term-A.mcp';
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' },
+          { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'sh' },
+          { pid: 21, ppid: pid, pgid: pid, tpgid: pid, name: hosted ? 'head' : 'node' },
+        ]);
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(sessionService.canAutoFix('A')).toBe(!hosted);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(!hosted);
+        expect(host.written).toEqual(hosted ? [] : [['term-A', 'Next task']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
   it.each(['direct', 'alias', 'wrapped', 'immediate restart'])(
     'keeps the custom client available across a helper restart (%s)',
     async (kind) => {
@@ -1891,6 +1922,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'test -f .env && codex',
     'nvm use 22 && codex',
     'which codex && codex',
+    'type -P codex >/dev/null && codex',
+    'hash codex && codex',
     'command -v codex >/dev/null && codex',
     'command -v agy >/dev/null && codex',
     'builtin command -v agy && codex',

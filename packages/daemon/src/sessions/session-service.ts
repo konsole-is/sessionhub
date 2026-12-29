@@ -49,6 +49,7 @@ import {
   isGeminiCheck,
   isGitBatch,
   isProfileCheck,
+  mayRunMcpLauncher,
 } from '../agents/gemini-process.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
@@ -333,6 +334,8 @@ function otherProfileCommand(
     'cd',
     'pwd',
     'which',
+    'type',
+    'hash',
     'true',
     'false',
     'test',
@@ -3188,7 +3191,8 @@ export class SessionService {
         const starting =
           ['sh', 'dash', 'bash'].includes(job.name ?? '') &&
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
-            (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
+            (codexCommand(launch.command, launch.shell).matches && !names.includes('codex'))) &&
+          mayRunMcpLauncher(job.pid, terminal.id);
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
         const loneShell = names.length === 1 && shellProgram.test(job.name ?? '');
         const other = otherProfileCommand(launch.command, names, agent, current);
