@@ -420,7 +420,12 @@ describe('the list of the new review', () => {
 
   it('keeps the entry that the owner goes to in view', async () => {
     const { user } = show(reviewView({ comments: [suggestion()] }));
-    await user.click(await screen.findByRole('button', { name: 'Next to decide' }));
+    const next = await screen.findByRole('button', { name: 'Next to decide' });
+    await user.click(next);
+    expect(scrolled.mock.contexts).toContain(await entry(/line 5/));
+    // The owner scrolled the list since, and the same suggestion is the next one again.
+    scrolled.mockClear();
+    await user.click(next);
     expect(scrolled.mock.contexts).toContain(await entry(/line 5/));
   });
 

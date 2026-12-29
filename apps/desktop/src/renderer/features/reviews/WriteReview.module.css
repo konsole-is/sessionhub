@@ -97,10 +97,11 @@
   flex: none;
 }
 
-/* A long list scrolls by itself, so that the buttons under it stay in view. */
-.content > ul:has(li:nth-child(3)) {
+/* The list scrolls by itself, so that the buttons under it stay in view. In a very low window,
+   where one entry and the buttons do not fit, all of the content scrolls. */
+.content > ul:has(li + li) {
   flex: 0 1 auto;
-  min-height: 120px;
+  min-height: 60px;
   overflow: auto;
 }
 

@@ -485,6 +485,7 @@ export function ReviewView({
   const page = useRef<HTMLDivElement>(null);
   useParts(page);
   const [reveal, setReveal] = useState(0);
+  const [entryReveal, setEntryReveal] = useState(0);
 
   useEffect(() => {
     if (handledFocus !== null) onFocusHandled?.();
@@ -771,6 +772,7 @@ export function ReviewView({
   };
 
   const openEntry = (next: DraftEntry | undefined) => {
+    setEntryReveal((count) => count + 1);
     if (next === 'overall') {
       if (!showsOverall) remember?.();
       setEntry(next);
@@ -842,6 +844,7 @@ export function ReviewView({
                       {writing ? (
                         <NewReviewList
                           current={entry}
+                          reveal={entryReveal}
                           onOpen={openEntry}
                           onClose={canFollow(view) ? () => setWriting(sessionId, false) : undefined}
                           onDiscarded={() => {

@@ -195,6 +195,7 @@ function Discard({ onDiscarded }: { onDiscarded: () => void }) {
  */
 export function NewReviewList({
   current,
+  reveal,
   onOpen,
   onClose,
   onDiscarded,
@@ -203,6 +204,8 @@ export function NewReviewList({
 }: {
   /** The entry that the owner opened last. */
   current: DraftEntry | null;
+  /** Another number scrolls the list to `current`, also when that is the same entry. */
+  reveal: number;
   onOpen: (entry: DraftEntry) => void;
   /** Goes back to the concerns. Absent while there is nothing to follow. */
   onClose?: (() => void) | undefined;
@@ -220,7 +223,7 @@ export function NewReviewList({
   const entries = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     entries.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [current, isFolded]);
+  }, [current, reveal, isFolded]);
   return (
     <section className={styles.review} aria-label="Your new review" data-part>
       <header>
