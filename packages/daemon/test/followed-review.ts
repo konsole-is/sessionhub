@@ -138,8 +138,9 @@ export function followedReview() {
   });
   /** Gives the daemon an answer of the agent about the pinned commits. */
   const assess = (patch: Partial<AssessmentInput> = {}) => {
-    const { head, base, baseRefName } = record();
+    const { head, base, baseRefName, following } = record();
     return env.daemon.reviewFollower.assess(session.id, {
+      message: following.message,
       head,
       base,
       base_branch: baseRefName,
