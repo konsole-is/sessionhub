@@ -2854,7 +2854,10 @@ export class SessionService {
       if (!this.dialogOpen(sessionId)) {
         const held = this.heldKeys.get(terminalId) ?? [];
         this.heldKeys.delete(terminalId);
-        for (const data of held) this.ownerTypes(terminalId, data);
+        for (const data of held) {
+          if (changed()) break;
+          this.ownerTypes(terminalId, data);
+        }
         return;
       }
       await this.nextChange();
@@ -3270,15 +3273,18 @@ export class SessionService {
     const native = this.gemini.has(id);
     const launch = this.launches.get(id);
     const observed = launch && this.geminiObservations.get(launch);
+    const message = ready && { name: this.observeForeground(id).name, changed: false };
     let scannedGroup: number | undefined;
     const changed = () => {
       if (this.launches.get(id) !== launch) return true;
       if (native) return !this.gemini.has(id);
-      if (this.observeForeground(id).agy) return true;
+      const { name, agy } = this.observeForeground(id);
+      if (message && message.name !== name) message.changed = true;
+      if (agy) return true;
       if (scannedGroup !== undefined && this.host.foregroundGroup(id, true) !== scannedGroup)
         return true;
       if (launch && this.geminiObservations.get(launch) !== observed) return true;
-      if (ready) return !!launch?.message?.changed;
+      if (message) return message.changed;
       return launch?.clientChanged || this.store.value(geminiKey(sessionId)) === 'active';
     };
     const blocked = () =>
@@ -3302,10 +3308,10 @@ export class SessionService {
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
-      if (ready && launch) launch.message = {};
+      if (message && launch) launch.message = message;
       if ((waited || checkJob) && (!(await canWrite()) || blocked())) return false;
-      if (ready && !ready()) return false;
       const input = toInputText(text);
+      if (ready && (!ready() || changed())) return false;
       this.host.write(id, input);
       if (!submit) {
         this.drafts.typed(id, input);
@@ -3324,13 +3330,18 @@ export class SessionService {
         if (signal?.aborted) cancelled?.resolve(false);
         await this.nextChange(signal?.aborted ? undefined : signal);
       }
-      if (canSubmit && !canSubmit()) {
-        const breaks = input.split(SOFT_NEWLINE).length - 1;
-        this.host.write(id, '\x15' + '\x7f\x15'.repeat(breaks));
-        return false;
-      }
       try {
-        beforeSubmit?.();
+        const submitNow = !canSubmit || canSubmit();
+        if (submitNow) beforeSubmit?.();
+        if (message && changed()) {
+          if (this.launches.has(id)) this.drafts.typed(id, input);
+          return false;
+        }
+        if (!submitNow) {
+          const breaks = input.split(SOFT_NEWLINE).length - 1;
+          this.host.write(id, '\x15' + '\x7f\x15'.repeat(breaks));
+          return false;
+        }
         this.host.write(id, SUBMIT);
         if (native) this.ownerSubmitted(id, prompt?.questionId);
       } catch (error) {

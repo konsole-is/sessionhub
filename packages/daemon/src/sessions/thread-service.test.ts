@@ -978,6 +978,98 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.each(['text', 'Enter', 'cancellation', 'held keys'])(
+    'checks the foreground name after a stale message snapshot before %s',
+    async (step) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('claude');
+      const rows = await readProcesses();
+      const started = Promise.withResolvers<void>();
+      const pending = Promise.withResolvers<typeof rows>();
+      if (step !== 'text') readProcesses.mockResolvedValueOnce(rows);
+      if (step === 'held keys') readProcesses.mockResolvedValueOnce(rows);
+      readProcesses.mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      });
+      const label = { from: 'sessionhub', purpose: 'test' } as const;
+      const delivery = sessionService.deliverToAgent('A', 'review', {
+        label,
+        canSubmit: () => step !== 'cancellation',
+        onSubmitted: () => sessionService.ownerTypes('term-A', 'private'),
+      });
+      await started.promise;
+      const released = sessionService['typing'].get('term-A');
+      foreground.mockReturnValue('cat');
+      pending.resolve(rows);
+      expect(await delivery).toBe(step === 'held keys');
+      await released;
+      const expected = step === 'text' ? [] : ['review'];
+      if (step === 'held keys') expected.push('\r');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+
+      foreground.mockReturnValue('codex');
+      runWrapper('A', 'codex');
+      sessionService.ownerTypes('term-A', '\x03');
+      expect(await sessionService.deliverToAgent('A', 'next', { label })).toBe(true);
+      expect(host.written.slice(-2)).toEqual([
+        ['term-A', 'next'],
+        ['term-A', '\r'],
+      ]);
+    },
+  );
+
+  it.each(['ready', 'cancel', 'submit'])(
+    'checks the foreground name after a message callback changes it (%s)',
+    async (step) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('claude');
+      const switchToCat = () => foreground.mockReturnValue('cat');
+      const sent = await sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+        ready: () => {
+          if (step === 'ready') switchToCat();
+          return true;
+        },
+        canSubmit: () => {
+          if (step === 'cancel') switchToCat();
+          return step !== 'cancel';
+        },
+        beforeSubmit: switchToCat,
+      });
+      expect(sent).toBe(false);
+      expect(host.written).toEqual(step === 'ready' ? [] : [['term-A', 'review']]);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(step === 'ready');
+    },
+  );
+
+  it('stops releasing held input if the foreground name changes between writes', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const foreground = vi.spyOn(host, 'foreground').mockReturnValue('claude');
+    const write = host.write.bind(host);
+    vi.spyOn(host, 'write').mockImplementation((id, data) => {
+      write(id, data);
+      if (data === 'first') foreground.mockReturnValue('cat');
+    });
+    const sent = sessionService.deliverToAgent('A', 'review', {
+      label: { from: 'sessionhub', purpose: 'test' },
+      onSubmitted: () => {
+        sessionService.ownerTypes('term-A', 'first');
+        sessionService.ownerTypes('term-A', 'private');
+      },
+    });
+    const released = sessionService['typing'].get('term-A');
+    expect(await sent).toBe(true);
+    await released;
+    expect(host.written.map(([, data]) => data)).toEqual(['review', '\r', 'first']);
+  });
+
   it('rejects a stale message snapshot after a newer scan saw a replacement', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
