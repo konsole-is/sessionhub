@@ -125,7 +125,7 @@ export const approvalsAfter = (approvals: Approval[], listed: HostReview[]) =>
     listed,
     ({ state, body }) =>
       // A push can dismiss it before this read. A review with a text is one of the owner.
-      state === 'approved' || (state === 'dismissed' && body.trim() === ''),
+      (state === 'approved' || state === 'dismissed') && body.trim() === '',
   );
 
 const counted = (count: number, one: string, more = `${one}s`) =>

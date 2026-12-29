@@ -97,6 +97,9 @@ export const MAX_BODY = 65_536;
 /** How long a commit that a fetch did not find counts as gone before the next fetch of it. */
 const MISSING_COMMIT_MS = 5 * 60_000;
 
+/** How long `reviews.setWriting` holds an approval back. */
+const WRITING_MS = 3 * 60_000;
+
 /** The start of a file that the classification of the file reads, as the Changes tab reads it. */
 const HEAD_BYTES = 2000;
 
@@ -151,6 +154,8 @@ export class ReviewSessionService {
   private readonly resolveWrites = new Map<string, number>();
   /** What the apps last heard that each session waits for, by session id. */
   private readonly shownWaiting = new Map<string, string>();
+  /** Until when the owner counts as typing in each review session. */
+  private readonly writingUntil = new Map<string, number>();
 
   constructor(options: ReviewSessionDeps) {
     this.store = options.store;
@@ -517,6 +522,23 @@ export class ReviewSessionService {
     });
   }
 
+  /** Holds an approval back while the owner types, as `reviews.setWriting` says. */
+  setWriting({
+    sessionId,
+    writing,
+  }: ParamsOf<'reviews.setWriting'>): ResultOf<'reviews.setWriting'> {
+    this.reviewOf(sessionId);
+    const before = this.isWriting(sessionId);
+    if (writing) this.writingUntil.set(sessionId, Date.now() + WRITING_MS);
+    else this.writingUntil.delete(sessionId);
+    if (before !== writing) this.notifier.changed('reviews', sessionId);
+    return null;
+  }
+
+  private isWriting(sessionId: string): boolean {
+    return (this.writingUntil.get(sessionId) ?? 0) > Date.now();
+  }
+
   /** The proposed overall comment, unless it reviewed another diff than the pinned one. */
   private proposedNow({ proposedReview, head, base }: ReviewRecord): ProposedReview | null {
     return proposedReview?.head === head && proposedReview.base === base ? proposedReview : null;
@@ -649,11 +671,13 @@ export class ReviewSessionService {
     const drafts = this.store
       .reviewComments(sessionId)
       .filter(({ state }) => state === 'draft').length;
+    const comments = drafts + (review.overall?.body && !review.overall.proposed ? 1 : 0);
     return {
       agentRuns: this.sessions.agentRunning(sessionId),
       now: Date.now(),
       unsent: {
-        comments: drafts + (review.overall?.body && !review.overall.proposed ? 1 : 0),
+        // The text can be an edit of a comment that counts already.
+        comments: Math.max(comments, this.isWriting(sessionId) ? 1 : 0),
         suggestions: this.waitingSuggestions(sessionId, review),
       },
     };

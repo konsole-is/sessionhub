@@ -48,9 +48,15 @@ export class ReviewApprover extends AutomaticReviewer {
     };
   }
 
-  /** Resolves each open thread that the agent settled. With `ask`, only when `byOwner` is set. */
-  async resolveSettled(sessionId: string, { byOwner = false } = {}): Promise<void> {
-    const { reviews } = this.deps;
+  /** Resolves each open thread that the agent settled, also with `ask`. It never rejects. */
+  async resolveForOwner(sessionId: string): Promise<void> {
+    await this.resolveSettled(sessionId, true).catch((error: unknown) =>
+      this.log(sessionId, error),
+    );
+  }
+
+  private async resolveSettled(sessionId: string, byOwner = false): Promise<void> {
+    const { reviews, refresh } = this.deps;
     const due = () => {
       const review = this.liveReview(sessionId);
       if (!review || review.isOwn) return [];
@@ -65,6 +71,9 @@ export class ReviewApprover extends AutomaticReviewer {
           settled.has(id) && !resolved && (this.refused.get(id) ?? 0) < MAX_TRIES,
       );
     };
+    if (due().length === 0) return;
+    // An answer since the last read can open a concern again.
+    if ((await refresh(sessionId)) === null) return;
     for (const { id } of due())
       await reviews.inTurn(sessionId, async () => {
         if (!due().some((thread) => thread.id === id)) return;

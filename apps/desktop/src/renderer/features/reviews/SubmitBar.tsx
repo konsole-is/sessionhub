@@ -92,14 +92,12 @@ export function SubmitBar({
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [open]);
 
-  const [approves, setApproves] = useState<boolean | null>(null);
-  const [reminds, setReminds] = useState<boolean | null>(null);
   const pr = view.pullRequest;
   // On their own pull request the owner cannot approve, and an older daemon sends no approval.
   const canApprove = !!view.approval && !pr.isOwn;
-  const approveWhenSettled = approves ?? view.approval?.onSubmit ?? false;
+  const approves = useChoice(view.approval?.onSubmit, view.approval?.permission);
   const canRemind = !!view.reminder && !pr.isOwn;
-  const remindEarly = reminds ?? view.reminder?.onSubmit ?? false;
+  const reminds = useChoice(view.reminder?.onSubmit, view.reminder?.on);
   const ended = pr.state === 'merged' || pr.state === 'closed';
   const overall = overallOf(view);
   // A verdict on another diff is not a suggestion for this one.
@@ -157,8 +155,8 @@ export function SubmitBar({
             undecided: view.comments
               .filter((comment) => comment.state === 'proposed')
               .map(({ id }) => id),
-            ...(canApprove ? { approveWhenSettled } : {}),
-            ...(canRemind ? { remindEarly } : {}),
+            ...(canApprove ? { approveWhenSettled: approves.on } : {}),
+            ...(canRemind ? { remindEarly: reminds.on } : {}),
           });
         } catch (failure) {
           if (!(failure instanceof RpcError) || failure.code !== 'outdated') throw failure;
@@ -172,6 +170,8 @@ export function SubmitBar({
       })
       .then((ok) => {
         if (!ok) return;
+        approves.set(null);
+        reminds.set(null);
         setSent(comments.length > replies ? 'comments' : 'replies');
         onSent();
       });
@@ -294,8 +294,8 @@ export function SubmitBar({
                     <input
                       type="checkbox"
                       className={changes.checkbox}
-                      checked={approveWhenSettled}
-                      onChange={(event) => setApproves(event.target.checked)}
+                      checked={approves.on}
+                      onChange={(event) => approves.set(event.target.checked)}
                     />
                     <span>
                       Let {agent} approve when my concerns are settled
@@ -308,8 +308,8 @@ export function SubmitBar({
                     <input
                       type="checkbox"
                       className={changes.checkbox}
-                      checked={remindEarly}
-                      onChange={(event) => setReminds(event.target.checked)}
+                      checked={reminds.on}
+                      onChange={(event) => reminds.set(event.target.checked)}
                     />
                     <span>
                       Remind {pr.author} of open concerns
@@ -358,6 +358,20 @@ export function SubmitBar({
       </div>
     </footer>
   );
+}
+
+/**
+ * A checkbox that starts as `start`. A later choice in Your concerns, which changes `current`,
+ * counts more than what the owner did with the checkbox. `set(null)` forgets that too.
+ */
+function useChoice(start: boolean | undefined, current: unknown) {
+  const [changed, set] = useState<boolean | null>(null);
+  const [before, setBefore] = useState(current);
+  if (before !== current) {
+    setBefore(current);
+    set(null);
+  }
+  return { on: changed ?? start ?? false, set };
 }
 
 const sentence = (parts: string[]) =>

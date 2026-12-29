@@ -111,7 +111,9 @@ export abstract class AutomaticReviewer {
       now?.state !== 'open' ||
       now.headRefOid !== head ||
       now.baseRefName !== baseRefName ||
-      now.baseRefOid !== baseTip
+      now.baseRefOid !== baseTip ||
+      // The owner can start to type during that read.
+      !this.dueNow(sessionId)
     )
       return;
     const update = (change: (following: Following) => Partial<Following>) => {

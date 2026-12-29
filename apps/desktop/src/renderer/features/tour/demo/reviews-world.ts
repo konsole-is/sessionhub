@@ -262,6 +262,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({ concerns: concernsWith(id, settled ? 'settled' : 'waiting') });
       return null;
     },
+    'reviews.setWriting': () => null,
     'reviews.setPermission': ({ sessionId, permission }) => {
       const approval = { ...viewOf(sessionId).approval!, permission };
       if (sessionId === GIFT_REVIEW) change({ approval });
