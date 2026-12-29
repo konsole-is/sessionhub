@@ -181,6 +181,15 @@ describe('an update for the author', () => {
     });
   });
 
+  it('says next to a draft when the newest update went out', async () => {
+    const comments = [2, 3, 1].map((day) =>
+      hostComment({ id: `IC_${day}`, author: owner, createdAt: Date.UTC(2026, 11, day) }),
+    );
+    const host = { ...withUpdate().host!, comments };
+    await show(withUpdate({ draft: draft(), sent: ['IC_2', 'IC_3', 'IC_1'] }, { host }));
+    expect(screen.getByText(`Last update: ${when(Date.UTC(2026, 11, 3))}`)).toBeVisible();
+  });
+
   it('is no comment to make a concern of', async () => {
     const comments = [hostComment({ id: 'IC_1', author: owner, body: 'Still open: the test.' })];
     const host = { ...withUpdate().host!, comments };

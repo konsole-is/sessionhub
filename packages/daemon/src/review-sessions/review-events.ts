@@ -32,7 +32,7 @@ export type FollowEvent =
   /** The owner edited the comment that the assessment of a concern is about. */
   | { kind: 'rewritten'; concernId: string }
   /** A comment in a thread or about a point is gone. */
-  | { kind: 'deleted'; concernId: string }
+  | { kind: 'deleted'; concernId: string; onPullRequest?: true }
   /** The owner wrote another comment in a concern that is still open. */
   | { kind: 'replied'; concernId: string }
   | { kind: 'comment'; id: string }
@@ -195,19 +195,23 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     if (was.resolved !== is.resolved && !byOwner)
       events.push({ kind: is.resolved ? 'resolved' : 'reopened', threadId: id });
   }
+  const hasLostOne = (matched: string[]) => {
+    const known = before.comments.filter((key) => matched.includes(keyedComment(key)));
+    return hasLost(known, now.comments);
+  };
   const concerns = [
-    ...concernThreads(review)
-      .filter(({ id }) => review.following.concerns[id])
-      .map(({ id }) => ({
-        id,
-        lost: hasLost(before.threads[id]?.replies ?? [], now.threads[id]?.replies ?? []),
-      })),
-    // The owner can settle a point before the agent assesses it, and a change opens it.
-    ...openPoints(review).map(({ id, since }) => {
-      const matched = new Set(since.map((match) => (match.kind === 'comment' ? match.id : '')));
-      const known = before.comments.filter((key) => matched.has(keyedComment(key)));
-      return { id, lost: hasLost(known, now.comments) };
+    ...concernThreads(review).flatMap(({ id }) => {
+      const found = review.following.concerns[id];
+      if (!found) return [];
+      const lost = hasLost(before.threads[id]?.replies ?? [], now.threads[id]?.replies ?? []);
+      return { id, lost, lostAnswer: hasLostOne((found.answers ?? []).map(keyedComment)) };
     }),
+    // The owner can settle a point before the agent assesses it, and a change opens it.
+    ...openPoints(review).map(({ id, since }) => ({
+      id,
+      lost: hasLostOne(since.flatMap((match) => (match.kind === 'comment' ? match.id : []))),
+      lostAnswer: false,
+    })),
   ];
   const settled = settledByYou(review);
   const openings = [
@@ -219,11 +223,12 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     if (added.some((id) => id !== first) && !settled.has(concernId))
       events.push({ kind: 'replied', concernId });
   }
-  for (const { id: concernId, lost } of concerns) {
+  for (const { id: concernId, lost, lostAnswer } of concerns) {
     const [was, is] = [before.own[concernId] ?? null, now.own[concernId] ?? null];
     if (isRewritten(was, is)) events.push({ kind: 'rewritten', concernId });
     if (lost || hasLost(was?.split(' ') ?? [], is?.split(' ') ?? []))
       events.push({ kind: 'deleted', concernId });
+    if (lostAnswer) events.push({ kind: 'deleted', concernId, onPullRequest: true });
   }
   for (const key of now.comments)
     if (!before.comments.includes(key)) events.push({ kind: 'comment', id: keyedComment(key) });

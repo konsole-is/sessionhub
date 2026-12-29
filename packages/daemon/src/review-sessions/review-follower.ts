@@ -326,6 +326,9 @@ export class ReviewFollower {
         decisions,
       );
       const at = Date.now();
+      const byId = (keys: string[]) => new Map(keys.map((key) => [keyedComment(key), key]));
+      const heardKeys = byId(heard.comments);
+      const currentKeys = byId(authorComments(review).map(commentKey));
       const concerns = { ...following.concerns };
       for (const concern of decided) {
         const {
@@ -337,9 +340,11 @@ export class ReviewFollower {
           answers: named,
         } = decisions.get(concern.id)!;
         // An answer to a thread can be a comment on the whole pull request.
-        const earlier = following.concerns[concern.id]?.answers ?? [];
+        const earlier = following.concerns[concern.id]?.answers?.map(keyedComment) ?? [];
         const answers = concern.thread
-          ? laterAnswers(review, concern.thread, [...new Set([...earlier, ...named])])
+          ? laterAnswers(review, concern.thread, [...new Set([...earlier, ...named])]).map(
+              (id) => heardKeys.get(id) ?? currentKeys.get(id)!,
+            )
           : [];
         concerns[concern.id] = {
           decision,
@@ -571,7 +576,7 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
     }
     case 'deleted': {
       const isThread = hostThreads.some(({ id }) => id === event.concernId);
-      return `A comment ${isThread ? 'in the thread' : 'about the concern'} ${event.concernId} was deleted. Look at the concern without it.`;
+      return `A comment ${isThread && !event.onPullRequest ? 'in the thread' : 'about the concern'} ${event.concernId} was deleted. Look at the concern without it.`;
     }
     case 'replied': {
       const thread = hostThreads.find(({ id }) => id === event.concernId);

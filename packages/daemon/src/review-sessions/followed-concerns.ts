@@ -2,7 +2,7 @@ import type { FollowedConcern, HostReviewThread } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { concernThreads } from './concerns.ts';
 import {
-  laterAnswers,
+  matchedAnswers,
   published,
   stateOfThread,
   type Point,
@@ -82,7 +82,7 @@ export function followed(
   }
   const comments = published(thread!).filter(({ author }) => !author.bot);
   const { resolved, resolvedBy } = thread!;
-  const answers = laterAnswers(review, thread!, review.following.concerns[id]?.answers ?? []);
+  const answers = matchedAnswers(review, thread!);
   const talk = [...onPullRequest, ...reviews].filter((each) => answers.includes(each.id));
   return {
     id,

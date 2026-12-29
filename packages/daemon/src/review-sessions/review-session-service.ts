@@ -1676,12 +1676,15 @@ export class ReviewSessionService {
         throw new RpcError(`sessionhub cannot reach the host of ${url}`, 'unavailable');
       const item = { ...ref, kind: 'pr' } as const;
       const known = hostData.comments.map(({ id }) => id);
+      const key = JSON.stringify([sessionId, 'update', text]);
+      // A read found the comment of the first try, so the same text is a new update.
+      if (!following.sentUpdates.some((sent) => sent.body === text)) this.unsure.delete(key);
       // A read can find the comment before the host answers.
       const update = { draft: draft.at, body: text, known };
       this.store.updateReview(sessionId, { following: withSent(following, update) });
       try {
         const { id, sent } = await this.postOnce(
-          JSON.stringify([sessionId, 'update', text]),
+          key,
           text,
           new Set(known),
           ({ sent, since, held }) => host.findOwnComment(item, sent, since, held),

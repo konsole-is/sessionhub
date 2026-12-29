@@ -73,8 +73,8 @@ export interface ConcernAssessment extends ThreadState {
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
   /**
-   * The ids of the comments of the author on the whole pull request that answered this thread
-   * after the last comment of the owner in it.
+   * The `commentKey` of each comment of the author on the whole pull request that answered this
+   * thread after the last comment of the owner in it.
    */
   answers?: string[];
   /** Someone answered or resolved it then. That comment can be gone now. */
@@ -361,6 +361,30 @@ export function laterAnswers(
   return ids.filter((id) => (times.get(id) ?? 0) > since);
 }
 
+/** The ids of the comments on the whole pull request that the agent matched to `thread`. */
+export const matchedAnswers = (
+  review: Pick<ReviewRecord, 'hostData' | 'following'>,
+  thread: HostReviewThread,
+): string[] =>
+  laterAnswers(
+    review,
+    thread,
+    (review.following.concerns[thread.id]?.answers ?? []).map(keyedComment),
+  );
+
+/** Whether `thread` and what the agent matched to it are as `found` knew them. */
+export function isSameThread(
+  found: ConcernAssessment,
+  thread: HostReviewThread,
+  review: Pick<ReviewRecord, 'author' | 'hostData'>,
+): boolean {
+  const now = new Set(authorComments(review).map(commentKey));
+  return (
+    sameState(found, stateOfThread(thread, review.hostData.viewer!)) &&
+    (found.answers ?? []).every((key) => now.has(key))
+  );
+}
+
 /** The key of what the owner wrote about a point, and what belongs to it since. */
 export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostData'>) {
   const { since } = point;
@@ -404,9 +428,12 @@ export const isAboutPoint = (
   found.own === aroundLastOwnIn(point, review).own &&
   !isAnswerChanged(found.replies, point, review);
 
-/** Whether `found` is about `thread` as it is now, for the owner `viewer`. */
-export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
-  sameState(found, stateOfThread(thread, viewer)) && found.own === ownKey(thread, viewer);
+/** Whether `found` is about `thread` as it is now. */
+export const isAbout = (
+  found: ConcernAssessment,
+  thread: HostReviewThread,
+  review: Pick<ReviewRecord, 'author' | 'hostData'>,
+) => isSameThread(found, thread, review) && found.own === ownKey(thread, review.hostData.viewer!);
 
 /** Whether `mark` knew `comment` as it is now. */
 export const isKnown = (mark: ConcernMark, comment: Parameters<typeof commentKey>[0]) =>
@@ -591,8 +618,9 @@ export function authorDone(
     return (
       (thread.resolved && !asksMore) ||
       (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
-      settled(thread.id, (found) => isAbout(found, thread, viewer)) ||
-      isAnswered(thread, viewer)
+      settled(thread.id, (found) => isAbout(found, thread, review)) ||
+      isAnswered(thread, viewer) ||
+      matchedAnswers(review, thread).length > 0
     );
   };
   if (isReady) {

@@ -18,6 +18,7 @@ import {
   isFollowed,
   isKnown,
   isRewritten,
+  isSameThread,
   keyedComment,
   newAnswers,
   ownKey,
@@ -181,6 +182,8 @@ interface Subject {
   own: string | null;
   /** The last comment in it is of the owner. */
   answered: boolean;
+  /** Whether nobody but the owner changed anything since `found`. */
+  isUnchanged: (found: ConcernAssessment) => boolean;
   /** Whether `found` still says something without another assessment. */
   isAbout: (found: ConcernAssessment) => boolean;
   /** Whether the decision `mark` of the owner is still current. */
@@ -196,14 +199,16 @@ interface Subject {
   plain: (mark: ConcernMark | undefined) => ConcernGroup;
 }
 
-function threadSubject(thread: HostReviewThread, viewer: string): Subject {
+function threadSubject(thread: HostReviewThread, review: ReviewRecord): Subject {
+  const viewer = review.hostData.viewer ?? '';
   return {
     concern: { id: thread.id, kind: 'thread' },
     state: stateOfThread(thread, viewer),
     closed: thread.resolved && thread.resolvedBy === viewer,
     own: ownKey(thread, viewer),
     answered: published(thread).at(-1)?.author.login === viewer,
-    isAbout: (found) => isAbout(found, thread, viewer),
+    isUnchanged: (found) => isSameThread(found, thread, review),
+    isAbout: (found) => isAbout(found, thread, review),
     holds: (mark) => holds(mark, thread, viewer),
     isAnswered: (found, mark) =>
       // The host does not say when someone resolved it, but the mark of a reply does.
@@ -223,6 +228,7 @@ function pointSubjects(review: ReviewRecord): Subject[] {
     closed: false,
     own: aroundLastOwnIn(point, review).own,
     answered: false,
+    isUnchanged: (found) => sameState(found, state),
     isAbout: (found) => isAboutPoint(found, point, review),
     holds: (mark) => holdsForPoint(mark, point, review),
     isAnswered: (found) =>
@@ -234,15 +240,15 @@ function pointSubjects(review: ReviewRecord): Subject[] {
   }));
 }
 
-const subjectsOf = (review: ReviewRecord, viewer: string) => [
+const subjectsOf = (review: ReviewRecord) => [
   ...pointSubjects(review),
-  ...concernThreads(review).map((thread) => threadSubject(thread, viewer)),
+  ...concernThreads(review).map((thread) => threadSubject(thread, review)),
 ];
 
 /** The ids of the assessed concerns that someone answered or resolved, as the agent knew them. */
 export function answeredConcerns(review: ReviewRecord): Set<string> {
-  const { hostData, concernMarks, following } = review;
-  const answered = subjectsOf(review, hostData.viewer ?? '').filter(({ concern, isAnswered }) => {
+  const { concernMarks, following } = review;
+  const answered = subjectsOf(review).filter(({ concern, isAnswered }) => {
     const found = following.concerns[concern.id];
     return found && isAnswered(found, concernMarks[concern.id]);
   });
@@ -251,7 +257,7 @@ export function answeredConcerns(review: ReviewRecord): Set<string> {
 
 /** The ids of the concerns that someone answered or resolved after the owner last wrote in them. */
 export const answeredNow = (review: ReviewRecord): string[] =>
-  subjectsOf(review, review.hostData.viewer ?? '')
+  subjectsOf(review)
     .filter(({ concern, state, isAnswered }) => isAnswered(state, review.concernMarks[concern.id]))
     .map(({ concern }) => concern.id);
 
@@ -291,13 +297,13 @@ export function concernsOf(
   const done =
     isReviewDue || saysReady(review, now) || authorDone(review, concernParts(review), now);
   const waits = agentRuns && isFollowed(review) && awaitsAgent(following, now);
-  return subjectsOf(review, viewer).map((subject): ReviewConcern => {
+  return subjectsOf(review).map((subject): ReviewConcern => {
     const { concern, state, closed, answered, isAbout: about, holds: isCurrent, plain } = subject;
     const mark = concernMarks[concern.id];
     const decided = mark && isCurrent(mark) ? mark : null;
     if (decided?.group === 'settled') return { ...concern, group: 'settled', settledBy: 'you' };
     const found = following.concerns[concern.id];
-    const unchanged = found !== undefined && sameState(found, state);
+    const unchanged = found !== undefined && subject.isUnchanged(found);
     const byAgent = unchanged && found.decision === 'settled';
     if (closed && answered && !decided && !byAgent)
       return { ...concern, group: 'settled', settledBy: 'you' };

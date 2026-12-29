@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { ReviewUpdate } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -29,7 +29,7 @@ function useAskUpdate() {
 }
 
 /** The draft of an update. It goes out only when the owner posts it. */
-function UpdateDraft({ draft, canAsk }: { draft: Draft; canAsk: boolean }) {
+function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; last: ReactNode }) {
   const { view } = useReviewState();
   const { author } = view.pullRequest;
   const { sessionId } = view;
@@ -56,6 +56,7 @@ function UpdateDraft({ draft, canAsk }: { draft: Draft; canAsk: boolean }) {
   return (
     <section className={`${styles.block} ${styles.update}`} aria-label={title} data-part>
       <h4>{title}</h4>
+      {last}
       {draft.outdated && (
         <p role="status" className={styles.dim}>
           Something changed on the pull request since you asked for it, so it can be out of date.{' '}
@@ -137,8 +138,11 @@ export function AuthorUpdate() {
   const { draft, suggested, sent } = update;
   const ended = pullRequest.state === 'merged' || pullRequest.state === 'closed';
   const canAsk = !ended && !!concerns?.some(({ group }) => group !== 'settled');
-  if (draft?.state === 'ready') return <UpdateDraft draft={draft} canAsk={canAsk} />;
-  const last = host?.comments.find(({ id }) => id === sent.at(-1));
+  const times = host?.comments.flatMap(({ id, createdAt }) => (sent.includes(id) ? createdAt : []));
+  const last = !!times?.length && (
+    <p className={styles.dim}>Last update: {when(Math.max(...times))}</p>
+  );
+  if (draft?.state === 'ready') return <UpdateDraft draft={draft} canAsk={canAsk} last={last} />;
   if (!draft && !canAsk && !last) return null;
   return (
     <div className={styles.updateRow}>
@@ -164,7 +168,7 @@ export function AuthorUpdate() {
           {pullRequest.author} handled some of your concerns, and others have no answer.
         </p>
       )}
-      {last && <p className={styles.dim}>Last update: {when(last.createdAt)}</p>}
+      {last}
       <ErrorText error={error} />
     </div>
   );
