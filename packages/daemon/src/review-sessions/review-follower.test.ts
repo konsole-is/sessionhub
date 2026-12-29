@@ -611,7 +611,10 @@ describe('following a pull request after the review of the owner', manyGitComman
       const first = own();
       await poll([], withComments(first));
       await assess({ comments: [read()] });
-      await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      await world.env.client.request('reviews.markConcern', {
+        sessionId: world.session.id,
+        commentId: 'IC_1',
+      });
       const { id, quote } = (await view()).points![0]!;
       await edit(id, 'remove');
       await poll([], withComments({ ...first, body: `${BODY} Also add a test.` }));
@@ -899,12 +902,12 @@ describe('following a pull request after the review of the owner', manyGitComman
       const ask = (note: string) => ({ decision: 'ask_owner' as const, author_asks: true, note });
       const { first } = await withPoint(ask('Is a queue needed?'));
       await view();
-      expect(alerts).toHaveLength(1);
+      expect(world.alerts).toHaveLength(1);
       await poll([], withComments({ ...first, body: `${BODY} The retry blocks.` }));
-      expect(alerts).toHaveLength(1);
+      expect(world.alerts).toHaveLength(1);
       await assess({ comments: [read(listed(ask('It no longer blocks. Is a queue needed?')))] });
       await view();
-      expect(alerts.map(({ body }) => body)).toEqual([
+      expect(world.alerts.map(({ body }) => body)).toEqual([
         'Is a queue needed?',
         'It no longer blocks. Is a queue needed?',
       ]);
