@@ -1,6 +1,6 @@
 import type { HostComment } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
-import { concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
+import { answeredNow, concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
 import {
   addedIn,
   approvalCounts,
@@ -74,6 +74,7 @@ export function heardOf(review: ReviewRecord): Heard {
     baseRefName,
     review: review.coveredReview,
     threads: Object.fromEntries(states.filter(([, state]) => !sameState(state, NO_ANSWER))),
+    answered: answeredNow(review),
     own: ownInConcerns(review),
     comments: authorComments(review).map(commentKey),
     ownReplies: hostData.comments.filter((each) => each.author.login === viewer).map(commentKey),
@@ -122,6 +123,7 @@ export function heardAtReview(review: ReviewRecord): Heard {
     base: review.reviewedBase ?? now.base,
     baseRefName: following.reviewedBaseRef ?? now.baseRefName,
     threads: then.threads,
+    answered: then.answered ?? [],
     comments: then.comments,
     ownComments: [],
     points: [],

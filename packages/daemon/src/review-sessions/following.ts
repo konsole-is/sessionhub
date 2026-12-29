@@ -34,6 +34,8 @@ export interface Heard {
   review: string | null;
   /** The threads of the owner that someone answered or resolved, by id. */
   threads: Record<string, ThreadState>;
+  /** The ids of the concerns that someone answered or resolved after the owner last wrote in them. */
+  answered?: string[];
   /** The key of what the owner wrote in each concern, by the id of the concern. */
   own: Record<string, string>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */

@@ -376,6 +376,8 @@ export class ReviewFollower {
         handled: [...new Set([...following.handled, ...covered])],
       };
       const answered = answeredConcerns({ ...review, following: next });
+      // Someone can delete an answer after the message.
+      for (const id of heard.answered ?? []) answered.add(id);
       for (const { id } of decided) concerns[id] = { ...concerns[id]!, answered: answered.has(id) };
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
       const assessed = new Set(covered.map(keyedComment));

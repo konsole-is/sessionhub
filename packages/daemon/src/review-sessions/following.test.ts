@@ -234,6 +234,7 @@ describe('a concern that the agent assessed', () => {
       kind: 'thread',
       group: 'waiting',
       checking: true,
+      held: true,
     });
     const more = thread([asked, answer, comment('mona', 5)]);
     expect(concern(review([more], { ...due, ...decided(answered, 'ask_owner') }))).toMatchObject({
