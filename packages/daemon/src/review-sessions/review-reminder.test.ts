@@ -331,6 +331,49 @@ describe('a reminder of open concerns', manyGitCommands, () => {
     },
   );
 
+  it('tells the owner of a new request also while the same concern needs them', async () => {
+    const own = asked();
+    const threads = [thread('T_1', [own, comment('a', world.author, 'Is upper case fine?')])];
+    const question = {
+      decision: 'ask_owner' as const,
+      note: 'The author asks.',
+      author_asks: true,
+    };
+    const answerOf = { concerns: [decide('T_1', question)] };
+    await poll(threads);
+    await assess(answerOf);
+    await view();
+    expect(world.alerts).toHaveLength(1);
+    const request = requested();
+    await poll(threads, request);
+    expect(world.alerts).toHaveLength(1);
+    await assess(answerOf);
+    await poll(threads, request);
+    expect(world.alerts).toHaveLength(2);
+    expect(world.alerts[1]!.body).toContain('The author asks.');
+  });
+
+  it('tells the owner once of a request, also when the author writes something after it', async () => {
+    await remind(false);
+    const threads = [thread('T_1', [asked()])];
+    const request = requested();
+    const answerOf = {
+      concerns: [decide('T_1', waiting)],
+      outcome: 'review_again' as const,
+      author_done: true,
+    };
+    await poll(threads, request);
+    await assess(answerOf);
+    await poll(threads, request);
+    expect(world.alerts).toHaveLength(1);
+    const later = comment('C_1', world.author, 'I also renamed it.');
+    const talk = { ...request, comments: { totalCount: 1, nodes: [later] } };
+    await poll(threads, talk);
+    await assess(answerOf);
+    await poll(threads, talk);
+    expect(world.alerts).toHaveLength(1);
+  });
+
   describe('without an answer of the agent to the request', () => {
     /** The author requests a review, and `ms` go by. The thread is resolved with `resolvedBy`. */
     const askInVain = async (ms: number, resolvedBy: string | null = null) => {

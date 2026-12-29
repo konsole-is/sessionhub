@@ -158,7 +158,7 @@ export interface Following {
   held: Record<string, number>;
   /** The `commentKey` of each comment that an assessment covers. */
   handled: string[];
-  /** What the owner got a notification about, as `Attention.key`. */
+  /** What the owner got a notification about: an `Attention`, a `requestCall` or an approval. */
   notified: string[];
 }
 
