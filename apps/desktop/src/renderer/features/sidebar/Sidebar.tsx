@@ -31,7 +31,7 @@ interface SidebarProps {
   starts?: Start[];
   /** The selected session, or the key of the selected start. */
   selectedId: string | null;
-  /** The session that Ctrl+Tab marked, which opens when Ctrl is released. */
+  /** The session that the session switcher marked. In a folded project, the project row shows it. */
   switchTargetId?: string | null;
   onSelect: (sessionId: string) => void;
   /** The open project, whose row shows as the current one. */
@@ -65,6 +65,15 @@ function meta(session: Session, inProject: boolean): string {
   return parts.join(' · ');
 }
 
+/** Scrolls the row that gets the returned ref into view when the session switcher marks it. */
+function useSwitchTarget(marked: boolean) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (marked) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [marked]);
+  return ref;
+}
+
 function SessionLink({
   session,
   selected,
@@ -77,7 +86,7 @@ function SessionLink({
 }: {
   session: Session;
   selected: boolean;
-  /** Whether Ctrl+Tab marked this row. */
+  /** Whether the session switcher marked this row. */
   switchTarget?: boolean;
   onSelect: () => void;
   child?: boolean;
@@ -88,10 +97,7 @@ function SessionLink({
   /** Called with the row when it gets the focus. */
   onFocus: (row: HTMLElement) => void;
 }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (switchTarget) ref.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [switchTarget]);
+  const ref = useSwitchTarget(switchTarget);
   return (
     <button
       ref={ref}
@@ -131,6 +137,7 @@ function ProjectRow({
   group,
   folded,
   selected,
+  switchTarget,
   onOpen,
   onToggle,
   onDelete,
@@ -139,18 +146,23 @@ function ProjectRow({
   group: ProjectGroup;
   folded: boolean;
   selected: boolean;
+  /** Whether the session switcher marked a session that the fold hides. */
+  switchTarget: boolean;
   onOpen: (project: Project) => void;
   onToggle: () => void;
 }) {
   const { project } = group;
   const meta = projectMeta(group);
   const menu = useRef<HTMLDivElement>(null);
+  const row = useSwitchTarget(switchTarget);
   return (
     <div className={styles.projectRow}>
       <button
+        ref={row}
         type="button"
         className={styles.project}
         aria-current={selected ? 'true' : undefined}
+        data-switch-target={switchTarget ? 'true' : undefined}
         tabIndex={-1}
         onClick={() => onOpen(project)}
         onContextMenu={(event) => {
@@ -500,6 +512,12 @@ export function Sidebar({
                   group={group}
                   folded={folded}
                   selected={project.id === selectedProjectId}
+                  switchTarget={
+                    folded &&
+                    active.some(({ session, children }) =>
+                      [session, ...children].some(({ id }) => id === switchTargetId),
+                    )
+                  }
                   onOpen={(opened) => onOpenProject(opened.id)}
                   onDelete={onDeleteProject}
                   onToggle={() => folds.toggleProject(project.id)}

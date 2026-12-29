@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Session } from '@sessionhub/protocol';
-import { groupSessions, navigationOrder } from './grouping.ts';
+import { groupSessions, navigationOrder, needsYouOrder } from './grouping.ts';
 
 const session = (id: string, patch: Partial<Session> = {}): Session => ({
   id,
@@ -407,3 +407,48 @@ describe('projects', () => {
 function doneReport() {
   return { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };
 }
+
+describe('needsYouOrder', () => {
+  const project = {
+    id: 'p1',
+    name: 'Export',
+    summary: '',
+    ownerId: 'owner',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const review = { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' };
+
+  it('lists the sessions that need the owner in the order of the sidebar', () => {
+    const asks = { state: 'needs_you' } as const;
+    const grouped = groupSessions(
+      [
+        session('review', { ...asks, review }),
+        session('stopped review', {
+          state: 'ended',
+          createdAt: 1,
+          review: { ...review, turn: 'stopped' },
+        }),
+        session('working', { state: 'working' }),
+        session('parent', { createdAt: 1 }),
+        session('child', { ...asks, parentId: 'parent' }),
+        session('plain', { ...asks, createdAt: 2 }),
+        session('in project', { ...asks, projectId: 'p1', createdAt: 9 }),
+      ],
+      [project],
+    );
+    expect(needsYouOrder(grouped)).toEqual([
+      'in project',
+      'child',
+      'plain',
+      'review',
+      'stopped review',
+    ]);
+  });
+
+  it('is empty when no session needs the owner', () => {
+    expect(needsYouOrder(groupSessions([session('a'), session('b', { state: 'ended' })]))).toEqual(
+      [],
+    );
+  });
+});
