@@ -599,16 +599,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['claude', 'run-agent'])(
-    'rejects a later profile command even when %s exited before any scan',
-    async (first) => {
+  it.each([
+    ['claude', 'cat'],
+    ['run-agent', 'cat'],
+    ['claude', 'codex'],
+  ])(
+    'rejects a later profile command even when %s exited before any scan and started %s',
+    async (first, next) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
       reopen('A');
-      runWrapper('A', 'cat');
-      sessionService.launchOf('A')!.command = first + '; cat';
+      runWrapper('A', next);
+      sessionService.launchOf('A')!.command = first + '; ' + next;
       readProcesses.mockResolvedValue([
         { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
-        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: next },
       ]);
       expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
       expect(host.written).toEqual([]);
@@ -771,22 +775,61 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ]);
   });
 
-  it('lets a wrapper finish setup before it launches Codex', async () => {
+  it.each(['codex', 'aider'])(
+    'lets a wrapper finish setup before it launches %s',
+    async (agent) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'git');
+      sessionService.launchOf('A')!.command = `sh -c 'git fetch && exec ${agent}'`;
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+      const wrapper = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'sh' };
+      readProcesses.mockResolvedValueOnce([
+        shell,
+        wrapper,
+        { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'git' },
+      ]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValue([shell, { ...wrapper, name: agent }]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it('uses the startup scan even when a prompt arrives before it finishes', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
-    runWrapper('A', 'git');
-    sessionService.launchOf('A')!.command = "sh -c 'git fetch && exec codex'";
-    const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
-    const wrapper = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'sh' };
-    readProcesses.mockResolvedValueOnce([
-      shell,
-      wrapper,
-      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'git' },
-    ]);
-    await sessionService.refreshAutoFixTargets(['A']);
-    readProcesses.mockResolvedValue([shell, { ...wrapper, name: 'codex' }]);
-    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
-    expect(host.written).toEqual([['term-A', 'Next task']]);
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const first = Promise.withResolvers<typeof rows>();
+    readProcesses.mockReturnValueOnce(first.promise);
+    sessionService['uncheckedLaunches'].add('term-A');
+    const checking = sessionService.expireStarts(Date.now());
+    runWrapper('A', 'cat');
+    const sent = sessionService.sendPrompt('A', 'Private text', false);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    first.resolve(rows);
+    await checking;
+    expect(await sent).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it('checks the child when a wrapper shares the profile name', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'wrapper' });
+    runWrapper('A', 'claude');
+    readProcesses.mockResolvedValueOnce(await readProcesses());
+    runWrapper('A', 'cat');
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual([['term-A', 'Private text']]);
   });
 
   it('denies Enter when a newer scan already saw the client replaced in its group', async () => {

@@ -18,7 +18,6 @@ import type {
 import {
   agentInstructionsText,
   addAgentArguments,
-  bashCommands,
   claudeCommand,
   codexCommand,
   codexHasPrompt,
@@ -27,6 +26,7 @@ import {
   isAgyCommand,
   isAgyExecutableName,
   modelTemplate,
+  profileCommands,
   RpcError,
   resolveWorktreeSettings,
 } from '@sessionhub/protocol';
@@ -281,17 +281,16 @@ function otherProfileCommand(
   agents: string[],
 ) {
   if (!program) return false;
-  const commands = bashCommands(command);
+  const commands = profileCommands(command);
   if (commands.length < 2) return false;
   const name = programName(program);
-  if (agents.includes(name)) return false;
   const programs = commands.flatMap(({ words, separator }) => {
     const line = words.map(shellQuote).join(' ');
     if (codexCommand(line).matches) return [{ executable: 'codex', separator }];
     if (claudeCommand(line).matches) return [{ executable: 'claude', separator }];
-    const index = words.findIndex((word) => !word.includes('='));
+    const index = words.findIndex((word) => !word.includes('=') && word !== 'exec');
     const executable = programName(words[index] ?? '');
-    if (['cd', 'export', 'set', 'unset', '.', 'source'].includes(executable)) return [];
+    if (['cd', 'export', 'set', 'shopt', 'unset', '.', 'source'].includes(executable)) return [];
     if (!executable || (isAgyExecutableName(executable) && isAgyCheck(words, index + 1))) return [];
     return [{ executable, separator }];
   });
@@ -309,13 +308,16 @@ function foregroundClient(
 ) {
   let current = job;
   const seen = new Set<number>();
-  while (!seen.has(current.pid) && !agents.includes(current.name ?? '')) {
+  while (!seen.has(current.pid) && current.name !== 'claude' && current.name !== 'codex') {
     seen.add(current.pid);
     const children = rows.filter(
       (row) => row.ppid === current.pid && row.pgid === job.pgid && !row.zombie,
     );
     const agent = children.find((row) => row.name && agents.includes(row.name));
-    if (agent) return agent;
+    if (agent) {
+      current = agent;
+      continue;
+    }
     if (current.pid === recipient || children.length !== 1) break;
     current = children[0]!;
   }
@@ -2933,12 +2935,6 @@ export class SessionService {
           continue;
         }
         const agents = [this.get(terminal.sessionId).agent, 'claude', 'codex'];
-        if (otherProfileCommand(launch.command, job.name, agents)) {
-          launch.clientChange = Symbol();
-          check.blocked = true;
-          continue;
-        }
-        if (!launch.stateFile) launch.group ??= shell.tpgid;
         const previous = launch.client?.process;
         const client = foregroundClient(
           rows,
@@ -2946,6 +2942,15 @@ export class SessionService {
           agents,
           launch.promptWritten ? previous?.pid : undefined,
         );
+        if (
+          otherProfileCommand(launch.command, job.name, agents) ||
+          (client !== job && otherProfileCommand(launch.command, client.name, agents))
+        ) {
+          launch.clientChange = Symbol();
+          check.blocked = true;
+          continue;
+        }
+        if (!launch.stateFile) launch.group ??= shell.tpgid;
         // A wrapper can run setup commands before it starts the agent.
         if (
           !previous ||
@@ -3033,6 +3038,7 @@ export class SessionService {
     const checkJob = !native && this.launches.has(id);
     const canWrite = async () => {
       if (checkJob) {
+        await this.waitForGeminiScans(sessionId);
         if (this.stopping || this.closing.has(sessionId)) return false;
         const jobs = await this.scanGeminiJobs([id], !!prompt);
         const job = jobs.get(id);

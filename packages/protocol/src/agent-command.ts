@@ -1480,6 +1480,18 @@ export function bashCommands(command: string) {
   }));
 }
 
+/** Includes the commands inside a single shell invocation such as sh -c 'setup && agent'. */
+export function profileCommands(command: string) {
+  const commands = bashCommands(command);
+  if (commands.length !== 1) return commands;
+  const { words } = commands[0]!;
+  const index = words.findIndex((word) => !assignment.test(word));
+  const shell = words[index]?.split(/[\\/]/).at(-1);
+  if (!shell || !commandShells.has(shell)) return commands;
+  const script = shellScript(shell, words, index + 1)?.script;
+  return script ? bashCommands(script) : commands;
+}
+
 interface Heredoc {
   delimiter: string;
   stripTabs: boolean;
