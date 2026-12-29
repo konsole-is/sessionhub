@@ -525,6 +525,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
   it.each([
     ['same client', ['Feedback', '\r']],
     ['detached shell', ['Feedback', '\r']],
+    ['exiting parent', ['Feedback', '\r']],
+    ['exiting parent with agy', []],
+    ['exiting parent with unmarked agy', []],
+    ['exiting parent in other terminal', []],
+    ['exiting parent scan fails', []],
+    ['unreadable parent', []],
     ['other terminal shell', []],
     ['two wrapped clients', []],
     ['parent PID reused', ['Feedback', '\r']],
@@ -548,13 +554,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       runWrapper('A', 'node');
       const dir = mkdtempSync(join(tmpdir(), 'shell-'));
       const platform = process.platform;
+      const list = vi.spyOn(windows, 'windowsProcesses');
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
           if (pid === 19 && scenario === 'other terminal shell') return ['SESSIONHUB_TERMINAL=b'];
           if (scenario === 'missing marker' || pid === 19) return [];
+          if (pid === 20 && scenario === 'exiting parent with unmarked agy') return [];
           return [
-            pid === 20 && scenario === 'other terminal'
+            pid === 20 && scenario.endsWith('other terminal')
               ? 'SESSIONHUB_TERMINAL=b'
               : 'SESSIONHUB_TERMINAL=a',
           ];
@@ -583,6 +591,19 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           close: vi.fn(),
         };
         readProcesses.mockImplementation(async () => {
+          if (scenario.startsWith('exiting parent') || scenario === 'unreadable parent') {
+            const linked =
+              scenario === 'exiting parent' || scenario === 'exiting parent with unmarked agy';
+            const parent = { ...row(18, linked ? 11 : 1, 'sh'), started: undefined };
+            const live = [...shells, row(19, 18, 'sh'), node];
+            if (scenario === 'exiting parent scan fails')
+              list.mockImplementation(() => {
+                throw new Error('Windows did not list the processes');
+              });
+            else list.mockReturnValue(scenario === 'unreadable parent' ? [...live, parent] : live);
+            if (host.written.length) return live;
+            return [...live, parent];
+          }
           if (['detached shell', 'other terminal shell', 'wrapped agy'].includes(scenario))
             return [...shells, row(19, 18, 'sh'), node];
           if (scenario === 'two wrapped clients')
@@ -606,6 +627,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         if (scenario.endsWith('agy')) expect(store.value('gemini-conversation:A')).toBe('active');
       } finally {
         Object.defineProperty(process, 'platform', { value: platform });
+        list.mockRestore();
         environment.mockRestore();
         rmSync(dir, { recursive: true, force: true });
       }
