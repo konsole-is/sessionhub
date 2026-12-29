@@ -2750,6 +2750,8 @@ export class SessionService {
       if (
         !agy &&
         (group || launch.stateFile) &&
+        session.state !== 'ended' &&
+        session.state !== 'archived' &&
         !launch.checkedKeys &&
         (launch.group === undefined || ((!launch.job || wrapper) && launch.group === group))
       ) {
@@ -3157,9 +3159,13 @@ export class SessionService {
         const current = foregroundJob(rows, job);
         const names = Array.from(current.members.values(), (row) => row.name);
         const setup =
-          !launch.job &&
-          ((!agents.includes(job.name ?? '') && current.hasHelper && names.length === 1) ||
-            Array.from(current.members.keys()).some(isProfileCheck));
+          (!launch.job &&
+            !agents.includes(job.name ?? '') &&
+            current.hasHelper &&
+            names.length === 1) ||
+          Array.from(current.members.keys()).some(
+            (pid) => !launch.job?.members.has(pid) && isProfileCheck(pid),
+          );
         // The hosted MCP launcher checks the configuration in sh before it execs the agent.
         const starting =
           ['sh', 'dash', 'bash'].includes(job.name ?? '') &&

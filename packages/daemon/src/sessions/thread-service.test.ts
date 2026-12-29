@@ -1500,6 +1500,30 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('lets the owner dismiss a wrapper after the agent reports that the session ended', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    runWrapper('A', 'claude');
+    sessionService.launchOf('A')!.command = 'bash launcher.sh';
+    const rows = await readProcesses();
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'bash' }]);
+    vi.spyOn(host, 'foreground').mockReturnValue('bash');
+    store.updateSession('A', { state: 'ended' });
+    for (const key of ['\r', '\x03', '\x04']) {
+      sessionService.ownerTypes('term-A', key);
+      await sessionService['waitForGeminiScans']('A');
+    }
+    expect(host.written).toEqual([
+      ['term-A', '\r'],
+      ['term-A', '\x03'],
+      ['term-A', '\x04'],
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+  });
+
   it.each(['exec', 'Git Bash helper', 'Git Bash builtin', 'pipeline'])(
     'lets the owner send manual control keys after setup (%s)',
     async (setupKind) => {
@@ -1673,6 +1697,34 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
         { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name },
       ]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'recognizes a version check after the launcher has already started',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      sessionService.launchOf('A')!.command = 'python3 launcher.py';
+      const rows = await readProcesses();
+      rows[1]!.name = 'python3';
+      readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+      const probe = join(mkdtempSync(join(tmpdir(), 'probe-')), 'codex');
+      writeFileSync(probe, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
+      const child = spawn(probe, ['--version']);
+      try {
+        await once(child.stdout, 'data');
+        readProcesses.mockResolvedValueOnce([rows[0]!, rows[1]!, { ...rows[2]!, pid: child.pid! }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+      readProcesses.mockResolvedValue(rows);
       expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
       expect(host.written).toEqual([['term-A', 'Next task']]);
     },
