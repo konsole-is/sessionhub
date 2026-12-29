@@ -6,14 +6,22 @@ import { chmodSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, isAbsolute, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
-import { isFromOwner, type HookEventParams } from '@sessionhub/protocol';
+import { isFromOwner, type HookEventParams, type Message } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import { afterGeminiTurn, type SessionRecord, type Store } from '../store/store.ts';
 import { createdItems } from './artifact-links.ts';
-import { codexReviewsItself, permissionAnswer, transcriptEntries } from './transcript.ts';
+import {
+  codexReviewsItself,
+  commentIdOf,
+  geminiDeliveryId,
+  geminiTurnsFromEnd,
+  permissionAnswer,
+  transcriptEntries,
+  type TranscriptMessage,
+} from './transcript.ts';
 import type { AgentInbox } from './agent-inbox.ts';
 import type { InboxFields } from './inbox-of.ts';
 import type { TurnReports } from './turn-reports.ts';
@@ -135,6 +143,7 @@ export interface ClaudeAdapterOptions {
   notifier: Notifier;
   savedCopiesDir: string;
   isCodex?: (agent: string) => boolean;
+  isGemini?: (session: SessionRecord) => boolean;
   shutdown?: (
     sessionId: string,
     event: HookEventParams,
@@ -191,12 +200,6 @@ function isAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
-}
-
-/** The thread id in a prompt that sessionhub typed for a comment. */
-function commentIdOf(prompt: string): number | null {
-  const id = prompt.match(/^\[sessionhub comment (-?\d+) /)?.[1];
-  return id === undefined ? null : Number(id);
 }
 
 function truncate(text: string, length: number): string {
@@ -265,6 +268,7 @@ export class ClaudeAdapter {
   private turnUpdated = false;
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
+  private readonly isGemini: ClaudeAdapterOptions['isGemini'];
   private readonly shutdown: ClaudeAdapterOptions['shutdown'];
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, Map<string | null, PendingTool>>();
@@ -288,6 +292,7 @@ export class ClaudeAdapter {
 
   constructor(options: ClaudeAdapterOptions) {
     this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
+    this.isGemini = options.isGemini;
     this.shutdown = options.shutdown;
     this.store = options.store;
     this.notifier = options.notifier;
@@ -1250,7 +1255,7 @@ export class ClaudeAdapter {
       if (hosted) {
         const codex = hosted.usesCodex ?? this.isCodex(hosted.agent);
         if (event.agent === 'codex') return codex && !hosted.outside ? hosted : null;
-        return codex ? null : hosted;
+        return codex || this.isGemini?.(hosted) ? null : hosted;
       }
       if (event.agent === 'codex') return null;
     }
@@ -1416,6 +1421,227 @@ export class ClaudeAdapter {
   }
 }
 
+function saveTranscriptReply(
+  store: Store,
+  request: Message,
+  commentId: number,
+  agent: string,
+  answer: TranscriptMessage,
+) {
+  return store.addAgentReply(commentId, {
+    threadId: request.threadId,
+    authorName: agent === 'codex' ? 'Codex' : agent === 'gemini' ? 'Gemini' : 'Claude',
+    body: answer.text,
+    at: answer.at,
+    fromTranscript: true,
+    ...(agent === 'gemini' && { requestId: request.id }),
+    quoteId:
+      request.quoteId ?? lastHostText(store.getThread(request.threadId)!.messages, request.id)?.id,
+  });
+}
+
+export function cancelGeminiReply(store: Store, session: SessionRecord, stoppedAt: number) {
+  store.recordGeminiCancellation(session.id, stoppedAt);
+  if (!session.transcriptPath) return false;
+  const replies = store.recoveredGeminiReplies(session.id);
+  if (!replies.length) return false;
+  const earlier = replies.find(
+    (r) =>
+      r.nextPromptAt !== undefined &&
+      (r.stoppedAt === undefined || r.stoppedAt >= r.nextPromptAt) &&
+      r.promptAt <= stoppedAt &&
+      stoppedAt < r.nextPromptAt,
+  );
+  for (const { prompt, nextPromptAt } of geminiTurnsFromEnd(session.transcriptPath)) {
+    if (prompt.at > stoppedAt) continue;
+    if (earlier && prompt.at < earlier.promptAt) break;
+    const id = commentIdOf(prompt.text);
+    const reply = replies.find((r) => r.commentId === id && r.promptAt === prompt.at);
+    return (
+      !!reply &&
+      !reply.withdrawn &&
+      (reply.stoppedAt === undefined || reply.stoppedAt >= nextPromptAt) &&
+      (reply.nextPromptAt === undefined || stoppedAt < reply.nextPromptAt) &&
+      store.reviseGeminiReply(session.id, reply, null)
+    );
+  }
+  return !!earlier && !earlier.withdrawn && store.reviseGeminiReply(session.id, earlier, null);
+}
+
+/** Only a verified idle conversation can confirm the newest reply in an owned Gemini transcript. */
+export function recoverGeminiReplies(
+  store: Store,
+  session: SessionRecord,
+  idle: boolean,
+  pendingDeliveries: ReadonlySet<string>,
+  stoppedAt?: number,
+  maxBytes?: number,
+) {
+  const result = { saved: false, needsIdle: false, answeredPrivate: new Set<number>() };
+  if (!session.transcriptPath) return result;
+  const cancellations = store.geminiCancellations(session.id);
+  const canceled = (start: number, end: number, stop?: number) =>
+    cancellations.some((at) => at >= start && !afterGeminiTurn(at, end, stop));
+  const recovered = store.recoveredGeminiReplies(session.id);
+  const openReplies = new Map(
+    recovered.map((reply) => [reply.promptAt + ':' + reply.commentId, reply]),
+  );
+  const tracked = new Set(openReplies.keys());
+  const stops = store.geminiStops(session.id);
+  if (openReplies.size) {
+    result.needsIdle = true;
+    for (const {
+      prompt,
+      answer,
+      latest,
+      interruptedAt,
+      nextPromptAt,
+      turnStop,
+    } of geminiTurnsFromEnd(session.transcriptPath, stops, maxBytes)) {
+      const key = prompt.at + ':' + commentIdOf(prompt.text);
+      const previous = openReplies.get(key);
+      if (!previous) continue;
+      openReplies.delete(key);
+      const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt && stoppedAt < nextPromptAt;
+      const priorStop =
+        previous.stoppedAt !== undefined && previous.stoppedAt < nextPromptAt
+          ? previous.stoppedAt
+          : undefined;
+      const canceledHere = canceled(prompt.at, nextPromptAt, turnStop);
+      const outsideTurn = afterGeminiTurn(previous.responseAt, nextPromptAt, turnStop);
+      const responseAt =
+        answer?.at ?? interruptedAt ?? (outsideTurn ? previous.responseAt : undefined);
+      if (
+        (previous.nextPromptAt !== undefined && nextPromptAt > previous.nextPromptAt) ||
+        (!canceledHere &&
+          !outsideTurn &&
+          responseAt !== undefined &&
+          !(responseAt >= previous.responseAt)) ||
+        (!canceledHere &&
+          !previous.withdrawn &&
+          previous.nextPromptAt === nextPromptAt &&
+          previous.stoppedAt === turnStop &&
+          answer?.at === previous.responseAt &&
+          store.getMessage(previous.messageId)?.body === answer.text)
+      ) {
+        if (!openReplies.size) break;
+        continue;
+      }
+      if (
+        previous.possibleReplyAt !== undefined &&
+        previous.possibleReplyAt < nextPromptAt &&
+        (!latest ||
+          (stopped && previous.possibleReplyAt <= stoppedAt) ||
+          previous.withdrawn ||
+          (responseAt !== undefined && responseAt > previous.responseAt))
+      ) {
+        if (!previous.withdrawn)
+          result.saved =
+            store.reviseGeminiReply(
+              session.id,
+              latest ? previous : { ...previous, latest, nextPromptAt },
+              null,
+              true,
+            ) || result.saved;
+      } else if (previous.withdrawn) {
+        const request = store.getMessage(previous.requestId);
+        if (!request || store.getThread(request.threadId)?.sessionId !== session.id) {
+          store.setRecoveredGeminiReply(session.id, null, previous.messageId);
+        } else if (
+          !canceledHere &&
+          (!latest || idle || stopped) &&
+          answer &&
+          answer.at >= request.at
+        ) {
+          store.transaction(() => {
+            const messageId = saveTranscriptReply(
+              store,
+              request,
+              previous.commentId,
+              'gemini',
+              answer,
+            );
+            if (previous.commentId < 0) result.answeredPrivate.add(request.threadId);
+            store.setRecoveredGeminiReply(
+              session.id,
+              {
+                ...previous,
+                withdrawn: false,
+                responseAt: answer.at,
+                messageId,
+                ...(!latest && { nextPromptAt }),
+                latest,
+                stoppedAt: turnStop,
+              },
+              previous.messageId,
+            );
+          });
+          result.saved = true;
+        }
+      } else if (priorStop === undefined && canceledHere)
+        result.saved = store.reviseGeminiReply(session.id, previous, null) || result.saved;
+      else if (
+        (!answer || !latest || stopped || idle) &&
+        responseAt !== undefined &&
+        (answer || outsideTurn || priorStop === undefined || responseAt > previous.responseAt)
+      )
+        result.saved =
+          store.reviseGeminiReply(
+            session.id,
+            {
+              ...previous,
+              responseAt,
+              latest,
+              ...(!latest && { nextPromptAt }),
+              stoppedAt: turnStop,
+            },
+            answer ?? null,
+          ) || result.saved;
+      if (!openReplies.size) break;
+    }
+  }
+  const pending = new Map<number, Message>();
+  for (const request of store.requestsAwaitingAgent(session.id))
+    pending.set(request.privateReplyPending ? -request.id : request.threadId, request);
+  if (!pending.size) return result;
+  result.needsIdle = true;
+  for (const { prompt, answer, latest, nextPromptAt, turnStop } of geminiTurnsFromEnd(
+    session.transcriptPath,
+    stops,
+    maxBytes,
+  )) {
+    const id = commentIdOf(prompt.text);
+    if (id === null) continue;
+    const request = pending.get(id);
+    if (!request || prompt.at < request.at) continue;
+    if (pendingDeliveries.size && pendingDeliveries.has(geminiDeliveryId(prompt.text) ?? ''))
+      continue;
+    pending.delete(id);
+    if (!tracked.has(prompt.at + ':' + id) && !canceled(prompt.at, nextPromptAt, turnStop)) {
+      const stopped = stoppedAt !== undefined && prompt.at <= stoppedAt;
+      if ((!latest || stopped || idle) && answer && answer.at >= request.at) {
+        store.transaction(() => {
+          const messageId = saveTranscriptReply(store, request, id, 'gemini', answer);
+          if (id < 0) result.answeredPrivate.add(request.threadId);
+          store.setRecoveredGeminiReply(session.id, {
+            latest,
+            stoppedAt: turnStop,
+            commentId: id,
+            requestId: request.id,
+            responseAt: answer.at,
+            promptAt: prompt.at,
+            ...(!latest && { nextPromptAt }),
+            messageId,
+          });
+        });
+        result.saved = true;
+      }
+    }
+    if (!pending.size) break;
+  }
+  return result;
+}
+
 /** The start of a turn: its time, and the comment that its prompt holds, if any. */
 interface TurnStart {
   commentId: number | null;
@@ -1465,16 +1691,7 @@ export function collectTranscriptReplies(
           (!comment.during || names.test(entry.text)),
       );
     if (!answer) continue;
-    store.addAgentReply(commentId, {
-      threadId: request.threadId,
-      authorName: agent === 'codex' ? 'Codex' : 'Claude',
-      body: answer.text,
-      at: answer.at,
-      fromTranscript: true,
-      quoteId:
-        request.quoteId ??
-        lastHostText(store.getThread(request.threadId)!.messages, request.id)?.id,
-    });
+    saveTranscriptReply(store, request, commentId, agent, answer);
     answers += 1;
   }
   return answers;

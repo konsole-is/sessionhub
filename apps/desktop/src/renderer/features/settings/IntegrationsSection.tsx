@@ -1,4 +1,4 @@
-import type { InstallStatus } from '@sessionhub/protocol';
+import { geminiSignInHint, type InstallStatus } from '@sessionhub/protocol';
 import { useInstallStatus } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Badge, type Tone } from '../../components/Badge.tsx';
@@ -22,7 +22,7 @@ const badges: Record<IntegrationState, { tone: Tone; text: string }> = {
 };
 
 /**
- * The integration of each configuration folder of Claude Code and Codex, with its state and the
+ * The integration of each agent configuration folder, with its state and the
  * changes that the state allows. A connected integration has nothing to repair, so it offers
  * only its removal.
  */
@@ -33,6 +33,7 @@ export function IntegrationsSection() {
   const row = (status: InstallStatus) => {
     const key = integrationKey(status);
     const label = agentLabel(status);
+    const hint = geminiSignInHint(status);
     const state = integrationState(status);
     const result = resultOf(status);
     const detail = state === 'incomplete' ? status.problem || missingParts(status) : status.problem;
@@ -53,7 +54,8 @@ export function IntegrationsSection() {
           <span className={styles.path} title={status.configDir}>
             {status.configDir}
           </span>
-          {status.available === false && (
+          {hint && <span className={styles.hint}>{hint}</span>}
+          {!hint && status.available === false && (
             <span className={styles.hint}>{label} is not on your PATH.</span>
           )}
           {detail && detail !== result?.text && <span className={styles.hint}>{detail}</span>}

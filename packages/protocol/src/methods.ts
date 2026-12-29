@@ -83,8 +83,25 @@ export interface HookAnswer {
   stdout: string;
 }
 
+/** Only the visible client reports a launch and its current conversation. */
+export interface GeminiStatus {
+  conversationId: string;
+  transcriptPath: string | null;
+  agentState: string;
+  toolConfirmationPending: boolean;
+  taskCount: number;
+  searchPath: string;
+}
+
+export interface GeminiStatusParams extends GeminiStatus {
+  sessionId: string;
+  launchId: string;
+}
+
 /** What the MCP process sends to identify its session. */
 export interface McpCaller {
+  /** Antigravity shares one process. Only these per-request IDs identify the caller. */
+  gemini?: { rootConversationId: string; conversationId: string };
   sessionEnv: string | null;
   parentPid: number;
 }
@@ -178,14 +195,18 @@ export interface Methods {
    * returns how many it moved. It stops a done session that is still open.
    */
   'sessions.clearDone': { params: { sessionIds: string[] }; result: number };
+  'sessions.retryDelivery': { params: { sessionId: string; id: string }; result: null };
   /** Ends the session. A done session moves from the Done group to the Ended group. */
   'sessions.stop': { params: { sessionId: string }; result: null };
   'sessions.reopen': { params: { sessionId: string }; result: Session };
   'sessions.reopenAll': { params: Record<string, never>; result: number };
   'sessions.takeOver': { params: { sessionId: string }; result: Session };
   'sessions.answer': { params: { sessionId: string; allow: boolean }; result: boolean };
-  /** Answers a question of the agent with one of its answer options, by index. */
-  'sessions.choose': { params: { sessionId: string; option: number }; result: boolean };
+  /** Send the displayed question ID when present. A stale choice returns false. */
+  'sessions.choose': {
+    params: { sessionId: string; option: number; questionId?: string };
+    result: boolean;
+  };
   'sessions.sendPrompt': {
     params: { sessionId: string; text: string; submit: boolean };
     result: boolean;
@@ -732,7 +753,7 @@ export interface Methods {
   /** Asks GitHub, so it can take some seconds. */
   'setup.github': { params: Record<string, never>; result: GithubReady };
   'agents.models': {
-    params: { agent: 'claude' | 'codex' };
+    params: { agent: 'claude' | 'codex' | 'gemini' };
     result: Array<{ value: string; label: string }>;
   };
   'config.get': { params: Record<string, never>; result: Config };
@@ -743,14 +764,15 @@ export interface Methods {
    */
   'config.set': { params: { config: Config; base?: Config }; result: Config };
   'install.status': {
-    params: { profile?: string; configDir?: string; agent?: 'claude' | 'codex' | 'both' };
+    params: { profile?: string; configDir?: string; agent?: InstallStatus['agent'] | 'both' };
     result: InstallStatus[];
   };
   'install.run': {
-    params: { configDir: string; agent?: 'claude' | 'codex' };
+    params: { configDir: string; agent?: InstallStatus['agent'] };
     result: InstallStatus;
   };
   'install.remove': Methods['install.run'];
+  'gemini.status': { params: GeminiStatusParams; result: null };
   'hooks.event': { params: HookEventParams; result: HookAnswer | null };
   /** What the app says about the look of a proposal. Rejects for a proposal that ended. */
   'theme.answer': { params: { proposalId: string; answer: ThemeAnswer }; result: null };

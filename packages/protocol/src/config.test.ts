@@ -3,6 +3,15 @@ import { DEFAULT_CI_INSTRUCTIONS, DEFAULT_CI_RULE } from './agent-instructions.t
 import { configSchema, stepZoom } from './config.ts';
 import { DEFAULT_FOLLOW_INSTRUCTIONS } from './review-messages.ts';
 
+it('opens and resumes Gemini in the native shared terminal', () => {
+  expect(configSchema.parse({}).agents.gemini).toEqual({
+    command: 'agy --server',
+    resume: 'agy --server --conversation {id}',
+    model: '--model {model}',
+    prompt: '--prompt-interactive {prompt}',
+  });
+});
+
 describe('agent default models', () => {
   it('keeps separate model choices and leaves the arguments alone', () => {
     const { agents } = configSchema.parse({

@@ -1,3 +1,4 @@
+import { lastPublicMessage } from '@sessionhub/protocol';
 import type {
   Briefing,
   Activity,
@@ -48,6 +49,12 @@ import { TableCache, type RowSource } from './table-cache.ts';
 
 type Row = Record<string, unknown>;
 
+// A delayed Post request must never select a replacement for a withdrawn reply.
+const nextMessageId = `1 + max(
+  coalesce((SELECT max(id) FROM messages), 0),
+  coalesce((SELECT CAST(value AS INTEGER) FROM daemon_values WHERE name = 'retired-message-id'), 0)
+)`;
+
 /**
  * Who chose the title of a session: 'folder' when it is the name of its folder, 'agent'
  * when an agent named it, 'owner' when the owner typed it. An agent can name a session
@@ -75,6 +82,58 @@ export interface HostFix {
   reopenedAt: number | null;
 }
 
+export type PendingComment =
+  | PendingFix
+  | { local: string; at?: number; earlier?: Array<{ body: string; at: number }> }
+  | {
+      privateAnswer: {
+        key: string;
+        ref: string;
+        id: string;
+        askedAt: number;
+        answer: string;
+        at: number;
+        attempt: number;
+        instructions?: { text: string; answers: boolean };
+      };
+    };
+
+export interface RecoveredGeminiReply {
+  commentId: number;
+  requestId: number;
+  responseAt: number;
+  withdrawn?: boolean;
+  answeredDirectly?: boolean;
+  possibleReplyAt?: number;
+  promptAt: number;
+  nextPromptAt?: number;
+  messageId: number;
+  stoppedAt?: number;
+  latest: boolean;
+}
+
+export function afterGeminiTurn(at: number, nextPromptAt = Infinity, stoppedAt = Infinity) {
+  return at >= nextPromptAt || at > stoppedAt;
+}
+
+export interface PendingFix {
+  at?: number;
+  newThread?: true;
+  receivedAt?: number;
+  key: string;
+  ref: string;
+  askedAt: number | null;
+  body: string;
+  auto?: {
+    id: string;
+    attempt: number;
+    at: number;
+    answer?: string;
+    instructions?: { text: string; answers: boolean };
+    quote: { author: string; text: string; at: number; hostId?: string };
+  };
+}
+
 interface OpenQuestion {
   text: string;
   at: number;
@@ -87,6 +146,7 @@ export interface DiscussionWait {
 }
 
 export interface AnswerableQuestion {
+  askedAt: number;
   text: string;
   sessionId: string;
   /** The id of the private message that the session asked about, negative, or null. */
@@ -462,7 +522,10 @@ function toSession(row: Row): SessionRecord {
 
 // The daemon looks the repository up from the folder, and the review and the project up in their
 // own tables; the sessions table stores none of them.
-type StoredSession = Omit<SessionRecord, 'id' | 'repository' | 'review' | 'projectId'>;
+type StoredSession = Omit<
+  SessionRecord,
+  'id' | 'repository' | 'review' | 'projectId' | 'geminiUnconfirmed' | 'questionId'
+>;
 
 const sessionColumns: Record<keyof StoredSession, string> = {
   title: 'title',
@@ -550,6 +613,7 @@ function toMessage(row: Row): Message {
       ? { privateReplyPending: row.private_reply_pending === 1 }
       : {}),
     ...(typeof row.quote_id === 'number' ? { quoteId: row.quote_id } : {}),
+    ...(typeof row.request_id === 'number' ? { requestId: row.request_id } : {}),
     fromTranscript: row.from_transcript === 1,
   };
 }
@@ -563,6 +627,15 @@ export class Store {
   private readonly cache: TableCache;
   /** How many calls of `transaction` run now, one inside the other. */
   private depth = 0;
+  private readonly geminiPosts = new Map<
+    number,
+    {
+      sessionId: string;
+      reply: RecoveredGeminiReply;
+      revision?: { text: string; at: number } | null;
+      answered?: boolean;
+    }
+  >();
 
   constructor(db: Database) {
     this.db = db;
@@ -1149,6 +1222,16 @@ export class Store {
       .run(body, key);
   }
 
+  setHostThreadResolved(key: string, threadId: string, resolved: boolean): void {
+    const detail = this.hostItems().get(key)?.detail;
+    if (!detail || !('threads' in detail)) return;
+    const index = detail.threads.findIndex((thread) => thread.id === threadId);
+    if (index < 0) return;
+    this.db
+      .prepare('UPDATE host_items SET detail = json_set(detail, ?, json(?)) WHERE key = ?')
+      .run('$.threads[' + index + '].resolved', JSON.stringify(resolved), key);
+  }
+
   /** Marks that the host has no such item, at `at`. */
   setHostItemMissing(key: string, at: number): void {
     this.db
@@ -1192,14 +1275,27 @@ export class Store {
     });
   }
 
-  /** Records that auto-fix sent the entries `ids` of the item `key` to its session. */
-  addHostSends(key: string, ids: string[], at: number): void {
-    const insert = this.db.prepare(
-      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at) VALUES (?, ?, ?)',
-    );
-    this.transaction(() => {
-      for (const id of ids) insert.run(key, id, at);
-    });
+  /** Blocks a second attempt across restarts without claiming delivery. Throws on a duplicate. */
+  reserveHostSend(key: string, id: string, at: number): void {
+    this.db
+      .prepare('INSERT INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 2)')
+      .run(key, id, at);
+  }
+
+  /** Confirms or releases the matching attempt. Leave it reserved if the outcome is unknown. */
+  finishHostSend(key: string, id: string, at: number, accepted: boolean): void {
+    const action = accepted ? 'UPDATE host_sends SET skipped = 0' : 'DELETE FROM host_sends';
+    this.db
+      .prepare(action + ' WHERE key = ? AND entry_id = ? AND sent_at = ? AND skipped = 2')
+      .run(key, id, at);
+  }
+
+  hasHostReservation(key: string, id: string, at: number): boolean {
+    return !!this.db
+      .prepare(
+        'SELECT 1 FROM host_sends WHERE key = ? AND entry_id = ? AND sent_at = ? AND skipped = 2',
+      )
+      .get(key, id, at);
   }
 
   /** Forgets that auto-fix sent the entry `id`, so that it can send it again. */
@@ -1207,23 +1303,28 @@ export class Store {
     this.db.prepare('DELETE FROM host_sends WHERE key = ? AND entry_id = ?').run(key, id);
   }
 
+  skipHostSend(key: string, id: string, at: number): void {
+    this.db
+      .prepare(
+        'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 1)',
+      )
+      .run(key, id, at);
+  }
+
   /**
    * Records the entries that wait when auto-fix is turned on, by item key, in place of the
    * ones recorded at an earlier turn-on, so that auto-fix sends only later entries.
    */
   replaceHostSkips(entries: Map<string, string[]>, at: number): void {
-    const insert = this.db.prepare(
-      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 1)',
-    );
     this.transaction(() => {
       this.db.prepare('DELETE FROM host_sends WHERE skipped = 1').run();
-      for (const [key, ids] of entries) for (const id of ids) insert.run(key, id, at);
+      for (const [key, ids] of entries) for (const id of ids) this.skipHostSend(key, id, at);
     });
   }
 
   /**
-   * The ids of the entries that auto-fix sent, by item key; with `skipped`, also those that
-   * waited when auto-fix was turned on.
+   * Entries sent by item key. With `skipped`, include entries waiting at turn-on and
+   * attempts whose delivery is still uncertain.
    */
   hostSends(skipped = false): ReadonlyMap<string, ReadonlySet<string>> {
     const sends = this.cache.read('host_sends', 'hostSends', () => {
@@ -1255,10 +1356,10 @@ export class Store {
   }
 
   /** Changes whose turn it is in an open discussion. Does nothing when none is open. */
-  setDiscussionWait(key: string, ref: string, waitsFor: string | null): void {
+  setDiscussionWait(key: string, ref: string, waitsFor: string | null, stopped = false): void {
     this.db
-      .prepare('UPDATE host_discussions SET waits_for = ?, stopped = 0 WHERE key = ? AND ref = ?')
-      .run(waitsFor, key, ref);
+      .prepare('UPDATE host_discussions SET waits_for = ?, stopped = ? WHERE key = ? AND ref = ?')
+      .run(waitsFor, Number(stopped), key, ref);
   }
 
   /** Marks each discussion that waits for the session as stopped, and returns the item keys. */
@@ -1304,8 +1405,8 @@ export class Store {
     });
   }
 
-  clearConflictMark(key: string): void {
-    this.db.prepare("DELETE FROM host_item_marks WHERE key = ? AND entry_id = 'conflict'").run(key);
+  clearHostItemMark(key: string, id: string): void {
+    this.db.prepare('DELETE FROM host_item_marks WHERE key = ? AND entry_id = ?').run(key, id);
   }
 
   closeDiscussion(key: string, ref: string): void {
@@ -1388,6 +1489,15 @@ export class Store {
     return this.questions().answerable;
   }
 
+  acceptsHostAnswer(key: string, ref: string, askedAt: number, answeredAt: number): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM host_questions WHERE key = ?1 AND ref = ?2 AND asked_at = ?3
+       AND COALESCE(answers_from, asked_at) <= ?4 AND (closed_at IS NULL OR closed_at >= ?4)`,
+      )
+      .get(key, ref, askedAt, answeredAt);
+  }
+
   clearHostQuestion(key: string, ref: string): void {
     this.db.prepare('DELETE FROM host_questions WHERE key = ? AND ref = ?').run(key, ref);
   }
@@ -1415,6 +1525,7 @@ export class Store {
         const item = answerable.get(key) ?? new Map<string, AnswerableQuestion>();
         const asked = {
           text,
+          askedAt: row.asked_at as number,
           sessionId: row.session_id as string,
           privateId: (row.comment_id as number) < 0 ? (row.comment_id as number) : null,
           from: (row.answers_from ?? row.asked_at) as number,
@@ -1814,6 +1925,32 @@ export class Store {
     return (row?.id as number | undefined) ?? null;
   }
 
+  localComment(threadId: number, body: string): PendingComment {
+    const prior = this.pendingComment(threadId);
+    const at = Date.now();
+    const earlier =
+      prior && 'local' in prior
+        ? [...(prior.earlier ?? []), { body: prior.local, at: prior.at ?? at }]
+        : undefined;
+    return { local: body, at, ...(earlier && { earlier }) };
+  }
+
+  pendingComment(id: number): PendingComment | null {
+    const sql =
+      id < 0
+        ? 'SELECT pending_answer AS data FROM messages WHERE id = ?'
+        : 'SELECT pending_comment AS data FROM threads WHERE id = ?';
+    return json<PendingComment | null>(this.db.prepare(sql).get(Math.abs(id))?.data, null);
+  }
+
+  setPendingComment(id: number, pending: PendingComment | null): void {
+    const sql =
+      id < 0
+        ? 'UPDATE messages SET pending_answer = ? WHERE id = ?'
+        : 'UPDATE threads SET pending_comment = ? WHERE id = ?';
+    this.db.prepare(sql).run(pending ? JSON.stringify(pending) : null, Math.abs(id));
+  }
+
   updateThread(
     id: number,
     patch: {
@@ -1856,12 +1993,13 @@ export class Store {
     fromTranscript?: boolean;
     hostId?: string | null;
     quoteId?: number | undefined;
+    requestId?: number;
     privateReplyPending?: boolean;
   }): number {
     const result = this.db
       .prepare(
-        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, private_reply_pending)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO messages (id, thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, request_id, private_reply_pending)
+         VALUES (${nextMessageId}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (thread_id, host_id) DO UPDATE
            SET body = excluded.body, author_name = excluded.author_name
            WHERE messages.author = 'host' AND excluded.author = 'host'
@@ -1878,22 +2016,227 @@ export class Store {
         input.fromTranscript ? 1 : 0,
         input.hostId ?? null,
         input.quoteId ?? null,
+        input.requestId ?? null,
         input.privateReplyPending === undefined ? null : Number(input.privateReplyPending),
       );
     return Number(result?.id ?? 0);
   }
 
+  /** Only a new thread rules out a reply to earlier work while Gemini's receipt was missing. */
+  linkFirstFixReplies(threadId: number, requestId: number, receivedAt: number): void {
+    this.db
+      .prepare(
+        `UPDATE messages SET request_id = ?
+         WHERE thread_id = ? AND id < ? AND at >= ? AND author = 'agent'
+         AND from_transcript = 0 AND private_reply_pending IS NULL AND request_id IS NULL`,
+      )
+      .run(requestId, threadId, requestId, receivedAt);
+  }
+
+  keepUnsentComment(threadId: number, body: string): void {
+    this.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You (not sent)',
+      body,
+      privateReplyPending: false,
+    });
+  }
+
+  discardUnsentComment(threadId: number, privateId: number | null, created: boolean): void {
+    this.transaction(() => {
+      if (privateId !== null)
+        this.db
+          .prepare(
+            'DELETE FROM messages WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
+          )
+          .run(threadId, privateId);
+      if (created)
+        this.db
+          .prepare(
+            `DELETE FROM threads WHERE id = ? AND NOT EXISTS (
+              SELECT 1 FROM messages WHERE thread_id = ? AND author <> 'host'
+            )`,
+          )
+          .run(threadId, threadId);
+    });
+  }
+
+  endPrivateReplyWait(threadId: number, messageId: number): void {
+    this.db
+      .prepare(
+        'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
+      )
+      .run(threadId, messageId);
+  }
+
+  geminiStops(sessionId: string) {
+    return json<number[]>(this.value('gemini-stops:' + sessionId), []);
+  }
+
+  recordGeminiStop(sessionId: string, at: number) {
+    const times = this.geminiStops(sessionId);
+    if (!times.includes(at))
+      this.setValue('gemini-stops:' + sessionId, JSON.stringify([...times, at]));
+  }
+
+  geminiCancellations(sessionId: string) {
+    return json<number[]>(this.value('gemini-canceled:' + sessionId), []);
+  }
+
+  recordGeminiCancellation(sessionId: string, at: number) {
+    const times = this.geminiCancellations(sessionId);
+    if (!times.includes(at))
+      this.setValue('gemini-canceled:' + sessionId, JSON.stringify([...times, at]));
+  }
+
+  recoveredGeminiReplies(sessionId: string) {
+    const replies = json<RecoveredGeminiReply[]>(this.value('gemini-replies:' + sessionId), []);
+    for (const post of this.geminiPosts.values()) {
+      if (post.sessionId === sessionId) replies.push(post.reply);
+    }
+    return replies;
+  }
+
+  /** Keep the selected text through an uncertain write. Only a definite refusal releases queued changes. */
+  holdGeminiReply(sessionId: string, messageId: number) {
+    const reply = this.recoveredGeminiReplies(sessionId).find((r) => r.messageId === messageId);
+    if (!reply) return;
+    this.setRecoveredGeminiReply(sessionId, null, messageId);
+    this.geminiPosts.set(messageId, { sessionId, reply });
+    return (rejected: boolean) => {
+      const post = this.geminiPosts.get(messageId);
+      this.geminiPosts.delete(messageId);
+      if (!rejected || !post) return false;
+      return this.transaction(() => {
+        if (post.revision !== undefined)
+          return this.reviseGeminiReply(sessionId, post.reply, post.revision, post.answered);
+        this.setRecoveredGeminiReply(sessionId, post.reply);
+        return false;
+      });
+    };
+  }
+
+  setRecoveredGeminiReply(
+    sessionId: string,
+    reply: RecoveredGeminiReply | null,
+    oldId = reply?.messageId,
+  ) {
+    const replies = this.recoveredGeminiReplies(sessionId).filter(
+      (r) =>
+        r.messageId !== oldId &&
+        !(r.withdrawn && reply && r.promptAt === reply.promptAt && r.commentId === reply.commentId),
+    );
+    if (reply?.latest) {
+      for (const previous of replies) previous.latest = false;
+    }
+    if (reply) replies.push(reply);
+    const saved = replies.filter((r) => !this.geminiPosts.has(r.messageId));
+    this.setValue('gemini-replies:' + sessionId, saved.length ? JSON.stringify(saved) : null);
+  }
+
+  reviseGeminiReply(
+    sessionId: string,
+    reply: RecoveredGeminiReply,
+    answer: { text: string; at: number } | null,
+    answered = false,
+  ) {
+    const { messageId, commentId } = reply;
+    return this.transaction(() => {
+      const current = this.getMessage(messageId);
+      if (
+        !current?.fromTranscript ||
+        current.author !== 'agent' ||
+        current.postedToHost ||
+        this.getThread(current.threadId)?.sessionId !== sessionId
+      ) {
+        this.setRecoveredGeminiReply(sessionId, null, messageId);
+        return false;
+      }
+      const post = this.geminiPosts.get(messageId);
+      const previousAt = post?.revision?.at ?? current.at;
+      if (
+        answer &&
+        answer.at < previousAt &&
+        !afterGeminiTurn(previousAt, reply.nextPromptAt, reply.stoppedAt)
+      )
+        return false;
+      if (post) {
+        const repliedToFollowUp =
+          reply.nextPromptAt !== undefined &&
+          reply.possibleReplyAt !== undefined &&
+          reply.nextPromptAt <= reply.possibleReplyAt;
+        if (post.answered && !repliedToFollowUp) return false;
+        post.answered = answered;
+        post.reply = reply;
+        post.revision = answer;
+        return false;
+      }
+      if (answer && current.body === answer.text) {
+        if (answer.at !== current.at)
+          this.db.prepare('UPDATE messages SET at = ? WHERE id = ?').run(answer.at, messageId);
+        this.setRecoveredGeminiReply(sessionId, reply);
+        return answer.at !== current.at;
+      }
+      if (messageId > Number(this.value('retired-message-id')))
+        this.setValue('retired-message-id', String(messageId));
+      if (answer) {
+        const updated = this.db
+          .prepare(
+            `UPDATE messages SET id = ${nextMessageId}, body = ?, at = ? WHERE id = ? RETURNING id`,
+          )
+          .get(answer.text, answer.at, messageId)!;
+        this.setRecoveredGeminiReply(
+          sessionId,
+          { ...reply, messageId: Number(updated.id) },
+          messageId,
+        );
+      } else {
+        // A cancellation or a direct reply can arrive before its prompt appears in the transcript.
+        this.setRecoveredGeminiReply(sessionId, { ...reply, withdrawn: true });
+        this.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
+        if (commentId < 0 && !answered && !reply.answeredDirectly)
+          this.db
+            .prepare(
+              "UPDATE messages SET private_reply_pending = 1 WHERE id = ? AND thread_id = ? AND author = 'you'",
+            )
+            .run(-commentId, current.threadId);
+      }
+      return true;
+    });
+  }
+
   addAgentReply(
     commentId: number,
     reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
+    prompt?: { at: number; uncertain: boolean },
   ): number {
     return this.transaction(() => {
-      if (commentId < 0)
-        this.db
-          .prepare(
-            'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
-          )
-          .run(reply.threadId, -commentId);
+      if (!reply.fromTranscript && (prompt || commentId < 0)) {
+        const thread = this.getThread(reply.threadId);
+        if (thread) {
+          for (const previous of this.recoveredGeminiReplies(thread.sessionId)) {
+            if (previous.commentId !== commentId) continue;
+            if (previous.promptAt !== prompt?.at) {
+              if (commentId < 0) {
+                previous.answeredDirectly = true;
+                this.setRecoveredGeminiReply(thread.sessionId, previous);
+              }
+            } else if (
+              previous.withdrawn ||
+              commentId < 0 ||
+              (previous.latest && previous.messageId === lastPublicMessage(thread)?.id)
+            ) {
+              previous.possibleReplyAt ??= reply.at ?? Date.now();
+              if (commentId < 0) previous.answeredDirectly = true;
+              if (previous.withdrawn || prompt.uncertain)
+                this.setRecoveredGeminiReply(thread.sessionId, previous);
+              else this.reviseGeminiReply(thread.sessionId, previous, null, true);
+            }
+          }
+        }
+      }
+      if (commentId < 0) this.endPrivateReplyWait(reply.threadId, -commentId);
       return this.addMessage({
         ...reply,
         author: 'agent',
@@ -1944,7 +2287,8 @@ export class Store {
       .prepare(
         `SELECT m.host_id, m.author_name,
         (SELECT q.author_name FROM messages q
-         WHERE q.thread_id = m.thread_id AND q.author = 'you' AND q.id < m.id
+         WHERE q.thread_id = m.thread_id AND q.author = 'you'
+         AND (q.id = m.request_id OR (m.request_id IS NULL AND q.id < m.id))
          AND q.private_reply_pending IS NULL AND m.private_reply_pending IS NULL
          ORDER BY q.at DESC, q.id DESC LIMIT 1) AS requested_by
        FROM messages m WHERE m.author = 'agent' AND m.posted = 1
@@ -2021,12 +2365,11 @@ export class Store {
   }
 
   requestsAwaitingAgent(sessionId: string): Message[] {
-    return this.threadsOf(sessionId).flatMap(({ messages, resolved }) => {
-      const publicMessage = messages.findLast(
-        (m) => m.author !== 'host' && m.privateReplyPending === undefined,
-      );
-      return messages.filter(
-        (m) => m.privateReplyPending || (!resolved && m === publicMessage && m.author === 'you'),
+    return this.threadsOf(sessionId).flatMap((thread) => {
+      const publicMessage = lastPublicMessage(thread);
+      return thread.messages.filter(
+        (m) =>
+          m.privateReplyPending || (!thread.resolved && m === publicMessage && m.author === 'you'),
       );
     });
   }

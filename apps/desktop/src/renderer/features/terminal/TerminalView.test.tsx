@@ -132,12 +132,18 @@ const shell = (number: number) =>
 function Harness({
   projectId = null,
   profile,
+  detached = false,
+  conversationId = null,
+  unconfirmed = false,
   sideActions,
   visible = true,
   state = 'idle',
 }: {
   projectId?: string | null;
   profile?: string;
+  detached?: boolean;
+  conversationId?: string | null;
+  unconfirmed?: boolean;
   state?: SessionState;
   sideActions?: Ref<SideActions>;
   visible?: boolean;
@@ -151,6 +157,9 @@ function Harness({
         session={session({
           state,
           projectId,
+          agentSessionId: conversationId,
+          ...(detached && { needsReopen: true, agentSessionId: 'original' }),
+          ...(unconfirmed && { needsReopen: true, geminiUnconfirmed: true }),
           ...(profile ? { agent: profile, hooksSeen: false } : {}),
         })}
         connectionEpoch={1}
@@ -322,6 +331,100 @@ it('points named Codex profiles without events to hook approval', async () => {
 });
 
 describe('TerminalView header', () => {
+  it.each([true, false])(
+    'offers Reconnect for a detached Gemini client with shell alive %s',
+    async (alive) => {
+      const { request } = installBridge({
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => [terminal({ title: 'gemini', alive })],
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.resize': () => null,
+        'sessions.reopen': () => session(),
+      });
+      renderWithQueries(<Harness profile="gemini" detached />);
+      const reconnect = await screen.findByRole('button', { name: 'Reconnect' });
+      if (alive) expect(reconnect).toHaveAccessibleDescription(/background or suspended jobs/);
+      await userEvent.click(reconnect);
+      expect(request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 's1' });
+    },
+  );
+
+  it.each(['unloaded', 'empty', 'dead', 'live'])(
+    'retries the terminal list before offering to replace a Gemini shell (cache %s)',
+    async (cache) => {
+      let listed =
+        cache === 'empty' ? [] : [terminal({ title: 'gemini', alive: cache === 'live' })];
+      let offline = cache === 'unloaded';
+      const { request } = installBridge({
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => {
+          if (offline) throw new Error('Daemon unavailable');
+          return listed;
+        },
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.resize': () => null,
+      });
+      const { client } = renderWithQueries(<Harness profile="gemini" detached />);
+      if (!offline) {
+        await screen.findByRole('button', { name: 'Reconnect' });
+        offline = true;
+        await act(() => client.invalidateQueries({ queryKey: keys.terminals('s1') }));
+      }
+      expect(await screen.findByRole('alert')).toHaveTextContent('Daemon unavailable');
+      expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+
+      offline = false;
+      listed = [terminal({ title: 'gemini' })];
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      const reconnect = await screen.findByRole('button', { name: 'Reconnect' });
+      expect(reconnect).toHaveAccessibleDescription(/background or suspended jobs/);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(request).not.toHaveBeenCalledWith('sessions.reopen', { sessionId: 's1' });
+    },
+  );
+
+  it.each([true, false])(
+    'explains why a failed first attachment cannot retry with shell alive %s',
+    async (alive) => {
+      installBridge({
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => (alive ? [terminal({ title: 'gemini', geminiFailed: true })] : []),
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.resize': () => null,
+      });
+      renderWithQueries(<Harness profile="gemini" unconfirmed={!alive} />);
+      expect(await screen.findByText(/conversation ID/)).toBeVisible();
+      expect(screen.queryByRole('button', { name: /^(Retry|Reconnect|Reopen)$/ })).toBeNull();
+    },
+  );
+
+  it('retries a failed Gemini attachment by reopening the same session', async () => {
+    const { request } = installBridge({
+      'config.get': () => defaultConfig(),
+      'terminals.list': () => [terminal({ title: 'gemini', geminiFailed: true })],
+      'terminals.attach': () => ({ buffer: '', end: 0 }),
+      'terminals.detach': () => null,
+      'terminals.resize': () => null,
+      'sessions.reopen': () => {
+        throw new Error('The server is unavailable.');
+      },
+    });
+    renderWithQueries(<Harness profile="gemini" state="starting" conversationId="original" />);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.getByRole('alert')).toHaveTextContent(/Antigravity/);
+    const warning = /Retry replaces this shell and may stop its background or suspended jobs/;
+    expect(screen.getByText(warning)).toBeVisible();
+    expect(retry).toHaveAccessibleDescription(warning);
+    await userEvent.click(retry);
+    expect(request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 's1' });
+    expect(await screen.findByText('The server is unavailable.')).toBeVisible();
+    expect(screen.getByText(warning)).toBeVisible();
+    expect(retry).toBeEnabled();
+  });
+
   it('shows the logo of the agent beside its name and folder', () => {
     setup(0);
     const bar = within(agentRegion()).getByText('/work/widgets-api').parentElement!;

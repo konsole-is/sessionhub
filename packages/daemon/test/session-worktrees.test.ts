@@ -7,14 +7,13 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { geminiPreparer } from '../src/agents/gemini-trust.ts';
+import { claudePreparer } from '../src/agents/claude-trust.ts';
 import { FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import * as gitCommands from '../src/git/git.ts';
 import * as processes from '../src/processes/stop-tree.ts';
@@ -94,7 +93,7 @@ describe('session worktrees', () => {
         vi.useRealTimers();
         spawnShell(options);
       });
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
       const start = client.request('sessions.create', { cwd: repo });
       try {
         await Promise.race([reading, start]);
@@ -1767,7 +1766,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       expect(readFileSync(marker, 'utf8')).toBe('previous-owner\n');
     });
 
-    const holdGeminiTrustLock = async () => {
+    const prepareTrustWait = async () => {
       const folders: string[] = [];
       await restartDaemon(() => {}, { processFolders: async () => folders });
       await turnOn();
@@ -1775,85 +1774,66 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       await setConfig({
         agents: {
           fake: { command: fakeAgentCommand, resume: null },
-          gemini: { command: fakeAgentCommand, resume: null },
+          claude: { command: fakeAgentCommand, resume: null },
         },
       });
-      const file = join(home, 'trustedFolders.json');
-      const lock = file + '.lock';
-      const original = JSON.stringify({ [realpathSync(repo)]: 'TRUST_FOLDER' });
-      writeFileSync(file, original);
-      mkdirSync(lock);
-      vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', file);
-      const trust = geminiPreparer.trust.bind(geminiPreparer);
-      return { folders, caller, file, lock, original, trust };
+      return { folders, caller };
     };
 
     it.each(['regular', 'sibling'])(
-      'stops a %s launch while Gemini waits for its trust lock',
+      'stops a %s launch while the trust check waits',
       async (kind) => {
-        const { caller, file, lock, original, trust } = await holdGeminiTrustLock();
+        const { caller } = await prepareTrustWait();
         const writes = vi.spyOn(daemon.host, 'write');
-        const waitForExit = daemon.host.waitForExit.bind(daemon.host);
         let stop: Promise<void> | undefined;
-        vi.spyOn(geminiPreparer, 'trust').mockImplementationOnce((...args) => {
-          const waiting = trust(...args);
-          vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (...args) => {
-            await waiting;
-            await waitForExit(...args);
-          });
-          const session = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
-          stop = daemon.sessions.stop(session.id);
-          rmSync(lock, { recursive: true });
-          return waiting;
-        });
-        try {
-          const start = daemon.sessions.create(
-            { cwd: repo, agent: 'gemini', prompt: 'Check the import.' },
-            'agent',
-            kind === 'sibling' ? { siblingOf: caller.id } : {},
-          );
-          if (kind === 'sibling') await expect(start).rejects.toThrow(/cancelled/i);
-          else await expect(start).resolves.toMatchObject({ state: 'ended' });
-          expect(stop).toBeDefined();
-          await stop;
-          expect(readFileSync(file, 'utf8')).toBe(original);
-          expect(writes).not.toHaveBeenCalled();
-        } finally {
-          vi.unstubAllEnvs();
-        }
+        let trusted = false;
+        vi.spyOn(claudePreparer, 'trust').mockImplementationOnce(
+          async (_main, _cwd, _dir, mayTrust, afterWait) => {
+            const session = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+            stop = daemon.sessions.stop(session.id);
+            if (await afterWait?.()) trusted = !!mayTrust?.();
+          },
+        );
+        const start = daemon.sessions.create(
+          { cwd: repo, agent: 'claude', prompt: 'Check the import.' },
+          'agent',
+          kind === 'sibling' ? { siblingOf: caller.id } : {},
+        );
+        if (kind === 'sibling') await expect(start).rejects.toThrow(/cancelled/i);
+        else await expect(start).resolves.toMatchObject({ state: 'ended' });
+        expect(stop).toBeDefined();
+        await stop;
+        expect(trusted).toBe(false);
+        expect(writes).not.toHaveBeenCalled();
       },
     );
 
     it.each(['released', 'timed out', 'still free'])(
-      'rechecks occupancy for a sibling launch after waiting for the Gemini trust lock (%s)',
+      'rechecks occupancy for a sibling launch after a trust check waits (%s)',
       async (outcome) => {
-        const { folders, caller, file, lock, original, trust } = await holdGeminiTrustLock();
-        vi.spyOn(geminiPreparer, 'trust').mockImplementationOnce((...args) => {
-          const waiting = trust(...args);
-          if (outcome !== 'still free') folders.push(args[1]);
-          if (outcome !== 'timed out') rmSync(lock, { recursive: true });
-          return waiting;
-        });
+        const { folders, caller } = await prepareTrustWait();
+        let trusted = false;
+        vi.spyOn(claudePreparer, 'trust').mockImplementationOnce(
+          async (_main, cwd, _dir, mayTrust, afterWait) => {
+            if (outcome !== 'still free') folders.push(cwd);
+            if ((await afterWait?.()) && outcome !== 'timed out') trusted = !!mayTrust?.();
+          },
+        );
         const writes = vi.spyOn(daemon.host, 'write');
-        try {
-          const start = daemon.sessions.create({ cwd: repo, agent: 'gemini' }, 'agent', {
-            siblingOf: caller.id,
-          });
-          if (outcome === 'still free') {
-            const sibling = await start;
-            expect(writes).toHaveBeenCalled();
-            expect(readFileSync(file, 'utf8')).not.toBe(original);
-            expect(sibling.cwd).not.toBe(caller.cwd);
-            return;
-          }
-          await expect(start).rejects.toThrow(/cancelled/i);
-          expect(writes).not.toHaveBeenCalled();
-          expect(readFileSync(file, 'utf8')).toBe(original);
-          expect(existsSync(lock)).toBe(outcome === 'timed out');
-          expect(existsSync(join(folders[0]!, 'restore.go'))).toBe(true);
-        } finally {
-          vi.unstubAllEnvs();
+        const start = daemon.sessions.create({ cwd: repo, agent: 'claude' }, 'agent', {
+          siblingOf: caller.id,
+        });
+        if (outcome === 'still free') {
+          const sibling = await start;
+          expect(writes).toHaveBeenCalled();
+          expect(trusted).toBe(true);
+          expect(sibling.cwd).not.toBe(caller.cwd);
+          return;
         }
+        await expect(start).rejects.toThrow(/cancelled/i);
+        expect(writes).not.toHaveBeenCalled();
+        expect(trusted).toBe(false);
+        expect(existsSync(join(folders[0]!, 'restore.go'))).toBe(true);
       },
     );
 

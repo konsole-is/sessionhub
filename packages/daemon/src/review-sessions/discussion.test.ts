@@ -16,8 +16,8 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
     session = await env.start();
     sent = [];
     lastId = '';
-    const send = env.daemon.sessions.sendToAgent.bind(env.daemon.sessions);
-    env.daemon.sessions.sendToAgent = (id, text, options) => {
+    const send = env.daemon.sessions.deliverToAgent.bind(env.daemon.sessions);
+    env.daemon.sessions.deliverToAgent = (id, text, options) => {
       sent.push(text);
       lastId = idIn(text) ?? lastId;
       return send(id, text, options);

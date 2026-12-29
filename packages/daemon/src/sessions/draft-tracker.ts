@@ -9,7 +9,7 @@ const INPUT =
 const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
 /** Enter in the keyboard protocol of kitty. */
-const KITTY_ENTER = '\x1b[13u';
+export const KITTY_ENTER = '\x1b[13u';
 const SOFT_NEWLINES = new Set(['\x1b\r', '\x1b[13;2u', '\n']);
 /** Ctrl+C clears the input box, and Ctrl+S puts its text aside. */
 const CLEARS = new Set(['\x03', '\x13']);

@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ciDelivery } from '../src/review/ci-sender.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine } from './helpers.ts';
-import { waitFor } from './review-daemon.ts';
+import { waitFor, waitForAgentOutput } from './review-daemon.ts';
 import {
   agentChain,
   client,
@@ -92,7 +92,9 @@ describe('session recovery after a restart', () => {
       await waitFor(() => daemon.sessions.agentRunning(session.id));
       const terminal = daemon.sessions.agentTerminal(session.id)!;
       const output = () => daemon.host.buffer(terminal.id);
-      await waitFor(() => output().includes('fake agent ready'));
+      await waitForAgentOutput(output, 'fake agent ready');
+      const continuations = vi.spyOn(daemon.sessions, 'continueAfterRestart');
+      onTestFinished(() => continuations.mockRestore());
       const hook = (event: string, id: string | undefined, payload = {}) =>
         client.request(
           'hooks.event',
@@ -103,12 +105,15 @@ describe('session recovery after a restart', () => {
           ),
         );
       const messages = async () => {
+        // The hook can return while the restart message still waits for a foreground check.
+        await Promise.all(continuations.mock.results.map(({ value }) => value));
         await daemon.sessions.refreshAgents();
-        await daemon.sessions.deliverToAgent(session.id, 'marker', {
+        const sent = await daemon.sessions.deliverToAgent(session.id, 'marker', {
           label: { from: 'sessionhub', purpose: 'test' },
         });
-        await waitFor(() => output().includes('got: marker'));
-        return output().match(/got: \[sessionhub restart\]/g) ?? [];
+        expect(sent).toBe(true);
+        await waitForAgentOutput(output, 'got: marker');
+        return oneLine(output()).match(/got: \[sessionhub restart\]/g) ?? [];
       };
       const write = (data: string) =>
         client.request('terminals.write', { terminalId: terminal.id, data });

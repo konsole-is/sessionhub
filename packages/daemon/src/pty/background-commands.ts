@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { windowsProcesses } from '@sessionhub/protocol/windows';
+import { macProcessIds, macProcessInfo } from '@sessionhub/protocol/node';
+import { windowsProcesses, windowsProcessStart } from '@sessionhub/protocol/windows';
 
 /**
  * One process: its id, its parent, its process group, the foreground group of its
@@ -13,8 +14,10 @@ export interface ProcessRow {
   pgid: number;
   tpgid: number;
   zombie?: boolean;
-  /** Start time on Unix, to distinguish a process from a later one with the same id. */
+  /** Start time when available, to distinguish processes that reuse an id. */
   started?: string;
+  /** Linux can give a new stack to a program that replaces itself with exec. */
+  stackStart?: string;
   /** The program name. On Windows the process groups are zero. */
   name?: string;
 }
@@ -41,6 +44,33 @@ function runsShellBelowAgent(rows: ProcessRow[], shellPid: number): boolean {
     }
   }
   return false;
+}
+
+/** Live agy process IDs in the terminal job, or null when the job cannot be identified. */
+export function antigravityProcesses(
+  rows: ProcessRow[],
+  shellPid: number,
+  platform: NodeJS.Platform = process.platform,
+): number[] | null {
+  const shell = rows.find((row) => row.pid === shellPid);
+  if (!shell) return null;
+  const agents = rows.filter((row) => !row.zombie && /^agy(?:\.exe)?$/i.test(row.name ?? ''));
+  if (platform !== 'win32') {
+    if (shell.tpgid <= 0) return null;
+    if (!rows.some((row) => row.pgid === shell.tpgid && !row.zombie)) return null;
+    return agents.filter((row) => row.pgid === shell.tpgid).map((row) => row.pid);
+  }
+  const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
+  const belowShell = ({ ppid }: ProcessRow) => {
+    const seen = new Set<number>();
+    while (ppid && !seen.has(ppid)) {
+      if (ppid === shellPid) return true;
+      seen.add(ppid);
+      ppid = parents.get(ppid) ?? 0;
+    }
+    return false;
+  };
+  return agents.filter(belowShell).map((row) => row.pid);
 }
 
 /**
@@ -72,17 +102,26 @@ export function runsBackgroundCommands(
 }
 
 /**
- * Every process of the machine, from /proc on Linux, from the system on Windows, and from
- * `ps` elsewhere. Empty when they cannot be read.
+ * The processes on this machine, or an empty list if unreadable. Pass forInput
+ * for a live macOS snapshot and Windows creation times before typing.
  */
-export async function readProcesses(): Promise<ProcessRow[]> {
-  if (process.platform === 'win32') return processesFromWindows();
+export async function readProcesses(forInput = false): Promise<ProcessRow[]> {
+  if (process.platform === 'win32') return processesFromWindows(forInput);
+  if (forInput && process.platform === 'darwin') {
+    return macProcessIds().flatMap((pid) => {
+      const info = macProcessInfo(pid);
+      return info ? [{ pid, ...info, pgid: info.pgid ?? 0, tpgid: info.tpgid ?? 0 }] : [];
+    });
+  }
   return process.platform === 'linux' ? processesFromProc() : processesFromPs();
 }
 
-function processesFromWindows(): ProcessRow[] {
+function processesFromWindows(forInput: boolean): ProcessRow[] {
   try {
-    return windowsProcesses().map((row) => ({ ...row, pgid: 0, tpgid: 0 }));
+    return windowsProcesses().map((row) => {
+      const started = forInput && windowsProcessStart(row.pid);
+      return { ...row, pgid: 0, tpgid: 0, ...(started && { started }) };
+    });
   } catch {
     return [];
   }
@@ -119,6 +158,7 @@ export function linuxProcess(pid: number): ProcessRow | undefined {
       tpgid: Number(fields[5]),
       zombie: fields[0] === 'Z',
       started: fields[19],
+      stackStart: fields[25], // startstack is field 28 in proc_pid_stat(5).
     };
   } catch {
     return undefined;

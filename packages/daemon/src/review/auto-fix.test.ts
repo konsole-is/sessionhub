@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   defaultConfig,
@@ -10,6 +13,7 @@ import {
 } from '@sessionhub/protocol';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { ClaudeAdapter } from '../agents/claude-adapter.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { SessionService } from '../sessions/session-service.ts';
@@ -25,11 +29,21 @@ const KEY = 'github:acme/widgets#5';
 class FakeTerminals extends EventEmitter {
   readonly alive = new Set<string>(['term-A']);
   readonly written: string[] = [];
+  child = 'claude';
+  processName(): string {
+    return this.child;
+  }
   isAlive(id: string): boolean {
     return this.alive.has(id);
   }
   runsJob(id: string): boolean | null {
     return this.alive.has(id) ? true : null;
+  }
+  pid(): number {
+    return 10;
+  }
+  foregroundGroup(): number {
+    return 20;
   }
   async refreshForeground(): Promise<void> {}
   foreground(id: string): string | null {
@@ -38,6 +52,12 @@ class FakeTerminals extends EventEmitter {
   write(_id: string, data: string): void {
     this.written.push(data);
   }
+}
+
+function expectCleared(written: string[]) {
+  const lines = written.at(-2)!.split('\x1b\r');
+  expect(lines.length).toBeGreaterThan(1);
+  expect(written.at(-1)).toBe(lines.map(() => '\x15').join('\x7f'));
 }
 
 const review = (id: string, login: string, body: string): HostReview => ({
@@ -90,6 +110,11 @@ async function setup({ read = true } = {}) {
   const sessions = new SessionService({
     store,
     host: terminals as unknown as TerminalHost,
+    readProcesses: async () => [
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'custom' },
+      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: terminals.processName() },
+    ],
     notifier,
     config,
   });
@@ -491,6 +516,120 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
   });
 
+  it('drops a queued review thread resolved on the same head', async () => {
+    const { autoFix, settings, addReviews, sessions, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const thread = reviewThread('T_new', null, 'erin', 'Rename it.');
+    await addReviews({ threads: [thread] });
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const batch = autoFix.run();
+    await opening.promise;
+    await addReviews({ threads: [{ ...thread, resolved: true }] });
+    resume.resolve();
+    await batch;
+    expect(send).not.toHaveBeenCalled();
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('T_new_C');
+  });
+
+  it('drops a queued conflict after a clean poll and sends the next conflict once', async () => {
+    const { autoFix, settings, code, reviews, sessions, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const refresh = async (clean: boolean) => {
+      code.answer = () => (clean ? prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' }) : prRead());
+      await reviews.poll(true);
+    };
+    await refresh(true);
+    await refresh(false);
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const batch = autoFix.run();
+    await opening.promise;
+    await refresh(true);
+    resume.resolve();
+    await batch;
+    expect(send).not.toHaveBeenCalled();
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('conflict');
+    await refresh(false);
+    await autoFix.run();
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    expect(store.hostSends().get(KEY)).toContain('conflict');
+  });
+
+  it.each([false, true])(
+    'excludes pending manual requests from auto-fix with fix=%s',
+    async (fix) => {
+      const { autoFix, settings, add, reviews, sessions, store, threads } = await setup();
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      await add(
+        comment('IC_manual', 'erin', 'Rename it.'),
+        comment('IC_other', 'erin', 'Keep it.'),
+      );
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const send = vi.fn(async (_text: string) => {
+        started.resolve();
+        await resume.promise;
+        return true;
+      });
+      sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+      const request = threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'comment', id: 'IC_manual' },
+        body: 'Why?',
+        fix,
+      });
+      await started.promise;
+      const due = reviews
+        .autoFixDue()
+        .get('A')?.[0]
+        ?.entries.map((entry) => entry.id);
+      const batch = autoFix.run();
+      resume.resolve();
+      await Promise.all([request, batch]);
+      expect(due).toEqual(['IC_other']);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[1]![0]).toContain('Keep it.');
+      expect(send.mock.calls[1]![0]).not.toContain('Rename it.');
+      expect(store.hostSends(true).get(KEY)).not.toContain('IC_manual');
+    },
+  );
+
+  it('withholds Enter if a review thread becomes a private discussion', async () => {
+    const { autoFix, settings, addReviews, terminals, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({ threads: [reviewThread('T_new', null, 'erin', 'Rename it.')] });
+    vi.spyOn(terminals, 'refreshForeground').mockImplementation(async () => {
+      if (typed().includes('Rename it.')) store.openDiscussion(KEY, 'T_new', Date.now());
+    });
+    await autoFix.run();
+    expectCleared(terminals.written);
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('T_new_C');
+    expect(store.getThread(store.findHostThread('A', 'T_new')!)?.fix).toBe(false);
+  });
+
   it('sends a merge conflict that comes back while the agent has not answered the last one', async () => {
     const { autoFix, settings, code, reviews, store } = await setup();
     settings.reviews.autoFix = true;
@@ -603,23 +742,26 @@ describe('AutoFix', () => {
       },
     );
 
-    it('rejects Go ahead for a question replaced before the daemon reads it', async () => {
-      const { threads, store, waiting, key } = await asking();
-      const { commentId, askedAt } = store.pendingQuestions('A')[0]!;
-      threads.askOwner('A', commentId, 'Delete the old API?');
-      await expect(
-        threads.ask({
-          key,
-          sessionId: 'A',
-          entry: { kind: 'comment', id: 'IC_ask' },
-          body: 'Go ahead.',
-          fix: true,
-          askedAt,
-        }),
-      ).rejects.toMatchObject({ code: 'outdated' });
-      expect(waiting().find((e) => e.question)?.question).toBe('Delete the old API?');
-      expect(store.getThread(commentId)?.fix).toBe(false);
-    });
+    it.each([true, false])(
+      'rejects an answer to a question replaced before the daemon reads it (fix %s)',
+      async (fix) => {
+        const { threads, store, waiting, key } = await asking();
+        const { commentId, askedAt } = store.pendingQuestions('A')[0]!;
+        threads.askOwner('A', commentId, 'Delete the old API?');
+        await expect(
+          threads.ask({
+            key,
+            sessionId: 'A',
+            entry: { kind: 'comment', id: 'IC_ask' },
+            body: 'Go ahead.',
+            fix,
+            askedAt,
+          }),
+        ).rejects.toMatchObject({ code: 'outdated' });
+        expect(waiting().find((e) => e.question)?.question).toBe('Delete the old API?');
+        expect(store.getThread(commentId)?.fix).toBe(false);
+      },
+    );
 
     it('tells the session that it answers its question while the question waits', async () => {
       const { fix, typed } = await asking();
@@ -1214,6 +1356,114 @@ describe('AutoFix', () => {
       return { ...context, threadId, reply, got, waits };
     };
 
+    it.each(['queued', 'uncertain', 'private'])(
+      'rejects an edited owner answer while %s',
+      async (stage) => {
+        const { reply, sessions, store, threadId, threads, reviews } = await asked();
+        let id = threadId;
+        if (stage === 'private') {
+          const { messages } = await threads.reply(threadId, 'Explain the cost.');
+          id = -messages.findLast((m) => m.privateReplyPending)!.id;
+          threads.askOwner('A', id, 'Proceed?');
+        }
+        const first = own('C_old', 'Push it.');
+        const last = own('C_new', 'Thanks.');
+        const opened = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const send = vi.fn(async () => {
+          throw new Error('lost acknowledgment');
+        });
+        sessions.setInbox('A', {
+          open: async () => {
+            opened.resolve();
+            await resume.promise;
+            return { send, close: vi.fn() };
+          },
+        });
+        const sending = reply([first, last]);
+        await opened.promise;
+        if (stage !== 'queued') {
+          resume.resolve();
+          await sending;
+          expect(reviews.canRetryFeedback('A', [store.pendingComment(id)!])).toBe(true);
+        }
+        const old = store.pendingComment(id);
+        await reply([{ ...first, body: 'Do not push.', editedAt: first.createdAt + 100 }, last]);
+        resume.resolve();
+        await sending;
+        if (stage === 'queued') expect(send).not.toHaveBeenCalled();
+        else expect(reviews.canRetryFeedback('A', [old!])).toBe(false);
+        expect(store.openHostQuestion(KEY, 'T_a')).not.toBeNull();
+      },
+    );
+
+    it.each(['before submission', 'during submission', 'during private submission'])(
+      'preserves a replacement question when an answer waits %s',
+      async (stage) => {
+        const { reply, store, sessions, threadId, threads, reviews } = await asked();
+        if (stage === 'during private submission') {
+          const { messages } = await threads.reply(threadId, 'What would the metric cost?');
+          threads.askOwner(
+            'A',
+            -messages.findLast((m) => m.privateReplyPending)!.id,
+            'Is 1 ms fine?',
+          );
+        }
+        const pause = Promise.withResolvers<void>();
+        const waiting = Promise.withResolvers<void>();
+        const block = async () => {
+          waiting.resolve();
+          await pause.promise;
+        };
+        const before = stage === 'before submission';
+        const send = vi.fn(async () => {
+          if (!before) await block();
+          return true;
+        });
+        sessions.setInbox('A', {
+          open: async () => {
+            if (before) await block();
+            return { send, close: vi.fn() };
+          },
+        });
+        const now = Date.now();
+        const delivery = reply([own('C_old', 'Log only.', now + 1000)]);
+        await waiting.promise;
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 5000);
+        try {
+          reviews.resolveDiscussion(KEY, 'T_a');
+          threads.askOwner('A', threadId, 'What about sampling?');
+        } finally {
+          clock.mockRestore();
+          pause.resolve();
+        }
+        await delivery;
+        expect(send).toHaveBeenCalledTimes(before ? 0 : 1);
+        expect(store.hostSends(true).get(KEY)?.has('C_old')).toBe(!before);
+        expect(store.openHostQuestion(KEY, 'T_a')?.question).toBe('What about sampling?');
+        expect(store.getThread(threadId)?.fix).toBe(false);
+      },
+    );
+
+    it('withholds Enter if the question closes before the host reply cutoff', async () => {
+      const { reply, store, terminals, reviews, typed } = await asked();
+      const pause = Promise.withResolvers<void>();
+      const waiting = Promise.withResolvers<void>();
+      vi.spyOn(terminals, 'refreshForeground').mockImplementation(async () => {
+        if (typed().includes('Log only.')) {
+          waiting.resolve();
+          await pause.promise;
+        }
+      });
+      const delivery = reply([own('C_old', 'Log only.', Date.now() + 60_000)]);
+      await waiting.promise;
+      reviews.resolveDiscussion(KEY, 'T_a');
+      pause.resolve();
+      await delivery;
+      expectCleared(terminals.written);
+      expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('C_old');
+    });
+
     it('keeps a reviewer reply that arrived after the question shown on a card', async () => {
       const { reply, store, settings, reviews, waiting } = await asked();
       settings.reviews.autoFix = false;
@@ -1317,6 +1567,183 @@ describe('AutoFix', () => {
       expect(waits()).toBe(false);
     });
 
+    function geminiFeedback({
+      store,
+      sessions,
+      reviews,
+      threads,
+    }: Awaited<ReturnType<typeof setup>>) {
+      const transcriptPath = join(mkdtempSync(join(tmpdir(), 'feedback-')), 'transcript.jsonl');
+      writeFileSync(transcriptPath, '');
+      const status = {
+        conversationId: 'original',
+        transcriptPath,
+        searchPath: '/bin',
+        agentState: 'idle',
+        taskCount: 0,
+        toolConfirmationPending: false,
+      };
+      vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue(status);
+      store.updateSession('A', { agentSessionId: status.conversationId });
+      const send = vi.fn(async (_item: { text: string }) => true);
+      const open = () =>
+        new GeminiQueue(
+          store,
+          () => status,
+          vi.fn(),
+          process.env,
+          send,
+          (id, request) => threads.confirmComment(id, request),
+          (sessionId, requests) => reviews.canRetryFeedback(sessionId, requests),
+        );
+      const queue = open();
+      vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+      vi.spyOn(sessions, 'sendBatchToAgent').mockImplementation((id, texts, options) =>
+        queue.enqueue(id, texts, options),
+      );
+      const accept = (text: string) => {
+        writeFileSync(
+          transcriptPath,
+          JSON.stringify({
+            type: 'USER_INPUT',
+            source: 'USER_EXPLICIT',
+            status: 'DONE',
+            content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+          }) + '\n',
+        );
+      };
+      return { transcriptPath, send, open, queue, accept };
+    }
+
+    it('keeps a manual Gemini fix available for retry after a reply to earlier work', async () => {
+      const context = await asked();
+      const { threads, store, threadId, code } = context;
+      const { transcriptPath, send, queue } = geminiFeedback(context);
+      send.mockResolvedValueOnce(false);
+      const sending = threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T_a' },
+        body: 'Log only.',
+        fix: true,
+      });
+      await vi.waitFor(() => expect(queue.pending('A')?.state).toBe('uncertain'));
+      await threads.agentReply('A', threadId, 'Still checking.', false);
+      expect(code.writes).toEqual([]);
+      expect(store.openHostQuestion(KEY, 'T_a')).not.toBeNull();
+      writeFileSync(transcriptPath, '{}\n');
+      queue.retry('A', queue.pending('A')!.id);
+      const delivered = await sending;
+      expect(send).toHaveBeenCalledTimes(2);
+      const conversation = delivered.messages.filter((m) => m.author !== 'host');
+      expect(conversation.slice(-2).map((m) => m.body)).toEqual(['Still checking.', 'Log only.']);
+      expect(store.openHostQuestion(KEY, 'T_a')).toBeNull();
+    });
+
+    it.each([
+      { accepted: false, restarted: false },
+      { accepted: false, restarted: true },
+      { accepted: true, restarted: false },
+      { accepted: true, restarted: true },
+    ])(
+      'confirms an owner answer on reply only when Gemini recorded it (accepted $accepted, restarted $restarted)',
+      async ({ accepted, restarted }) => {
+        const context = await asked();
+        const { reply, store, threadId, threads, sessions, reviews, notifier, code } = context;
+        const { send, queue, open, accept } = geminiFeedback(context);
+        const sender = Promise.withResolvers<boolean>();
+        send.mockReturnValueOnce(sender.promise);
+        const answer = own('C_answer', 'Log only.');
+        const sending = reply([answer]);
+        await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+        const id = queue.pending('A')!.id;
+        const text = send.mock.calls[0]![0].text;
+        accept(accepted ? text : text.replace(id, 'previous-delivery'));
+        if (restarted) {
+          sender.resolve(false);
+          await queue.stop();
+          await sending;
+        }
+        const active = restarted ? open() : queue;
+        const service = restarted
+          ? new ThreadService({ store, sessions, reviews, notifier })
+          : threads;
+        await service.agentReply('A', threadId, 'Following up.', false);
+        if (accepted) {
+          expect(code.writes.at(-1)).toContain('Following up.');
+          expect(store.hostSends().get(KEY)).toContain(answer.id);
+        } else {
+          expect(code.writes).toEqual([]);
+          expect(store.hostSends().get(KEY) ?? new Set()).not.toContain(answer.id);
+          expect(store.hostSends(true).get(KEY)).toContain(answer.id);
+          expect(store.openHostQuestion(KEY, 'T_a')).not.toBeNull();
+        }
+        if (!restarted) {
+          sender.resolve(accepted);
+          await active.settle();
+        }
+        if (accepted) active.wake('A');
+        else active.retry('A', id);
+        await active.settle();
+        await sending;
+        expect(send).toHaveBeenCalledTimes(accepted ? 1 : 2);
+        expect(active.pending('A')).toBeUndefined();
+        expect(store.hostSends().get(KEY)).toContain(answer.id);
+        expect(store.openHostQuestion(KEY, 'T_a')).toBeNull();
+        expect(
+          store.getThread(threadId)?.messages.filter((m) => m.authorName === 'Auto-fix'),
+        ).toHaveLength(2);
+      },
+    );
+
+    it.each(['confirmed', 'retried', 'withdrawn', 'withdrawn live'] as const)(
+      'reconciles an owner answer and newer feedback on one Gemini thread (%s)',
+      async (outcome) => {
+        const context = await asked();
+        const { reply, store, reviews, threadId } = context;
+        const answer = own('C_answer', 'Log only.');
+        const later = {
+          ...comment('C_later', 'erin', 'Add a test.'),
+          createdAt: Date.now() + 6000,
+        };
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+        reviews.resolveDiscussion(KEY, 'T_a');
+        vi.restoreAllMocks();
+        const { transcriptPath, send, open, queue, accept } = geminiFeedback(context);
+        send.mockResolvedValueOnce(false);
+        const sending = reply([answer, later]);
+        await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+        const text = send.mock.calls[0]![0].text;
+        expect(text).toContain(answer.body);
+        expect(text).toContain(later.body);
+        const live = outcome === 'withdrawn live';
+        if (!live) await queue.stop();
+        for (const { id } of [answer, later]) {
+          expect(store.hostSends(true).get(KEY)).toContain(id);
+          expect(store.hostSends().get(KEY)).not.toContain(id);
+        }
+        const active = live ? queue : open();
+        const withdrawn = outcome === 'withdrawn' || live;
+        if (outcome === 'confirmed') {
+          accept(text);
+          active.wake('A');
+        } else {
+          if (withdrawn) store.markHostItemRead(KEY, [later.id], later.createdAt + 1);
+          writeFileSync(transcriptPath, '{}\n');
+          active.retry('A', active.pending('A')!.id);
+        }
+        await active.settle();
+        await sending;
+        expect(send).toHaveBeenCalledTimes(outcome === 'retried' ? 2 : 1);
+        expect(active.pending('A')).toBeUndefined();
+        expect(store.pendingComment(threadId)).toBeNull();
+        for (const { id } of [answer, later]) {
+          if (!withdrawn) expect(store.hostSends().get(KEY)).toContain(id);
+          else expect(store.hostSends(true).get(KEY)).not.toContain(id);
+        }
+      },
+    );
+
     it('is not a comment from after the owner closed the question', async () => {
       const { reply, waits, reviews, store } = await asked();
       reviews.resolveDiscussion(KEY, 'T_a');
@@ -1383,6 +1810,46 @@ describe('AutoFix', () => {
       expect(reviews.autoFixDue().size).toBe(0);
       expect(waits()).toBe(true);
     });
+
+    it.each(['before', 'after'])(
+      'settles a private host question when the agent replies %s a lost acknowledgment',
+      async (when) => {
+        const { reply, threads, store, threadId, waiting, sessions, autoFix, notifier } =
+          await asked();
+        const { messages } = await threads.reply(threadId, 'What would the metric cost?');
+        const id = -messages.findLast((m) => m.privateReplyPending)!.id;
+        threads.askOwner('A', id, 'Is 1 ms fine?');
+        const started = Promise.withResolvers<string>();
+        const ack = Promise.withResolvers<boolean>();
+        const send = vi.fn((text: string) => {
+          started.resolve(text);
+          return ack.promise;
+        });
+        sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+        const delivery = reply([own('C_private', 'Yes, fine.')]);
+        const text = await started.promise;
+        await new Promise((done) => setImmediate(done));
+        const changed = vi.fn();
+        notifier.on('changed', ({ topic }) => topic === 'sessions' && changed());
+        const answer = () => threads.agentReply('A', id, 'That works.', true);
+        if (when === 'before') await answer();
+        ack.reject(new Error('lost acknowledgment'));
+        await delivery;
+        expect(text).toContain(`[sessionhub comment ${id} `);
+        if (when === 'after') {
+          expect(store.openHostQuestion(KEY, 'T_a')?.question).toBe('Is 1 ms fine?');
+          await answer();
+        }
+        expect(store.openHostQuestion(KEY, 'T_a')).toBeNull();
+        expect(store.hasDiscussion(KEY, 'T_a')).toBe(false);
+        expect(waiting().some((entry) => entry.threadId === 'T_a')).toBe(false);
+        await new Promise((done) => setImmediate(done));
+        expect(changed).toHaveBeenCalled();
+        expect(store.getThread(threadId)?.fix).toBe(false);
+        await autoFix.run();
+        expect(send).toHaveBeenCalledOnce();
+      },
+    );
 
     it('stays private when the session asked in a private discussion', async () => {
       const { reply, got, typed, waits, threads, store, threadId } = await asked();
@@ -1610,6 +2077,258 @@ describe('AutoFix', () => {
     await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
   });
 
+  it('delivers parent messages and feedback to Codex after a preliminary agy check', async () => {
+    const { autoFix, settings, add, sessions, terminals, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    store.updateSession('A', { agent: 'codex' });
+    terminals.child = 'codex';
+    vi.spyOn(terminals, 'foreground').mockReturnValue('codex');
+    sessions['launches'].set('term-A', {
+      command: 'agy login --status >/dev/null && exec codex',
+      hasMessageRule: false,
+    });
+    await sessions.refreshAgents();
+    const label = { from: 'session', purpose: 'parent message' } as const;
+    expect(await sessions.deliverToAgent('A', 'Continue work.', { label })).toBe(true);
+    expect(typed()).toContain('Continue work.');
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    await vi.waitFor(() => expect(typed()).toContain('Rename it.'));
+    expect(store.hostSends().get(KEY)).toContain('IC_new');
+  });
+
+  it.each(['profile', 'foreground', 'wrapper'])(
+    'keeps feedback pending when Antigravity is detected by the %s',
+    async (source) => {
+      const { autoFix, settings, add, sessions, terminals, store, typed, waiting } = await setup();
+      if (source === 'wrapper') terminals.child = 'agy';
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      store.updateSession('A', { agent: 'gemini' });
+      const command = source === 'profile' ? 'agy --server' : 'custom';
+      sessions['launches'].set('term-A', { command, hasMessageRule: false });
+      const foreground = vi.spyOn(terminals, 'foreground');
+      if (source === 'foreground') foreground.mockReturnValue('/opt/bin/agy');
+      await add(comment('IC_new', 'erin', 'Rename it.'));
+      await autoFix.run();
+      expect(typed()).toBe('');
+      expect(store.findHostThread('A', 'IC_new')).toBeNull();
+      expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+      expect(waiting().map((entry) => entry.id)).toContain('IC_new');
+      if (source === 'profile')
+        sessions['launches'].set('term-A', { command: 'custom', hasMessageRule: false });
+      terminals.child = 'claude';
+      foreground.mockRestore();
+      await autoFix.run();
+      await autoFix.run();
+      await vi.waitFor(() => expect(typed().match(/Rename it\./g)).toHaveLength(1));
+      expect(store.hostSends().get(KEY)).toContain('IC_new');
+    },
+  );
+
+  it.each(['inbox', 'Enter'])('rechecks edited feedback before %s submission', async (route) => {
+    const { autoFix, settings, add, sessions, terminals, reviews, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const original = comment('IC_new', 'erin', 'Old request.');
+    const other = comment('IC_other', 'erin', 'Unchanged request.');
+    await add(original, other);
+    const edited = { ...original, body: 'New request.', editedAt: original.createdAt + 5000 };
+    const pause = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    const send = vi.fn(async (_text: string) => true);
+    const close = vi.fn();
+    if (route === 'inbox') {
+      sessions.setInbox('A', {
+        open: async () => {
+          waiting.resolve();
+          await pause.promise;
+          return { send, close };
+        },
+      });
+    } else {
+      vi.spyOn(terminals, 'refreshForeground').mockImplementation(async () => {
+        if (typed().includes('Old request.')) {
+          waiting.resolve();
+          await pause.promise;
+        }
+      });
+    }
+    const first = autoFix.run();
+    await waiting.promise;
+    await add(edited, other);
+    pause.resolve();
+    await first;
+    expect(send).not.toHaveBeenCalled();
+    if (route === 'inbox') expect(close).toHaveBeenCalledOnce();
+    else expectCleared(terminals.written);
+    expect(terminals.written).not.toContain('\r');
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain(original.id);
+    expect(reviews.autoFixDue().get('A')?.[0]?.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: original.id, at: edited.editedAt }),
+        expect.objectContaining({ id: other.id }),
+      ]),
+    );
+    await autoFix.run();
+    await autoFix.run();
+    const delivered =
+      route === 'inbox'
+        ? send.mock.calls.map(([text]) => text).join('')
+        : typed().split('\x15').at(-1)!;
+    expect(delivered).not.toContain(original.body);
+    expect(delivered.match(/New request\./g)).toHaveLength(1);
+    expect(delivered.match(/Unchanged request\./g)).toHaveLength(1);
+    expect(store.hostSends().get(KEY)).toContain(original.id);
+  });
+
+  it('records feedback once when an inbox accepts it after another scan', async () => {
+    const { autoFix, settings, add, sessions, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const accepted = Promise.withResolvers<boolean>();
+    const send = vi.fn(() => accepted.promise);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    const first = autoFix.run();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await autoFix.run();
+    expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+    accepted.resolve(true);
+    await first;
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    expect(typed()).toBe('');
+    expect(store.hostSends().get(KEY)).toContain('IC_new');
+  });
+
+  it.each(['inbox', 'Enter'])('does not retry after an uncertain %s submission', async (route) => {
+    const { autoFix, settings, add, sessions, terminals, store, waiting, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    const submit = vi.fn(() => {
+      throw new Error('lost acknowledgment');
+    });
+    if (route === 'inbox') {
+      sessions.setInbox('A', {
+        open: async () => ({ send: async () => submit(), close: () => {} }),
+      });
+    } else {
+      vi.spyOn(terminals, 'write').mockImplementation((_id, text) => {
+        if (text === '\r') submit();
+      });
+    }
+    await autoFix.run();
+    await autoFix.run();
+    expect(submit).toHaveBeenCalledOnce();
+    expect(reviews.autoFixDue().has('A')).toBe(false);
+    expect(waiting().map(({ id }) => id)).toContain('IC_new');
+    expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+    const thread = store.getThread(store.findHostThread('A', 'IC_new')!);
+    expect(thread?.messages.some((m) => m.authorName === 'Auto-fix')).toBeFalsy();
+  });
+
+  it('releases a refused inbox attempt when the process check blocks typing', async () => {
+    const { autoFix, settings, add, sessions, terminals, reviews, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    sessions['launches'].set('term-A', { command: 'custom', hasMessageRule: false });
+    terminals.child = 'agy';
+    const send = vi.fn(async () => false);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    expect(typed()).toBe('');
+    expect(reviews.autoFixDue().get('A')?.[0]?.entries[0]?.id).toBe('IC_new');
+    terminals.child = 'claude';
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
+    expect(store.hostSends().get(KEY)).toContain('IC_new');
+  });
+
+  it.each(['text', 'Enter'])(
+    'keeps auto-fix pending if the live check refuses %s',
+    async (step) => {
+      const { autoFix, settings, add, sessions, terminals, store, typed, reviews } = await setup();
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      sessions['launches'].set('term-A', { command: 'custom', hasMessageRule: false });
+      await add(comment('IC_new', 'erin', 'Rename it.'));
+      let reads = 0;
+      vi.spyOn(terminals, 'processName').mockImplementation(() => {
+        if (++reads === (step === 'text' ? 2 : 3)) terminals.child = 'agy';
+        return terminals.child;
+      });
+      await autoFix.run();
+      await vi.waitFor(() => expect(terminals.child).toBe('agy'));
+      if (step === 'text') expect(typed()).toBe('');
+      expect(terminals.written).not.toContain('\r');
+      expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+      const thread = () => store.getThread(store.findHostThread('A', 'IC_new')!);
+      expect(thread()?.fix).toBeFalsy();
+      expect(thread()?.messages.some((m) => m.authorName === 'Auto-fix')).toBeFalsy();
+      expect(reviews.autoFixDue().get('A')?.[0]?.entries[0]?.id).toBe('IC_new');
+      terminals.child = 'claude';
+      if (step === 'Enter') {
+        await autoFix.run();
+        expect(typed().match(/Rename it\./g)).toHaveLength(1);
+        sessions.ownerTypes('term-A', '\x03');
+      }
+      await autoFix.run();
+      await autoFix.run();
+      expect(terminals.written.filter((text) => text === '\r')).toHaveLength(1);
+      expect(thread()?.messages.filter((m) => m.authorName === 'Auto-fix')).toHaveLength(1);
+      expect(store.hostSends().get(KEY)).toContain('IC_new');
+    },
+  );
+
+  it('retries only the undelivered part of a split review', async () => {
+    const { autoFix, settings, addReviews, sessions, terminals, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    sessions['launches'].set('term-A', { command: 'custom', hasMessageRule: false });
+    await addReviews({
+      reviews: [review('R', 'copilot', 'Two findings.')],
+      threads: ['first', 'second'].map((id) =>
+        reviewThread(id, 'R', 'copilot', id + 'x'.repeat(5000)),
+      ),
+    });
+    const write = terminals.write.bind(terminals);
+    vi.spyOn(terminals, 'write').mockImplementation((id, text) => {
+      write(id, text);
+      if (text === '\r') terminals.child = 'agy';
+    });
+    await autoFix.run();
+    await vi.waitFor(() => expect(terminals.child).toBe('agy'));
+    expect(store.hostSends().get(KEY)).toContain('R');
+    expect(store.hostSends().get(KEY)).toContain('first_C');
+    expect(store.hostSends().get(KEY)).not.toContain('second_C');
+    expect(typed()).not.toContain('secondxxx');
+    terminals.child = 'claude';
+    await autoFix.run();
+    expect(typed().match(/firstxxx/g)).toHaveLength(1);
+    expect(typed().match(/secondxxx/g)).toHaveLength(1);
+    expect(store.hostSends().get(KEY)).toContain('second_C');
+  });
+
+  it('rolls back the auto-fix note and send record if the queue refuses the message', async () => {
+    const { autoFix, settings, add, sessions, store, typed, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    vi.spyOn(sessions, 'sendBatchToAgent').mockReturnValueOnce(null);
+    await autoFix.run();
+    expect(store.findHostThread('A', 'IC_new')).toBeNull();
+    expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+    expect(reviews.autoFixDue().get('A')?.[0]?.entries[0]?.id).toBe('IC_new');
+    await autoFix.run();
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
+  });
+
   it('records nothing as sent while the owner writes a draft', async () => {
     const { autoFix, settings, add, store, sessions, typed } = await setup();
     settings.reviews.autoFix = true;
@@ -1624,6 +2343,81 @@ describe('AutoFix', () => {
     await vi.waitFor(() => expect(typed()).toContain('Rename it.'));
   });
 
+  it.each([false, true])(
+    'keeps an uncertain manual delivery out of auto-fix until the owner closes the discussion (fix=%s)',
+    async (fix) => {
+      const { autoFix, settings, add, sessions, reviews, threads, store, typed } = await setup();
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      await add(
+        comment('IC_manual', 'erin', 'Rename it.'),
+        comment('IC_other', 'erin', 'Keep it.'),
+      );
+      const send = vi.fn(async () => {
+        throw new Error('lost acknowledgment');
+      });
+      sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+      await expect(
+        threads.ask({
+          key: KEY,
+          sessionId: 'A',
+          entry: { kind: 'comment', id: 'IC_manual' },
+          body: fix ? 'Fix it.' : 'Why?',
+          fix,
+        }),
+      ).rejects.toThrow('Could not confirm delivery');
+      const thread = store.getThread(store.findHostThread('A', 'IC_manual')!)!;
+      expect(thread.fix).toBe(false);
+      expect(thread.messages.some((m) => m.author === 'you')).toBe(!fix);
+      sessions.setInbox('A', null);
+      await autoFix.run();
+      expect(typed()).toContain('Keep it.');
+      expect(typed()).not.toContain('Rename it.');
+      expect(store.hostSends(true).get(KEY)).not.toContain('IC_manual');
+      expect(store.hasDiscussion(KEY, 'IC_manual')).toBe(true);
+      expect(reviews.canAutoFixEntry(KEY, 'IC_manual')).toBe(false);
+      reviews.resolveDiscussion(KEY, 'IC_manual');
+      expect(reviews.canAutoFixEntry(KEY, 'IC_manual')).toBe(true);
+    },
+  );
+
+  it('keeps a private delivery closed when the owner resolves it before acknowledgment', async () => {
+    const { add, sessions, reviews, threads, store } = await setup();
+    await add(comment('IC_manual', 'erin', 'Rename it.'));
+    const started = Promise.withResolvers<void>();
+    const ack = Promise.withResolvers<boolean>();
+    sessions.setInbox('A', {
+      open: async () => ({
+        send: async () => {
+          started.resolve();
+          return ack.promise;
+        },
+        close: vi.fn(),
+      }),
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment', id: 'IC_manual' },
+      body: 'Why?',
+      fix: false,
+    });
+    await started.promise;
+    const thread = store.getThread(store.findHostThread('A', 'IC_manual')!)!;
+    await threads.agentReply(
+      'A',
+      -thread.messages.find((m) => m.privateReplyPending)!.id,
+      'Private.',
+      false,
+    );
+    const opened = store.hasDiscussion(KEY, 'IC_manual');
+    reviews.resolveDiscussion(KEY, 'IC_manual');
+    ack.resolve(true);
+    await request;
+    expect(opened).toBe(true);
+    expect(store.hasDiscussion(KEY, 'IC_manual')).toBe(false);
+  });
+
   it('refuses a question about a comment that is no review feedback', async () => {
     const { threads, store } = await setup();
     const threadId = store.createThread({
@@ -1636,3 +2430,456 @@ describe('AutoFix', () => {
     expect(() => threads.askOwner('A', threadId, 'Why?')).toThrow('reply_to_comment');
   });
 });
+
+it.each(['disabled', 'new head', 'busy', 'instructions', 'question', 'read', 'ignored', 'gone'])(
+  'rechecks a queued auto-fix when %s',
+  async (change) => {
+    const { autoFix, settings, add, sessions, store, code, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.sendWhen = 'idle';
+    await autoFix.run();
+    vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+    const entry = comment('IC_new', 'erin', 'Old request.');
+    await add(entry);
+    const pause = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        waiting.resolve();
+        await pause.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const first = autoFix.run();
+    await waiting.promise;
+    if (change === 'gone') {
+      code.answer = () => 'missing';
+      await reviews.poll(true);
+    }
+    if (change === 'read') reviews.markRead(KEY, [entry.id], entry.createdAt + 1);
+    if (change === 'ignored') settings.reviews.waits.comments = false;
+    if (change === 'disabled') settings.reviews.autoFix = false;
+    if (change === 'instructions') settings.reviews.instructions = 'Do not push.';
+    if (change === 'question')
+      store.updateSession('A', {
+        state: 'needs_you',
+        attentionKind: 'question',
+        attention: 'Which file?',
+      });
+    if (change === 'busy') store.updateSession('A', { state: 'working' });
+    if (change === 'new head') {
+      const read = prRead();
+      code.answer = () => ({
+        ...read,
+        detail: { ...read.detail, headRefOid: 'new', comments: [...read.detail.comments, entry] },
+      });
+      await reviews.poll(true);
+    }
+    pause.resolve();
+    await first;
+    expect(send).not.toHaveBeenCalled();
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain(entry.id);
+  },
+);
+
+it('drops a manual conflict fix that waited for a newer clean head', async () => {
+  const { threads, sessions, code, reviews } = await setup();
+  const opening = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const send = vi.fn(async () => true);
+  sessions.setInbox('A', {
+    open: async () => {
+      opening.resolve();
+      await resume.promise;
+      return { send, close: vi.fn() };
+    },
+  });
+  const request = threads.ask({
+    key: KEY,
+    sessionId: 'A',
+    entry: { kind: 'conflict', id: 'conflict' },
+    body: 'Fix this',
+    fix: true,
+  });
+  await opening.promise;
+  const clean = prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' });
+  code.answer = () => ({ ...clean, detail: { ...clean.detail, headRefOid: 'new' } });
+  await reviews.poll(true);
+  resume.resolve();
+  await expect(request).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('allows a retry only while the same auto-fix reservation is still current', async () => {
+  const { autoFix, settings, add, sessions, store, reviews, code } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  const entry = comment('IC_new', 'erin', 'Rename it.');
+  await add(entry);
+  sessions.setInbox('A', {
+    open: async () => ({
+      send: async () => {
+        throw new Error('lost acknowledgment');
+      },
+      close: () => {},
+    }),
+  });
+  await autoFix.run();
+  const pending = store.pendingComment(store.findHostThread('A', 'IC_new')!)!;
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const earlier = code.answer;
+  vi.spyOn(code, 'fetchItems').mockImplementationOnce(async ([ref]) => {
+    started.resolve();
+    await release.promise;
+    return new Map([[KEY, earlier(ref!)]]);
+  });
+  const reply = reviews.reply(KEY, { kind: 'item' }, 'Thanks.');
+  await started.promise;
+  code.answer = () => 'missing';
+  await reviews.poll(true);
+  release.resolve();
+  await reply;
+  expect(reviews.canRetryFeedback('A', [pending])).toBe('wait');
+  await add(entry);
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+  const original = settings.reviews.instructions;
+  settings.reviews.instructions = 'Do not push.';
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
+  settings.reviews.instructions = original;
+  store.updateSession('A', {
+    state: 'needs_you',
+    attentionKind: 'question',
+    attention: 'Which file?',
+  });
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
+  store.updateSession('A', { state: 'idle', attentionKind: null, attention: null });
+  settings.reviews.sendWhen = 'idle';
+  store.updateSession('A', { state: 'working' });
+  expect(reviews.canRetryFeedback('A', [pending])).toBe('wait');
+  store.updateSession('A', { state: 'idle' });
+  store.removeHostSend(KEY, 'IC_new');
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
+});
+
+it('leaves oversized Gemini feedback for the owner and delivers smaller entries', async () => {
+  const { autoFix, settings, sessions, add, typed, waiting, store } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  await add(
+    comment('IC_big', 'erin', 'x'.repeat(150_000)),
+    comment('IC_small', 'erin', 'Rename it.'),
+  );
+  await autoFix.run();
+  expect(typed().includes('x'.repeat(100))).toBe(false);
+  expect(typed()).toContain('Rename it.');
+  expect(waiting().map((e) => e.id)).toContain('IC_big');
+  expect(store.hostSends().get(KEY)).not.toContain('IC_big');
+  expect(store.hostSends().get(KEY)).toContain('IC_small');
+});
+
+it.each(['review', 'comment'] as const)(
+  'keeps a same-time %s edit due when the earlier text is answered before or after the edit',
+  async (kind) => {
+    const { autoFix, settings, add, addReviews, store, threads, typed, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const id = 'feedback';
+    const original = review(id, 'erin', 'First version.');
+    const note = comment(id, 'erin', original.body);
+    const read = (body: string) =>
+      kind === 'review' ? addReviews({ reviews: [{ ...original, body }] }) : add({ ...note, body });
+    await read(original.body);
+    await autoFix.run();
+    const threadId = store.findHostThread('A', id)!;
+    await read('Second version.');
+    await threads.agentReply('A', threadId, 'Answered the first version.', true);
+    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
+    await autoFix.run();
+    expect(typed()).toContain('Second version.');
+    await threads.agentReply('A', threadId, 'Answered the second version.', true);
+    expect(reviews.gitView('A').items[0]!.autoFixed.map((fix) => fix.id)).toContain(id);
+    await read('Third version.');
+    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
+    await autoFix.run();
+    expect(typed()).toContain('Third version.');
+    await read('Third version.');
+    await autoFix.run();
+    expect(typed().match(/Third version\./g)).toHaveLength(1);
+  },
+);
+
+it('delivers an edit to a previously sent inline comment once', async () => {
+  const { autoFix, settings, addReviews, typed } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  const thread = reviewThread('T_edit', null, 'erin', 'First version.');
+  await addReviews({ threads: [thread] });
+  await autoFix.run();
+  expect(typed()).toContain('First version.');
+  const original = thread.comments[0]!;
+  const edited = { ...original, body: 'Second version.', editedAt: original.createdAt + 1000 };
+  for (let poll = 0; poll < 2; poll++) {
+    await addReviews({ threads: [{ ...thread, comments: [edited] }] });
+    await autoFix.run();
+  }
+  expect(typed().match(/Second version\./g)).toHaveLength(1);
+});
+
+it('drops an edited review summary before submission on the same head', async () => {
+  const { autoFix, settings, addReviews, sessions, store } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  const original = review('R_edit', 'copilot', 'Old instructions.');
+  await addReviews({ reviews: [original] });
+  const opening = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const send = vi.fn(async () => true);
+  sessions.setInbox('A', {
+    open: async () => {
+      opening.resolve();
+      await resume.promise;
+      return { send, close: vi.fn() };
+    },
+  });
+  const batch = autoFix.run();
+  await opening.promise;
+  await addReviews({ reviews: [{ ...original, body: 'New instructions.' }] });
+  resume.resolve();
+  await batch;
+  expect(send).not.toHaveBeenCalled();
+  expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('R_edit');
+});
+
+it('rejects a retry of an edited review summary with the same submission time', async () => {
+  const { autoFix, settings, addReviews, sessions, store, reviews } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  const original = review('R_edit', 'copilot', 'Old instructions.');
+  await addReviews({ reviews: [original] });
+  sessions.setInbox('A', {
+    open: async () => ({
+      send: async () => {
+        throw new Error('lost acknowledgment');
+      },
+      close: () => {},
+    }),
+  });
+  await autoFix.run();
+  const pending = store.pendingComment(store.findHostThread('A', 'R_edit')!)!;
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+  await addReviews({ reviews: [{ ...original, body: 'New instructions.' }] });
+  expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
+  expect(
+    reviews
+      .autoFixDue()
+      .get('A')?.[0]
+      ?.entries.map((entry) => entry.id),
+  ).toContain('R_edit');
+});
+
+it('waits for a fresh read of each Gemini feedback item after a restart', async () => {
+  const { autoFix, settings, add, typed, sessions, reviews, store } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  await add(comment('IC_new', 'erin', 'Old instructions.'));
+  const read = vi.spyOn(reviews, 'hasReadItem').mockReturnValue(false);
+  await autoFix.run();
+  expect(typed()).toBe('');
+  expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('IC_new');
+  read.mockRestore();
+  await add(comment('IC_new', 'erin', 'Fresh instructions.'));
+  await autoFix.run();
+  expect(typed()).toContain('Fresh instructions.');
+  expect(typed()).not.toContain('Old instructions.');
+});
+
+it.each(['comment', 'review', 'thread'] as const)(
+  'rejects a manual fix for an edited %s on the same head',
+  async (kind) => {
+    const { threads, sessions, add, addReviews } = await setup();
+    const id = 'host-entry';
+    const original = comment(id, 'erin', 'Please change this.');
+    const summary = review(id, 'erin', original.body);
+    const thread = reviewThread(id, null, 'erin', original.body);
+    const read = (body: string) => {
+      if (kind === 'comment') return add({ ...original, body });
+      if (kind === 'thread')
+        return addReviews({
+          threads: [{ ...thread, comments: [{ ...thread.comments[0]!, body }] }],
+        });
+      return addReviews({ reviews: [{ ...summary, body }] });
+    };
+    await read(original.body);
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind, id },
+      body: '',
+      fix: true,
+    });
+    await opening.promise;
+    await read('Withdrawn.');
+    resume.resolve();
+    await expect(request).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['thread', 'comment'])(
+  'rejects a retry of an edited %s with the same timestamp',
+  async (kind) => {
+    const { autoFix, settings, addReviews, add, sessions, store, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const thread = reviewThread('T_edit', null, 'erin', 'Please change this.');
+    const original =
+      kind === 'thread' ? thread.comments[0]! : comment('IC_edit', 'erin', 'Please change this.');
+    const read = (body: string) =>
+      kind === 'thread'
+        ? addReviews({ threads: [{ ...thread, comments: [{ ...original, body }] }] })
+        : add({ ...original, body });
+    await read(original.body);
+    sessions.setInbox('A', {
+      open: async () => ({
+        send: async () => {
+          throw new Error('lost acknowledgment');
+        },
+        close: () => {},
+      }),
+    });
+    await autoFix.run();
+    const pending = store.pendingComment(
+      store.findHostThread('A', kind === 'thread' ? thread.id : original.id)!,
+    )!;
+    expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+    await read('Withdrawn.');
+    expect(reviews.canRetryFeedback('A', [pending])).toBe(false);
+  },
+);
+
+it.each(['comment', 'review'] as const)(
+  'keeps a deleted %s visible for discussion but cancels its queued fix',
+  async (kind) => {
+    const { threads, sessions, add, addReviews, waiting, store } = await setup();
+    const id = 'withdrawn';
+    if (kind === 'comment') await add(comment(id, 'erin', 'Fix this.'));
+    else await addReviews({ reviews: [review(id, 'erin', 'Fix this.')] });
+    store.openDiscussion(KEY, id, Date.now());
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind, id },
+      body: '',
+      fix: true,
+    });
+    await opening.promise;
+    await add();
+    resume.resolve();
+    await expect(request).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    expect(waiting()).toContainEqual(expect.objectContaining({ id, discussion: true }));
+  },
+);
+
+it('keeps the review heading with its only oversized Gemini thread', async () => {
+  const { autoFix, settings, sessions, addReviews, typed, waiting } = await setup();
+  settings.reviews.autoFix = true;
+  await autoFix.run();
+  vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
+  await addReviews({ threads: [reviewThread('T_big', 'R_empty', 'octocat', '界'.repeat(36000))] });
+  await autoFix.run();
+  expect(typed()).toBe('');
+  expect(waiting().map((entry) => entry.id)).toContain('T_big_C');
+});
+
+it.each([true, false])(
+  'withholds queued manual feedback on a missing pull request (fix %s)',
+  async (fix) => {
+    const { threads, sessions, add, code, reviews } = await setup();
+    const id = 'missing';
+    await add(comment(id, 'erin', 'Fix this.'));
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment', id },
+      body: 'Check this.',
+      fix,
+    });
+    await opening.promise;
+    code.answer = () => 'missing';
+    await reviews.poll(true);
+    resume.resolve();
+    await expect(request).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
+it.each([true, false])(
+  'accepts a poll confirming an intentional reopen unless resolved again (closed %s)',
+  async (resolved) => {
+    const { threads, sessions, addReviews, code, store } = await setup();
+    const thread = reviewThread('T_closed', null, 'erin', 'Fix this.');
+    await addReviews({ threads: [{ ...thread, resolved: true }] });
+    store.updateThread(store.findHostThread('A', thread.id)!, { resolved: true });
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: thread.id },
+      body: 'Fix again.',
+      fix: true,
+    });
+    await opening.promise;
+    expect(code.writes).toContain('unresolve T_closed');
+    await addReviews({ threads: [thread] });
+    if (resolved) await addReviews({ threads: [{ ...thread, resolved }] });
+    resume.resolve();
+    if (resolved) await expect(request).rejects.toThrow();
+    else await request;
+    expect(send).toHaveBeenCalledTimes(resolved ? 0 : 1);
+  },
+);

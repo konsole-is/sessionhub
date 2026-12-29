@@ -6,6 +6,14 @@ export function expectsTurnHooks(sessions: SessionService, session: SessionRecor
   return sessions.isCodexSession(session) || sessions.tracksTurns(session.id);
 }
 
+export function expectsResults(sessions: SessionService, session: SessionRecord): boolean {
+  return (
+    expectsTurnHooks(sessions, session) ||
+    sessions.gemini.ownsSession(session.id) ||
+    (session.agent === 'gemini' && session.needsReopen)
+  );
+}
+
 /** Whether sessionhub tells the agent of `session` that its pull requests merged or closed. */
 export function hearsOfMerges(
   store: Store,
@@ -13,7 +21,7 @@ export function hearsOfMerges(
   session: SessionRecord,
 ): boolean {
   return (
-    !session.outside && !isReviewSession(store, session.id) && expectsTurnHooks(sessions, session)
+    !session.outside && !isReviewSession(store, session.id) && expectsResults(sessions, session)
   );
 }
 

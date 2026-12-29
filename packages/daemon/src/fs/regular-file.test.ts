@@ -31,6 +31,10 @@ describe('readRegularFile', () => {
       bytes: Buffer.from('cdef'),
       truncated: true,
     });
+    expect(readRegularFile(file, 2, { fromEnd: true, endAt: 4 })).toEqual({
+      bytes: Buffer.from('cd'),
+      truncated: true,
+    });
     expect(await readRegularFileAsync(file, 10, { fromEnd: true })).toEqual({
       bytes: Buffer.from('abcdef'),
       truncated: false,

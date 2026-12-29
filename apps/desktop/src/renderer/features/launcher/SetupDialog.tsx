@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
-import { integrationConfigured, type InstallStatus } from '@sessionhub/protocol';
+import { geminiSignInHint, integrationConfigured, type InstallStatus } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
@@ -25,6 +25,7 @@ export function SetupDialog({ start, status, error, onCancel, onStart }: SetupPr
   const [problem, setProblem] = useState(error ?? status?.problem);
   const state = status && integrationState(status);
   const label = status ? agentLabel(status) : '';
+  const hint = status && geminiSignInHint(status);
   const title = !status?.configDir
     ? 'The agent setup could not be checked'
     : state === 'incomplete'
@@ -86,6 +87,7 @@ export function SetupDialog({ start, status, error, onCancel, onStart }: SetupPr
         {status?.configDir && status.agent === 'codex' && !status.hooks && (
           <p>Codex then asks you to review the SessionHub hooks. Approve them in /hooks.</p>
         )}
+        {hint && status?.auth !== 'signed-in' && <p>{hint}</p>}
         <DialogActions ref={controls}>
           <Button variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel

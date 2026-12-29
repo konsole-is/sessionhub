@@ -1,6 +1,7 @@
 import { run } from '../../processes/command.ts';
 import { stripAnsi } from '../../pty/scrollback.ts';
 import {
+  CommentRefusedError,
   HostUnavailableError,
   itemKey,
   RateLimitError,
@@ -139,6 +140,21 @@ export const ghGraphql: GraphqlRunner = async (query, variables = {}) => {
   throw failure ?? new Error('gh returned no data');
 };
 
+function commentFailure(error: unknown): never {
+  if (
+    error instanceof GraphqlError &&
+    error.types.length &&
+    error.types.every((type) =>
+      ['FORBIDDEN', 'NOT_FOUND', 'UNAUTHORIZED', 'UNPROCESSABLE'].includes(type),
+    ) &&
+    (error.data == null ||
+      (typeof error.data === 'object' &&
+        Object.values(error.data).every((value) => value === null)))
+  )
+    throw new CommentRefusedError(error.message, { cause: error });
+  throw error;
+}
+
 /** GitHub, through its GraphQL API. */
 export class GithubHost implements CodeHost {
   readonly id = githubLinks.id;
@@ -224,7 +240,7 @@ export class GithubHost implements CodeHost {
     const data = (await this.graphql(
       `mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }`,
       { thread: threadId, body },
-    )) as { addPullRequestReviewThreadReply: { comment: { id: string } } };
+    ).catch(commentFailure)) as { addPullRequestReviewThreadReply: { comment: { id: string } } };
     return data.addPullRequestReviewThreadReply.comment.id;
   }
 
@@ -295,12 +311,13 @@ export class GithubHost implements CodeHost {
     return item;
   }
 
-  async addComment(ref: ItemRef, body: string): Promise<string> {
+  async addComment(ref: ItemRef, body: string, beforeSubmit?: () => void): Promise<string> {
     const item = await this.itemNode(ref);
+    beforeSubmit?.();
     const data = (await this.graphql(
       `mutation($subject: ID!, $body: String!) { addComment(input: { subjectId: $subject, body: $body }) { commentEdge { node { id } } } }`,
       { subject: item.id, body },
-    )) as { addComment: { commentEdge: { node: { id: string } } } };
+    ).catch(commentFailure)) as { addComment: { commentEdge: { node: { id: string } } } };
     return data.addComment.commentEdge.node.id;
   }
 

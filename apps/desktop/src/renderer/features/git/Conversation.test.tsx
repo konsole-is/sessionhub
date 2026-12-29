@@ -825,6 +825,7 @@ describe('The private chat with the session', () => {
       entry: { kind: 'comment', id: 'IC_1' },
       body: 'Is it?',
       fix: false,
+      askedAt: null,
     });
   });
 
@@ -957,6 +958,63 @@ describe('The private chat with the session', () => {
     expect(chat).not.toHaveTextContent('Looks useful.');
     await user.click(within(chat).getByRole('button', { name: 'Post to GitHub' }));
     await waitFor(() => expect(posts).toEqual([{ messageId: 3 }]));
+  });
+
+  it('keeps a stale private message visible without waiting for a reply', async () => {
+    const messages = asked('T1')
+      .messages.slice(0, 2)
+      .map((m) => (m.author === 'you' ? { ...m, privateReplyPending: false } : m));
+    show(item(), {}, vi.fn(), [asked('T1', { resolved: false, messages })]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    const chat = within(box).getByRole('region', { name: /only you see this/ });
+    expect(chat).toHaveTextContent(messages[1]!.body);
+    expect(chat).not.toHaveTextContent('Waiting for the session to answer.');
+  });
+
+  it('keeps waiting when a reply was recorded before a delayed fix receipt', async () => {
+    const messages = asked('T1').messages;
+    messages[1] = { ...messages[1]!, id: 4 };
+    show(item(), {}, vi.fn(), [asked('T1', { resolved: false, fix: true, messages })]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    const chat = within(box).getByRole('region', { name: /only you see this/ });
+    expect(within(chat).getByRole('status')).toHaveAccessibleName('Waiting for Claude to answer.');
+  });
+
+  it('shows a direct answer on a new thread when Gemini confirms the request later', async () => {
+    const messages = asked('T1').messages;
+    messages[1] = { ...messages[1]!, id: 4 };
+    messages[2] = { ...messages[2]!, requestId: 4, authorName: 'Gemini' };
+    show(item(), {}, vi.fn(), [asked('T1', { resolved: false, fix: true, messages })]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    const chat = within(box).getByRole('region', { name: /only you see this/ });
+    expect(chat).toHaveTextContent('Yes, it is.');
+    expect(within(chat).getByRole('status')).toHaveAccessibleName('Gemini works on it');
+  });
+
+  it('keeps waiting for a sent fix when a later follow-up was rejected', async () => {
+    const messages = asked('T1').messages.slice(0, 2);
+    messages.push({
+      ...messages[1]!,
+      id: 3,
+      authorName: 'You (not sent)',
+      body: 'Also check the retry.',
+      privateReplyPending: false,
+    });
+    show(item(), {}, vi.fn(), [asked('T1', { resolved: false, fix: true, messages })]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    const chat = within(box).getByRole('region', { name: /only you see this/ });
+    expect(chat).toHaveTextContent('Also check the retry.');
+    expect(within(chat).getByRole('status')).toHaveAccessibleName(
+      'Waiting for the session to answer.',
+    );
   });
 
   it('keeps follow-ups private during a fix', async () => {
@@ -1456,7 +1514,12 @@ describe('The private chat with the session', () => {
       await user.click(within(chat).getByRole('button', { name: 'Go ahead' }));
       await waitFor(() => expect(asks).toHaveLength(2));
       expect(asks).toEqual([
-        expect.objectContaining({ entry: { kind: 'thread', id: 'T1' }, body: 'No.', fix: false }),
+        expect.objectContaining({
+          entry: { kind: 'thread', id: 'T1' },
+          body: 'No.',
+          fix: false,
+          askedAt: 35,
+        }),
         expect.objectContaining({ body: 'Yes, go ahead as you propose.', fix: true, askedAt: 35 }),
       ]);
     });

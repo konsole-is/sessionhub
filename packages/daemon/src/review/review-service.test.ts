@@ -599,6 +599,30 @@ describe('ReviewService.poll', () => {
     expect(look('r')).toEqual({ state: 'idle', attention: true, attentionKind: 'review' });
   });
 
+  it('keeps a detached Gemini question and its choices when a review requests changes', async () => {
+    let decision: string | null = null;
+    const { store, github } = setup(() => ({
+      pr0: { pullRequest: { ...pullRequest(), reviewDecision: decision } },
+    }));
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    const question = {
+      state: 'needs_you' as const,
+      needsReopen: true,
+      attentionKind: 'question' as const,
+      attention: 'Which change first?',
+      attentionOptions: ['Parser', 'Launcher'],
+    };
+    store.updateSession('s', { ...question, agent: 'gemini', agentSessionId: 'original' });
+    decision = 'CHANGES_REQUESTED';
+    await github.poll(true);
+    expect(store.trackedPullRequests()[0]?.pr?.reviewDecision).toBe('changes_requested');
+    expect(store.activityOf(['s']).map((entry) => entry.text)).toContainEqual(
+      expect.stringContaining('requested changes'),
+    );
+    expect(store.getSession('s')).toMatchObject(question);
+  });
+
   it('tells the Changes view of new threads after it stores them', async () => {
     const { store, github, notifier } = setup(oneThread);
     store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
@@ -1157,6 +1181,16 @@ describe('ReviewService CI results', () => {
     expect(shownWaiting(context, start + 1_000).state).toBe('needs_you');
   });
 
+  it('alerts a waiting owner when a failed result could not reach Gemini', async () => {
+    const context = ciSetup();
+    context.agents.add('own');
+    await context.poll(ciRead(failing));
+    await context.poll(ciRead(failing));
+    expect(shownWaiting(context, 1).state).toBe('waiting');
+    context.store.setCiResultStatus(KEY, 'dropped');
+    expect(shownWaiting(context, 1).state).toBe('needs_you');
+  });
+
   it('shows a failed check that the agent was told of only when a later wait leaves it failed', async () => {
     const context = ciSetup();
     const { agents, store, poll } = context;
@@ -1376,7 +1410,8 @@ describe('ReviewService with many items', () => {
     const { store, reviews } = await manyItems();
     expect(reviews.ownedWaiting()).toHaveLength(KEYS.length);
     store.recordHostFix(KEYS[0]!, 'fixed', null, 1);
-    store.addHostSends(KEYS[0]!, ['sent'], 1);
+    store.reserveHostSend(KEYS[0]!, 'sent', 1);
+    store.finishHostSend(KEYS[0]!, 'sent', 1, true);
     store.markHostItemRead(KEYS[0]!, ['read'], 1);
     store.setHostQuestion(KEYS[0]!, 'asked', 'Proceed?', 1);
     store.openDiscussion(KEYS[0]!, 'asked', 1);

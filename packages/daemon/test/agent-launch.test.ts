@@ -2,6 +2,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -9,9 +10,17 @@ import {
 } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { PROJECT_RULE, type Config, type Notifications } from '@sessionhub/protocol';
+import {
+  DEFAULT_AGENTS,
+  PROJECT_RULE,
+  type Config,
+  type Notifications,
+} from '@sessionhub/protocol';
+import { windowsProcessEnvironment } from '@sessionhub/protocol/windows';
+import * as geminiExit from '../src/agents/gemini-exit.ts';
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
+import { readProcesses } from '../src/pty/background-commands.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { writeProgram } from './fake-program.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine } from './helpers.ts';
@@ -24,6 +33,7 @@ import {
   home,
   hookEvent,
   paths,
+  replacePaths,
   repo,
   restartDaemon,
   setConfig,
@@ -411,6 +421,934 @@ describe('starting agents and typing to them', () => {
       return daemon.host.buffer(terminal!.id);
     };
 
+    describe('Gemini in Antigravity', () => {
+      const launchArgs = async (sessionId: string) => {
+        const [terminal] = await client.request('terminals.list', { sessionId });
+        const args = await waitForAgentArgs(() => daemon.host.buffer(terminal!.id));
+        const settings = args.indexOf('--settings');
+        if (settings !== -1) args.splice(settings, 2);
+        return args;
+      };
+      const useGemini = async (defaultModel?: string, shell = '/bin/sh') => {
+        writeProgram(
+          home,
+          'agy',
+          `
+          case "$*" in
+            --version) echo 1.6.3 ;;
+            "server status")
+              if test -f "$HOME/hold"; then
+                touch "$HOME/checking"
+                while test -f "$HOME/hold"; do sleep 0.02; done
+              fi
+              if test -f "$HOME/status"; then cat "$HOME/status"; else echo 'Status: inactive'; fi ;;
+            "server start")
+              test -z "$SESSIONHUB_SESSION$SESSIONHUB_PROCESS_OWNER$SESSIONHUB_MCP_TOKEN" || exit 1
+              echo start >> "$HOME/starts"
+              printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n' > "$HOME/status"
+              if test -f "$HOME/race"; then exit 1; fi ;;
+            models) printf 'gemini-pro\\tPro\\n' ;;
+            *--server*)
+              if test -f "$HOME/attach-fail"; then echo 'connection refused' >&2; exit 1; fi
+              exec ${fakeAgentCommand} "$@" ;;
+            *) echo "$*" >> "$HOME/unexpected"; exit 1 ;;
+          esac
+        `,
+        );
+        await restartDaemon(undefined, {
+          env: {
+            ...daemonEnv(),
+            SHELL: shell,
+            PATH: home + delimiter + process.env.PATH,
+            SESSIONHUB_SESSION: 'other',
+            SESSIONHUB_MCP_TOKEN: 'other',
+            SESSIONHUB_PROCESS_OWNER: 'other',
+          },
+        });
+        await setConfig({
+          agents: { gemini: { ...DEFAULT_AGENTS.gemini!, defaultModel } },
+          defaultAgent: 'gemini',
+        });
+      };
+
+      it('shares one local start and passes each prompt and requested model as a single argument', async () => {
+        await useGemini('gemini-fast');
+        const prompt = "Check '$HOME'\nand $(echo hello).";
+        const [first, second] = await Promise.all([
+          daemon.sessions.create({ cwd: repo, prompt, model: 'gemini-pro' }),
+          daemon.sessions.create({ cwd: repo }),
+        ]);
+        expect(await launchArgs(first.id)).toEqual([
+          '--server',
+          '--model',
+          'gemini-pro',
+          '--prompt-interactive',
+          prompt,
+        ]);
+        expect(await launchArgs(second.id)).toEqual(['--server', '--model', 'gemini-fast']);
+        expect(readFileSync(join(home, 'starts'), 'utf8').trim()).toBe('start');
+        expect(await client.request('agents.models', { agent: 'gemini' })).toEqual([
+          { value: 'gemini-pro', label: 'Pro' },
+        ]);
+      });
+
+      const useGeminiWorktree = async () => {
+        await useGemini();
+        await setConfig({
+          worktrees: {
+            ...(await client.request('config.get', {})).worktrees,
+            startSessionsInWorktree: true,
+          },
+        });
+      };
+
+      const reportIdle = (id: string, taskCount: number, transcriptPath: string | null) =>
+        client.request('gemini.status', {
+          sessionId: id,
+          launchId: daemon.sessions.agentTerminal(id)!.id,
+          conversationId: 'original',
+          agentState: 'idle',
+          taskCount,
+          toolConfirmationPending: false,
+          transcriptPath,
+          searchPath: home + delimiter + process.env.PATH,
+        });
+
+      const geminiWorktree = async () => {
+        await useGeminiWorktree();
+        const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+        expect(cwd).not.toBe(repo);
+        await launchArgs(id);
+        const status = (
+          taskCount: number,
+          transcriptPath: string | null = join(home, 'original.jsonl'),
+        ) => reportIdle(id, taskCount, transcriptPath);
+        return { id, cwd, status };
+      };
+
+      it.each(['offline', 'running', 'archived', 'idle'])(
+        'removes a shared Gemini worktree only with fresh confirmation from the child (%s)',
+        async (mode) => {
+          await useGeminiWorktree();
+          await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
+          const parent = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+          expect(parent.cwd).not.toBe(repo);
+          const child = await daemon.sessions.create({
+            cwd: '.',
+            agent: 'gemini',
+            parentId: parent.id,
+          });
+          expect(child.cwd).toBe(parent.cwd);
+          expect(daemon.store.getSession(child.id)?.createdWorktree).toBeNull();
+          await launchArgs(child.id);
+          await reportIdle(child.id, 0, null);
+          if (mode === 'idle') {
+            await daemon.sessions.archive(parent.id, 'archive');
+            expect(existsSync(parent.cwd)).toBe(false);
+            return;
+          }
+          if (mode === 'archived') {
+            await daemon.sessions.archive(child.id, 'archive');
+            await daemon.sessions.archive(parent.id, 'archive');
+          } else {
+            await daemon.sessions.stop(child.id);
+            if (mode === 'offline') rmSync(join(home, 'status'));
+            await expect(daemon.sessions.archive(parent.id, 'archive')).rejects.toThrow(
+              /Antigravity/,
+            );
+            expect(daemon.store.getSession(child.id)?.state).toBe('ended');
+          }
+          expect(existsSync(join(parent.cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(daemon.store.getSession(id)?.state).toBe('ended');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+      });
+
+      it('keeps the Gemini worktree if the server disappears between Stop and Archive', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        rmSync(join(home, 'status'));
+        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+        expect(daemon.store.getSession(id)?.state).toBe('ended');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        await daemon.sessions.reopen(id);
+        expect(await launchArgs(id)).toEqual(['--server', '--conversation', 'original']);
+        await status(0);
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
+      it.each(['Enter', 'kitty Enter', 'saved prompt'])(
+        'keeps the Gemini worktree after visible input until fresh status arrives (%s)',
+        async (key) => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(0);
+          const terminalId = daemon.sessions.agentTerminal(id)!.id;
+          const write = (data: string) => client.request('terminals.write', { terminalId, data });
+          if (key === 'saved prompt') {
+            expect(
+              await client.request('sessions.sendPrompt', {
+                sessionId: id,
+                text: 'Run the tests',
+                submit: true,
+              }),
+            ).toBe(true);
+          } else if (key === 'Enter') {
+            await write('Run the tests\r');
+          } else {
+            await write('Run the tests');
+            const pending = Promise.withResolvers<void>();
+            const refresh = vi
+              .spyOn(daemon.sessions, 'refreshAgents')
+              .mockReturnValueOnce(pending.promise);
+            const old = status(0);
+            try {
+              await waitFor(() => refresh.mock.calls.length > 0);
+              await write('\x1b[13u');
+            } finally {
+              refresh.mockRestore();
+              pending.resolve();
+              await old;
+            }
+          }
+          await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+          await status(0);
+          await daemon.sessions.archive(id, 'archive');
+          expect(existsSync(cwd)).toBe(false);
+        },
+      );
+
+      it('can archive a Gemini worktree with an unsubmitted multiline draft', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await client.request('terminals.write', {
+          terminalId: daemon.sessions.agentTerminal(id)!.id,
+          data: '\x1b[200~one\rtwo\x1b[201~',
+        });
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
+      it('protects the Gemini worktree while a new task report is pending', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        const pending = Promise.withResolvers<void>();
+        const refresh = vi
+          .spyOn(daemon.sessions, 'refreshAgents')
+          .mockReturnValueOnce(pending.promise);
+        const active = status(1);
+        try {
+          await waitFor(() => refresh.mock.calls.length > 0);
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        } finally {
+          refresh.mockRestore();
+          pending.resolve();
+          await active;
+        }
+        await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+        await status(0);
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
+      it('keeps the Gemini worktree until its last task stops', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(1);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        await status(0);
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
+      it.each([true, false])(
+        'protects a legacy Gemini worktree after an upgrade with transcript = %s',
+        async (withTranscript) => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(1, withTranscript ? join(home, 'original.jsonl') : null);
+          daemon.store.setValue('gemini-conversation:' + id, null);
+          daemon.store.updateSession(id, { state: 'ended', endedAt: Date.now() });
+          await restartDaemon();
+          expect(daemon.store.getSession(id)?.agentSessionId).toBe('original');
+          await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+          expect(daemon.store.getSession(id)?.state).toBe('ended');
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it('protects the Gemini worktree when the client exits before reporting a prompt', async () => {
+        await useGeminiWorktree();
+        writeFileSync(join(home, 'attach-fail'), '');
+        const { id, cwd } = await daemon.sessions.create({
+          cwd: repo,
+          prompt: 'Inspect the checkout.',
+        });
+        await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+        const shell = daemon.sessions.agentTerminal(id)!.id;
+        rmSync(join(home, 'attach-fail'));
+        await expect(daemon.sessions.reopen(id)).rejects.toThrow(/conversation ID/);
+        expect(daemon.sessions.agentTerminal(id)?.id).toBe(shell);
+        expect(daemon.host.isAlive(shell)).toBe(true);
+        await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        await restartDaemon();
+        expect(daemon.sessions.list().find((session) => session.id === id)).toMatchObject({
+          geminiUnconfirmed: true,
+        });
+        await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
+        const other = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+        await launchArgs(other.id);
+        daemon.store.updateSession(other.id, { needsReopen: true });
+        expect((await daemon.sessions.restartStatus()).needsReopen.map((s) => s.id)).toEqual([
+          other.id,
+        ]);
+        expect(await daemon.sessions.reopenAll()).toBe(1);
+        expect(daemon.sessions.get(other.id).needsReopen).toBe(false);
+        await expect(daemon.sessions.reopen(id)).rejects.toThrow(/conversation ID/);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+      });
+
+      it('reuses the local server and restores the saved conversation after a server restart', async () => {
+        await useGemini();
+        writeFileSync(
+          join(home, 'status'),
+          'Status: running\nMode: local\nVersion: 1.6.3\nAuth: ok\n',
+        );
+        const { id } = await daemon.sessions.create({ cwd: repo, model: 'gemini-pro' });
+        expect(await launchArgs(id)).toEqual(['--server', '--model', 'gemini-pro']);
+        expect(existsSync(join(home, 'starts'))).toBe(false);
+        await client.request('gemini.status', {
+          sessionId: id,
+          launchId: daemon.sessions.agentTerminal(id)!.id,
+          conversationId: 'original',
+          agentState: 'idle',
+          taskCount: 0,
+          toolConfirmationPending: false,
+          transcriptPath: null,
+          searchPath: home + delimiter + process.env.PATH,
+        });
+        await daemon.sessions.stop(id);
+        rmSync(join(home, 'status'));
+        writeFileSync(join(home, 'race'), '');
+        await daemon.sessions.reopen(id);
+        expect(await launchArgs(id)).toEqual([
+          '--server',
+          '--conversation',
+          'original',
+          '--model',
+          'gemini-pro',
+        ]);
+        expect(existsSync(join(home, 'starts'))).toBe(true);
+        expect(existsSync(join(home, 'unexpected'))).toBe(false);
+      });
+
+      for (const name of ['csh', 'bsd-csh', 'tcsh']) {
+        const shell = process.env.PATH?.split(delimiter)
+          .map((dir) => join(dir, name))
+          .find(existsSync);
+        it.skipIf(process.platform === 'win32' || !shell)(
+          `launches Gemini and reports a failed attachment with ! in the ${name} runtime path`,
+          async () => {
+            replacePaths({ ...paths, runtimeDir: join(home, 'shell !runtime') });
+            await useGemini(undefined, shell);
+            writeFileSync(join(home, 'attach-fail'), '');
+            const { id } = await daemon.sessions.create({ cwd: repo });
+            const [agent] = daemon.sessions.terminals(id);
+            await waitFor(() => daemon.host.buffer(agent!.id).includes('connection refused'));
+            await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+            expect(daemon.host.isAlive(agent!.id)).toBe(true);
+          },
+        );
+      }
+
+      const zsh = process.env.PATH?.split(delimiter)
+        .map((dir) => join(dir, 'zsh'))
+        .find(existsSync);
+      const bashCommands = [
+        "env sh -c 'exec agy --server'",
+        'outer() { { inner() { agy --server; }; }; inner; }; outer',
+        'builtin command agy --server',
+        '(builtin exec agy --server)',
+        'launch() { agy --server; }; time -p launch',
+        'agy() { codex; }; unset agy; agy --server',
+        'launch() { agy --server; }; launch=1; unset launch; launch',
+        'agy() { codex; }; builtin unset -f agy; agy --server',
+        'agy() { codex; }; command unset -f agy; agy --server',
+        'if false; then agy() { codex; }; fi; agy --server',
+        'launch() { agy --server; }; false && launch() { codex; }; launch',
+      ];
+      const zshCommands =
+        process.platform !== 'win32' && zsh
+          ? ['noglob agy --server', 'nocorrect agy --server']
+          : [];
+      it.each([
+        'agy --server',
+        'agy  --server',
+        'NO_COLOR=1 agy --server',
+        'export NO_COLOR=1 && agy --server',
+        'if true; then agy --server; fi',
+        '{ agy --server; }',
+        '(agy --server)',
+        'env NO_COLOR=1 agy --server',
+        ...(process.platform === 'win32' ? [] : ["env -S 'agy --server'"]),
+        'command agy --server',
+        'case local in local) agy --server ;; esac',
+        'launch() { agy --server; }; launch',
+        ...bashCommands,
+        '"$HOME/agy" --server',
+        '"$HOME/tools dir/agy.exe" --server',
+        ...zshCommands,
+      ])('never types an automatic message into %s during onboarding', async (command) => {
+        const shell = bashCommands.includes(command)
+          ? '/bin/bash'
+          : zshCommands.includes(command)
+            ? zsh
+            : undefined;
+        await useGemini(undefined, shell);
+        if (command.includes('agy.exe')) {
+          const bin = join(home, 'tools dir');
+          mkdirSync(bin);
+          writeProgram(bin, 'agy.exe', `exec ${fakeAgentCommand} "$@"`);
+        }
+        await setConfig({ agents: { gemini: { command, resume: null } } });
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await launchArgs(id);
+        await daemon.sessions.refreshAgents();
+        expect(daemon.sessions.agentRunning(id)).toBe(true);
+        const sent = daemon.sessions.sendToAgent(id, 'message from a parent', {
+          label: { from: 'session', purpose: 'a message between sessions' },
+        });
+        expect(sent).toBe(command === 'agy --server');
+        const [agent] = daemon.sessions.terminals(id);
+        expect(daemon.host.buffer(agent!.id)).not.toContain('message from a parent');
+        expect(existsSync(join(home, 'starts'))).toBe(command === 'agy --server');
+      });
+
+      it.runIf(process.platform === 'linux').each(['exec ', ''])(
+        'blocks automatic input when a script starts Antigravity indirectly with "%sagy"',
+        async (prefix) => {
+          await useGemini();
+          writeProgram(home, 'agy', 'echo indirect-ready\nread -r line');
+          writeProgram(home, 'start-custom', prefix + 'agy --server\nexit 0');
+          await setConfig({ agents: { custom: { command: 'start-custom', resume: null } } });
+          const { id } = await daemon.sessions.create({ cwd: repo, agent: 'custom' });
+          const [agent] = daemon.sessions.terminals(id);
+          await waitFor(() => daemon.host.buffer(agent!.id).includes('indirect-ready'));
+          await daemon.sessions.refreshAgents();
+          expect(daemon.sessions.agentRunning(id)).toBe(true);
+          const write = vi.spyOn(daemon.host, 'write');
+          const sent = await daemon.sessions.deliverToAgent(id, 'message from a parent', {
+            label: { from: 'session', purpose: 'a message between sessions' },
+          });
+          expect(sent).toBe(false);
+          expect(write).not.toHaveBeenCalled();
+        },
+      );
+
+      const expectParentMessage = async (id: string) => {
+        await launchArgs(id);
+        await daemon.sessions.refreshAgents();
+        const sent = await daemon.sessions.deliverToAgent(id, 'message from a parent', {
+          label: { from: 'session', purpose: 'a message between sessions' },
+        });
+        const [agent] = daemon.sessions.terminals(id);
+        if (!sent && process.platform === 'win32') {
+          const shell = daemon.host.interactivePid(agent!.id);
+          const job = daemon.sessions['remainingPrograms'].get(id)?.job;
+          const programs = (await readProcesses(true)).flatMap(({ pid, ppid, name, started }) => {
+            if (!started || !job?.includes(pid, started)) return [];
+            const marked = windowsProcessEnvironment(pid)?.some((v) =>
+              v.startsWith('SESSIONHUB_TERMINAL='),
+            );
+            return [{ pid, ppid, name, marked }];
+          });
+          throw new Error(`Delivery refused in Git Bash: ${JSON.stringify({ shell, programs })}`);
+        }
+        expect(sent).toBe(true);
+        await waitFor(() => daemon.host.buffer(agent!.id).includes('got: message from a parent'));
+      };
+
+      const fish = process.env.PATH?.split(delimiter)
+        .map((dir) => join(dir, 'fish'))
+        .find(existsSync);
+      it.skipIf(process.platform === 'win32' || !fish)(
+        'delivers messages to Codex after Fish checks whether agy is available',
+        async () => {
+          await useGemini(undefined, fish);
+          writeProgram(home, 'codex', `exec ${fakeAgentCommand} "$@"`);
+          daemon.host.on('data', (id, data) => {
+            if (data.includes('\x1b[0c')) daemon.host.write(id, '\x1b[?1;2c');
+          });
+          const command = 'command -q agy; and codex';
+          await setConfig({ agents: { codex: { command, resume: null } } });
+          const { id } = await daemon.sessions.create({ cwd: repo, agent: 'codex' });
+          await expectParentMessage(id);
+        },
+      );
+
+      it.each([true, false])(
+        'stops and archives a custom Gemini profile without a transcript after restart (legacy = %s)',
+        async (legacy) => {
+          await setConfig({
+            agents: { gemini: { command: fakeAgentCommand, resume: null } },
+            defaultAgent: 'gemini',
+          });
+          const { id } = await daemon.sessions.create({ cwd: repo });
+          await launchArgs(id);
+          await client.request(
+            'hooks.event',
+            hookEvent('SessionStart', { session_id: 'custom' }, { sessionEnv: id }),
+          );
+          expect(daemon.store.getSession(id)).toMatchObject({
+            agentSessionId: 'custom',
+            transcriptPath: null,
+          });
+          if (legacy) daemon.store.setValue('gemini-conversation:' + id, null);
+          await daemon.sessions.stop(id);
+          await setConfig({ agents: { gemini: DEFAULT_AGENTS.gemini! } });
+          await restartDaemon();
+          expect(await daemon.sessions.archiveEnded([id])).toBe(1);
+        },
+      );
+
+      it('delivers messages to a custom Gemini profile running another program', async () => {
+        await useGemini();
+        await setConfig({ agents: { gemini: { command: fakeAgentCommand, resume: null } } });
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await expectParentMessage(id);
+      });
+
+      it.each([
+        "sh -c 'exec codex' agy",
+        'false && agy --server; codex',
+        'true || agy --server; codex',
+        'outer() { { inner() { codex; }; }; agy --server; }; codex',
+        'CODEX_HOME=~/agy codex',
+        '(builtin exec -a agy codex)',
+        'command -v agy >/dev/null && codex',
+        'agy server status >/dev/null || codex',
+        'agy() { echo unavailable; }; codex',
+        'launch() { agy --server; }; codex',
+        'if false; then launch() { agy --server; }; fi; codex',
+        'case local in local) echo ready ;; agy) echo unavailable ;; esac; codex',
+      ])('delivers messages to Codex when %s mentions agy', async (command) => {
+        writeProgram(home, 'agy', 'exit 1');
+        writeProgram(home, 'codex', `exec ${fakeAgentCommand} "$@"`);
+        await restartDaemon(undefined, {
+          env: {
+            ...daemonEnv(),
+            SHELL: command.includes('builtin ') ? '/bin/bash' : '/bin/sh',
+            PATH: home + delimiter + process.env.PATH,
+          },
+        });
+        await setConfig({ agents: { codex: { command, resume: null } } });
+        const { id } = await daemon.sessions.create({ cwd: repo, agent: 'codex' });
+        await expectParentMessage(id);
+        await daemon.sessions.refreshAutoFixTargets([id]);
+        expect(daemon.sessions.canAutoFix(id)).toBe(true);
+      });
+
+      const failServerStart = ({ holdStderr = false, exitCode = 1 } = {}) => {
+        const windows = process.platform === 'win32';
+        const launcher = join(home, windows ? 'agy.cmd' : 'agy');
+        const original = readFileSync(launcher);
+        writeFileSync(
+          join(home, 'fail-start.cjs'),
+          `
+          const { spawn } = require('node:child_process');
+          if (process.argv[3] === 'status') {
+            console.log('Status: inactive');
+          } else if (process.argv[3] === 'start') {
+            if (${holdStderr}) {
+              const release = "setTimeout(() => require('node:fs').writeFileSync('released', ''), 1500)";
+              spawn(process.execPath, ['-e', release], {
+                cwd: __dirname, detached: true, stdio: ['ignore', 'ignore', 'inherit']
+              }).unref();
+            }
+            console.error('could not bind');
+            process.exitCode = ${exitCode};
+          } else process.exitCode = 2;
+          `,
+        );
+        writeFileSync(
+          launcher,
+          windows
+            ? `@"${process.execPath}" "%~dp0fail-start.cjs" %*\r\n`
+            : '#!/bin/sh\nexec node "$HOME/fail-start.cjs" "$@"\n',
+        );
+        return () => writeFileSync(launcher, original);
+      };
+
+      it.each([0, 1])(
+        'reports a failed start while a helper holds stderr open (exit %i)',
+        async (exitCode) => {
+          await useGemini();
+          failServerStart({ holdStderr: true, exitCode });
+          const start = daemon.sessions.create({ cwd: repo });
+          await expect(start).rejects.toThrow('could not bind');
+          await expect(start).rejects.toMatchObject({ code: 'gemini_server_failed' });
+          const released = () => existsSync(join(home, 'released'));
+          const hadToWait = released();
+          await waitFor(released);
+          expect(hadToWait).toBe(false);
+        },
+      );
+
+      it('reports server failure before creating a worktree and permits retry', async () => {
+        await useGemini();
+        await setConfig({
+          worktrees: {
+            ...(await client.request('config.get', {})).worktrees,
+            startSessionsInWorktree: true,
+          },
+        });
+        const restore = failServerStart();
+        const start = client.request('sessions.create', { cwd: repo });
+        await expect(start).rejects.toThrow('could not bind');
+        await expect(start).rejects.toMatchObject({ code: 'gemini_server_failed' });
+        expect(daemon.sessions.list()).toHaveLength(0);
+        expect(readdirSync(home).filter((name) => name.startsWith('repo-'))).toEqual([]);
+        restore();
+        const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+        expect(cwd).not.toBe(repo);
+        expect(await launchArgs(id)).toEqual(['--server']);
+      });
+
+      it.each(['Mode: remote\nVersion: 1.6.3', 'Mode: local\nVersion: 0.1.0', ''])(
+        'leaves an incompatible running server alone (%s)',
+        async (mode) => {
+          await useGemini();
+          writeFileSync(join(home, 'status'), 'Status: running\n' + mode + '\nAuth: ok\n');
+          await expect(daemon.sessions.create({ cwd: repo })).rejects.toMatchObject({
+            code: 'gemini_server_failed',
+          });
+          expect(existsSync(join(home, 'starts'))).toBe(false);
+          expect(existsSync(join(home, 'unexpected'))).toBe(false);
+        },
+      );
+
+      it.each([
+        ['gemini', 'agy  --server'],
+        ['gemini', 'NO_COLOR=1 agy --server'],
+        ['work', 'agy --server'],
+        ['work', 'NO_COLOR=1 agy --server'],
+      ])(
+        'protects the Gemini worktree for profile %s running %s without a confirmed conversation',
+        async (agent, command) => {
+          await useGeminiWorktree();
+          await setConfig({ agents: { [agent]: { command, resume: null } }, defaultAgent: agent });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent });
+          expect(cwd).not.toBe(repo);
+          await launchArgs(id);
+          await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+          await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it.runIf(process.platform === 'linux').each([
+        ['gemini', 'stop', 'exec agy --server'],
+        ['gemini', 'archive', 'agy --server\nexit 0'],
+        ['gemini', 'restart', 'agy --server\nexit 0'],
+        ['work', 'stop', 'exec agy --server'],
+        ['work', 'archive', 'agy --server\nexit 0'],
+        ['work', 'restart', 'agy --server\nexit 0'],
+      ])(
+        'protects the worktree for profile %s when a wrapper starts agy before %s',
+        async (profile, first, script) => {
+          await useGeminiWorktree();
+          writeProgram(home, 'agy', 'echo indirect-ready\nread -r line');
+          writeProgram(home, 'start-custom', script);
+          await setConfig({ agents: { [profile]: { command: 'start-custom', resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent: profile });
+          expect(cwd).not.toBe(repo);
+          const [agent] = daemon.sessions.terminals(id);
+          await waitFor(() => daemon.host.buffer(agent!.id).includes('indirect-ready'));
+          if (first === 'stop')
+            await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
+          if (first === 'archive')
+            await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it.runIf(process.platform === 'linux').each(['message', 'auto-fix', 'startup', 'shutdown'])(
+        'keeps a wrapped Gemini worktree after the client exits following a %s check',
+        async (source) => {
+          await useGeminiWorktree();
+          writeProgram(home, 'agy', 'echo indirect-ready\nread -r line');
+          writeProgram(home, 'start-custom', 'exec agy --server');
+          await setConfig({ agents: { work: { command: 'start-custom', resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent: 'work' });
+          const [agent] = daemon.sessions.terminals(id);
+          await waitFor(() => daemon.host.buffer(agent!.id).includes('indirect-ready'));
+          if (source === 'message') {
+            await daemon.sessions.refreshAgents();
+            expect(
+              await daemon.sessions.deliverToAgent(id, 'Check the logs', {
+                label: { from: 'session', purpose: 'a message between sessions' },
+              }),
+            ).toBe(false);
+          } else if (source === 'auto-fix') {
+            await daemon.sessions.refreshAutoFixTargets([id]);
+            expect(daemon.sessions.canAutoFix(id)).toBe(false);
+          } else if (source === 'shutdown') {
+            vi.spyOn(daemon.host, 'foreground').mockReturnValueOnce('sh');
+            const checking = daemon.sessions.expireStarts(Date.now());
+            daemon.sessions.beginStop();
+            await checking;
+          } else await daemon.sessions.expireStarts(Date.now());
+          daemon.host.write(agent!.id, 'quit\r');
+          await waitFor(() => !daemon.sessions.agentRunning(id));
+          if (source === 'message') {
+            daemon.host.write(agent!.id, 'cat\r');
+            await waitFor(() => daemon.sessions.agentRunning(id));
+            expect(await daemon.sessions.sendPrompt(id, 'Private draft', true)).toBe(false);
+          }
+          if (source === 'auto-fix' || source === 'shutdown') await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it.runIf(process.platform === 'linux')(
+        'remembers a wrapped Gemini client that starts after an agy server check',
+        async () => {
+          await useGeminiWorktree();
+          writeProgram(home, 'agy', '[ "$1" = server ] && exit 0\necho ready\nread -r line');
+          writeProgram(home, 'start-custom', 'exec agy --server');
+          const command = 'agy server status && start-custom';
+          await setConfig({ agents: { work: { command, resume: null } } });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo, agent: 'work' });
+          const agent = daemon.sessions.agentTerminal(id)!;
+          await waitFor(() => daemon.host.buffer(agent.id).includes('ready'));
+          await daemon.sessions.refreshAutoFixTargets([id]);
+          expect(daemon.sessions.canAutoFix(id)).toBe(false);
+          daemon.host.write(agent.id, 'quit\r');
+          await waitFor(() => !daemon.sessions.agentRunning(id));
+          expect(daemon.sessions.isGeminiSession(daemon.sessions.get(id))).toBe(true);
+          await restartDaemon();
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it.each([
+        ['work', 'agy'],
+        ['gemini', 'agy'],
+        ['work', 'NO_COLOR=1 agy'],
+      ])(
+        'archives a custom worktree when %s only checks the server with %s',
+        async (agent, check) => {
+          await useGeminiWorktree();
+          const command = check + ' server status >/dev/null; ' + fakeAgentCommand;
+          writeFileSync(join(home, 'hold'), '');
+          await setConfig({ agents: { [agent]: { command, resume: null } }, defaultAgent: agent });
+          const { id, cwd } = await daemon.sessions.create({ cwd: repo });
+          expect(cwd).not.toBe(repo);
+          await waitFor(() => existsSync(join(home, 'checking')));
+          try {
+            await daemon.sessions.expireStarts(Date.now());
+            await daemon.sessions.refreshAutoFixTargets([id]);
+          } finally {
+            rmSync(join(home, 'hold'));
+          }
+          await launchArgs(id);
+          await daemon.sessions.archive(id, 'archive');
+          expect(existsSync(cwd)).toBe(false);
+        },
+      );
+
+      const resumeClaudeInShell = (id: string) =>
+        client.request(
+          'hooks.event',
+          hookEvent(
+            'SessionStart',
+            {
+              source: 'resume',
+              session_id: 'claude-id',
+              transcript_path: join(home, 'claude.jsonl'),
+            },
+            {
+              sessionEnv: id,
+              ancestors: [900, 12345678, daemon.sessions.agentShellPid(id)!],
+              ancestorNames: ['sh', 'claude', 'bash'],
+            },
+          ),
+        );
+
+      it('keeps Claude in the retained shell from claiming an unidentified Gemini session', async () => {
+        await useGemini();
+        writeFileSync(join(home, 'attach-fail'), '');
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+        await resumeClaudeInShell(id);
+        expect(daemon.sessions.get(id)).toMatchObject({
+          needsReopen: true,
+          agentSessionId: null,
+          transcriptPath: null,
+        });
+        await expect(daemon.sessions.reopen(id)).rejects.toThrow(/conversation ID/);
+      });
+
+      it('keeps the original shell available after a normal Gemini exit', async () => {
+        await useGemini();
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        expect(await launchArgs(id)).toEqual(['--server']);
+        const [agent] = daemon.sessions.terminals(id);
+        daemon.host.write(agent!.id, 'quit\r');
+        await waitFor(() => !daemon.sessions.agentProcessRunning(id));
+        daemon.host.write(agent!.id, "echo 'shell-'ready\r");
+        await waitFor(() => daemon.host.buffer(agent!.id).includes('shell-ready'));
+        expect(daemon.sessions.terminals(id)[0]?.geminiFailed).toBeFalsy();
+        await waitFor(() => daemon.sessions.get(id).needsReopen);
+        expect(daemon.sessions.list().find((session) => session.id === id)).toMatchObject({
+          state: 'idle',
+          geminiUnconfirmed: true,
+        });
+      });
+
+      it('closes Gemini exit watchers before killing terminals and ignores a late exit', async ({
+        onTestFinished,
+      }) => {
+        await useGemini();
+        const watch = vi.spyOn(geminiExit, 'watchGeminiExit');
+        onTestFinished(() => watch.mockRestore());
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await launchArgs(id);
+        const [dir, terminalId, lateExit] = watch.mock.calls[0]!;
+        const marker = join(dir, terminalId + '.agy');
+        expect(existsSync(marker)).toBe(true);
+
+        const killAll = daemon.host.killAll.bind(daemon.host);
+        let markerAtKill: boolean | undefined;
+        vi.spyOn(daemon.host, 'killAll').mockImplementation(() => {
+          markerAtKill = existsSync(marker);
+          return killAll();
+        });
+        client.close();
+        await daemon.stop();
+        expect.soft(markerAtKill).toBe(false);
+        expect(lateExit).not.toThrow();
+      });
+
+      const failedGeminiReconnect = async () => {
+        await useGemini('gemini-pro');
+        const { id } = await daemon.sessions.create({ cwd: repo, prompt: 'Check the import.' });
+        await launchArgs(id);
+        await reportIdle(id, 0, null);
+        await daemon.sessions.stop(id);
+        const fail = join(home, 'attach-fail');
+        writeFileSync(fail, '');
+        await daemon.sessions.reopen(id);
+        const agent = daemon.sessions.agentTerminal(id)!;
+        await waitFor(() => daemon.host.buffer(agent.id).includes('connection refused'));
+        await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+        await waitFor(() => !daemon.sessions.agentProcessRunning(id));
+        expect(daemon.host.isAlive(agent.id)).toBe(true);
+        rmSync(fail);
+        return { id, agent };
+      };
+
+      it('allows Retry with the saved Gemini ID without replaying the prompt', async () => {
+        const { id } = await failedGeminiReconnect();
+        await resumeClaudeInShell(id);
+        await client.request('sessions.reopen', { sessionId: id });
+        expect(await launchArgs(id)).toEqual([
+          '--server',
+          '--conversation',
+          'original',
+          '--model',
+          'gemini-pro',
+        ]);
+        expect(daemon.sessions.terminals(id)[0]?.geminiFailed).toBeFalsy();
+      });
+
+      it('keeps a job started in the shell during the Retry server check', async () => {
+        const { id, agent } = await failedGeminiReconnect();
+        const hold = join(home, 'hold');
+        writeFileSync(hold, '');
+        const retry = daemon.sessions.reopen(id);
+        try {
+          await waitFor(() => existsSync(join(home, 'checking')));
+          daemon.host.write(agent.id, fakeAgentCommand + '\r');
+          await launchArgs(id);
+        } finally {
+          rmSync(hold);
+        }
+        const busy = {
+          code: 'invalid',
+          message: 'Finish the running command before retrying Gemini.',
+        };
+        await expect(retry).rejects.toMatchObject(busy);
+        await expect(daemon.sessions.reopen(id)).rejects.toMatchObject(busy);
+        expect(daemon.host.isAlive(agent.id)).toBe(true);
+        expect(daemon.sessions.agentProcessRunning(id)).toBe(true);
+      });
+
+      it('refuses to attach when the server rejects the client', async () => {
+        await useGemini();
+        writeFileSync(
+          join(home, 'status'),
+          'Status: running\nMode: local\nVersion: 1.6.3\nAuth: failed\n',
+        );
+        await expect(daemon.sessions.create({ cwd: repo })).rejects.toMatchObject({
+          code: 'gemini_server_failed',
+        });
+        expect(existsSync(join(home, 'starts'))).toBe(false);
+      });
+
+      it('refuses an untrusted review before starting a server', async () => {
+        await useGemini();
+        await expect(
+          daemon.sessions.create({ cwd: repo }, 'owner', { untrustedCode: true }),
+        ).rejects.toMatchObject({ code: 'invalid' });
+        expect(existsSync(join(home, 'starts'))).toBe(false);
+      });
+
+      it('leaves legacy trust files and custom Gemini commands alone', async () => {
+        const file = join(home, 'trustedFolders.json');
+        const original = JSON.stringify({ [repo]: 'TRUST_FOLDER' });
+        writeFileSync(file, original);
+        vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', file);
+        try {
+          await useGemini();
+          await setConfig({
+            agents: { gemini: { command: fakeAgentCommand, resume: null } },
+            worktrees: {
+              ...(await client.request('config.get', {})).worktrees,
+              startSessionsInWorktree: true,
+            },
+          });
+          const session = await daemon.sessions.create({ cwd: repo });
+          expect(session.cwd).not.toBe(repo);
+          expect(await agentArgs(session.id)).toContain('args: []');
+          expect(readFileSync(file, 'utf8')).toBe(original);
+          expect(existsSync(join(home, 'starts'))).toBe(false);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      });
+    });
+
     it('keeps one scrollback flag from the Codex model on start and resume', async () => {
       const command = `${fakeCodex(home)} ${fakeAgent}`;
       await setConfig({
@@ -737,6 +1675,22 @@ describe('starting agents and typing to them', () => {
 
     await daemon.sessions.stop(session.id);
     expect(await send('run the review loop', true)).toBe(false);
+  });
+
+  it('waits for a draft started during the foreground job check before typing a message', async () => {
+    const { session, terminal } = await startSession();
+    await daemon.sessions.refreshAgents();
+    const sent = daemon.sessions.deliverToAgent(session.id, 'queued comment', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    daemon.sessions.ownerTypes(terminal.id, 'draft');
+    await waitFor(() =>
+      daemon.store.activityOf([session.id]).some((entry) => entry.text.includes('draft: test')),
+    );
+    expect(daemon.host.buffer(terminal.id)).not.toContain('queued comment');
+    daemon.sessions.ownerTypes(terminal.id, '\r');
+    expect(await sent).toBe(true);
+    await waitFor(() => daemon.host.buffer(terminal.id).includes('got: queued comment'));
   });
 
   it('answers a saved prompt only after the message queued before it and the prompt are typed', async () => {

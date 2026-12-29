@@ -3,6 +3,31 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { foregroundGroupsFromPs } from './process-group.ts';
+import { TerminalHost } from './terminal-host.ts';
+
+it.skipIf(process.platform === 'win32')(
+  'reads the live foreground group before a write even with stale batch data',
+  async () => {
+    const host = new TerminalHost({ readForegroundGroups: async () => new Map() });
+    try {
+      host.spawn({
+        id: 'shell',
+        shell: '/bin/sh',
+        args: ['-c', 'echo ready; read line'],
+        cwd: tmpdir(),
+        env: {},
+      });
+      await host.waitForOutput('shell', 2000);
+      await host.refreshForeground();
+      const pid = host.pid('shell');
+      expect(pid).not.toBeNull();
+      expect(host.foregroundGroup('shell')).toBeNull();
+      expect(host.foregroundGroup('shell', true)).toBe(pid);
+    } finally {
+      await host.killAll();
+    }
+  },
+);
 
 describe.skipIf(process.platform === 'win32')('foregroundGroupsFromPs', () => {
   afterEach(() => void vi.unstubAllEnvs());
