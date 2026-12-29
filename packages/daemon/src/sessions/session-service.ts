@@ -2005,6 +2005,7 @@ export class SessionService {
     // An editor can start and end its reservation while the process scan runs, and the
     // scan can miss the editor, so a reservation at either moment counts.
     const reservedBefore = reserved();
+    const checkout = siblingCheckoutIdentity(folder, [folder]);
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
     if (this.startsClosed) return;
@@ -2037,6 +2038,12 @@ export class SessionService {
       sessionUses || reservedUses || processUses || folders === null,
       cancelled,
       () => {
+        if (
+          gemini.connected &&
+          (checkout?.checkouts[0]?.owner !== sessionId ||
+            !isDeepStrictEqual(checkout, siblingCheckoutIdentity(folder, [folder])))
+        )
+          return false;
         sessionUses = gemini.inUse() || otherSessionUses();
         return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
       },

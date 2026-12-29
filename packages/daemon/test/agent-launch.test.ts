@@ -1166,6 +1166,25 @@ describe('starting agents and typing to them', () => {
         expect(readFileSync(join(cwd, 'ignored'), 'utf8')).toBe('keep');
       });
 
+      it('keeps a replacement at the same path and branch as an archived Gemini worktree', async () => {
+        const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+        onTestFinished(() => {
+          scan.mockRestore();
+        });
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        const branch = (await git(cwd, ['branch', '--show-current'])).trim();
+        scan.mockImplementationOnce(async () => {
+          await git(repo, ['worktree', 'remove', cwd]);
+          await git(repo, ['worktree', 'add', '-q', cwd, branch]);
+          writeFileSync(join(repo, '.git', 'info', 'exclude'), '.env\n');
+          writeFileSync(join(cwd, '.env'), 'keep');
+          return [];
+        });
+        await daemon.sessions.archive(id, 'archive');
+        expect(readFileSync(join(cwd, '.env'), 'utf8')).toBe('keep');
+      });
+
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
         const { id, cwd, status } = await geminiWorktree();
         await status(0);
