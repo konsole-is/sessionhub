@@ -1951,8 +1951,13 @@ export class SessionService {
   }
 
   isWorktreeReserved(folder: string) {
-    return [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
-      isWithin(folder, dir),
+    return (
+      [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
+        isWithin(folder, dir),
+      ) ||
+      [...this.startingSiblings.values()].some(({ worktrees }) =>
+        worktrees.some(({ path }) => isWithin(folder, path)),
+      )
     );
   }
 

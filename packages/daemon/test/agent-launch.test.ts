@@ -457,12 +457,12 @@ describe('starting agents and typing to them', () => {
               printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n' > "$HOME/status"
               if test -f "$HOME/race"; then exit 1; fi ;;
             models) printf 'gemini-pro\\tPro\\n' ;;
-            "--server --conversation original --settings "*)
+            "--server --conversation original --settings "*|"--server --conversation second --settings "*)
               if test -n "$SESSIONHUB_SESSION"; then exec ${fakeAgentCommand} "$@"; fi
               test "$#" = 5 && test -f "$HOME/conversation" || exit 1
               exec node -e '
                 const fs = require("node:fs");
-                const file = process.env.HOME + "/conversation";
+                const file = process.env.HOME + "/conversation" + (process.argv[2] === "second" ? ".second" : "");
                 const input = fs.readFileSync(file);
                 if (fs.existsSync(file + ".next")) fs.renameSync(file + ".next", file);
                 process.stdin.setRawMode?.(true);
@@ -473,7 +473,7 @@ describe('starting agents and typing to them', () => {
                 const send = input => require("node:child_process").execSync(command, { input });
                 send(JSON.stringify({ conversation_id: "", agent_state: "initializing" }));
                 send(input);
-              ' "$5" ;;
+              ' "$5" "$3" ;;
             *--server*)
               if test -f "$HOME/attach-fail"; then echo 'connection refused' >&2; exit 1; fi
               exec ${fakeAgentCommand} "$@" ;;
@@ -529,11 +529,16 @@ describe('starting agents and typing to them', () => {
         });
       };
 
-      const reportIdle = (id: string, taskCount: number, transcriptPath: string | null) =>
+      const reportIdle = (
+        id: string,
+        taskCount: number,
+        transcriptPath: string | null,
+        conversationId = 'original',
+      ) =>
         client.request('gemini.status', {
           sessionId: id,
           launchId: daemon.sessions.agentTerminal(id)!.id,
-          conversationId: 'original',
+          conversationId,
           agentState: 'idle',
           taskCount,
           toolConfirmationPending: false,
@@ -1104,6 +1109,41 @@ describe('starting agents and typing to them', () => {
         } finally {
           closing.mockRestore();
         }
+      });
+
+      it('keeps an archived Gemini worktree while an independent session starts there', async () => {
+        const { path, list, remove } = await archivedWorktree();
+        conversation();
+        const caller = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+        const sibling = await daemon.sessions.create({ cwd: path, agent: 'fake' }, 'agent', {
+          siblingOf: caller.id,
+          beforeLaunch: async () => {
+            await expect(remove()).rejects.toThrow(/in use/);
+            expect(await list()).toMatchObject([{ state: 'in_use' }]);
+          },
+        });
+        expect(sibling.cwd).toBe(path);
+        expect(existsSync(path)).toBe(true);
+      });
+
+      it('releases an archived Gemini worktree only when both conversations are idle', async () => {
+        const { path, list, remove } = await archivedWorktree();
+        const other = await daemon.sessions.create({ cwd: path, agent: 'gemini' });
+        await launchArgs(other.id);
+        const transcriptPath = join(home, 'second.jsonl');
+        await reportIdle(other.id, 0, transcriptPath, 'second');
+        await daemon.sessions.archive(other.id, 'archive');
+        const second = { conversation_id: 'second', transcript_path: transcriptPath };
+        conversation();
+        conversation({ ...second, tool_confirmation_pending: true }, '.second');
+        expect(await list()).toMatchObject([{ state: 'in_use' }]);
+        await expect(remove()).rejects.toThrow(/Antigravity/);
+        conversation(second, '.second');
+        conversation({ task_count: 1 });
+        expect(await list()).toMatchObject([{ state: 'in_use' }]);
+        conversation();
+        await remove();
+        expect(existsSync(path)).toBe(false);
       });
 
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
