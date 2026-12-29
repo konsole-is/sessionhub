@@ -1655,6 +1655,24 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('does not pin an unreadable version check just before the real client starts', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'codex --version && codex';
+    const rows = (pid: number) => [
+      { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+      { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'codex' },
+    ];
+    readProcesses.mockResolvedValueOnce(rows(2_147_483_647));
+    sessionService['uncheckedLaunches'].add('term-A');
+    await sessionService.expireStarts(Date.now());
+    host.group = process.pid;
+    readProcesses.mockResolvedValue(rows(process.pid));
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
   it.skipIf(process.platform === 'win32').each(['direct', 'shell', 'custom'])(
     'does not pin a version check with the same name as the client (%s)',
     async (kind) => {
@@ -1697,10 +1715,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         child.stdin.end();
         await once(child, 'exit');
       }
-      host.group = 20;
+      host.group = process.pid;
       readProcesses.mockResolvedValue([
-        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
-        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name },
+        { pid: 10, ppid: 1, pgid: 10, tpgid: process.pid, name: 'sh' },
+        { pid: process.pid, ppid: 10, pgid: process.pid, tpgid: process.pid, name },
       ]);
       expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
       expect(host.written).toEqual([['term-A', 'Next task']]);
@@ -1813,8 +1831,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     reopen('A');
     runWrapper('A', 'codex');
     sessionService.launchOf('A')!.command = command;
-    const rows = await readProcesses();
-    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+    host.group = process.pid;
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: process.pid, name: 'sh' },
+      { pid: process.pid, ppid: 10, pgid: process.pid, tpgid: process.pid, name: 'codex' },
+    ]);
     await sessionService.refreshAutoFixTargets(['A']);
     expect(sessionService.canAutoFix('A')).toBe(true);
     expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);

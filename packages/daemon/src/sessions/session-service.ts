@@ -349,9 +349,8 @@ function otherProfileCommand(
   const target = targets[0];
   const live = names.flatMap((name) => (name ? [programName(name)] : []));
   if (live.some((name) => target !== name && targets.includes(name))) return true;
-  if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
-  if (live.some((name) => programs.includes(name))) return true;
   if (
+    (!target || !live.includes(target) || checks.has(target)) &&
     live.some((name) => checks.has(name)) &&
     (!job ||
       [...job.members.values()].some(
@@ -359,6 +358,8 @@ function otherProfileCommand(
       ))
   )
     return true;
+  if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
+  if (live.some((name) => programs.includes(name))) return true;
   if (live.length === 1 && shellProgram.test(live[0]!)) return true;
   if (
     targets.length > 1 &&
