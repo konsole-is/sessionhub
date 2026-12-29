@@ -698,6 +698,38 @@ describe('an update for the author', manyGitCommands, () => {
     expect((await view()).update).toMatchObject({ suggested: true });
   });
 
+  it('stands out after a push only when the author handled one more concern', async () => {
+    const hello = comment('IC_a', world.author, 'I look at it.');
+    const all = [
+      ...threads,
+      thread('T_3', [comment('q3', 'owner', 'Name it.')]),
+      thread('T_4', [comment('q4', 'owner', 'Move it.')]),
+    ];
+    const waits = (id: string) => decide(id, { decision: 'waiting', note: 'Not yet.' });
+    const asks = decide('T_3', {
+      decision: 'ask_owner',
+      note: 'Is this name fine?',
+      fix: { path: 'changed.txt', line: 2 },
+    });
+    const pushed = async (text: string) => {
+      const headRefOid = world.push({ 'other.txt': text });
+      await poll(all, { ...onHost(hello), headRefOid });
+    };
+    await poll(all);
+    await poll(all, onHost(hello));
+    await assess({ concerns: [waits('T_2'), asks, waits('T_4')] });
+    expect((await view()).update).toMatchObject({ suggested: true });
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' }, { id: 'T_4', missing: 'The move.' });
+    await post();
+    await pushed('more\n');
+    await assess({ concerns: [decide('T_1'), waits('T_2'), asks, waits('T_4')] });
+    expect((await view()).update).toMatchObject({ suggested: false });
+    await pushed('even more\n');
+    await assess({ concerns: [decide('T_1'), decide('T_2'), asks, waits('T_4')] });
+    expect((await view()).update).toMatchObject({ suggested: true });
+  });
+
   it('does not stand out when the author answered the rest on the pull request', async () => {
     await poll(threads, onHost(comment('IC_a', world.author, 'The test follows tomorrow.')));
     const waits = { decision: 'waiting' as const, note: 'It follows.', answers: ['IC_a'] };

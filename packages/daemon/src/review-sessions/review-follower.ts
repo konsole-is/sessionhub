@@ -32,6 +32,7 @@ import {
   keyedComment,
   laterAnswers,
   NO_ANSWER,
+  progressAtOf,
   sameState,
   type Following,
   type Heard,
@@ -396,7 +397,10 @@ export class ReviewFollower {
       for (const { id } of decided) if (concerns[id]!.answers) answered.add(id);
       // Someone can delete an answer after the message.
       for (const id of heard.answered ?? []) answered.add(id);
-      for (const { id } of decided) concerns[id] = { ...concerns[id]!, answered: answered.has(id) };
+      for (const { id } of decided) {
+        const found = { ...concerns[id]!, answered: answered.has(id) };
+        concerns[id] = { ...found, progressAt: progressAtOf(following.concerns[id], found) };
+      }
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
       const assessed = new Set(covered.map(keyedComment));
       store.updateReview(sessionId, {

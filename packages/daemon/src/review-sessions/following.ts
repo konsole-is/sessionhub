@@ -84,6 +84,21 @@ export interface ConcernAssessment extends ThreadState {
   /** `Following.code` then. */
   code: string;
   at: number;
+  /** When the agent first found the last thing that the author did about it. */
+  progressAt?: number;
+}
+
+/** The `progressAt` of `found`, which comes after the assessment `before`. */
+export function progressAtOf(
+  before: ConcernAssessment | undefined,
+  found: ConcernAssessment,
+): number {
+  const isNew =
+    !before ||
+    (found.decision === 'settled' && before.decision !== 'settled') ||
+    (found.fix !== undefined && !before.fix) ||
+    (found.answered === true && !before.answered);
+  return isNew ? found.at : (before.progressAt ?? before.at);
 }
 
 /** What the agent said about the whole pull request, and the commits that it is about. */

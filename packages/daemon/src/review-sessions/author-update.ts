@@ -107,8 +107,11 @@ function isWorthIt(review: ReviewRecord, moment: Moment): boolean {
   const concerns = concernsOf(review, moment);
   const since = lastToldAt(review);
   // The agent can ask the owner about a concern before the author does anything.
-  const isHandled = ({ group, held, fix, assessedAt = 0 }: ReviewConcern) =>
-    (group !== 'waiting' || (held && fix)) && assessedAt > since;
+  const isHandled = ({ id, group, held, fix, assessedAt = 0 }: ReviewConcern) => {
+    // Each push makes the agent assess again, also what the author handled long ago.
+    const at = Math.min(assessedAt, review.following.concerns[id]?.progressAt ?? assessedAt);
+    return (group !== 'waiting' || (held && fix)) && at > since;
+  };
   return concerns.some(isHandled) && untouched(review, moment).length > 0;
 }
 
