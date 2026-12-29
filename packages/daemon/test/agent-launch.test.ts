@@ -1,3 +1,5 @@
+import { spawn as spawnProcess } from 'node:child_process';
+import { once } from 'node:events';
 import {
   chmodSync,
   existsSync,
@@ -463,7 +465,10 @@ describe('starting agents and typing to them', () => {
                 process.stdin.setRawMode?.(true);
                 process.stdin.on("data", () => fs.writeFileSync(file + ".input", ""));
                 console.log("esc to cancel");
-                require("node:child_process").execSync(JSON.parse(process.argv[1]).statusLine.command, { input });
+                const { command } = JSON.parse(process.argv[1]).statusLine;
+                const send = input => require("node:child_process").execSync(command, { input });
+                send(JSON.stringify({ conversation_id: "", agent_state: "initializing" }));
+                send(input);
               ' "$5" ;;
             *--server*)
               if test -f "$HOME/attach-fail"; then echo 'connection refused' >&2; exit 1; fi
@@ -620,6 +625,7 @@ describe('starting agents and typing to them', () => {
 
       it.each([
         ['a fork', { conversation_id: 'fork' }],
+        ['a conflicting session ID', { session_id: 'other' }],
         ['a different transcript', { transcript_path: '/another.jsonl' }],
         ['a pending approval', { tool_confirmation_pending: true }],
         ['an unknown task count', { task_count: null }],
@@ -697,7 +703,15 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(join(home, 'conversation.input'))).toBe(false);
       });
 
-      it.each(['offline', 'running', 'archived', 'idle', 'verified after archive'])(
+      it.each([
+        'offline',
+        'running',
+        'archived',
+        'idle',
+        'verified after archive',
+        'parent first',
+        'new process',
+      ])(
         'removes a shared Gemini worktree only with fresh confirmation from the child (%s)',
         async (mode) => {
           await useGeminiWorktree();
@@ -713,6 +727,33 @@ describe('starting agents and typing to them', () => {
           expect(daemon.store.getSession(child.id)?.createdWorktree).toBeNull();
           await launchArgs(child.id);
           await reportIdle(child.id, 0, null);
+          if (mode === 'parent first') {
+            await daemon.sessions.archive(parent.id, 'keep');
+            expect(existsSync(parent.cwd)).toBe(true);
+            conversation();
+            await daemon.sessions.archive(child.id, 'archive');
+            expect(existsSync(parent.cwd)).toBe(false);
+            return;
+          }
+          if (mode === 'new process') {
+            await daemon.sessions.archive(child.id, 'archive');
+            conversation();
+            writeFileSync(join(home, 'hold'), '');
+            const archiving = daemon.sessions.archive(parent.id, 'archive');
+            await waitFor(() => existsSync(join(home, 'checking')));
+            const shell = spawnProcess(process.execPath, ['-e', 'process.stdin.resume()'], {
+              cwd: parent.cwd,
+            });
+            try {
+              await once(shell, 'spawn');
+              rmSync(join(home, 'hold'));
+              await archiving;
+              expect(existsSync(join(parent.cwd, '.git'))).toBe(true);
+            } finally {
+              shell.kill();
+            }
+            return;
+          }
           if (mode === 'idle' || mode === 'verified after archive') {
             if (mode === 'verified after archive')
               await daemon.sessions.archive(child.id, 'archive');

@@ -1521,8 +1521,8 @@ export class SessionService {
     );
   }
 
-  /** Only a fresh, unambiguous idle report can release an archived session's folders. */
-  async geminiUsesFolder(folder: string): Promise<boolean> {
+  /** Call the result just before removal to catch new claims since the idle check. */
+  async checkGeminiUse(folder: string): Promise<() => boolean> {
     const claims = () => {
       const sessions = this.store.listSessions();
       const archived = [];
@@ -1550,9 +1550,9 @@ export class SessionService {
       return archived;
     };
     const before = claims();
-    if (!before) return true;
-    if (!before.length) return false;
-    return !(await archivedGeminiIdle(before, this.env)) || !isDeepStrictEqual(before, claims());
+    if (!before || (before.length > 0 && !(await archivedGeminiIdle(before, this.env))))
+      return () => true;
+    return () => !isDeepStrictEqual(before, claims());
   }
 
   private detachGemini(id: string) {
@@ -1781,7 +1781,24 @@ export class SessionService {
       await this.unpinReview(id);
     }
     // A worktree can belong to several sessions. Wait for all stops before removing it.
-    for (const id of archived) await this.removeCreatedWorktree(id, archived, starting.get(id));
+    const owners = new Set(archived);
+    for (const id of archived) {
+      const session = this.get(id);
+      for (const parentId of this.store.ancestorsOf(id)) {
+        if (owners.has(parentId)) continue;
+        const parent = this.store.getSession(parentId);
+        const created = parent?.createdWorktree;
+        if (
+          parent?.state === 'archived' &&
+          created &&
+          (this.isGeminiSession(session) || this.isGeminiSession(parent)) &&
+          sessionUsesFolder(session, realPathOrSame(created.path)) &&
+          (await sessionMarkerFile(created.path))?.read() === parentId
+        )
+          owners.add(parentId);
+      }
+    }
+    for (const id of owners) await this.removeCreatedWorktree(id, archived, starting.get(id));
   }
 
   /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
@@ -1962,6 +1979,7 @@ export class SessionService {
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
     if (this.startsClosed) return;
+    const geminiUses = await this.checkGeminiUse(folder);
     const folders = await this.foldersAfterStop(folder);
     if (this.startsClosed) return;
     const otherSessionUses = () =>
@@ -1973,7 +1991,7 @@ export class SessionService {
             other.state !== 'archived' &&
             sessionUsesFolder(other, folder),
         );
-    let sessionUses = otherSessionUses();
+    let sessionUses = otherSessionUses() || geminiUses();
     const reservedUses = reservedBefore || reserved();
     const processUses =
       (folders?.some((dir) => isWithin(folder, dir)) ?? false) ||
@@ -1982,8 +2000,8 @@ export class SessionService {
       created,
       sessionUses || reservedUses || processUses || folders === null,
       cancelled,
-      async () => {
-        sessionUses = (await this.geminiUsesFolder(folder)) || otherSessionUses();
+      () => {
+        sessionUses = geminiUses() || otherSessionUses();
         return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
       },
     );
