@@ -312,7 +312,8 @@
   color: var(--text);
 }
 
-.bar {
+.bar,
+.retry {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -323,8 +324,22 @@
   font-size: var(--text-sm);
 }
 
-.bar > :last-child {
+.bar > :last-child,
+.retry > :last-child {
   margin-left: auto;
+}
+
+.retry {
+  height: auto;
+  padding-block: var(--space-2);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.retry [role='alert'] {
+  margin: 0;
+  max-height: 3lh;
+  overflow: auto;
 }
 
 /* The prompt button and the speech controls, at the right end of the agent terminal header. */

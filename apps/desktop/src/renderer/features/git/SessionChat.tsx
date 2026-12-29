@@ -1,5 +1,11 @@
 import { useRef, useState } from 'react';
-import { isAutoFixNote, type HostItem, type Message, type Thread } from '@sessionhub/protocol';
+import {
+  isAutoFixNote,
+  lastPublicMessage,
+  type HostItem,
+  type Message,
+  type Thread,
+} from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -110,9 +116,10 @@ export function SessionChat({
     latestDraft.current = next;
     setDraft(next);
   };
+  const lastPublic = thread && lastPublicMessage(thread);
   const waiting =
     messages.some((m) => m.privateReplyPending) ||
-    (messages.at(-1)?.author === 'you' && (discussion || !thread?.resolved));
+    (lastPublic?.author === 'you' && (discussion || !thread?.resolved));
   const canFix = entry.kind !== 'conflict' || item.pullRequest?.mergeable === 'conflicting';
   // The note of auto-fix shows on the entry, since the owner did not write it.
   const chat = messages.filter((message) => !isAutoFixNote(message));
@@ -146,7 +153,7 @@ export function SessionChat({
       entry,
       body,
       fix,
-      ...(fix ? { askedAt } : {}),
+      askedAt,
     });
   };
   // Another session than the one that replied last can owe the answer.

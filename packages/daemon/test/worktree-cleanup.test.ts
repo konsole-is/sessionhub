@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import * as gitCommands from '../src/git/git.ts';
 import * as childProcess from '../src/sessions/child-process.ts';
+import { isHeldOpen } from '../src/worktrees/folders-in-use.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
 import { slashed } from '../../../test/platform.ts';
@@ -106,6 +107,23 @@ describe('worktrees of archived sessions', () => {
       gitIn(repo, 'worktree', 'add', '-q', '--no-track', '-b', branch, path, 'main');
       return { path, branch, baseCommit: gitIn(repo, 'rev-parse', 'main'), baseRef: 'main' };
     };
+
+    it('keeps the checkout until Archive can identify a live terminal after a failed PID read', async () => {
+      const created = sessionWorktree('retry0aa');
+      const session = await daemon.sessions.create({ cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const terminal = daemon.sessions.agentTerminal(session.id)!;
+      const pid = vi.spyOn(daemon.host, 'pid').mockReturnValue(null);
+      try {
+        await expect(daemon.sessions.archive(session.id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(daemon.host.isAlive(terminal.id)).toBe(true);
+        expect(existsSync(join(created.path, '.git'))).toBe(true);
+      } finally {
+        pid.mockRestore();
+      }
+      await daemon.sessions.archive(session.id, 'archive');
+      expect(existsSync(created.path)).toBe(false);
+    });
 
     it('removes the unused worktree of the session and of its descendant, and logs it', async () => {
       const parentWorktree = sessionWorktree('parent0a');
@@ -633,6 +651,8 @@ describe('worktrees of archived sessions', () => {
           await expectBlocked(start, ready.held);
           expect(registered).not.toHaveBeenCalled();
           expect(existsSync(path)).toBe(false);
+          // The fake process scan finds no processes even while Windows holds the folder open.
+          await waitFor(() => !isHeldOpen(created.path));
         } finally {
           spy.mockRestore();
           release();
@@ -640,6 +660,7 @@ describe('worktrees of archived sessions', () => {
         await archived;
         if (kept) {
           expect((await start).cwd).toBe(path);
+          expect(readFileSync(join(created.path, 'draft.txt'), 'utf8')).toBe('draft\n');
           expect(registered).toHaveBeenCalled();
         } else {
           await expect(start).rejects.toMatchObject({ code: 'worktree_failed' });

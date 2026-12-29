@@ -1,6 +1,28 @@
 import { createRequire } from 'node:module';
 import type * as Koffi from 'koffi';
 
+export function windowsSearchPath(env: NodeJS.ProcessEnv): string {
+  const name = Object.keys(env)
+    .sort()
+    .find((each) => each.toUpperCase() === 'PATH');
+  return (name && env[name]) ?? '';
+}
+
+export function windowsPathEntries(path: string, separator = ';'): string[] {
+  const entries: string[] = [];
+  let quoted = false;
+  let dir = '';
+  for (const char of path) {
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && char === separator) {
+      entries.push(dir);
+      dir = '';
+    } else dir += char;
+  }
+  entries.push(quoted ? '' : dir);
+  return entries;
+}
+
 /** A process of the computer. `name` is the file name of its program, without `.exe`. */
 export interface WindowsProcess {
   pid: number;
@@ -357,15 +379,23 @@ function readParameters<T>(
   }
 }
 
-/** The current folder of the process `pid`, or null when this user cannot read it. */
-export function windowsProcessFolder(pid: number): string | null {
+function processString(pid: number, offset: bigint): string | null {
   return readParameters(pid, (memory, parameters) => {
-    // CurrentDirectory.DosPath: a length and an address.
-    const path = memory(parameters + 0x38n, 16);
-    const length = path?.readUInt16LE() ?? 0;
-    const text = length > 0 && path ? memory(path.readBigUInt64LE(8), length) : null;
+    const field = memory(parameters + offset, 16);
+    const length = field?.readUInt16LE() ?? 0;
+    const text = length > 0 && field ? memory(field.readBigUInt64LE(8), length) : null;
     return text?.toString('utf16le') ?? null;
   });
+}
+
+/** The current folder of the process `pid`, or null when this user cannot read it. */
+export function windowsProcessFolder(pid: number): string | null {
+  return processString(pid, 0x38n); // CurrentDirectory.DosPath
+}
+
+/** The original command line with quoting intact, or null when unreadable. */
+export function windowsProcessCommand(pid: number): string | null {
+  return processString(pid, 0x70n); // CommandLine
 }
 
 const MAX_ENVIRONMENT_BYTES = 16n * 1024n * 1024n;

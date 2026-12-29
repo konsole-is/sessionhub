@@ -106,6 +106,12 @@ export function removeShellState(stateFile: string): void {
  * its first prompt and when the file cannot be read.
  */
 export function readShellState(stateFile: string): 'busy' | 'idle' | null {
+  const job = readShellJob(stateFile);
+  return job === 'agent' ? 'busy' : job;
+}
+
+/** Only the original launch can report 'agent'. Null means the job is unknown. */
+export function readShellJob(stateFile: string): 'agent' | 'busy' | 'idle' | null {
   // Bash empties the file and then writes it, so a read between the two finds no word.
   for (let tries = 0; tries < 20; tries++) {
     let text: string;
@@ -114,7 +120,7 @@ export function readShellState(stateFile: string): 'busy' | 'idle' | null {
     } catch {
       return null;
     }
-    if (text === 'mcp') return 'busy';
+    if (text === 'mcp' || text === 'gemini' || text === 'agent') return 'agent';
     if (text === 'busy' || text === 'idle') return text;
   }
   return null;

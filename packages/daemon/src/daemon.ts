@@ -2,9 +2,17 @@ import { reviewRequest } from './agents/design-tools.ts';
 import { isUtf8 } from 'node:buffer';
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
-import { existsSync, readFileSync, unwatchFile, watchFile } from 'node:fs';
-import { readRegularFileAsync } from './fs/regular-file.ts';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readFileSync,
+  statSync,
+  unwatchFile,
+  watchFile,
+} from 'node:fs';
+import { readRegularFile, readRegularFileAsync } from './fs/regular-file.ts';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type {
   Config,
   HookAnswer,
@@ -20,8 +28,11 @@ import {
   type CliCommand,
   type Paths,
 } from '@sessionhub/protocol/node';
+import { windowsPathEntries, windowsSearchPath } from '@sessionhub/protocol/windows';
 import { closeOwnFolders } from './private-dir.ts';
 import {
+  agyCommand,
+  isAgyExecutableName,
   claudeCommand,
   configSchema,
   FEATURES,
@@ -32,7 +43,14 @@ import {
 import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
 import { DrawingStore } from './themes/drawings.ts';
 import { ThemeProposals } from './themes/theme-proposals.ts';
-import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import {
+  ClaudeAdapter,
+  collectTranscriptReplies,
+  cancelGeminiReply,
+  recoverGeminiReplies,
+} from './agents/claude-adapter.ts';
+import { geminiHome } from './agents/gemini-command.ts';
+import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
 import { listAgentModels } from './agents/agent-models.ts';
 import { HostedMcp } from './agents/hosted-mcp.ts';
@@ -41,7 +59,7 @@ import { resolveOverviewLinks } from './agents/phase-links.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
-import { expandHome, literalFolder, loadConfig, saveConfig } from './config.ts';
+import { expandHome, literalFolder, loadConfig, nativeShellPath, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { githubReady } from './hosts/github/github-ready.ts';
@@ -65,10 +83,17 @@ import {
   managedCodexHomes,
   uninstallCodex,
 } from './install/codex-install.ts';
+import { geminiAvailability, geminiSearchPath, geminiSetup } from './install/gemini-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
-import { Notifier, overviewChanged, reviewedChanged } from './notifier.ts';
+import {
+  changesChanged,
+  gitChanged,
+  Notifier,
+  overviewChanged,
+  reviewedChanged,
+} from './notifier.ts';
 import { readProcesses, type ProcessRow } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
@@ -129,6 +154,15 @@ export interface DaemonOptions {
   reminderTimeoutMs?: number;
 }
 
+function isExecutable(file: string) {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Builds every service of the daemon and serves them on the socket. */
 export class Daemon {
   readonly store: Store;
@@ -164,6 +198,7 @@ export class Daemon {
   private readonly paths: Paths;
   private readonly env: NodeJS.ProcessEnv;
   private readonly cliCommand: CliCommand;
+  private readonly geminiCallback: CliCommand;
   private readonly pollHosts: boolean;
   private readonly spoolDrainMs: number;
   private readonly reminderTimeoutMs: number;
@@ -177,6 +212,18 @@ export class Daemon {
   private startTimer: NodeJS.Timeout | null = null;
   private answerTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
+  private readonly pendingGeminiReplies = new Map<
+    string,
+    | {
+        version: string;
+        idle: boolean;
+        identity: string;
+        size: number;
+        tail: Buffer;
+        idleSize: number;
+      }
+    | undefined
+  >();
   private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
@@ -189,6 +236,15 @@ export class Daemon {
     this.paths = options.paths;
     this.env = options.env ?? process.env;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
+    this.geminiCallback = {
+      ...this.cliCommand,
+      env: {
+        ...this.cliCommand.env,
+        SESSIONHUB_RUNTIME_DIR: this.paths.runtimeDir,
+        SESSIONHUB_CONFIG_DIR: this.paths.configDir,
+        SESSIONHUB_STATE_DIR: this.paths.stateDir,
+      },
+    };
     this.pollHosts = options.pollHosts ?? true;
     this.spoolDrainMs = options.spoolDrainMs ?? SPOOL_DRAIN_MS;
     this.reminderTimeoutMs = options.reminderTimeoutMs ?? REMINDER_TIMEOUT_MS;
@@ -199,6 +255,10 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
+      confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
+      geminiCommentAccepted: (id) => this.recoverReplies(id),
+      hasReadItem: (key) => this.reviews.hasReadItem(key),
+      canRetryFeedback: (id, requests) => this.reviews.canRetryFeedback(id, requests),
       mcpUrl: () => this.hostedMcp.url,
       recordPermissionAnswer: (session, allow) =>
         this.claude.recordPermissionAnswer(session, allow),
@@ -208,11 +268,7 @@ export class Daemon {
       config,
       env: this.env,
       gitHooksDir,
-      seeMainCheckout: (session) =>
-        Promise.race([
-          this.checkoutWatch.see(session),
-          new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
-        ]),
+      seeMainCheckout: this.seeMainCheckout,
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
@@ -220,6 +276,7 @@ export class Daemon {
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
       shellStateDir: join(this.paths.runtimeDir, 'shells'),
       cliCommand: this.cliCommand,
+      geminiCallback: this.geminiCallback,
     });
     this.projects = new ProjectService({
       store: this.store,
@@ -244,7 +301,10 @@ export class Daemon {
       config,
       hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
-      getsCiResults: (id) => this.sessions.agentRunning(id) && this.sessions.tracksTurns(id),
+      getsCiResults: (id) =>
+        this.sessions.agentRunning(id) &&
+        this.sessions.tracksTurns(id) &&
+        (!this.sessions.gemini.ownsSession(id) || !!this.sessions.geminiDeliveryStatus(id)),
       // Without turn reports, nothing tells when the agent takes a message, so the owner must
       // see what waits.
       getsAutoFix: (id) =>
@@ -286,6 +346,7 @@ export class Daemon {
       hosts: options.hosts ?? (this.pollHosts ? hosts : null),
       env: this.env,
       pollPullRequests: (sessionId) => void this.reviews.poll(true, sessionId),
+      isGemini: (session) => this.sessions.isGeminiSession(session),
       dropDone: (sessionId) => void this.turns.dropDone(sessionId),
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
@@ -397,6 +458,7 @@ export class Daemon {
         return 'scanning';
       },
       isCodex: (agent) => this.sessions.isCodex(agent),
+      isGemini: (session) => this.sessions.isGeminiSession(session),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
       inboxOf: (session, event, hook) => {
         const launch = this.sessions.launchOf(session.id);
@@ -447,6 +509,12 @@ export class Daemon {
       this.server.broadcast('changed', event);
       if (this.stopping) return;
       if (event.topic === 'sessions' && this.prompts) this.alertPrompts();
+      if (
+        event.topic === 'git' &&
+        event.sessionId &&
+        this.sessions.gemini.ownsSession(event.sessionId)
+      )
+        this.sessions.geminiMessages.wake(event.sessionId);
       if (event.topic === 'reviews' && event.sessionId) {
         this.reviewSessions.reviewChanged(event.sessionId);
         void this.reviewApprover.run(event.sessionId);
@@ -476,8 +544,10 @@ export class Daemon {
     await this.drainSpool(true);
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
-      if (this.sessions.isCodexSession(session) && session.needsReopen)
+      if (!session.needsReopen) continue;
+      if (this.sessions.isCodexSession(session))
         collectTranscriptReplies(this.store, session, null, 'codex');
+      else if (session.agent === 'gemini') this.recoverReplies(session.id);
     }
     this.alertPrompts();
     this.resuming = this.sessions.resumeAfterStart(interrupted);
@@ -622,13 +692,23 @@ export class Daemon {
     const shown = this.shown([publicSession(session)])[0]!;
     return {
       session: shown,
-      canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
+      ...(session.agent === 'gemini' && {
+        pendingDelivery: this.sessions.geminiMessages.pending(sessionId),
+      }),
+      canAnswerPermission:
+        !session.outside &&
+        !this.sessions.isCodexSession(session) &&
+        !this.sessions.gemini.ownsSession(sessionId),
       status,
       lastMessage:
         !status && session.transcriptPath
           ? (lastAssistantMessage(
               session.transcriptPath,
-              this.sessions.isCodexSession(session) ? 'codex' : 'claude',
+              this.sessions.isCodexSession(session)
+                ? 'codex'
+                : this.sessions.gemini.ownsTranscript(session)
+                  ? 'gemini'
+                  : 'claude',
             )?.text ?? null)
           : null,
       children: this.shown(children.map(publicSession)),
@@ -665,6 +745,97 @@ export class Daemon {
     }
   }
 
+  private readonly seeMainCheckout = (session: SessionRecord, arrivedAt = performance.now()) => {
+    // The hook's deadline includes the time spent handling the event before this wait.
+    const left = Math.max(0, arrivedAt + FIRST_SNAPSHOT_WAIT_MS - performance.now());
+    // An edit that the agent makes before the first snapshot would not warn.
+    return Promise.race([
+      this.checkoutWatch.see(session),
+      new Promise<void>((done) => setTimeout(done, left).unref()),
+    ]);
+  };
+
+  private recoverReplies(id: string, trigger: 'connect' | 'status' | number = 'connect') {
+    const session = this.store.getSession(id);
+    if (session?.agent === 'gemini' && typeof trigger === 'number')
+      this.store.recordGeminiStop(id, trigger);
+    if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
+    const status = this.sessions.gemini.stopCheck(id)();
+    const idle =
+      status?.agentState === 'idle' &&
+      status.taskCount === 0 &&
+      !status.toolConfirmationPending &&
+      status.transcriptPath === session.transcriptPath;
+    let snapshot;
+    let maxBytes;
+    if (session.transcriptPath && typeof trigger !== 'number') {
+      const path = session.transcriptPath;
+      const previous = this.pendingGeminiReplies.get(id);
+      try {
+        const file = statSync(path, { bigint: true });
+        const identity = file.dev + '/' + file.ino;
+        const size = Number(file.size);
+        const version = [identity, size, file.mtimeNs, file.ctimeNs].join('/');
+        const tailAt = (endAt: number) =>
+          readRegularFile(path, 256, { followSymlinks: true, fromEnd: true, endAt })?.bytes;
+        let idleSize = 0;
+        if (trigger === 'status') {
+          if (previous?.version === version && previous.idle === idle) return;
+          if (!idle && !this.store.recoveredGeminiReplies(id).some((r) => !r.withdrawn)) return;
+          // The CLI waits 500 ms. Read new rows since the last check, revisiting busy rows at idle.
+          if (
+            previous &&
+            (previous.version === version ||
+              (identity === previous.identity &&
+                size > previous.size &&
+                previous.tail.at(-1) === 10 &&
+                tailAt(previous.size)?.equals(previous.tail)))
+          ) {
+            idleSize = previous.idleSize;
+            const window = Math.max(512_000, size - (idle ? idleSize : previous.size) + 1);
+            if (window < size) maxBytes = window;
+          }
+        }
+        const tail = tailAt(size);
+        if (tail)
+          snapshot = { version, idle, identity, size, tail, idleSize: idle ? size : idleSize };
+      } catch {
+        this.pendingGeminiReplies.set(id, undefined);
+        return;
+      }
+    }
+    const { saved, needsIdle, answeredPrivate } = recoverGeminiReplies(
+      this.store,
+      session,
+      idle && typeof trigger !== 'number',
+      this.sessions.geminiMessages.pendingCommentDeliveries(id),
+      typeof trigger === 'number' ? trigger : undefined,
+      maxBytes,
+    );
+    for (const threadId of answeredPrivate) this.threads.privateReplyRecovered(threadId);
+    if (needsIdle) this.pendingGeminiReplies.set(id, snapshot);
+    else this.pendingGeminiReplies.delete(id);
+    if (saved) {
+      changesChanged(this.notifier, this.store, id);
+      gitChanged(this.notifier, this.store, id);
+    }
+  }
+
+  private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
+    this.pendingStops.delete(id);
+    this.mcp.newTurn(id);
+    if (startedAt === 'canceled') this.turns.forget(id);
+    else void this.turns.start(id, startedAt);
+  };
+
+  private readonly cancelReply = (session: SessionRecord, at: number) => {
+    this.pendingGeminiReplies.set(session.id, undefined);
+    if (cancelGeminiReply(this.store, session, at)) {
+      changesChanged(this.notifier, this.store, session.id);
+      gitChanged(this.notifier, this.store, session.id);
+    }
+  };
+
   /**
    * Applies a hook event that came over the socket. At the end of a turn that left work
    * unreported or changed the main checkout, the answer asks Claude Code to keep the agent
@@ -676,6 +847,40 @@ export class Daemon {
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
     const event = parsed.data;
+    if (this.stopping && event.agent === 'gemini') return null;
+    const gemini =
+      event.agent === 'gemini'
+        ? await this.sessions.gemini.handle(
+            event,
+            this.turns,
+            this.resetGeminiTurn,
+            this.cancelReply,
+          )
+        : undefined;
+    if (event.agent === 'gemini') {
+      if (!gemini) return null;
+      const { session } = gemini;
+      if (event.event !== 'Stop') {
+        if (gemini.turn?.prompt?.at === event.at)
+          this.threads.promptStarted(session.id, gemini.turn.prompt.text);
+        await this.seeMainCheckout(session, arrivedAt);
+        if (!gemini.takeInstructions()) return null;
+        return injectGeminiInstructions(
+          this.sessions.launchInstructions(!!this.projects.projectOf(session.id), true),
+        );
+      }
+      if (gemini.lateStop) {
+        this.recoverReplies(session.id, event.at);
+        return null;
+      }
+      if (!gemini.turn) {
+        this.threads.turnEnded(session.id);
+        this.projects.discussionEnded(session.id);
+        this.reviewSessions.turnEnded(session.id, true);
+        this.checkoutWatch.turnEnded(session.id);
+        return null;
+      }
+    }
     if (event.event === 'SessionStart') await this.sessions.refreshAgents();
     const shell = this.missingShell(event);
     if (shell !== null) {
@@ -687,7 +892,7 @@ export class Daemon {
       )
         return null;
     }
-    const session = this.handleHook(event);
+    const session = gemini?.session ?? this.handleHook(event);
     // A done check of the turn before must not store its report in the new turn.
     if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
       this.pendingStops.delete(session.id);
@@ -705,14 +910,7 @@ export class Daemon {
         if (!current) return null;
       }
       const run = event.event === 'PostToolUse' ? agentRun() : undefined;
-      // The hook gives up at a fixed time after it sent the event. The work above counts too: on
-      // a slow disk, one write to the database can take longer than the whole wait.
-      const left = Math.max(0, arrivedAt + FIRST_SNAPSHOT_WAIT_MS - performance.now());
-      // An edit that the agent makes before the first snapshot would not warn.
-      await Promise.race([
-        this.checkoutWatch.see(session),
-        new Promise<null>((done) => setTimeout(done, left, null).unref()),
-      ]);
+      await this.seeMainCheckout(session, arrivedAt);
       if (event.agent === 'codex' && event.event === 'SessionStart') {
         const additionalContext = this.sessions.launchInstructions(
           !!this.projects.projectOf(session.id),
@@ -753,25 +951,46 @@ export class Daemon {
     const run = agentRun();
     this.pendingStops.set(session.id, event);
     try {
-      const again = event.payload.stop_hook_active === true;
+      const again = gemini
+        ? gemini.turn?.reminder !== undefined ||
+          event.payload.continuationActive === true ||
+          Number(event.payload.executionNum) > 0
+        : event.payload.stop_hook_active === true;
+      const skipReminder =
+        again || !this.config.remindToReport || gemini?.turn?.hooksSeen === false;
       const [warning, reminder] = await Promise.all([
         this.checkoutWatch.check(session, this.reminderTimeoutMs),
         Promise.race([
-          this.turns.end(session.id, again || !this.config.remindToReport),
+          this.turns.end(session.id, skipReminder),
           new Promise<null>((done) => setTimeout(done, this.reminderTimeoutMs, null).unref()),
         ]).catch(() => null),
       ]);
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (
         this.pendingStops.get(session.id) !== event ||
+        (gemini && this.sessions.gemini.activeTurn(session.id) !== gemini.turn) ||
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
-      )
+      ) {
+        if (
+          gemini &&
+          !this.stopping &&
+          this.store.getSession(session.id)?.agentSessionId === session.agentSessionId
+        )
+          this.recoverReplies(session.id, event.at);
         return null;
+      }
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
-      const ci = this.ciSender.take(session.id);
+      const ci = gemini ? null : this.ciSender.take(session.id);
       if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
-      if (!reminder && !warning && !ci) {
+      if (
+        (!reminder && !warning && !ci) ||
+        (gemini && (again || !this.sessions.geminiStatus(session.id)))
+      ) {
+        if (gemini) {
+          this.sessions.gemini.finish(session.id, this.turns, event.at);
+          this.recoverReplies(session.id, event.at);
+        }
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
@@ -787,15 +1006,15 @@ export class Daemon {
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
-        this.claude.recordBlockedStop(session.id, event.at);
+        if (gemini?.turn) gemini.turn.reminder = 'pending';
+        else this.claude.recordBlockedStop(session.id, event.at);
         if (turn?.id) this.toolTurns.set(session.id, { id: turn.id, tools: new Set() });
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
       }
       const reason = [warning, reminder, ci, redo].filter(Boolean).join('\n\n');
-      // The form that Claude Code reads from the output of a Stop hook.
-      return { stdout: JSON.stringify({ decision: 'block', reason }) };
+      return { stdout: JSON.stringify({ decision: gemini ? 'continue' : 'block', reason }) };
     } finally {
       if (this.pendingStops.get(session.id) === event) {
         this.pendingStops.delete(session.id);
@@ -940,12 +1159,17 @@ export class Daemon {
       ),
       'sessions.archiveEnded': ({ sessionIds }) => this.sessions.archiveEnded(sessionIds),
       'sessions.clearDone': ({ sessionIds }) => this.sessions.clearDone(sessionIds),
+      'sessions.retryDelivery': ({ sessionId, id }) => {
+        this.sessions.geminiMessages.retry(sessionId, id);
+        return null;
+      },
       'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),
       'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),
       'sessions.reopenAll': () => this.sessions.reopenAll(),
       'sessions.takeOver': ({ sessionId }) => this.sessions.takeOver(sessionId),
       'sessions.answer': ({ sessionId, allow }) => this.sessions.answerPermission(sessionId, allow),
-      'sessions.choose': ({ sessionId, option }) => this.sessions.chooseOption(sessionId, option),
+      'sessions.choose': ({ sessionId, option, questionId }) =>
+        this.sessions.chooseOption(sessionId, option, questionId),
       'sessions.sendPrompt': ({ sessionId, text, submit }) =>
         this.sessions.sendPrompt(sessionId, text, submit),
       'artifacts.readCopy': async ({ sessionId, id }) => {
@@ -1173,7 +1397,7 @@ export class Daemon {
       'setup.folders': () => setupFolders(this.config),
       'setup.github': () => githubReady(),
       'agents.models': ({ agent }) => {
-        if (agent !== 'claude' && agent !== 'codex')
+        if (agent !== 'claude' && agent !== 'codex' && agent !== 'gemini')
           throw new RpcError('Unknown model provider', 'invalid');
         const settings = this.config.agents[agent];
         if (!settings) throw new RpcError('Unknown agent', 'invalid');
@@ -1193,6 +1417,7 @@ export class Daemon {
       'theme.drawing': ({ name }) => ({ svg: this.themes.drawing(name) }),
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
+        if (agent === 'gemini') return this.geminiStatuses(configDir);
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
         const statuses =
           agent === 'codex' ? [] : dirs.map((dir) => installStatus(dir, this.cliCommand));
@@ -1229,11 +1454,16 @@ export class Daemon {
           available: found.includes(status.agent ?? 'claude'),
         }));
       },
-      'install.run': ({ configDir, agent }) =>
-        agent === 'codex'
+      'install.run': ({ configDir, agent }) => {
+        if (agent === 'gemini')
+          return geminiSetup(configDir, this.geminiCallback, 'install', { env: this.env });
+        return agent === 'codex'
           ? installCodex(expandHome(configDir, this.env.HOME), this.cliCommand, this.env.HOME)
-          : install(configDir, this.cliCommand),
+          : install(configDir, this.cliCommand);
+      },
       'install.remove': async ({ configDir, agent }) => {
+        if (agent === 'gemini')
+          return geminiSetup(configDir, this.geminiCallback, 'remove', { env: this.env });
         if (agent === 'codex')
           return uninstallCodex(
             expandHome(configDir, this.env.HOME),
@@ -1246,6 +1476,17 @@ export class Daemon {
           status.problem =
             removed.mcpError ?? `Remove sessionhub from ${removed.mcpLeftIn} manually.`;
         return status;
+      },
+      'gemini.status': async (params) => {
+        const { sessionId } = params;
+        const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
+        const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
+        if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
+        if (status.transcriptPath && status.transcriptPath !== previous)
+          this.recoverReplies(sessionId);
+        else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, 'status');
+        this.sessions.geminiMessages.wake(sessionId);
+        return null;
       },
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': (params) => this.callMcp(params),
@@ -1262,6 +1503,26 @@ export class Daemon {
   }
 
   private async callMcp({ caller, tool, args }: McpCallParams) {
+    let sameTurn = () => true;
+    if (caller.gemini) {
+      const { rootConversationId, conversationId } = caller.gemini;
+      const { gemini } = this.sessions;
+      const revision = gemini.turnRevision;
+      const launch = await gemini.waitFor(rootConversationId, conversationId);
+      if (
+        !launch ||
+        launch.turnRevision > revision ||
+        (launch.turn?.statusStartRevision ?? 0) > revision ||
+        gemini.find(rootConversationId) !== launch
+      )
+        throw new RpcError(
+          'Sessionhub cannot identify a live Gemini turn for this call.',
+          'unknown_session',
+        );
+      gemini.resumeReminder(launch);
+      const turn = launch.turn;
+      sameTurn = () => gemini.find(rootConversationId) === launch && launch.turn === turn;
+    }
     let session: SessionRecord | null = null;
     try {
       session = this.mcp.resolveCaller(caller);
@@ -1269,10 +1530,10 @@ export class Daemon {
       // The call itself reports an unknown caller.
     }
     const text = await this.mcp.call(caller, tool, args);
-    if (!session) return { text };
+    if (!session || !sameTurn()) return { text };
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
-    if (warning) this.mcp.interruptArtifactFollowUp(session.id);
+    if (warning && sameTurn()) this.mcp.interruptArtifactFollowUp(session.id);
     return { text: warning ? `${text}\n\n${warning}` : text };
   }
 
@@ -1281,27 +1542,130 @@ export class Daemon {
     return literalFolder(home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
   }
 
-  private profileStatus(profile: string): InstallStatus[] {
+  private geminiProfile(command: string) {
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const agy = agyCommand(command, this.sessions.shellName(), variable, (target, path) => {
+      const windows = process.platform === 'win32';
+      const extensions =
+        windows && !/\.(exe|cmd|bat|com)$/i.test(target)
+          ? ['', '.exe', '.cmd', '.bat', '.com']
+          : [''];
+      const runnable = (file: string) => extensions.some((ext) => isExecutable(file + ext));
+      const file = nativeShellPath(target);
+      if (isAbsolute(file)) return runnable(file);
+      if (path === null || /[\\/]/.test(target)) return undefined;
+      const search =
+        path === undefined
+          ? windows
+            ? windowsSearchPath(this.env)
+            : this.env.PATH
+          : geminiSearchPath(path);
+      if (!search) return undefined;
+      const dirs = windows ? windowsPathEntries(search) : search.split(delimiter);
+      for (const dir of dirs) {
+        if (!isAbsolute(dir)) return undefined;
+        if (runnable(join(dir, target))) return true;
+      }
+      return false;
+    });
+    if (!agy) return undefined;
+    const home =
+      agy.home === undefined
+        ? geminiHome(this.env)
+        : agy.home && literalFolder(agy.home, this.env.HOME);
+    if (!home) return null;
+    let executable = agy.executable;
+    if (executable && !isAgyExecutableName(executable)) {
+      executable = nativeShellPath(executable);
+      if (!isAbsolute(executable) || /[$`]/.test(executable)) executable = null;
+    }
+    return {
+      configDir: resolve(home, '.gemini', 'config'),
+      executable,
+      searchPath: agy.searchPath,
+    };
+  }
+
+  private async geminiStatuses(dir?: string): Promise<InstallStatus[]> {
+    const profiles = Object.values(this.config.agents)
+      .map(({ command }) => this.geminiProfile(command))
+      .filter((profile) => profile !== undefined);
+    const base = resolve(expandHome(dir ?? '~/.gemini/config', geminiHome(this.env)));
+    const folderKey = (folder: string) =>
+      process.platform === 'win32' ? folder.toLowerCase() : folder;
+    const byFolder = Map.groupBy(
+      profiles.filter((profile) => profile !== null),
+      (profile) => folderKey(realPathOrSame(profile.configDir)),
+    );
+    const folders = new Map([[folderKey(realPathOrSame(base)), base]]);
+    if (dir === undefined)
+      for (const [key, matches] of byFolder) folders.set(key, matches[0]!.configDir);
+    const statuses = [];
+    for (const [key, configDir] of folders) {
+      const status = geminiSetup(configDir, this.geminiCallback, 'status', { env: this.env });
+      const matches = byFolder.get(key);
+      if (dir === undefined && profiles.length && !matches && !status.managed && !status.problem)
+        continue;
+      const first = matches?.[0];
+      const ambiguous =
+        first &&
+        matches?.some(
+          (profile) =>
+            folderKey(profile.configDir) !== folderKey(first.configDir) ||
+            profile.executable !== first.executable ||
+            profile.searchPath !== first.searchPath,
+        );
+      statuses.push(this.geminiStatus(status, ambiguous ? null : first));
+    }
+    return Promise.all(statuses);
+  }
+
+  private async geminiStatus(
+    status: InstallStatus,
+    profile?: ReturnType<Daemon['geminiProfile']>,
+  ): Promise<InstallStatus> {
+    if (profile === null) return status;
+    const availability = await geminiAvailability(
+      this.env,
+      profile?.configDir ?? status.configDir,
+      profile?.executable,
+      profile?.searchPath,
+    );
+    return { ...status, ...availability };
+  }
+
+  private unknownConfigDir(agent: NonNullable<InstallStatus['agent']>): InstallStatus[] {
+    return [
+      {
+        agent,
+        configDir: '',
+        hooks: false,
+        mcp: false,
+        problem:
+          'This profile chooses its configuration folder at launch. Run sessionhub install --agent ' +
+          agent +
+          ' --config-dir <folder> in a terminal.',
+      },
+    ];
+  }
+
+  private async profileStatus(profile: string): Promise<InstallStatus[]> {
     const agents = this.config.agents;
     if (!Object.hasOwn(agents, profile)) return [];
+    const gemini = this.geminiProfile(agents[profile]!.command);
+    if (gemini === null) return this.unknownConfigDir('gemini');
+    if (gemini) {
+      const status = geminiSetup(gemini.configDir, this.geminiCallback, 'status', {
+        env: this.env,
+      });
+      return [await this.geminiStatus(status, gemini)];
+    }
     const codex = this.sessions.isCodex(profile);
     const claude = claudeCommand(agents[profile]!.command, this.sessions.shellName());
     if (!codex && !claude.matches && profile !== 'claude') return [];
     const agent = codex ? 'codex' : 'claude';
     const dir = codex ? this.sessions.codexHome(profile) : this.claudeHome(claude.home);
-    if (!dir)
-      return [
-        {
-          agent,
-          configDir: '',
-          hooks: false,
-          mcp: false,
-          problem:
-            'This profile chooses its configuration folder at launch. Run sessionhub install --agent ' +
-            agent +
-            ' --config-dir <folder> in a terminal.',
-        },
-      ];
+    if (!dir) return this.unknownConfigDir(agent);
     return [
       codex
         ? codexStatus(dir, this.cliCommand, this.env.HOME)

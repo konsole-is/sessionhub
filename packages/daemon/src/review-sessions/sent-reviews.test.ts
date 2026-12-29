@@ -50,8 +50,8 @@ describe('a review that went out', manyGitCommands, () => {
     env = await reviewDaemon();
     session = await env.start();
     sent = [];
-    const send = env.daemon.sessions.sendToAgent.bind(env.daemon.sessions);
-    env.daemon.sessions.sendToAgent = (id, text, options) => {
+    const send = env.daemon.sessions.deliverToAgent.bind(env.daemon.sessions);
+    env.daemon.sessions.deliverToAgent = (id, text, options) => {
       sent.push(text);
       return send(id, text, options);
     };

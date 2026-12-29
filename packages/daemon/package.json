@@ -8,6 +8,7 @@
     "./editor": "./src/sessions/editor.ts",
     "./folders": "./src/fs/folders.ts",
     "./main": "./src/main.ts",
+    "./gemini-status": "./src/agents/gemini-status.ts",
     "./mcp-server": "./src/agents/mcp-server.ts",
     "./tool-schemas": "./src/agents/tool-schemas.ts",
     "./spool": "./src/spool.ts",

@@ -39,7 +39,9 @@ it('waits for the current launch and confirmed job membership before releasing B
 describe('readShellState', () => {
   it.each([
     ['busy', 'busy'],
+    ['agent', 'busy'],
     ['mcp', 'busy'],
+    ['gemini', 'busy'],
     ['idle', 'idle'],
     ['', null],
     ['something else', null],
@@ -132,11 +134,11 @@ describe.skipIf(process.platform === 'darwin')(
       await becomes(host, false);
     });
 
-    it('does not pass the hosted MCP job marker to the next foreground job', async () => {
+    it.each(['mcp', 'agent'])('does not pass the %s marker to the next job', async (marker) => {
       const { host, stateFile } = await start();
-      host.write('t', `printf mcp >| "$__sessionhub_state"; ${agent}\r`);
+      host.write('t', `printf ${marker} >| "$__sessionhub_state"; ${agent}\r`);
       await vi.waitFor(() => expect(host.buffer('t')).toContain('agent runs'), { timeout: 15_000 });
-      expect(readFileSync(stateFile, 'utf8')).toBe('mcp');
+      expect(readFileSync(stateFile, 'utf8')).toBe(marker);
       expect(host.runsJob('t')).toBe(true);
       host.write('t', '\x03');
       await becomes(host, false);

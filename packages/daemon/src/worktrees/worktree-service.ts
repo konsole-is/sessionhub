@@ -16,7 +16,7 @@ import { spawnDetached } from '../sessions/child-process.ts';
 import type { ReviewRecord, SessionRecord, Store } from '../store/store.ts';
 import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
-import { isHeldOpen, processFolders } from './folders-in-use.ts';
+import { isHeldOpen, processFolders, sessionUsesFolder } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
@@ -29,6 +29,7 @@ export interface WorktreeServiceOptions {
   env: NodeJS.ProcessEnv;
   /** Fetches the state of the session's new pull request artifacts. */
   pollPullRequests: (sessionId: string) => void;
+  isGemini: (session: SessionRecord) => boolean;
   /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
   /** Drops the done choice of the turn of a session whose done report a new pull request ended. */
@@ -62,6 +63,7 @@ export class WorktreeService {
   private readonly hosts: HostRegistry | null;
   private readonly env: NodeJS.ProcessEnv;
   private readonly pollPullRequests: (sessionId: string) => void;
+  private readonly isGemini: WorktreeServiceOptions['isGemini'];
   private readonly processFolders: () => Promise<string[]>;
   private readonly dropDone: (sessionId: string) => void;
   /** When a code host was last asked for the pull requests of a branch, by host and queryKey. */
@@ -74,6 +76,7 @@ export class WorktreeService {
     this.hosts = options.hosts;
     this.env = options.env;
     this.pollPullRequests = options.pollPullRequests;
+    this.isGemini = options.isGemini;
     this.processFolders = options.processFolders ?? processFolders;
     this.dropDone = options.dropDone ?? (() => {});
   }
@@ -113,6 +116,8 @@ export class WorktreeService {
       throw new RpcError(`${described.name} is not safe to remove: ${described.reason}`, 'invalid');
     const { worktree, main } = entry;
     const pr = await this.matchedPullRequest(entry);
+    const reason = this.geminiUse(worktree.path);
+    if (reason) throw new RpcError(`${described.name} is not safe to remove: ${reason}`, 'invalid');
     if (isHeldOpen(worktree.path))
       throw new RpcError(`${described.name} is not safe to remove: a program uses it`, 'invalid');
     await git(main, ['worktree', 'remove', worktree.path]);
@@ -228,6 +233,14 @@ export class WorktreeService {
     changesChanged(this.notifier, this.store, sessionId);
   }
 
+  /** A detached client can leave tasks on a server that runs outside this folder. */
+  private geminiUse(path: string): string | null {
+    const held = this.store
+      .listSessions()
+      .some((session) => this.isGemini(session) && sessionUsesFolder(session, path));
+    return held ? 'Sessionhub cannot confirm that Antigravity stopped using this folder.' : null;
+  }
+
   private async describe(entry: Claimed, folders: string[]): Promise<Worktree> {
     const { worktree, main, sessionId } = entry;
     const review = this.reviewOf(entry);
@@ -251,6 +264,8 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
+    const reason = this.geminiUse(worktree.path);
+    if (reason) return { ...base, state: 'in_use', reason };
     if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
       return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
     // A review session pushes no work, so only its uncommitted files count as unsaved.

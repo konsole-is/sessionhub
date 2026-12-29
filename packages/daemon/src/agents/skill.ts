@@ -1,8 +1,7 @@
 /**
- * The sessionhub skill for Claude Code and Codex. `install` writes it to
- * `<config folder>/skills/sessionhub/SKILL.md`. The MCP server instructions carry the
- * short rules in every session. This skill holds the longer guidance, which agents
- * load when they need it.
+ * Claude Code and Gemini read this skill from their own configuration folders.
+ * Codex reads it from ~/.agents/skills. The MCP server gives each session the short
+ * rules. Agents load this skill when they need the longer guidance.
  */
 export const SKILL_NAME = 'sessionhub';
 

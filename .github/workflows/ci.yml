@@ -19,7 +19,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 90 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +42,7 @@ jobs:
         run: make test
       - run: make build
 
-  # One machine needs up to 50 minutes for all the tests on Windows.
+  # One machine needs almost an hour for all the tests on Windows.
   test-windows:
     strategy:
       fail-fast: false

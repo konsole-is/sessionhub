@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import {
   AUTO_FIX_MESSAGE_LIMIT,
@@ -17,7 +18,7 @@ import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
 import type { DueCiResult, PullRequestNews, ReviewService } from './review-service.ts';
 import {
   awaitingAgent,
-  expectsTurnHooks,
+  expectsResults,
   hearsOfMerges,
   takesInput,
   withOpenQuestion,
@@ -37,6 +38,11 @@ export function ciDelivery(
   return takesInput(session, sendWhen) ? 'send' : 'keep';
 }
 
+const resultId = ({ key, version, record }: DueCiResult) => ({
+  key,
+  version,
+  foundAt: record.foundAt,
+});
 const CI_PURPOSE = 'CI results';
 const NEWS_PURPOSE = 'news of a pull request';
 
@@ -185,7 +191,7 @@ export class CiSender {
       if (this.held.has(sessionId)) continue;
       const session = store.getSession(sessionId);
       const action =
-        session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
+        session && expectsResults(sessions, session) && !isReviewSession(store, sessionId)
           ? ciDelivery(session, settings.sendWhen, sessions.queueOpen(sessionId))
           : 'drop';
       const send: DueCiResult[] = [];
@@ -266,6 +272,7 @@ export class CiSender {
       sessions
         .deliverToAgent(sessionId, text, {
           label: { from: 'sessionhub', purpose: NEWS_PURPOSE },
+          expireOnRestart: true,
           ready,
           canSubmit: ready,
           onSubmitted: () => {
@@ -375,9 +382,21 @@ export class CiSender {
       for (const { ref } of results) this.removeLogs(session.id, ref, null);
       return;
     }
-    const due = this.stillDue(results);
+    let due = this.stillDue(results);
     if (due.length === 0 || !this.options.config().reviews.ciResults) return;
     for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
+    const gemini = sessions.gemini.ownsSession(session.id);
+    if (gemini) {
+      // Each PR refreshes independently after a restart.
+      const previous = sessions.geminiMessages.pendingCi(session.id);
+      const replay = due.find(
+        (entry) =>
+          entry.key === previous?.key &&
+          entry.version === previous.version &&
+          entry.record.foundAt === previous.foundAt,
+      );
+      due = replay ? [replay] : due.slice(0, 1);
+    }
     if (
       this.held.has(session.id) ||
       ciDelivery(now, settings.sendWhen, sessions.queueOpen(session.id)) !== 'send' ||
@@ -394,6 +413,14 @@ export class CiSender {
     const batch = due.slice(0, first.length);
     const instructions = withOpenQuestion(settings.ciInstructions, now);
     const [text] = ciMessages(first, instructions);
+    const label = { from: 'sessionhub', purpose: CI_PURPOSE } as const;
+    if (gemini && !fitsGeminiMessage(text!, label)) {
+      const entry = batch[0]!;
+      this.ready.delete(entry.key);
+      this.options.reviews.ciTooLong(entry);
+      this.again = true;
+      return;
+    }
     // A draft or a failed inbox can delay typing until after a new turn or push.
     const currentBatch = () => {
       if (this.stopped) return false;
@@ -415,7 +442,8 @@ export class CiSender {
     this.queued.add(session.id);
     void sessions
       .deliverToAgent(session.id, text!, {
-        label: { from: 'sessionhub', purpose: CI_PURPOSE },
+        label,
+        ciResult: resultId(batch[0]!),
         ready: () => {
           if (!currentBatch()) return false;
           for (const entry of batch) this.sending.add(entry.key);
@@ -423,7 +451,7 @@ export class CiSender {
         },
         onInboxRejected: release,
         canSubmit: () => !this.stopped,
-        onSubmitted: () => this.markSent(session.id, this.stillDue(batch)),
+        onSubmitted: () => this.markSent(session.id, this.stillDue(batch, 'acknowledge')),
       })
       .then((delivered) => {
         release();
@@ -436,8 +464,8 @@ export class CiSender {
       });
   }
 
-  private stillDue(results: DueCiResult[]): DueCiResult[] {
-    const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
+  private stillDue(results: DueCiResult[], phase: 'send' | 'acknowledge' = 'send'): DueCiResult[] {
+    const current = new Map(this.options.reviews.ciDue(phase).map((entry) => [entry.key, entry]));
     return results.filter((entry) => {
       const latest = current.get(entry.key);
       return (

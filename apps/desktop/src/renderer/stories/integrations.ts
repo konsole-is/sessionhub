@@ -40,7 +40,10 @@ export function integrationAnswers(initial: InstallStatus[], error?: string): St
     return statuses.find((status) => status.configDir === configDir)!;
   };
   return {
-    'install.status': current,
+    'install.status': ({ agent = 'claude' }) =>
+      current().filter((status) =>
+        agent === 'both' ? status.agent !== 'gemini' : (status.agent ?? 'claude') === agent,
+      ),
     'install.run': ({ configDir }) => change(configDir, true),
     'install.remove': ({ configDir }) => change(configDir, false),
   };
