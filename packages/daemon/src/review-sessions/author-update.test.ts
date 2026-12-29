@@ -317,6 +317,24 @@ describe('an update for the author', manyGitCommands, () => {
     });
   });
 
+  it('keeps the draft when an older comment of the owner has the same text', async () => {
+    vi.spyOn(world.env.host, 'addComment').mockRejectedValue(new Error(MAY_HAVE_PUBLISHED_TEXT));
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    const { body } = (await view()).update!.draft!;
+    const createdAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    await expect(post()).rejects.toThrow();
+    const old = { ...comment('IC_1', 'owner', body), createdAt };
+    const { update } = await poll(threads, onHost(old));
+    expect(update).toMatchObject({ draft: { state: 'ready', body }, sent: [] });
+    expect((await poll(threads, onHost(old, comment('IC_9', 'owner', body)))).update).toMatchObject(
+      {
+        draft: null,
+        sent: ['IC_9'],
+      },
+    );
+  });
+
   it('drops a draft that came back when it finds that its text went out', async () => {
     vi.spyOn(world.env.host, 'addComment').mockRejectedValue(new Error(MAY_HAVE_PUBLISHED_TEXT));
     await ask();

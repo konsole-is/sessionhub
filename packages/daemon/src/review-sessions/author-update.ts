@@ -6,6 +6,7 @@ import {
   type ReviewHostData,
   type ReviewUpdate,
 } from '@sessionhub/protocol';
+import { CLOCK_SKEW } from '../hosts/code-host.ts';
 import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import type { Moment } from './approval.ts';
@@ -161,8 +162,9 @@ export const withFoundUpdates = (
 ): Following =>
   following.sentUpdates.reduce((now, sent) => {
     const found = comments.find(
-      ({ id, author, body }) =>
+      ({ id, author, body, createdAt }) =>
         author.login === viewer &&
+        createdAt >= sent.since - CLOCK_SKEW &&
         !sent.known.includes(id) &&
         !now.updates.includes(id) &&
         plain(body) === plain(sent.body),

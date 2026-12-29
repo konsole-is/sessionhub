@@ -147,6 +147,9 @@ export interface PullRequestForReview {
 export const PENDING_REVIEW_TEXT =
   'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
 
+/** A host may date a comment by a clock that is ahead of or behind this machine's. */
+export const CLOCK_SKEW = 60_000;
+
 /**
  * The text of the error that `submitReview` rejects with when it cannot tell whether the host
  * published the review.
