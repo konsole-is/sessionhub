@@ -26,6 +26,7 @@ vi.mock('@sessionhub/protocol/windows', () => ({
       return ['SESSIONHUB_PROCESS_OWNER=own', 'SESSIONHUB_TERMINAL=t'];
     if (pid === 102) return ['SESSIONHUB_PROCESS_OWNER='];
     if (pid === 104) return ['SESSIONHUB_PROCESS_OWNER=other'];
+    if (pid === 106) return null;
     return [];
   },
   endWindowsProgram: (pid: number, started: string) => {
@@ -242,6 +243,17 @@ it('tracks both Git Bash processes at launch without attaching another terminal'
     [101, '10'],
     [107, '11'],
   ]);
+});
+
+it('skips an unreadable Bash environment but keeps that shell blocked', () => {
+  programs.unshift({ pid: 106, ppid: process.pid, started: '12' });
+  const family = new ProcessFamily();
+  const add = vi.fn(() => true);
+  family.job = { add, includes: () => false, remain: () => false, close: vi.fn() };
+  expect(family.attachWindowsShell(101, 'SESSIONHUB_TERMINAL=t')).toBe(true);
+  expect(add).toHaveBeenCalledExactlyOnceWith(101, '10');
+  expect(family.attachWindowsShell(106, 'SESSIONHUB_TERMINAL=t')).toBe(false);
+  expect(add).not.toHaveBeenCalledWith(106, '12');
 });
 
 it('keeps startup blocked when only the Git Bash launcher joins the job', () => {
