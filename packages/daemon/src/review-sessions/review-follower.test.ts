@@ -724,7 +724,10 @@ describe('following a pull request after the review of the owner', manyGitComman
       await assess({ concerns: [decide(id)] });
       await edit(id, 'remove');
       const mark = () =>
-        env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+        world.env.client.request('reviews.markConcern', {
+          sessionId: world.session.id,
+          commentId: 'IC_1',
+        });
       await mark();
       await poll([], withComments(first));
       const [marked] = (await view()).concerns!;
@@ -736,12 +739,15 @@ describe('following a pull request after the review of the owner', manyGitComman
 
     it('is not settled by an answer from before the owner undid a match', async () => {
       const { first, id } = await withPoint();
-      const [wrong, next] = [comment('IC_2', author), comment('IC_3', author, 'Pushed.')];
+      const [wrong, next] = [
+        comment('IC_2', world.author),
+        comment('IC_3', world.author, 'Pushed.'),
+      ];
       await poll([], withComments(first, wrong));
       await assess({ concerns: [decide(id, { decision: 'waiting', answers: ['IC_2'] })] });
       await poll([], withComments(first, wrong, next));
-      await env.client.request('reviews.editPoint', {
-        sessionId: session.id,
+      await world.env.client.request('reviews.editPoint', {
+        sessionId: world.session.id,
         id,
         action: 'unmatch',
         commentId: 'IC_2',
@@ -755,13 +761,13 @@ describe('following a pull request after the review of the owner', manyGitComman
 
     it('is not settled by an answer from before the owner opened it again', async () => {
       const { first, id } = await withPoint({ decision: 'settled', note: 'It moved.' });
-      const answer = comment('IC_2', author);
+      const answer = comment('IC_2', world.author);
       await poll([], withComments(first, answer));
-      const target = { sessionId: session.id, id };
-      await env.client.request('reviews.settle', { ...target, settled: false });
+      const target = { sessionId: world.session.id, id };
+      await world.env.client.request('reviews.settle', { ...target, settled: false });
       await assess({ concerns: [decide(id)], outcome: 'approve' });
       expect(await view()).toMatchObject({ advice: null, concerns: [{ id, group: 'waiting' }] });
-      await poll([], withComments(first, answer, comment('IC_3', author, 'Pushed.')));
+      await poll([], withComments(first, answer, comment('IC_3', world.author, 'Pushed.')));
       await assess({ concerns: [decide(id)] });
       expect((await view()).concerns).toMatchObject([{ id, group: 'settled' }]);
     });
