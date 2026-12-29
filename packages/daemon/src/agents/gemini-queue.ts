@@ -80,7 +80,7 @@ type Retry = { id: string; transcript: FileIdentity };
 type Listener = { sessionId: string; options: SendOptions; resolve: (sent: boolean) => void };
 
 export interface GeminiNews {
-  current(entry: PullRequestNews): boolean;
+  current(entry: PullRequestNews): PullRequestNews | undefined;
   confirm(entry: PullRequestNews): void;
 }
 

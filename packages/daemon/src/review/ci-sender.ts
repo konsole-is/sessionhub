@@ -303,8 +303,9 @@ export class CiSender {
 
   confirmNews(entry: PullRequestNews): void {
     const { reviews, store, notifier } = this.options;
-    if (!reviews.currentNews(entry)) return;
-    reviews.markTold(entry);
+    const current = reviews.currentNews(entry);
+    if (!current) return;
+    reviews.markTold(current);
     store.addActivity(
       entry.sessionId,
       `Told the agent: #${entry.ref.number} ${newsText[entry.event]}`,

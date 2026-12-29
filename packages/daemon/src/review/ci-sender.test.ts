@@ -532,6 +532,7 @@ describe('CiSender', () => {
     read: ReturnType<typeof ciRead>,
     accepted: boolean,
     other = approvedRead(0),
+    known = approvedRead(0),
   ) {
     const first = await setup([5, 6], { ...wait, agent: 'gemini', agentSessionId: 'original' });
     const transcriptPath = join(first.cwd, 'original.jsonl');
@@ -549,7 +550,7 @@ describe('CiSender', () => {
       return vi.spyOn(sessions.gemini, 'deliver').mockResolvedValue(true);
     };
     const send = connect(first.sessions).mockResolvedValueOnce(false);
-    await first.settle({ 5: approvedRead(0), 6: approvedRead(0) });
+    await first.settle({ 5: known, 6: approvedRead(0) });
     await first.settle({ 5: read, 6: other });
     await first.sender.run();
     await first.sessions.geminiMessages.settle();
@@ -775,6 +776,27 @@ describe('CiSender', () => {
     await queue.settle();
     expect(resumed).toHaveBeenCalledOnce();
     expect(queue.pending('A')).toEqual(pending);
+  });
+
+  it('keeps the Gemini receipt for a new approval when an older approval disappears', async () => {
+    const { reviews, sender, queue, resumed, first } = await restartWithNews(
+      approvedRead(2, 'APPROVED'),
+      true,
+      approvedRead(0),
+      approvedRead(1, 'APPROVED'),
+    );
+    const remaining = approvedRead(1, 'APPROVED');
+    remaining.detail.approvalIds = ['PRR_1'];
+    first.code.answer = (ref) => (ref.number === 5 ? remaining : approvedRead(0));
+    await reviews.poll(true);
+    queue.wake('A');
+    await queue.settle();
+    await sender.run();
+    await queue.settle();
+    expect(resumed).not.toHaveBeenCalled();
+    expect(reviews.pullRequestNews()).toEqual([]);
+    expect(first.store.toldReview(key(5))?.approvalIds).toEqual(['PRR_1']);
+    expect(first.activity()).toContain('Told the agent: #5 was approved');
   });
 
   it('uses the Gemini receipt for only one of two simultaneous merges', async () => {

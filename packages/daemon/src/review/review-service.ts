@@ -121,6 +121,7 @@ export interface PullRequestNews {
   /** 'partly approved' means that the review still needs something else. */
   event: 'merged' | 'closed' | 'approved' | 'partly approved';
   version: string | null;
+  newApprovalIds?: string[];
   /** What the session knows once it hears this, null for the end of the pull request. */
   told: ToldReview | null;
 }
@@ -131,7 +132,8 @@ export function sameNews(a: PullRequestNews, b: PullRequestNews): boolean {
     a.sessionId === b.sessionId &&
     a.event === b.event &&
     a.version === b.version &&
-    isDeepStrictEqual(a.told, b.told)
+    a.told?.approved === b.told?.approved &&
+    isDeepStrictEqual(a.newApprovalIds, b.newApprovalIds)
   );
 }
 
@@ -878,16 +880,23 @@ export class ReviewService {
       // The review can have changed while the daemon was stopped.
       if (phase === 'send' && !this.hasReadItem(key)) continue;
       const told = reviewOf(detail);
-      const isNew = told.approvalIds.some((id) => !known.approvalIds.includes(id));
-      if (!isNew && (known.approved || !told.approved)) continue;
+      const newApprovalIds = told.approvalIds
+        .filter((id) => !known.approvalIds.includes(id))
+        .sort();
+      if (!newApprovalIds.length && (known.approved || !told.approved)) continue;
       const complete = told.approved || detail.reviewDecision === null;
-      news.push({ ...entry, event: complete ? 'approved' : 'partly approved', told });
+      news.push({
+        ...entry,
+        event: complete ? 'approved' : 'partly approved',
+        newApprovalIds,
+        told,
+      });
     }
     return news;
   }
 
-  currentNews(entry: PullRequestNews): boolean {
-    return this.pullRequestNews('acknowledge').some((now) => sameNews(now, entry));
+  currentNews(entry: PullRequestNews): PullRequestNews | undefined {
+    return this.pullRequestNews('acknowledge').find((now) => sameNews(now, entry));
   }
 
   /**
