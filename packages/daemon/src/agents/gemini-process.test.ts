@@ -7,20 +7,27 @@ import { expect, it, vi } from 'vitest';
 import * as windows from '@sessionhub/protocol/windows';
 import { isGeminiCheck, isProfileCheck } from './gemini-process.ts';
 
-it.each(['tool.exe', '"C:\\Program Files\\tool.exe"'])(
-  'recognizes a Windows client without arguments (%s)',
-  (line) => {
-    const platform = process.platform;
-    const command = vi.spyOn(windows, 'windowsProcessCommand').mockReturnValue(line);
-    try {
-      Object.defineProperty(process, 'platform', { value: 'win32' });
-      expect(isProfileCheck(20)).toBe(false);
-    } finally {
-      Object.defineProperty(process, 'platform', { value: platform });
-      command.mockRestore();
-    }
-  },
-);
+it.each([
+  ['tool.exe', false],
+  ['"C:\\Program Files\\tool.exe"', false],
+  ['"C:\\Program Files\\tool.exe" "--version"', true],
+  ['tool.exe --model "custom --help model"', false],
+  ['tool.exe --model="custom --help model"', false],
+  ['tool.exe "other words" --help', true],
+  ['tool.exe -- "--version"', false],
+  ['tool.exe "unfinished', undefined],
+  ['tool.exe "escaped \\" quote"', undefined],
+] as const)('distinguishes a Windows probe from a quoted argument (%s)', (line, expected) => {
+  const platform = process.platform;
+  const command = vi.spyOn(windows, 'windowsProcessCommand').mockReturnValue(line);
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    expect(isProfileCheck(20)).toBe(expected);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+    command.mockRestore();
+  }
+});
 
 it.each([
   ['--help', true],

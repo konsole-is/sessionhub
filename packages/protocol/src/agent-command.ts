@@ -403,8 +403,7 @@ function scanAgy(
   const visited = new Map<ShellGroup, Map<string, Map<Home, Home>>>();
   let launch: AgyLaunch | undefined;
   let missingLaunch: AgyLaunch | undefined;
-  const parse = (source: string) =>
-    Array.from(shellCommands(source, shell, 'compound'), ({ parsed }) => parsed);
+  const parse = (source: string) => compoundCommands(source, shell);
   const expanding = new Set<string>();
   let expansions = 0;
   let evalDepth = 0;
@@ -1480,22 +1479,32 @@ export function bashCommands(command: string) {
   }));
 }
 
+function compoundCommands(command: string, shell: string) {
+  return Array.from(shellCommands(command, shell, 'compound'), ({ parsed }) => parsed);
+}
+
 /** Lists profile programs and arguments, including nested shell scripts, without lookups. */
 export function profileCommands(command: string) {
   const commands: { program: string; args: string[] }[] = [];
-  const stack = [shellCommands(command, 'bash')];
+  const stack = [compoundCommands(command, 'bash').values()];
   while (stack.length) {
     const next = stack.at(-1)!.next();
     if (next.done) {
       stack.pop();
       continue;
     }
-    const { parsed } = next.value;
+    const parsed = next.value;
+    if (parsed.group) {
+      stack.push(parsed.group.calls.values());
+      continue;
+    }
+    const first = parsed.spans[0];
+    if (first && /^(?:\[\[\s|\(\()/.test(parsed.command.slice(first.start, first.end))) continue;
     const { profile } = agentCommand(parsed.command, null, parsed);
     if (!profile) continue;
     const { program, args } = profile;
     const script = commandShells.has(program) && shellScript(program, args, 0)?.script;
-    if (script) stack.push(shellCommands(script, program));
+    if (script) stack.push(compoundCommands(script, program).values());
     else commands.push(profile);
   }
   return commands;

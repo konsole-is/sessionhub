@@ -34,6 +34,15 @@ it('lists profile programs in execution order through prefixes and nested shells
   ]);
 });
 
+it('keeps profile commands inside groups and quoted shell scripts in order', () => {
+  expect(profileCommands("if true; then (cd repo && sh -c 'claude; exec cat'); fi")).toEqual([
+    { program: 'true', args: [] },
+    { program: 'cd', args: ['repo'] },
+    { program: 'claude', args: [] },
+    { program: 'cat', args: [] },
+  ]);
+});
+
 it('distinguishes a fallback from a quoted operator', () => {
   expect(bashCommands("one || two 'x || y'")).toEqual([
     { words: ['one'], separator: '||', redirects: [] },

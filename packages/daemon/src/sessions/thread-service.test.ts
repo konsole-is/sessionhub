@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { spawn as spawnPty } from 'node-pty';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type HostItem } from '@sessionhub/protocol';
+import * as windows from '@sessionhub/protocol/windows';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { prNode } from '../../test/github-answers.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
@@ -2005,6 +2006,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ["env -i sh -c 'claude; exec cat'", 'cat', false],
     ["command -p -- env -u HOME sh -c 'claude; exec cat'", 'cat', false],
     ["env -S 'sh -c' 'claude; exec cat'", 'cat', false],
+    ['(claude; exec cat)', 'cat', false],
+    ["bash -c '(claude; exec cat)'", 'cat', false],
     ['sh -c "sh -c \'claude; exec cat\'"', 'cat', false],
     ['env -i bash -c "command sh -c \'claude; exec cat\'"', 'cat', false],
     ['claude --profile first; claude --profile second', 'claude', false],
@@ -2031,6 +2034,45 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       ]);
       expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
       expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['--model "custom model"', true],
+    ['--model="custom model"', true],
+    ['"--version"', false],
+    ['-- "check --version now"', true],
+    ['"unterminated', false],
+  ] as const)(
+    'checks a quoted Windows command after a version probe (%s)',
+    async (args, accepts) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      const exe = '"C:\\Program Files\\codex.exe"';
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      const platform = process.platform;
+      const command = vi.spyOn(windows, 'windowsProcessCommand').mockReturnValue(exe + ' ' + args);
+      try {
+        const stateFile = join(dir, 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(sessionService.launchOf('A')!, {
+          stateFile,
+          command: exe + ' --version && ' + exe + ' --model "custom model"',
+        });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 0, tpgid: 0, name: 'bash' },
+          { pid: 20, ppid: 10, pgid: 0, tpgid: 0, name: 'codex' },
+        ]);
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(accepts);
+        expect(host.written).toEqual(accepts ? [['term-A', 'Next task']] : []);
+      } finally {
+        Object.defineProperty(process, 'platform', { value: platform });
+        command.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
   );
 
@@ -2201,6 +2243,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'nvm use 22 && codex',
     'builtin cd repo && codex',
     'builtin -- cd repo && codex',
+    '(cd repo && codex)',
+    'if true; then codex; fi',
+    'if [[ -f ./config ]]; then codex; fi',
+    '(( ready )) && codex',
+    '{ cd repo && codex; }',
     'builtin -- command -v codex && codex',
     'which codex && codex',
     'type -P codex >/dev/null && codex',

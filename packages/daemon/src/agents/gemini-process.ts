@@ -8,10 +8,17 @@ import { windowsProcessCommand } from '@sessionhub/protocol/windows';
 function processArgs(pid: number) {
   if (process.platform === 'darwin') return macProcessArgs(pid);
   if (process.platform === 'win32') {
-    const line = windowsProcessCommand(pid);
-    const match = /^(?:"([^"]+)"|([^"\s]+))(?:[ \t]+([^"\r\n]+))?$/.exec(line?.trim() ?? '');
-    if (!match) return;
-    return [match[1] ?? match[2]!, ...(match[3]?.split(/[ \t]+/) ?? [])];
+    const line = windowsProcessCommand(pid)?.trim();
+    // Backslashes before a quote can change where a Windows argument ends.
+    if (!line || /[\r\n]|\\"/.test(line)) return;
+    const word = /((?:[^"\s]+=)?"[^"]*"|[^"\s]+)(?:[ \t]+|$)/y;
+    const args: string[] = [];
+    while (word.lastIndex < line.length) {
+      const match = word.exec(line);
+      if (!match) return;
+      args.push(match[1]!.replaceAll('"', ''));
+    }
+    return args;
   }
   const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
   if (argv.pop() === '') return argv;
