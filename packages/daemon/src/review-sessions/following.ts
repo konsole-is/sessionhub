@@ -185,6 +185,8 @@ export interface SentUpdate {
   draft: number;
   /** When sessionhub first sent it. */
   since: number;
+  /** When sessionhub last sent it. A retry sends it only when the host does not have it. */
+  at: number;
   body: string;
   /** The ids of the comments that were there before it. */
   known: string[];

@@ -154,10 +154,16 @@ const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
 /** `following` with `sent` on its way. The same text can be on its way from an earlier try. */
 export function withSent(following: Following, sent: SentUpdate): Following {
   const { sentUpdates } = following;
-  const { since, known } = sentUpdates.find(({ body }) => body === sent.body) ?? sent;
+  const { since, at, known } = sentUpdates.find(({ body }) => body === sent.body) ?? sent;
   const others = sentUpdates.filter(({ body }) => body !== sent.body);
-  return { ...following, sentUpdates: [...others, { ...sent, since, known }] };
+  return { ...following, sentUpdates: [...others, { ...sent, since, at, known }] };
 }
+
+/** `following` after a try sent the update `text` at `at`. */
+export const withTry = (following: Following, text: string, at: number): Following => ({
+  ...following,
+  sentUpdates: following.sentUpdates.map((sent) => (sent.body === text ? { ...sent, at } : sent)),
+});
 
 /** `following` with the updates that the host took, when its answer to sessionhub got lost. */
 export const withFoundUpdates = (
@@ -185,6 +191,6 @@ export function withUpdate(following: Following, sent: SentUpdate, id: string): 
     ...following,
     update: !isOut ? update : isAsked ? { ...update, body: '', decisions: null } : null,
     sentUpdates: sentUpdates.filter(({ body }) => body !== sent.body),
-    updates: { ...updates, [id]: sent.since },
+    updates: { ...updates, [id]: sent.at },
   };
 }

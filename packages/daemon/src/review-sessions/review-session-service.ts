@@ -76,6 +76,7 @@ import {
   unanswered,
   updateBasis,
   withSent,
+  withTry,
   withUpdate,
   type UpdateEntry,
 } from './author-update.ts';
@@ -1686,9 +1687,10 @@ export class ReviewSessionService {
         this.unsure.set(key, { sent: text, since: earlier.since, held: new Set(earlier.known) });
       else this.unsure.delete(key);
       // A read can find the comment before the host answers.
-      const update = { draft: textAtOf(draft), since: Date.now(), body: text, known };
+      const tryAt = Date.now();
+      const update = { draft: textAtOf(draft), since: tryAt, at: tryAt, body: text, known };
       // A comment that a retry finds went out with the earlier try.
-      let since = earlier?.since ?? update.since;
+      let at = earlier?.at ?? tryAt;
       this.store.updateReview(sessionId, { following: withSent(following, update) });
       try {
         const { id, sent } = await this.postOnce(
@@ -1697,7 +1699,9 @@ export class ReviewSessionService {
           new Set(known),
           (first) => host.findOwnComment(item, first.sent, first.since, first.held),
           (sent) => {
-            since = update.since;
+            at = tryAt;
+            const { following } = this.reviewOf(sessionId);
+            this.store.updateReview(sessionId, { following: withTry(following, text, at) });
             return host.addComment(item, sent);
           },
         );
@@ -1711,7 +1715,7 @@ export class ReviewSessionService {
         };
         this.store.updateReview(sessionId, {
           hostData: { ...now.hostData, comments: withComment(now.hostData.comments, comment) },
-          following: withUpdate(now.following, { ...update, since }, id),
+          following: withUpdate(now.following, { ...update, at }, id),
         });
       } finally {
         this.countWrite(sessionId);

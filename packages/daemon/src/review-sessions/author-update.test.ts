@@ -684,6 +684,35 @@ describe('an update for the author', manyGitCommands, () => {
     expect((await view()).update).toMatchObject({ sent: [found ?? 'IC_10'], suggested });
   });
 
+  it.each(['a read', 'one more retry'])(
+    'counts from the second try when %s finds that only this one arrived',
+    async (finder) => {
+      vi.spyOn(world.env.host, 'addComment').mockRejectedValue(new Error(MAY_HAVE_PUBLISHED_TEXT));
+      const find = vi.spyOn(world.env.host, 'findOwnComment').mockResolvedValue(null);
+      await ask();
+      await write({ id: 'T_2', missing: 'A test.' });
+      const { body } = (await view()).update!.draft!;
+      await expect(post()).rejects.toThrow();
+      const more = thread('T_3', [
+        comment('q3', 'owner', 'Name it.'),
+        comment('a3', world.author, 'Named.'),
+      ]);
+      const all = [...threads, more];
+      await poll(all);
+      const waits = decide('T_2', { decision: 'waiting', note: 'No test yet.' });
+      await assess({ concerns: [waits, decide('T_3')] });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await expect(post()).rejects.toThrow();
+      expect((await view()).update).toMatchObject({ sent: [], suggested: true });
+      if (finder === 'a read') await poll(all, onHost(comment('IC_9', 'owner', body)));
+      else {
+        find.mockResolvedValue('IC_9');
+        await post();
+      }
+      expect((await view()).update).toMatchObject({ sent: ['IC_9'], suggested: false });
+    },
+  );
+
   it('stands out for a question to the owner only when the author did something', async () => {
     const more = thread('T_3', [comment('q3', 'owner', 'Name it.')]);
     const hello = comment('IC_a', world.author, 'I look at it.');
