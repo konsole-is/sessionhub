@@ -306,7 +306,7 @@ export function concernsOf(
             state.resolved ||
             following.code !== following.reviewedCode);
     const isDone =
-      newer !== undefined && (done || newer.answered || subject.isAnswered(newer, mark));
+      newer !== undefined && (done || (newer.answered ?? subject.isAnswered(newer, mark)));
     const assessed = newer ? assessedGroup(newer, isDone) : 'waiting';
     const isHeld =
       newer?.decision === 'ask_owner' &&
