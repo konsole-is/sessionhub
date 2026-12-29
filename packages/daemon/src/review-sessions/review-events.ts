@@ -2,6 +2,7 @@ import type { HostComment } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { answeredNow, concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
 import {
+  addedIn,
   approvalCounts,
   authorComments,
   commentKey,
@@ -11,6 +12,7 @@ import {
   keyedComment,
   lastReviewAt,
   NO_ANSWER,
+  published,
   sameState,
   stateOfThread,
   type Heard,
@@ -31,6 +33,8 @@ export type FollowEvent =
   | { kind: 'rewritten'; concernId: string }
   /** A comment in a thread or about a point is gone. */
   | { kind: 'deleted'; concernId: string }
+  /** The owner wrote another comment in a concern that is still open. */
+  | { kind: 'replied'; concernId: string }
   | { kind: 'comment'; id: string }
   /** A comment of the owner that the agent must go through. */
   | { kind: 'own'; id: string; edited: boolean }
@@ -121,6 +125,7 @@ export function heardAtReview(review: ReviewRecord): Heard {
     baseRefName: following.reviewedBaseRef ?? now.baseRefName,
     threads: then.threads,
     answered: then.answered ?? [],
+    own: then.own,
     comments: then.comments,
     ownComments: [],
     points: [],
@@ -128,6 +133,25 @@ export function heardAtReview(review: ReviewRecord): Heard {
     dismissed: now.dismissed.filter((id) => id !== last?.id),
     request: reviewRequest && reviewRequest.at > at ? null : now.request,
   };
+}
+
+/** The ids of the concerns that the owner settled. */
+const settledByYou = (review: ReviewRecord) =>
+  new Set(concernsOf(review).flatMap(({ id, settledBy }) => (settledBy === 'you' ? id : [])));
+
+/**
+ * `before` with each comment that the owner added to a concern that they settled. It is no news,
+ * also not after they open the concern again.
+ */
+export function withSettledReplies(before: Heard, review: ReviewRecord): Heard {
+  const now = ownInConcerns(review);
+  const own = { ...before.own };
+  for (const id of settledByYou(review)) {
+    const added = new Set(addedIn(own[id] ?? null, now[id] ?? null));
+    const keys = (now[id]?.split(' ') ?? []).filter((key) => added.has(keyedComment(key)));
+    if (keys.length > 0) own[id] = [...(own[id]?.split(' ') ?? []), ...keys].join(' ');
+  }
+  return { ...before, own };
 }
 
 /**
@@ -185,6 +209,16 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
       return { id, lost: hasLost(known, now.comments) };
     }),
   ];
+  const settled = settledByYou(review);
+  const openings = [
+    ...concernThreads(review).map((thread) => ({ id: thread.id, first: published(thread)[0]?.id })),
+    ...openPoints(review).map(({ id, commentId }) => ({ id, first: commentId })),
+  ];
+  for (const { id: concernId, first } of openings) {
+    const added = addedIn(before.own[concernId] ?? null, now.own[concernId] ?? null);
+    if (added.some((id) => id !== first) && !settled.has(concernId))
+      events.push({ kind: 'replied', concernId });
+  }
   for (const { id: concernId, lost } of concerns) {
     const [was, is] = [before.own[concernId] ?? null, now.own[concernId] ?? null];
     if (isRewritten(was, is)) events.push({ kind: 'rewritten', concernId });

@@ -1233,6 +1233,8 @@ export interface ReviewView {
    * daemon leaves it out.
    */
   discards?: true;
+  /** True when the daemon takes `settle` in `reviews.reply`. An older daemon leaves it out. */
+  settlesReplies?: true;
   /**
    * True when the daemon can save a changed proposal and leave it a proposal, with `proposed` in
    * `reviews.updateComment` and `reviews.setOverall`. An older daemon leaves it out, and puts the

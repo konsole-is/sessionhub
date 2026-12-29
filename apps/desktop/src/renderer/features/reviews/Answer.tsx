@@ -87,6 +87,7 @@ export function Answer({
       <div className={git.chatBody} hidden={side !== 'public'}>
         <PostComposer
           target={target}
+          concern={concern}
           active={side === 'public'}
           value={text}
           onChange={setText}
