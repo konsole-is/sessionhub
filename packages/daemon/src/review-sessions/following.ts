@@ -220,6 +220,12 @@ export function isRewritten(before: string | null, now: string | null): boolean 
   return (now?.split(' ') ?? []).some((key) => (known.get(keyedComment(key)) ?? key) !== key);
 }
 
+/** Whether a comment of `before` is not in `now` any more. Each is a list of `commentKey`. */
+export function hasLost(before: string[], now: string[]): boolean {
+  const ids = new Set(now.map(keyedComment));
+  return before.some((key) => !ids.has(keyedComment(key)));
+}
+
 export const stateOfThread = (thread: HostReviewThread, viewer: string): ThreadState => ({
   replies: byOthers(thread, viewer).map(commentKey),
   resolved: thread.resolved,
@@ -259,17 +265,16 @@ export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostDa
   return { own: keys.filter((key) => key !== null).join(' ') || null, after: since.slice(at + 1) };
 }
 
-/** Whether the author edited a comment that belongs to a point after `known`, as `commentKey`. */
-const isAnswerEdited = (
+/** Whether the author edited or deleted a comment of `known`, as `commentKey`, about a point. */
+function isAnswerChanged(
   known: string[],
   { since }: Point,
   review: Pick<ReviewRecord, 'author' | 'hostData'>,
-) =>
-  authorComments(review).some(
-    (answer) =>
-      since.some((match) => match.kind === 'comment' && match.id === answer.id) &&
-      known.some((key) => isRewritten(key, commentKey(answer))),
-  );
+): boolean {
+  const matched = new Set(since.map((match) => (match.kind === 'comment' ? match.id : '')));
+  const now = new Set(authorComments(review).map(commentKey));
+  return known.some((key) => matched.has(keyedComment(key)) && !now.has(key));
+}
 
 /** Whether `found` still says something about `point`. Only the agent can match a new comment. */
 export const isAboutPoint = (
@@ -277,7 +282,8 @@ export const isAboutPoint = (
   point: Point,
   review: Pick<ReviewRecord, 'author' | 'hostData'>,
 ) =>
-  found.own === aroundLastOwnIn(point, review).own && !isAnswerEdited(found.replies, point, review);
+  found.own === aroundLastOwnIn(point, review).own &&
+  !isAnswerChanged(found.replies, point, review);
 
 /** Whether `found` is about `thread` as it is now, for the owner `viewer`. */
 export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
@@ -297,7 +303,7 @@ export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: strin
 
 /**
  * Whether the decision `mark` on `point` is still current. Only the agent can say if a new comment
- * is about the point, so a settled one ends only with an edit of such a comment, or of `own`.
+ * is about the point, so a settled one ends only with a change of such a comment, or of `own`.
  */
 export function holdsForPoint(
   mark: ConcernMark,
@@ -308,7 +314,7 @@ export function holdsForPoint(
     return authorComments(review).every((answer) => isKnown(mark, answer));
   return (
     !isRewritten(mark.own ?? null, aroundLastOwnIn(point, review).own) &&
-    !isAnswerEdited(mark.known, point, review)
+    !isAnswerChanged(mark.known, point, review)
   );
 }
 

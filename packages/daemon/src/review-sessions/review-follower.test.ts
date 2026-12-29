@@ -200,6 +200,27 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect((await view()).concerns).toMatchObject([{ checking: true }]);
     });
 
+    it('comes again when an answer in a thread or a reply of the owner is deleted', async () => {
+      const [q, a, more] = [
+        asked(),
+        comment('a', author),
+        comment('more', 'owner', 'And test it.'),
+      ];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a, more])]);
+      await assess({ concerns: [decide('T_1')] });
+      await poll([thread('T_1', [q, more])]);
+      expect(sends()[1]).toContain('A comment in the thread T_1 was deleted');
+      expect((await view()).concerns).toMatchObject([{ checking: true }]);
+      await assess({ concerns: [decide('T_1')] });
+      await poll([thread('T_1', [q])]);
+      expect(sends()).toHaveLength(3);
+      await assess({ concerns: [decide('T_1')] });
+      await poll([thread('T_1', [q])]);
+      expect(sends()).toHaveLength(3);
+      expect((await view()).concerns).toMatchObject([{ group: 'settled' }]);
+    });
+
     it('collects what happens during an assessment for the next message', async () => {
       const [q, a] = [asked(), comment('a', author)];
       await poll([thread('T_1', [q])]);
@@ -715,6 +736,45 @@ describe('following a pull request after the review of the owner', manyGitComman
       await assess({ concerns: [decide(id)] });
       expect((await view()).concerns).toMatchObject([{ id, group: 'settled' }]);
       await expect(mark('IC_9')).rejects.toMatchObject({ code: 'invalid' });
+    });
+
+    it.each(['agent', 'you'])(
+      'needs another decision when its answer is deleted after a settle by %s',
+      async (by) => {
+        const { first, id } = await withPoint();
+        const answer = comment('IC_2', author, 'Done.');
+        await poll([], withComments(first, answer));
+        const found = { answers: ['IC_2'], note: 'They say so.' };
+        await assess({ concerns: [decide(id, found)], outcome: 'approve' });
+        if (by === 'you')
+          await env.client.request('reviews.settle', { sessionId: session.id, id, settled: true });
+        expect(await view()).toMatchObject({
+          concerns: [{ id, group: 'settled', settledBy: by }],
+          advice: { outcome: 'approve' },
+        });
+        const after = await poll([], withComments(first));
+        expect(after.advice).toBeNull();
+        expect(after.concerns).toMatchObject([{ id, checking: true }]);
+        const message = sends().at(-1)!;
+        expect(message).toContain(`A comment about the concern ${id} was deleted`);
+        expect(message).not.toContain('IC_2');
+        await expect(assess({ outcome: 'approve' })).rejects.toThrow(id);
+        const count = sends().length;
+        await assess({ concerns: [decide(id)] });
+        await poll([], withComments(first));
+        expect(sends()).toHaveLength(count);
+        expect((await view()).concerns).toMatchObject([{ id, group: 'settled' }]);
+      },
+    );
+
+    it('says nothing when a comment that belongs to no request is deleted', async () => {
+      const { first } = await withPoint();
+      await poll([], withComments(first, comment('IC_2', author, 'By the way.')));
+      const { concerns } = await view();
+      await assess({ concerns: [decide(concerns![0]!.id, { decision: 'waiting' })] });
+      const count = sends().length;
+      await poll([], withComments(first));
+      expect(sends()).toHaveLength(count);
     });
 
     it('can ask for more after the owner marked it as a whole and said that it is no concern', async () => {

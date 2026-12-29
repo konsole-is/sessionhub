@@ -1,4 +1,4 @@
-import type { ReviewPoint } from '@sessionhub/protocol';
+import type { PointMatch, ReviewPoint } from '@sessionhub/protocol';
 import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import {
@@ -92,24 +92,28 @@ export function withPoint(following: Following, point: Point): Following {
 /** Names a change that the owner made to a point. */
 export const pointKey = ({ id, changedAt }: Point) => `${id}@${changedAt}`;
 
+/** What belongs to a point, without a comment that is gone. */
+export function matchesNow(
+  { since }: Point,
+  { hostData: { comments, reviews } }: Pick<ReviewRecord, 'hostData'>,
+): PointMatch[] {
+  const ids = new Set([...comments, ...reviews].map(({ id }) => id));
+  return since.filter((match) => match.kind === 'commit' || ids.has(match.id));
+}
+
 /** The point as the apps show it. */
-export const publicPoint = ({
-  id,
-  commentId,
-  text,
-  quote,
-  by,
-  removed,
-  since,
-}: Point): ReviewPoint => ({
-  id,
-  commentId,
-  text,
-  quote,
-  by,
-  ...(removed ? { removed } : {}),
-  since,
-});
+export function publicPoint(point: Point, review: Pick<ReviewRecord, 'hostData'>): ReviewPoint {
+  const { id, commentId, text, quote, by, removed } = point;
+  return {
+    id,
+    commentId,
+    text,
+    quote,
+    by,
+    ...(removed ? { removed } : {}),
+    since: matchesNow(point, review),
+  };
+}
 
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
 

@@ -37,6 +37,7 @@ import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
 import {
   hasQuote,
+  matchesNow,
   openPoints,
   pointsOf,
   stateOfPoint,
@@ -535,7 +536,8 @@ function followed(
   const nameOf = (login: string) => (login === viewer ? `${login} (the owner)` : login);
   const earlier = review.following.concerns[id]?.decision.replace('_', ' ') ?? null;
   if (point) {
-    const { text, quote, since, unmatched } = point;
+    const { text, quote, unmatched } = point;
+    const since = matchesNow(point, review);
     const known = since.map((match) =>
       match.kind === 'commit' ? match.oid.slice(0, 7) : match.id,
     );
@@ -599,6 +601,10 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
     case 'rewritten': {
       const isThread = hostThreads.some(({ id }) => id === event.concernId);
       return `The owner rewrote their comment ${isThread ? 'in the thread' : 'about the concern'} ${event.concernId}. Your decision was about the earlier text.`;
+    }
+    case 'deleted': {
+      const isThread = hostThreads.some(({ id }) => id === event.concernId);
+      return `A comment ${isThread ? 'in the thread' : 'about the concern'} ${event.concernId} was deleted. Look at the concern without it.`;
     }
     case 'dismissed':
       return 'The review of the owner was dismissed, so it does not count any more.';
