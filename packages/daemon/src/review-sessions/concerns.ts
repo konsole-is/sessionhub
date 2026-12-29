@@ -6,6 +6,7 @@ import {
   authorComments,
   authorDone,
   awaitsAgent,
+  awaitsRequest,
   byOthers,
   commentKey,
   holds,
@@ -238,7 +239,8 @@ export function concernsOf(
   const { viewer } = hostData;
   if (viewer === null) return [];
   // A reminder names only the concerns that the author did nothing about. The owner gets the rest.
-  const done = requestedAt(review) !== null || authorDone(review, concernParts(review), now);
+  const isReviewDue = requestedAt(review) !== null && !awaitsRequest(review, now);
+  const done = isReviewDue || authorDone(review, concernParts(review), now);
   const waits = agentRuns && isFollowed(review) && awaitsAgent(following, now);
   const subjects = [
     ...pointSubjects(review),

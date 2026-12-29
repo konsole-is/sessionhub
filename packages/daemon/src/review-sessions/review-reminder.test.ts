@@ -331,6 +331,33 @@ describe('a reminder of open concerns', manyGitCommands, () => {
     },
   );
 
+  it.each([
+    ['waiting', 1, 0],
+    ['ask_owner', 0, 1],
+  ] as const)(
+    'waits for the agent before a concern with an open decision notifies, then %s',
+    async (decision, reminders, alerts) => {
+      const threads = [thread('T_1', [asked()])];
+      const undecided = decide('T_1', { decision: 'ask_owner', note: 'The fix differs.' });
+      await poll(threads);
+      await assess({ concerns: [undecided] });
+      const request = requested();
+      expect((await poll(threads, request)).concerns).toMatchObject([{ group: 'waiting' }]);
+      expect(world.alerts).toEqual([]);
+      await assess({ concerns: [{ ...undecided, decision }] });
+      await settle();
+      await view();
+      expect(sent()).toHaveLength(reminders);
+      expect(world.alerts).toHaveLength(alerts);
+      if (alerts === 0) return;
+      // The owner knows of the request, so the concern stays theirs while the agent looks again.
+      const later = comment('C_1', world.author, 'I also renamed it.');
+      const talk = { ...request, comments: { totalCount: 1, nodes: [later] } };
+      expect((await poll(threads, talk)).concerns).toMatchObject([{ group: 'needs_you' }]);
+      expect(world.alerts).toHaveLength(alerts);
+    },
+  );
+
   it('tells the owner of a new request also while the same concern needs them', async () => {
     const own = asked();
     const threads = [thread('T_1', [own, comment('a', world.author, 'Is upper case fine?')])];
@@ -407,6 +434,13 @@ describe('a reminder of open concerns', manyGitCommands, () => {
         expect(sent()).toEqual([]);
       },
     );
+
+    it('tells the owner of the concern with an open decision', async () => {
+      const undecided = decide('T_1', { decision: 'ask_owner', note: 'The fix differs.' });
+      await assess({ concerns: [undecided] });
+      expect((await askInVain(late)).concerns).toMatchObject([{ group: 'needs_you' }]);
+      expect(world.alerts).toMatchObject([{ body: 'The fix differs.' }]);
+    });
 
     it('tells the owner nothing before that', async () => {
       await assess({
