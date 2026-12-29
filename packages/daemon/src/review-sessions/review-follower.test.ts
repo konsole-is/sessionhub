@@ -672,6 +672,21 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(sends().at(-1)).not.toContain('Read these comments');
     });
 
+    it('gets a reply that quotes only its start when the whole text is too long for the host', async () => {
+      const long = { ...own(), body: `${POINT}\n${'More words.\n'.repeat(6_000)}` };
+      await poll([], withComments(long));
+      await assess({ comments: [read()] });
+      await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      const { id } = (await view()).concerns![0]!;
+      await env.client.request('reviews.reply', {
+        sessionId: session.id,
+        target: { kind: 'point', id },
+        body: 'Later is fine.',
+      });
+      const reply = (await view()).host!.comments.at(-1)!;
+      expect(reply.body).toBe(`> @owner: ${POINT}\n\nLater is fine.`);
+    });
+
     it('goes back to the agent when the owner undoes a wrong match', async () => {
       const { first, id } = await withPoint();
       const answer = comment('IC_2', world.author);
