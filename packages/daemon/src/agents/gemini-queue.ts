@@ -3,7 +3,7 @@ import { readRegularFile, type FileIdentity } from '../fs/regular-file.ts';
 import { randomUUID } from 'node:crypto';
 import { aborted, isDeepStrictEqual } from 'node:util';
 import { RpcError, type Overview } from '@sessionhub/protocol';
-import type { PullRequestNews } from '../review/review-service.ts';
+import { sameNews, type PullRequestNews } from '../review/review-service.ts';
 import type { SendOptions } from '../sessions/session-service.ts';
 import type { PendingComment, Store } from '../store/store.ts';
 import { entryRevision } from '../review/waiting.ts';
@@ -332,7 +332,7 @@ export class GeminiQueue {
       m.label.purpose === label.purpose &&
       m.label.from === label.from;
     const sameUpdate = (m: Message) => {
-      if (options.prNews) return isDeepStrictEqual(m.prNews, options.prNews);
+      if (options.prNews) return m.prNews && sameNews(m.prNews, options.prNews);
       if (options.ciResult) return isDeepStrictEqual(m.ciResult, options.ciResult);
       return isDeepStrictEqual(m.texts, texts);
     };
