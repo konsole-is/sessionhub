@@ -233,11 +233,11 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({ overall: null, proposedReview: null, comments: [], suggestions: null });
       return null;
     },
-    'reviews.reply': ({ target, body }) => {
+    'reviews.reply': ({ target, body, settle }) => {
       const added = hostComment(body);
       if (target.kind === 'thread')
         change({
-          concerns: concernsWith(target.threadId, 'waiting'),
+          concerns: concernsWith(target.threadId, settle ? 'settled' : 'waiting'),
           hostThreads: gift.hostThreads.map((thread) =>
             thread.id === target.threadId
               ? { ...thread, comments: [...thread.comments, added] }

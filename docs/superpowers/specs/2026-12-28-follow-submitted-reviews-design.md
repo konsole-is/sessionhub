@@ -102,7 +102,7 @@ Below that, filters show the groups with their numbers: All, Needs you, Waiting 
 
 Each thread has "Resolve" or "Reopen", which acts on GitHub. When the agent suggests a reply, its full text shows below the assessment, apart from it, as "Suggested reply" to the author, with "not sent" (owner, 2026-12-28). "Post on GitHub" sends it as it is. "Edit first" puts it in the field of the public side. sessionhub never sends it without the owner.
 
-After the owner posts a reply, the thread stays where it is and stays open (owner, 2026-12-28). The reply shows in the conversation, the header changes to "Waiting for" the author, and the suggested reply goes away. With a filter on, the thread also stays in the list until the owner chooses a filter again, as an entry in the Git tab does. After the owner settles or reopens a concern, it moves to its new group at once (owner, 2026-12-29).
+After the owner posts a reply, the thread stays where it is and stays open (owner, 2026-12-28). The reply shows in the conversation, the header changes to "Waiting for" the author, and the suggested reply goes away. With a filter on, the thread also stays in the list until the owner chooses a filter again, as an entry in the Git tab does. After the owner settles or reopens a concern, it moves to its new group at once (owner, 2026-12-29). "Reply and settle", below the field for a public reply, posts the reply and settles the concern in one step.
 
 Changes draws every thread as the same block: one header with the state in its color, a line at the left, and the private and public sides below. This also applies to suggestions of the agent, to comments that are not sent, and to the threads of other people, which have rounded boxes today.
 
@@ -136,7 +136,7 @@ After Submit, Changes goes back to following. Each line comment is now a concern
 After the owner submits a review, sessionhub sends the agent one message for each read of GitHub that finds one or more of these:
 
 - a new head commit, or another base branch
-- a reply, an edit of a reply, or a change of "resolved" in a thread of the owner
+- a reply, an edit of a reply, or a change of "resolved" in a thread of the owner. A reply of the owner counts too, because it can accept a fix or ask for more
 - a comment of the author or of the owner on the whole pull request
 - a dismissed approval, or a new request for a review by the owner
 

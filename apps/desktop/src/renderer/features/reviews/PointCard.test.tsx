@@ -169,6 +169,19 @@ describe('a concern from a comment on the whole pull request', () => {
     expect(article).toHaveTextContent('goes out as a new comment that quotes you');
   });
 
+  it('is settled by a reply that settles it', async () => {
+    const { article, request, user, press: click } = await opened();
+    await user.click(within(article).getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(within(article).getByRole('textbox'), 'Later is fine.');
+    await click('Reply and settle');
+    expect(request).toHaveBeenCalledWith('reviews.reply', {
+      sessionId: 's1',
+      target: { kind: 'point', id: 'P1' },
+      body: 'Later is fine.',
+      settle: true,
+    });
+  });
+
   it('is settled, opened again and removed in sessionhub only', async () => {
     const { article, request, press: click } = await opened();
     await click('Settle');

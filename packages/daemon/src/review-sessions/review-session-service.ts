@@ -462,6 +462,7 @@ export class ReviewSessionService {
       overall: review.overall,
       discussions: true,
       discards: true,
+      settlesReplies: true,
       suggestions: this.sessions.agentRunning(sessionId)
         ? review.suggestions
         : stoppedRequest(review.suggestions),
@@ -1055,7 +1056,9 @@ export class ReviewSessionService {
     sessionId,
     target,
     body,
+    settle = false,
   }: ParamsOf<'reviews.reply'>): Promise<ResultOf<'reviews.reply'>> {
+    const group = settle ? 'settled' : 'waiting';
     return this.inTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const text = checkedBody(body);
@@ -1101,7 +1104,7 @@ export class ReviewSessionService {
           this.store.updateReview(sessionId, {
             seenComments: [...new Set([...seenComments, ...answered.comments.map(({ id }) => id)])],
             hostThreads: hostThreads.map((each) => (each === thread ? answered : each)),
-            ...this.marked(review, answered, 'waiting'),
+            ...this.marked(review, answered, group),
           });
         } else if (target.kind === 'point') {
           const point = this.pointOf(review, target.id);
@@ -1120,7 +1123,7 @@ export class ReviewSessionService {
           const since = withMatches(point.since, [{ kind: 'comment', id: comment.id }], answered);
           this.store.updateReview(sessionId, {
             hostData: answered.hostData,
-            ...this.pointMarked(answered, { ...point, since }, 'waiting'),
+            ...this.pointMarked(answered, { ...point, since }, group),
           });
         } else {
           const answered =

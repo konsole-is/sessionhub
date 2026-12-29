@@ -493,6 +493,17 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect((await view()).concerns).toMatchObject([{ id, group: 'waiting' }]);
     });
 
+    it('is settled by a reply of the owner that settles it', async () => {
+      const { id } = await withPoint();
+      await world.env.client.request('reviews.reply', {
+        sessionId: world.session.id,
+        target: { kind: 'point', id },
+        body: 'It can stay as it is.',
+        settle: true,
+      });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'settled', settledBy: 'you' }]);
+    });
+
     it('is settled by the agent after the owner accepted it in a reply', async () => {
       const { first, id } = await withPoint();
       await world.env.client.request('reviews.reply', {

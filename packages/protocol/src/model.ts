@@ -1233,6 +1233,8 @@ export interface ReviewView {
    * daemon leaves it out.
    */
   discards?: true;
+  /** True when the daemon takes `settle` in `reviews.reply`. An older daemon leaves it out. */
+  settlesReplies?: true;
   /** The newest request for comments of the review session, or null when none is open or answered. */
   suggestions: SuggestionRequest | null;
   /** The pull request on the code host, outside its files. An older daemon leaves it out. */
