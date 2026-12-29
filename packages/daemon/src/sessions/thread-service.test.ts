@@ -381,6 +381,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32').each(['claude', 'agy', 'unknown'])(
+    'checks a foreground job started during the Archive scan (%s)',
+    async (program) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', program);
+      const [shell] = await readProcesses();
+      readProcesses.mockResolvedValueOnce([shell!]);
+      if (program === 'unknown') readProcesses.mockResolvedValue([shell!]);
+      const archive = sessionService.archive('A', 'archive');
+      if (program === 'claude') {
+        await archive;
+        expect(sessionService.get('A').state).toBe('archived');
+      } else {
+        await expect(archive).rejects.toMatchObject({ code: 'unavailable' });
+        expect(host.isAlive('term-A')).toBe(true);
+        expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(program === 'agy');
+      }
+    },
+  );
+
   it('refuses Archive but still shuts down when the process reader throws', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');

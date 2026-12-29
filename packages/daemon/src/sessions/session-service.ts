@@ -1486,11 +1486,19 @@ export class SessionService {
       else if (this.host.isAlive(terminal.id)) identified = false;
     }
     if (!jobs.length) return identified;
-    const snapshot = await this.readProcesses(true).catch(() => []);
+    const scan = () => this.readProcesses(true).catch(() => []);
+    const snapshot = await scan();
+    let retry: ProcessRow[] | undefined;
     for (const { terminal, pid } of jobs) {
       const rows = this.terminalRows(terminal, pid, snapshot);
       const { blocked } = this.checkGeminiJob(terminal.sessionId, rows, pid);
-      if (blocked === null && this.host.isAlive(terminal.id)) identified = false;
+      if (blocked !== null || !this.host.isAlive(terminal.id)) continue;
+      // The shell can start a job between listing PIDs and reading its foreground group.
+      if (rows.some((row) => row.pid === pid && row.tpgid > 0)) {
+        retry ??= await scan();
+        if (this.checkGeminiJob(terminal.sessionId, retry, pid).blocked !== null) continue;
+      }
+      identified = false;
     }
     return identified;
   }
