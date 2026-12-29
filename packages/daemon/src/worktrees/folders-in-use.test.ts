@@ -3,38 +3,11 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as windows from '@sessionhub/protocol/windows';
 import { expect, it, vi } from 'vitest';
 import { realPath } from '../fs/folders.ts';
 import { isHeldOpen, processFolders } from './folders-in-use.ts';
 
 vi.mock('node:child_process', { spy: true });
-
-it('ignores a Windows observer and its own wrappers while counting a different terminal', async () => {
-  const platform = process.platform;
-  const cwd = realPath(process.cwd());
-  const rows = vi.spyOn(windows, 'windowsProcesses').mockReturnValue([
-    { pid: 50001, ppid: process.pid, name: 'cmd' },
-    { pid: 50002, ppid: 50001, name: 'node' },
-    { pid: 50003, ppid: 50002, name: 'agy' },
-    { pid: 50004, ppid: 50001, name: 'sh' },
-  ]);
-  const folder = vi.spyOn(windows, 'windowsProcessFolder').mockReturnValue(cwd);
-  const env = vi
-    .spyOn(windows, 'windowsProcessEnvironment')
-    .mockImplementation((pid) => [
-      'SESSIONHUB_TERMINAL=' + (pid === 50004 ? 'editor' : 'observer'),
-    ]);
-  try {
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    expect(await processFolders(undefined, new Set([50001]))).toEqual([cwd]);
-  } finally {
-    Object.defineProperty(process, 'platform', { value: platform });
-    rows.mockRestore();
-    folder.mockRestore();
-    env.mockRestore();
-  }
-});
 
 it.each([
   [null, true],

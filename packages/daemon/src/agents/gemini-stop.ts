@@ -35,7 +35,6 @@ export function geminiIdle(state: Conversation | undefined, conversationId: stri
 }
 
 interface ArchivedConversation {
-  cwd: string;
   conversationId: string;
   transcriptPath: string | null;
 }
@@ -97,32 +96,32 @@ function statusSettings(file: string) {
 }
 
 /**
- * Watch without sending input. Call idle once after the other checks to disconnect
- * and read the last reports. Dispose the watch even on early returns.
+ * Watch without sending input. Check the connection after setup and read idle
+ * immediately before removal. Keep the watch open until Git finishes.
  */
 export async function watchArchivedGemini(
   conversations: ArchivedConversation[],
   environment: NodeJS.ProcessEnv,
+  mainCheckout?: string,
   timeoutMs = 5000,
 ) {
-  const first = conversations[0];
-  if (!first) return;
-  const local = () => geminiServerRunning(environment, first.cwd, timeoutMs);
-  if (!(await local())) return;
+  if (!conversations.length) return;
   const env = childEnv(environment);
   const client = new TerminalHost();
   try {
     await using resources = new AsyncDisposableStack();
     const dir = resources.use(mkdtempDisposableSync(join(tmpdir(), 'sessionhub-agy-')));
+    // The session's own checkout can disappear before its other workspaces.
+    const cwd = mainCheckout ?? dir.path;
+    const connected = () => geminiServerRunning(environment, cwd, timeoutMs);
+    if (!(await connected())) return;
     const checks: { id: string; idle: () => boolean | undefined }[] = [];
-    const pids = new Set<number>();
-    const disconnect = async () => {
+    resources.defer(async () => {
       for (const { id } of checks) client.kill(id);
       await Promise.all(checks.map(({ id }) => client.waitForExit(id, 1000)));
-    };
-    resources.defer(disconnect);
+    });
     for (const conversation of conversations) {
-      const { cwd, conversationId } = conversation;
+      const { conversationId } = conversation;
       if (!/^\w[\w-]*$/.test(conversationId)) return;
       const id = randomUUID();
       const file = join(dir.path, id);
@@ -136,9 +135,6 @@ export async function watchArchivedGemini(
       const start = commandFor('agy', args, { env, cwd });
       client.spawn({ id, shell: start.command, args: start.args, env, cwd, ...start.options });
       checks.push({ id, idle: () => idleReports(file, conversation) });
-      const pid = client.pid(id);
-      if (!pid) return;
-      pids.add(pid);
     }
     const deadline = performance.now() + timeoutMs;
     for (;;) {
@@ -147,15 +143,12 @@ export async function watchArchivedGemini(
       if (results.every(Boolean)) break;
       await sleep(50);
     }
-    if (!(await local())) return;
     const cleanup = resources.move();
     return {
-      pids,
-      async idle() {
+      connected,
+      idle() {
         try {
-          if (checks.some(({ id, idle }) => !client.isAlive(id) || !idle())) return false;
-          await disconnect();
-          return checks.every(({ id, idle }) => !client.isAlive(id) && idle());
+          return checks.every(({ id, idle }) => client.isAlive(id) && idle());
         } catch {
           return false;
         }

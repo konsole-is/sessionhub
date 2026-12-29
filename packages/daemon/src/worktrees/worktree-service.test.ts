@@ -60,7 +60,7 @@ function setup(
     env: process.env,
     checkGeminiUse: async (folder) => {
       const inUse = await options.checkGeminiUse?.(folder);
-      return { inUse: async () => inUse?.() ?? false, [Symbol.asyncDispose]: async () => {} };
+      return { inUse: () => inUse?.() ?? false, [Symbol.asyncDispose]: async () => {} };
     },
     pollPullRequests,
     dropDone,

@@ -1521,8 +1521,8 @@ export class SessionService {
     );
   }
 
-  /** Call inUse just before removal, then dispose even if another check failed. */
-  async checkGeminiUse(folder: string) {
+  /** Recheck the connection after setup and call inUse just before removal. */
+  async checkGeminiUse(folder: string, mainCheckout?: string) {
     const claims = () => {
       const sessions = this.store.listSessions();
       const archived = [];
@@ -1550,14 +1550,14 @@ export class SessionService {
       return archived;
     };
     const before = claims();
-    const watch = before?.length ? await watchArchivedGemini(before, this.env) : undefined;
+    const watch = before?.length
+      ? await watchArchivedGemini(before, this.env, mainCheckout)
+      : undefined;
     return {
-      pids: watch?.pids,
-      async inUse() {
+      connected: watch?.connected,
+      inUse() {
         return (
-          !before ||
-          (before.length > 0 && !(await watch?.idle())) ||
-          !isDeepStrictEqual(before, claims())
+          !before || (before.length > 0 && !watch?.idle()) || !isDeepStrictEqual(before, claims())
         );
       },
       async [Symbol.asyncDispose]() {
@@ -1960,13 +1960,10 @@ export class SessionService {
    * The folders that processes work in, or null when they cannot be listed. On Windows, the
    * programs of a terminal can end after its shell, so it waits a short time for `folder`.
    */
-  private async foldersAfterStop(
-    folder: string,
-    observers?: ReadonlySet<number>,
-  ): Promise<string[] | null> {
+  private async foldersAfterStop(folder: string): Promise<string[] | null> {
     const end = Date.now() + (process.platform === 'win32' ? PROGRAM_EXIT_MS : 0);
     for (;;) {
-      const folders = await this.processFolders(undefined, observers).catch(() => null);
+      const folders = await this.processFolders().catch(() => null);
       if (!folders?.some((dir) => isWithin(folder, dir)) || Date.now() >= end) return folders;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -1989,8 +1986,8 @@ export class SessionService {
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
     if (this.startsClosed) return;
-    await using gemini = await this.checkGeminiUse(folder);
-    const folders = await this.foldersAfterStop(folder, gemini.pids);
+    await using gemini = await this.checkGeminiUse(folder, created.mainCheckout);
+    let folders = await this.foldersAfterStop(folder);
     if (this.startsClosed) return;
     const otherSessionUses = () =>
       this.store
@@ -2001,18 +1998,26 @@ export class SessionService {
             other.state !== 'archived' &&
             sessionUsesFolder(other, folder),
         );
-    let sessionUses = otherSessionUses();
+    const connected = !gemini.connected || (await gemini.connected());
+    let sessionUses = !connected || gemini.inUse() || otherSessionUses();
     const reservedUses = reservedBefore || reserved();
-    const processUses =
+    let processUses =
       (folders?.some((dir) => isWithin(folder, dir)) ?? false) ||
-      (!gemini.pids && !sessionUses && !reservedUses && folders !== null && isHeldOpen(folder));
+      (!sessionUses && !reservedUses && folders !== null && isHeldOpen(folder));
     const result = await removeUnusedWorktree(
       created,
       sessionUses || reservedUses || processUses || folders === null,
       cancelled,
       async () => {
-        sessionUses = (await gemini.inUse()) || otherSessionUses();
-        return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
+        if (gemini.connected) {
+          folders = await this.processFolders().catch(() => null);
+          if (!folders) return false;
+          processUses = folders.some((dir) => isWithin(folder, dir));
+        }
+        sessionUses = gemini.inUse() || otherSessionUses();
+        return (
+          !this.startsClosed && !sessionUses && !processUses && !reserved() && !isHeldOpen(folder)
+        );
       },
     );
     if (this.startsClosed) return;

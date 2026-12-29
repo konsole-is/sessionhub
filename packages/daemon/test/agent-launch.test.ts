@@ -25,6 +25,7 @@ import { git } from '../src/git/git.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { readProcesses } from '../src/pty/background-commands.ts';
+import { TerminalHost } from '../src/pty/terminal-host.ts';
 import * as folderUse from '../src/worktrees/folders-in-use.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { writeProgram } from './fake-program.ts';
@@ -857,6 +858,87 @@ describe('starting agents and typing to them', () => {
           expect(existsSync(join(parent.cwd, '.git'))).toBe(true);
         },
       );
+
+      it.each(['idle', 'another transcript'])(
+        'checks a second shared Gemini worktree after removing the original folder (%s)',
+        async (mode) => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(0);
+          await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
+          const other = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+          expect(other.cwd).not.toBe(cwd);
+          expect(other.cwd).not.toBe(repo);
+          daemon.store.updateSession(id, { workspaces: [other.cwd] });
+          await daemon.sessions.archive(other.id, 'archive');
+          expect(existsSync(other.cwd)).toBe(true);
+          if (mode === 'another transcript')
+            conversation({ transcript_path: '/another.jsonl' }, '.next');
+          await daemon.sessions.archive(id, 'archive');
+          expect(existsSync(cwd)).toBe(false);
+          expect(existsSync(other.cwd)).toBe(mode !== 'idle');
+        },
+      );
+
+      it('protects an ignored nested checkout in an archived Gemini worktree', async () => {
+        const { path, list, remove } = await archivedWorktree();
+        conversation();
+        const nested = join(path, 'ignored', 'nested');
+        mkdirSync(join(repo, '.git', 'info'), { recursive: true });
+        writeFileSync(join(repo, '.git', 'info', 'exclude'), 'ignored/\n');
+        await git(repo, ['worktree', 'add', '-q', '-b', 'nested', nested, 'main']);
+        writeFileSync(join(nested, 'draft'), 'keep');
+        expect(await list()).toMatchObject([{ state: 'in_use' }]);
+        await expect(remove()).rejects.toThrow(/checkout/);
+        expect(readFileSync(join(nested, 'draft'), 'utf8')).toBe('keep');
+      });
+
+      it.each(['manual', 'automatic'])(
+        'keeps the archived Gemini worktree if the server goes offline during the %s process scan',
+        async (mode) => {
+          const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+          onTestFinished(() => {
+            scan.mockRestore();
+          });
+          const offline = async () => {
+            rmSync(join(home, 'status'));
+            return [];
+          };
+          if (mode === 'manual') {
+            const { path, remove } = await archivedWorktree();
+            conversation();
+            scan.mockResolvedValueOnce([]).mockImplementationOnce(offline);
+            await expect(remove()).rejects.toThrow(/Antigravity/);
+            expect(existsSync(path)).toBe(true);
+          } else {
+            const { id, cwd, status } = await geminiWorktree();
+            await status(0);
+            scan.mockImplementationOnce(offline);
+            await daemon.sessions.archive(id, 'archive');
+            expect(existsSync(cwd)).toBe(true);
+          }
+          expect(existsSync(join(home, 'status'))).toBe(false);
+        },
+      );
+
+      it('watches the archived Gemini worktree until Git removes the folder', async () => {
+        const { path, remove } = await archivedWorktree();
+        conversation();
+        const kill = TerminalHost.prototype.kill;
+        const existsAtDisconnect: boolean[] = [];
+        const closing = vi.spyOn(TerminalHost.prototype, 'kill').mockImplementation(function (
+          this: TerminalHost,
+          id,
+        ) {
+          if (this !== daemon.host && this.isAlive(id)) existsAtDisconnect.push(existsSync(path));
+          kill.call(this, id);
+        });
+        try {
+          await remove();
+          expect(existsAtDisconnect.at(-1)).toBe(false);
+        } finally {
+          closing.mockRestore();
+        }
+      });
 
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
         const { id, cwd, status } = await geminiWorktree();

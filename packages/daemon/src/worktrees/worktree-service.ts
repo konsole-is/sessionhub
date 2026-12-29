@@ -19,7 +19,7 @@ import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
 import { isHeldOpen, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
-import { deleteBranchAt } from './remove-unused.ts';
+import { deleteBranchAt, holdsWorktree } from './remove-unused.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface WorktreeServiceOptions {
@@ -31,10 +31,13 @@ export interface WorktreeServiceOptions {
   env: NodeJS.ProcessEnv;
   /** Fetches the state of the session's new pull request artifacts. */
   pollPullRequests: (sessionId: string) => void;
-  checkGeminiUse: (folder: string) => Promise<
+  checkGeminiUse: (
+    folder: string,
+    main: string,
+  ) => Promise<
     AsyncDisposable & {
-      pids?: ReadonlySet<number>;
-      inUse(): Promise<boolean>;
+      connected?: () => Promise<boolean>;
+      inUse(): boolean;
     }
   >;
   /** Lists the current folder of each process, or rejects. Tests replace it. */
@@ -59,6 +62,7 @@ interface Claimed {
 
 const MINUTE = 60_000;
 const GEMINI_IN_USE = 'Sessionhub cannot confirm that Antigravity stopped using this folder.';
+const NESTED_CHECKOUT = 'Sessionhub cannot rule out another checkout inside this folder.';
 
 /**
  * The worktrees that a session and the sessions it started made or work in, with what
@@ -72,7 +76,7 @@ export class WorktreeService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly pollPullRequests: (sessionId: string) => void;
   private readonly checkGeminiUse: WorktreeServiceOptions['checkGeminiUse'];
-  private readonly processFolders: typeof processFolders;
+  private readonly processFolders: () => Promise<string[]>;
   private readonly dropDone: (sessionId: string) => void;
   /** When a code host was last asked for the pull requests of a branch, by host and queryKey. */
   private readonly askedAt = new Map<string, number>();
@@ -125,12 +129,18 @@ export class WorktreeService {
       throw new RpcError(`${described.name} is not safe to remove: ${described.reason}`, 'invalid');
     const { worktree, main } = entry;
     const pr = await this.matchedPullRequest(entry);
-    await using gemini = await this.checkGeminiUse(worktree.path);
-    const folders = await this.processFolders(undefined, gemini.pids);
+    await using gemini = await this.checkGeminiUse(worktree.path, main);
+    let folders = await this.processFolders();
+    if (gemini.connected) {
+      if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
+      if ((await holdsWorktree(worktree.path)) !== false)
+        throw new RpcError(NESTED_CHECKOUT, 'invalid');
+      folders = folders.concat(await this.processFolders());
+    }
     const current = (await linkedWorktrees(main))?.worktrees.find(
       (tree) => tree.path === worktree.path,
     );
-    if (await gemini.inUse())
+    if (gemini.inUse())
       throw new RpcError(`${described.name} is not safe to remove: ${GEMINI_IN_USE}`, 'invalid');
     if (
       !isDeepStrictEqual(worktree, current) ||
@@ -299,8 +309,9 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
-    await using gemini = await this.checkGeminiUse(worktree.path);
-    if (await gemini.inUse()) return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
+    await using gemini = await this.checkGeminiUse(worktree.path, main);
+    if ((gemini.connected && !(await gemini.connected())) || gemini.inUse())
+      return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
       return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
     // A review session pushes no work, so only its uncommitted files count as unsaved.
@@ -310,6 +321,11 @@ export class WorktreeService {
     if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
     if (worktree.locked)
       return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
+    if (gemini.connected) {
+      if ((await holdsWorktree(worktree.path)) !== false)
+        return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
+      if (gemini.inUse()) return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
+    }
     if (review) return { ...base, state: 'safe', reason: 'The review session is archived.' };
     if (!pr) return { ...base, state: 'no_pr', reason: 'No pull request has this branch.' };
     if (pr.state === 'open' || pr.state === 'draft')
