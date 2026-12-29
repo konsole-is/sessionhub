@@ -84,7 +84,7 @@ export function heardOf(review: ReviewRecord): Heard {
  */
 export function heardAtReview(review: ReviewRecord): Heard {
   const now = heardOf(review);
-  const { hostData, hostThreads } = review;
+  const { hostData, hostThreads, following } = review;
   const { comments, reviews, sentReviews, reviewRequest } = hostData;
   const at = lastReviewAt(review);
   const known = (all: HostComment[]) =>
@@ -108,6 +108,8 @@ export function heardAtReview(review: ReviewRecord): Heard {
   return {
     ...now,
     head: review.reviewedHead ?? now.head,
+    base: review.reviewedBase ?? now.base,
+    baseRefName: following.reviewedBaseRef ?? now.baseRefName,
     threads: then.threads,
     comments: then.comments,
     ownComments: [],

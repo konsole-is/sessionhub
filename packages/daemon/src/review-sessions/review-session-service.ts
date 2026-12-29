@@ -1650,6 +1650,7 @@ export class ReviewSessionService {
       following: {
         ...following,
         reviewedCode: following.code,
+        reviewedBaseRef: review.baseRefName,
         assessment: null,
         permission: afterSubmit(following.permission, approveWhenSettled),
       },
