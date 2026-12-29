@@ -117,32 +117,40 @@ export class ReviewFollower {
       if (!sessions.takesMessage(sessionId, purpose)) return;
       const message = await this.message(review);
       const { head, base, baseRefName } = review;
-      const sent = await sessions.deliverToAgent(sessionId, message, {
+      await sessions.deliverToAgent(sessionId, message, {
         label: { from: 'sessionhub', purpose },
         ready: () => {
           const now = this.openReview(sessionId);
           return now?.head === head && now.base === base && now.baseRefName === baseRefName;
         },
+        // The agent can answer before the delivery ends.
+        onSubmitted: () => this.told(review),
       });
-      const now = this.deps.store.review(sessionId);
-      if (!sent || !now) return;
-      this.deps.store.updateReview(sessionId, {
-        notifiedHead: head,
-        ...(isFollowed(review)
-          ? {
-              following: {
-                ...now.following,
-                heard: heardOf(review),
-                askedAt: Date.now(),
-                message: review.following.message + 1,
-              },
-            }
-          : {}),
-      });
-      this.deps.notifier.changed('reviews', sessionId);
     } finally {
       this.telling.delete(sessionId);
     }
+  }
+
+  /** Stores that the agent got the message about `review`. */
+  private told(review: ReviewRecord): void {
+    const { store, notifier } = this.deps;
+    const { sessionId, head } = review;
+    const now = store.review(sessionId);
+    if (!now) return;
+    store.updateReview(sessionId, {
+      notifiedHead: head,
+      ...(isFollowed(review)
+        ? {
+            following: {
+              ...now.following,
+              heard: heardOf(review),
+              askedAt: Date.now(),
+              message: review.following.message + 1,
+            },
+          }
+        : {}),
+    });
+    notifier.changed('reviews', sessionId);
   }
 
   private openReview(sessionId: string): ReviewRecord | null {

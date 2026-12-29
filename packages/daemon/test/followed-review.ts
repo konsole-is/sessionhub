@@ -32,7 +32,10 @@ export function followedReview() {
     sentAt = [];
     author = env.daemon.store.review(session.id)!.author;
     env.client.on('session.alert', (alert) => alerts.push(alert));
-    vi.spyOn(env.daemon.sessions, 'deliverToAgent').mockResolvedValue(true);
+    vi.spyOn(env.daemon.sessions, 'deliverToAgent').mockImplementation(async (_id, _text, sent) => {
+      sent.onSubmitted?.();
+      return true;
+    });
   });
   afterEach(() => env.close());
 
