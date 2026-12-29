@@ -1077,9 +1077,9 @@ export class ReviewSessionService {
           });
         } else if (target.kind === 'point') {
           const point = this.pointOf(review, target.id);
-          const quote = point.quote.replaceAll('\n', '\n> ');
+          const quoted = `> ${point.quote.replaceAll('\n', '\n> ')}\n\n${text}`;
           const comment = await once(
-            `> ${quote}\n\n${text}`,
+            quoted.length > MAX_BODY ? quoteStart(hostData.viewer!, point.quote, text) : quoted,
             hostData.comments,
             ({ sent, since, held }) =>
               host.findOwnComment({ ...ref, kind: 'pr' }, sent, since, held),

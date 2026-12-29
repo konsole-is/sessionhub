@@ -5,6 +5,7 @@ import type { ReviewRecord } from '../store/store.ts';
 import { attentionAlert, attentionOf } from './attention.ts';
 import { concernParts, concernsOf, markOf, markOfPoint } from './concerns.ts';
 import {
+  aroundLastOwnIn,
   authorDone,
   commentKey,
   NOT_FOLLOWED,
@@ -730,6 +731,20 @@ describe('a point of a comment of the owner', () => {
     const first = key([later, reply], ['IC2@']);
     expect(first).toBeDefined();
     expect(key([{ ...later, editedAt: 40 }, reply], ['IC2@40'])).not.toBe(first);
+  });
+
+  it('can notify again after an edit of the comment that the owner marked as a whole', () => {
+    const points = [point({ by: 'you' })];
+    const key = (body: string) => {
+      const comments = [{ ...request, body }];
+      const { own } = aroundLastOwnIn(points[0]!, withPoint({}, comments));
+      const asks = found({ decision: 'ask_owner', authorAsks: true, own });
+      const now = withPoint({ ...asks, points }, comments);
+      return attentionOf(now, { agentRuns: true, now: NOW, unsent })[0]?.key;
+    };
+    const first = key(request.body);
+    expect(first).toBeDefined();
+    expect(key('Use the queue for restores too.')).not.toBe(first);
   });
 
   it('is not settled by the agent any more after an edit of the comment that answered it', () => {
