@@ -474,6 +474,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'an unreadable group',
     'a profile assignment',
     'a setup assignment',
+    'a version check',
   ])('accepts a saved prompt after the first check saw %s', async (first) => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -481,10 +482,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     if (first !== 'an unreadable group') {
       const setup = first === 'a setup assignment' ? 'GIT_TERMINAL_PROMPT=0 git' : 'git';
       const program = first === 'a profile assignment' ? 'CODEX_HOME=/dir codex' : 'codex';
-      sessionService.launchOf('A')!.command = `${setup} fetch && ${program}`;
+      sessionService.launchOf('A')!.command =
+        first === 'a version check' ? 'node --version && codex' : `${setup} fetch && ${program}`;
       readProcesses.mockResolvedValueOnce([
         { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
-        { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
+        {
+          pid: 15,
+          ppid: 10,
+          pgid: 15,
+          tpgid: 15,
+          name: first === 'a version check' ? 'node' : 'git',
+        },
       ]);
       sessionService['uncheckedLaunches'].add('term-A');
       await sessionService.expireStarts(Date.now());
@@ -636,6 +644,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       ]);
       expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
       expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private draft']]);
+    },
+  );
+
+  it.each(['before text', 'before Enter'])(
+    'refuses a replacement during the final foreground refresh %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = "sh -c 'aider; exec cat'";
+      const rows = await readProcesses();
+      rows[1]!.name = 'sh';
+      readProcesses.mockResolvedValue(rows);
+      readProcesses.mockClear();
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('sh');
+      vi.spyOn(host, 'refreshForeground').mockImplementation(async () => {
+        if (readProcesses.mock.calls.length === (when === 'before text' ? 1 : 2))
+          foreground.mockReturnValue('cat');
+      });
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private text']]);
     },
   );
 
@@ -1023,6 +1052,25 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([]);
   });
 
+  it('drops a buffered paste if another client with the same name starts before the scan', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    sessionService.launchOf('A')!.command = 'claude; claude';
+    readProcesses.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      host.group = 30;
+      return [
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'claude' },
+      ];
+    });
+    sessionService.ownerTypes('term-A', 'Private paste\r');
+    await sessionService['waitForGeminiScans']('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(host.written).toEqual([]);
+  });
+
   it('drops buffered keys if the shell regains control during the scan', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -1154,6 +1202,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['&&', 'codex', true],
     ['||', 'codex', true],
     [';', 'bash', false],
+    [';', '$SHELL', false],
   ])(
     'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
     async (separator, next, scanned) => {
@@ -1165,7 +1214,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       store.updateSession('A', { agent: 'work' });
       runWrapper('A', 'aider');
       sessionService.launchOf('A')!.command =
-        'aider' + separator + ' ' + (next === 'bash' ? 'env bash -i' : next);
+        'aider' +
+        separator +
+        ' ' +
+        (next === 'bash' ? 'env bash -i' : next === '$SHELL' ? '"$SHELL" -i' : next);
       const rows = await readProcesses();
       if (scanned) {
         readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
@@ -1174,7 +1226,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       host.group = 30;
       readProcesses.mockResolvedValue([
         { ...rows[0]!, tpgid: 30 },
-        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: next },
+        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: next === '$SHELL' ? 'bash' : next },
       ]);
       expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
       expect(host.written).toEqual([]);
@@ -1202,6 +1254,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'test -f .env && codex',
     'command -v codex >/dev/null && codex',
     'command -v agy >/dev/null && codex',
+    'node --version && codex',
     'false && agy --server; codex',
   ])('allows the agent to start after shell setup (%s)', async (command) => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);

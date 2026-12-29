@@ -287,22 +287,29 @@ function otherProfileCommand(
   command: string,
   names: (string | null | undefined)[],
   agents: string[],
+  changedGroup = false,
 ) {
   const commands = profileCommands(command);
-  if (commands.length < 2) return false;
+  if (commands.length < 2) return changedGroup;
+  const checks = new Set<string>();
   const programs = commands.flatMap(({ words }) => {
-    const line = words.map(shellQuote).join(' ');
-    if (codexCommand(line).matches) return ['codex'];
-    if (claudeCommand(line).matches) return ['claude'];
     const index = words.findIndex(
       (word) => !word.includes('=') && word !== 'exec' && programName(word) !== 'env',
     );
     const executable = programName(words[index] ?? '');
+    const option = words[index + 1];
+    if (words.length === index + 2 && (option === '--version' || option === '--help')) {
+      checks.add(executable);
+      return [];
+    }
     if (
       !executable ||
       (isAgyExecutableName(executable) && (isAgyCheck(words, index + 1) || !isAgyCommand(command)))
     )
       return [];
+    const line = words.map(shellQuote).join(' ');
+    if (codexCommand(line).matches) return ['codex'];
+    if (claudeCommand(line).matches) return ['claude'];
     return [executable];
   });
   const setup = [
@@ -324,12 +331,17 @@ function otherProfileCommand(
     'git',
     'mkdir',
   ];
-  const target = programs.find((name) => agents.includes(name) || !setup.includes(name));
-  return names.some((program) => {
-    if (!program) return false;
-    const name = programName(program);
-    return target !== name && programs.includes(name);
-  });
+  const targets = programs.filter((name) => agents.includes(name) || !setup.includes(name));
+  const target = targets[0];
+  const live = names.flatMap((name) => (name ? [programName(name)] : []));
+  if (changedGroup && (targets.length !== 1 || !target || !live.includes(target))) return true;
+  if (live.some((name) => target !== name && (programs.includes(name) || checks.has(name))))
+    return true;
+  return (
+    live.length === 1 &&
+    live[0] !== target &&
+    /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/.test(live[0]!)
+  );
 }
 
 interface ForegroundJob {
@@ -2697,12 +2709,11 @@ export class SessionService {
     ) {
       const group = this.host.foregroundGroup(terminalId);
       const foreground = this.host.foreground(terminalId);
+      const agents = [session.agent, 'claude', 'codex'];
       if (!this.agyInForeground(terminalId, foreground) && group && launch.group === undefined) {
         if (group === this.host.pid(terminalId)) {
           if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
-        } else if (
-          !otherProfileCommand(launch.command, [foreground], [session.agent, 'claude', 'codex'])
-        ) {
+        } else if (!otherProfileCommand(launch.command, [foreground], agents)) {
           if (!launch.job && !this.stopping) {
             // On macOS ps can take its snapshot after an exit key changes the client.
             const keys = [data];
@@ -2717,6 +2728,9 @@ export class SessionService {
                   this.stopping ||
                   this.closing.has(session.id) ||
                   scanned?.blocked == null ||
+                  (scanned.group !== undefined &&
+                    scanned.group !== group &&
+                    otherProfileCommand(launch.command, [foreground], agents, true)) ||
                   launch.clientChanged ||
                   (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                   !this.agentRunning(session.id) ||
@@ -3230,6 +3244,7 @@ export class SessionService {
     const terminalId = this.agentTerminal(sessionId)?.id;
     if (!terminalId) return false;
     const originalGroup = this.host.foregroundGroup(terminalId);
+    const foreground = this.host.foreground(terminalId);
     const questionId =
       submit && this.gemini.has(terminalId) ? this.geminiMessages.questionId(sessionId) : undefined;
     await this.refreshAgents();
@@ -3249,6 +3264,7 @@ export class SessionService {
         )
           return false;
       }
+      if (this.host.foreground(terminalId) !== foreground) return false;
       const launch = this.launches.get(terminalId);
       if (launch?.stateFile) return readShellJob(launch.stateFile) === 'agent';
       return (
