@@ -131,6 +131,7 @@ export function deliveryView(now: number): ReviewView {
       waitsOn: 'concerns',
       sent: [],
     },
+    reminder: { on: true, onSubmit: true, sent: [] },
     comments: [],
     proposedOnce: false,
     pendingReview: false,

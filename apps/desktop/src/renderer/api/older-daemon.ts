@@ -13,7 +13,10 @@ import {
   DEFAULT_CI_RULE,
 } from '@sessionhub/protocol/agent-instructions';
 import { DEFAULT_REVIEW_INSTRUCTIONS } from '@sessionhub/protocol/auto-fix';
-import { DEFAULT_FOLLOW_INSTRUCTIONS } from '@sessionhub/protocol/review-messages';
+import {
+  DEFAULT_FOLLOW_INSTRUCTIONS,
+  DEFAULT_REMINDER,
+} from '@sessionhub/protocol/review-messages';
 
 /** A thread as a daemon of the release before the code host rename sends it. */
 type OlderThread = Omit<Thread, 'host' | 'messages' | 'fix'> & {
@@ -100,6 +103,8 @@ export function configFromOlderDaemon(
         instructions: DEFAULT_FOLLOW_INSTRUCTIONS,
         approve: true,
         approveWithoutReview: false,
+        remind: true,
+        reminder: DEFAULT_REMINDER,
         ...reviews.follow,
       },
       notifications: reviews.notifications ?? {

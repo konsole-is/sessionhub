@@ -7,10 +7,13 @@ import {
   ASSESS_MS,
   authorDone,
   awaitsAgent,
+  awaitsRequest,
   commentKey,
   isFollowed,
   lastReviewAt,
+  openRequest,
   ownKey,
+  requestKey,
   stateOfThread,
   wholeKey,
   type Approval,
@@ -19,6 +22,7 @@ import {
 } from './following.ts';
 import { newComments, type NewComment } from './new-comments.ts';
 import { openPoints } from './points.ts';
+import { dueReminder } from './reminder.ts';
 
 /** What the owner must do, in the words of the app. */
 export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
@@ -72,11 +76,45 @@ function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number
   });
 }
 
+/** Whether the owner gets a notification about `concern`. */
+const isCall = ({ group, note }: ReviewConcern) => group === 'needs_you' && note !== undefined;
+
+/** The last assessment, or null without one since the last review of the owner. */
+function currentAssessment(review: ReviewRecord): Assessment | null {
+  const { assessment } = review.following;
+  return assessment && assessment.at > lastReviewAt(review) ? assessment : null;
+}
+
 /** What the owner must do about the whole pull request, or null while the author has to act. */
 export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
+  if (!isFollowed(review)) return null;
+  const assessment = currentAssessment(review);
+  return (
+    (assessment && assessedAdvice(review, assessment, moment)) ?? requestAdvice(review, moment)
+  );
+}
+
+/** The advice about a review request that would otherwise stay without any answer, or null. */
+function requestAdvice(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
+  const at = openRequest(review);
+  if (at === null || awaitsRequest(review, moment.now) || dueReminder(review, moment)) return null;
+  if (concernsOf(review, moment).some(isCall)) return null;
+  const assessment = currentAssessment(review);
+  const { following } = review;
+  const isLate = following.owedSince !== null && !awaitsAgent(following, moment.now);
+  if (!isLate && assessment?.outcome !== 'wait') return null;
+  const why = isLate ? 'The agent did not assess it in time.' : assessment!.reason;
+  return { outcome: 'review_again', reason: `${review.author} requests your review. ${why}`, at };
+}
+
+/** The advice that `assessment` gives now, or null. */
+function assessedAdvice(
+  review: ReviewRecord,
+  assessment: Assessment,
+  moment: Moment,
+): ReviewAdvice | null {
   const { following, head, base, baseRefName } = review;
-  const { assessment, refused } = following;
-  if (!assessment || !isFollowed(review) || assessment.at <= lastReviewAt(review)) return null;
+  const { refused, reminders } = following;
   const { outcome, reason, at, authorAsks } = assessment;
   if (outcome === 'wait') return null;
   const asks = outcome === 'ask_owner' && authorAsks;
@@ -97,7 +135,12 @@ export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | n
     return null;
   } else if (outcome === 'ask_owner' && ownerAnswered(review, assessment, moment.now)) {
     return null;
-  } else if (!asks && !authorDone(review, concernParts(review), moment.now)) {
+  } else if (
+    !asks &&
+    (dueReminder(review, moment) !== null ||
+      reminders.at(-1)?.assessedAt === at ||
+      !authorDone(review, concernParts(review), moment.now))
+  ) {
     return null;
   }
   return { outcome, reason, at };
@@ -130,7 +173,7 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
   const points = new Map(openPoints(review).map((point) => [point.id, point]));
   const calls: Attention[] = concernsOf(review, moment)
-    .filter(({ group, note }) => group === 'needs_you' && note !== undefined)
+    .filter(isCall)
     .map((concern) => {
       const { id } = concern;
       const thread = threads.get(id);
@@ -141,11 +184,11 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
     });
   const advice = adviceOf(review, moment);
   if (!advice) return calls;
-  // The questions on the concerns say it already, but not a question outside them.
-  const { authorAsks, comments } = following.assessment!;
-  if (advice.outcome === 'ask_owner' && !authorAsks && calls.length > 0) return calls;
   const { outcome } = advice;
-  const about = outcome === 'ask_owner' ? comments : review.head;
+  const { assessment } = following;
+  // The questions on the concerns say it already, but not a question outside them.
+  if (outcome === 'ask_owner' && !assessment!.authorAsks && calls.length > 0) return calls;
+  const about = outcome === 'ask_owner' ? assessment!.comments : review.head;
   const key = JSON.stringify([
     outcome,
     lastReviewAt(review),
@@ -153,6 +196,20 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
     ...(outcome === 'review_again' ? [] : [about]),
   ]);
   return [...calls, { key, advice }];
+}
+
+/**
+ * The open review request of the author, or null while the agent can still go through it. When
+ * it is due, the owner hears again of everything that needs them, unless a notification since the
+ * request said it.
+ */
+export function requestCall(
+  review: ReviewRecord,
+  moment: Moment,
+): { key: string; isDue: boolean } | null {
+  const at = openRequest(review);
+  if (at === null || awaitsRequest(review, moment.now)) return null;
+  return { key: requestKey(at), isDue: dueReminder(review, moment) === null };
 }
 
 /** The notification about an approval that sessionhub sent. */

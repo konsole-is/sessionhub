@@ -1,10 +1,14 @@
 import { useId } from 'react';
 import {
+  CONCERNS_PLACEHOLDER,
   DEFAULT_FOLLOW_INSTRUCTIONS,
+  DEFAULT_REMINDER,
+  reminderText,
   reviewFollowMessage,
   reviewStartPrompt,
   type Config,
   type FollowUp,
+  type OpenPoint,
   type ReviewPullRequest,
 } from '@sessionhub/protocol';
 import { CheckSetting, TextAreaSetting } from './fields.tsx';
@@ -52,10 +56,20 @@ const followExample: FollowUp = {
   approved: null,
 };
 
+/** A concern that nobody answered, for the preview. */
+const openExample: OpenPoint = {
+  path: 'src/export.ts',
+  from: 19,
+  to: 19,
+  words: 'What happens when the export has no widgets?',
+  url: `${example.url}#discussion_r1`,
+};
+
 /** The Reviews tab of Settings: what a review session is told at its start and after Submit. */
 export function ReviewsSection({ config, save, errors }: SectionProps) {
   const previewId = useId();
   const followId = useId();
+  const reminderId = useId();
   const saveFollow = (
     name: keyof Config['reviews']['follow'],
     patch: Partial<Config['reviews']['follow']>,
@@ -127,6 +141,32 @@ export function ReviewsSection({ config, save, errors }: SectionProps) {
             saveFollow('approveWithoutReview', { approveWithoutReview })
           }
         />
+        <CheckSetting
+          label="Remind the author when they ask too early"
+          hint="The choice that Submit starts with. The author gets one reminder when they request your review again and did nothing about some of your concerns. It changes when you submit with another choice."
+          checked={config.reviews.follow.remind}
+          error={errors['reviews.follow.remind']}
+          onSave={(remind) => saveFollow('remind', { remind })}
+        />
+        <TextAreaSetting
+          label="The reminder"
+          hint={`sessionhub posts it as your comment on the pull request, with the list of concerns in place of ${CONCERNS_PLACEHOLDER}.`}
+          value={config.reviews.follow.reminder}
+          defaultValue={DEFAULT_REMINDER}
+          error={errors['reviews.follow.reminder']}
+          onSave={(reminder) => saveFollow('reminder', { reminder })}
+        >
+          {(text) => (
+            <>
+              <span id={reminderId} className={styles.label}>
+                A reminder with one concern
+              </span>
+              <pre aria-labelledby={reminderId} className={styles.preview}>
+                {reminderText(text, [openExample])}
+              </pre>
+            </>
+          )}
+        </TextAreaSetting>
       </SettingsGroup>
     </>
   );

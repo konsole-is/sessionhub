@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { vi } from 'vitest';
+import { TestRunner, vi } from 'vitest';
 import { slashed } from '../../../test/platform.ts';
 import { waitTimeout } from '../../../test/timeouts.ts';
 import type { RpcClient, Session } from '@sessionhub/protocol';
@@ -10,7 +10,7 @@ import { stripAnsi } from '../src/pty/scrollback.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { testRepoWithPullRequest } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost } from './fake-code-host.ts';
-import { fakeAgentCommand, testDaemonPaths } from './helpers.ts';
+import { fakeAgentCommand, oneLine, testDaemonPaths } from './helpers.ts';
 
 export function fakeClaude(home: string): string {
   const program = join(home, 'claude');
@@ -93,17 +93,44 @@ export async function reviewDaemon() {
   };
 }
 
-/** Resolves once `check` holds, and rejects after `timeoutMs`. */
-export function waitFor(check: () => boolean, timeoutMs = waitTimeout): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const started = Date.now();
-    const tick = () => {
-      if (check()) resolve();
-      else if (Date.now() - started > timeoutMs) reject(new Error('timed out'));
-      else setTimeout(tick, 20);
-    };
-    tick();
-  });
+/** Rejects if the check throws or the condition still fails after the time limit. */
+export async function waitFor(
+  check: () => boolean,
+  timeoutMs = waitTimeout,
+  describe = () => 'the condition',
+): Promise<void> {
+  const signal = TestRunner.getCurrentTest()?.context.signal;
+  const started = performance.now();
+  const waiting = new Error();
+  const aborted = () => {
+    waiting.message = `Test ended while waiting for ${describe()}`;
+    console.error(waiting);
+  };
+  signal?.addEventListener('abort', aborted);
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      if (check()) return;
+      if (performance.now() - started >= timeoutMs)
+        throw new Error(`Timed out after ${timeoutMs} ms waiting for ${describe()}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  } finally {
+    signal?.removeEventListener('abort', aborted);
+  }
+}
+
+/** Matches text across terminal rows and reports the last output on timeout. */
+export function waitForAgentOutput(buffer: () => string, text: string, timeoutMs = waitTimeout) {
+  let output = '';
+  return waitFor(
+    () => {
+      output = buffer();
+      return oneLine(output).includes(text);
+    },
+    timeoutMs,
+    () => `${JSON.stringify(text)}. Last output was ${JSON.stringify(output.slice(-500))}`,
+  );
 }
 
 /** Waits for the fake agent's latest argument list, even if the terminal splits it across reads or rows. */

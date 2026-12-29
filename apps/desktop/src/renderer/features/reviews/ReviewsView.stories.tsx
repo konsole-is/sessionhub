@@ -1,12 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { userEvent, within } from 'storybook/test';
-import type { ReviewView as View } from '@sessionhub/protocol';
+import { DEFAULT_REMINDER, reminderText, type ReviewView as View } from '@sessionhub/protocol';
 import { fileContent } from '../../test/changes.ts';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
 import {
   approval,
   hostComment,
   hostThread,
+  reminder,
   reviewComment,
   reviewPullRequest,
   reviewView,
@@ -141,7 +142,11 @@ const settled: View = {
 /** What the approval waits on, and who sends it. */
 export const Approval: Story = {
   parameters: {
-    bridge: bridgeFor({ ...answered, approval: approval({ waitsOn: 'concerns' }) }),
+    bridge: bridgeFor({
+      ...answered,
+      approval: approval({ waitsOn: 'concerns' }),
+      reminder: reminder(),
+    }),
   },
 };
 
@@ -149,8 +154,51 @@ export const Approval: Story = {
 export const WhoApproves: Story = {
   ...Approval,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(canvasElement).findByRole('button', { name: /Change/ }));
+    const row = await within(canvasElement).findByRole('button', { name: /^When settled/ });
+    await userEvent.click(row);
   },
+};
+
+const reminderBody = reminderText(DEFAULT_REMINDER, [
+  {
+    path: 'src/restore.ts',
+    from: 19,
+    to: 19,
+    words: 'What happens when half of the backup is applied?',
+    url: 'https://github.com/acme/widgets/pull/5#discussion_r1',
+  },
+]);
+const reminded = bridgeFor({
+  ...answered,
+  approval: approval({ waitsOn: 'concerns' }),
+  reminder: reminder({ sent: ['PRR_9'] }),
+  host: {
+    ...answered.host!,
+    sentReviews: [
+      ...answered.host!.sentReviews,
+      sentReview({
+        id: 'PRR_9',
+        state: 'commented',
+        body: reminderBody,
+        submittedAt: Date.now() - 2 * 60_000,
+      }),
+    ],
+  },
+});
+
+/** The author requested a review too early, and sessionhub reminded them. The row is open. */
+export const Reminded: Story = {
+  parameters: { bridge: reminded },
+  play: async ({ canvasElement }) => {
+    const row = await within(canvasElement).findByRole('button', { name: /^Early request/ });
+    await userEvent.click(row);
+  },
+};
+
+/** The reminder under "Reviews you sent", with its text. */
+export const TheReminder: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_9' } },
+  parameters: { bridge: reminded },
 };
 
 /** Every concern is settled, and the owner approves. */

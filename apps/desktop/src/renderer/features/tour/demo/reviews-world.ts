@@ -270,12 +270,22 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       }
       return null;
     },
+    'reviews.setReminder': ({ sessionId, on }) => {
+      const reminder = { ...viewOf(sessionId).reminder!, on };
+      if (sessionId === GIFT_REVIEW) change({ reminder });
+      else {
+        delivery = { ...delivery, reminder };
+        emit('changed', { topic: 'changes', sessionId });
+      }
+      return null;
+    },
     'reviews.submit': ({
       event,
       body,
       head,
       undecided: dropped = [],
       approveWhenSettled = false,
+      remindEarly = false,
     }) => {
       const reviewId = `demo-sent-${++lastId}`;
       const drafts = gift.comments.filter(({ state }) => state === 'draft');
@@ -294,6 +304,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
           onSubmit: approveWhenSettled,
           waitsOn: event === 'approve' ? 'approved' : started.length > 0 ? 'concerns' : 'author',
         },
+        reminder: { ...gift.reminder!, on: remindEarly, onSubmit: remindEarly },
         overall: null,
         proposedReview: null,
         comments: gift.comments.filter(

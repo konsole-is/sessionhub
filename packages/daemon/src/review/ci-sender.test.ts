@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
 import { FakeCodeHost, issueRead, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
@@ -322,42 +322,49 @@ describe('CiSender', () => {
     expect(store.ciResult(key(5))?.status).toBe('dropped');
   });
 
+  async function afterFailedChecks() {
+    const { sender, settle, typed, store, code, reviews } = await setup();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const send = async () => {
+      await sender.run();
+      // Enter marks the result sent before the terminal accepts the next message.
+      await vi.runAllTimersAsync();
+      expect(store.ciResult(key(5))?.status).toBe('sent');
+    };
+    await settle({ 5: ciRead(failing) });
+    await send();
+    expect(typed()).toContain('1 of 2 checks failed');
+    return { send, settle, typed, store, code, reviews, first: typed() };
+  }
+
   it('sends each result once', async () => {
-    const { sender, settle, typed } = await setup();
+    const { send, settle, typed, first } = await afterFailedChecks();
     await settle({ 5: ciRead(failing) });
-    await sender.run();
-    const sent = typed();
-    await settle({ 5: ciRead(failing) });
-    await sender.run();
-    expect(typed()).toBe(sent);
+    await send();
+    expect(typed()).toBe(first);
   });
 
   it('sends a rerun that ends the same way as the result before it', async () => {
-    const { sender, settle, typed, store } = await setup();
-    await settle({ 5: ciRead(failing) });
-    await sender.run();
-    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
-    const before = typed().length;
+    const { send, settle, typed, first } = await afterFailedChecks();
     await settle({ 5: ciRead([run('lint', null)]) });
     await settle({ 5: ciRead(failing) });
-    await sender.run();
-    await vi.waitFor(() => expect(typed().slice(before)).toContain('1 of 2 checks failed'));
+    await send();
+    expect(typed().slice(first.length)).toContain('1 of 2 checks failed');
   });
 
   it('sends a rerun that started and ended the same way between two reads', async () => {
-    const { store, sender, settle, typed, code, reviews } = await setup();
-    await settle({ 5: ciRead(failing) });
-    await sender.run();
-    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
-    const before = typed().length;
+    const { store, send, typed, code, reviews, first } = await afterFailedChecks();
     const rerun = ciRead([run('lint', 'FAILURE', 'lint-2'), run('test', 'SUCCESS')]);
     code.answer = (ref) => (ref.kind === 'pr' ? rerun : issueRead());
     await reviews.poll(true);
     // One read alone can miss a check that registers late.
     expect(store.ciResult(key(5))).toBeNull();
     await reviews.poll(true);
-    await sender.run();
-    await vi.waitFor(() => expect(typed().slice(before)).toContain('1 of 2 checks failed'));
+    await send();
+    expect(typed().slice(first.length)).toContain('1 of 2 checks failed');
   });
 
   it('reminds a session of the question that it asked the owner', async () => {

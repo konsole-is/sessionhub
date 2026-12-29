@@ -53,7 +53,12 @@ function SentReview({
   const browser = useAction();
   const { id, url, body, state, submittedAt } = review;
   const own = view.approval?.sent.find(({ reviewId }) => reviewId === id);
-  const verdict = own && state === 'approved' ? 'Approved for you' : verdictLabels[state];
+  const isReminder = view.reminder?.sent.includes(id) ?? false;
+  const verdict = isReminder
+    ? 'Reminder'
+    : own && state === 'approved'
+      ? 'Approved for you'
+      : verdictLabels[state];
   const concerns = concernItems(view).filter(
     ({ thread, point }) => (thread ? thread.reviewId : point.commentId) === id,
   );
@@ -106,7 +111,7 @@ function SentReview({
       </section>
       {body.trim() && (
         <>
-          <CommentMarks commentId={id} />
+          {!isReminder && <CommentMarks commentId={id} />}
           <Answer about={{ kind: 'hostReview', id }} target={{ kind: 'comment', commentId: id }} />
         </>
       )}

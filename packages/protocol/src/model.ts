@@ -1309,6 +1309,8 @@ export interface ReviewView {
   advice?: ReviewAdvice | null;
   /** The approval that sessionhub can send. An older daemon leaves it out. */
   approval?: ReviewApproval;
+  /** Absent from an older daemon. */
+  reminder?: ReviewReminder;
 }
 
 /**
@@ -1363,6 +1365,15 @@ export interface SentApproval {
   reviewId: string;
   /** Why the agent found nothing left. Only the owner sees it. */
   reason: string;
+}
+
+/** The reminders of open concerns to an author who requests a review of the owner too early. */
+export interface ReviewReminder {
+  on: boolean;
+  /** Whether the choice of Submit to remind the author starts turned on. */
+  onSubmit: boolean;
+  /** The ids in `ReviewHostData.sentReviews` of the reminders that sessionhub sent, oldest first. */
+  sent: string[];
 }
 
 /** Whose turn a concern is: the owner, the author of the pull request, or nobody any more. */

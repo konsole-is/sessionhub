@@ -1,0 +1,190 @@
+import { RpcError, type HostReview, type ReviewEvent } from '@sessionhub/protocol';
+import { MAY_HAVE_PUBLISHED_TEXT, type PullRequestForReview } from '../hosts/code-host.ts';
+import type { Notifier } from '../notifier.ts';
+import type { ReviewRecord, Store } from '../store/store.ts';
+import type { AutomaticReview, Following } from './following.ts';
+import type { ReviewSessionService } from './review-session-service.ts';
+
+export interface AutomaticReviewDeps {
+  store: Store;
+  notifier: Notifier;
+  reviews: ReviewSessionService;
+  /** `ReviewPoller.refresh`. */
+  refresh: (sessionId: string) => Promise<string | null>;
+  /** `ReviewFollower.announce`. */
+  announce: (sessionId: string) => void;
+  /** Writes one line for a write to the host that failed. */
+  log?: (line: string) => void;
+}
+
+const CHANGED = 'the review changed before it went out';
+
+/** A review to send, and how `Following` keeps it. */
+export interface Outgoing {
+  event: ReviewEvent;
+  state: HostReview['state'];
+  body: string;
+  /** Whether the pull request, as the host shows it last, still allows the review. */
+  allowedBy?: (now: PullRequestForReview) => boolean;
+  /** Adds the review before it goes out, as `kept`. */
+  start: (following: Following, kept: AutomaticReview) => Partial<Following>;
+  /** Changes it after the host took it as the review `reviewId`. */
+  sent: (following: Following, reviewId: string) => Partial<Following>;
+  /** Takes it out after the host refused it. `error` is null when a later call can send it. */
+  refused: (following: Following, error: string | null) => Partial<Following>;
+}
+
+/** Sends one kind of review for the owner when it is due. */
+export abstract class AutomaticReviewer {
+  protected readonly deps: AutomaticReviewDeps;
+  private readonly running = new Map<string, Promise<void>>();
+  private stopped = false;
+
+  constructor(deps: AutomaticReviewDeps) {
+    this.deps = deps;
+  }
+
+  /** Names what it sends, for the log. */
+  protected abstract readonly what: string;
+
+  /** The review that is due for `review` now, or null. */
+  protected abstract due(review: ReviewRecord): Outgoing | null;
+
+  /**
+   * Does what is due in the review session `sessionId`. A call while one runs gives that one. It
+   * never rejects: a later call tries again what failed.
+   */
+  run(sessionId: string): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    const now = this.running.get(sessionId);
+    if (now) return now;
+    const run = this.runNow(sessionId)
+      .catch((error: unknown) => this.log(sessionId, error))
+      .finally(() => this.running.delete(sessionId));
+    this.running.set(sessionId, run);
+    return run;
+  }
+
+  /** Resolves when nothing runs any more. A later `run` does nothing. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await Promise.all(this.running.values());
+  }
+
+  protected log(sessionId: string, error: unknown): void {
+    const write = this.deps.log ?? ((line: string) => process.stderr.write(`${line}\n`));
+    write(`the ${this.what} of review session ${sessionId} failed: ${(error as Error).message}`);
+  }
+
+  protected liveReview(sessionId: string): ReviewRecord | null {
+    const { store } = this.deps;
+    const review = store.review(sessionId);
+    if (!review || review.endedAt !== null) return null;
+    return store.getSession(sessionId)?.state === 'archived' ? null : review;
+  }
+
+  protected async runNow(sessionId: string): Promise<void> {
+    if (!this.dueNow(sessionId)) return;
+    const baseTip = await this.deps.refresh(sessionId);
+    if (baseTip === null) return;
+    const { reviews, announce } = this.deps;
+    await reviews.inTurn(sessionId, () => this.send(sessionId, baseTip));
+    announce(sessionId);
+  }
+
+  private dueNow(sessionId: string): Outgoing | null {
+    const review = this.liveReview(sessionId);
+    return review && this.due(review);
+  }
+
+  /**
+   * Sends what is due at the pinned head, unless something changed. `baseTip` is the tip of the
+   * base branch.
+   */
+  private async send(sessionId: string, baseTip: string): Promise<void> {
+    const { store, reviews, notifier } = this.deps;
+    const outgoing = this.dueNow(sessionId);
+    if (!outgoing) return;
+    const review = store.review(sessionId)!;
+    const { slug, number, head, baseRefName, hostData } = review;
+    const { event, state, body } = outgoing;
+    const host = reviews.hostOf(review);
+    const update = (change: (following: Following) => Partial<Following>) => {
+      const current = store.review(sessionId)!.following;
+      store.updateReview(sessionId, { following: { ...current, ...change(current) } });
+    };
+    const known = hostData.sentReviews.map(({ id }) => id);
+    let isStored = false;
+    const beforeWrite = async () => {
+      // The host refuses no review because of the base branch, so this is the last thing to read.
+      const now = await host.pullRequestForReview(slug, number);
+      if (
+        now?.state !== 'open' ||
+        now.headRefOid !== head ||
+        now.baseRefName !== baseRefName ||
+        now.baseRefOid !== baseTip ||
+        outgoing.allowedBy?.(now) === false ||
+        // The owner can start to type during that read.
+        !this.dueNow(sessionId)
+      )
+        throw new Error(CHANGED);
+      // Stored first, so that a daemon that stops here finds out later if the review went out.
+      update((following) => outgoing.start(following, { reviewId: null, head, known }));
+      isStored = true;
+    };
+    try {
+      const reviewId = await host.submitReview({
+        slug,
+        number,
+        commit: head,
+        event,
+        body,
+        threads: [],
+        replies: [],
+        beforeWrite,
+      });
+      update((following) => outgoing.sent(following, reviewId));
+      store.updateReview(sessionId, {
+        hostData: {
+          ...hostData,
+          sentReviews: [
+            ...hostData.sentReviews,
+            {
+              id: reviewId,
+              author: { login: hostData.viewer ?? '', bot: false },
+              state,
+              body,
+              submittedAt: Date.now(),
+              commitOid: head,
+            },
+          ],
+          reviewRequest: null,
+        },
+      });
+    } catch (error) {
+      const { message } = error as Error;
+      if (message === CHANGED) return;
+      // The host did not refuse the review, because it did not get one.
+      if (!isStored) throw error;
+      // The next read of the host finds out.
+      if (message === MAY_HAVE_PUBLISHED_TEXT) throw error;
+      const isPending = error instanceof RpcError && error.code === 'pending_review';
+      if (isPending) store.updateReview(sessionId, { pendingReview: true });
+      update((following) => outgoing.refused(following, isPending ? null : message));
+      throw error;
+    } finally {
+      if (isStored) {
+        reviews.countWrite(sessionId);
+        notifier.changed('reviews', sessionId);
+      }
+    }
+  }
+}
+
+/** `all` with the id `reviewId` for the review that waits for the answer of the host. */
+export const answered = <T extends AutomaticReview>(all: T[], reviewId: string): T[] =>
+  all.map((each) => (each.reviewId === null ? { ...each, reviewId } : each));
+
+/** `all` without the review that waits for the answer of the host. */
+export const withoutOpen = <T extends AutomaticReview>(all: T[]): T[] =>
+  all.filter(({ reviewId }) => reviewId !== null);
