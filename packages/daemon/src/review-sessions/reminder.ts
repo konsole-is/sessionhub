@@ -3,6 +3,7 @@ import type { ReviewRecord } from '../store/store.ts';
 import { confirmed, isAssessed, MAX_TRIES, type Moment } from './approval.ts';
 import { concernsOf, concernThreads } from './concerns.ts';
 import {
+  aroundLastOwnIn,
   isAnswered,
   isReminded,
   lastReviewAt,
@@ -10,7 +11,7 @@ import {
   requestedAt,
   type Reminder,
 } from './following.ts';
-import { openPoints } from './points.ts';
+import { matchesNow, openPoints } from './points.ts';
 
 /**
  * The concerns that the author did nothing about, as the agent found: none has an answer or a
@@ -32,8 +33,10 @@ function untouched(review: ReviewRecord, moment: Moment): OpenPoint[] {
       const { path, startLine, line } = thread;
       return [{ path, from: startLine, to: line, words: first!.body, url: first!.url ?? null }];
     }
-    const { commentId, quote, since } = points.get(id)!;
-    if (since.length > 0) return [];
+    const point = points.get(id)!;
+    const { commentId, quote } = point;
+    const { own, after } = aroundLastOwnIn(point, review);
+    if (own !== found.own || matchesNow({ ...point, since: after }, review).length > 0) return [];
     const from = [...hostData.comments, ...hostData.sentReviews].find(
       (comment) => comment.id === commentId,
     );
