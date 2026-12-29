@@ -848,6 +848,25 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('allows a custom launcher to run Git before starting Codex', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'git');
+    sessionService.launchOf('A')!.command = 'start-custom';
+    const rows = await readProcesses();
+    rows[1]!.name = 'start-custom';
+    readProcesses
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
   it('uses the startup scan even when a prompt arrives before it finishes', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -1089,19 +1108,26 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([]);
   });
 
-  it.skipIf(process.platform !== 'linux')(
-    'detects a terminal reader exiting under an unknown wrapper',
-    async () => {
+  it.skipIf(process.platform !== 'linux').each([
+    ['ruby', 'aider', false],
+    ['python3', 'git', true],
+  ])(
+    'checks whether %s still takes input after a %s child with an inherited terminal exits',
+    async (program, name, accepts) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
         [{ id: 'A' }],
         [],
       );
       reopen('A');
       store.updateSession('A', { agent: 'work' });
-      runWrapper('A', 'aider');
-      sessionService.launchOf('A')!.command = 'ruby run.rb';
+      runWrapper('A', name);
+      sessionService.launchOf('A')!.command = program + ' run';
       const rows = await readProcesses();
-      rows[1]!.name = 'ruby';
+      rows[1]!.name = program;
+      if (accepts) {
+        readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      }
       const child = spawnPty(
         process.execPath,
         ['-e', 'process.stdin.resume(); console.log("ready")'],
@@ -1117,8 +1143,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         child.kill();
         await exited;
       }
-      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
-      expect(host.written).toEqual([]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(accepts);
+      expect(host.written).toEqual(accepts ? [['term-A', 'Private text']] : []);
     },
   );
 
@@ -1196,16 +1222,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
   });
 
   it.each([
-    [';', 'codex', true],
-    [';', 'codex', false],
-    ['&&', 'cat', true],
-    ['&&', 'codex', true],
-    ['||', 'codex', true],
-    [';', 'bash', false],
-    [';', '$SHELL', false],
+    ['aider; codex', 'codex', true],
+    ['aider; codex', 'codex', false],
+    ['aider && cat', 'cat', true],
+    ['aider && codex', 'codex', true],
+    ['aider || codex', 'codex', true],
+    ['aider; env bash -i', 'bash', false],
+    ['aider; "$SHELL" -i', 'bash', false],
+    ["aider; sh -c 'exec tee output.log'", 'tee', false],
   ])(
     'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
-    async (separator, next, scanned) => {
+    async (command, next, scanned) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
         [{ id: 'A' }],
         [],
@@ -1213,11 +1240,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       reopen('A');
       store.updateSession('A', { agent: 'work' });
       runWrapper('A', 'aider');
-      sessionService.launchOf('A')!.command =
-        'aider' +
-        separator +
-        ' ' +
-        (next === 'bash' ? 'env bash -i' : next === '$SHELL' ? '"$SHELL" -i' : next);
+      sessionService.launchOf('A')!.command = command;
       const rows = await readProcesses();
       if (scanned) {
         readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
@@ -1226,7 +1249,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       host.group = 30;
       readProcesses.mockResolvedValue([
         { ...rows[0]!, tpgid: 30 },
-        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: next === '$SHELL' ? 'bash' : next },
+        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: next },
       ]);
       expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
       expect(host.written).toEqual([]);

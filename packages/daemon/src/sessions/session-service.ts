@@ -337,11 +337,15 @@ function otherProfileCommand(
   if (changedGroup && (targets.length !== 1 || !target || !live.includes(target))) return true;
   if (live.some((name) => target !== name && (programs.includes(name) || checks.has(name))))
     return true;
-  return (
+  if (
     live.length === 1 &&
     live[0] !== target &&
     /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/.test(live[0]!)
-  );
+  )
+    return true;
+  if (targets.length > 1 && !live.some((name) => name === target || agents.includes(name)))
+    return undefined;
+  return false;
 }
 
 interface ForegroundJob {
@@ -393,6 +397,10 @@ function runsScript(job: ProcessRow) {
   }
 }
 
+function isHelper(name: ProcessRow['name']) {
+  return name === 'git' || name === 'rg';
+}
+
 function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
   if (previous.pid !== current.pid) return true;
   const added = [...current.members.values()].filter((row) => !previous.members.has(row.pid));
@@ -403,8 +411,7 @@ function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
     } else {
       const parent = previous.members.get(before.ppid);
       if (
-        previous.readers.has(pid) ||
-        (parent && before.name !== 'git' && before.name !== 'rg' && runsScript(parent)) ||
+        (!isHelper(before.name) && (previous.readers.has(pid) || (parent && runsScript(parent)))) ||
         before.name === 'claude' ||
         before.name === 'codex'
       )
@@ -3074,13 +3081,19 @@ export class SessionService {
         const agents = [agent, 'claude', 'codex'];
         const current = foregroundJob(rows, job);
         const names = Array.from(current.members.values(), (row) => row.name);
+        const setup =
+          !launch.job &&
+          !agents.includes(job.name ?? '') &&
+          names.length > 1 &&
+          names.slice(1).every(isHelper);
         // The hosted MCP launcher checks the configuration in sh before it execs the agent.
         const starting =
           ['sh', 'dash', 'bash'].includes(job.name ?? '') &&
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
-        if (starting || otherProfileCommand(launch.command, names, agents)) {
+        const other = otherProfileCommand(launch.command, names, agents);
+        if (setup || starting || (other ?? forPrompt)) {
           check.blocked = true;
           continue;
         }
