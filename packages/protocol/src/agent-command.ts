@@ -403,8 +403,7 @@ function scanAgy(
   const visited = new Map<ShellGroup, Map<string, Map<Home, Home>>>();
   let launch: AgyLaunch | undefined;
   let missingLaunch: AgyLaunch | undefined;
-  const parse = (source: string) =>
-    Array.from(shellCommands(source, shell, 'compound'), ({ parsed }) => parsed);
+  const parse = (source: string) => compoundCommands(source, shell);
   const expanding = new Set<string>();
   let expansions = 0;
   let evalDepth = 0;
@@ -1480,6 +1479,72 @@ export function bashCommands(command: string) {
   }));
 }
 
+function compoundCommands(command: string, shell: string) {
+  return Array.from(shellCommands(command, shell, 'compound'), ({ parsed }) => parsed);
+}
+
+/** Lists nested profile commands without lookups. Undefined for eval or unresolved functions. */
+export function profileCommands(command: string) {
+  const commands: { program: string; args: string[]; pipeline?: number }[] = [];
+  let pipelineId = 0;
+  const frame = (
+    calls: ShellCall[],
+    functions = new Map<string, ShellGroup | null>(),
+    pipeline?: number,
+  ) => ({
+    pipeline,
+    calls: calls.values(),
+    functions,
+  });
+  const stack = [frame(compoundCommands(command, 'bash'))];
+  let expansions = 0;
+  while (stack.length) {
+    const current = stack.at(-1)!;
+    const { calls, functions } = current;
+    const next = calls.next();
+    if (next.done) {
+      stack.pop();
+      continue;
+    }
+    const parsed = next.value;
+    const pipeline = current.pipeline ?? (parsed.pipeline ? ++pipelineId : undefined);
+    current.pipeline = parsed.separator === '|' || parsed.separator === '|&' ? pipeline : undefined;
+    if (parsed.group?.name) {
+      if (!parsed.pipeline)
+        functions.set(parsed.group.name, parsed.conditional ? null : parsed.group);
+      continue;
+    }
+    const name = parsed.words.find((word) => !assignment.test(word));
+    const body = name && functions.get(name);
+    // Recursive calls and repeated nested calls can expand without a practical bound.
+    if (body === null || (body && ++expansions > 64)) return;
+    const group = parsed.group ?? body;
+    if (group) {
+      const isolated = group.subshell || parsed.pipeline;
+      stack.push(frame(group.calls, isolated ? new Map(functions) : functions, pipeline));
+      continue;
+    }
+    const first = parsed.spans[0];
+    if (first && /^(?:\[\[\s|\(\()/.test(parsed.command.slice(first.start, first.end))) continue;
+    const { profile } = agentCommand(parsed.command, null, parsed);
+    if (!profile) continue;
+    const { program, args } = profile;
+    if (program === 'eval') return;
+    if (functions.size && !parsed.pipeline && (program === 'unset' || program === 'functions')) {
+      const removal = functionRemoval(parsed.shell, [program, ...args], 0);
+      for (const key of removal?.names ?? []) {
+        if (!functions.has(key)) continue;
+        if (parsed.conditional || removal?.uncertain) functions.set(key, null);
+        else functions.delete(key);
+      }
+    }
+    const script = commandShells.has(program) && shellScript(program, args, 0)?.script;
+    if (script) stack.push(frame(compoundCommands(script, program), undefined, pipeline));
+    else commands.push(pipeline ? { ...profile, pipeline } : profile);
+  }
+  return commands;
+}
+
 interface Heredoc {
   delimiter: string;
   stripTabs: boolean;
@@ -2109,9 +2174,9 @@ export function isAgyCheck(words: string[], index: number): boolean {
 
 function agentCommand(
   command: string,
-  agent: string,
+  agent: string | null,
   { shell, words, spans }: ReturnType<typeof shellWords>,
-  variable: string,
+  variable = '',
   prefix?: {
     prefixEnd: number;
     assigned: string | null | undefined;
@@ -2176,7 +2241,7 @@ function agentCommand(
       index++;
       continue;
     }
-    if (env && agent === 'agy') {
+    if (env && (agent === 'agy' || agent === null)) {
       const split = /^(?:-S|--split-string(?:=|$))/.exec(word);
       if (split) {
         const separate = split[0] === word && !word.endsWith('=');
@@ -2245,10 +2310,23 @@ function agentCommand(
     if (shell === 'bash' && !env && !exec && word === 'builtin') {
       if (words[index + 1] === '--') index++;
       const name = words[index + 1];
-      if (name === 'command' || (agent === 'agy' && (name === 'exec' || name === 'builtin')))
+      if (
+        agent === null ||
+        name === 'command' ||
+        (agent === 'agy' && (name === 'exec' || name === 'builtin'))
+      )
         continue;
     }
-    if (program !== 'command') break;
+    if (program !== 'command') {
+      if (agent === null)
+        return {
+          matches: false,
+          home: null,
+          exec: false,
+          profile: { program, args: words.slice(index + 1) },
+        };
+      break;
+    }
     if (shell === 'fish' && words[index + 1]?.startsWith('-')) break;
     zshModifiers = false;
     while (/^-p+$/.test(words[index + 1] ?? '')) {

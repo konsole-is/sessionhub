@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
+import * as native from '@sessionhub/protocol/node';
+import * as windows from '@sessionhub/protocol/windows';
 import {
   readProcesses,
   antigravityProcesses,
@@ -107,6 +109,47 @@ describe('readProcesses', () => {
     expect(own?.name).toBeTruthy();
   });
 
+  it('distinguishes Windows clients with a reused process id before typing', async () => {
+    const platform = process.platform;
+    const list = vi.spyOn(windows, 'windowsProcesses');
+    const start = vi.spyOn(windows, 'windowsProcessStart');
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      list.mockReturnValue([{ pid: 22, ppid: 20, name: 'agy' }]);
+      start.mockReturnValueOnce('100').mockReturnValueOnce('200');
+      const before = await readProcesses(true);
+      const after = await readProcesses(true);
+      expect(before[0]?.started).toBe('100');
+      expect(after[0]?.started).toBe('200');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      list.mockRestore();
+      start.mockRestore();
+    }
+  });
+
+  it('uses the live macOS wrapper child for input without waiting for ps', async () => {
+    const platform = process.platform;
+    const reader = vi.spyOn(native, 'macProcessInfo');
+    const list = vi.spyOn(native, 'macProcessIds');
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' });
+      const entries = [
+        { ...row(10, 1, 10, 20), name: 'sh', started: '100' },
+        { ...row(20, 10, 20, 20), name: 'wrapper', started: '200' },
+        { ...row(22, 20, 20, 20), name: 'agy', started: '300' },
+      ];
+      list.mockReturnValue(entries.map((entry) => entry.pid));
+      reader.mockImplementation((pid) => entries.find((entry) => entry.pid === pid));
+      const rows = await readProcesses(true);
+      expect(antigravityProcesses(rows, 10)).toEqual([22]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      reader.mockRestore();
+      list.mockRestore();
+    }
+  });
+
   it.runIf(process.platform === 'linux')('also reads the program name through ps', async () => {
     const platform = process.platform;
     const child = spawn('sleep', ['30']);
@@ -142,11 +185,11 @@ describe('readProcesses', () => {
       try {
         await vi.waitFor(
           async () => {
-            // Right after the fork, the child is still in the group of its parent, until it
-            // starts a group of its own. Wait for that, as ps can see it in between.
-            sleep = (await readProcesses()).find((row) => row.ppid === shell.pid);
+            // A child can start its own group before it runs sleep.
+            sleep = (await readProcesses(true)).find((row) => row.ppid === shell.pid);
             expect(sleep).toBeDefined();
             expect(sleep!.pgid).toBe(sleep!.pid);
+            expect(sleep!.name).toBe('sleep');
           },
           { timeout: 10_000 },
         );

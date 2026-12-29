@@ -87,11 +87,12 @@ it.skipIf(process.platform === 'win32')(
       );
       expect(readFileSync(join(home, 'submitted'), 'utf8')).toBe('unfinished draft');
       await client.request('sessions.reopen', { sessionId });
-      await waitFor(() => existsSync(join(home, 'resumed')), 'Gemini did not reconnect');
-      expect(JSON.parse(readFileSync(join(home, 'resumed'), 'utf8'))).toEqual([
-        'original',
-        'test-model',
-      ]);
+      const resumed = join(home, 'resumed');
+      await waitFor(
+        () => existsSync(resumed) && readFileSync(resumed, 'utf8').endsWith(']'),
+        'Gemini did not finish writing the resumed conversation and model',
+      );
+      expect(JSON.parse(readFileSync(resumed, 'utf8'))).toEqual(['original', 'test-model']);
     } finally {
       await mcp.close();
       await daemon.stop();

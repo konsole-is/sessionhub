@@ -1,6 +1,14 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -22,12 +30,13 @@ import {
   codexCommand,
   codexHasPrompt,
   DEFAULT_AGENTS,
+  isAgyCheck,
   isAgyCommand,
   isAgyExecutableName,
   modelTemplate,
+  profileCommands,
   RpcError,
   resolveWorktreeSettings,
-  startsMoreThanAgent,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { geminiIdle, geminiServerRunning, stopGemini } from '../agents/gemini-stop.ts';
@@ -35,7 +44,16 @@ import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
 import { geminiSettings } from '../agents/gemini-status.ts';
-import { isGeminiCheck } from '../agents/gemini-process.ts';
+import {
+  hasCheckOption,
+  interpreterIdentity,
+  isGeminiCheck,
+  isGitBatch,
+  isHeadlessClient,
+  isInterpreter,
+  isProfileCheck,
+  mayRunMcpLauncher,
+} from '../agents/gemini-process.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
@@ -66,6 +84,7 @@ import {
 import { makePrivateDir } from '../private-dir.ts';
 import {
   readProcesses,
+  linuxProcess,
   antigravityProcesses,
   runsBackgroundCommands,
   type ProcessRow,
@@ -84,7 +103,7 @@ import type { PendingComment, SessionRecord, Store, TerminalRecord } from '../st
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SOFT_NEWLINE, SUBMIT, toInputText } from './terminal-input.ts';
-import { DraftTracker } from './draft-tracker.ts';
+import { DraftTracker, KITTY_ENTER } from './draft-tracker.ts';
 import { takesInput } from '../review/takes-input.ts';
 import type { AgentInbox } from '../agents/agent-inbox.ts';
 import {
@@ -274,6 +293,182 @@ function programName(path: string): string {
   return basename(path).replace(/^-/, '');
 }
 
+const shellProgram = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
+
+function otherProfileCommand(
+  command: string,
+  names: (string | null | undefined)[],
+  agent: string,
+  job?: ForegroundJob,
+) {
+  const commands = profileCommands(command);
+  if (!commands) return undefined;
+  if (commands.length < 2) return false;
+  const checks = new Set<string>();
+  const programs = commands.filter(({ program, args }) => {
+    if (hasCheckOption(program, args)) {
+      checks.add(program);
+      return false;
+    }
+    if (
+      !program ||
+      (program === 'nvm' && args[0] === 'use') ||
+      (isAgyExecutableName(program) && (isAgyCheck(args, 0) || !isAgyCommand(command)))
+    )
+      return false;
+    return true;
+  });
+  const setup = [
+    'cd',
+    'pwd',
+    'which',
+    'type',
+    'hash',
+    'true',
+    'false',
+    'test',
+    '[',
+    '[[',
+    'echo',
+    'printf',
+    'read',
+    'export',
+    'set',
+    'shopt',
+    'unset',
+    '.',
+    'source',
+    'git',
+    'mkdir',
+    'sleep',
+  ];
+  const targets = programs.filter(({ program }) => program === agent || !setup.includes(program));
+  const live = names.flatMap((name) => (name ? [programName(name)] : []));
+  const first = targets[0];
+  const target = first && live.includes(first.program) ? first : undefined;
+  for (const { program, pipeline } of targets) {
+    if (program === target?.program || !live.includes(program)) continue;
+    if (!pipeline || pipeline !== target?.pipeline) return true;
+  }
+  if (
+    (!target || checks.has(target.program)) &&
+    live.some((name) => checks.has(name)) &&
+    (!job ||
+      [...job.members.values()].some(
+        (row) => row.name && checks.has(row.name) && isProfileCheck(row.pid, row.name) !== false,
+      ))
+  )
+    return true;
+  if (target)
+    return targets.some((other) => other !== target && other.program === target.program)
+      ? undefined
+      : false;
+  if (programs.some(({ program }) => live.includes(program))) return true;
+  if (live.length === 1 && shellProgram.test(live[0]!)) return true;
+  return targets.length > 1 ? undefined : false;
+}
+
+interface JobCheck {
+  blocked: boolean | null;
+  group?: number;
+  clients?: Map<number, string | undefined>;
+  recipients?: Map<number, ProcessRow>;
+}
+
+type Recipient = ProcessRow & { invocation?: string | null };
+
+interface ForegroundJob {
+  pid: number;
+  members: Map<number, Recipient>;
+  hasHelper: boolean;
+}
+
+function sameLinuxProcess({ pid, started }: ProcessRow) {
+  return process.platform === 'linux' && started && linuxProcess(pid)?.started === started;
+}
+
+function standardInput(row: ProcessRow) {
+  if (!sameLinuxProcess(row)) return;
+  try {
+    const input = readlinkSync(`/proc/${row.pid}/fd/0`);
+    if (input === '/dev/null') return 'disconnected';
+    return /^\/dev\/(?:pts\/\d+|tty\w*|console)$/.test(input) ? 'terminal' : 'redirected';
+  } catch {
+    return;
+  }
+}
+
+function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
+  const children = Map.groupBy(rows, (row) => row.ppid);
+  const members = new Map<number, Recipient>();
+  let hasHelper = false;
+  const roots = new Set([job]);
+  if (job.pgid > 0) {
+    // Pipeline stages can be siblings of the group leader.
+    const group = rows.filter((row) => row.pgid === job.pgid && !row.zombie);
+    const pids = new Set(group.map((row) => row.pid));
+    for (const row of group) if (!pids.has(row.ppid)) roots.add(row);
+  }
+  const pending = [...roots];
+  while (pending.length) {
+    const row = pending.pop()!;
+    if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
+    const script = runsScript(row);
+    const client = row.name === 'claude' || row.name === 'codex' ? row.name : undefined;
+    if (!client || script) {
+      pending.push(...(children.get(row.pid) ?? []));
+      children.delete(row.pid);
+    }
+    if (!roots.has(row)) {
+      if (isHelper(row.name)) {
+        if (row.name !== 'git' || !isGitBatch(row.pid)) hasHelper = true;
+        continue;
+      }
+      const input = standardInput(row);
+      if (!client && input === 'disconnected') continue;
+      if (client && input && input !== 'terminal' && isHeadlessClient(row.pid, client)) continue;
+    }
+    members.set(
+      row.pid,
+      script && row.started && process.platform !== 'win32'
+        ? { ...row, invocation: interpreterIdentity(row.pid) }
+        : row,
+    );
+  }
+  return { pid: job.pid, members, hasHelper };
+}
+
+function runsScript(job: ProcessRow) {
+  if (isInterpreter(job.name ?? '')) return true;
+  if (!sameLinuxProcess(job)) return false;
+  try {
+    // Linux can report the script name in stat and its interpreter in exe.
+    return isInterpreter(basename(readlinkSync(`/proc/${job.pid}/exe`)));
+  } catch {
+    return false;
+  }
+}
+
+function isHelper(name: ProcessRow['name']) {
+  return name === 'git' || name === 'rg' || name === 'sleep';
+}
+
+function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
+  if (previous.pid !== current.pid) return true;
+  for (const [pid, before] of previous.members) {
+    const after = current.members.get(pid);
+    if (
+      !after ||
+      before.started !== after.started ||
+      before.name !== after.name ||
+      before.stackStart !== after.stackStart ||
+      before.invocation !== after.invocation
+    )
+      return true;
+  }
+  return false;
+}
+
 /** Shows only the fields of a session record that clients use. */
 export function publicSession(record: SessionRecord): Session {
   const {
@@ -426,9 +621,18 @@ export class SessionService {
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<
     string,
-    AgentLaunch & { group?: number; stateFile?: string | undefined }
+    AgentLaunch & {
+      group?: number | null;
+      stateFile?: string | undefined;
+      job?: ForegroundJob;
+      clientChanged?: boolean;
+      message?: { recipient?: ForegroundJob; changed?: boolean };
+      checkedKeys?: boolean;
+      firstKeys?: { keys: string[]; initial?: Omit<JobCheck, 'blocked'>; changed: boolean };
+    }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
+  private readonly geminiObservations = new WeakMap<AgentLaunch, symbol>();
   private readonly uncheckedLaunches = new Set<string>();
   private readonly geminiScans = new Map<Promise<unknown>, Set<string>>();
   /** The agents that did not report after their start, by session id. */
@@ -446,7 +650,7 @@ export class SessionService {
   private readonly notifier: Notifier;
   private readonly config: () => Config;
   private readonly env: NodeJS.ProcessEnv;
-  private readonly readProcesses: () => Promise<ProcessRow[]>;
+  private readonly readProcesses: typeof readProcesses;
   private readonly gitHooksDir: string | null;
   private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
   private readonly forgetMainCheckout: ((sessionId: string) => void) | null;
@@ -1277,11 +1481,14 @@ export class SessionService {
       if (!terminal) continue;
       this.observeForeground(terminal.id);
       const pid = this.host.pid(terminal.id);
-      if (pid) jobs.push({ id, pid });
+      if (pid) jobs.push({ terminal, pid });
     }
     if (!jobs.length) return;
-    const rows = await this.readProcesses();
-    for (const { id, pid } of jobs) this.checkGeminiJob(id, rows, pid);
+    const snapshot = await this.readProcesses(process.platform === 'win32');
+    for (const { terminal, pid } of jobs) {
+      const rows = this.terminalRows(terminal, pid, snapshot);
+      this.checkGeminiJob(terminal.sessionId, rows, pid);
+    }
   }
 
   private geminiConversation(session: SessionRecord) {
@@ -2545,10 +2752,102 @@ export class SessionService {
       return;
     }
     const launch = this.launches.get(terminalId);
-    if (launch && !launch.stateFile && launch.group === undefined && /[\r\n]/.test(data)) {
-      const group = this.host.foregroundGroup(terminalId);
-      if (group !== null) launch.group = group;
+    if (launch?.firstKeys && !launch.checkedKeys) {
+      launch.firstKeys.keys.push(data);
+      return;
     }
+    if (
+      launch &&
+      !launch.firstKeys &&
+      session &&
+      (!launch.stateFile || readShellJob(launch.stateFile) === 'agent') &&
+      !this.gemini.has(terminalId) &&
+      (/[\r\n]/.test(data) ||
+        data.includes(KITTY_ENTER) ||
+        data.includes('\x03') ||
+        data.includes('\x04'))
+    ) {
+      const group = this.host.foregroundGroup(terminalId, true);
+      const { name: foreground, agy } = this.observeForeground(terminalId);
+      const script = launch.job && runsScript(launch.job.members.get(launch.job.pid)!);
+      const wrapper = script && launch.job?.members.size === 1;
+      if (
+        !agy &&
+        (group || launch.stateFile) &&
+        session.state !== 'ended' &&
+        session.state !== 'archived' &&
+        !launch.checkedKeys &&
+        (launch.group === undefined || ((!launch.job || wrapper) && launch.group === group))
+      ) {
+        if (group && group === this.host.pid(terminalId)) {
+          launch.group = group;
+        } else if (
+          launch.stateFile ||
+          (group && !otherProfileCommand(launch.command, [foreground], session.agent))
+        ) {
+          if ((!launch.job || wrapper) && !this.stopping) {
+            // An exit key can end the first client before the startup scan sees it.
+            if (group) launch.group ??= group;
+            const keys = [data];
+            const pending = { keys, changed: false };
+            launch.firstKeys = pending;
+            const observed = this.geminiObservations.get(launch);
+            const captured = this.scanGeminiJobs([terminalId])
+              .then(async () => {
+                for (const key of keys) {
+                  await this.refreshAgents();
+                  if (this.stopping || this.closing.has(session.id)) return;
+                  const scanned = (await this.scanGeminiJobs([terminalId])).get(terminalId);
+                  if (
+                    this.launches.get(terminalId) !== launch ||
+                    this.stopping ||
+                    this.closing.has(session.id) ||
+                    scanned?.blocked == null ||
+                    (launch.stateFile && readShellJob(launch.stateFile) !== 'agent') ||
+                    pending.changed ||
+                    (scanned.group !== undefined && scanned.group !== group) ||
+                    (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
+                    !this.agentRunning(session.id) ||
+                    this.host.foregroundGroup(terminalId, true) !== (scanned.group ?? group) ||
+                    this.observeForeground(terminalId).name !== foreground
+                  )
+                    return;
+                  launch.group ??= scanned.group ?? group;
+                  this.writeOwnerInput(terminalId, key, this.store.getSession(session.id));
+                }
+                launch.checkedKeys = true;
+              })
+              .catch(() => {
+                launch.clientChanged = true;
+                process.stderr.write('Could not write keys to the agent terminal.\n');
+              })
+              .finally(() => {
+                this.geminiScans.delete(captured);
+                delete launch.firstKeys;
+              });
+            this.geminiScans.set(captured, new Set([session.id]));
+            return;
+          }
+          launch.group = group;
+        } else if (foreground && shellProgram.test(programName(foreground))) {
+          launch.group = group;
+        }
+      }
+      if (
+        !agy &&
+        !this.stopping &&
+        (!launch.job || script) &&
+        this.store.value(geminiKey(session.id)) !== 'active'
+      ) {
+        void this.scanGeminiJobs([terminalId]).catch(() => {
+          process.stderr.write('Could not check the terminal for Gemini before input.\n');
+        });
+      }
+    }
+    this.writeOwnerInput(terminalId, data, session);
+  }
+
+  private writeOwnerInput(terminalId: string, data: string, session: SessionRecord | null) {
     this.host.write(terminalId, data);
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
@@ -2559,20 +2858,24 @@ export class SessionService {
 
   /**
    * Writes the keys that the owner pressed while text was submitted. They are for the input box
-   * of the agent, so they wait while a dialog is open, and are dropped when the agent exited.
+   * of the agent, so they wait while a dialog is open and are dropped if the client changes.
    */
-  private async releaseKeys(sessionId: string, terminalId: string): Promise<void> {
+  private async releaseKeys(
+    sessionId: string,
+    terminalId: string,
+    canWrite: () => Promise<boolean>,
+    changed: () => boolean,
+  ): Promise<void> {
     while (this.heldKeys.get(terminalId)?.length) {
-      if (!(await this.stillRuns(sessionId, terminalId))) break;
-      if (!this.dialogOpen(sessionId)) {
-        const held = this.heldKeys.get(terminalId) ?? [];
-        this.heldKeys.delete(terminalId);
-        for (const data of held) this.ownerTypes(terminalId, data);
-        return;
+      if (!(await canWrite()) || changed()) break;
+      if (this.dialogOpen(sessionId)) {
+        await this.nextChange();
+        continue;
       }
-      await this.nextChange();
+      const data = this.heldKeys.get(terminalId)?.shift();
+      if (data === undefined) break;
+      this.writeOwnerInput(terminalId, data, this.store.getSession(sessionId));
     }
-    this.heldKeys.delete(terminalId);
   }
 
   private blocksMessages(id: string): boolean {
@@ -2598,7 +2901,7 @@ export class SessionService {
     if (!jobs.length) return;
     const scans = await this.scanGeminiJobs(jobs.map((job) => job.id));
     for (const { launch, id } of jobs) {
-      if (scans.get(id) === false) this.blockedAutoFix.delete(launch);
+      if (scans.get(id)?.blocked === false) this.blockedAutoFix.delete(launch);
       else this.blockedAutoFix.add(launch);
     }
   }
@@ -2813,12 +3116,29 @@ export class SessionService {
     }
   }
 
-  private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number) {
+  private terminalRows(terminal: TerminalRecord, pid: number, rows: ProcessRow[]) {
+    const family = this.remainingPrograms.get(terminal.sessionId);
+    if (!family?.job || this.host.pid(terminal.id) !== pid) return rows;
+    const interactive = this.host.interactivePid(terminal.id);
+    return interactive ? family.windowsTerminalRows(rows, pid, interactive) : rows;
+  }
+
+  private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number): JobCheck {
     const processes = antigravityProcesses(rows, shell);
-    if (!processes) return null;
+    if (!processes) return { blocked: null };
+    if (!processes.length) return { blocked: false };
+    this.noteGeminiJob(sessionId);
     if (processes.some((pid) => !isGeminiCheck(pid)))
       this.store.setValue(geminiKey(sessionId), 'active');
-    return processes.length > 0;
+    const clients = new Map(
+      processes.map((pid) => [pid, rows.find((row) => row.pid === pid)?.started]),
+    );
+    return { blocked: true, clients };
+  }
+
+  private noteGeminiJob(sessionId: string) {
+    const launch = this.launchOf(sessionId);
+    if (launch) this.geminiObservations.set(launch, Symbol());
   }
 
   private async waitForGeminiScans(sessionId: string) {
@@ -2828,28 +3148,97 @@ export class SessionService {
     }
   }
 
-  private async scanGeminiJobs(ids: string[]) {
+  private async scanGeminiJobs(ids: string[], forPrompt = false) {
     const jobs = ids.flatMap((id) => {
       const terminal = this.store.getTerminal(id);
       const pid = this.host.pid(id);
       return terminal && pid && !this.closing.has(terminal.sessionId) ? [{ terminal, pid }] : [];
     });
-    const result = new Map<string, boolean | null>();
+    const result = new Map<string, JobCheck>();
     if (!jobs.length) return result;
     const scan = this.trackStop(async () => {
-      const rows = await this.readProcesses();
+      const snapshot = await this.readProcesses(true);
       for (const { terminal, pid } of jobs) {
-        const found = this.checkGeminiJob(terminal.sessionId, rows, pid);
-        result.set(terminal.id, found);
+        const rows = this.terminalRows(terminal, pid, snapshot);
+        const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
+        result.set(terminal.id, check);
         const launch = this.launches.get(terminal.id);
-        if (
-          found === false &&
-          launch &&
-          !launch.stateFile &&
-          launch.group === undefined &&
-          !startsMoreThanAgent(launch.command)
-        )
-          launch.group = rows.find((row) => row.pid === pid)!.tpgid;
+        if (check.blocked === null || !launch) continue;
+        const shell = rows.find((row) => row.pid === pid)!;
+        if (!launch.stateFile) check.group = shell.tpgid;
+        if (check.blocked) continue;
+        let job: ProcessRow | undefined;
+        if (launch.stateFile) {
+          // Git Bash keeps one marker across all the commands on a line.
+          const interactive = this.host.interactivePid(terminal.id);
+          const children = rows.filter((row) => row.ppid === interactive && !row.zombie);
+          if (launch.firstKeys && interactive && children.length !== 1)
+            check.recipients = new Map(
+              children.flatMap((child) => [...foregroundJob(rows, child).members]),
+            );
+          if (children.length === 1 && readShellJob(launch.stateFile) === 'agent')
+            job = children[0];
+        } else {
+          job = rows.find((row) => row.pid === shell.tpgid && !row.zombie);
+          if (!job && launch.firstKeys)
+            check.recipients = new Map(
+              rows
+                .filter((row) => row.pgid === shell.tpgid && !row.zombie)
+                .map((row) => [row.pid, row]),
+            );
+        }
+        if (!job) {
+          if (forPrompt || launch.message || (launch.firstKeys && !check.recipients))
+            check.blocked = null;
+          continue;
+        }
+        const agent = this.get(terminal.sessionId).agent;
+        const agents = [agent, 'claude', 'codex'];
+        const current = foregroundJob(rows, job);
+        if (Array.from(current.members.values()).some((row) => row.invocation === null)) {
+          check.blocked = null;
+          continue;
+        }
+        const message = launch.message;
+        if (message) {
+          if (message.recipient && replacedClient(message.recipient, current))
+            message.changed = true;
+          message.recipient = current;
+        }
+        const names = Array.from(current.members.values(), (row) => row.name);
+        const setup =
+          (!launch.job &&
+            current.hasHelper &&
+            names.length === 1 &&
+            (!agents.includes(job.name ?? '') || runsScript(job))) ||
+          Array.from(current.members.values()).some(
+            (row) => !launch.job?.members.has(row.pid) && isProfileCheck(row.pid, row.name),
+          );
+        // The hosted MCP launcher checks the configuration in sh before it execs the agent.
+        const starting =
+          ['sh', 'dash', 'bash'].includes(job.name ?? '') &&
+          ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
+            (codexCommand(launch.command, launch.shell).matches && !names.includes('codex'))) &&
+          mayRunMcpLauncher(job.pid, terminal.id);
+        if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
+        const loneShell = names.length === 1 && shellProgram.test(job.name ?? '');
+        const other = otherProfileCommand(launch.command, names, agent, current);
+        if (launch.firstKeys) check.recipients = current.members;
+        if (loneShell || setup || starting || (other ?? forPrompt)) {
+          check.blocked = true;
+          continue;
+        }
+        if (!launch.stateFile) launch.group ??= shell.tpgid;
+        if (!launch.clientChanged) launch.job = current;
+        else if (forPrompt) check.blocked = true;
+      }
+      for (const [id, check] of result) {
+        const pending = this.launches.get(id)?.firstKeys;
+        if (!pending) continue;
+        const { blocked, ...identity } = check;
+        pending.initial ??= identity;
+        if (blocked === null || !isDeepStrictEqual(pending.initial, identity))
+          pending.changed = true;
       }
       return result;
     });
@@ -2866,7 +3255,8 @@ export class SessionService {
     const agy = isAgyExecutableName(basename(name ?? ''));
     if (!agy || this.gemini.has(id)) return { name, agy };
     const terminal = this.store.getTerminal(id);
-    const group = this.host.foregroundGroup(id);
+    if (terminal) this.noteGeminiJob(terminal.sessionId);
+    const group = this.host.foregroundGroup(id, true);
     if (
       terminal &&
       this.store.value(geminiKey(terminal.sessionId)) !== 'active' &&
@@ -2903,32 +3293,47 @@ export class SessionService {
     }
     const id = this.agentTerminal(sessionId)!.id;
     const native = this.gemini.has(id);
-    const blocked = () => {
-      if (prompt && !prompt.current()) return true;
-      if (native) return !this.gemini.has(id) || this.gemini.blocksInput(id);
-      if (this.observeForeground(id).agy) return true;
-      if (ready) return false;
-      return this.store.value(geminiKey(sessionId)) === 'active';
+    const launch = this.launches.get(id);
+    const observed = launch && this.geminiObservations.get(launch);
+    const message = ready && { name: this.observeForeground(id).name, changed: false };
+    let scannedGroup: number | undefined;
+    const changed = () => {
+      if (this.launches.get(id) !== launch) return true;
+      if (native) return !this.gemini.has(id);
+      const { name, agy } = this.observeForeground(id);
+      if (message && message.name !== name) message.changed = true;
+      if (agy) return true;
+      if (scannedGroup !== undefined && this.host.foregroundGroup(id, true) !== scannedGroup)
+        return true;
+      if (launch && this.geminiObservations.get(launch) !== observed) return true;
+      if (message) return message.changed;
+      return launch?.clientChanged || this.store.value(geminiKey(sessionId)) === 'active';
     };
+    const blocked = () =>
+      (prompt && !prompt.current()) || changed() || (native && this.gemini.blocksInput(id));
     if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = !native && this.launches.has(id);
-    const canWrite = async () => {
-      if (checkJob) {
-        if (this.stopping || this.closing.has(sessionId)) return false;
-        const jobs = await this.scanGeminiJobs([id]);
-        if (jobs.get(id) !== false) return false;
-      }
-      return this.stillRuns(sessionId, id);
+    const checkRecipient = async () => {
+      await this.waitForGeminiScans(sessionId);
+      if (!(await this.stillRuns(sessionId, id)) || this.stopping || this.closing.has(sessionId))
+        return false;
+      const jobs = await this.scanGeminiJobs([id], !!prompt);
+      const job = jobs.get(id);
+      if (job?.blocked !== false) return false;
+      scannedGroup = job.group;
+      return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
     };
+    const canWrite = checkJob ? checkRecipient : () => this.stillRuns(sessionId, id);
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
     // submit it. A separate write a moment later is a key press. A message waits for the one
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
+      if (message && launch) launch.message = message;
       if ((waited || checkJob) && (!(await canWrite()) || blocked())) return false;
-      if (ready && !ready()) return false;
       const input = toInputText(text);
+      if (ready && (!ready() || changed())) return false;
       this.host.write(id, input);
       if (!submit) {
         this.drafts.typed(id, input);
@@ -2947,13 +3352,18 @@ export class SessionService {
         if (signal?.aborted) cancelled?.resolve(false);
         await this.nextChange(signal?.aborted ? undefined : signal);
       }
-      if (canSubmit && !canSubmit()) {
-        const breaks = input.split(SOFT_NEWLINE).length - 1;
-        this.host.write(id, '\x15' + '\x7f\x15'.repeat(breaks));
-        return false;
-      }
       try {
-        beforeSubmit?.();
+        const submitNow = !canSubmit || canSubmit();
+        if (submitNow) beforeSubmit?.();
+        if (message && changed()) {
+          if (this.launches.has(id)) this.drafts.typed(id, input);
+          return false;
+        }
+        if (!submitNow) {
+          const breaks = input.split(SOFT_NEWLINE).length - 1;
+          this.host.write(id, '\x15' + '\x7f\x15'.repeat(breaks));
+          return false;
+        }
         this.host.write(id, SUBMIT);
         if (native) this.ownerSubmitted(id, prompt?.questionId);
       } catch (error) {
@@ -2971,7 +3381,14 @@ export class SessionService {
     const afterWait = () => type(true);
     const typed = before ? before.then(afterWait, afterWait) : type(false);
     // The next text waits for the held keys too, but the sender of this one does not.
-    const release = () => this.releaseKeys(sessionId, id);
+    const release = async () => {
+      try {
+        await this.releaseKeys(sessionId, id, canWrite, changed);
+      } finally {
+        this.heldKeys.delete(id);
+        if (ready && launch) delete launch.message;
+      }
+    };
     const released = typed.then(release, release);
     this.typing.set(id, released);
     const done = () => {
@@ -3000,14 +3417,14 @@ export class SessionService {
   ): Promise<boolean> {
     const terminalId = this.agentTerminal(sessionId)?.id;
     if (!terminalId) return false;
-    const originalGroup = this.host.foregroundGroup(terminalId);
+    const originalGroup = this.host.foregroundGroup(terminalId, true);
     const foreground = this.observeForeground(terminalId).name;
     const questionId =
       submit && this.gemini.has(terminalId) ? this.geminiMessages.questionId(sessionId) : undefined;
     await this.refreshAgents();
     if (this.agentTerminal(sessionId)?.id !== terminalId) return false;
     if (question && this.typing.has(terminalId)) return false;
-    const group = this.host.foregroundGroup(terminalId);
+    const group = this.host.foregroundGroup(terminalId, true);
     if (originalGroup !== null && originalGroup !== group) return false;
     const before = this.get(sessionId);
     const current = () => {
@@ -3027,7 +3444,7 @@ export class SessionService {
       return (
         group !== null &&
         (launch?.group === undefined || launch.group === group) &&
-        this.host.foregroundGroup(terminalId) === group
+        this.host.foregroundGroup(terminalId, true) === group
       );
     };
     const submitted = () => {

@@ -1,9 +1,12 @@
-import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn as spawnPty } from 'node-pty';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type HostItem } from '@sessionhub/protocol';
+import * as windows from '@sessionhub/protocol/windows';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { prNode } from '../../test/github-answers.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
@@ -14,6 +17,7 @@ import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from '../review/review-service.ts';
+import { linuxProcess } from '../pty/background-commands.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService, SUBMIT_DELAY_MS } from './session-service.ts';
 import { ThreadService } from './thread-service.ts';
@@ -33,8 +37,12 @@ class FakeHost extends EventEmitter {
     return 10;
   }
 
+  interactivePid(): number {
+    return this.pid();
+  }
+
   group = 20;
-  foregroundGroup(): number | null {
+  foregroundGroup(_id?: string, _fresh?: boolean): number | null {
     return this.group;
   }
 
@@ -302,6 +310,40 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
   });
 
+  it.each(['bash', 'python3', 'external picker'])(
+    'remembers a wrapped Gemini client after interactive setup in %s',
+    async (setupKind) => {
+      const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      const launcher = setupKind === 'external picker' ? 'python3' : setupKind;
+      sessionService.launchOf('A')!.command = launcher + ' wrapper';
+      const rows = await readProcesses();
+      rows[1]!.name = launcher;
+      vi.spyOn(host, 'foreground').mockReturnValue(launcher);
+      const setupRows = rows.slice(0, 2);
+      if (setupKind === 'external picker') setupRows.push({ ...rows[2]!, pid: 24, name: 'fzf' });
+      readProcesses.mockResolvedValue(setupRows);
+      sessionService['uncheckedLaunches'].add('term-A');
+      await sessionService.expireStarts(Date.now());
+      sessionService.ownerTypes('term-A', 'work\r');
+      await sessionService['waitForGeminiScans']('A');
+      readProcesses.mockResolvedValue(rows);
+      sessionService.ownerTypes('term-A', '/quit\r');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual([
+        ['term-A', 'work\r'],
+        ['term-A', '/quit\r'],
+      ]);
+      host.exit('term-A');
+      readProcesses.mockResolvedValue([]);
+      expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
+    },
+  );
+
   it('keeps the worktree when an earlier scan sees Gemini but Archive sees no job', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -401,11 +443,102 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     reopen('A');
     runWrapper('A', 'cat');
     host.group = host.pid();
+    vi.spyOn(host, 'foreground').mockReturnValueOnce(sessionService.shellName());
     sessionService.ownerTypes('term-A', 'cat\r');
     host.group = 20;
     expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
     expect(host.written).toEqual([['term-A', 'cat\r']]);
   });
+
+  it.each([
+    ['same client', ['Feedback', '\r']],
+    ['detached shell', ['Feedback', '\r']],
+    ['other terminal shell', []],
+    ['two wrapped clients', []],
+    ['parent PID reused', ['Feedback', '\r']],
+    ['wrapped agy', []],
+    ['saved prompt', ['Feedback', '\r']],
+    ['other terminal', []],
+    ['missing marker', []],
+    ['different job', []],
+    ['two clients', []],
+    ['replacement', ['Feedback']],
+    ['reused PID', ['Feedback']],
+    ['agy', []],
+  ] as const)(
+    'checks a Git Bash client after its exec wrapper has exited (%s)',
+    async (scenario, keys) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runWrapper('A', 'node');
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      const platform = process.platform;
+      const environment = vi
+        .spyOn(windows, 'windowsProcessEnvironment')
+        .mockImplementation((pid) => {
+          if (pid === 19 && scenario === 'other terminal shell') return ['SESSIONHUB_TERMINAL=b'];
+          if (scenario === 'missing marker' || pid === 19) return [];
+          return [
+            pid === 20 && scenario === 'other terminal'
+              ? 'SESSIONHUB_TERMINAL=b'
+              : 'SESSIONHUB_TERMINAL=a',
+          ];
+        });
+      try {
+        const stateFile = join(dir, 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(sessionService.launchOf('A')!, { stateFile, command: 'codex' });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        vi.spyOn(host, 'interactivePid').mockReturnValue(11);
+        const row = (pid: number, ppid: number, name: string) => ({
+          pid,
+          ppid,
+          pgid: 0,
+          tpgid: 0,
+          name,
+          started: String(pid),
+        });
+        const shells = [row(10, 1, 'bash'), row(11, 10, 'bash')];
+        const node = row(20, 19, scenario.endsWith('agy') ? 'agy' : 'node');
+        const other = row(21, 19, 'node');
+        sessionService['family']('A').job = {
+          add: () => false,
+          includes: (pid) => pid !== 20 || scenario !== 'different job',
+          remain: () => true,
+          close: vi.fn(),
+        };
+        readProcesses.mockImplementation(async () => {
+          if (['detached shell', 'other terminal shell', 'wrapped agy'].includes(scenario))
+            return [...shells, row(19, 18, 'sh'), node];
+          if (scenario === 'two wrapped clients')
+            return [...shells, row(19, 18, 'sh'), node, other];
+          if (scenario === 'parent PID reused')
+            return [...shells, { ...row(19, 1, 'other'), started: '30' }, node];
+          if (scenario === 'reused PID' && host.written.length)
+            return [...shells, { ...node, started: '99' }];
+          if (scenario === 'replacement' && host.written.length) return [...shells, other];
+          return scenario === 'two clients' ? [...shells, node, other] : [...shells, node];
+        });
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+        const delivered =
+          scenario === 'saved prompt'
+            ? await sessionService.sendPrompt('A', 'Feedback', true)
+            : await sessionService.deliverToAgent('A', 'Feedback', {
+                label: { from: 'sessionhub', purpose: 'test' },
+              });
+        expect(delivered).toBe(keys.length === 2);
+        expect(host.written.map(([, data]) => data)).toEqual(keys);
+        if (scenario.endsWith('agy')) expect(store.value('gemini-conversation:A')).toBe('active');
+      } finally {
+        Object.defineProperty(process, 'platform', { value: platform });
+        environment.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('does not send Enter when Git Bash starts another job after the draft', async () => {
     const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
@@ -493,29 +626,2062 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['a setup command', 'an unreadable group'])(
-    'accepts a saved prompt after the first check saw %s',
-    async (first) => {
+  it.each([
+    'a setup command',
+    'Enter during setup',
+    'an unreadable group',
+    'a profile assignment',
+    'a setup assignment',
+    'a version check',
+  ])('accepts a saved prompt after the first check saw %s', async (first) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    if (first !== 'an unreadable group') {
+      const setup = first === 'a setup assignment' ? 'GIT_TERMINAL_PROMPT=0 git' : 'git';
+      const program = first === 'a profile assignment' ? 'CODEX_HOME=/dir codex' : 'codex';
+      sessionService.launchOf('A')!.command =
+        first === 'a version check' ? 'node --version && codex' : `${setup} fetch && ${program}`;
+      const pid = first === 'a version check' ? 2_147_483_647 : 15;
+      readProcesses.mockResolvedValueOnce([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+        {
+          pid,
+          ppid: 10,
+          pgid: pid,
+          tpgid: pid,
+          name: first === 'a version check' ? 'node' : 'git',
+        },
+      ]);
+      sessionService['uncheckedLaunches'].add('term-A');
+      await sessionService.expireStarts(Date.now());
+      if (first === 'Enter during setup') {
+        host.group = 15;
+        vi.spyOn(host, 'foreground').mockReturnValueOnce('git');
+        sessionService.ownerTypes('term-A', '\r');
+        host.group = 20;
+      }
+    } else {
+      vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(null);
+      sessionService.ownerTypes('term-A', '\r');
+      await sessionService.refreshAutoFixTargets(['A']);
+    }
+    expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+    expect(host.written.at(-1)).toEqual(['term-A', 'Run the tests']);
+  });
+
+  it.each(['Unix', 'Git Bash'])(
+    'keeps saved prompts with the first recipient in a compound profile on %s',
+    async (shell) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const launch = sessionService.launchOf('A')!;
+      launch.command = 'run-agent; cat';
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      try {
+        const launcher = { pid: 11, ppid: 10, pgid: 11, tpgid: 20, name: 'bash' };
+        if (shell === 'Git Bash') {
+          const stateFile = join(dir, 'terminal.state');
+          writeFileSync(stateFile, 'agent');
+          Object.assign(launch, { stateFile });
+          vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+          vi.spyOn(host, 'interactivePid').mockReturnValue(launcher.pid);
+        }
+        const rows = await readProcesses();
+        readProcesses.mockResolvedValue([
+          rows[0]!,
+          ...(shell === 'Git Bash' ? [launcher] : []),
+          { ...rows[1]!, ppid: host.interactivePid(), name: 'run-agent' },
+          rows[2]!,
+        ]);
+        expect(await sessionService.sendPrompt('A', 'Finish', true)).toBe(true);
+        host.group = 30;
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+          ...(shell === 'Git Bash' ? [launcher] : []),
+          { pid: 30, ppid: host.interactivePid(), pgid: 30, tpgid: 30, name: 'cat' },
+        ]);
+        expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+        expect(host.written).toEqual([
+          ['term-A', 'Finish'],
+          ['term-A', '\r'],
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['aider; launch-next', 'run-agent; cat'])(
+    'refuses a saved prompt when only the configured agent matches a live process (%s)',
+    async (command) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'codex' });
+      runWrapper('A', 'codex');
+      sessionService.launchOf('A')!.command = command;
+      vi.spyOn(host, 'foreground').mockReturnValue('codex');
+      const rows = await readProcesses();
+      readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each(['original shell PID', 'cached setup group', 'ash executable'])(
+    'recognizes a different interactive shell with the %s',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'cat');
+      sessionService.launchOf('A')!.command =
+        kind === 'cached setup group' ? 'git fetch && codex' : 'aider';
+      const shell =
+        kind === 'ash executable' ? 'ash' : sessionService.shellName() === 'zsh' ? 'bash' : 'zsh';
+      host.group = kind === 'cached setup group' ? 15 : host.pid();
+      readProcesses.mockResolvedValue([{ pid: 10, ppid: 1, pgid: 10, tpgid: 10, name: shell }]);
+      vi.spyOn(host, 'foreground').mockReturnValueOnce(shell).mockReturnValue('cat');
+      sessionService.ownerTypes('term-A', 'cat\r');
+      host.group = 20;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: shell },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'cat\r']]);
+    },
+  );
+
+  it('does not pin a stale shell group when the agent already takes keys', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    vi.spyOn(host, 'foregroundGroup').mockImplementation((_id, fresh) =>
+      fresh ? host.group : host.pid(),
+    );
+    sessionService.ownerTypes('term-A', '\r');
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written.at(-1)).toEqual(['term-A', 'Next task']);
+  });
+
+  it.each(['startup', 'manual Enter'])(
+    'refuses a first saved prompt for the next command after %s identified the agent',
+    async (source) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = 'run-agent; cat';
+      if (source === 'startup') {
+        sessionService['uncheckedLaunches'].add('term-A');
+        await sessionService.expireStarts(Date.now());
+      } else sessionService.ownerTypes('term-A', '\r');
+      host.group = 30;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+      expect(host.written.some(([, text]) => text === 'Private draft')).toBe(false);
+    },
+  );
+
+  it.each(['before text', 'before Enter'])(
+    'denies an old message scan when a new one saw a wrapped Gemini client %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const rows = await readProcesses();
+      const started = Promise.withResolvers<void>();
+      const first = Promise.withResolvers<typeof rows>();
+      if (when === 'before Enter') readProcesses.mockResolvedValueOnce(rows);
+      readProcesses.mockImplementationOnce(() => {
+        started.resolve();
+        return first.promise;
+      });
+      const sent = sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await started.promise;
+      runWrapper('A', 'agy');
+      await sessionService.refreshAutoFixTargets(['A']);
+      first.resolve(rows);
+      expect(await sent).toBe(false);
+      expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'review']]);
+    },
+  );
+
+  it.each([
+    ['claude | tee output.log', 'cat'],
+    ['claude', 'cat'],
+    ['run-agent', 'cat'],
+    ['claude', 'codex'],
+  ])(
+    'rejects a later profile command even when %s exited before any scan and started %s',
+    async (first, next) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', next);
+      sessionService.launchOf('A')!.command = first + '; ' + next;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: next },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each(['saved prompt', 'typed feedback'])(
+    'delivers %s to a direct client with a concurrent pipeline stage',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = 'claude | tee output.log';
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'claude' },
+        { pid: 21, ppid: 10, pgid: 20, tpgid: 20, name: 'tee' },
+      ]);
+      const sent =
+        kind === 'saved prompt'
+          ? await sessionService.sendPrompt('A', 'Review', true)
+          : await sessionService.deliverToAgent('A', 'Review', {
+              label: { from: 'sessionhub', purpose: 'test' },
+            });
+      expect(sent).toBe(true);
+      expect(host.written.map(([, data]) => data)).toEqual(['Review', '\r']);
+    },
+  );
+
+  it.each(['first scan', 'before text', 'before Enter', 'same child'])(
+    'checks the recipient in a peer pipeline stage (%s)',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      vi.spyOn(host, 'foreground').mockReturnValue('tee');
+      sessionService.launchOf('A')!.command =
+        when === 'first scan'
+          ? "tee /dev/null | sh -c 'claude; exec cat'"
+          : 'tee /dev/null | run-agent';
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' };
+      const tee = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'tee' };
+      const peer = { ...tee, pid: 21, name: 'sh' };
+      const child = { ...tee, pid: 22, ppid: 21, name: 'claude' };
+      const original = [shell, tee, peer, child];
+      readProcesses.mockResolvedValue(original);
+      if (when !== 'first scan') await sessionService.refreshAutoFixTargets(['A']);
+      if (when === 'before Enter') readProcesses.mockResolvedValueOnce(original);
+      if (when !== 'same child')
+        readProcesses.mockResolvedValue([shell, tee, { ...peer, name: 'cat' }]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(
+        when === 'same child',
+      );
+      const expected = when === 'first scan' || when === 'before text' ? [] : ['Private text'];
+      if (when === 'same child') expected.push('\r');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+    },
+  );
+
+  it.each(['before text', 'before Enter'])(
+    'does not follow a replacement inside the same foreground group %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = "sh -c 'claude; exec cat'";
+      await sessionService.refreshAutoFixTargets(['A']);
+      if (when === 'before Enter') readProcesses.mockResolvedValueOnce(await readProcesses());
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private draft']]);
+    },
+  );
+
+  it.each([
+    ['before text', 'exec'],
+    ['before Enter', 'exec'],
+    ['before text', 'child'],
+    ['before Enter', 'child'],
+  ])('refuses a replacement during the final foreground refresh %s (%s)', async (when, kind) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command =
+      kind === 'exec' ? "sh -c 'aider; exec cat'" : "sh -c 'aider; cat; echo done'";
+    const rows = await readProcesses();
+    rows[1]!.name = 'sh';
+    readProcesses.mockResolvedValue(rows);
+    const foreground = vi.spyOn(host, 'foreground').mockReturnValue('sh');
+    let refreshes = 0;
+    vi.spyOn(host, 'refreshForeground').mockImplementation(async () => {
+      if (++refreshes !== (when === 'before text' ? 2 : 3)) return;
+      if (kind === 'exec') foreground.mockReturnValue('cat');
+      else
+        readProcesses.mockResolvedValue([
+          rows[0]!,
+          rows[1]!,
+          { ...rows[2]!, pid: 22, name: 'cat' },
+        ]);
+    });
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private text']]);
+  });
+
+  it('lets a custom agent receive prompts after shell setup', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'my-agent');
+    sessionService.launchOf('A')!.command = 'export DEBUG=1; cd repo && my-agent';
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'my-agent' },
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Run the tests']]);
+  });
+
+  it('keeps a custom agent available after an external setup command', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command = 'git fetch && aider';
+    readProcesses.mockResolvedValueOnce([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
+      { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
+    ]);
+    sessionService['uncheckedLaunches'].add('term-A');
+    await sessionService.expireStarts(Date.now());
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'aider' },
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Run the tests']]);
+  });
+
+  it.each(['Unix', 'Git Bash', 'Python'])(
+    'recognizes a replacement inside a custom shell script on %s',
+    async (shell) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      const launch = sessionService.launchOf('A')!;
+      launch.command = "sh -c 'aider; exec cat'";
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      try {
+        if (shell === 'Git Bash') {
+          const stateFile = join(dir, 'terminal.state');
+          writeFileSync(stateFile, 'agent');
+          Object.assign(launch, { stateFile });
+          vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        }
+        const terminal = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+        const wrapper = {
+          pid: 20,
+          ppid: 10,
+          pgid: 20,
+          tpgid: 20,
+          name: shell === 'Python' ? 'python3' : 'sh',
+        };
+        if (shell === 'Python') launch.command = 'python3 run.py';
+        readProcesses.mockResolvedValue([
+          terminal,
+          wrapper,
+          { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'aider' },
+        ]);
+        await sessionService.refreshAutoFixTargets(['A']);
+        readProcesses.mockResolvedValue(
+          shell === 'Python'
+            ? [terminal, wrapper, { pid: 22, ppid: 20, pgid: 20, tpgid: 20, name: 'cat' }]
+            : [terminal, { ...wrapper, name: 'cat' }],
+        );
+        expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+        expect(host.written).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['\r', '\x1b[13u', '\x03', '\x04'])(
+    'remembers a wrapped agy seen on exit before any scan (%j)',
+    async (key) => {
+      const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('agy');
+      sessionService.ownerTypes('term-A', '/quit' + key);
+      foreground.mockRestore();
+      host.exited.add('term-A');
+      readProcesses.mockResolvedValue([]);
+      await expect(sessionService.archive('A', 'archive')).rejects.toThrow(/Antigravity/);
+    },
+  );
+
+  it('keeps the worktree when a prompt sees agy just before a foreground refresh', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    vi.spyOn(host, 'foreground').mockReturnValueOnce('agy');
+    vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+      host.group = host.pid();
+    });
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual([]);
+    host.exited.add('term-A');
+    readProcesses.mockResolvedValue([]);
+    await expect(sessionService.archive('A', 'archive')).rejects.toThrow(/Antigravity/);
+  });
+
+  it('uses the scanned client when the cached group still names the setup job', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'git fetch && codex';
+    vi.spyOn(host, 'foregroundGroup').mockImplementation((_id, fresh) => (fresh ? host.group : 15));
+    vi.spyOn(host, 'foreground').mockReturnValue('codex');
+    sessionService.ownerTypes('term-A', '\r');
+    await sessionService['waitForGeminiScans']('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([
+      ['term-A', '\r'],
+      ['term-A', 'Next task'],
+    ]);
+  });
+
+  it.each(['replacement', 'restart', 'cancel'])(
+    'stops remaining message writes when a wrapper changes clients (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const label = { from: 'sessionhub', purpose: 'test' } as const;
+      const rows = await readProcesses();
+      const next = { ...rows[2]!, pid: 22, name: change === 'restart' ? 'claude' : 'cat' };
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue([rows[0]!, rows[1]!, next]);
+      const submitted = vi.fn();
+      expect(
+        await sessionService.deliverToAgent('A', 'first', {
+          label,
+          canSubmit: () => change !== 'cancel',
+          onSubmitted: submitted,
+        }),
+      ).toBe(false);
+      expect(submitted).not.toHaveBeenCalled();
+      expect(host.written).toEqual([['term-A', 'first']]);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(false);
+
+      readProcesses.mockResolvedValue([rows[0]!, rows[1]!, { ...next, pid: 23, name: 'codex' }]);
+      sessionService.ownerTypes('term-A', '\x03');
+      expect(await sessionService.deliverToAgent('A', 'second', { label })).toBe(true);
+      expect(host.written.slice(-2)).toEqual([
+        ['term-A', 'second'],
+        ['term-A', '\r'],
+      ]);
+    },
+  );
+
+  it.each(['before Enter', 'after Enter', 'during a dialog', 'same client'])(
+    'checks the recipient again before releasing held owner input (%s)',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, store, notifier } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runWrapper('A', 'claude');
+      const sent = sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await vi.waitFor(() => expect(host.written).toHaveLength(1));
+      const released = sessionService['typing'].get('term-A');
+      sessionService.ownerTypes('term-A', 'private draft');
+      if (when === 'before Enter') runWrapper('A', 'cat');
+      else {
+        await vi.waitFor(() => expect(host.written).toHaveLength(2));
+        if (when === 'after Enter') runWrapper('A', 'cat');
+        if (when === 'during a dialog') {
+          store.updateSession('A', {
+            state: 'needs_you',
+            attention: 'ls',
+            attentionKind: 'permission',
+          });
+          await sent;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          runWrapper('A', 'cat');
+          store.updateSession('A', { state: 'working' });
+          notifier.changed('sessions', 'A');
+        }
+      }
+      expect(await sent).toBe(when !== 'before Enter');
+      await released;
+      const expected = when === 'before Enter' ? ['review'] : ['review', '\r'];
+      if (when === 'same client') expected.push('private draft');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+    },
+  );
+
+  it.each(['text', 'Enter', 'cancellation', 'held keys'])(
+    'checks the foreground name after a stale message snapshot before %s',
+    async (step) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('claude');
+      const rows = await readProcesses();
+      const started = Promise.withResolvers<void>();
+      const pending = Promise.withResolvers<typeof rows>();
+      if (step !== 'text') readProcesses.mockResolvedValueOnce(rows);
+      if (step === 'held keys') readProcesses.mockResolvedValueOnce(rows);
+      readProcesses.mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      });
+      const label = { from: 'sessionhub', purpose: 'test' } as const;
+      const delivery = sessionService.deliverToAgent('A', 'review', {
+        label,
+        canSubmit: () => step !== 'cancellation',
+        onSubmitted: () => sessionService.ownerTypes('term-A', 'private'),
+      });
+      await started.promise;
+      const released = sessionService['typing'].get('term-A');
+      foreground.mockReturnValue('cat');
+      pending.resolve(rows);
+      expect(await delivery).toBe(step === 'held keys');
+      await released;
+      const expected = step === 'text' ? [] : ['review'];
+      if (step === 'held keys') expected.push('\r');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+
+      foreground.mockReturnValue('codex');
+      runWrapper('A', 'codex');
+      sessionService.ownerTypes('term-A', '\x03');
+      expect(await sessionService.deliverToAgent('A', 'next', { label })).toBe(true);
+      expect(host.written.slice(-2)).toEqual([
+        ['term-A', 'next'],
+        ['term-A', '\r'],
+      ]);
+    },
+  );
+
+  it.each(['ready', 'cancel', 'submit'])(
+    'checks the foreground name after a message callback changes it (%s)',
+    async (step) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('claude');
+      const switchToCat = () => foreground.mockReturnValue('cat');
+      const sent = await sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+        ready: () => {
+          if (step === 'ready') switchToCat();
+          return true;
+        },
+        canSubmit: () => {
+          if (step === 'cancel') switchToCat();
+          return step !== 'cancel';
+        },
+        beforeSubmit: switchToCat,
+      });
+      expect(sent).toBe(false);
+      expect(host.written).toEqual(step === 'ready' ? [] : [['term-A', 'review']]);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(step === 'ready');
+    },
+  );
+
+  it('stops releasing held input if the foreground name changes between writes', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const foreground = vi.spyOn(host, 'foreground').mockReturnValue('claude');
+    const write = host.write.bind(host);
+    vi.spyOn(host, 'write').mockImplementation((id, data) => {
+      write(id, data);
+      if (data === 'first') foreground.mockReturnValue('cat');
+    });
+    const sent = sessionService.deliverToAgent('A', 'review', {
+      label: { from: 'sessionhub', purpose: 'test' },
+      onSubmitted: () => {
+        sessionService.ownerTypes('term-A', 'first');
+        sessionService.ownerTypes('term-A', 'private');
+      },
+    });
+    const released = sessionService['typing'].get('term-A');
+    expect(await sent).toBe(true);
+    await released;
+    expect(host.written.map(([, data]) => data)).toEqual(['review', '\r', 'first']);
+  });
+
+  it.each(['same client', 'replacement'])(
+    'keeps new input behind held keys while checking the wrapped child (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      vi.spyOn(host, 'foreground').mockReturnValue('wrapper');
+      const rows = await readProcesses();
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      readProcesses.mockImplementation(async () => {
+        if (host.written.at(-1)?.[1] === '/quit\r') {
+          started.resolve();
+          await resume.promise;
+          if (change === 'replacement')
+            return [rows[0]!, rows[1]!, { ...rows[2]!, pid: 22, name: 'cat' }];
+        }
+        return rows;
+      });
+      const sent = sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+        onSubmitted: () => {
+          sessionService.ownerTypes('term-A', '/quit\r');
+          sessionService.ownerTypes('term-A', 'private');
+        },
+      });
+      const released = sessionService['typing'].get('term-A');
+      expect(await sent).toBe(true);
+      await Promise.race([started.promise, released]);
+      sessionService.ownerTypes('term-A', ' draft');
+      const during = host.written.map(([, data]) => data);
+      resume.resolve();
+      await released;
+      const expected = ['review', '\r', '/quit\r'];
+      expect(during).toEqual(expected);
+      if (change === 'same client') expected.push('private', ' draft');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+    },
+  );
+
+  it('rejects a stale message snapshot after a newer scan saw a replacement', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<typeof rows>();
+    readProcesses.mockResolvedValueOnce(rows).mockImplementationOnce(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const delivery = sessionService.deliverToAgent('A', 'review', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await started.promise;
+    runWrapper('A', 'cat');
+    await sessionService.refreshAutoFixTargets(['A']);
+    pending.resolve(rows);
+    expect(await delivery).toBe(false);
+    expect(host.written).toEqual([['term-A', 'review']]);
+  });
+
+  it.skipIf(process.platform !== 'linux').each(['before text', 'before Enter'])(
+    'refuses a saved prompt when the interpreter execs another script under the same PID %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'node');
+      const cwd = mkdtempSync(join(tmpdir(), 'exec-'));
+      writeFileSync(
+        join(cwd, 'first.cjs'),
+        [
+          'console.log("ready")',
+          'process.stdin.once("data", () => process.execve(process.execPath, [process.execPath, "other.cjs"], process.env))',
+        ].join('\n'),
+      );
+      writeFileSync(join(cwd, 'other.cjs'), 'console.log("replaced"); process.stdin.resume()');
+      const child = spawn(process.execPath, ['first.cjs'], { cwd });
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const original = linuxProcess(pid)!;
+        const rows = () => [
+          { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+          { ...linuxProcess(pid)!, name: original.name!, ppid: 10, pgid: pid, tpgid: pid },
+        ];
+        let replacement;
+        readProcesses.mockResolvedValueOnce(rows()).mockImplementationOnce(async () => {
+          child.stdin.write('replace\n');
+          await once(child.stdout, 'data');
+          replacement = linuxProcess(pid);
+          return rows();
+        });
+        if (when === 'before text') await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(replacement).toMatchObject({ name: original.name, started: original.started });
+        expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private text']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it('refuses a message when the refreshed job differs from the process snapshot', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    readProcesses.mockImplementationOnce(async () => {
+      host.group = 30;
+      runWrapper('A', 'agy');
+      return rows;
+    });
+    const sent = await sessionService.deliverToAgent('A', 'review', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    expect(sent).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['message', 'text', 'Enter'])(
+    'checks the live group after a delayed process snapshot with a stale cache (%s)',
+    async (step) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const rows = await readProcesses();
+      let actual = host.group;
+      vi.spyOn(host, 'foregroundGroup').mockImplementation((_id, fresh) =>
+        fresh ? actual : host.group,
+      );
+      if (step === 'Enter') readProcesses.mockResolvedValueOnce(rows);
+      readProcesses.mockImplementationOnce(async () => {
+        actual = step === 'message' ? host.pid() : 30;
+        return rows;
+      });
+      const sent =
+        step === 'message'
+          ? sessionService.deliverToAgent('A', 'review', {
+              label: { from: 'sessionhub', purpose: 'test' },
+            })
+          : sessionService.sendPrompt('A', 'Private text', true);
+      expect(await sent).toBe(false);
+      expect(host.written).toEqual(step === 'Enter' ? [['term-A', 'Private text']] : []);
+    },
+  );
+
+  it('keeps the custom client when it starts a helper before Enter', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'aider');
+    const rows = await readProcesses();
+    readProcesses
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValue([...rows, { pid: 22, ppid: 21, pgid: 20, tpgid: 20, name: 'node' }]);
+    expect(await sessionService.sendPrompt('A', 'Next task', true)).toBe(true);
+    expect(host.written).toEqual([
+      ['term-A', 'Next task'],
+      ['term-A', '\r'],
+    ]);
+  });
+
+  it.each(['codex', 'aider'])(
+    'lets a wrapper finish setup before it launches %s',
+    async (agent) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'git');
+      sessionService.launchOf('A')!.command = `sh -c 'git fetch && exec ${agent}'`;
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+      const wrapper = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'sh' };
+      readProcesses.mockResolvedValueOnce([
+        shell,
+        wrapper,
+        { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'git' },
+      ]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValue([shell, { ...wrapper, name: agent }]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it.each(['git', 'sleep'])(
+    'allows a custom launcher to run %s before starting Codex',
+    async (helper) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', helper);
+      sessionService.launchOf('A')!.command = 'start-custom';
+      const rows = await readProcesses();
+      rows[1]!.name = 'start-custom';
+      readProcesses
+        .mockResolvedValueOnce(rows)
+        .mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'lets a script named after its profile finish setup before exec',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'sleep');
+      sessionService.launchOf('A')!.command = 'work';
+      const script = join(mkdtempSync(join(tmpdir(), 'profile-')), 'work');
+      writeFileSync(script, '#!/bin/sh\necho ready\nread answer\n', { mode: 0o755 });
+      const child = spawn(script);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' };
+        const job = {
+          pid,
+          ppid: 10,
+          pgid: pid,
+          tpgid: pid,
+          name: 'work',
+          started: linuxProcess(pid)?.started,
+        };
+        readProcesses
+          .mockResolvedValueOnce([shell, job, { ...job, pid: 21, ppid: pid, name: 'sleep' }])
+          .mockResolvedValue([shell, { ...job, name: 'codex' }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+        expect(host.written).toEqual([['term-A', 'Next task']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it('uses the startup scan even when a prompt arrives before it finishes', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const first = Promise.withResolvers<typeof rows>();
+    readProcesses.mockReturnValueOnce(first.promise);
+    sessionService['uncheckedLaunches'].add('term-A');
+    const checking = sessionService.expireStarts(Date.now());
+    runWrapper('A', 'cat');
+    const sent = sessionService.sendPrompt('A', 'Private text', false);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    first.resolve(rows);
+    await checking;
+    expect(await sent).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it('checks the child when a wrapper shares the profile name', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'wrapper' });
+    runWrapper('A', 'claude');
+    readProcesses.mockResolvedValueOnce(await readProcesses());
+    runWrapper('A', 'cat');
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual([['term-A', 'Private text']]);
+  });
+
+  it.each(['a watcher', 'a second agent', 'a helper that exits', 'an unknown child that exits'])(
+    'keeps the original custom client with %s',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = 'python3 run.py';
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+      const wrapper = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'python3' };
+      const client = { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'aider' };
+      const watcher = { ...client, pid: 22, name: 'tail' };
+      const accepts = change === 'a helper that exits';
+      const child = { ...client, pid: 23, ppid: 21, name: accepts ? 'rg' : 'node' };
+      const sameClient = accepts || change === 'an unknown child that exits';
+      const group = change === 'a watcher' ? [shell, wrapper, watcher] : [shell, wrapper];
+      readProcesses.mockResolvedValueOnce([...group, client, ...(sameClient ? [child] : [])]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      const next = { ...client, pid: 24, name: change === 'a second agent' ? 'codex' : 'cat' };
+      readProcesses.mockResolvedValue([...group, sameClient ? client : next]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(accepts);
+      expect(host.written).toEqual(accepts ? [['term-A', 'Private text']] : []);
+    },
+  );
+
+  it.each(['ruby', 'make'])(
+    'refuses Enter when a %s launcher restarts a client with the same name',
+    async (launcher) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = launcher + ' work';
+      const rows = await readProcesses();
+      rows[1]!.name = launcher;
+      readProcesses
+        .mockResolvedValueOnce(rows)
+        .mockResolvedValue([rows[0]!, rows[1]!, { ...rows[2]!, pid: 22 }]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private text']]);
+    },
+  );
+
+  it.each([
+    ['Unix', 'text', 'aider'],
+    ['Unix', 'Enter', 'node'],
+    ['Git Bash', 'text', 'node'],
+    ['Git Bash', 'Enter', 'aider'],
+    ['Git Bash', 'after exit', 'node'],
+  ])(
+    'keeps the original child of a native launcher without stdin details on %s (%s, %s)',
+    async (shell, step, client) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', client);
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      try {
+        if (shell === 'Git Bash') {
+          const stateFile = join(dir, 'terminal.state');
+          writeFileSync(stateFile, 'agent');
+          Object.assign(sessionService.launchOf('A')!, { stateFile });
+          vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        }
+        const rows = await readProcesses();
+        const next = rows.slice(0, 2);
+        if (step !== 'after exit') next.push({ ...rows[2]!, pid: 22 });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(next);
+        if (step !== 'Enter') await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(host.written).toEqual(step === 'Enter' ? [['term-A', 'Private text']] : []);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['python3', 'node', 'sh'])(
+    'refuses input after the custom client exits back to its wrapper (%s)',
+    async (program) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = program + ' run';
+      const rows = await readProcesses();
+      rows[1]!.name = program;
+      if (program === 'sh') {
+        rows[2]!.ppid = 22;
+        rows.splice(2, 0, { ...rows[1]!, pid: 22, ppid: 20 });
+      }
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, -1));
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private text']]);
+    },
+  );
+
+  it('rejects a replacement observed before the startup scan returns', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const first = Promise.withResolvers<typeof rows>();
+    readProcesses.mockReturnValueOnce(first.promise);
+    sessionService['uncheckedLaunches'].add('term-A');
+    const checking = sessionService.expireStarts(Date.now());
+    runWrapper('A', 'cat');
+    await sessionService.refreshAutoFixTargets(['A']);
+    first.resolve(rows);
+    await checking;
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['claude', 'codex'])('lets the hosted MCP launcher start %s', async (agent) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', agent);
+    sessionService.launchOf('A')!.command = agent;
+    const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+    const launcher = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'sh' };
+    readProcesses.mockResolvedValueOnce([
+      shell,
+      launcher,
+      { ...launcher, pid: 21, ppid: 20, name: 'head' },
+    ]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    readProcesses.mockResolvedValue([shell, { ...launcher, name: agent }]);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it.skipIf(process.platform === 'win32').each(['term-A.mcp', 'run-claude.sh'])(
+    'distinguishes the hosted MCP launcher from a shell function running Claude (%s)',
+    async (file) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'node');
+      sessionService.launchOf('A')!.command = 'claude';
+      const script = join(mkdtempSync(join(tmpdir(), 'launcher-')), file);
+      writeFileSync(script, 'echo ready\nread answer\n');
+      const child = spawn('/bin/sh', [script]);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const hosted = file === 'term-A.mcp';
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' },
+          { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'sh' },
+          { pid: 21, ppid: pid, pgid: pid, tpgid: pid, name: hosted ? 'head' : 'node' },
+        ]);
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(sessionService.canAutoFix('A')).toBe(!hosted);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(!hosted);
+        expect(host.written).toEqual(hosted ? [] : [['term-A', 'Next task']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it.each([
+    ['direct', 'rg'],
+    ['alias', 'rg'],
+    ['wrapped', 'rg'],
+    ['immediate restart', 'rg'],
+    ['direct', 'node'],
+    ['alias', 'node'],
+    ['wrapped', 'node'],
+    ['immediate restart', 'node'],
+  ])(
+    'keeps the custom client available only across a known helper restart (%s, %s)',
+    async (kind, name) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      const rows = await readProcesses();
+      if (kind === 'direct' || kind === 'alias') {
+        if (kind === 'direct') store.updateSession('A', { agent: 'aider' });
+        sessionService.launchOf('A')!.command = 'aider';
+        rows.pop();
+        rows[1]!.name = 'aider';
+      }
+      const child = { pid: 22, ppid: rows.at(-1)!.pid, pgid: 20, tpgid: 20, name };
+      readProcesses.mockResolvedValue(rows);
+      await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValueOnce([...rows, child]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      if (kind !== 'immediate restart') await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValue([...rows, { ...child, pid: 23 }]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(name === 'rg');
+      expect(host.written).toEqual(name === 'rg' ? [['term-A', 'Next task']] : []);
+    },
+  );
+
+  it.each(['git', 'rg'])(
+    'keeps a Node client available after a %s helper exits',
+    async (helper) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', helper);
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it.each(['new PID', 'same PID'])(
+    'submits the draft when the client switches helpers (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'git');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+      const next = { ...rows[2]!, name: 'rg', pid: change === 'new PID' ? 22 : 21 };
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue([rows[0]!, rows[1]!, next]);
+      expect(await sessionService.sendPrompt('A', 'Next task', true)).toBe(true);
+      expect(host.written).toEqual([
+        ['term-A', 'Next task'],
+        ['term-A', '\r'],
+      ]);
+    },
+  );
+
+  it.each([true, false])(
+    'keeps a buffered paste when a helper exits under the same client (scanned %s)',
+    async (scanned) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'sleep');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      vi.spyOn(host, 'foreground').mockReturnValue('node');
+      readProcesses.mockResolvedValue(rows.slice(0, 2));
+      if (scanned) await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValueOnce(rows);
+      sessionService.ownerTypes('term-A', 'Run tests\r');
+      sessionService.ownerTypes('term-A', 'x');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual([
+        ['term-A', 'Run tests\r'],
+        ['term-A', 'x'],
+      ]);
+    },
+  );
+
+  it.each(['group', 'name'])(
+    'drops buffered keys if an exit key changes the foreground %s during replay',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const write = host.write.bind(host);
+      vi.spyOn(host, 'write').mockImplementation((id, data) => {
+        write(id, data);
+        if (change === 'group') host.group = 30;
+        else vi.spyOn(host, 'foreground').mockReturnValue('cat');
+      });
+      sessionService.ownerTypes('term-A', '/quit\r');
+      sessionService.ownerTypes('term-A', 'private');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual([['term-A', '/quit\r']]);
+    },
+  );
+
+  it('captures a delayed process list and drops later keys if the exit key changes the client', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const next = [rows[0]!, { ...rows[1]!, name: 'cat' }];
+    readProcesses
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return host.written.length ? next : rows;
+      })
+      .mockImplementation(async () => (host.written.length ? next : rows));
+    sessionService.ownerTypes('term-A', '/quit\r');
+    sessionService.ownerTypes('term-A', 'x');
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([['term-A', '/quit\r']]);
+  });
+
+  it.each([true, false])(
+    'drops a buffered paste when a wrapper replaces its child (concurrent scan %s)',
+    async (concurrent) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const start = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+        start.resolve();
+        await finish.promise;
+      });
+      sessionService.ownerTypes('term-A', 'private paste\r');
+      await start.promise;
+      runWrapper('A', 'cat');
+      if (concurrent) await sessionService.refreshAutoFixTargets(['A']);
+      finish.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it('drops a buffered paste when a newer scan saw a different wrapped Gemini client', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    vi.spyOn(host, 'foreground').mockReturnValue('wrapper');
+    const rows = await readProcesses();
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<typeof rows>();
+    readProcesses
+      .mockResolvedValueOnce(rows)
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return finish.promise;
+      })
+      .mockResolvedValue([rows[0]!, rows[1]!, { ...rows[2]!, pid: 22 }]);
+    sessionService.ownerTypes('term-A', 'Private paste\r');
+    await started.promise;
+    await sessionService.refreshAutoFixTargets(['A']);
+    finish.resolve(rows);
+    await sessionService['waitForGeminiScans']('A');
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['same client', 'new PID', 'reused PID'])(
+    'checks whether the wrapped Gemini client changes before releasing a paste (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      vi.spyOn(host, 'foreground').mockReturnValue('wrapper');
+      const rows = await readProcesses();
+      const first = { ...rows[2]!, started: '100' };
+      const next = {
+        ...first,
+        pid: change === 'new PID' ? 22 : first.pid,
+        started: change === 'reused PID' ? '200' : first.started,
+      };
+      readProcesses
+        .mockResolvedValueOnce([rows[0]!, rows[1]!, first])
+        .mockResolvedValue([rows[0]!, rows[1]!, next]);
+      sessionService.ownerTypes('term-A', 'Private paste\r');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual(change === 'same client' ? [['term-A', 'Private paste\r']] : []);
+    },
+  );
+
+  it.each(['claude; claude', 'cd repo && claude'])(
+    'drops a buffered paste if another client with the same name starts before the scan (%s)',
+    async (command) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = command;
+      readProcesses.mockImplementation(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        host.group = 30;
+        return [
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+          { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'claude' },
+        ];
+      });
+      sessionService.ownerTypes('term-A', 'Private paste\r');
+      await sessionService['waitForGeminiScans']('A');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(host.written).toEqual([]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    },
+  );
+
+  it('drops buffered keys if the shell regains control during the scan', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    readProcesses.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      host.group = host.pid();
+      host.exited.add('term-A');
+      return rows;
+    });
+    sessionService.ownerTypes('term-A', 'private paste\r');
+    sessionService.ownerTypes('term-A', 'more\r');
+    await sessionService['waitForGeminiScans']('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(host.written).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['ruby', 'aider', false],
+    ['python3', 'git', true],
+  ])(
+    'checks whether %s still takes input after a %s child with an inherited terminal exits',
+    async (program, name, accepts) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', name);
+      sessionService.launchOf('A')!.command = program + ' run';
+      const rows = await readProcesses();
+      rows[1]!.name = program;
+      if (accepts) {
+        readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      }
+      const child = spawnPty(
+        process.execPath,
+        ['-e', 'process.stdin.resume(); console.log("ready")'],
+        { cwd: tmpdir() },
+      );
+      const exited = new Promise<void>((resolve) => child.onExit(() => resolve()));
+      try {
+        await new Promise<void>((resolve) => child.onData(() => resolve()));
+        Object.assign(rows[2]!, { pid: child.pid, started: linuxProcess(child.pid)?.started });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.kill();
+        await exited;
+      }
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(accepts);
+      expect(host.written).toEqual(accepts ? [['term-A', 'Private text']] : []);
+    },
+  );
+
+  it
+    .skipIf(process.platform !== 'linux')
+    .each(['same client', 'replacement', 'message', 'disconnected helper'])(
+    'checks the input of a custom child before Enter (%s)',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'node');
+      const rows = await readProcesses();
+      const disconnected = kind === 'disconnected helper';
+      const program = 'process.stdin.resume(); setInterval(() => {}, 1000); console.log("ready")';
+      const children = [0, 1].map(() =>
+        spawn(process.execPath, ['-e', program], {
+          stdio: [disconnected ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+        }),
+      );
+      try {
+        await Promise.all(children.map((child) => once(child.stdout!, 'data')));
+        const job = (index: number) => {
+          const pid = children[index]!.pid!;
+          return [rows[0]!, rows[1]!, { ...rows[2]!, pid, started: linuxProcess(pid)!.started }];
+        };
+        const same = kind === 'same client';
+        readProcesses.mockResolvedValueOnce(job(0)).mockResolvedValue(job(same ? 0 : 1));
+        const sent =
+          kind === 'message'
+            ? sessionService.deliverToAgent('A', 'Private text', {
+                label: { from: 'sessionhub', purpose: 'test' },
+              })
+            : sessionService.sendPrompt('A', 'Private text', true);
+        expect(await sent).toBe(same || disconnected);
+        expect(host.written.map(([, data]) => data)).toEqual(
+          same || disconnected ? ['Private text', '\r'] : ['Private text'],
+        );
+      } finally {
+        await Promise.all(
+          children.map(async (child) => {
+            child.kill();
+            await once(child, 'exit');
+          }),
+        );
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['claude', ['-p', 'summarize'], true],
+    ['claude', ['--print'], true],
+    ['codex', ['exec', 'summarize'], true],
+    ['codex', ['e', 'summarize'], true],
+    ['claude', ['--', '-p'], false],
+    ['codex', ['--', 'exec'], false],
+  ] as const)(
+    'distinguishes a headless helper from forwarded input to %s %j',
+    async (name, args, headless) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', name);
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      const file = join(mkdtempSync(join(tmpdir(), 'helper-')), name);
+      writeFileSync(file, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
+      const child = spawn(file, args);
+      try {
+        await once(child.stdout, 'data');
+        Object.assign(rows[2]!, { pid: child.pid, started: linuxProcess(child.pid!)?.started });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(headless);
+      expect(host.written).toEqual(headless ? [['term-A', 'Next task']] : []);
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'ignores redirected input from a later process at a reused PID',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      const rows = await readProcesses();
+      rows[1]!.name = 'python3';
+      const child = spawn('/bin/sh', ['-c', 'echo ready; read answer']);
+      try {
+        await once(child.stdout, 'data');
+        Object.assign(rows[2]!, { pid: child.pid, started: '0' });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+        expect(host.written).toEqual([]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'follows a client through a redirected shell',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'sh');
+      sessionService.launchOf('A')!.command = 'bash wrapper.sh';
+      const rows = await readProcesses();
+      rows[1]!.name = 'bash';
+      const script = spawn('/bin/sh', ['-c', 'echo ready; read answer']);
+      try {
+        await once(script.stdout, 'data');
+        Object.assign(rows[2]!, { pid: script.pid, started: linuxProcess(script.pid!)?.started });
+        const client = { ...rows[2]!, pid: 33, ppid: script.pid!, name: 'aider' };
+        readProcesses
+          .mockResolvedValueOnce([...rows, client])
+          .mockResolvedValue([...rows, { ...client, pid: 34, name: 'cat' }]);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(host.written).toEqual([['term-A', 'Private text']]);
+      } finally {
+        script.stdin.end();
+        await once(script, 'exit');
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'accepts a saved prompt while a Git batch helper runs',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'git');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      const child = spawn('git', ['cat-file', '--batch']);
+      try {
+        child.stdin.write('HEAD:package.json\n');
+        await once(child.stdout, 'data');
+        Object.assign(rows[2]!, { pid: child.pid, started: linuxProcess(child.pid!)?.started });
+        readProcesses.mockResolvedValue(rows);
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(sessionService.canAutoFix('A')).toBe(true);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+        expect(host.written).toEqual([['term-A', 'Next task']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['pipe', 'rg', 'node'],
+    ['ignore', 'rg', 'node'],
+    ['ignore', 'git', 'python3'],
+  ] as const)(
+    'ignores a helper that reads from a redirected input (%s, %s, %s)',
+    async (stdin, helperName, launcher) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', helperName);
+      sessionService.launchOf('A')!.command = launcher + ' agent';
+      const rows = await readProcesses();
+      rows[1]!.name = launcher;
+      const helper = spawn(
+        process.execPath,
+        ['-e', 'setInterval(() => {}, 1000); console.log("ready")'],
+        { stdio: [stdin, 'pipe', 'pipe'] },
+      );
+      try {
+        await once(helper.stdout!, 'data');
+        Object.assign(rows[2]!, { pid: helper.pid, started: linuxProcess(helper.pid!)?.started });
+        const client = launcher === 'python3' ? 'codex' : launcher;
+        readProcesses
+          .mockResolvedValueOnce(rows)
+          .mockResolvedValue([rows[0]!, { ...rows[1]!, name: client }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        helper.kill();
+        await once(helper, 'exit');
+      }
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it('lets the owner dismiss a wrapper after the agent reports that the session ended', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    runWrapper('A', 'claude');
+    sessionService.launchOf('A')!.command = 'bash launcher.sh';
+    const rows = await readProcesses();
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'bash' }]);
+    vi.spyOn(host, 'foreground').mockReturnValue('bash');
+    store.updateSession('A', { state: 'ended' });
+    for (const key of ['\r', '\x03', '\x04']) {
+      sessionService.ownerTypes('term-A', key);
+      await sessionService['waitForGeminiScans']('A');
+    }
+    expect(host.written).toEqual([
+      ['term-A', '\r'],
+      ['term-A', '\x03'],
+      ['term-A', '\x04'],
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+  });
+
+  it.each(['exec', 'Git Bash helper', 'Git Bash builtin', 'pipeline'])(
+    'lets the owner send manual control keys after setup (%s)',
+    async (setupKind) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
       reopen('A');
       runWrapper('A', 'codex');
-      if (first === 'a setup command') {
-        sessionService.launchOf('A')!.command = 'git fetch && codex';
-        readProcesses.mockResolvedValueOnce([
-          { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
-          { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
-        ]);
-        sessionService['uncheckedLaunches'].add('term-A');
-        await sessionService.expireStarts(Date.now());
-      } else {
-        vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(null);
-        sessionService.ownerTypes('term-A', '\r');
+      const rows = await readProcesses();
+      const launch = sessionService.launchOf('A')!;
+      launch.command = 'python3 launch.py';
+      const shell = rows[0]!;
+      const codex = { ...rows[1]!, name: 'codex' };
+      vi.spyOn(host, 'foreground').mockReturnValue('codex');
+      if (setupKind === 'pipeline') {
+        launch.command = 'git diff | less; codex';
+        vi.spyOn(host, 'foreground').mockReturnValue(null);
+        readProcesses.mockResolvedValue([shell, { ...codex, pid: 21, name: 'less' }]);
+      } else if (setupKind === 'exec') {
+        readProcesses
+          .mockResolvedValueOnce([shell, { ...codex, name: 'python3' }])
+          .mockResolvedValue([shell, codex]);
         await sessionService.refreshAutoFixTargets(['A']);
+      } else {
+        const stateFile = join(mkdtempSync(join(tmpdir(), 'shell-')), 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(launch, { stateFile });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        if (setupKind === 'Git Bash builtin') {
+          launch.command = 'read -r profile && CODEX_HOME="$profile" codex';
+          vi.spyOn(host, 'interactivePid').mockReturnValue(20);
+          readProcesses.mockResolvedValue([shell, { ...codex, name: 'bash' }]);
+        } else
+          readProcesses.mockResolvedValue([shell, codex, { ...codex, pid: 30, name: 'helper' }]);
       }
-      expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
-      expect(host.written.at(-1)).toEqual(['term-A', 'Run the tests']);
+      for (const key of ['\r', '\x03', '\x04']) {
+        sessionService.ownerTypes('term-A', key);
+        await sessionService['waitForGeminiScans']('A');
+      }
+      expect(host.written).toEqual([
+        ['term-A', '\r'],
+        ['term-A', '\x03'],
+        ['term-A', '\x04'],
+      ]);
+      if (setupKind === 'Git Bash builtin') {
+        readProcesses.mockResolvedValue([
+          shell,
+          { ...codex, name: 'bash' },
+          { ...codex, pid: 21, ppid: 20 },
+        ]);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      }
     },
   );
+
+  it.each(['Unix', 'Git Bash', 'early scan'])(
+    'sees a client leave its wrapper on the first manual exit key on %s',
+    async (shell) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const rows = await readProcesses();
+      const launch = sessionService.launchOf('A')!;
+      if (shell === 'early scan') {
+        launch.command = 'python launch.py';
+        rows[1]!.name = 'python';
+        vi.spyOn(host, 'foreground').mockReturnValue('python');
+        readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+        sessionService['uncheckedLaunches'].add('term-A');
+        await sessionService.expireStarts(Date.now());
+      }
+      if (shell === 'Git Bash') {
+        launch.command = 'python launch.py';
+        const stateFile = join(mkdtempSync(join(tmpdir(), 'shell-')), 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(launch, { stateFile });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        rows[1]!.name = 'python';
+      }
+      readProcesses.mockImplementation(async () =>
+        host.written.length ? [rows[0]!, rows[1]!, { ...rows[2]!, pid: 22, name: 'cat' }] : rows,
+      );
+      sessionService.ownerTypes('term-A', '/quit\r');
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([['term-A', '/quit\r']]);
+    },
+  );
+
+  it.each([
+    ['aider; codex', 'codex', true],
+    ["python3 -c 'input()' --help; cat", 'cat', false],
+    ['python3 -m client --version; cat', 'cat', false],
+    ['node agent.js --help; cat', 'cat', false],
+    ['python3 -v; cat', 'cat', false],
+    ['aider; codex', 'codex', false],
+    ['aider && cat', 'cat', true],
+    ['aider && codex', 'codex', true],
+    ['aider || codex', 'codex', true],
+    ['aider; env bash -i', 'bash', false],
+    ['command aider; bash -i', 'bash', false],
+    ['aider; "$SHELL" -i', 'bash', false],
+    ['claude | tee output.log', 'tee', false],
+    ["aider; sh -c 'exec tee output.log'", 'tee', false],
+    ["aider; sh -c 'exec codex'", 'codex', false],
+    ["env NO_COLOR=1 sh -c 'aider; exec bash -i'", 'bash', false],
+    ["env NO_COLOR=1 sh -c 'aider; exec cat'", 'cat', false],
+    ["command sh -c 'claude; exec cat'", 'cat', false],
+    ["env -i sh -c 'claude; exec cat'", 'cat', false],
+    ["command -p -- env -u HOME sh -c 'claude; exec cat'", 'cat', false],
+    ["env -S 'sh -c' 'claude; exec cat'", 'cat', false],
+    ['(claude; exec cat)', 'cat', false],
+    ['later() { claude; }; codex; later', 'claude', false],
+    ['later() { claude; }; first() { codex; }; first; later', 'claude', false],
+    ['run() { run; }; run; codex', 'codex', false],
+    ["eval 'claude; exec cat'", 'cat', false],
+    ["bash -c '(claude; exec cat)'", 'cat', false],
+    ['sh -c "sh -c \'claude; exec cat\'"', 'cat', false],
+    ['env -i bash -c "command sh -c \'claude; exec cat\'"', 'cat', false],
+    ['claude --profile first; claude --profile second', 'claude', false],
+  ])(
+    'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
+    async (command, next, scanned) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = command;
+      const rows = await readProcesses();
+      if (scanned) {
+        readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      }
+      host.group = 30;
+      readProcesses.mockResolvedValue([
+        { ...rows[0]!, tpgid: 30 },
+        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: next },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['--model "custom model"', true],
+    ['--model="custom model"', true],
+    ['"--version"', false],
+    ['-- "check --version now"', true],
+    ['"unterminated', false],
+  ] as const)(
+    'checks a quoted Windows command after a version probe (%s)',
+    async (args, accepts) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      const exe = '"C:\\Program Files\\codex.exe"';
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      const platform = process.platform;
+      const command = vi.spyOn(windows, 'windowsProcessCommand').mockReturnValue(exe + ' ' + args);
+      try {
+        const stateFile = join(dir, 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(sessionService.launchOf('A')!, {
+          stateFile,
+          command: exe + ' --version && ' + exe + ' --model "custom model"',
+        });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 0, tpgid: 0, name: 'bash' },
+          { pid: 20, ppid: 10, pgid: 0, tpgid: 0, name: 'codex' },
+        ]);
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(accepts);
+        expect(host.written).toEqual(accepts ? [['term-A', 'Next task']] : []);
+      } finally {
+        Object.defineProperty(process, 'platform', { value: platform });
+        command.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('does not pin an unreadable version check just before the real client starts', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    const launch = sessionService['launchCommand']('A', 'codex --version && codex', '');
+    sessionService.launchOf('A')!.command = launch.command;
+    const rows = (pid: number) => [
+      { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+      { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'codex' },
+    ];
+    readProcesses.mockResolvedValueOnce(rows(2_147_483_647));
+    sessionService['uncheckedLaunches'].add('term-A');
+    await sessionService.expireStarts(Date.now());
+    host.group = process.pid;
+    readProcesses.mockResolvedValue(rows(process.pid));
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it.skipIf(process.platform === 'win32').each(['direct', 'shell', 'custom'])(
+    'does not pin a version check with the same name as the client (%s)',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      const wrapped = kind !== 'direct';
+      sessionService.launchOf('A')!.command =
+        kind === 'custom'
+          ? 'start-custom'
+          : wrapped
+            ? "sh -c 'claude --version && exec claude'"
+            : 'aider --version && aider';
+      const name = kind === 'custom' ? 'codex' : wrapped ? 'claude' : 'aider';
+      const script = join(mkdtempSync(join(tmpdir(), 'probe-')), name);
+      writeFileSync(script, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
+      const child = spawn(script, ['--version']);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        const group = wrapped ? 20 : pid;
+        host.group = group;
+        readProcesses.mockResolvedValueOnce([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: group, name: 'sh' },
+          ...(wrapped
+            ? [
+                {
+                  pid: group,
+                  ppid: 10,
+                  pgid: group,
+                  tpgid: group,
+                  name: kind === 'custom' ? 'start-custom' : 'sh',
+                },
+              ]
+            : []),
+          { pid, ppid: wrapped ? group : 10, pgid: group, tpgid: group, name },
+        ]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+      host.group = process.pid;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: process.pid, name: 'sh' },
+        { pid: process.pid, ppid: 10, pgid: process.pid, tpgid: process.pid, name },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'recognizes a version check after the launcher has already started',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      sessionService.launchOf('A')!.command = 'python3 launcher.py';
+      const rows = await readProcesses();
+      rows[1]!.name = 'python3';
+      readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+      const probe = join(mkdtempSync(join(tmpdir(), 'probe-')), 'codex');
+      writeFileSync(probe, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
+      const child = spawn(probe, ['--version']);
+      try {
+        await once(child.stdout, 'data');
+        readProcesses.mockResolvedValueOnce([rows[0]!, rows[1]!, { ...rows[2]!, pid: child.pid! }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+      readProcesses.mockResolvedValue(rows);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it('lets Codex receive input when its Node launcher checks its own version first', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'node --version && codex';
+    const rows = await readProcesses();
+    rows[1]!.name = 'node';
+    readProcesses.mockResolvedValue(rows);
+    await sessionService.refreshAutoFixTargets(['A']);
+    expect(sessionService.canAutoFix('A')).toBe(true);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it.each([
+    'node --version && ./agent',
+    'node --no-warnings --version && node agent.js',
+    '/bin/pwd -P > "$HOME/agent-dir" && node agent.js',
+  ])('lets a standalone Node client receive input after setup (%s)', async (command) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'node');
+    sessionService.launchOf('A')!.command = command;
+    const child = spawn(process.execPath, ['-e', 'console.log(1);process.stdin.resume()']);
+    try {
+      await once(child.stdout, 'data');
+      const pid = child.pid!;
+      host.group = pid;
+      vi.spyOn(host, 'foreground').mockReturnValue('node');
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+        { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'node' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    } finally {
+      child.stdin.end();
+      await once(child, 'exit');
+    }
+  });
+
+  it('does not let a status probe authorize the last program in a profile', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'agy server status; aider; codex';
+    const rows = await readProcesses();
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each([
+    'mkdir -p .cache && codex',
+    'sleep 1 && codex',
+    'echo ready; codex',
+    'test -f .env && codex',
+    'nvm use 22 && codex',
+    'builtin cd repo && codex',
+    'builtin -- cd repo && codex',
+    '(cd repo && codex)',
+    'unused() { claude; }; codex',
+    'unused() { eval "$1"; }; codex',
+    'command -v eval && codex',
+    'later() { claude; }; codex; later',
+    'later() { claude; }; first() { codex; }; first; later',
+    'if true; then codex; fi',
+    'if [[ -f ./config ]]; then codex; fi',
+    '(( ready )) && codex',
+    '{ cd repo && codex; }',
+    'builtin -- command -v codex && codex',
+    'which codex && codex',
+    'type -P codex >/dev/null && codex',
+    'hash codex && codex',
+    'command -v codex >/dev/null && codex',
+    'command -v agy >/dev/null && codex',
+    'builtin command -v agy && codex',
+    'command -pv agy && codex',
+    'command -p -V agy && codex',
+    'command agy models >/dev/null 2>&1 && codex',
+    "bash -c 'agy mcp list' >/dev/null && codex",
+    'command codex --version && codex',
+    'node -v && codex',
+    'python3 -V && codex',
+    'claude -v && codex',
+    'codex -V && codex',
+    'codex --no-daemon --version && codex',
+    'builtin command -p -- codex --help && codex',
+    'node --version && codex',
+    'false && agy --server; codex',
+  ])('allows the agent to start after shell setup (%s)', async (command) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = command;
+    host.group = process.pid;
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: process.pid, name: 'sh' },
+      { pid: process.pid, ppid: 10, pgid: process.pid, tpgid: process.pid, name: 'codex' },
+    ]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    expect(sessionService.canAutoFix('A')).toBe(true);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['sh', 'work'],
+    ['node', 'work'],
+    ['sh', 'claude'],
+    ['sh', 'codex'],
+  ])('looks through a script named after its profile (%s, %s)', async (interpreter, agent) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent });
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command = agent;
+    const script = join(mkdtempSync(join(tmpdir(), 'profile-')), agent);
+    writeFileSync(
+      script,
+      interpreter === 'sh'
+        ? '#!/bin/sh\necho ready\nread answer\n'
+        : '#!/usr/bin/env node\nprocess.stdin.resume(); console.log("ready")\n',
+      { mode: 0o755 },
+    );
+    const child = spawn(script);
+    try {
+      await once(child.stdout, 'data');
+      const pid = child.pid!;
+      host.group = pid;
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' };
+      const wrapper = {
+        pid,
+        ppid: 10,
+        pgid: pid,
+        tpgid: pid,
+        name: agent,
+        started: linuxProcess(pid)?.started,
+      };
+      readProcesses
+        .mockResolvedValueOnce([
+          shell,
+          wrapper,
+          { ...wrapper, pid: 21, ppid: pid, name: agent === 'work' ? 'aider' : agent },
+        ])
+        .mockResolvedValue([shell, wrapper]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private text']]);
+    } finally {
+      child.stdin.end();
+      await once(child, 'exit');
+    }
+  });
+
+  it('denies Enter when a newer scan already saw the client replaced in its group', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const start = Promise.withResolvers<void>();
+    const old = Promise.withResolvers<typeof rows>();
+    readProcesses.mockResolvedValueOnce(rows).mockImplementationOnce(() => {
+      start.resolve();
+      return old.promise;
+    });
+    const sent = sessionService.sendPrompt('A', 'Private text', true);
+    await start.promise;
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'cat' }]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    old.resolve(rows);
+    expect(await sent).toBe(false);
+    expect(host.written).toEqual([['term-A', 'Private text']]);
+    expect(sessionService.takesMessage('A', 'review')).toBe(false);
+  });
 
   it('leaves no new thread when a live process check finds an indirect agy launch', async () => {
     const { threads, reopen, host, store, runAgyWrapper } = setup([{ id: 'A' }], []);
@@ -1054,6 +3220,7 @@ describe('SessionService with a draft or an inbox', () => {
     sessionService.ownerTypes('term-A', 'draft');
     await vi.runAllTimersAsync();
     expect(await sent).toBe(true);
+    await sessionService['typing'].get('term-A');
     expect(host.written.map(([, data]) => data)).toEqual(['one', '\r', 'my ', 'draft']);
     expect(sessionService.takesMessage('A', 'a comment')).toBe(false);
   });

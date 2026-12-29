@@ -78,8 +78,9 @@ export async function reviewDaemon() {
     host,
     start: async (): Promise<Session> => {
       const session = await client.request('reviews.start', { repo: repo.dir, number: 1 });
-      // The shell starts the agent a moment after the session exists, and a message such as a
-      // review question reaches only an agent that runs.
+      const terminal = daemon.sessions.agentTerminal(session.id)!;
+      await waitForAgentOutput(() => daemon.host.buffer(terminal.id), 'fake agent ready');
+      await daemon.sessions.refreshAgents();
       await waitFor(() => daemon.sessions.agentRunning(session.id));
       return session;
     },

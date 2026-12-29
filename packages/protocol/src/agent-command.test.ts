@@ -7,6 +7,7 @@ import {
   codexCommand,
   codexHasPrompt,
   isAgyCommand,
+  profileCommands,
   startsMoreThanAgent,
 } from './agent-command.ts';
 
@@ -18,6 +19,70 @@ it('keeps shell separators in arguments and skips comments between commands', ()
     { words: ['gh', 'api', '-f', 'title=x | y'], separator: '\n', redirects: [] },
     { words: ['cd', 'app'], separator: '', redirects: [] },
   ]);
+});
+
+it('lists profile programs in execution order through prefixes and nested shells', () => {
+  expect(
+    profileCommands(
+      'builtin -- cd repo && command -v sh && command -p env -i sh -c "sh -c \'claude; exec cat\'" && echo done',
+    ),
+  ).toEqual([
+    { program: 'cd', args: ['repo'] },
+    { program: 'claude', args: [] },
+    { program: 'cat', args: [] },
+    { program: 'echo', args: ['done'] },
+  ]);
+});
+
+it('keeps pipeline stages together across shells and separates later commands', () => {
+  const commands = profileCommands("claude |& tee log; sh -c 'codex | cat; bash'")!;
+  const groups = commands.map(({ pipeline }) => pipeline);
+  expect(groups[0]).toBeDefined();
+  expect(groups[1]).toBe(groups[0]);
+  expect(groups[2]).toBeDefined();
+  expect(groups[2]).not.toBe(groups[0]);
+  expect(groups[3]).toBe(groups[2]);
+  expect(groups[4]).toBeUndefined();
+});
+
+it('keeps profile commands inside groups and quoted shell scripts in order', () => {
+  expect(profileCommands("if true; then (cd repo && sh -c 'claude; exec cat'); fi")).toEqual([
+    { program: 'true', args: [] },
+    { program: 'cd', args: ['repo'] },
+    { program: 'claude', args: [] },
+    { program: 'cat', args: [] },
+  ]);
+});
+
+it.each([
+  ['later() { claude; }; codex; later', ['codex', 'claude']],
+  ['unused() { claude; }; codex', ['codex']],
+  ['later() { claude; }; first() { codex; }; VAR=1 first; later', ['codex', 'claude']],
+  ['run() { helper; }; helper() { codex; }; run; run', ['codex', 'codex']],
+  ['run() { claude; }; (run() { codex; }; run); run', ['codex', 'claude']],
+  ['codex() { claude; }; command codex; codex', ['codex', 'claude']],
+  ['codex() { claude; }; sh -c "codex"; codex', ['codex', 'claude']],
+  ['codex() { claude; }; unset -f codex; codex', ['unset', 'codex']],
+  ['run() { claude; }; run() { codex; }; run', ['codex']],
+  ['codex() { claude; }; builtin unset -f codex; codex', ['unset', 'codex']],
+] as const)('lists profile functions in call order for %s', (command, programs) => {
+  expect(profileCommands(command)?.map(({ program }) => program)).toEqual(programs);
+});
+
+it.each(['run() { run; }; run; codex', 'test -f flag && run() { claude; }; run; codex'])(
+  'leaves the recipient unknown for an uncertain profile function in %s',
+  (profile) => {
+    expect(profileCommands(profile)).toBeUndefined();
+  },
+);
+
+it.each([
+  "eval 'claude; exec cat'",
+  'builtin eval "$profile"',
+  'sh -c \'eval "$profile"\'',
+  'run() { eval "$1"; }; run claude',
+])('leaves the recipient unknown when a profile executes eval in %s', (profile) => {
+  expect(profileCommands(profile)).toBeUndefined();
 });
 
 it('distinguishes a fallback from a quoted operator', () => {
