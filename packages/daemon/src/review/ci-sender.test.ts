@@ -533,6 +533,7 @@ describe('CiSender', () => {
     accepted: boolean,
     other = approvedRead(0),
     known = approvedRead(0),
+    legacyLines?: string[],
   ) {
     const first = await setup([5, 6], { ...wait, agent: 'gemini', agentSessionId: 'original' });
     const transcriptPath = join(first.cwd, 'original.jsonl');
@@ -552,7 +553,18 @@ describe('CiSender', () => {
     const send = connect(first.sessions).mockResolvedValueOnce(false);
     await first.settle({ 5: known, 6: approvedRead(0) });
     await first.settle({ 5: read, 6: other });
-    await first.sender.run();
+    if (legacyLines) {
+      const text = [
+        ...legacyLines.map((line) => '[sessionhub] acme/widgets ' + line + '.'),
+        'If you waited for this, go on with the work. If you still wait for other work, such as the merge of another pull request, end the turn with end_turn, waiting_for "external", again.',
+      ].join('\n');
+      void first.sessions.deliverToAgent('A', text, {
+        label: { from: 'sessionhub', purpose: 'news of a pull request' },
+        expireOnRestart: true,
+        ready: () => true,
+        canSubmit: () => true,
+      });
+    } else await first.sender.run();
     await first.sessions.geminiMessages.settle();
     const [{ id, text }] = send.mock.calls[0]!;
     const receipt = () =>
@@ -572,7 +584,7 @@ describe('CiSender', () => {
     const resumed = connect(next.sessions);
     const queue = next.sessions.geminiMessages;
     onTestFinished(() => next.sender.stop());
-    return { ...next, queue, resumed, id, receipt, first };
+    return { ...next, queue, resumed, id, receipt, first, connect };
   }
 
   it.each([true, false])(
@@ -870,6 +882,143 @@ describe('CiSender', () => {
     await queue.settle();
     expect(resumed.mock.calls.map(([delivery]) => delivery.conversationId)).toEqual(['second']);
     expect(queue.pending('A')).toBeUndefined();
+  });
+
+  it.each([
+    { grouped: false, accepted: true },
+    { grouped: false, accepted: false },
+    { grouped: true, accepted: true },
+    { grouped: true, accepted: false },
+  ])(
+    'recovers a legacy Gemini notice on upgrade (grouped $grouped, receipt $accepted)',
+    async ({ grouped, accepted }) => {
+      const lines = grouped ? ['#6 was closed', '#5 was merged'] : ['#5 was merged'];
+      const { reviews, sender, queue, resumed, first, id } = await restartWithNews(
+        ciRead([], 'abc', 'MERGED'),
+        accepted,
+        grouped ? ciRead([], 'abc', 'CLOSED') : approvedRead(0),
+        approvedRead(0),
+        lines,
+      );
+      if (accepted) {
+        queue.wake('A');
+        await queue.settle();
+      }
+      await sender.run();
+      await queue.settle();
+      expect(resumed).not.toHaveBeenCalled();
+      if (!accepted) {
+        expect(queue.pending('A')).toMatchObject({ id, count: 1, state: 'uncertain' });
+        queue.retry('A', id);
+        await queue.settle();
+        expect(resumed.mock.calls.map(([delivery]) => delivery.id)).toEqual([id]);
+        for (const line of lines) expect(resumed.mock.calls[0]![0].text).toContain(line);
+      }
+      expect(queue.pending('A')).toBeUndefined();
+      expect(reviews.pullRequestNews()).toEqual([]);
+      expect(
+        first
+          .activity()
+          .filter((text) => text.startsWith('Told the agent:'))
+          .sort(),
+      ).toEqual(lines.map((line) => 'Told the agent: ' + line).sort());
+    },
+  );
+
+  it('keeps a legacy Gemini group together while an approval awaits its first refresh', async () => {
+    const lines = ['#5 was merged', '#6 was approved'];
+    const { reviews, sender, queue, resumed, id } = await restartWithNews(
+      ciRead([], 'abc', 'MERGED'),
+      false,
+      approvedRead(1),
+      approvedRead(0),
+      lines,
+    );
+    await sender.run();
+    await queue.settle();
+    expect(queue.pending('A')).toMatchObject({ id, count: 1, state: 'checking' });
+    await reviews.poll(true);
+    await sender.run();
+    await queue.settle();
+    expect(queue.pending('A')).toMatchObject({ id, count: 1, state: 'uncertain' });
+    expect(resumed).not.toHaveBeenCalled();
+    queue.retry('A', id);
+    await queue.settle();
+    expect(resumed.mock.calls.map(([delivery]) => delivery.id)).toEqual([id]);
+    for (const line of lines) expect(resumed.mock.calls[0]![0].text).toContain(line);
+    expect(reviews.pullRequestNews()).toEqual([]);
+  });
+
+  it('omits a withdrawn approval when retrying a legacy Gemini group', async () => {
+    const merged = ciRead([], 'abc', 'MERGED');
+    const { reviews, sender, queue, resumed, first, id } = await restartWithNews(
+      merged,
+      false,
+      approvedRead(1),
+      approvedRead(0),
+      ['#5 was merged', '#6 was approved'],
+    );
+    await reviews.poll(true);
+    await sender.run();
+    await queue.settle();
+    first.code.answer = (ref) => (ref.number === 5 ? merged : approvedRead(0));
+    await reviews.poll(true);
+    queue.wake('A');
+    await queue.settle();
+    await sender.run();
+    await queue.settle();
+    expect(resumed).not.toHaveBeenCalled();
+    expect(queue.pending('A')).toMatchObject({ id, count: 1, state: 'uncertain' });
+    queue.retry('A', id);
+    await queue.settle();
+    expect(resumed.mock.calls.map(([delivery]) => delivery.id)).toEqual([id]);
+    expect(resumed.mock.calls[0]![0].text).toContain('#5 was merged');
+    expect(resumed.mock.calls[0]![0].text).not.toContain('#6');
+    expect(reviews.pullRequestNews()).toEqual([]);
+  });
+
+  it('retires a legacy Gemini receipt if the approval was already withdrawn before upgrade', async () => {
+    const { reviews, sender, queue, first, id, connect } = await restartWithNews(
+      approvedRead(0),
+      true,
+      approvedRead(0),
+      approvedRead(0),
+      ['#5 was approved'],
+    );
+    first.code.answer = (ref) => (ref.number === 5 ? approvedRead(1) : approvedRead(0));
+    await reviews.poll(true);
+    sender.stop();
+    await queue.stop();
+    const next = first.reopen();
+    onTestFinished(() => next.sender.stop());
+    const resumed = connect(next.sessions);
+    await next.reviews.poll(true);
+    await next.sender.run();
+    await next.sessions.geminiMessages.settle();
+    expect(resumed).toHaveBeenCalledOnce();
+    expect(resumed.mock.calls[0]![0].id).not.toBe(id);
+    expect(resumed.mock.calls[0]![0].text).toContain('#5 was approved');
+  });
+
+  it('keeps a legacy Gemini receipt separate from a replacement approval in the same group', async () => {
+    const merged = ciRead([], 'abc', 'MERGED');
+    const { reviews, sender, queue, resumed, first, id } = await restartWithNews(
+      merged,
+      true,
+      approvedRead(1),
+      approvedRead(0),
+      ['#5 was merged', '#6 was approved'],
+    );
+    first.code.answer = (ref) => (ref.number === 5 ? merged : approvedRead(1, null, 'new'));
+    await reviews.poll(true);
+    await sender.run();
+    await queue.settle();
+    expect(resumed).toHaveBeenCalledOnce();
+    const [later] = resumed.mock.calls[0]!;
+    expect(later.id).not.toBe(id);
+    expect(later.text).toContain('#6 was approved');
+    expect(later.text).not.toContain('#5 was merged');
+    expect(reviews.pullRequestNews()).toEqual([]);
   });
 
   it('keeps an approval for a reconnecting Gemini session until the PR is readable', async () => {

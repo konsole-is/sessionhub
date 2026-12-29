@@ -523,7 +523,7 @@ export interface SendOptions {
   discussion?: { key: string; ref: string };
   expireOnRestart?: boolean;
   ciResult?: { key: string; version: string; foundAt: number };
-  prNews?: PullRequestNews;
+  prNews?: PullRequestNews[];
   projectNote?: () => { projectId: string; changeId?: string } | undefined;
   /** Gemini keeps the attempted delivery after Stop releases the caller with false. */
   onUnconfirmed?: () => void;

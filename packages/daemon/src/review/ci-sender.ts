@@ -60,6 +60,8 @@ const newsText: Record<PullRequestNews['event'], string> = {
 const isEnd = (event: PullRequestNews['event']) => event === 'merged' || event === 'closed';
 
 const labelOf = (ref: PullRequestRef) => `${ref.owner}/${ref.repo} #${ref.number}`;
+const newsLine = ({ ref, event }: PullRequestNews) =>
+  `[sessionhub] ${labelOf(ref)} ${newsText[event]}.`;
 
 /** A due result whose block, with its saved logs, waits for a hook of the working agent. */
 interface ReadyResult {
@@ -108,6 +110,19 @@ export class CiSender {
 
   constructor(options: CiSenderOptions) {
     this.options = options;
+    // Older daemons saved only the lines of a group. A fresh poll could replace an approval with the same wording.
+    let saved: PullRequestNews[] | undefined;
+    options.sessions.geminiMessages.restoreNews(NEWS_PURPOSE, (sessionId, text) => {
+      saved ??= options.reviews.pullRequestNews('acknowledge');
+      const lines = new Set<string>();
+      for (const line of text.split('\n')) {
+        if (!line.startsWith('[sessionhub] ')) break;
+        lines.add(line.toLowerCase());
+      }
+      return saved.filter(
+        (entry) => entry.sessionId === sessionId && lines.has(newsLine(entry).toLowerCase()),
+      );
+    });
   }
 
   /** Starts to watch the changes of the daemon. */
@@ -252,12 +267,14 @@ export class CiSender {
     await sessions.refreshAgents();
     // Gemini receipts must still match when other PRs refresh in a different order.
     const groups = Map.groupBy(due, (entry) =>
-      sessions.gemini.ownsSession(entry.sessionId) ? entry.key : entry.sessionId,
+      sessions.gemini.ownsSession(entry.sessionId)
+        ? (sessions.geminiMessages.newsGroup(entry) ?? entry.key)
+        : entry.sessionId,
     );
     for (const all of groups.values()) {
       const { sessionId } = all[0]!;
       if (!sessions.takesMessage(sessionId, NEWS_PURPOSE)) continue;
-      const lines = all.map(({ ref, event }) => `[sessionhub] ${labelOf(ref)} ${newsText[event]}.`);
+      const lines = all.map(newsLine);
       const next =
         'If you waited for this, go on with the work. If you still wait for other work, such as the merge of another pull request, end the turn with end_turn, waiting_for "external", again.';
       const message = () =>
@@ -283,7 +300,7 @@ export class CiSender {
       sessions
         .deliverToAgent(sessionId, text, {
           label: { from: 'sessionhub', purpose: NEWS_PURPOSE },
-          prNews: all[0]!,
+          prNews: all,
           ready,
           canSubmit: ready,
           onSubmitted: () => {
