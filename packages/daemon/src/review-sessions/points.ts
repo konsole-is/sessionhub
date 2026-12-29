@@ -55,13 +55,15 @@ export function unreadComments(review: Pick<ReviewRecord, 'author' | 'hostData' 
 
 /**
  * The points whose comment is still there, also a removed one, in the order of the comments. A
- * point that the owner marked has the whole comment as it is now.
+ * point that the owner marked has the whole comment as it is now, or as it was at the removal.
  */
 export function pointsOf(review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>): Point[] {
   return ownerComments(review).flatMap(({ id, body }) =>
     review.following.points
       .filter(({ commentId }) => commentId === id)
-      .map((point) => (point.by === 'you' ? { ...point, text: body, quote: body } : point)),
+      .map((point) =>
+        point.by === 'you' && !point.removed ? { ...point, text: body, quote: body } : point,
+      ),
   );
 }
 
