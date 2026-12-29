@@ -58,7 +58,10 @@ function setup(
     config: () => config,
     hosts: new HostRegistry([new GithubHost(graphql)]),
     env: process.env,
-    checkGeminiUse: options.checkGeminiUse ?? (async () => () => false),
+    checkGeminiUse: async (folder) => {
+      const inUse = await options.checkGeminiUse?.(folder);
+      return { inUse: async () => inUse?.() ?? false, [Symbol.asyncDispose]: async () => {} };
+    },
     pollPullRequests,
     dropDone,
     processFolders: async () => options.folders?.(worktree) ?? [],
@@ -382,6 +385,23 @@ describe('WorktreeService.list', () => {
 });
 
 describe('WorktreeService.remove', () => {
+  it.each([1, 2])(
+    'keeps a worktree if its pull request reopens during Gemini check %i',
+    async (when) => {
+      let checks = 0;
+      const { worktree, service, session, trackPr, pushCommit } = setup({
+        checkGeminiUse: async () => {
+          if (++checks === when) trackPr({ state: 'open', headRefOid: head });
+          return () => false;
+        },
+      });
+      const head = pushCommit();
+      trackPr({ state: 'closed', headRefOid: head });
+      await expect(service.remove(session(), worktree)).rejects.toThrow(/changed/);
+      expect(existsSync(worktree)).toBe(true);
+    },
+  );
+
   it('keeps a commit made during the final Gemini check', async () => {
     let checks = 0;
     const { worktree, service, session, trackPr, pushCommit, git } = setup({
@@ -459,6 +479,7 @@ describe('WorktreeService.remove', () => {
     });
     head = pushCommit();
     trackPr({ state: 'merged', headRefOid: head });
+    git(dir, 'config', 'branch.feat/a.pushRemote', 'fork');
     expect(await service.remove(session(), worktree)).toEqual({
       movedSessions: [],
       remoteDeleted: true,
@@ -466,6 +487,7 @@ describe('WorktreeService.remove', () => {
     });
     expect(existsSync(worktree)).toBe(false);
     expect(git(dir, 'branch', '--list', 'feat/a')).toBe('');
+    expect(git(dir, 'config', '--local', '--list')).not.toContain('branch.feat/a.');
     expect(queries[0]).toContain('qualifiedName: "refs/heads/feat/a"');
     expect(queries[1]).toContain('deleteRef(input: { refId: "REF1" })');
   });

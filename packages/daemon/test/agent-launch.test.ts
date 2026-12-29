@@ -1,4 +1,4 @@
-import { spawn as spawnProcess } from 'node:child_process';
+import { spawn as spawnProcess, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import {
   chmodSync,
@@ -25,6 +25,7 @@ import { git } from '../src/git/git.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { readProcesses } from '../src/pty/background-commands.ts';
+import * as folderUse from '../src/worktrees/folders-in-use.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { writeProgram } from './fake-program.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
@@ -466,6 +467,7 @@ describe('starting agents and typing to them', () => {
                 process.stdin.on("data", () => fs.writeFileSync(file + ".input", ""));
                 console.log("esc to cancel");
                 const { command } = JSON.parse(process.argv[1]).statusLine;
+                fs.writeFileSync(file + ".command", command);
                 const send = input => require("node:child_process").execSync(command, { input });
                 send(JSON.stringify({ conversation_id: "", agent_state: "initializing" }));
                 send(input);
@@ -623,6 +625,41 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(join(home, 'conversation.input'))).toBe(false);
       });
 
+      it.each(['manual', 'automatic'])(
+        'keeps an archived Gemini worktree if work resumes during the %s process scan',
+        async (mode) => {
+          const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+          onTestFinished(() => {
+            scan.mockRestore();
+          });
+          const resume = async () => {
+            conversation({ task_count: 1 });
+            const command = readFileSync(join(home, 'conversation.command'), 'utf8');
+            const result = spawnSync(command, {
+              shell: true,
+              input: readFileSync(join(home, 'conversation')),
+            });
+            reported = result.status === 0;
+            return [];
+          };
+          let reported = false;
+          if (mode === 'manual') {
+            const { path, remove } = await archivedWorktree();
+            conversation();
+            scan.mockResolvedValueOnce([]).mockImplementationOnce(resume);
+            await expect(remove()).rejects.toThrow(/Antigravity/);
+            expect(existsSync(path)).toBe(true);
+          } else {
+            const { id, cwd, status } = await geminiWorktree();
+            await status(0);
+            scan.mockImplementationOnce(resume);
+            await daemon.sessions.archive(id, 'archive');
+            expect(existsSync(cwd)).toBe(true);
+          }
+          expect(reported).toBe(true);
+        },
+      );
+
       it.each([
         ['a fork', { conversation_id: 'fork' }],
         ['a conflicting session ID', { session_id: 'other' }],
@@ -710,6 +747,7 @@ describe('starting agents and typing to them', () => {
         'idle',
         'verified after archive',
         'parent first',
+        'non-Gemini sibling last',
         'new process',
       ])(
         'removes a shared Gemini worktree only with fresh confirmation from the child (%s)',
@@ -727,11 +765,19 @@ describe('starting agents and typing to them', () => {
           expect(daemon.store.getSession(child.id)?.createdWorktree).toBeNull();
           await launchArgs(child.id);
           await reportIdle(child.id, 0, null);
-          if (mode === 'parent first') {
+          if (mode === 'parent first' || mode === 'non-Gemini sibling last') {
+            const sibling =
+              mode === 'non-Gemini sibling last'
+                ? await daemon.sessions.create({ cwd: '.', agent: 'fake', parentId: parent.id })
+                : null;
             await daemon.sessions.archive(parent.id, 'keep');
             expect(existsSync(parent.cwd)).toBe(true);
             conversation();
             await daemon.sessions.archive(child.id, 'archive');
+            if (sibling) {
+              expect(existsSync(parent.cwd)).toBe(true);
+              await daemon.sessions.archive(sibling.id, 'archive');
+            }
             expect(existsSync(parent.cwd)).toBe(false);
             return;
           }
