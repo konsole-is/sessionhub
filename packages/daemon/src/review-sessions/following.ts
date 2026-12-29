@@ -173,8 +173,8 @@ export interface Following {
   update: UpdateDraft | null;
   /** The updates on their way to the host, and the ones for which its answer got lost. */
   sentUpdates: SentUpdate[];
-  /** The ids of the comments that went out as an update, oldest first. */
-  updates: string[];
+  /** When sessionhub sent each update, by the id of its comment, oldest first. */
+  updates: Record<string, number>;
   /** Null until the agent heard of the pull request after the first review. */
   heard: Heard | null;
   /** Since when something waits for an assessment, or null when nothing does. */
@@ -214,7 +214,7 @@ export const NOT_FOLLOWED: Following = {
   reminderRefused: null,
   update: null,
   sentUpdates: [],
-  updates: [],
+  updates: {},
   heard: null,
   owedSince: null,
   askedAt: null,

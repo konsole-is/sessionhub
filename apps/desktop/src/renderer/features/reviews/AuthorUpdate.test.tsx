@@ -158,6 +158,28 @@ describe('an update for the author', () => {
     expect(request).toHaveBeenCalledWith('reviews.askUpdate', { sessionId: 's1' });
   });
 
+  it('keeps the focus in the tab when a request replaces its button', async () => {
+    const { user, change } = await show(withUpdate());
+    await user.click(button('Write an update'));
+    await change(withUpdate({ draft: draft({ state: 'asked', body: '' }) }));
+    await screen.findByText(/writes an update/);
+    expect(document.body).not.toHaveFocus();
+    await change(withUpdate({ draft: draft({ outdated: true }) }));
+    await user.click(await screen.findByRole('button', { name: 'Write a new one' }));
+    await change(withUpdate({ draft: draft({ state: 'asked' }) }));
+    await screen.findByText(/writes an update/);
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it('can close a draft without a text that replaced the one in the field', async () => {
+    const { user, change, request } = await show(withUpdate({ draft: draft() }));
+    await user.click(button('Edit first'));
+    await change(withUpdate({ draft: draft({ at: 8, body: '' }) }));
+    expect(await screen.findByText('Nothing waits for dana.')).toBeVisible();
+    await user.click(button('Close'));
+    expect(request).toHaveBeenCalledWith('reviews.discardUpdate', { sessionId: 's1' });
+  });
+
   it('says that nothing is left, and has nothing to post', async () => {
     const { user, request } = await show(withUpdate({ draft: draft({ body: '' }) }));
     expect(screen.getByText('Nothing waits for dana.')).toBeVisible();

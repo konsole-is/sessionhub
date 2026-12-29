@@ -18,8 +18,9 @@ type Draft = NonNullable<ReviewUpdate['draft']>;
 function useAskUpdate() {
   const { view, agent } = useReviewState();
   const action = useAction();
-  const ask = () => {
+  const ask = ({ currentTarget }: { currentTarget: Element }) => {
     if (action.busy) return;
+    focusBlock(currentTarget);
     void action.run(async () => {
       if (!(await request('reviews.askUpdate', { sessionId: view.sessionId })))
         throw new Error(`${agent} is not running. Reopen the session, then ask again.`);
@@ -35,7 +36,9 @@ function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; l
   const { sessionId } = view;
   const action = useAction();
   const again = useAskUpdate();
-  const [editing, setEditing] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
+  // Another draft can replace the one in the field, and have no text.
+  const editing = isOpen && !!draft.body;
   const [decisions, setDecisions] = useState(true);
   const line = draft.decisions?.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replaceAll('`', '');
   const canPost = !!(draft.body || line);
@@ -75,7 +78,7 @@ function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; l
           value={draft.body}
           saveLabel="Post on GitHub"
           onSave={post}
-          onClose={() => setEditing(false)}
+          onClose={() => setIsOpen(false)}
         />
       ) : (
         <Markdown breaks text={draft.body} />
@@ -109,7 +112,7 @@ function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; l
               size="sm"
               variant="ghost"
               aria-disabled={action.busy}
-              onClick={() => !action.busy && setEditing(true)}
+              onClick={() => !action.busy && setIsOpen(true)}
             >
               Edit first
             </Button>

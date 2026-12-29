@@ -535,7 +535,7 @@ function openConcerns(review: ReviewRecord): OpenConcern[] {
 
 /** The last update that the owner posted, for the message. */
 function lastUpdate({ hostData, following }: ReviewRecord): { update?: string } {
-  const update = hostData.comments.findLast(({ id }) => following.updates.includes(id));
+  const update = hostData.comments.findLast(({ id }) => id in following.updates);
   return update ? { update: update.body } : {};
 }
 

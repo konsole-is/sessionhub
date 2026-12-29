@@ -35,7 +35,7 @@ export function ownerComments(
       at: submittedAt,
     })),
     ...comments
-      .filter(({ id, author }) => author.login === viewer && !updates.includes(id))
+      .filter(({ id, author }) => author.login === viewer && !(id in updates))
       .map(({ id, body, createdAt }) => ({ id, kind: 'comment' as const, body, at: createdAt })),
   ];
   return found

@@ -535,6 +535,32 @@ describe('an update for the author', manyGitCommands, () => {
     expect((await view()).update).toMatchObject({ suggested: false });
   });
 
+  it.each([
+    ['behind', -1],
+    ['ahead of', 1],
+  ])('compares no time of a host with a clock %s its own', async (_, direction) => {
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    await post();
+    const { hostData } = record();
+    const comments = hostData.comments.map((each) => ({
+      ...each,
+      createdAt: Date.now() + direction * 60 * 60_000,
+    }));
+    const { store } = world.env.daemon;
+    store.updateReview(sessionId(), { hostData: { ...hostData, comments } });
+    expect((await view()).update).toMatchObject({ suggested: false });
+    const more = thread('T_3', [
+      comment('q3', 'owner', 'Name it.'),
+      comment('a3', world.author, 'Named.'),
+    ]);
+    await poll([...threads, more], { comments: { totalCount: 0, nodes: [] } });
+    store.updateReview(sessionId(), { hostData: { ...record().hostData, comments } });
+    const waits = decide('T_2', { decision: 'waiting', note: 'No test yet.' });
+    await assess({ concerns: [waits, decide('T_3')] });
+    expect((await view()).update).toMatchObject({ suggested: true });
+  });
+
   it('stands out for a question to the owner only when the author did something', async () => {
     const more = thread('T_3', [comment('q3', 'owner', 'Name it.')]);
     const hello = comment('IC_a', world.author, 'I look at it.');

@@ -91,13 +91,14 @@ export function draftOf(
 
 /** When the owner last told the author what is open, with an update or a reminder, or 0. */
 function lastToldAt({ hostData, following }: ReviewRecord): number {
-  const reminders = new Set(following.reminders.map(({ reviewId }) => reviewId));
+  const there = new Set([...hostData.comments, ...hostData.sentReviews].map(({ id }) => id));
+  // Compared with times of assessments, so by this clock: the clock of the host can differ.
   return Math.max(
     0,
-    ...hostData.comments
-      .filter(({ id }) => following.updates.includes(id))
-      .map(({ createdAt }) => createdAt),
-    ...hostData.sentReviews.filter(({ id }) => reminders.has(id)).map((each) => each.submittedAt),
+    ...Object.entries(following.updates).flatMap(([id, at]) => (there.has(id) ? at : [])),
+    ...following.reminders.flatMap(({ reviewId, assessedAt }) =>
+      reviewId !== null && there.has(reviewId) ? assessedAt : [],
+    ),
   );
 }
 
@@ -126,7 +127,7 @@ export function publicUpdate(review: ReviewRecord, moment: Moment): ReviewUpdate
       outdated: shown.state === 'ready' && shown.basis !== updateBasis(review, moment),
     },
     suggested: isWorthIt(review, moment),
-    sent: updates.filter((id) => there.has(id)),
+    sent: Object.keys(updates).filter((id) => there.has(id)),
   };
 }
 
@@ -166,7 +167,7 @@ export const withFoundUpdates = (
         author.login === viewer &&
         createdAt >= sent.since - CLOCK_SKEW &&
         !sent.known.includes(id) &&
-        !now.updates.includes(id) &&
+        !(id in now.updates) &&
         plain(body) === plain(sent.body),
     );
     return found ? withUpdate(now, sent, found.id) : now;
@@ -181,6 +182,6 @@ export function withUpdate(following: Following, sent: SentUpdate, id: string): 
     ...following,
     update: !isOut ? update : isAsked ? { ...update, body: '', decisions: null } : null,
     sentUpdates: sentUpdates.filter(({ body }) => body !== sent.body),
-    updates: [...new Set([...updates, id])],
+    updates: { ...updates, [id]: sent.since },
   };
 }
