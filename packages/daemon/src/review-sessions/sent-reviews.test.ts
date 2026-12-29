@@ -199,6 +199,7 @@ describe('a review that went out', manyGitCommands, () => {
       reviews: reviewSessions,
       config: () => ({}) as Config,
       follower: env.daemon.reviewFollower,
+      approver: env.daemon.reviewApprover,
       readWaitMs: 10,
     });
     await poller.read(session.id);

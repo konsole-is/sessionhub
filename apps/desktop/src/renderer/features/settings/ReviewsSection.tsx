@@ -3,10 +3,11 @@ import {
   DEFAULT_FOLLOW_INSTRUCTIONS,
   reviewFollowMessage,
   reviewStartPrompt,
+  type Config,
   type FollowUp,
   type ReviewPullRequest,
 } from '@sessionhub/protocol';
-import { TextAreaSetting } from './fields.tsx';
+import { CheckSetting, TextAreaSetting } from './fields.tsx';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import type { SectionProps } from './SettingsView.tsx';
 import styles from './Settings.module.css';
@@ -45,13 +46,24 @@ const followExample: FollowUp = {
       ],
     },
   ],
+  toRead: [],
   comments: [],
+  reviewed: true,
+  approved: null,
 };
 
 /** The Reviews tab of Settings: what a review session is told at its start and after Submit. */
 export function ReviewsSection({ config, save, errors }: SectionProps) {
   const previewId = useId();
   const followId = useId();
+  const saveFollow = (
+    name: keyof Config['reviews']['follow'],
+    patch: Partial<Config['reviews']['follow']>,
+  ) =>
+    save(`reviews.follow.${name}`, (current) => ({
+      ...current,
+      reviews: { ...current.reviews, follow: { ...current.reviews.follow, ...patch } },
+    }));
   return (
     <>
       <SettingsGroup id="review-start">
@@ -86,12 +98,7 @@ export function ReviewsSection({ config, save, errors }: SectionProps) {
           value={config.reviews.follow.instructions}
           defaultValue={DEFAULT_FOLLOW_INSTRUCTIONS}
           error={errors['reviews.follow.instructions']}
-          onSave={(instructions) =>
-            save('reviews.follow.instructions', (current) => ({
-              ...current,
-              reviews: { ...current.reviews, follow: { ...current.reviews.follow, instructions } },
-            }))
-          }
+          onSave={(instructions) => saveFollow('instructions', { instructions })}
         >
           {(text) => (
             <>
@@ -104,6 +111,22 @@ export function ReviewsSection({ config, save, errors }: SectionProps) {
             </>
           )}
         </TextAreaSetting>
+        <CheckSetting
+          label="Approve when my concerns are settled"
+          hint="The choice that Submit starts with. It changes when you submit with another choice. Each review keeps its own."
+          checked={config.reviews.follow.approve}
+          error={errors['reviews.follow.approve']}
+          onSave={(approve) => saveFollow('approve', { approve })}
+        />
+        <CheckSetting
+          label="Approve a new review if the agent finds nothing"
+          hint="The choice that a new review starts with. The agent then goes through the whole pull request, and can approve before you review it."
+          checked={config.reviews.follow.approveWithoutReview}
+          error={errors['reviews.follow.approveWithoutReview']}
+          onSave={(approveWithoutReview) =>
+            saveFollow('approveWithoutReview', { approveWithoutReview })
+          }
+        />
       </SettingsGroup>
     </>
   );

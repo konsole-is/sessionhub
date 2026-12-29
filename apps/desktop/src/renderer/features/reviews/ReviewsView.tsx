@@ -12,10 +12,13 @@ import { OtherComments } from './OtherComments.tsx';
 import type { OpenFile } from './Place.tsx';
 import { ReviewContext, type ReviewState } from './reviewState.ts';
 import {
+  concernItems,
+  concernPoints,
   concernThreads,
   countOf,
   isUnsent,
   newFromOthers,
+  newInConcern,
   newInItem,
   newInThread,
   otherItemId,
@@ -71,8 +74,11 @@ function pageOf(view: View, entry: ReviewsPage): { page: Page; open: string[] } 
   }
   const threads = concernThreads(view).filter(({ thread }) => thread.reviewId === entry.id);
   const fresh = threads.filter(({ thread }) => newInThread(view, thread).length > 0);
+  const points = concernPoints(view).filter(({ point }) => point.commentId === entry.id);
   const due =
-    fresh.length > 0 ? fresh : threads.filter(({ concern }) => concern.group === 'needs_you');
+    fresh.length > 0
+      ? fresh
+      : [...points, ...threads].filter(({ concern }) => concern.group === 'needs_you');
   return due.length > 0
     ? { page: 'concerns', open: due.map(({ concern }) => concern.id) }
     : { page: 'sent', open: [entry.id] };
@@ -131,12 +137,14 @@ export function ReviewsView({
             .filter((item) => !rows.isFolded(otherItemId(item)))
             .flatMap((item) => newInItem(view, item))
         : page === 'concerns' || page === 'sent'
-          ? concernThreads(view)
-              .filter(({ thread }) => rows.isOpen(thread.id))
-              .filter(({ concern, thread }) =>
-                page === 'concerns' ? filter.shows(concern) : rows.isOpen(thread.reviewId ?? ''),
+          ? concernItems(view)
+              .filter(({ concern }) => rows.isOpen(concern.id))
+              .filter(({ concern, thread, point }) =>
+                page === 'concerns'
+                  ? filter.shows(concern)
+                  : rows.isOpen((thread ? thread.reviewId : point.commentId) ?? ''),
               )
-              .flatMap(({ thread }) => newInThread(view, thread))
+              .flatMap((item) => newInConcern(view, item))
           : [];
   const fresh = useNewComments(sessionId, visible ? page : null, unseen);
   // What someone else wrote since the last visit starts open.
@@ -236,11 +244,20 @@ export function ReviewsView({
                   hidden={page !== id}
                 >
                   {id === 'concerns' ? (
-                    <ConcernsPage rows={rows} filter={filter} onOpenFile={onOpenFile} />
+                    <ConcernsPage
+                      rows={rows}
+                      filter={filter}
+                      onOpenFile={onOpenFile}
+                      onWrite={onWrite}
+                    />
                   ) : id === 'sent' ? (
                     <SentReviews rows={rows} onOpenFile={onOpenFile} />
                   ) : (
-                    <OtherComments rows={rows} onOpenFile={onOpenFile} />
+                    <OtherComments
+                      rows={rows}
+                      onOpenFile={onOpenFile}
+                      onOpenConcern={(concern) => open(view, { kind: 'concerns', ids: [concern] })}
+                    />
                   )}
                 </div>
               ))}

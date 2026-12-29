@@ -2621,22 +2621,43 @@ describe('assess_review', () => {
     const assessReview = vi.fn(async () => 'Recorded the assessment.');
     const { store, tools } = setup({ assessReview });
     store.insertSession(sessionRecord({ id: 'r' }));
-    const reply = await tools.call(caller, 'assess_review', { ...input, concerns: [found] });
+    const point = { text: 'Use the queue.', quote: 'Can we use the queue?' };
+    const reply = await tools.call(caller, 'assess_review', {
+      ...input,
+      concerns: [found],
+      comments: [{ id: 'C_1', points: [point] }],
+    });
     expect(reply).toBe('Recorded the assessment.');
     expect(assessReview).toHaveBeenCalledWith('r', {
       ...input,
       author_asks: false,
       author_done: false,
-      concerns: [{ ...found, author_asks: false }],
+      concerns: [{ ...found, author_asks: false, answers: [], commits: [] }],
+      comments: [
+        {
+          id: 'C_1',
+          points: [
+            {
+              ...point,
+              decision: 'waiting',
+              note: '',
+              author_asks: false,
+              answers: [],
+              commits: [],
+            },
+          ],
+        },
+      ],
     });
   });
 
-  it('takes a decision for each concern, however many there are', async () => {
+  it('takes each concern and each comment, however many there are', async () => {
     const assessReview = vi.fn(async () => '');
     const { store, tools } = setup({ assessReview });
     store.insertSession(sessionRecord({ id: 'r' }));
     const concerns = Array.from({ length: 501 }, (_, n) => ({ ...found, id: `T_${n}` }));
-    await tools.call(caller, 'assess_review', { ...input, concerns });
+    const comments = concerns.map(({ id }) => ({ id, points: [] }));
+    await tools.call(caller, 'assess_review', { ...input, concerns, comments });
     expect(assessReview).toHaveBeenCalledOnce();
   });
 

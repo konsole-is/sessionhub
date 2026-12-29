@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { userEvent, within } from 'storybook/test';
 import type { ReviewView as View, Thread } from '@sessionhub/protocol';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
 import {
@@ -10,6 +11,7 @@ import {
   workspace,
 } from '../../test/changes.ts';
 import {
+  approval,
   hostComment,
   hostThread,
   reviewComment,
@@ -146,6 +148,16 @@ export const Discussed: Story = {
 export const Reading: Story = {
   parameters: {
     bridge: bridgeFor(reviewView({ suggestions: { state: 'asked', at: 0, found: 0 } })),
+  },
+};
+
+/** The menu of Submit, with the choice to let the agent approve later. */
+export const SubmitMenu: Story = {
+  parameters: { bridge: bridgeFor({ ...full, approval: approval({ waitsOn: 'review' }) }) },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(
+      await within(canvasElement).findByRole('button', { name: 'Submit review…' }),
+    );
   },
 };
 

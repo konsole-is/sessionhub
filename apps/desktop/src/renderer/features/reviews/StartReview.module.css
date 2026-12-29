@@ -74,3 +74,19 @@
 .message p {
   margin: 0;
 }
+
+.approves {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: var(--space-2) var(--space-4);
+  border-top: var(--border-width) var(--border-style) var(--border);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.approves small {
+  display: block;
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}

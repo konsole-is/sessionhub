@@ -65,7 +65,8 @@ type OlderKeys =
   | 'startInstructions'
   | 'follow'
   | 'waitingBots';
-type OlderReviews = Omit<Reviews, OlderKeys> & Partial<Pick<Reviews, OlderKeys>>;
+type OlderReviews = Omit<Reviews, OlderKeys> &
+  Partial<Omit<Pick<Reviews, OlderKeys>, 'follow'>> & { follow?: Partial<Reviews['follow']> };
 
 /**
  * A configuration with the Review alerts and agent instructions of this release, also from a
@@ -95,7 +96,12 @@ export function configFromOlderDaemon(
       ciRule: reviews.ciRule ?? DEFAULT_CI_RULE,
       ciInstructions: reviews.ciInstructions ?? DEFAULT_CI_INSTRUCTIONS,
       startInstructions: reviews.startInstructions ?? '',
-      follow: reviews.follow ?? { instructions: DEFAULT_FOLLOW_INSTRUCTIONS },
+      follow: {
+        instructions: DEFAULT_FOLLOW_INSTRUCTIONS,
+        approve: true,
+        approveWithoutReview: false,
+        ...reviews.follow,
+      },
       notifications: reviews.notifications ?? {
         enabled: true,
         sound: true,

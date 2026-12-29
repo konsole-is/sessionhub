@@ -50,3 +50,8 @@ export { folderName as basename } from '@sessionhub/protocol';
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
+
+/** An agent id such as "codex" as a name. */
+export function agentLabel(agent: string): string {
+  return agent.charAt(0).toUpperCase() + agent.slice(1);
+}

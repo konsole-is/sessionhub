@@ -77,17 +77,19 @@ export function stateOf(node: StateNode): PullRequestState {
   return node.isDraft ? 'draft' : 'open';
 }
 
-const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields}`;
+const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor comments { totalCount } ${userFields}`;
 const page = 'pageInfo { hasNextPage endCursor }';
 const threadFields = `id isResolved resolvedBy { login } isOutdated path line startLine originalLine originalStartLine diffSide
   comments(first: 50) { ${page} nodes { ${commentFields} state } }
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
+const ruleFields = 'requiredApprovingReviewCount requireLastPushApproval';
+
 const fields = `
   id title state isDraft reviewDecision baseRefName headRefName headRefOid baseRefOid mergeCommit { oid }
   body updatedAt mergeable ${userFields}
-  baseRef { branchProtectionRule { requiredApprovingReviewCount }
-    rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } }
+  baseRef { branchProtectionRule { ${ruleFields} }
+    rules(first: 20) { nodes { parameters { ... on PullRequestParameters { ${ruleFields} } } } } }
   latestOpinionatedReviews(first: 100) { nodes { id state author { login } } }
   commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
     __typename
@@ -201,6 +203,13 @@ export interface ReviewNode {
   author: UserNode | null;
   commit?: { oid: string } | null;
   viewerDidAuthor?: boolean;
+  comments?: { totalCount: number };
+}
+
+/** What a rule of the base branch says about approvals. A rule about something else is empty. */
+interface RuleNode {
+  requiredApprovingReviewCount?: number | null;
+  requireLastPushApproval?: boolean;
 }
 
 export interface PullRequestNode {
@@ -212,8 +221,8 @@ export interface PullRequestNode {
   author?: UserNode | null;
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   baseRef?: {
-    branchProtectionRule: { requiredApprovingReviewCount: number | null } | null;
-    rules?: { nodes: Array<{ parameters: { requiredApprovingReviewCount?: number } | null }> };
+    branchProtectionRule: RuleNode | null;
+    rules?: { nodes: Array<{ parameters: RuleNode | null }> };
   } | null;
   latestOpinionatedReviews?: {
     nodes: Array<{ id: string; state: string; author: UserNode | null }>;
@@ -394,6 +403,7 @@ const toReview = (review: ReviewNode): HostReview => ({
   body: review.body,
   submittedAt: Date.parse(review.submittedAt ?? review.createdAt),
   commitOid: review.commit?.oid ?? null,
+  ...(review.comments ? { commentCount: review.comments.totalCount } : {}),
 });
 
 function toCheck(node: CheckNode): HostCheck {
@@ -422,15 +432,26 @@ function toCheck(node: CheckNode): HostCheck {
   return { name: node.context ?? 'status', state, url: node.targetUrl ?? null, logId: null };
 }
 
+/** The protection rule and the rulesets of the base branch, as far as GitHub shows them. */
+const rulesOf = ({ baseRef }: PullRequestNode) => [
+  baseRef?.branchProtectionRule,
+  ...(baseRef?.rules?.nodes ?? []).map(({ parameters }) => parameters),
+];
+
 /** The approvals that the base branch requires: the most that a protection rule or a ruleset asks. */
 function requiredApprovals(node: PullRequestNode): number | null {
-  const counts = [
-    node.baseRef?.branchProtectionRule?.requiredApprovingReviewCount,
-    ...(node.baseRef?.rules?.nodes ?? []).map(
-      (rule) => rule.parameters?.requiredApprovingReviewCount,
-    ),
-  ].filter((count): count is number => typeof count === 'number');
+  const counts = rulesOf(node)
+    .map((rule) => rule?.requiredApprovingReviewCount)
+    .filter((count) => typeof count === 'number');
   return counts.length > 0 ? Math.max(...counts) : null;
+}
+
+/** Whether a rule wants an approval of the last push, or null when GitHub shows none about it. */
+function lastPushApproval(node: PullRequestNode): boolean | null {
+  const answers = rulesOf(node)
+    .map((rule) => rule?.requireLastPushApproval)
+    .filter((answer) => typeof answer === 'boolean');
+  return answers.length > 0 ? answers.includes(true) : null;
 }
 
 /** The newest event that asked the owner for the review that `node.ownRequest` still asks for. */
@@ -521,6 +542,7 @@ export function toSnapshot(
       approvals: approvals.length,
       approvalIds: approvals.map((review) => review.id),
       requiredApprovals: requiredApprovals(node),
+      lastPushApproval: lastPushApproval(node),
       mergeable:
         node.mergeable === 'MERGEABLE'
           ? 'clean'
@@ -543,7 +565,6 @@ export function toSnapshot(
       ...toConversation(node.comments),
       reviews: allReviews.filter((review) => review.body.trim() !== '').map(toReview),
       viewerReviews,
-      viewerReviewCommit: viewerReviews.at(-1)?.commitOid ?? null,
       viewerHasPendingReview: node.ownPending
         ? node.ownPending.totalCount > 0
         : ownReviews.some((review) => review.state === 'PENDING'),

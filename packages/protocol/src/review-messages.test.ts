@@ -171,7 +171,10 @@ describe('reviewFollowMessage', () => {
     base: 'b'.repeat(40),
     newHead: false,
     sameChanges: false,
+    reviewed: true,
+    approved: null,
     concerns: [concern('T_1', 'Too slow.')],
+    toRead: [],
     comments: [],
     ...patch,
   });
@@ -188,6 +191,29 @@ describe('reviewFollowMessage', () => {
     for (const { id } of many) expect(text).toContain(`${id} · src/retry.ts:19`);
     expect(text).toContain('read the rest on the host');
     expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('gives each comment of the owner to go through, with what is no concern in it', () => {
+    const toRead = [
+      { id: 'R_1', what: 'the overall comment of a review', body: 'Nice.\nUse the queue.' },
+      { id: 'C_2', what: 'a comment', body: 'Add a test.', notConcerns: ['Add a test.'] },
+    ];
+    const text = reviewFollowMessage(follow({ concerns: [], toRead }), '');
+    expect(text).toContain('R_1 · the overall comment of a review: Nice.\n  Use the queue.');
+    expect(text).toContain('C_2 · a comment: Add a test.\n  The owner said');
+    expect(text).toContain('no other open concern');
+  });
+
+  it('asks for the whole pull request when the owner did not review it', () => {
+    expect(reviewFollowMessage(follow(), '')).not.toContain('all of its changes');
+    const text = reviewFollowMessage(follow({ reviewed: false }), '');
+    expect(text).toContain('The owner did not review this pull request:');
+    expect(text).toContain('Go through all of its changes first.');
+  });
+
+  it('names the commit that sessionhub approved last', () => {
+    const text = reviewFollowMessage(follow({ approved: 'c'.repeat(40) }), '');
+    expect(text).toContain(`sessionhub approved the commit ${'c'.repeat(40)} for the owner.`);
   });
 
   it('shortens long conversations, but leaves out no concern', () => {
@@ -212,7 +238,11 @@ describe('reviewFollowMessage', () => {
       follow({
         events: Array.from({ length: count }, (_, index) => `mona answered in T_${index}.`),
         concerns: Array.from({ length: count }, (_, index) => concern(`T_${index}`, 'Slow.')),
-        comments: Array.from({ length: count }, () => ({ author: 'mona', body: 'y'.repeat(90) })),
+        comments: Array.from({ length: count }, (_, index) => ({
+          id: `IC_${index}`,
+          author: 'mona',
+          body: 'y'.repeat(90),
+        })),
       }),
       'Be strict.',
     );

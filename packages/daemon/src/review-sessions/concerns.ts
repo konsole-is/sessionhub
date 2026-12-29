@@ -2,12 +2,16 @@ import type { ConcernGroup, HostReviewThread, ReviewConcern } from '@sessionhub/
 import type { ReviewRecord } from '../store/store.ts';
 import {
   aroundLastOwn,
+  aroundLastOwnIn,
+  authorComments,
   authorDone,
   awaitsAgent,
   byOthers,
   commentKey,
   holds,
+  holdsForPoint,
   isAbout,
+  isAboutPoint,
   isFollowed,
   isKnown,
   isRewritten,
@@ -17,7 +21,11 @@ import {
   sameState,
   stateOfThread,
   type ConcernAssessment,
+  type Heard,
+  type Point,
+  type ThreadState,
 } from './following.ts';
+import { openPoints, pointKey, stateOfPoint } from './points.ts';
 
 /** What the owner last decided about a concern, and what the thread held then. */
 export interface ConcernMark {
@@ -25,6 +33,8 @@ export interface ConcernMark {
   resolved: boolean;
   /** The `commentKey` of each comment of other people that sessionhub knew. */
   known: string[];
+  /** What the owner wrote about a point then, as `aroundLastOwnIn` says. */
+  own?: string | null;
   at: number;
   /** `Following.code` then. */
   code: string;
@@ -34,6 +44,20 @@ export interface ConcernMark {
 
 /** The marks of a review, by the id of the concern. */
 export type ConcernMarks = Record<string, ConcernMark>;
+
+/** Names a decision of the owner on the concern `id`. */
+export const markKey = (id: string, { at }: ConcernMark) => `${id}@${at}`;
+
+/** Whether the owner did something with the concern `id` after the message `heard` to the agent. */
+export function isChangedSince(
+  heard: Heard,
+  { concernMarks }: Pick<ReviewRecord, 'concernMarks'>,
+  { id, point }: { id: string; point?: Point | undefined },
+): boolean {
+  const mark = concernMarks[id];
+  if (mark && heard.marks && !heard.marks.includes(markKey(id, mark))) return true;
+  return !!point && point.changedAt !== null && !heard.points?.includes(pointKey(point));
+}
 
 /** The mark for `thread` as it is now, at the changes `code` of the pull request. */
 export const markOf = (
@@ -47,6 +71,20 @@ export const markOf = (
   known: byOthers(thread, viewer).map(commentKey),
   at: Date.now(),
   code,
+});
+
+/** The mark for `point` of `review` as it is now. */
+export const markOfPoint = (
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
+  point: Point,
+  group: ConcernMark['group'],
+): ConcernMark => ({
+  group,
+  resolved: false,
+  known: authorComments(review).map(commentKey),
+  own: aroundLastOwnIn(point, review).own,
+  at: Date.now(),
+  code: review.following.code,
 });
 
 /** The group of `thread` by its comments, its state on the host and the last decision `mark`. */
@@ -122,10 +160,74 @@ export const concernThreads = ({
 }: Pick<ReviewRecord, 'hostData' | 'hostThreads'>) =>
   hostThreads.filter((thread) => isConcern(thread, viewer));
 
+/** What `concernsOf` needs to know about a thread or a point. */
+interface Subject {
+  concern: Pick<ReviewConcern, 'id' | 'kind'>;
+  state: ThreadState;
+  /** The owner closed it on the host. */
+  closed: boolean;
+  /** The key of what the owner wrote in it, or null. */
+  own: string | null;
+  /** The last comment in it is of the owner. */
+  answered: boolean;
+  /** Whether `found` still says something without another assessment. */
+  isAbout: (found: ConcernAssessment) => boolean;
+  /** Whether the decision `mark` of the owner is still current. */
+  holds: (mark: ConcernMark) => boolean;
+  /** The group without an assessment, when the last decision `mark` is no longer current. */
+  plain: (mark: ConcernMark | undefined) => ConcernGroup;
+}
+
+function threadSubject(thread: HostReviewThread, viewer: string): Subject {
+  return {
+    concern: { id: thread.id, kind: 'thread' },
+    state: stateOfThread(thread, viewer),
+    closed: thread.resolved && thread.resolvedBy === viewer,
+    own: ownKey(thread, viewer),
+    answered: published(thread).at(-1)?.author.login === viewer,
+    isAbout: (found) => isAbout(found, thread, viewer),
+    holds: (mark) => holds(mark, thread, viewer),
+    plain: (mark) => plainGroup(thread, viewer, mark),
+  };
+}
+
+function pointSubjects(review: ReviewRecord): Subject[] {
+  const state = stateOfPoint(review);
+  return openPoints(review).map((point) => ({
+    concern: { id: point.id, kind: 'point' },
+    state,
+    closed: false,
+    own: aroundLastOwnIn(point, review).own,
+    answered: false,
+    isAbout: (found) => isAboutPoint(found, point, review),
+    holds: (mark) => holdsForPoint(mark, point, review),
+    plain: () => 'waiting',
+  }));
+}
+
+/** The threads that the owner started and the points of their comments. */
+export const concernParts = (review: ReviewRecord) => ({
+  threads: concernThreads(review),
+  points: openPoints(review),
+});
+
+/** The key of what the owner wrote in each concern, if anything, by the id of the concern. */
+export function ownInConcerns(review: ReviewRecord): Record<string, string> {
+  const { threads, points } = concernParts(review);
+  const { viewer } = review.hostData;
+  return Object.fromEntries([
+    ...threads.map((thread) => [thread.id, ownKey(thread, viewer!)!]),
+    ...points.flatMap((point) => {
+      const { own } = aroundLastOwnIn(point, review);
+      return own === null ? [] : [[point.id, own]];
+    }),
+  ]);
+}
+
 /**
- * The threads that the owner started, each with whose turn it is, in the order of the host.
- * `agentRuns` says that the agent of the session can assess them. Without it, an answer of
- * someone else needs the owner at once.
+ * The threads that the owner started and the points of their comments, each with whose turn it
+ * is, in the order of the host. `agentRuns` says that the agent of the session can assess them.
+ * Without it, an answer of someone else in a thread needs the owner at once.
  */
 export function concernsOf(
   review: ReviewRecord,
@@ -134,43 +236,40 @@ export function concernsOf(
   const { hostData, concernMarks, following } = review;
   const { viewer } = hostData;
   if (viewer === null) return [];
-  const threads = concernThreads(review);
-  const done = authorDone(review, threads, now);
+  const done = authorDone(review, concernParts(review), now);
   const waits = agentRuns && isFollowed(review) && awaitsAgent(following, now);
-  return threads.map((thread): ReviewConcern => {
-    const concern = { id: thread.id, kind: 'thread' as const };
-    const mark = concernMarks[thread.id];
-    const decided = mark && holds(mark, thread, viewer) ? mark : null;
+  const subjects = [
+    ...pointSubjects(review),
+    ...concernThreads(review).map((thread) => threadSubject(thread, viewer)),
+  ];
+  return subjects.map((subject): ReviewConcern => {
+    const { concern, state, closed, answered, isAbout: about, holds: isCurrent, plain } = subject;
+    const mark = concernMarks[concern.id];
+    const decided = mark && isCurrent(mark) ? mark : null;
     if (decided?.group === 'settled') return { ...concern, group: 'settled', settledBy: 'you' };
-    // The owner closed it on the host, and nobody answered since.
-    const closed = thread.resolved && thread.resolvedBy === viewer;
-    if (closed && !decided && published(thread).at(-1)?.author.login === viewer)
+    const found = following.concerns[concern.id];
+    const unchanged = found !== undefined && sameState(found, state);
+    const byAgent = unchanged && found.decision === 'settled';
+    if (closed && answered && !decided && !byAgent)
       return { ...concern, group: 'settled', settledBy: 'you' };
-    const found = following.concerns[thread.id];
-    const state = stateOfThread(thread, viewer);
-    const sameThread = found !== undefined && sameState(found, state);
     const newer = !decided || (found?.at ?? 0) >= decided.at ? found : undefined;
     const isDue =
       decided && !newer
         ? decided.code !== following.code
         : found
-          ? !sameThread ||
-            found.code !== following.code ||
-            isRewritten(found.own, ownKey(thread, viewer))
-          : state.replies.length > 0 ||
-            thread.resolved ||
-            following.code !== following.reviewedCode;
+          ? !unchanged || found.code !== following.code || isRewritten(found.own, subject.own)
+          : state.replies.length > 0 || state.resolved || following.code !== following.reviewedCode;
     if (waits && isDue) {
       const group = newer ? assessedGroup(newer, done) : 'waiting';
       return { ...concern, group: closed && !newer ? 'settled' : group, checking: true };
     }
-    if (newer && isAbout(newer, thread, viewer)) {
+    if (newer && about(newer)) {
       const { note, at, fix, suggestedReply } = newer;
       const group = assessedGroup(newer, done);
       return {
         ...concern,
         group,
-        note,
+        ...(note ? { note } : {}),
         assessedAt: at,
         ...(fix ? { fix } : {}),
         ...(suggestedReply && group !== 'settled' ? { suggestedReply } : {}),
@@ -178,7 +277,7 @@ export function concernsOf(
       };
     }
     if (decided) return { ...concern, group: decided.group };
-    const group = plainGroup(thread, viewer, mark);
+    const group = plain(mark);
     return { ...concern, group, ...(group === 'settled' ? { settledBy: 'you' } : {}) };
   });
 }

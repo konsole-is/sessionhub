@@ -502,6 +502,15 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
       expect(await attention()).toBe('1 suggestion to decide');
     });
 
+    it('holds the approval back as one suggestion, and as one comment after a save', async () => {
+      const unsent = () => env.daemon.reviewSessions.momentOf(session.id).unsent;
+      await propose();
+      await discuss({ kind: 'overall' });
+      expect(unsent()).toEqual({ comments: 0, suggestions: 1 });
+      await setOverall('Two concerns.');
+      expect(unsent()).toEqual({ comments: 1, suggestions: 0 });
+    });
+
     it('joins the review with a save, and keeps its author and its verdict', async () => {
       await propose();
       const thread = await discuss({ kind: 'overall' });
@@ -629,6 +638,29 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
       head: env.repo.head,
     });
     expect((await view()).threads).toMatchObject([{ id: thread.id, about: { kind: 'overall' } }]);
+  });
+
+  it('gives the agent the concern from a comment on the whole pull request', async () => {
+    const { hostData } = env.daemon.store.review(session.id)!;
+    const own = {
+      id: 'IC_1',
+      author: { login: 'owner', bot: false },
+      body: 'Please add a test.',
+      createdAt: 1,
+      editedAt: null,
+    };
+    env.daemon.store.updateReview(session.id, {
+      hostData: { ...hostData, viewer: 'owner', comments: [own] },
+    });
+    await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+    const about = { kind: 'point' as const, id: (await view()).points![0]!.id };
+    const thread = await discuss(about);
+    expect(thread).toMatchObject({ about });
+    expect(sent.at(-1)).toContain('> Please add a test.');
+    expect(sent.at(-1)).toContain('Is this worth it?');
+    await expect(discuss({ kind: 'point', id: 'point-9' })).rejects.toMatchObject({
+      code: 'invalid',
+    });
   });
 
   it('gives the discussion of the overall comment to the review that went out', async () => {

@@ -46,7 +46,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
   const now = Date.now();
   let sessions = [...demoSessions(now), ...demoReviews(now)];
   let gift = giftView(now);
-  const delivery = deliveryView(now);
+  let delivery = deliveryView(now);
   let lastId = 100;
   /** The state of each rejected comment before the user rejected it. */
   const before = new Map<number, ReviewCommentState>();
@@ -260,7 +260,23 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({ concerns: concernsWith(id, settled ? 'settled' : 'waiting') });
       return null;
     },
-    'reviews.submit': ({ event, body, head, undecided: dropped = [] }) => {
+    'reviews.setWriting': () => null,
+    'reviews.setPermission': ({ sessionId, permission }) => {
+      const approval = { ...viewOf(sessionId).approval!, permission };
+      if (sessionId === GIFT_REVIEW) change({ approval });
+      else {
+        delivery = { ...delivery, approval };
+        emit('changed', { topic: 'changes', sessionId });
+      }
+      return null;
+    },
+    'reviews.submit': ({
+      event,
+      body,
+      head,
+      undecided: dropped = [],
+      approveWhenSettled = false,
+    }) => {
       const reviewId = `demo-sent-${++lastId}`;
       const drafts = gift.comments.filter(({ state }) => state === 'draft');
       const threadOf = ({ id }: ReviewComment) => `demo-thread-${id}`;
@@ -272,6 +288,12 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({
         reviewedHead: head,
         changedSinceReview: [],
+        approval: {
+          ...gift.approval!,
+          permission: approveWhenSettled ? 'after_review' : 'ask',
+          onSubmit: approveWhenSettled,
+          waitsOn: event === 'approve' ? 'approved' : started.length > 0 ? 'concerns' : 'author',
+        },
         overall: null,
         proposedReview: null,
         comments: gift.comments.filter(

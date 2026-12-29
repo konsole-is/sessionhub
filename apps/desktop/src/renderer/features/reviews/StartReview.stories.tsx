@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { userEvent, within } from 'storybook/test';
-import type { ReviewCandidate } from '@sessionhub/protocol';
+import { defaultConfig, type ReviewCandidate } from '@sessionhub/protocol';
 import type { StoryHandlers } from '../../stories/storyBridge.ts';
 import { StartReview } from './StartReview.tsx';
 
@@ -58,6 +58,7 @@ const open = [
 const daemon = (patch: StoryHandlers = {}) => ({
   bridge: {
     handlers: {
+      'config.get': defaultConfig,
       'reviews.repositories': () =>
         ['widgets-api', 'widgets-web', 'billing'].map((name) => ({
           slug: `acme/${name}`,

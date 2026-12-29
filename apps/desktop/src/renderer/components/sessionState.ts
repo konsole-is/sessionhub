@@ -1,5 +1,6 @@
 import type { Session, SessionState } from '@sessionhub/protocol';
 import { endLabel, isDone, isLive } from '../../shared/session-state.ts';
+import { agentLabel } from './format.ts';
 
 export { endLabel, isDone, isLive };
 
@@ -34,17 +35,32 @@ export function liveBelow(sessions: Pick<Session, 'id' | 'parentId' | 'state'>[]
   return count;
 }
 
+/** Whose turn it is in a review where nothing else happens, or null when its state says more. */
+function turnText({
+  state,
+  agent,
+  review,
+}: Pick<Session, 'state' | 'review'> & { agent?: string }) {
+  const turn = review?.turn;
+  if (turn === 'stopped' && (state === 'idle' || state === 'ended'))
+    return 'Needs you: the pull request changed, and the agent does not run';
+  if (state !== 'idle') return null;
+  if (turn === 'agent') return `${agent ? agentLabel(agent) : 'The agent'} is checking`;
+  if (turn === 'author') return 'Waiting for the author';
+  return turn === 'approved' ? 'Approved' : null;
+}
+
 /**
  * What a session waits for when it needs the owner, what it waits on when it waits on
- * outside work, "Done" when it is done, with how the pull request of a review ended, otherwise
- * the name of its state.
+ * outside work, "Done" when it is done, with how the pull request of a review ended, whose turn
+ * it is in a review, otherwise the name of its state.
  */
 export function statusText(
-  session: Pick<Session, 'state' | 'attention' | 'done' | 'review'>,
+  session: Pick<Session, 'state' | 'attention' | 'done' | 'review'> & { agent?: string },
 ): string {
   if (session.state === 'needs_you' && session.attention) return session.attention;
   if (session.state === 'waiting' && session.attention) return `Waiting: ${session.attention}`;
   if (isDone(session))
     return session.review?.ended ? `Done · ${endLabel[session.review.ended]}` : 'Done';
-  return stateLabel[session.state];
+  return turnText(session) ?? stateLabel[session.state];
 }

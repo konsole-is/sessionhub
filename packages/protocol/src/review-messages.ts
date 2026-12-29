@@ -132,7 +132,8 @@ export const DEFAULT_FOLLOW_INSTRUCTIONS = [
   'Ask me when the author asks me something, disagrees or wants to do it later, and when a fix',
   'differs from what I asked for.',
   'Send me back to review when the pull request changed in a way that I did not review and that',
-  'does more than answer my concerns.',
+  'does more than answer my concerns, and when the author followed my request for a different',
+  'approach.',
   'Approve when every concern is settled and nothing new needs a look.',
 ].join(' ');
 
@@ -149,6 +150,16 @@ export interface FollowedConcern {
   comments: Array<{ author: string; body: string }>;
 }
 
+/** A comment of the owner on the whole pull request that the agent must go through. */
+export interface CommentToRead {
+  id: string;
+  /** Such as "overall comment of a review". */
+  what: string;
+  body: string;
+  /** Parts of it that the owner said are no concern. */
+  notConcerns?: string[];
+}
+
 /** What `reviewFollowMessage` tells the agent. */
 export interface FollowUp {
   /** The number that the agent gives back in its answer. */
@@ -162,10 +173,15 @@ export interface FollowUp {
   newHead: boolean;
   /** True when the pull request itself changes the same as at the owner's last review. */
   sameChanges: boolean;
+  /** False when the owner did not submit a review, and lets the agent approve without one. */
+  reviewed: boolean;
+  /** The commit of the last approval that sessionhub sent, or null. */
+  approved: string | null;
   /** Each concern that needs a decision of the agent. */
   concerns: FollowedConcern[];
+  toRead: CommentToRead[];
   /** The comments of the author on the whole pull request that are new to the agent. */
-  comments: Array<{ author: string; body: string }>;
+  comments: Array<{ id: string; author: string; body: string }>;
 }
 
 /** The most characters of the owner's instructions, so that a message has room for the rest. */
@@ -229,11 +245,13 @@ function quoted({ author, body }: { author: string; body: string }, most: number
  */
 export function reviewFollowMessage(follow: FollowUp, instructions: string): string {
   const { message, pullRequest: pr, events, head, base, newHead, sameChanges } = follow;
-  const { concerns, comments } = follow;
+  const { concerns, toRead, comments, reviewed, approved } = follow;
   const own = instructions.trim();
   const write = (cut: Cut) =>
     [
-      `${reference(pr)} The pull request changed after the owner's review:`,
+      reviewed
+        ? `${reference(pr)} The pull request changed after the owner's review:`
+        : `${reference(pr)} The owner did not review this pull request:`,
       ...limited(
         events,
         cut.rows,
@@ -243,14 +261,21 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
       ...(sameChanges
         ? ['The pull request itself changes the same as at the last review of the owner.']
         : []),
+      ...(approved ? [`sessionhub approved the commit ${approved} for the owner.`] : []),
       '',
+      ...(reviewed
+        ? []
+        : [
+            'Go through all of its changes first. Use the outcome approve only when you have no',
+            'suggestion and no question for the owner. Otherwise use ask_owner, and say what you found.',
+          ]),
       ...(newHead ? [`Run git checkout --detach ${head} in your worktree first.`] : []),
       'Find out what this means for the concerns of the owner, and answer with assess_review',
       `before you do anything else. Give it message ${message}, head ${head},`,
       `base_branch ${pr.baseRefName} and base ${base}.`,
       ...(concerns.length > 0
         ? ['It needs one decision for each of these concerns:']
-        : ['The owner has no open concern.']),
+        : [`The owner has no ${toRead.length > 0 ? 'other ' : ''}open concern.`]),
       ...limited(
         concerns,
         cut.rows,
@@ -262,6 +287,28 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
         (count) =>
           `\nand ${count} more concerns. Call assess_review without them, and its answer names each one.`,
       ),
+      ...(toRead.length > 0
+        ? [
+            '',
+            'Read these comments of the owner. Give each one in comments, with every point in it',
+            'that the author must act on or answer:',
+            ...limited(
+              toRead,
+              cut.rows,
+              ({ id, what, body, notConcerns = [] }) => [
+                quoted({ author: `${id} · ${what}`, body }, cut.most),
+                ...notConcerns.map((quote) =>
+                  quoted(
+                    { author: 'The owner said that this is no concern', body: quote },
+                    cut.most,
+                  ),
+                ),
+              ],
+              (count) =>
+                `  and ${count} more. Call assess_review without them, and its answer names each one.`,
+            ),
+          ]
+        : []),
       ...(comments.length > 0
         ? [
             '',
@@ -269,7 +316,7 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
             ...limited(
               comments,
               cut.rows,
-              (comment) => [quoted(comment, cut.most)],
+              ({ id, author, body }) => [quoted({ author: `${id} · ${author}`, body }, cut.most)],
               (count) => `  and ${count} more. Read them on the host.`,
             ),
           ]
