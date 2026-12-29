@@ -86,15 +86,34 @@ describe('session worktrees', () => {
       expect(terminal!.cwd).toBe(session.cwd);
     });
 
-    it('warns at the first hook about a main checkout edit made right after the start', async () => {
-      await restartDaemon(() => {}, {
-        readMainCheckout: async (main) => {
-          await new Promise((done) => setTimeout(done, 400));
-          return readMainCheckout(main);
-        },
+    const startWithSlowSnapshot = async (finish: 'read' | 'timeout') => {
+      const { reading, release } = await holdMainCheckoutReads();
+      const spawnShell = daemon.host.spawn.bind(daemon.host);
+      const spawn = vi.spyOn(daemon.host, 'spawn').mockImplementationOnce((options) => {
+        // The Windows shell polls its state file on a timer.
+        vi.useRealTimers();
+        spawnShell(options);
       });
-      await turnOn();
-      const session = await client.request('sessions.create', { cwd: repo });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const start = client.request('sessions.create', { cwd: repo });
+      try {
+        await Promise.race([reading, start]);
+        await vi.advanceTimersByTimeAsync(FIRST_SNAPSHOT_WAIT_MS - 1);
+        expect(spawn).not.toHaveBeenCalled();
+        if (finish === 'timeout') {
+          await vi.advanceTimersByTimeAsync(1);
+          expect(spawn).toHaveBeenCalledTimes(1);
+          return await start;
+        }
+      } finally {
+        vi.useRealTimers();
+        release();
+      }
+      return start;
+    };
+
+    it('warns at the first hook about a main checkout edit made right after the start', async () => {
+      const session = await startWithSlowSnapshot('read');
       writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
       const answer = await client.request(
         'hooks.event',
@@ -106,21 +125,7 @@ describe('session worktrees', () => {
     });
 
     it('waits for the first snapshot of the main checkout at most its limit', async () => {
-      let release = () => {};
-      const hold = new Promise<void>((done) => (release = done));
-      await restartDaemon(() => {}, {
-        readMainCheckout: async (main) => {
-          await hold;
-          return readMainCheckout(main);
-        },
-      });
-      await turnOn();
-      const started = Date.now();
-      await client.request('sessions.create', { cwd: repo });
-      const took = Date.now() - started;
-      release();
-      expect(took).toBeGreaterThanOrEqual(FIRST_SNAPSHOT_WAIT_MS - 50);
-      expect(took).toBeLessThan(FIRST_SNAPSHOT_WAIT_MS + 6000);
+      await startWithSlowSnapshot('timeout');
     });
 
     it('starts in the main checkout when inMainCheckout is set', async () => {
@@ -891,7 +896,6 @@ describe('session worktrees', () => {
       const start = daemon.sessions.create({ cwd: repo, inMainCheckout: true }).catch(() => null);
       await waiting;
       const stopped = daemon.stop();
-      await new Promise((done) => setTimeout(done, 50));
       release();
       await stopped;
       await start;
@@ -1103,28 +1107,43 @@ describe('session worktrees', () => {
       expect(daemon.store.getSession(started.id)?.state).toBe('archived');
     });
 
-    it('starts an independent session when the tree of its caller is archived during the snapshot', async () => {
-      const { release, reading } = await holdMainCheckoutReads();
-      const parent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-      const caller = await daemon.sessions.create({
-        cwd: repo,
-        parentId: parent.id,
-        inMainCheckout: true,
-      });
-      const start = daemon.mcp.call(
-        { sessionEnv: caller.id, parentPid: 0 },
-        'spawn_independent_session',
-        { cwd: repo, prompt: 'Check the import.' },
-      );
-      await reading;
-      const archive = daemon.sessions.archive(parent.id, 'archive');
-      release();
-      const [reply] = await Promise.all([start, archive]);
-      const { id } = daemon.sessions.get(/Started session (\S+) /.exec(reply)![1]!);
-      expect(daemon.sessions.get(caller.id).state).toBe('archived');
-      expect(daemon.sessions.get(id).state).not.toBe('archived');
-      expect(daemon.sessions.terminals(id).some((t) => t.alive)).toBe(true);
-    });
+    it.each(['snapshot', 'shell'])(
+      'starts an independent session when the tree of its caller is archived during the %s',
+      async (stage) => {
+        const { release, reading } = await holdMainCheckoutReads();
+        const parent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const caller = await daemon.sessions.create({
+          cwd: repo,
+          parentId: parent.id,
+          inMainCheckout: true,
+        });
+        const archive = () => daemon.sessions.archive(parent.id, 'archive');
+        if (stage === 'shell') {
+          release();
+          changeDuringShellStart(archive);
+        }
+        const start = daemon.mcp.call(
+          { sessionEnv: caller.id, parentPid: 0 },
+          'spawn_independent_session',
+          { cwd: repo, prompt: 'Check the import.' },
+        );
+        if (stage === 'snapshot') {
+          expect(
+            await Promise.race([reading, start]),
+            'Launch finished before the snapshot began',
+          ).toBeUndefined();
+          const archived = archive();
+          release();
+          await Promise.all([start, archived]);
+        }
+        const reply = await start;
+        const session = daemon.sessions.get(/Started session (\S+) /.exec(reply)![1]!);
+        expect(daemon.sessions.get(caller.id).state).toBe('archived');
+        expect(session.parentId).toBeNull();
+        expect(session.state).not.toBe('archived');
+        expect(daemon.sessions.terminals(session.id).some((t) => t.alive)).toBe(true);
+      },
+    );
 
     const linkedCheckout = () => {
       const list = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
@@ -2366,9 +2385,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
         const writes = vi.spyOn(daemon.host, 'write');
         if (stage === 'shell') {
           release();
-          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
-            daemon.sessions.beginStop();
-          });
+          changeDuringShellStart(() => daemon.sessions.beginStop());
         }
         const start = daemon.sessions.create(
           { cwd: repo, prompt: 'Check the import.', inMainCheckout: stage === 'shell' },
@@ -2543,7 +2560,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
         waiting.resolve();
         await release.promise;
       });
-      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+      changeDuringShellStart(async () => {
         shell.resolve();
         await waiting.promise;
       });
@@ -2649,17 +2666,22 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       execFileSync('git', ['remote', 'add', 'origin', 'ssh://example.invalid/repo.git'], {
         cwd: repo,
       });
-      const saved = process.env.GIT_SSH_COMMAND;
-      // Holds each fetch, and so the start, for a second.
-      process.env.GIT_SSH_COMMAND = 'sleep 1; false';
+      const fetching = Promise.withResolvers<void>();
+      const fetch = Promise.withResolvers<null>();
+      const origin = vi.spyOn(gitCommands, 'fetchFromOrigin').mockImplementationOnce(() => {
+        fetching.resolve();
+        return fetch.promise;
+      });
+      const start = daemon.sessions.create({ cwd: repo });
       try {
-        const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        await daemon.stop();
-        expect(await start).toBeInstanceOf(Error);
+        await Promise.race([fetching.promise, start]);
+        expect(origin).toHaveBeenCalledOnce();
+        const stopped = daemon.stop();
+        fetch.resolve(null);
+        await Promise.all([stopped, expect(start).rejects.toThrow()]);
       } finally {
-        if (saved === undefined) delete process.env.GIT_SSH_COMMAND;
-        else process.env.GIT_SSH_COMMAND = saved;
+        fetch.resolve(null);
+        origin.mockRestore();
       }
       const git = (...args: string[]) =>
         execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
@@ -2713,11 +2735,18 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
           expect(branch).toMatch(/^session\//);
           const path = join(repo, '..', 'repo-' + branch.slice('session/'.length));
           daemon.sessions.beginStop();
-          const stopped = await Promise.race([
-            daemon.sessions.settleStarts(1).then(() => true),
-            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
-          ]);
-          expect(stopped).toBe(true);
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          try {
+            const stopped = vi.fn();
+            const settled = daemon.sessions.settleStarts(1).then(stopped);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(stopped).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(stopped).toHaveBeenCalledOnce();
+            await settled;
+          } finally {
+            vi.useRealTimers();
+          }
           spy.mockRestore();
           await daemon.stop();
           if (stage.endsWith(' index lock')) {
