@@ -2139,6 +2139,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
 
   it.each([
     ['aider; codex', 'codex', true],
+    ["python3 -c 'input()' --help; cat", 'cat', false],
+    ['python3 -m client --version; cat', 'cat', false],
+    ['node agent.js --help; cat', 'cat', false],
+    ['python3 -v; cat', 'cat', false],
     ['aider; codex', 'codex', false],
     ['aider && cat', 'cat', true],
     ['aider && codex', 'codex', true],
@@ -2414,6 +2418,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'command agy models >/dev/null 2>&1 && codex',
     "bash -c 'agy mcp list' >/dev/null && codex",
     'command codex --version && codex',
+    'node -v && codex',
+    'python3 -V && codex',
+    'claude -v && codex',
+    'codex -V && codex',
     'codex --no-daemon --version && codex',
     'builtin command -p -- codex --help && codex',
     'node --version && codex',

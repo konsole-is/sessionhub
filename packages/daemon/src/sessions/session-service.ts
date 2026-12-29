@@ -50,6 +50,7 @@ import {
   isGeminiCheck,
   isGitBatch,
   isHeadlessClient,
+  isInterpreter,
   isProfileCheck,
   mayRunMcpLauncher,
 } from '../agents/gemini-process.ts';
@@ -305,7 +306,7 @@ function otherProfileCommand(
   if (commands.length < 2) return false;
   const checks = new Set<string>();
   const programs = commands.flatMap(({ program, args }) => {
-    if (hasCheckOption(args)) {
+    if (hasCheckOption(program, args)) {
       checks.add(program);
       return [];
     }
@@ -350,7 +351,7 @@ function otherProfileCommand(
     live.some((name) => checks.has(name)) &&
     (!job ||
       [...job.members.values()].some(
-        (row) => row.name && checks.has(row.name) && isProfileCheck(row.pid) !== false,
+        (row) => row.name && checks.has(row.name) && isProfileCheck(row.pid, row.name) !== false,
       ))
   )
     return true;
@@ -429,13 +430,11 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
 }
 
 function runsScript(job: ProcessRow) {
-  const interpreter =
-    /^(?:sh|bash|dash|zsh|ksh|fish|node|python[\d.]*|ruby[\d.]*|perl|php|lua|g?make)$/;
-  if (interpreter.test(job.name ?? '')) return true;
+  if (isInterpreter(job.name ?? '')) return true;
   if (!sameLinuxProcess(job)) return false;
   try {
     // Linux can report the script name in stat and its interpreter in exe.
-    return interpreter.test(basename(readlinkSync(`/proc/${job.pid}/exe`)));
+    return isInterpreter(basename(readlinkSync(`/proc/${job.pid}/exe`)));
   } catch {
     return false;
   }
@@ -3192,8 +3191,8 @@ export class SessionService {
             current.hasHelper &&
             names.length === 1 &&
             (!agents.includes(job.name ?? '') || runsScript(job))) ||
-          Array.from(current.members.keys()).some(
-            (pid) => !launch.job?.members.has(pid) && isProfileCheck(pid),
+          Array.from(current.members.values()).some(
+            (row) => !launch.job?.members.has(row.pid) && isProfileCheck(row.pid, row.name),
           );
         // The hosted MCP launcher checks the configuration in sh before it execs the agent.
         const starting =

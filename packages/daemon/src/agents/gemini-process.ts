@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, win32 } from 'node:path';
 import { isAgyCheck, isAgyExecutableName } from '@sessionhub/protocol';
 import { macProcessArgs } from '@sessionhub/protocol/node';
 import { windowsProcessCommand } from '@sessionhub/protocol/windows';
@@ -34,21 +34,40 @@ export function interpreterIdentity(pid: number): string | null {
   }
 }
 
-/** Looks for --version or --help before -- in the arguments after the program name. */
-export function hasCheckOption(args: string[]): boolean {
+export function isInterpreter(name: string) {
+  return /^(?:sh|bash|dash|zsh|ksh|fish|node|nodejs|python[\d.]*|ruby[\d.]*|perl|php|lua|g?make)$/.test(
+    name,
+  );
+}
+
+/** A script can still read input when it receives --help as an argument. */
+export function hasCheckOption(program: string, args: string[]): boolean {
+  if (isAgyExecutableName(program)) return isAgyCheck(args, 0);
+  const node = program === 'node' || program === 'nodejs';
+  const python = /^python[\d.]*$/.test(program);
   for (const option of args) {
     if (option === '--') break;
     if (option === '--version' || option === '--help') return true;
+    if (option === '-v' && (node || program === 'claude')) return true;
+    if (option === '-V' && (python || program === 'codex')) return true;
+    if (option === '-h' && (node || python || program === 'claude' || program === 'codex'))
+      return true;
+    if (node && option === '--no-warnings') continue;
+    if (isInterpreter(program)) break;
   }
   return false;
 }
 
-/** True for a live --version or --help check. Undefined if the arguments are unreadable. */
-export function isProfileCheck(pid: number): boolean | undefined {
+/** True for a live startup check. Undefined if the arguments are unreadable. */
+export function isProfileCheck(pid: number, name?: string): boolean | undefined {
   try {
     const argv = processArgs(pid);
     if (!argv?.[0]) return;
-    return hasCheckOption(argv.slice(1));
+    const program = win32.basename(argv[0]).replace(/\.(exe|cmd)$/i, '');
+    const script = win32.basename(argv[1] ?? '');
+    if (isInterpreter(program) && (script === name || script === 'claude' || script === 'codex'))
+      return hasCheckOption(script, argv.slice(2));
+    return hasCheckOption(program, argv.slice(1));
   } catch {
     return;
   }
