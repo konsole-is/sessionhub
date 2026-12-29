@@ -151,9 +151,9 @@ export interface Following {
   reviewedBaseRef: string | null;
   /** When sessionhub last pinned a new head. */
   headAt: number;
-  /** When sessionhub first held back each comment for an assessment, by comment id. */
+  /** When sessionhub first held back each comment for an assessment, by its `commentKey`. */
   held: Record<string, number>;
-  /** The ids of the comments that an assessment covers. */
+  /** The `commentKey` of each comment that an assessment covers. */
   handled: string[];
   /** What the owner got a notification about, as `Attention.key`. */
   notified: string[];
