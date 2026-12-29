@@ -879,22 +879,48 @@ describe('starting agents and typing to them', () => {
         },
       );
 
-      it('protects an ignored nested checkout in an archived Gemini worktree', async () => {
-        const { path, list, remove } = await archivedWorktree();
-        conversation();
+      const addNestedCheckout = async (path: string) => {
         const nested = join(path, 'ignored', 'nested');
         mkdirSync(join(repo, '.git', 'info'), { recursive: true });
         writeFileSync(join(repo, '.git', 'info', 'exclude'), 'ignored/\n');
         await git(repo, ['worktree', 'add', '-q', '-b', 'nested', nested, 'main']);
         writeFileSync(join(nested, 'draft'), 'keep');
-        expect(await list()).toMatchObject([{ state: 'in_use' }]);
-        await expect(remove()).rejects.toThrow(/checkout/);
-        expect(readFileSync(join(nested, 'draft'), 'utf8')).toBe('keep');
-      });
+      };
 
-      it.each(['manual', 'automatic'])(
-        'keeps the archived Gemini worktree if the server goes offline during the %s process scan',
-        async (mode) => {
+      it.each(['before listing', 'during removal'])(
+        'protects an ignored nested checkout in an archived Gemini worktree created %s',
+        async (when) => {
+          const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+          onTestFinished(() => {
+            scan.mockRestore();
+          });
+          const { path, list, remove } = await archivedWorktree();
+          conversation();
+          if (when === 'before listing') {
+            await addNestedCheckout(path);
+            expect(await list()).toMatchObject([{ state: 'in_use' }]);
+          } else {
+            scan
+              .mockResolvedValueOnce([])
+              .mockResolvedValueOnce([])
+              .mockImplementationOnce(async () => {
+                await addNestedCheckout(path);
+                return [];
+              });
+          }
+          await expect(remove()).rejects.toThrow(/checkout/);
+          expect(readFileSync(join(path, 'ignored', 'nested', 'draft'), 'utf8')).toBe('keep');
+        },
+      );
+
+      it.each([
+        ['manual', 1],
+        ['manual', 2],
+        ['automatic', 1],
+        ['automatic', 2],
+      ] as const)(
+        'keeps the archived Gemini worktree if the server goes offline during %s process scan %i',
+        async (mode, when) => {
           const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
           onTestFinished(() => {
             scan.mockRestore();
@@ -906,17 +932,43 @@ describe('starting agents and typing to them', () => {
           if (mode === 'manual') {
             const { path, remove } = await archivedWorktree();
             conversation();
-            scan.mockResolvedValueOnce([]).mockImplementationOnce(offline);
+            scan.mockResolvedValueOnce([]);
+            if (when === 2) scan.mockResolvedValueOnce([]);
+            scan.mockImplementationOnce(offline);
             await expect(remove()).rejects.toThrow(/Antigravity/);
             expect(existsSync(path)).toBe(true);
           } else {
             const { id, cwd, status } = await geminiWorktree();
             await status(0);
+            if (when === 2) scan.mockResolvedValueOnce([]);
             scan.mockImplementationOnce(offline);
             await daemon.sessions.archive(id, 'archive');
             expect(existsSync(cwd)).toBe(true);
           }
           expect(existsSync(join(home, 'status'))).toBe(false);
+        },
+      );
+
+      it.each(['branch', 'nested checkout'])(
+        'keeps an archived Gemini worktree after a change to the %s during the last process scan',
+        async (mode) => {
+          const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+          onTestFinished(() => {
+            scan.mockRestore();
+          });
+          const { id, cwd, status } = await geminiWorktree();
+          await status(0);
+          const nested = join(cwd, 'ignored', 'nested');
+          scan.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+            if (mode === 'branch') await git(cwd, ['switch', '-c', 'other']);
+            else await addNestedCheckout(cwd);
+            return [];
+          });
+          await daemon.sessions.archive(id, 'archive');
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+          if (mode === 'branch')
+            expect((await git(cwd, ['branch', '--show-current'])).trim()).toBe('other');
+          else expect(readFileSync(join(nested, 'draft'), 'utf8')).toBe('keep');
         },
       );
 

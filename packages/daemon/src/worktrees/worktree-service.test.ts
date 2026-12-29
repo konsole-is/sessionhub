@@ -427,6 +427,20 @@ describe('WorktreeService.remove', () => {
     expect(git(worktree, 'log', '-1', '--format=%s')).toBe('local work');
   });
 
+  it('keeps a commit if its last remote branch disappears during the final Gemini check', async () => {
+    let checks = 0;
+    const { worktree, service, session, trackPr, pushCommit, git } = setup({
+      checkGeminiUse: async (folder) => {
+        if (++checks === 2) git(folder, 'update-ref', '-d', 'refs/remotes/origin/feat/a');
+        return () => false;
+      },
+    });
+    const head = pushCommit();
+    trackPr({ state: 'merged', headRefOid: git(worktree, 'rev-parse', 'main') });
+    await expect(service.remove(session(), worktree)).rejects.toThrow(/on no remote/);
+    expect(git(worktree, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
   it('keeps a worktree when a process enters during the final Gemini check', async () => {
     let checks = 0;
     const { worktree, service, session, trackPr, pushCommit } = setup({

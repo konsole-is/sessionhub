@@ -18,7 +18,7 @@ export async function removeUnusedWorktree(
   created: CreatedWorktree,
   inUseByOtherSession: boolean,
   cancelled = false,
-  mayRemove?: () => Promise<boolean>,
+  mayRemove?: () => boolean,
 ): Promise<'removed' | 'kept' | 'branch-kept' | 'holds-worktree'> {
   if (cancelled || inUseByOtherSession) return 'kept';
   // A filter program of the repository's configuration would run in the daemon when git
@@ -36,7 +36,7 @@ export async function removeUnusedWorktree(
   const nested = await holdsWorktree(created.path, env);
   if (nested === null) return 'kept';
   if (nested) return 'holds-worktree';
-  if (mayRemove && !(await mayRemove())) return 'kept';
+  if (mayRemove && !mayRemove()) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
   return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))
     ? 'removed'

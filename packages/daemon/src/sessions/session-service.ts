@@ -1998,26 +1998,24 @@ export class SessionService {
             other.state !== 'archived' &&
             sessionUsesFolder(other, folder),
         );
-    const connected = !gemini.connected || (await gemini.connected());
+    let connected = !gemini.connected || (await gemini.connected());
+    if (connected && gemini.connected && folders) {
+      const current = await this.processFolders().catch(() => null);
+      folders = current && folders.concat(current);
+      connected = await gemini.connected();
+    }
     let sessionUses = !connected || gemini.inUse() || otherSessionUses();
     const reservedUses = reservedBefore || reserved();
-    let processUses =
+    const processUses =
       (folders?.some((dir) => isWithin(folder, dir)) ?? false) ||
       (!sessionUses && !reservedUses && folders !== null && isHeldOpen(folder));
     const result = await removeUnusedWorktree(
       created,
       sessionUses || reservedUses || processUses || folders === null,
       cancelled,
-      async () => {
-        if (gemini.connected) {
-          folders = await this.processFolders().catch(() => null);
-          if (!folders) return false;
-          processUses = folders.some((dir) => isWithin(folder, dir));
-        }
+      () => {
         sessionUses = gemini.inUse() || otherSessionUses();
-        return (
-          !this.startsClosed && !sessionUses && !processUses && !reserved() && !isHeldOpen(folder)
-        );
+        return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
       },
     );
     if (this.startsClosed) return;

@@ -133,9 +133,15 @@ export class WorktreeService {
     let folders = await this.processFolders();
     if (gemini.connected) {
       if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
+      folders = folders.concat(await this.processFolders());
+      if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
       if ((await holdsWorktree(worktree.path)) !== false)
         throw new RpcError(NESTED_CHECKOUT, 'invalid');
-      folders = folders.concat(await this.processFolders());
+    }
+    if (pr && pr.headRefOid !== worktree.head && !this.reviewOf(entry)) {
+      const unsaved = await this.unsavedWork(worktree, pr);
+      if (unsaved)
+        throw new RpcError(`${described.name} is not safe to remove: ${unsaved}`, 'invalid');
     }
     const current = (await linkedWorktrees(main))?.worktrees.find(
       (tree) => tree.path === worktree.path,
