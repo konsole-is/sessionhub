@@ -5,8 +5,10 @@ import type { ConcernGroup, ReviewConcern } from '@sessionhub/protocol';
 export interface ConcernFilter {
   chosen: ConcernGroup | 'all';
   choose: (chosen: ConcernGroup | 'all') => void;
-  /** Keeps the concern where it is while the owner acts on it, until they choose a filter. */
+  /** Keeps the concern where it is after the owner replies, until they decide on it or choose a filter. */
   hold: (concern: ReviewConcern) => void;
+  /** Lists the concern in its own group again. */
+  release: (concern: ReviewConcern) => void;
   /** The group that the concern is listed in. */
   placeOf: (concern: ReviewConcern) => ConcernGroup;
   shows: (concern: ReviewConcern) => boolean;
@@ -24,6 +26,7 @@ export function useConcernFilter(): ConcernFilter {
       setHeld(new Map());
     },
     hold: (concern) => setHeld((now) => new Map(now).set(concern.id, placeOf(concern))),
+    release: ({ id }) => setHeld((now) => new Map([...now].filter(([held]) => held !== id))),
     placeOf,
     shows: (concern) => chosen === 'all' || chosen === placeOf(concern),
   };

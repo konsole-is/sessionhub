@@ -92,13 +92,16 @@ export function PointCard({
   concern,
   point,
   rows,
-  onAct,
+  onPost,
+  onDecide,
 }: {
   concern: ReviewConcern;
   point: ReviewPoint;
   rows: Rows;
-  /** Called before the owner replies, settles, opens or removes the concern. */
-  onAct?: () => void;
+  /** Called before the reply of the owner goes out. */
+  onPost?: () => void;
+  /** Called after the owner settled, reopened or removed the concern. */
+  onDecide?: () => void;
 }) {
   const { view, agent } = useReviewState();
   const action = useAction();
@@ -113,8 +116,9 @@ export function PointCard({
   const note = noteOfPoint(view, point, concern.checking ? agent : undefined);
   const run = (send: () => Promise<unknown>) => {
     if (action.busy) return;
-    onAct?.();
-    void action.run(send);
+    void action.run(send).then((done) => {
+      if (done) onDecide?.();
+    });
   };
   const settle = (settled: boolean) =>
     run(() => request('reviews.settle', { sessionId, id: point.id, settled }));
@@ -204,7 +208,7 @@ export function PointCard({
         about={{ kind: 'point', id: point.id }}
         concern={concern}
         target={{ kind: 'point', id: point.id }}
-        onPost={onAct}
+        onPost={onPost}
       />
     </ReviewRow>
   );

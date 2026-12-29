@@ -18,7 +18,7 @@ import { useReviewState } from './reviewState.ts';
 import styles from './Concerns.module.css';
 
 /** The comments of a thread on GitHub, the draft replies in it, and the fields to answer it. */
-export function ThreadTalk({ thread, onAct }: { thread: HostReviewThread; onAct?: () => void }) {
+export function ThreadTalk({ thread, onPost }: { thread: HostReviewThread; onPost?: () => void }) {
   const { view } = useReviewState();
   const replies = view.comments.filter(
     (comment) => comment.replyTo === thread.id && comment.state === 'draft',
@@ -40,7 +40,7 @@ export function ThreadTalk({ thread, onAct }: { thread: HostReviewThread; onAct?
         about={{ kind: 'hostThread', id: thread.id }}
         concern={view.concerns?.find(({ id }) => id === thread.id)}
         target={{ kind: 'thread', threadId: thread.id }}
-        onPost={onAct}
+        onPost={onPost}
       />
     </>
   );
@@ -50,15 +50,16 @@ export function ThreadTalk({ thread, onAct }: { thread: HostReviewThread; onAct?
 export function useDecisions(
   concern: ReviewConcern | undefined,
   thread: HostReviewThread,
-  onAct?: () => void,
+  onDecide?: () => void,
 ) {
   const { view } = useReviewState();
   const action = useAction();
   const { sessionId } = view;
   const run = (send: () => Promise<unknown>) => {
     if (action.busy) return;
-    onAct?.();
-    void action.run(send);
+    void action.run(send).then((done) => {
+      if (done) onDecide?.();
+    });
   };
   const resolve = (resolved: boolean) =>
     run(() => request('reviews.resolveThread', { sessionId, threadId: thread.id, resolved }));
