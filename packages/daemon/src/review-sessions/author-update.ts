@@ -32,12 +32,14 @@ export function concernsForUpdate(review: ReviewRecord, moment: Moment) {
   };
 }
 
-/** It gets another value when a commit, an answer or a decision can make an update out of date. */
+/** It gets another value when a commit, a new base, an answer or a decision can make an update out of date. */
 export function updateBasis(review: ReviewRecord, moment: Moment): string {
-  const { head, threads, comments, own, ownComments, points, marks } = heardOf(review);
+  const { head, base, baseRefName, ...heard } = heardOf(review);
+  const { threads, comments, own, ownComments, points, marks } = heard;
   const { author, owner } = concernsForUpdate(review, moment);
   const ids = [author, owner].map((all) => all.map(({ id }) => id));
-  return textId(JSON.stringify([head, threads, comments, own, ownComments, points, marks, ids]));
+  const code = [head, base, baseRefName];
+  return textId(JSON.stringify([code, threads, comments, own, ownComments, points, marks, ids]));
 }
 
 /** Where the concern `id` is on the host, for the author. */

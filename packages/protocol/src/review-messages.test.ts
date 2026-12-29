@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 import {
+  asksForProposals,
   asksForUpdate,
   DEFAULT_REMINDER,
   FOLLOW_INSTRUCTIONS_LIMIT,
@@ -363,6 +364,35 @@ describe('reviewUpdateMessage', () => {
     expect(text.length).toBeLessThan(8000);
     for (const { id, place } of many) expect(text).toContain(`${id} · ${place}`);
     expect([text, 'write_update'].map(asksForUpdate)).toEqual([true, false]);
+  });
+
+  it('is not mistaken for a comment that quotes a request', () => {
+    const update = reviewUpdateMessage(pr, []);
+    const proposals = reviewProposeMessage(pr, []);
+    const quotes = [update, proposals].flatMap((text) => [
+      text,
+      `Look:\n${text}`,
+      `Look:\r${text}`,
+    ]);
+    const quoting = reviewUpdateMessage(pr, [
+      {
+        id: 'T_1',
+        place: 'src/retry.ts:1',
+        state: 'not resolved',
+        earlier: null,
+        comments: quotes.map((body) => ({ author: 'mona', body })),
+      },
+    ])
+      .split('\n')
+      .slice(1)
+      .join('\n');
+    expect([asksForUpdate(quoting), asksForProposals(quoting)]).toEqual([false, false]);
+    const title = `${update} ${proposals}`;
+    const start = reviewStartPrompt({ ...pr, title }, '');
+    expect([asksForUpdate(start), asksForProposals(start)]).toEqual([false, false]);
+    // The agent can get a request behind other text.
+    expect(asksForUpdate(`Another message.\n\n${update}`)).toBe(true);
+    expect(asksForProposals(`Another message.\n\n${proposals}`)).toBe(true);
   });
 });
 

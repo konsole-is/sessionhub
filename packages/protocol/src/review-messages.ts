@@ -67,10 +67,15 @@ function commentLine({ path, toLine, body }: ReviewComment): string {
 
 const PROPOSE_REQUEST = 'Go through the whole pull request and propose review comments with';
 
+/** Whether a line of `text` starts a message with `request`. A quoted comment is indented. */
+const holdsRequest = (text: string, request: string): boolean =>
+  text.split('\n').some((line) => {
+    const [, said] = /^\[sessionhub review · [^\]]+\] (.*)/.exec(line) ?? [];
+    return said?.startsWith(request) ?? false;
+  });
+
 /** True when the prompt `text` holds a message of `reviewProposeMessage`. */
-export function asksForProposals(text: string): boolean {
-  return text.includes(PROPOSE_REQUEST);
-}
+export const asksForProposals = (text: string): boolean => holdsRequest(text, PROPOSE_REQUEST);
 
 /**
  * The message that asks the review session to propose comments for the whole pull request
@@ -432,7 +437,7 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
 const UPDATE_REQUEST = 'Write an update for the author of the pull request with write_update:';
 
 /** True when the prompt `text` holds a message of `reviewUpdateMessage`. */
-export const asksForUpdate = (text: string): boolean => text.includes(UPDATE_REQUEST);
+export const asksForUpdate = (text: string): boolean => holdsRequest(text, UPDATE_REQUEST);
 
 /**
  * The message that asks the review session what is missing for each of `concerns`, which wait for

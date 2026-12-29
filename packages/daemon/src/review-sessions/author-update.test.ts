@@ -170,6 +170,21 @@ describe('an update for the author', manyGitCommands, () => {
     expect((await poll(threads, { headRefOid })).update!.draft).toMatchObject({ outdated: true });
   });
 
+  it('says that the draft is out of date after the pull request got another base branch', async () => {
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    world.env.repo.git(
+      world.env.repo.fork,
+      'push',
+      '-q',
+      'origin',
+      `${record().base}:refs/heads/next`,
+    );
+    const { update } = await poll(threads, { baseRefName: 'next' });
+    expect(record().baseRefName).toBe('next');
+    expect(update!.draft).toMatchObject({ outdated: true });
+  });
+
   it('says that the draft is out of date after the owner asked for more in a thread', async () => {
     await ask();
     await write({ id: 'T_2', missing: 'A test.' });
