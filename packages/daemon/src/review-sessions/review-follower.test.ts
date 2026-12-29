@@ -676,10 +676,13 @@ describe('following a pull request after the review of the owner', manyGitComman
       const long = { ...own(), body: `${POINT}\n${'More words.\n'.repeat(6_000)}` };
       await poll([], withComments(long));
       await assess({ comments: [read()] });
-      await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      await world.env.client.request('reviews.markConcern', {
+        sessionId: world.session.id,
+        commentId: 'IC_1',
+      });
       const { id } = (await view()).concerns![0]!;
-      await env.client.request('reviews.reply', {
-        sessionId: session.id,
+      await world.env.client.request('reviews.reply', {
+        sessionId: world.session.id,
         target: { kind: 'point', id },
         body: 'Later is fine.',
       });

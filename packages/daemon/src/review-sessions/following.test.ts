@@ -740,7 +740,7 @@ describe('a point of a comment of the owner', () => {
       const { own } = aroundLastOwnIn(points[0]!, withPoint({}, comments));
       const asks = found({ decision: 'ask_owner', authorAsks: true, own });
       const now = withPoint({ ...asks, points }, comments);
-      return attentionOf(now, { agentRuns: true, now: NOW })[0]?.key;
+      return attentionOf(now, { agentRuns: true, now: NOW, unsent })[0]?.key;
     };
     const first = key(request.body);
     expect(first).toBeDefined();
