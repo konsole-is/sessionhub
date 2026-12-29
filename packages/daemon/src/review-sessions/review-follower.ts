@@ -344,7 +344,7 @@ export class ReviewFollower {
           at,
         };
       }
-      const known = [
+      const covered = [
         ...heard.comments,
         ...Object.values(heard.threads).flatMap(({ replies }) => replies),
       ];
@@ -371,10 +371,10 @@ export class ReviewFollower {
           ownReplies: heard.ownReplies,
           at,
         },
-        handled: [...new Set([...following.handled, ...known])],
+        handled: [...new Set([...following.handled, ...covered])],
       };
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
-      const assessed = new Set(known.map(keyedComment));
+      const assessed = new Set(covered.map(keyedComment));
       store.updateReview(sessionId, {
         following: next,
         notifiedHead: head,
