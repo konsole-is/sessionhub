@@ -49,6 +49,7 @@ const approve: Assessment = {
   authorAsks: false,
   authorDone: false,
   asked: [],
+  comments: [],
   ownReplies: [],
   at: 10,
 };

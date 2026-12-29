@@ -5,8 +5,9 @@ import {
   approvalCounts,
   authorComments,
   commentKey,
-  keyedComment,
+  isOvertaken,
   isRewritten,
+  keyedComment,
   lastReviewAt,
   NO_ANSWER,
   sameState,
@@ -20,6 +21,8 @@ import { openPoints, ownerComments, pointKey, pointsOf, unreadComments } from '.
 export type FollowEvent =
   /** The first message after a review, when something happened already. */
   | { kind: 'first' }
+  /** Another review of the owner, while something waits for an assessment. */
+  | { kind: 'review' }
   | { kind: 'head'; from: string; to: string }
   | { kind: 'base'; from: string; to: string }
   | { kind: 'answered' | 'edited' | 'resolved' | 'reopened'; threadId: string }
@@ -63,6 +66,7 @@ export function heardOf(review: ReviewRecord): Heard {
     head,
     base,
     baseRefName,
+    review: review.coveredReview,
     threads: Object.fromEntries(states.filter(([, state]) => !sameState(state, NO_ANSWER))),
     own: ownInConcerns(review),
     comments: authorComments(review).map(commentKey),
@@ -127,9 +131,10 @@ export function heardAtReview(review: ReviewRecord): Heard {
  * owner did not review it.
  */
 export function reviewEvents(before: Heard | null, review: ReviewRecord): FollowEvent[] {
+  const owed = review.following.owedSince !== null;
   if (before === null) {
     const since = reviewEvents(heardAtReview(review), review);
-    const isDue = since.length > 0 || review.reviewedHead === null;
+    const isDue = owed || since.length > 0 || review.reviewedHead === null;
     return isDue ? [{ kind: 'first' }, ...since] : [];
   }
   const now = heardOf(review);
@@ -139,6 +144,7 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     (assessment?.outcome === 'approve' && assessment.at > lastReviewAt(review));
   const isSettled = now.settled !== null && now.settled !== (before.settled ?? null) && !isDone;
   const events: FollowEvent[] = [];
+  if (owed && isOvertaken(before, review)) events.push({ kind: 'review' });
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
   // A push moves the merge base too. Alone, it moves only with the base branch.
   if (
