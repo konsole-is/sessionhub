@@ -740,9 +740,16 @@ describe('following a pull request after the review of the owner', manyGitComman
     it('is open again after "Not a concern" and back, also when the owner settled it', async () => {
       const { first, id } = await withPoint();
       const settle = (point: string) =>
-        env.client.request('reviews.settle', { sessionId: session.id, id: point, settled: true });
+        world.env.client.request('reviews.settle', {
+          sessionId: world.session.id,
+          id: point,
+          settled: true,
+        });
       const mark = () =>
-        env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+        world.env.client.request('reviews.markConcern', {
+          sessionId: world.session.id,
+          commentId: 'IC_1',
+        });
       await settle(id);
       await edit(id, 'remove');
       await edit(id, 'restore');
@@ -762,10 +769,17 @@ describe('following a pull request after the review of the owner', manyGitComman
       const first = own();
       await poll([], withComments(first));
       await assess({ comments: [read()] });
-      await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      await world.env.client.request('reviews.markConcern', {
+        sessionId: world.session.id,
+        commentId: 'IC_1',
+      });
       const { id } = (await view()).concerns![0]!;
-      await env.client.request('reviews.settle', { sessionId: session.id, id, settled: true });
-      const answer = comment('IC_2', author);
+      await world.env.client.request('reviews.settle', {
+        sessionId: world.session.id,
+        id,
+        settled: true,
+      });
+      const answer = comment('IC_2', world.author);
       expect((await poll([], withComments(first, answer))).concerns).toMatchObject([
         { id, group: 'settled', settledBy: 'you' },
       ]);
