@@ -2786,7 +2786,8 @@ export class SessionService {
                 launch.checkedKeys = true;
                 delete launch.firstKeys;
                 for (const key of keys) this.ownerTypes(terminalId, key);
-                if (!launch.job && !scanned.clients) delete launch.checkedKeys;
+                if (!scanned.clients && (!launch.job || launch.job.members.size === 1))
+                  delete launch.checkedKeys;
               })
               .catch(() => {
                 launch.clientChanged = true;

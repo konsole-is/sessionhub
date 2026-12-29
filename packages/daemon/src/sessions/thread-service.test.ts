@@ -309,30 +309,36 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
   });
 
-  it('remembers a wrapped Gemini client after interactive setup', async () => {
-    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
-    reopen('A');
-    runAgyWrapper('A');
-    sessionService.launchOf('A')!.command = 'bash wrapper.sh';
-    const rows = await readProcesses();
-    rows[1]!.name = 'bash';
-    vi.spyOn(host, 'foreground').mockReturnValue('bash');
-    readProcesses.mockResolvedValue(rows.slice(0, 2));
-    sessionService['uncheckedLaunches'].add('term-A');
-    await sessionService.expireStarts(Date.now());
-    sessionService.ownerTypes('term-A', 'work\r');
-    await sessionService['waitForGeminiScans']('A');
-    readProcesses.mockResolvedValue(rows);
-    sessionService.ownerTypes('term-A', '/quit\r');
-    await sessionService['waitForGeminiScans']('A');
-    expect(host.written).toEqual([
-      ['term-A', 'work\r'],
-      ['term-A', '/quit\r'],
-    ]);
-    host.exit('term-A');
-    readProcesses.mockResolvedValue([]);
-    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
-  });
+  it.each(['bash', 'python3'])(
+    'remembers a wrapped Gemini client after interactive setup in %s',
+    async (launcher) => {
+      const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      sessionService.launchOf('A')!.command = launcher + ' wrapper';
+      const rows = await readProcesses();
+      rows[1]!.name = launcher;
+      vi.spyOn(host, 'foreground').mockReturnValue(launcher);
+      readProcesses.mockResolvedValue(rows.slice(0, 2));
+      sessionService['uncheckedLaunches'].add('term-A');
+      await sessionService.expireStarts(Date.now());
+      sessionService.ownerTypes('term-A', 'work\r');
+      await sessionService['waitForGeminiScans']('A');
+      readProcesses.mockResolvedValue(rows);
+      sessionService.ownerTypes('term-A', '/quit\r');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual([
+        ['term-A', 'work\r'],
+        ['term-A', '/quit\r'],
+      ]);
+      host.exit('term-A');
+      readProcesses.mockResolvedValue([]);
+      expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
+    },
+  );
 
   it('keeps the worktree when an earlier scan sees Gemini but Archive sees no job', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
