@@ -741,6 +741,39 @@ describe('a point of a comment of the owner', () => {
     expect(groupOf({ ...later, editedAt: 40 })).toBe('waiting');
   });
 
+  it('is not settled by the agent any more after an edit of the review that answered it', () => {
+    const answered = sent(2, { id: 'R2', author: later.author, body: 'Done.' });
+    const points = [point({ since: [{ kind: 'comment', id: 'R2' }] })];
+    const settled = found({ decision: 'settled', replies: [commentKey(answered)] });
+    const withReview = (patch: Partial<HostReview> = {}) =>
+      review(
+        [],
+        { ...settled, points },
+        {},
+        {
+          comments: [request],
+          reviews: [{ ...answered, ...patch }],
+        },
+      );
+    expect(concern(withReview(), false)?.group).toBe('settled');
+    const edited = withReview({ body: 'Done, but not for restores.' });
+    expect(concern(edited, false)?.group).toBe('waiting');
+    expect(reviewEvents(heardOf(withReview()), edited)).toEqual([{ kind: 'comment', id: 'R2' }]);
+  });
+
+  it('is checked again after an edit of any reply of the owner about it', () => {
+    const replies = [30, 31].map((at) => comment('owner', at, { id: `IC${at}` }));
+    const points = [point({ since: replies.map(({ id }) => ({ kind: 'comment' as const, id })) })];
+    const own = replies.map(commentKey).join(' ');
+    const settled = { ...found({ decision: 'settled', own }), points };
+    const [first, last] = replies;
+    const before = withPoint(settled, [request, first!, last!]);
+    const edited = withPoint(settled, [request, { ...first!, editedAt: 40 }, last!]);
+    expect(concern(before, false)?.group).toBe('settled');
+    expect(concern(edited, false)?.group).toBe('waiting');
+    expect(reviewEvents(heardOf(before), edited)).toEqual([{ kind: 'rewritten', concernId: 'P1' }]);
+  });
+
   it('makes an event of a new, an edited and a marked comment, and none of a removed point', () => {
     const before = withPoint();
     const heard = heardOf(before);

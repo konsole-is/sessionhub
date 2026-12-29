@@ -18,8 +18,8 @@ import {
   countOf,
   isUnsent,
   newFromOthers,
+  newInConcern,
   newInItem,
-  newInPoint,
   newInThread,
   otherItemId,
   otherItems,
@@ -144,9 +144,7 @@ export function ReviewsView({
                   ? filter.shows(concern)
                   : rows.isOpen((thread ? thread.reviewId : point.commentId) ?? ''),
               )
-              .flatMap(({ thread, point }) =>
-                thread ? newInThread(view, thread) : newInPoint(view, point),
-              )
+              .flatMap((item) => newInConcern(view, item))
           : [];
   const fresh = useNewComments(sessionId, visible ? page : null, unseen);
   // What someone else wrote since the last visit starts open.

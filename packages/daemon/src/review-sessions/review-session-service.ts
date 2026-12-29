@@ -69,6 +69,7 @@ import {
   ownerComments,
   pointsOf,
   publicPoint,
+  unassessed,
   unreadComments,
   withPoint,
 } from './points.ts';
@@ -1081,18 +1082,19 @@ export class ReviewSessionService {
         if (commentId === undefined || since.length === point.since.length)
           throw new RpcError(`the comment ${commentId} is not matched to ${id}`, 'invalid');
         // The agent and the owner decided with the wrong comment in mind.
-        const { [id]: _, ...concerns } = following.concerns;
         const { [id]: mark, ...others } = review.concernMarks;
         const unmatched = [...point.unmatched, commentId];
-        const next = withPoint(following, { ...point, since, unmatched, changedAt });
+        const next = { ...point, since, unmatched, changedAt };
         this.store.updateReview(sessionId, {
-          following: { ...next, concerns },
+          following: withPoint(unassessed(following, id), next),
           ...(mark?.group === 'settled' ? { concernMarks: others } : {}),
         });
       } else {
         const removed = action === 'remove';
         const next = { ...point, removed, changedAt: removed ? point.changedAt : changedAt };
-        this.store.updateReview(sessionId, { following: withPoint(following, next) });
+        this.store.updateReview(sessionId, {
+          following: withPoint(removed ? following : unassessed(following, id), next),
+        });
       }
       this.notifier.changed('reviews', sessionId);
       return null;
@@ -1124,7 +1126,9 @@ export class ReviewSessionService {
         removed: false,
         changedAt: Date.now(),
       };
-      this.store.updateReview(sessionId, { following: withPoint(review.following, point) });
+      this.store.updateReview(sessionId, {
+        following: withPoint(unassessed(review.following, point.id), point),
+      });
       this.notifier.changed('reviews', sessionId);
       return null;
     });

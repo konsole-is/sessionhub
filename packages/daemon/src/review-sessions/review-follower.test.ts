@@ -818,6 +818,58 @@ describe('following a pull request after the review of the owner', manyGitComman
       await expect(assess()).rejects.toThrow(id);
     });
 
+    it('needs another decision after the owner restores or marks it again', async () => {
+      const { first, id } = await withPoint({ decision: 'settled', note: 'It moved.' });
+      await edit(id, 'remove');
+      await edit(id, 'restore');
+      expect((await view()).concerns).toEqual([{ id, kind: 'point', group: 'waiting' }]);
+      await poll([], withComments(first));
+      await expect(assess({ outcome: 'approve' })).rejects.toThrow(id);
+      await assess({ concerns: [decide(id)] });
+      await edit(id, 'remove');
+      const mark = () =>
+        env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      await mark();
+      await poll([], withComments(first));
+      const [marked] = (await view()).concerns!;
+      await assess({ concerns: [decide(marked!.id)] });
+      await edit(marked!.id, 'remove');
+      await mark();
+      expect((await view()).concerns).toMatchObject([{ id: marked!.id, group: 'waiting' }]);
+    });
+
+    it('is not settled by an answer from before the owner undid a match', async () => {
+      const { first, id } = await withPoint();
+      const [wrong, next] = [comment('IC_2', author), comment('IC_3', author, 'Pushed.')];
+      await poll([], withComments(first, wrong));
+      await assess({ concerns: [decide(id, { decision: 'waiting', answers: ['IC_2'] })] });
+      await poll([], withComments(first, wrong, next));
+      await env.client.request('reviews.editPoint', {
+        sessionId: session.id,
+        id,
+        action: 'unmatch',
+        commentId: 'IC_2',
+      });
+      await assess({ concerns: [decide(id)], outcome: 'approve' });
+      expect(await view()).toMatchObject({ advice: null, concerns: [{ id, group: 'waiting' }] });
+      await poll([], withComments(first, wrong, next));
+      expect(sends().at(-1)).toContain(id);
+      await expect(assess()).rejects.toThrow(id);
+    });
+
+    it('is not settled by an answer from before the owner opened it again', async () => {
+      const { first, id } = await withPoint({ decision: 'settled', note: 'It moved.' });
+      const answer = comment('IC_2', author);
+      await poll([], withComments(first, answer));
+      const target = { sessionId: session.id, id };
+      await env.client.request('reviews.settle', { ...target, settled: false });
+      await assess({ concerns: [decide(id)], outcome: 'approve' });
+      expect(await view()).toMatchObject({ advice: null, concerns: [{ id, group: 'waiting' }] });
+      await poll([], withComments(first, answer, comment('IC_3', author, 'Pushed.')));
+      await assess({ concerns: [decide(id)] });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'settled' }]);
+    });
+
     it('leaves no question about a point that the owner settled', async () => {
       await poll([], withComments(own()));
       await assess({

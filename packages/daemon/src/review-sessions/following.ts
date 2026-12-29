@@ -43,6 +43,8 @@ export interface Heard {
   ownComments?: string[];
   /** The points that the owner changed, as `pointKey`. */
   points?: string[];
+  /** The marks of the owner, as `markKey`. */
+  marks?: string[];
   /** The reviews of the owner that are dismissed, by id. */
   dismissed: string[];
   /** When someone last requested a review of the owner, or null for no open request. */
@@ -181,9 +183,19 @@ export const newAnswers = (thread: HostReviewThread, viewer: string) =>
 export const isAnswered = (thread: HostReviewThread, viewer: string) =>
   newAnswers(thread, viewer).length > 0;
 
-/** The id of a comment with the time of its last edit, so that an edit makes another key. */
-export const commentKey = ({ id, editedAt }: { id: string; editedAt?: number | null }) =>
-  `${id}@${editedAt ?? ''}`;
+/**
+ * The id of a comment with its last edit, so that an edit makes another key. The host does not say
+ * when someone edited a review, so its text is in the key.
+ */
+export const commentKey = ({
+  id,
+  body,
+  editedAt,
+}: {
+  id: string;
+  body: string;
+  editedAt?: number | null;
+}) => `${id}@${editedAt === undefined ? textId(body) : (editedAt ?? '')}`;
 
 /** The id of the comment that `commentKey` made `key` from. */
 export const keyedComment = (key: string) => key.slice(0, key.lastIndexOf('@'));
@@ -234,10 +246,9 @@ export function aroundLastOwnIn(
       .map((comment) => [comment.id, commentKey(comment)]),
   );
   const at = since.findLastIndex((match) => match.kind === 'comment' && byOwner.has(match.id));
-  const last = since[at];
   const keys = [
     ...(marked ? [`${marked.id}@${textId(marked.body)}`] : []),
-    ...(last?.kind === 'comment' ? [byOwner.get(last.id)!] : []),
+    ...since.flatMap((match) => (match.kind === 'comment' ? (byOwner.get(match.id) ?? []) : [])),
   ];
   return { own: keys.join(' ') || null, after: since.slice(at + 1) };
 }
