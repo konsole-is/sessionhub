@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Config, PullRequestStatus, Worktree, WorktreeRemoval } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { fillTemplate } from '../config.ts';
-import { git, repoRoot, uncommittedFiles } from '../git/git.ts';
+import { git, repoRoot, tryGit, uncommittedFiles } from '../git/git.ts';
 import {
   queryKey,
   type BranchQuery,
@@ -31,7 +31,12 @@ export interface WorktreeServiceOptions {
   env: NodeJS.ProcessEnv;
   /** Fetches the state of the session's new pull request artifacts. */
   pollPullRequests: (sessionId: string) => void;
-  checkGeminiUse: (folder: string) => Promise<() => boolean>;
+  checkGeminiUse: (folder: string) => Promise<
+    AsyncDisposable & {
+      pids?: ReadonlySet<number>;
+      inUse(): Promise<boolean>;
+    }
+  >;
   /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
   /** Drops the done choice of the turn of a session whose done report a new pull request ended. */
@@ -67,7 +72,7 @@ export class WorktreeService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly pollPullRequests: (sessionId: string) => void;
   private readonly checkGeminiUse: WorktreeServiceOptions['checkGeminiUse'];
-  private readonly processFolders: () => Promise<string[]>;
+  private readonly processFolders: typeof processFolders;
   private readonly dropDone: (sessionId: string) => void;
   /** When a code host was last asked for the pull requests of a branch, by host and queryKey. */
   private readonly askedAt = new Map<string, number>();
@@ -114,23 +119,27 @@ export class WorktreeService {
 
   async remove(session: SessionRecord, path: string): Promise<WorktreeRemoval> {
     const entry = await this.find(session, path);
+    const tracked = this.trackedPullRequest(entry);
     const described = await this.describe(entry, await this.processFolders().catch(() => []));
     if (described.state !== 'safe')
       throw new RpcError(`${described.name} is not safe to remove: ${described.reason}`, 'invalid');
     const { worktree, main } = entry;
     const pr = await this.matchedPullRequest(entry);
-    const geminiUses = await this.checkGeminiUse(worktree.path);
+    await using gemini = await this.checkGeminiUse(worktree.path);
+    const folders = await this.processFolders(undefined, gemini.pids);
     const current = (await linkedWorktrees(main))?.worktrees.find(
       (tree) => tree.path === worktree.path,
     );
-    if (!isDeepStrictEqual(worktree, current))
+    if (await gemini.inUse())
+      throw new RpcError(`${described.name} is not safe to remove: ${GEMINI_IN_USE}`, 'invalid');
+    if (
+      !isDeepStrictEqual(worktree, current) ||
+      !isDeepStrictEqual(tracked, this.trackedPullRequest(entry))
+    )
       throw new RpcError(
         `${described.name} changed while checking whether it was safe to remove`,
         'invalid',
       );
-    const folders = await this.processFolders();
-    if (geminiUses())
-      throw new RpcError(`${described.name} is not safe to remove: ${GEMINI_IN_USE}`, 'invalid');
     if (folders.some((dir) => isWithin(worktree.path, dir)) || isHeldOpen(worktree.path))
       throw new RpcError(`${described.name} is not safe to remove: a program uses it`, 'invalid');
     await git(main, ['worktree', 'remove', worktree.path]);
@@ -141,11 +150,22 @@ export class WorktreeService {
       (!worktree.head || !(await deleteBranchAt(main, worktree.branch, worktree.head)))
     )
       removal.message = `Git kept the local branch ${worktree.branch}.`;
-    else if (pr?.state === 'merged' && pr.headRefOid && worktree.branch)
-      removal = {
-        movedSessions,
-        ...(await this.deleteRemoteBranch(pr.url, worktree.branch, pr.headRefOid)),
-      };
+    else if (worktree.branch) {
+      // Unlike git branch -D, update-ref leaves the old upstream and push settings.
+      if (
+        (await tryGit(main, [
+          'for-each-ref',
+          '--format=%(refname)',
+          `refs/heads/${worktree.branch}`,
+        ])) === ''
+      )
+        await tryGit(main, ['config', '--local', '--remove-section', `branch.${worktree.branch}`]);
+      if (pr?.state === 'merged' && pr.headRefOid)
+        removal = {
+          movedSessions,
+          ...(await this.deleteRemoteBranch(pr.url, worktree.branch, pr.headRefOid)),
+        };
+    }
     worktreesChanged(this.notifier, this.store, entry.sessionId);
     changesChanged(this.notifier, this.store, entry.sessionId);
     return removal;
@@ -273,8 +293,8 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
-    const geminiUses = await this.checkGeminiUse(worktree.path);
-    if (geminiUses()) return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
+    await using gemini = await this.checkGeminiUse(worktree.path);
+    if (await gemini.inUse()) return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
       return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
     // A review session pushes no work, so only its uncommitted files count as unsaved.

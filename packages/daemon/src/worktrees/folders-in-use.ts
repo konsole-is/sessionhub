@@ -1,16 +1,23 @@
 import { execFile } from 'node:child_process';
 import { readdirSync, readlinkSync, renameSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { windowsProcesses, windowsProcessFolder } from '@sessionhub/protocol/windows';
+import {
+  windowsProcesses,
+  windowsProcessEnvironment,
+  windowsProcessFolder,
+} from '@sessionhub/protocol/windows';
 import { isWithin, realPathOrSame } from '../fs/folders.ts';
 
 /**
- * The current folder of each readable process except the daemon and, when supplied,
- * the shell with PID `shellPid`. Rejects when it cannot list the processes.
+ * The current folders of readable processes except the daemon, the given shell
+ * and temporary observers. Rejects when it cannot list processes.
  */
-export async function processFolders(shellPid?: number): Promise<string[]> {
-  const include = (pid: number) => pid !== process.pid && pid !== shellPid;
-  if (process.platform === 'win32') return foldersFromWindows(include);
+export async function processFolders(
+  shellPid?: number,
+  observers?: ReadonlySet<number>,
+): Promise<string[]> {
+  const include = (pid: number) => pid !== process.pid && pid !== shellPid && !observers?.has(pid);
+  if (process.platform === 'win32') return foldersFromWindows(include, observers);
   return process.platform === 'linux' ? foldersFromProc(include) : foldersFromLsof(include);
 }
 
@@ -42,9 +49,26 @@ export function isHeldOpen(folder: string): boolean {
   }
 }
 
-function foldersFromWindows(include: (pid: number) => boolean): string[] {
-  return windowsProcesses().flatMap(({ pid }) => {
-    const folder = include(pid) ? windowsProcessFolder(pid) : null;
+function foldersFromWindows(
+  include: (pid: number) => boolean,
+  observers?: ReadonlySet<number>,
+): string[] {
+  const rows = windowsProcesses();
+  const clients = new Set(observers);
+  if (clients.size) {
+    // A .cmd launcher and its client share a terminal marker. A parent PID alone can be reused.
+    const children = Map.groupBy(rows, (row) => row.ppid);
+    for (const pid of clients) {
+      const marker = windowsProcessEnvironment(pid)?.find((v) =>
+        v.startsWith('SESSIONHUB_TERMINAL='),
+      );
+      if (!marker) continue;
+      for (const child of children.get(pid) ?? [])
+        if (windowsProcessEnvironment(child.pid)?.includes(marker)) clients.add(child.pid);
+    }
+  }
+  return rows.flatMap(({ pid }) => {
+    const folder = include(pid) && !clients.has(pid) ? windowsProcessFolder(pid) : null;
     // The folder has the form that the program used, which can be a short name.
     return folder === null ? [] : [realPathOrSame(folder)];
   });

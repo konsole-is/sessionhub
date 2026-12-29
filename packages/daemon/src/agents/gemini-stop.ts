@@ -90,55 +90,72 @@ function statusSettings(file: string) {
 }
 
 /**
- * Check every archived conversation on the local server without sending input.
- * The temporary clients never claim a session. Any uncertain result keeps the checkout.
+ * Watch without sending input. Call idle once after the other checks to disconnect
+ * and read the last reports. Dispose the watch even on early returns.
  */
-export async function archivedGeminiIdle(
+export async function watchArchivedGemini(
   conversations: ArchivedConversation[],
   environment: NodeJS.ProcessEnv,
   timeoutMs = 5000,
-): Promise<boolean> {
+) {
   const first = conversations[0];
-  if (!first) return false;
+  if (!first) return;
   const local = () => geminiServerRunning(environment, first.cwd, timeoutMs);
-  if (!(await local())) return false;
+  if (!(await local())) return;
   const env = childEnv(environment);
   const client = new TerminalHost();
   try {
-    using dir = mkdtempDisposableSync(join(tmpdir(), 'sessionhub-agy-'));
+    await using resources = new AsyncDisposableStack();
+    const dir = resources.use(mkdtempDisposableSync(join(tmpdir(), 'sessionhub-agy-')));
     const checks: { id: string; idle: () => boolean | undefined }[] = [];
-    try {
-      for (const conversation of conversations) {
-        const { cwd, conversationId } = conversation;
-        if (!/^\w[\w-]*$/.test(conversationId)) return false;
-        const id = randomUUID();
-        const file = join(dir.path, id);
-        const args = [
-          '--server',
-          '--conversation',
-          conversationId,
-          '--settings',
-          statusSettings(file),
-        ];
-        const start = commandFor('agy', args, { env, cwd });
-        client.spawn({ id, shell: start.command, args: start.args, env, cwd, ...start.options });
-        checks.push({ id, idle: () => idleReports(file, conversation) });
-      }
-      const deadline = performance.now() + timeoutMs;
-      for (;;) {
-        const results = checks.map(({ id, idle }) => client.isAlive(id) && idle());
-        if (results.includes(false) || performance.now() >= deadline) return false;
-        if (results.every(Boolean)) break;
-        await sleep(50);
-      }
-      if (!(await local()) || checks.some(({ id }) => !client.isAlive(id))) return false;
-    } finally {
+    const pids = new Set<number>();
+    const disconnect = async () => {
       for (const { id } of checks) client.kill(id);
       await Promise.all(checks.map(({ id }) => client.waitForExit(id, 1000)));
+    };
+    resources.defer(disconnect);
+    for (const conversation of conversations) {
+      const { cwd, conversationId } = conversation;
+      if (!/^\w[\w-]*$/.test(conversationId)) return;
+      const id = randomUUID();
+      const file = join(dir.path, id);
+      const args = [
+        '--server',
+        '--conversation',
+        conversationId,
+        '--settings',
+        statusSettings(file),
+      ];
+      const start = commandFor('agy', args, { env, cwd });
+      client.spawn({ id, shell: start.command, args: start.args, env, cwd, ...start.options });
+      checks.push({ id, idle: () => idleReports(file, conversation) });
+      const pid = client.pid(id);
+      if (!pid) return;
+      pids.add(pid);
     }
-    return checks.every(({ id, idle }) => !client.isAlive(id) && idle());
+    const deadline = performance.now() + timeoutMs;
+    for (;;) {
+      const results = checks.map(({ id, idle }) => client.isAlive(id) && idle());
+      if (results.includes(false) || performance.now() >= deadline) return;
+      if (results.every(Boolean)) break;
+      await sleep(50);
+    }
+    const cleanup = resources.move();
+    return {
+      pids,
+      async idle() {
+        try {
+          if (!(await local()) || checks.some(({ id }) => !client.isAlive(id))) return false;
+          await disconnect();
+          return checks.every(({ id, idle }) => !client.isAlive(id) && idle());
+        } catch {
+          return false;
+        }
+      },
+      close: () => cleanup.disposeAsync(),
+    };
   } catch {
-    return false;
+    return;
   }
 }
 
