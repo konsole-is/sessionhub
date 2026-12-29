@@ -1,0 +1,249 @@
+import type {
+  ConcernFix,
+  HostComment,
+  HostReviewThread,
+  ReviewOutcome,
+} from '@sessionhub/protocol';
+import type { ReviewRecord } from '../store/store.ts';
+import type { ConcernMark } from './concerns.ts';
+import { shownAt } from './new-comments.ts';
+
+const MINUTE = 60_000;
+
+/** How long a comment waits for the agent before the owner hears of it without an assessment. */
+export const ASSESS_MS = 10 * MINUTE;
+
+/** How long the author must push nothing before a pull request with an answer to everything is done. */
+const QUIET_MS = 30 * MINUTE;
+
+/** The part of a thread that an assessment depends on. */
+export interface ThreadState {
+  /** Each comment of someone else, with the time of its last edit. */
+  replies: string[];
+  resolved: boolean;
+}
+
+/** What the agent last heard about the pull request. */
+export interface Heard {
+  head: string;
+  base: string;
+  baseRefName: string;
+  /** `ReviewRecord.coveredReview` then. */
+  review: string | null;
+  /** The threads of the owner that someone answered or resolved, by id. */
+  threads: Record<string, ThreadState>;
+  /** The `ownKey` of each thread of the owner, by the id of the thread. */
+  own: Record<string, string>;
+  /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
+  comments: string[];
+  /** The `commentKey` of each comment of the owner on the whole pull request. */
+  ownReplies: string[];
+  /** The reviews of the owner that are dismissed, by id. */
+  dismissed: string[];
+  /** When someone last requested a review of the owner, or null for no open request. */
+  request: number | null;
+}
+
+/** What the agent decided about one concern, and the state of the thread that it is about. */
+export interface ConcernAssessment extends ThreadState {
+  decision: 'settled' | 'waiting' | 'ask_owner';
+  note: string;
+  fix?: ConcernFix;
+  suggestedReply?: string;
+  /** The author waits for an answer of the owner. */
+  authorAsks: boolean;
+  /** The `ownKey` that the agent knew. */
+  own: string | null;
+  /** `Following.code` then. */
+  code: string;
+  at: number;
+}
+
+/** What the agent said about the whole pull request, and the commits that it is about. */
+export interface Assessment {
+  head: string;
+  base: string;
+  baseRefName: string;
+  outcome: ReviewOutcome;
+  reason: string;
+  authorDone: boolean;
+  authorAsks: boolean;
+  /** The ids of the concerns that the agent asked the owner about. */
+  asked: string[];
+  /** `Heard.comments` that the agent knew. */
+  comments: string[];
+  /** `Heard.ownReplies` then. */
+  ownReplies: string[];
+  at: number;
+}
+
+/** What sessionhub keeps to follow a pull request after the owner's review. */
+export interface Following {
+  /** Null until the agent heard of the pull request after the first review. */
+  heard: Heard | null;
+  /** Since when something waits for an assessment, or null when nothing does. */
+  owedSince: number | null;
+  /** When the agent got the message that it did not answer yet. */
+  askedAt: number | null;
+  /** The number of the last message, or 0 before the first one. */
+  message: number;
+  assessment: Assessment | null;
+  /** By the id of the concern. */
+  concerns: Record<string, ConcernAssessment>;
+  /** It gets another value each time the changes of the pull request itself change. */
+  code: string;
+  /** `code` at the owner's last review. */
+  reviewedCode: string;
+  /** The base branch at the owner's last review, or null while sessionhub does not know it. */
+  reviewedBaseRef: string | null;
+  /** When sessionhub last pinned a new head. */
+  headAt: number;
+  /** When sessionhub first held back each comment for an assessment, by its `commentKey`. */
+  held: Record<string, number>;
+  /** The `commentKey` of each comment that an assessment covers. */
+  handled: string[];
+  /** What the owner got a notification about, as `Attention.key`. */
+  notified: string[];
+}
+
+export const NOT_FOLLOWED: Following = {
+  heard: null,
+  owedSince: null,
+  askedAt: null,
+  message: 0,
+  assessment: null,
+  concerns: {},
+  code: '',
+  reviewedCode: '',
+  reviewedBaseRef: null,
+  headAt: 0,
+  held: {},
+  handled: [],
+  notified: [],
+};
+
+/**
+ * `following` after a new review of the owner that covers `covered`. The agent did not know that
+ * review, so what it did not answer yet is due again.
+ */
+export const afterReview = (
+  following: Following,
+  covered: Pick<Following, 'reviewedCode' | 'reviewedBaseRef'>,
+): Following => ({
+  ...following,
+  ...covered,
+  assessment: null,
+  askedAt: null,
+  owedSince: following.owedSince === null ? null : Date.now(),
+});
+
+/** Whether the owner submitted another review since `heard`. */
+export const isOvertaken = (heard: Heard | null, { coveredReview }: ReviewRecord) =>
+  heard !== null && coveredReview !== null && heard.review !== coveredReview;
+
+export const published = (thread: HostReviewThread) =>
+  thread.comments.filter(({ pending }) => !pending);
+
+/** The comments of other people in `thread`. A bot does not act for the author. */
+export const byOthers = (thread: HostReviewThread, viewer: string) =>
+  published(thread).filter(({ author }) => author.login !== viewer && !author.bot);
+
+/** The newest comment of the owner `viewer` in `thread`, with what came before and after it. */
+export function aroundLastOwn(thread: HostReviewThread, viewer: string) {
+  const comments = published(thread).sort((a, b) => shownAt(a) - shownAt(b));
+  const at = comments.findLastIndex(({ author }) => author.login === viewer);
+  return { own: comments[at], before: comments.slice(0, at), after: comments.slice(at + 1) };
+}
+
+/** The newest comment of the owner `viewer` in `thread`, or null. */
+export const lastOwn = (thread: HostReviewThread, viewer: string) =>
+  aroundLastOwn(thread, viewer).own ?? null;
+
+/** The comments of other people in `thread` after the newest one of the owner `viewer`. */
+export const newAnswers = (thread: HostReviewThread, viewer: string) =>
+  byOthers({ ...thread, comments: aroundLastOwn(thread, viewer).after }, viewer);
+
+/** Whether someone answered in `thread` after the newest comment of the owner `viewer`. */
+export const isAnswered = (thread: HostReviewThread, viewer: string) =>
+  newAnswers(thread, viewer).length > 0;
+
+/** The id of a comment with the time of its last edit, so that an edit makes another key. */
+export const commentKey = ({ id, editedAt }: { id: string; editedAt?: number | null }) =>
+  `${id}@${editedAt ?? ''}`;
+
+/** The id of the comment that `commentKey` made `key` from. */
+export const keyedComment = (key: string) => key.slice(0, key.lastIndexOf('@'));
+
+/** The key of the newest comment of the owner `viewer` in `thread`, or null. */
+export function ownKey(thread: HostReviewThread, viewer: string): string | null {
+  const own = lastOwn(thread, viewer);
+  return own && commentKey(own);
+}
+
+/** Whether `now` is the key of the same comment as `before`, after an edit. */
+export const isRewritten = (before: string | null, now: string | null) =>
+  before !== null && now !== null && before !== now && keyedComment(before) === keyedComment(now);
+
+export const stateOfThread = (thread: HostReviewThread, viewer: string): ThreadState => ({
+  replies: byOthers(thread, viewer).map(commentKey),
+  resolved: thread.resolved,
+});
+
+export const NO_ANSWER: ThreadState = { replies: [], resolved: false };
+
+export const sameState = (a: ThreadState, b: ThreadState) =>
+  a.resolved === b.resolved &&
+  a.replies.length === b.replies.length &&
+  a.replies.every((key, index) => key === b.replies[index]);
+
+/** Whether `found` is about `thread` as it is now, for the owner `viewer`. */
+export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
+  sameState(found, stateOfThread(thread, viewer)) && found.own === ownKey(thread, viewer);
+
+/** Whether `mark` knew `comment` as it is now. */
+export const isKnown = (mark: ConcernMark, comment: HostComment) =>
+  // Older versions stored the ids only.
+  mark.known.includes(commentKey(comment)) || mark.known.includes(comment.id);
+
+/** Whether nobody but the owner changed `thread` since the decision `mark`. */
+export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boolean {
+  if (!byOthers(thread, viewer).every((comment) => isKnown(mark, comment))) return false;
+  if (mark.group === 'settled') return !mark.resolved || thread.resolved;
+  return mark.resolved === thread.resolved;
+}
+
+/** Whether the agent assesses each change of the pull request: from the owner's first review on. */
+export const isFollowed = ({ reviewedHead, endedAt }: ReviewRecord) =>
+  reviewedHead !== null && endedAt === null;
+
+/** When the owner last submitted a review, or 0. */
+export const lastReviewAt = ({ hostData: { sentReviews } }: Pick<ReviewRecord, 'hostData'>) =>
+  Math.max(0, ...sentReviews.map(({ submittedAt }) => submittedAt));
+
+/** Whether an assessment that is due since `following.owedSince` can still arrive in time. */
+export const awaitsAgent = ({ owedSince, askedAt }: Following, now: number) =>
+  owedSince !== null && now - (askedAt ?? owedSince) < ASSESS_MS;
+
+/**
+ * Whether the author finished the work on the owner's concerns, `threads`. A commit alone does
+ * not say so.
+ */
+export function authorDone(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'concernMarks'>,
+  threads: HostReviewThread[],
+  now: number,
+): boolean {
+  const { following, concernMarks, hostData } = review;
+  const { viewer, reviewRequest, readyAt } = hostData;
+  const last = lastReviewAt(review);
+  if (reviewRequest?.by === review.author && reviewRequest.at > last) return true;
+  if ((readyAt ?? 0) > last || following.assessment?.authorDone) return true;
+  if (viewer === null || now - following.headAt < QUIET_MS) return false;
+  return threads.every((thread) => {
+    const mark = concernMarks[thread.id];
+    if (thread.resolved || (mark?.group === 'settled' && holds(mark, thread, viewer))) return true;
+    const found = following.concerns[thread.id];
+    if (found?.decision === 'settled' && isAbout(found, thread, viewer)) return true;
+    return isAnswered(thread, viewer);
+  });
+}

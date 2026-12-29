@@ -39,6 +39,7 @@ import {
   unexcused,
 } from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
+import type { AssessmentInput } from '../review-sessions/review-follower.ts';
 import type { ThemeProposals } from '../themes/theme-proposals.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 import { pathInRepository } from '../fs/folders.ts';
@@ -74,6 +75,8 @@ export interface McpToolsOptions {
     readId: string,
     body: string,
   ) => Promise<string>;
+  /** Runs `assess_review`, and answers the agent. */
+  assessReview?: (sessionId: string, input: AssessmentInput) => Promise<string>;
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -201,6 +204,7 @@ export class McpTools {
   private readonly pullRequestStates: NonNullable<McpToolsOptions['pullRequestStates']>;
   private readonly storeProposals: McpToolsOptions['storeProposals'];
   private readonly updateDiscussed: McpToolsOptions['updateDiscussed'];
+  private readonly assessReview: McpToolsOptions['assessReview'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
   /** Null until the first question. If CI blocks Stop, the agent can repeat that question and its options. */
@@ -218,6 +222,7 @@ export class McpTools {
     this.pullRequestStates = options.pullRequestStates ?? (async () => new Map());
     this.storeProposals = options.storeProposals;
     this.updateDiscussed = options.updateDiscussed;
+    this.assessReview = options.assessReview;
   }
 
   private canReport(session: SessionRecord): boolean {
@@ -656,6 +661,10 @@ export class McpTools {
           throw new RpcError('This tool works only in a review session.', 'invalid');
         return this.updateDiscussed(session.id, comment_id, text_id, body);
       }
+      case 'assess_review':
+        if (!this.assessReview)
+          throw new RpcError('This tool works only in a review session.', 'invalid');
+        return this.assessReview(session.id, args as z.infer<typeof toolSchemas.assess_review>);
       case 'resolve_owner_question':
         return this.resolveOwnerQuestion(session, args);
       case 'ask_owner':

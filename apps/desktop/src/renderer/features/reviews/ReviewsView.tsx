@@ -37,7 +37,7 @@ export type ReviewsPage =
       /** The id of the comment that the owner asked for. */
       comment?: string;
     })
-  | { kind: 'concerns' };
+  | { kind: 'concerns'; ids?: string[] };
 
 const tabs = [
   ['concerns', 'Your concerns'],
@@ -59,7 +59,7 @@ export function Count({ count, label }: { count: number; label: string }) {
 
 /** The page that shows `entry`, and the rows to open there. */
 function pageOf(view: View, entry: ReviewsPage): { page: Page; open: string[] } {
-  if (entry.kind === 'concerns') return { page: 'concerns', open: [] };
+  if (entry.kind === 'concerns') return { page: 'concerns', open: entry.ids ?? [] };
   // An older daemon sends no concerns, so the threads of the owner show with the other ones.
   if (!view.concerns) return { page: 'others', open: [] };
   if (entry.kind === 'others') {

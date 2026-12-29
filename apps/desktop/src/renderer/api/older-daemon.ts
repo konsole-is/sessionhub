@@ -13,6 +13,7 @@ import {
   DEFAULT_CI_RULE,
 } from '@sessionhub/protocol/agent-instructions';
 import { DEFAULT_REVIEW_INSTRUCTIONS } from '@sessionhub/protocol/auto-fix';
+import { DEFAULT_FOLLOW_INSTRUCTIONS } from '@sessionhub/protocol/review-messages';
 
 /** A thread as a daemon of the release before the code host rename sends it. */
 type OlderThread = Omit<Thread, 'host' | 'messages' | 'fix'> & {
@@ -62,6 +63,7 @@ type OlderKeys =
   | 'ciRule'
   | 'ciInstructions'
   | 'startInstructions'
+  | 'follow'
   | 'waitingBots';
 type OlderReviews = Omit<Reviews, OlderKeys> & Partial<Pick<Reviews, OlderKeys>>;
 
@@ -93,6 +95,7 @@ export function configFromOlderDaemon(
       ciRule: reviews.ciRule ?? DEFAULT_CI_RULE,
       ciInstructions: reviews.ciInstructions ?? DEFAULT_CI_INSTRUCTIONS,
       startInstructions: reviews.startInstructions ?? '',
+      follow: reviews.follow ?? { instructions: DEFAULT_FOLLOW_INSTRUCTIONS },
       notifications: reviews.notifications ?? {
         enabled: true,
         sound: true,

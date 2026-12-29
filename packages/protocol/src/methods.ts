@@ -521,7 +521,8 @@ export interface Methods {
    */
   'reviews.newComments': {
     params: { sessionIds: string[] };
-    result: Array<{ sessionId: string; ids: string[] }>;
+    /** `concerns` holds the ids of the concerns that need the owner. An older daemon leaves it out. */
+    result: Array<{ sessionId: string; ids: string[]; concerns?: string[] }>;
   };
   /** Records that the owner saw the new comments `ids`, which `ReviewView.newComments` names. */
   'reviews.markSeen': { params: { sessionId: string; ids: string[] }; result: null };

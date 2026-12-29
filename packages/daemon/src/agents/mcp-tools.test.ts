@@ -35,12 +35,16 @@ import { testRepo, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
 import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
+import { NOT_FOLLOWED } from '../review-sessions/following.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
 import { CHILD_REPORT_RULE, SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
-function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}, stateDir?: string) {
+function setup(
+  options: Pick<McpToolsOptions, 'pullRequestStates' | 'assessReview'> = {},
+  stateDir?: string,
+) {
   const store = memoryStore();
   const notifier = quietNotifier();
   const config = () => defaultConfig();
@@ -2475,6 +2479,7 @@ describe('propose_review_comments', () => {
       notifiedComments: [],
       endedAt: null,
       concernMarks: {},
+      following: NOT_FOLLOWED,
       createdAt: 1,
     });
     const propose = (comments: unknown[]) =>
@@ -2597,6 +2602,58 @@ describe('propose_review_comments', () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe('assess_review', () => {
+  const caller = { sessionEnv: 'r', parentPid: 0 };
+  const input = {
+    message: 1,
+    head: 'a1',
+    base: 'b1',
+    base_branch: 'main',
+    outcome: 'wait',
+    reason: 'One of two limits is missing.',
+  };
+  const found = { id: 'T_1', decision: 'waiting', note: 'No limit yet.' };
+
+  it('hands the assessment over with its defaults, and answers what the review says', async () => {
+    const assessReview = vi.fn(async () => 'Recorded the assessment.');
+    const { store, tools } = setup({ assessReview });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    const reply = await tools.call(caller, 'assess_review', { ...input, concerns: [found] });
+    expect(reply).toBe('Recorded the assessment.');
+    expect(assessReview).toHaveBeenCalledWith('r', {
+      ...input,
+      author_asks: false,
+      author_done: false,
+      concerns: [{ ...found, author_asks: false }],
+    });
+  });
+
+  it('takes a decision for each concern, however many there are', async () => {
+    const assessReview = vi.fn(async () => '');
+    const { store, tools } = setup({ assessReview });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    const concerns = Array.from({ length: 501 }, (_, n) => ({ ...found, id: `T_${n}` }));
+    await tools.call(caller, 'assess_review', { ...input, concerns });
+    expect(assessReview).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a decision or an outcome that it does not know, and an empty note', async () => {
+    const assessReview = vi.fn(async () => '');
+    const { store, tools } = setup({ assessReview });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    for (const wrong of [
+      { ...input, outcome: 'merge' },
+      { ...input, reason: '' },
+      { ...input, concerns: [{ ...found, decision: 'approve' }] },
+      { ...input, concerns: [{ ...found, note: '' }] },
+    ])
+      await expect(tools.call(caller, 'assess_review', wrong)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    expect(assessReview).not.toHaveBeenCalled();
   });
 });
 

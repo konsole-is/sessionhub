@@ -147,6 +147,8 @@ Sibling session 9a03bd1b-6901-4166-94a0-513cbcd200d0 started from 8b8e4de0. Its 
 
 All 12 checks passed on #565 at db81bc94. The branch now includes main through cddbb998, including review drafts, the read_explanations tool and child session reporting. On Linux, 831 focused tests passed and three were skipped after the merge. The fixes for #576 are still on the sibling branch.
 
+Main through 4ea2543a adds review tracking at schema 42. The Gemini preview used the same version for pending fixes. Databases made with 4ea2543a and 82b97fc0 both reopened at schema 45 with their review and message data intact. On Linux, 1,432 focused tests and six daemon workflows passed, with seven focused tests skipped. Type checks, lint, formatting and ShellCheck passed. Sibling session 23c61b99 is handling the separate Ubuntu window-close test that failed on 82b97fc0.
+
 ## Pending snapshot
 
 1. The sibling session owns the fixes and PR for #576. Use feature-dev-workflow:fanning-out-with-worktrees to review the PR against #576 and check the code. Wait for clean reviews and green CI on the latest commit before merging into feat/gemini-antigravity. Then close #576.

@@ -11,6 +11,9 @@ const briefingFields = Object.keys(
   toolSchemas.report_status.shape.briefing.unwrap().shape,
 ) as string[];
 
+const assessment = toolSchemas.assess_review.shape;
+const concern = assessment.concerns.removeDefault().element.shape;
+
 describe('the review skill', () => {
   it('names itself in its front matter', () => {
     expect(REVIEW_SKILL_MARKDOWN).toMatch(
@@ -27,6 +30,10 @@ describe('the review skill', () => {
       'waiting_for',
       'request_changes',
       'text_id',
+      ...Object.keys(assessment),
+      ...Object.keys(concern),
+      ...concern.decision.options,
+      ...assessment.outcome.options,
     ]);
     // Every tool name has an underscore, so a word without one is a value, such as `doing`.
     const named = [...REVIEW_SKILL_MARKDOWN.matchAll(/`([a-z]+_[a-z_]+)`/g)].map(
@@ -38,6 +45,7 @@ describe('the review skill', () => {
       'explain_changes',
       'propose_review_comments',
       'update_review_comment',
+      'assess_review',
       'end_turn',
     ])
       expect(named).toContain(tool);

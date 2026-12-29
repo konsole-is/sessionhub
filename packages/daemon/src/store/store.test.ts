@@ -440,8 +440,8 @@ describe('Store', () => {
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks;
-       PRAGMA user_version = ${version - 24};`);
+       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
+       PRAGMA user_version = ${version - 25};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -594,8 +594,8 @@ describe('openDatabase', () => {
     store.db.exec(`ALTER TABLE threads DROP COLUMN pending_comment;
       ALTER TABLE messages DROP COLUMN pending_answer;
       ALTER TABLE messages DROP COLUMN request_id;
-      DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks;
-      PRAGMA user_version = ${version - 6}`);
+      DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
+      PRAGMA user_version = ${version - 7}`);
     store.db.close();
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('expired')).toMatchObject({
@@ -921,8 +921,8 @@ describe('Store projects', () => {
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
-       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks;
-       PRAGMA user_version = ${version - 25}`);
+       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
+       PRAGMA user_version = ${version - 26}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

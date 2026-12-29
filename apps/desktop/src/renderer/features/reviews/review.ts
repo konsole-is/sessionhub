@@ -4,6 +4,7 @@ import type {
   HostReview,
   HostReviewThread,
   ProposedReview,
+  ReviewAdvice,
   ReviewConcern,
   ReviewComment,
   ReviewOverall,
@@ -145,17 +146,33 @@ export function concernThreads(
   );
 }
 
+/** What the owner must do about the pull request, as the title of the advice. */
+export const adviceName: Record<ReviewAdvice['outcome'], string> = {
+  approve: 'Ready to approve',
+  review_again: 'Review again',
+  ask_owner: 'Your decision',
+};
+
+/** Such as "line 5" or "lines 5-7". */
+export const linesText = (from: number, to: number) =>
+  from === to ? `line ${to}` : `lines ${from}-${to}`;
+
 /** The lines of a thread now, else the ones that it was written on, such as "lines 5-7". */
 export function linesOfThread(thread: HostReviewThread): string {
   const now = thread.line !== null;
   const line = now ? thread.line : (thread.originalLine ?? null);
   if (line === null) return '';
   const from = (now ? thread.startLine : thread.originalStartLine) ?? line;
-  return from === line ? `line ${line}` : `lines ${from}-${line}`;
+  return linesText(from, line);
 }
 
-/** What happened last in a thread, in a few words. */
-export function noteOf(view: ReviewView, thread: HostReviewThread): string {
+/** What happened last in a thread, in a few words, and that the agent `checking` looks at it. */
+export function noteOf(view: ReviewView, thread: HostReviewThread, checking?: string): string {
+  const last = lastEvent(view, thread);
+  return checking ? `${last} · ${checking} is checking` : last;
+}
+
+function lastEvent(view: ReviewView, thread: HostReviewThread): string {
   const viewer = view.host?.viewer;
   const name = (login: string) => (login === viewer ? 'you' : login);
   if (thread.resolved)
