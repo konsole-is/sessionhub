@@ -7,6 +7,7 @@ import {
   codexCommand,
   codexHasPrompt,
   isAgyCommand,
+  profileCommands,
   startsMoreThanAgent,
 } from './agent-command.ts';
 
@@ -17,6 +18,19 @@ it('keeps shell separators in arguments and skips comments between commands', ()
     { words: ['echo', 'a;b'], separator: '&&', redirects: [] },
     { words: ['gh', 'api', '-f', 'title=x | y'], separator: '\n', redirects: [] },
     { words: ['cd', 'app'], separator: '', redirects: [] },
+  ]);
+});
+
+it('lists profile programs in execution order through prefixes and nested shells', () => {
+  expect(
+    profileCommands(
+      'builtin -- cd repo && command -v sh && command -p env -i sh -c "sh -c \'claude; exec cat\'" && echo done',
+    ),
+  ).toEqual([
+    { program: 'cd', args: ['repo'] },
+    { program: 'claude', args: [] },
+    { program: 'cat', args: [] },
+    { program: 'echo', args: ['done'] },
   ]);
 });
 

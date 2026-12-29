@@ -1480,18 +1480,25 @@ export function bashCommands(command: string) {
   }));
 }
 
-/** Includes the commands inside shell invocations such as sh -c 'setup && agent'. */
+/** Lists profile programs and arguments, including nested shell scripts, without lookups. */
 export function profileCommands(command: string) {
-  return bashCommands(command).flatMap((call) => {
-    const { words } = call;
-    const index = words.findIndex(
-      (word) => !assignment.test(word) && word !== 'exec' && word.split(/[\\/]/).at(-1) !== 'env',
-    );
-    const shell = words[index]?.split(/[\\/]/).at(-1);
-    if (!shell || !commandShells.has(shell)) return [call];
-    const script = shellScript(shell, words, index + 1)?.script;
-    return script ? bashCommands(script) : [call];
-  });
+  const commands: { program: string; args: string[] }[] = [];
+  const stack = [shellCommands(command, 'bash')];
+  while (stack.length) {
+    const next = stack.at(-1)!.next();
+    if (next.done) {
+      stack.pop();
+      continue;
+    }
+    const { parsed } = next.value;
+    const { profile } = agentCommand(parsed.command, null, parsed);
+    if (!profile) continue;
+    const { program, args } = profile;
+    const script = commandShells.has(program) && shellScript(program, args, 0)?.script;
+    if (script) stack.push(shellCommands(script, program));
+    else commands.push(profile);
+  }
+  return commands;
 }
 
 interface Heredoc {
@@ -2123,9 +2130,9 @@ export function isAgyCheck(words: string[], index: number): boolean {
 
 function agentCommand(
   command: string,
-  agent: string,
+  agent: string | null,
   { shell, words, spans }: ReturnType<typeof shellWords>,
-  variable: string,
+  variable = '',
   prefix?: {
     prefixEnd: number;
     assigned: string | null | undefined;
@@ -2190,7 +2197,7 @@ function agentCommand(
       index++;
       continue;
     }
-    if (env && agent === 'agy') {
+    if (env && (agent === 'agy' || agent === null)) {
       const split = /^(?:-S|--split-string(?:=|$))/.exec(word);
       if (split) {
         const separate = split[0] === word && !word.endsWith('=');
@@ -2259,18 +2266,30 @@ function agentCommand(
     if (shell === 'bash' && !env && !exec && word === 'builtin') {
       if (words[index + 1] === '--') index++;
       const name = words[index + 1];
-      if (name === 'command' || (agent === 'agy' && (name === 'exec' || name === 'builtin')))
+      if (
+        agent === null ||
+        name === 'command' ||
+        (agent === 'agy' && (name === 'exec' || name === 'builtin'))
+      )
         continue;
     }
-    if (program !== 'command') break;
+    if (program !== 'command') {
+      if (agent === null)
+        return {
+          matches: false,
+          home: null,
+          exec: false,
+          profile: { program, args: words.slice(index + 1) },
+        };
+      break;
+    }
     if (shell === 'fish' && words[index + 1]?.startsWith('-')) break;
     zshModifiers = false;
     while (/^-p+$/.test(words[index + 1] ?? '')) {
       if (variable === 'PATH') home = null;
       index++;
     }
-    if (/^-p*[vV]/.test(words[index + 1] ?? ''))
-      return { matches: false, home: null, exec: false, lookupOnly: true };
+    if (/^-p*[vV]/.test(words[index + 1] ?? '')) break;
   }
   return { matches: false, home: null, exec: false };
 }

@@ -301,34 +301,18 @@ function otherProfileCommand(
   const commands = profileCommands(command);
   if (commands.length < 2) return false;
   const checks = new Set<string>();
-  const programs = commands.flatMap(({ words }) => {
-    let index = words.findIndex(
-      (word) => !word.includes('=') && word !== 'exec' && programName(word) !== 'env',
-    );
-    const line = words.map(shellQuote).join(' ');
-    const codex = codexCommand(line);
-    if (codex.lookupOnly) return [];
-    if (words[index] === 'command')
-      index = words.findIndex((word, position) => position > index && !word.startsWith('-'));
-    const client = codex.matches ? codex : claudeCommand(line);
-    if (client.program) index = words.indexOf(client.program);
-    const executable = codex.matches
-      ? 'codex'
-      : client.matches
-        ? 'claude'
-        : programName(words[index] ?? '');
-    const option = words[index + 1];
-    if (hasCheckOption(words.slice(index + 1))) {
-      checks.add(executable);
+  const programs = commands.flatMap(({ program, args }) => {
+    if (hasCheckOption(args)) {
+      checks.add(program);
       return [];
     }
     if (
-      !executable ||
-      (executable === 'nvm' && option === 'use') ||
-      (isAgyExecutableName(executable) && (isAgyCheck(words, index + 1) || !isAgyCommand(command)))
+      !program ||
+      (program === 'nvm' && args[0] === 'use') ||
+      (isAgyExecutableName(program) && (isAgyCheck(args, 0) || !isAgyCommand(command)))
     )
       return [];
-    return [executable];
+    return [program];
   });
   const setup = [
     'cd',
