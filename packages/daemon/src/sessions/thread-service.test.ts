@@ -585,23 +585,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('recognizes a different interactive shell running under the original shell PID', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
-    reopen('A');
-    runWrapper('A', 'cat');
-    sessionService.launchOf('A')!.command = 'aider';
-    const shell = sessionService.shellName() === 'zsh' ? 'bash' : 'zsh';
-    host.group = host.pid();
-    vi.spyOn(host, 'foreground').mockReturnValueOnce(shell).mockReturnValue('cat');
-    sessionService.ownerTypes('term-A', 'cat\r');
-    host.group = 20;
-    readProcesses.mockResolvedValue([
-      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: shell },
-      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
-    ]);
-    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
-    expect(host.written).toEqual([['term-A', 'cat\r']]);
-  });
+  it.each(['original shell PID', 'cached setup group'])(
+    'recognizes a different interactive shell with the %s',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'cat');
+      sessionService.launchOf('A')!.command =
+        kind === 'cached setup group' ? 'git fetch && codex' : 'aider';
+      const shell = sessionService.shellName() === 'zsh' ? 'bash' : 'zsh';
+      host.group = kind === 'cached setup group' ? 15 : host.pid();
+      vi.spyOn(host, 'foreground').mockReturnValueOnce(shell).mockReturnValue('cat');
+      sessionService.ownerTypes('term-A', 'cat\r');
+      host.group = 20;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: shell },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'cat\r']]);
+    },
+  );
 
   it('does not pin a stale shell group when the agent already takes keys', async () => {
     const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
@@ -1377,7 +1381,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['exec', 'Git Bash helper'])(
+  it.each(['exec', 'Git Bash helper', 'Git Bash builtin'])(
     'lets the owner send manual control keys after setup (%s)',
     async (setupKind) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -1399,7 +1403,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         writeFileSync(stateFile, 'agent');
         Object.assign(launch, { stateFile });
         vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
-        readProcesses.mockResolvedValue([shell, codex, { ...codex, pid: 30, name: 'helper' }]);
+        if (setupKind === 'Git Bash builtin') {
+          launch.command = 'read -r profile && CODEX_HOME="$profile" codex';
+          vi.spyOn(host, 'interactivePid').mockReturnValue(20);
+          readProcesses.mockResolvedValue([shell, { ...codex, name: 'bash' }]);
+        } else
+          readProcesses.mockResolvedValue([shell, codex, { ...codex, pid: 30, name: 'helper' }]);
       }
       for (const key of ['\r', '\x03', '\x04']) {
         sessionService.ownerTypes('term-A', key);
@@ -1410,6 +1419,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         ['term-A', '\x03'],
         ['term-A', '\x04'],
       ]);
+      if (setupKind === 'Git Bash builtin') {
+        readProcesses.mockResolvedValue([
+          shell,
+          { ...codex, name: 'bash' },
+          { ...codex, pid: 21, ppid: 20 },
+        ]);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      }
     },
   );
 

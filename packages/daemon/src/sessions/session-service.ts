@@ -330,6 +330,7 @@ function otherProfileCommand(
     '[[',
     'echo',
     'printf',
+    'read',
     'export',
     'set',
     'shopt',
@@ -2803,6 +2804,8 @@ export class SessionService {
             return;
           }
           launch.group = group;
+        } else if (foreground && shellProgram.test(programName(foreground))) {
+          launch.group = group;
         }
       }
     }
@@ -3118,7 +3121,7 @@ export class SessionService {
           // Git Bash keeps one marker across all the commands on a line.
           const interactive = this.host.interactivePid(terminal.id);
           const children = rows.filter((row) => row.ppid === interactive && !row.zombie);
-          if (launch.firstKeys && children.length > 1)
+          if (launch.firstKeys && interactive && children.length !== 1)
             check.recipients = new Map(
               children.flatMap((child) => [...foregroundJob(rows, child).members]),
             );
