@@ -3146,27 +3146,27 @@ export class SessionService {
     const job = family.job;
     const linked = family.windowsTerminalRows(rows, pid, interactive);
     // Git Bash can exit between the process snapshot and the creation time lookup.
-    const wrappers = new Set<number>();
-    for (const parent of rows) {
-      if (parent.started || !/^(sh|bash)$/i.test(parent.name ?? '')) continue;
-      if (
-        rows.some(
-          (child) =>
-            child.ppid === parent.pid &&
-            child.pid !== pid &&
-            child.started &&
-            job.includes(child.pid, child.started),
-        )
-      )
-        wrappers.add(parent.pid);
-    }
+    const unresolved = (list: ProcessRow[]) => {
+      const shells = new Set(
+        list
+          .filter((row) => !row.started && /^(sh|bash)$/i.test(row.name ?? ''))
+          .map((row) => row.pid),
+      );
+      const parents = new Set<number>();
+      for (const child of list) {
+        if (child.pid === pid || !shells.has(child.ppid) || !child.started) continue;
+        if (job.includes(child.pid, child.started)) parents.add(child.ppid);
+      }
+      return parents;
+    };
+    const wrappers = unresolved(rows);
     if (!wrappers.size) return linked;
     // A fresh list can lose evidence of Gemini or reveal another recipient.
     if (antigravityProcesses(linked, pid)?.length) return linked;
     const snapshot = await this.readProcesses(true).catch(() => []);
     const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
     if (antigravityProcesses(fresh, pid)?.length) return fresh;
-    if (snapshot.some((row) => wrappers.has(row.pid))) return [];
+    if (unresolved(snapshot).size || snapshot.some((row) => wrappers.has(row.pid))) return [];
     // A surviving helper must not inherit a message from a client that exited.
     const roots = new Set<number>();
     for (const row of [...linked, ...fresh]) {

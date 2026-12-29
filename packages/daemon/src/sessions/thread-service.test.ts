@@ -531,6 +531,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['exiting parent followed by agy', []],
     ['exiting parent with two clients', []],
     ['exiting parent with surviving helper', []],
+    ['exiting parent with another unreadable wrapper', []],
     ['exiting parent with replacement', []],
     ['exiting parent with replaced child', []],
     ['exiting parent in other terminal', []],
@@ -624,6 +625,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               throw new Error('Windows did not list the processes');
             if (scenario === 'exiting parent followed by agy') return [...live, row(21, 20, 'agy')];
             if (scenario === 'exiting parent with two clients') return [...live, other];
+            if (scenario === 'exiting parent with another unreadable wrapper')
+              return [...live, { ...row(22, 1, 'sh'), started: undefined }, row(23, 22, 'agy')];
             if (scenario === 'exiting parent with replacement') return [...shells, other];
             return live;
           }
