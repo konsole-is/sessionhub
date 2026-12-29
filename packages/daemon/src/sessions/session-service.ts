@@ -286,14 +286,9 @@ function programName(path: string): string {
 
 const shellProgram = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
 
-function otherProfileCommand(
-  command: string,
-  names: (string | null | undefined)[],
-  agent: string,
-  changedGroup = false,
-) {
+function otherProfileCommand(command: string, names: (string | null | undefined)[], agent: string) {
   const commands = profileCommands(command);
-  if (commands.length < 2) return changedGroup;
+  if (commands.length < 2) return false;
   const checks = new Set<string>();
   const programs = commands.flatMap(({ words }) => {
     const index = words.findIndex(
@@ -307,6 +302,7 @@ function otherProfileCommand(
     }
     if (
       !executable ||
+      (executable === 'nvm' && option === 'use') ||
       (isAgyExecutableName(executable) && (isAgyCheck(words, index + 1) || !isAgyCommand(command)))
     )
       return [];
@@ -344,7 +340,6 @@ function otherProfileCommand(
   const targets = programs.filter((name) => name === agent || !setup.includes(name));
   const target = targets[0];
   const live = names.flatMap((name) => (name ? [programName(name)] : []));
-  if (changedGroup && (targets.length !== 1 || !target || !live.includes(target))) return true;
   if (live.some((name) => target !== name && targets.includes(name))) return true;
   if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
   if (live.some((name) => programs.includes(name) || checks.has(name))) return true;
@@ -626,7 +621,7 @@ export class SessionService {
   private readonly notifier: Notifier;
   private readonly config: () => Config;
   private readonly env: NodeJS.ProcessEnv;
-  private readonly readProcesses: () => Promise<ProcessRow[]>;
+  private readonly readProcesses: typeof readProcesses;
   private readonly gitHooksDir: string | null;
   private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
   private readonly forgetMainCheckout: ((sessionId: string) => void) | null;
@@ -2761,7 +2756,8 @@ export class SessionService {
           (group && !otherProfileCommand(launch.command, [foreground], session.agent))
         ) {
           if ((!launch.job || wrapper) && !this.stopping) {
-            // On macOS ps can take its snapshot after an exit key changes the client.
+            // An exit key can end the first client before the startup scan sees it.
+            if (group) launch.group ??= group;
             const keys = [data];
             const pending = { keys, changed: false };
             launch.firstKeys = pending;
@@ -2778,9 +2774,7 @@ export class SessionService {
                   scanned?.blocked == null ||
                   (launch.stateFile && readShellJob(launch.stateFile) !== 'agent') ||
                   pending.changed ||
-                  (scanned.group !== undefined &&
-                    scanned.group !== group &&
-                    otherProfileCommand(launch.command, [foreground], session.agent, true)) ||
+                  (scanned.group !== undefined && scanned.group !== group) ||
                   (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                   !this.agentRunning(session.id) ||
                   this.host.foregroundGroup(terminalId, true) !== (scanned.group ?? group) ||
@@ -3107,7 +3101,7 @@ export class SessionService {
     const result = new Map<string, JobCheck>();
     if (!jobs.length) return result;
     const scan = this.trackStop(async () => {
-      const rows = await this.readProcesses();
+      const rows = await this.readProcesses(true);
       for (const { terminal, pid } of jobs) {
         const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
         result.set(terminal.id, check);

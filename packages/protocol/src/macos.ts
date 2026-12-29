@@ -38,6 +38,8 @@ export function macProcessIds(): number[] {
 export function macProcessInfo(pid: number):
   | {
       ppid: number;
+      name?: string;
+      pgid?: number;
       tpgid?: number;
       started: string;
       zombie?: boolean;
@@ -53,8 +55,12 @@ export function macProcessInfo(pid: number):
   const seconds = info.readBigUInt64LE(120);
   const micros = info.readBigUInt64LE(128);
   const tpgid = info.readInt32LE(112);
+  const name =
+    info.toString('utf8', 64, 96).split('\0')[0] || info.toString('utf8', 48, 64).split('\0')[0];
   return {
     ppid: info.readUInt32LE(16),
+    ...(name && { name }),
+    pgid: info.readUInt32LE(100),
     ...(tpgid > 0 && { tpgid }),
     started: String(seconds * 1_000_000n + micros),
     zombie: info.readUInt32LE(4) === SZOMB,

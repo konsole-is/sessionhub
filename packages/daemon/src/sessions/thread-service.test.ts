@@ -854,7 +854,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     reopen('A');
     runWrapper('A', 'codex');
     sessionService.launchOf('A')!.command = 'git fetch && codex';
-    vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(15);
+    vi.spyOn(host, 'foregroundGroup').mockImplementation((_id, fresh) => (fresh ? host.group : 15));
     vi.spyOn(host, 'foreground').mockReturnValue('codex');
     sessionService.ownerTypes('term-A', '\r');
     await sessionService['waitForGeminiScans']('A');
@@ -1246,24 +1246,28 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('drops a buffered paste if another client with the same name starts before the scan', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
-    reopen('A');
-    runWrapper('A', 'claude');
-    sessionService.launchOf('A')!.command = 'claude; claude';
-    readProcesses.mockImplementationOnce(async () => {
+  it.each(['claude; claude', 'cd repo && claude'])(
+    'drops a buffered paste if another client with the same name starts before the scan (%s)',
+    async (command) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = command;
+      readProcesses.mockImplementation(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        host.group = 30;
+        return [
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+          { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'claude' },
+        ];
+      });
+      sessionService.ownerTypes('term-A', 'Private paste\r');
+      await sessionService['waitForGeminiScans']('A');
       await new Promise<void>((resolve) => setImmediate(resolve));
-      host.group = 30;
-      return [
-        { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
-        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'claude' },
-      ];
-    });
-    sessionService.ownerTypes('term-A', 'Private paste\r');
-    await sessionService['waitForGeminiScans']('A');
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(host.written).toEqual([]);
-  });
+      expect(host.written).toEqual([]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    },
+  );
 
   it('drops buffered keys if the shell regains control during the scan', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -1620,6 +1624,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'sleep 1 && codex',
     'echo ready; codex',
     'test -f .env && codex',
+    'nvm use 22 && codex',
     'command -v codex >/dev/null && codex',
     'command -v agy >/dev/null && codex',
     'node --version && codex',

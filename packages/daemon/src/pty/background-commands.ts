@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { macProcessIds, macProcessInfo } from '@sessionhub/protocol/node';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
 
 /**
@@ -99,11 +100,17 @@ export function runsBackgroundCommands(
 }
 
 /**
- * Every process of the machine, from /proc on Linux, from the system on Windows, and from
- * `ps` elsewhere. Empty when they cannot be read.
+ * The processes on this machine, or an empty list if unreadable. Pass forInput
+ * before typing so macOS reads the job without waiting for ps to exit.
  */
-export async function readProcesses(): Promise<ProcessRow[]> {
+export async function readProcesses(forInput = false): Promise<ProcessRow[]> {
   if (process.platform === 'win32') return processesFromWindows();
+  if (forInput && process.platform === 'darwin') {
+    return macProcessIds().flatMap((pid) => {
+      const info = macProcessInfo(pid);
+      return info ? [{ pid, ...info, pgid: info.pgid ?? 0, tpgid: info.tpgid ?? 0 }] : [];
+    });
+  }
   return process.platform === 'linux' ? processesFromProc() : processesFromPs();
 }
 
