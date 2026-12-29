@@ -120,7 +120,7 @@ export interface PullRequestNews {
   ref: PullRequestRef;
   /** 'partly approved' means that the review still needs something else. */
   event: 'merged' | 'closed' | 'approved' | 'partly approved';
-  closureId?: string | null;
+  version: string | null;
   /** What the session knows once it hears this, null for the end of the pull request. */
   told: ToldReview | null;
 }
@@ -130,12 +130,12 @@ export function sameNews(a: PullRequestNews, b: PullRequestNews): boolean {
     a.key === b.key &&
     a.sessionId === b.sessionId &&
     a.event === b.event &&
-    a.closureId === b.closureId &&
+    a.version === b.version &&
     isDeepStrictEqual(a.told, b.told)
   );
 }
 
-const closureKey = (key: string) => 'pr-closure:' + key;
+const newsVersionKey = (key: string) => 'pr-news-version:' + key;
 
 const reviewOf = (detail: PullRequestDetail): ToldReview => ({
   approvalIds: detail.approvalIds ?? [],
@@ -335,7 +335,8 @@ export class ReviewService {
       const { members, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
         this.hosts.parseItemUrl(url),
       );
-      for (const key of rows.keys()) if (!keep.has(key)) this.store.setValue(closureKey(key), null);
+      for (const key of rows.keys())
+        if (!keep.has(key)) this.store.setValue(newsVersionKey(key), null);
       this.store.keepHostItems(keep);
       for (const id of this.uncertain.keys()) {
         if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
@@ -825,9 +826,6 @@ export class ReviewService {
     detail: PullRequestDetail,
   ): void {
     const told = this.store.toldReview(member.key);
-    // A PR can reopen and close again on the same commit before Gemini reconnects.
-    if (told && before?.state === 'closed' && !isFinal(detail))
-      this.store.setValue(closureKey(member.key), randomUUID());
     if (!told) {
       const wasOpen = before && !isFinal(before);
       const first = wasOpen && (before.approvalIds || isFinal(detail)) ? before : detail;
@@ -839,6 +837,9 @@ export class ReviewService {
     }
     if (isFinal(detail)) return;
     const now = reviewOf(detail);
+    // A closure or approval can return with the same commit and review IDs before Gemini reconnects.
+    if (before?.state === 'closed' || (before?.reviewDecision === 'approved' && !now.approved))
+      this.store.setValue(newsVersionKey(member.key), randomUUID());
     this.store.setToldReview(member.key, {
       approvalIds: told.approvalIds.filter((id) => now.approvalIds.includes(id)),
       approved: told.approved && now.approved,
@@ -863,11 +864,15 @@ export class ReviewService {
       const known = this.store.toldReview(key);
       if (!known) continue;
       const detail = row.detail as PullRequestDetail;
-      const entry = { sessionId: ownerSessionId, key, ref };
+      const entry = {
+        sessionId: ownerSessionId,
+        key,
+        ref,
+        version: this.store.value(newsVersionKey(key)),
+      };
       if (isFinal(detail)) {
         const event = detail.state === 'merged' ? 'merged' : 'closed';
-        const closureId = this.store.value(closureKey(key));
-        news.push({ ...entry, event, told: null, closureId });
+        news.push({ ...entry, event, told: null });
         continue;
       }
       // The review can have changed while the daemon was stopped.
@@ -908,7 +913,7 @@ export class ReviewService {
 
   markTold({ key, told }: PullRequestNews): void {
     this.store.setToldReview(key, told);
-    if (!told) this.store.setValue(closureKey(key), null);
+    if (!told) this.store.setValue(newsVersionKey(key), null);
   }
 
   /**
