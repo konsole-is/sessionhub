@@ -344,12 +344,24 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['agy', 'claude'])(
-    'keeps a live wrapper on an unreadable Archive scan and checks %s again on retry',
-    async (program) => {
+  it.each([
+    ['agy', 'foreground job'],
+    ['claude', 'foreground job'],
+    ['agy', 'exec'],
+    ['claude', 'exec'],
+  ] as const)(
+    'keeps a live wrapper on an unreadable Archive scan and checks %s again on retry (%s)',
+    async (program, launch) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
       reopen('A');
       runWrapper('A', program);
+      if (launch === 'exec') {
+        host.group = host.pid();
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 10, name: 'python3' },
+          { pid: 21, ppid: 10, pgid: 10, tpgid: 10, name: program },
+        ]);
+      }
       readProcesses.mockResolvedValueOnce([]);
       const archive = () => sessionService.archive('A', 'archive');
       await expect(archive()).rejects.toMatchObject({ code: 'unavailable' });

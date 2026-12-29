@@ -1489,13 +1489,7 @@ export class SessionService {
     for (const { terminal, pid } of jobs) {
       const rows = this.terminalRows(terminal, pid, snapshot);
       const { blocked } = this.checkGeminiJob(terminal.sessionId, rows, pid);
-      // A bare shell has no job to identify. A live wrapper can hide a client.
-      if (
-        blocked === null &&
-        this.host.isAlive(terminal.id) &&
-        this.host.foregroundGroup(terminal.id, true) !== pid
-      )
-        identified = false;
+      if (blocked === null && this.host.isAlive(terminal.id)) identified = false;
     }
     return identified;
   }
@@ -2877,7 +2871,6 @@ export class SessionService {
   /**
    * Writes the keys that the owner pressed while text was submitted. They are for the input box
    * of the agent. Drop them if the client changes or Gemini cannot rule out an approval.
-   * A fork can close its dialog without sending a session change to wake us.
    */
   private async releaseKeys(
     sessionId: string,
@@ -2886,6 +2879,7 @@ export class SessionService {
     changed: () => boolean,
   ): Promise<void> {
     while (this.heldKeys.get(terminalId)?.length) {
+      // A fork can close its dialog without sending a session change to wake us.
       if (!(await canWrite()) || changed() || this.gemini.blocksInput(terminalId)) break;
       if (this.dialogOpen(sessionId)) {
         await this.nextChange();
@@ -3184,6 +3178,11 @@ export class SessionService {
         const launch = this.launches.get(terminal.id);
         if (check.blocked === null || !launch) continue;
         const shell = rows.find((row) => row.pid === pid)!;
+        // An exec wrapper can keep the shell's group. Check it for Gemini, but never type into it.
+        if (!launch.stateFile && shell.tpgid === shell.pgid) {
+          check.blocked = null;
+          continue;
+        }
         if (!launch.stateFile) check.group = shell.tpgid;
         if (check.blocked) continue;
         let job: ProcessRow | undefined;

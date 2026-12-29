@@ -1191,20 +1191,26 @@ it.each(['during refresh', 'after refresh'])(
   async (when) => {
     const a = await start();
     await a.status('a');
+    const status = daemon.sessions.geminiStatus(a.id)!;
     await a.status('fork');
     const { id } = a.terminal;
-    const refreshing = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
-    let report: Promise<string> | undefined;
+    let report: Promise<unknown> | undefined;
     const sent = await submitSavedAnswer(a.id, async () => {
       daemon.sessions.ownerTypes(id, '\r');
       if (when === 'during refresh')
-        vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(() => {
-          refreshing.resolve();
-          return resume.promise;
-        });
-      report = a.status('fork', { agent_state: 'tool_use', tool_confirmation_pending: true });
-      await (when === 'during refresh' ? refreshing.promise : report);
+        vi.spyOn(daemon.sessions, 'refreshAgents').mockReturnValueOnce(resume.promise);
+      report = daemon.sessions.gemini.report(
+        {
+          ...status,
+          sessionId: a.id,
+          launchId: id,
+          conversationId: 'fork',
+          toolConfirmationPending: true,
+        },
+        vi.fn(),
+      );
+      if (when === 'after refresh') await report;
       expect(a.session()).toMatchObject({ state: 'idle', attention: null });
       daemon.sessions.ownerTypes(id, '2');
     });
