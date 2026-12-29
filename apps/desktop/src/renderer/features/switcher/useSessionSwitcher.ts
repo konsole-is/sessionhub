@@ -12,7 +12,7 @@ interface SwitcherOptions {
   /** Whether `current` is on screen, and not behind another view such as Settings. */
   showing: boolean;
   shortcuts: ShortcutMap;
-  /** Whether the switcher may start now, such as no dialog being open. */
+  /** Whether the switcher may act now, such as no dialog being open. */
   enabled: () => boolean;
   /** Called when a switch starts, and when the key of `nextNeedsYou` finds no session. */
   onStart: () => void;
@@ -116,9 +116,12 @@ export function useSessionSwitcher(options: SwitcherOptions): string | null {
       const { shortcuts, enabled, onStart } = latest.current;
       const pressed = stepOf(event, shortcuts, running.current !== null);
       if (!pressed) return;
+      if (!enabled()) {
+        run(null);
+        return;
+      }
       let now = running.current;
       if (now?.kind !== pressed.kind) {
-        if (!enabled()) return;
         now = start(pressed.kind);
         // The agent would read Ctrl+Alt+J as a new line in its prompt.
         if (now || pressed.kind === 'needsYou') {
@@ -143,7 +146,8 @@ export function useSessionSwitcher(options: SwitcherOptions): string | null {
       const now = running.current;
       if (!now || !lifts(event, now.kind, latest.current.shortcuts)) return;
       run(null);
-      if (now.marked && now.marked !== openSession(now.kind)) latest.current.onOpen(now.marked);
+      const { enabled, onOpen } = latest.current;
+      if (now.marked && now.marked !== openSession(now.kind) && enabled()) onOpen(now.marked);
     };
     const onBlur = () => run(null);
     // The capture phase runs before the terminal sees the key.

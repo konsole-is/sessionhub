@@ -2263,6 +2263,32 @@ describe('App session switcher', () => {
     expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 
+  it.each([
+    { name: 'Ctrl+Tab', hold: '{Control>}{Tab}', release: '{/Control}' },
+    { name: 'Ctrl+Alt+J', hold: '{Control>}{Alt>}j', release: '{/Alt}{/Control}' },
+  ])(
+    'keeps the session when a dialog opens during a switch with $name',
+    async ({ hold, release }) => {
+      setup(
+        [
+          session({ id: 's1', state: 'idle' }),
+          session({ id: 's2', title: 'Fix login', state: 'needs_you' }),
+        ],
+        liveTerminals(),
+      );
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.keyboard(hold);
+      expect(row(/Fix login/)).toHaveAttribute('data-switch-target', 'true');
+      await user.click(screen.getByRole('button', { name: /^Open a repo/ }));
+      expect(await screen.findByRole('dialog', { name: /repo|session/i })).toBeInTheDocument();
+      await user.keyboard(release);
+      expect(row(/Fix login/)).not.toHaveAttribute('data-switch-target');
+      expect(row(/Fix login/)).not.toHaveAttribute('aria-current');
+      expect(row(/Add retries/)).toHaveAttribute('aria-current', 'true');
+    },
+  );
+
   it('does nothing with one active session', async () => {
     setup([session({ id: 's1', state: 'idle' })], liveTerminals());
     await agentTextarea();
