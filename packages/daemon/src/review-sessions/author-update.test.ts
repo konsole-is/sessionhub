@@ -730,6 +730,63 @@ describe('an update for the author', manyGitCommands, () => {
     expect((await view()).update).toMatchObject({ suggested: true });
   });
 
+  it.each([
+    'a comment about a thread',
+    'a reply in a thread',
+    'a comment about a point of a comment',
+  ])('stands out once for %s after an earlier one', async (kind) => {
+    const text = 'Move the retry to the queue.';
+    const own = comment('IC_1', 'owner', text);
+    const question = comment('q3', 'owner', 'Name it.');
+    const answers = [
+      comment('IC_a', world.author, 'Is this fine?'),
+      comment('IC_b', world.author, 'Or like this?'),
+    ];
+    const inThread = kind === 'a reply in a thread';
+    const waits = decide('T_2', { decision: 'waiting', note: 'Not yet.' });
+    const show = async (count: number, headRefOid = record().head) => {
+      const given = answers.slice(0, count);
+      const third = thread('T_3', [question, ...(inThread ? given : [])]);
+      const outside = onHost(own, ...(inThread ? [] : given));
+      await poll([...threads, third], { ...outside, headRefOid });
+    };
+    await show(0);
+    const point = { ...waits, text, quote: text };
+    await assess({
+      concerns: [decide('T_1'), waits, { ...waits, id: 'T_3' }],
+      comments: [{ id: 'IC_1', points: [point] }],
+    });
+    const pointId = record().following.points[0]!.id;
+    const id = kind === 'a comment about a point of a comment' ? pointId : 'T_3';
+    const assessWith = (named: string[]) => {
+      const answer = { answers: inThread ? [] : named, author_asks: true };
+      const asks = decide(id, { decision: 'ask_owner', note: 'They ask.', ...answer });
+      const other = { ...waits, id: id === 'T_3' ? pointId : 'T_3' };
+      return assess({ concerns: [decide('T_1'), waits, other, asks] });
+    };
+    const isSuggested = async () => (await view()).update!.suggested;
+    const tell = async () => {
+      await ask();
+      const left = ['T_2', id === 'T_3' ? pointId : 'T_3'];
+      await write(...left.map((each) => ({ id: each, missing: 'All of it.' })));
+      await post();
+    };
+    await show(1);
+    await assessWith(['IC_a']);
+    expect(await isSuggested()).toBe(true);
+    await tell();
+    await show(1, world.push({ 'other.txt': 'more\n' }));
+    await assessWith(['IC_a']);
+    expect(await isSuggested()).toBe(false);
+    await show(2);
+    await assessWith(['IC_b']);
+    expect(await isSuggested()).toBe(true);
+    await tell();
+    await show(2, world.push({ 'other.txt': 'even more\n' }));
+    await assessWith(['IC_b']);
+    expect(await isSuggested()).toBe(false);
+  });
+
   it('does not stand out when the author answered the rest on the pull request', async () => {
     await poll(threads, onHost(comment('IC_a', world.author, 'The test follows tomorrow.')));
     const waits = { decision: 'waiting' as const, note: 'It follows.', answers: ['IC_a'] };

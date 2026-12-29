@@ -1,6 +1,7 @@
 import type {
   ConcernFix,
   HostReviewThread,
+  PointMatch,
   ReviewOutcome,
   ReviewPermission,
   ReviewPoint,
@@ -88,17 +89,35 @@ export interface ConcernAssessment extends ThreadState {
   progressAt?: number;
 }
 
-/** The `progressAt` of `found`, which comes after the assessment `before`. */
-export function progressAtOf(
-  before: ConcernAssessment | undefined,
-  found: ConcernAssessment,
-): number {
+/** A concern after an assessment. `since` is the one of a point, and null for a thread. */
+export interface AssessedConcern {
+  found: ConcernAssessment;
+  since: PointMatch[] | null;
+}
+
+/** What the author wrote about a concern, and whether a commit belongs to it. */
+function doneIn({ found, since }: AssessedConcern): string[] {
+  if (!since) return [...found.replies, ...(found.answers ?? [])];
+  const keys = new Map(found.replies.map((key) => [keyedComment(key), key]));
+  // A rebase gives a commit another id.
+  return since.flatMap((match) =>
+    match.kind === 'commit' ? 'commit' : (keys.get(match.id) ?? []),
+  );
+}
+
+/** The `progressAt` of `now`, which comes after `before`. */
+export function progressAtOf(before: AssessedConcern | null, now: AssessedConcern): number {
+  const { found } = now;
+  if (!before) return found.at;
+  const { decision, own, fix, resolved, progressAt = before.found.at } = before.found;
+  if (decision === 'settled' && own === found.own) return progressAt;
+  const known = new Set(doneIn(before));
   const isNew =
-    !before ||
-    (found.decision === 'settled' && before.decision !== 'settled') ||
-    (found.fix !== undefined && !before.fix) ||
-    (found.answered === true && !before.answered);
-  return isNew ? found.at : (before.progressAt ?? before.at);
+    (found.decision === 'settled' && decision !== 'settled') ||
+    (found.fix && !fix) ||
+    (found.resolved && !resolved) ||
+    doneIn(now).some((key) => !known.has(key));
+  return isNew ? found.at : progressAt;
 }
 
 /** What the agent said about the whole pull request, and the commits that it is about. */

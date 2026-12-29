@@ -397,9 +397,14 @@ export class ReviewFollower {
       for (const { id } of decided) if (concerns[id]!.answers) answered.add(id);
       // Someone can delete an answer after the message.
       for (const id of heard.answered ?? []) answered.add(id);
-      for (const { id } of decided) {
+      for (const { id, point } of decided) {
         const found = { ...concerns[id]!, answered: answered.has(id) };
-        concerns[id] = { ...found, progressAt: progressAtOf(following.concerns[id], found) };
+        const before = following.concerns[id];
+        const progressAt = progressAtOf(
+          before ? { found: before, since: point?.since ?? null } : null,
+          { found, since: point ? (matched.get(id) ?? point.since) : null },
+        );
+        concerns[id] = { ...found, progressAt };
       }
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
       const assessed = new Set(covered.map(keyedComment));
