@@ -14,6 +14,7 @@ import { matchRemote } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
 import { spawnDetached } from '../sessions/child-process.ts';
+import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, SessionRecord, Store } from '../store/store.ts';
 import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
@@ -31,15 +32,7 @@ export interface WorktreeServiceOptions {
   env: NodeJS.ProcessEnv;
   /** Fetches the state of the session's new pull request artifacts. */
   pollPullRequests: (sessionId: string) => void;
-  checkGeminiUse: (
-    folder: string,
-    main: string,
-  ) => Promise<
-    AsyncDisposable & {
-      connected?: () => Promise<boolean>;
-      inUse(): boolean;
-    }
-  >;
+  sessions: Pick<SessionService, 'checkGeminiUse' | 'isWorktreeReserved' | 'holdForRemoval'>;
   /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
   /** Drops the done choice of the turn of a session whose done report a new pull request ended. */
@@ -75,7 +68,7 @@ export class WorktreeService {
   private readonly hosts: HostRegistry | null;
   private readonly env: NodeJS.ProcessEnv;
   private readonly pollPullRequests: (sessionId: string) => void;
-  private readonly checkGeminiUse: WorktreeServiceOptions['checkGeminiUse'];
+  private readonly sessions: WorktreeServiceOptions['sessions'];
   private readonly processFolders: () => Promise<string[]>;
   private readonly dropDone: (sessionId: string) => void;
   /** When a code host was last asked for the pull requests of a branch, by host and queryKey. */
@@ -88,7 +81,7 @@ export class WorktreeService {
     this.hosts = options.hosts;
     this.env = options.env;
     this.pollPullRequests = options.pollPullRequests;
-    this.checkGeminiUse = options.checkGeminiUse;
+    this.sessions = options.sessions;
     this.processFolders = options.processFolders ?? processFolders;
     this.dropDone = options.dropDone ?? (() => {});
   }
@@ -97,7 +90,7 @@ export class WorktreeService {
     const claimed = await this.claimed(session);
     await this.detect(claimed);
     const folders = await this.processFolders().catch(() => null);
-    return Promise.all(claimed.map((entry) => this.describe(entry, folders)));
+    return Promise.all(claimed.map((entry) => this.describe(entry, folders, true)));
   }
 
   /**
@@ -123,13 +116,14 @@ export class WorktreeService {
 
   async remove(session: SessionRecord, path: string): Promise<WorktreeRemoval> {
     const entry = await this.find(session, path);
+    using _cleanup = this.sessions.holdForRemoval(entry.worktree.path);
     const tracked = this.trackedPullRequest(entry);
     const described = await this.describe(entry, await this.processFolders().catch(() => null));
     if (described.state !== 'safe')
       throw new RpcError(`${described.name} is not safe to remove: ${described.reason}`, 'invalid');
     const { worktree, main } = entry;
     const pr = await this.matchedPullRequest(entry);
-    await using gemini = await this.checkGeminiUse(worktree.path, main);
+    await using gemini = await this.sessions.checkGeminiUse(worktree.path, main);
     const folders = await this.processFolders();
     if (gemini.connected) {
       for (let pass = 0; pass < 2; pass++) {
@@ -287,7 +281,11 @@ export class WorktreeService {
     changesChanged(this.notifier, this.store, sessionId);
   }
 
-  private async describe(entry: Claimed, folders: string[] | null): Promise<Worktree> {
+  private async describe(
+    entry: Claimed,
+    folders: string[] | null,
+    listing = false,
+  ): Promise<Worktree> {
     const { worktree, main, sessionId } = entry;
     const tracked = this.trackedPullRequest(entry);
     const review = this.reviewOf(entry);
@@ -317,7 +315,9 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
-    await using gemini = await this.checkGeminiUse(worktree.path, main);
+    if (this.sessions.isWorktreeReserved(worktree.path))
+      return { ...base, state: 'in_use', reason: 'Sessionhub is opening this folder.' };
+    await using gemini = await this.sessions.checkGeminiUse(worktree.path, main);
     if ((gemini.connected && !(await gemini.connected())) || gemini.inUse())
       return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
@@ -332,6 +332,15 @@ export class WorktreeService {
     if (gemini.connected) {
       if ((await holdsWorktree(worktree.path)) !== false)
         return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
+      if (listing) {
+        const current = await this.processFolders().catch(() => null);
+        if (
+          !current ||
+          current.some((dir) => isWithin(worktree.path, dir)) ||
+          this.sessions.isWorktreeReserved(worktree.path)
+        )
+          return { ...base, state: 'in_use', reason: 'A program may be using this folder.' };
+      }
       if (!(await gemini.connected()) || gemini.inUse())
         return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
       const current = (await linkedWorktrees(main))?.worktrees.find(

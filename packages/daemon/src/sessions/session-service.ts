@@ -690,7 +690,7 @@ export class SessionService {
   private readonly creatingWorktrees = new Map<string, string>();
   private readonly registrations = new Map<string, WorktreeRegistration>();
   /**
-   * The session worktrees that an archive checks and removes now, by real path, each with
+   * The worktrees being checked for removal, by real path, each with
    * the end of that work. A new session in one of them waits for that end.
    */
   private readonly cleaning = new Map<string, Promise<void>>();
@@ -1946,14 +1946,32 @@ export class SessionService {
       await earlier;
       return this.removeCreatedWorktree(sessionId, archived, sibling);
     }
-    let finish!: () => void;
-    this.cleaning.set(folder, new Promise((resolve) => (finish = resolve)));
-    try {
-      await this.cleanWorktree(sessionId, created, folder, archived, !!sibling);
-    } finally {
-      this.cleaning.delete(folder);
-      finish();
-    }
+    using _cleanup = this.holdForCleanup(folder);
+    await this.cleanWorktree(sessionId, created, folder, archived, !!sibling);
+  }
+
+  isWorktreeReserved(folder: string) {
+    return [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
+      isWithin(folder, dir),
+    );
+  }
+
+  /** Refuse a busy folder and make new opens wait until manual removal finishes. */
+  holdForRemoval(folder: string) {
+    if (this.cleanupHolding(folder) || this.isWorktreeReserved(folder))
+      throw new RpcError('The worktree is in use.', 'worktree_in_use');
+    return this.holdForCleanup(folder);
+  }
+
+  private holdForCleanup(folder: string): Disposable {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.cleaning.set(folder, promise);
+    return {
+      [Symbol.dispose]: () => {
+        this.cleaning.delete(folder);
+        resolve();
+      },
+    };
   }
 
   /**
@@ -1976,10 +1994,7 @@ export class SessionService {
     archived: string[],
     cancelled: boolean,
   ): Promise<void> {
-    const reserved = () =>
-      [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
-        isWithin(folder, dir),
-      );
+    const reserved = () => this.isWorktreeReserved(folder);
     // An editor can start and end its reservation while the process scan runs, and the
     // scan can miss the editor, so a reservation at either moment counts.
     const reservedBefore = reserved();

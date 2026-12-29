@@ -58,9 +58,17 @@ function setup(
     config: () => config,
     hosts: new HostRegistry([new GithubHost(graphql)]),
     env: process.env,
-    checkGeminiUse: async (folder) => {
-      const inUse = await options.checkGeminiUse?.(folder);
-      return { inUse: () => inUse?.() ?? false, [Symbol.asyncDispose]: async () => {} };
+    sessions: {
+      checkGeminiUse: async (folder) => {
+        const inUse = await options.checkGeminiUse?.(folder);
+        return {
+          connected: undefined,
+          inUse: () => inUse?.() ?? false,
+          [Symbol.asyncDispose]: async () => {},
+        };
+      },
+      isWorktreeReserved: () => false,
+      holdForRemoval: () => ({ [Symbol.dispose]() {} }),
     },
     pollPullRequests,
     dropDone,

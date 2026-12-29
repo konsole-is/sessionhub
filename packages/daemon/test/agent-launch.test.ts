@@ -990,6 +990,7 @@ describe('starting agents and typing to them', () => {
 
       it.each([
         ['listing', 'offline'],
+        ['listing', 'process'],
         ['manual', 'offline'],
         ['manual', 'process'],
         ['automatic', 'offline'],
@@ -1023,9 +1024,7 @@ describe('starting agents and typing to them', () => {
           if (mode === 'listing') {
             const { list } = await archivedWorktree();
             conversation();
-            expect(await list()).toMatchObject([
-              { state: 'in_use', reason: expect.stringMatching(/Antigravity/) },
-            ]);
+            expect(await list()).toMatchObject([{ state: 'in_use' }]);
           } else if (mode === 'manual') {
             const { path, remove } = await archivedWorktree();
             conversation();
@@ -1041,6 +1040,33 @@ describe('starting agents and typing to them', () => {
           }
         },
       );
+
+      it('keeps an archived Gemini worktree while an editor reserves its folder', async () => {
+        const { path, list, remove } = await archivedWorktree();
+        conversation();
+        await daemon.sessions.withFolderInUse(path, async () => {
+          await expect(remove()).rejects.toThrow(/in use/);
+          expect(existsSync(path)).toBe(true);
+          expect(await list()).toMatchObject([{ state: 'in_use' }]);
+        });
+        await remove();
+        expect(existsSync(path)).toBe(false);
+      });
+
+      it('waits to open an archived Gemini worktree until manual removal finishes', async () => {
+        const { path, remove } = await archivedWorktree();
+        conversation();
+        writeFileSync(join(home, 'hold'), '');
+        const removing = remove();
+        await waitFor(() => existsSync(join(home, 'checking')));
+        const open = vi.fn();
+        const opening = expect(daemon.sessions.withFolderInUse(path, open)).rejects.toThrow(
+          /not a folder/,
+        );
+        rmSync(join(home, 'hold'));
+        await Promise.all([removing, opening]);
+        expect(open).not.toHaveBeenCalled();
+      });
 
       it('keeps an archived Gemini worktree if the final checks outlast the observation', async () => {
         const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
