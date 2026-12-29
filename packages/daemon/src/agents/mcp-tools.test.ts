@@ -2592,6 +2592,10 @@ describe('write_update', () => {
     const entries = [{ id: 'T_1', missing: 'A test.' }, { id: 'T_2' }];
     expect(await tools.call(caller, 'write_update', { entries })).toBe('The owner has the draft.');
     expect(writeUpdate).toHaveBeenCalledWith('r', entries);
+    // A review can have more concerns than any fixed number.
+    const many = Array.from({ length: 300 }, (_, index) => ({ id: `T_${index}` }));
+    await tools.call(caller, 'write_update', { entries: many });
+    expect(writeUpdate).toHaveBeenLastCalledWith('r', many);
   });
 });
 

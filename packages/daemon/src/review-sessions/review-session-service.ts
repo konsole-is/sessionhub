@@ -1677,10 +1677,13 @@ export class ReviewSessionService {
       const item = { ...ref, kind: 'pr' } as const;
       const known = hostData.comments.map(({ id }) => id);
       const key = JSON.stringify([sessionId, 'update', text]);
-      // A read found the comment of the first try, so the same text is a new update.
-      if (!following.sentUpdates.some((sent) => sent.body === text)) this.unsure.delete(key);
+      // Without an earlier try, or after a read found its comment, the text is a new update.
+      const earlier = following.sentUpdates.find((sent) => sent.body === text);
+      if (earlier)
+        this.unsure.set(key, { sent: text, since: earlier.since, held: new Set(earlier.known) });
+      else this.unsure.delete(key);
       // A read can find the comment before the host answers.
-      const update = { draft: draft.at, body: text, known };
+      const update = { draft: draft.at, since: Date.now(), body: text, known };
       this.store.updateReview(sessionId, { following: withSent(following, update) });
       try {
         const { id, sent } = await this.postOnce(

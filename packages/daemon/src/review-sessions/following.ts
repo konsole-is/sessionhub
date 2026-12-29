@@ -147,6 +147,8 @@ export interface UpdateDraft {
 export interface SentUpdate {
   /** The `at` of its draft. */
   draft: number;
+  /** When sessionhub first sent it. */
+  since: number;
   body: string;
   /** The ids of the comments that were there before it. */
   known: string[];

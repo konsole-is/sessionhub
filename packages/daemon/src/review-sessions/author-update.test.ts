@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { followedReview } from '../../test/followed-review.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { ReviewSessionService } from './review-session-service.ts';
 
 const EDITED = '2027-01-01T00:00:00Z';
 
@@ -299,6 +301,29 @@ describe('an update for the author', manyGitCommands, () => {
     await post();
     expect(adds).toHaveBeenCalledTimes(2);
     expect((await view()).update).toMatchObject({ draft: null, sent: ['IC_9', 'IC_10'] });
+  });
+
+  it('looks for the comment before a retry also after the daemon started again', async () => {
+    const { client, daemon, host } = world.env;
+    const adds = vi.spyOn(host, 'addComment').mockRejectedValue(new Error(MAY_HAVE_PUBLISHED_TEXT));
+    const find = vi.spyOn(host, 'findOwnComment').mockResolvedValue('IC_9');
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    const { at, body } = (await view()).update!.draft!;
+    await expect(post()).rejects.toThrow();
+    const { reviews } = await client.request('config.get', {});
+    const restarted = new ReviewSessionService({
+      store: daemon.store,
+      sessions: daemon.sessions,
+      notifier: daemon.notifier,
+      hosts: new HostRegistry([host]),
+      repositories: async () => [],
+      settings: () => reviews,
+    });
+    await restarted.postUpdate({ sessionId: sessionId(), draft: at, body, decisions: false });
+    expect(find.mock.calls[0]![1]).toBe(body);
+    expect(adds).toHaveBeenCalledTimes(1);
+    expect((await view()).update).toMatchObject({ draft: null, sent: ['IC_9'] });
   });
 
   it('keeps a request that the owner makes while the draft goes out', async () => {

@@ -471,7 +471,6 @@ export const toolSchemas = {
             ),
         }),
       )
-      .max(200)
       .default([])
       .describe('One entry for each concern that the message lists.'),
   }),

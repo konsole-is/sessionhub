@@ -140,9 +140,9 @@ const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
 /** `following` with `sent` on its way. The same text can be on its way from an earlier try. */
 export function withSent(following: Following, sent: SentUpdate): Following {
   const { sentUpdates } = following;
-  const known = sentUpdates.find(({ body }) => body === sent.body)?.known ?? sent.known;
+  const { since, known } = sentUpdates.find(({ body }) => body === sent.body) ?? sent;
   const others = sentUpdates.filter(({ body }) => body !== sent.body);
-  return { ...following, sentUpdates: [...others, { ...sent, known }] };
+  return { ...following, sentUpdates: [...others, { ...sent, since, known }] };
 }
 
 /** `following` with the updates that the host took, when its answer to sessionhub got lost. */
