@@ -1621,6 +1621,43 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.skipIf(process.platform !== 'linux').each([
+    ['claude', ['-p', 'summarize'], true],
+    ['claude', ['--print'], true],
+    ['codex', ['exec', 'summarize'], true],
+    ['codex', ['e', 'summarize'], true],
+    ['claude', ['--', '-p'], false],
+    ['codex', ['--', 'exec'], false],
+  ] as const)(
+    'distinguishes a headless helper from forwarded input to %s %j',
+    async (name, args, headless) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', name);
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      const file = join(mkdtempSync(join(tmpdir(), 'helper-')), name);
+      writeFileSync(file, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
+      const child = spawn(file, args);
+      try {
+        await once(child.stdout, 'data');
+        Object.assign(rows[2]!, { pid: child.pid, started: linuxProcess(child.pid!)?.started });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(headless);
+      expect(host.written).toEqual(headless ? [['term-A', 'Next task']] : []);
+    },
+  );
+
   it.skipIf(process.platform !== 'linux')(
     'ignores redirected input from a later process at a reused PID',
     async () => {

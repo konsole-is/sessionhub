@@ -60,6 +60,24 @@ export function mayRunMcpLauncher(pid: number, terminalId: string): boolean {
   }
 }
 
+/** A launcher can forward input over a pipe. Require a headless command as well. */
+export function isHeadlessClient(pid: number, name: 'claude' | 'codex'): boolean {
+  try {
+    const argv = processArgs(pid);
+    if (!argv?.[0]) return false;
+    const start = basename(argv[0]) === name ? 1 : 2;
+    if (start === 2 && basename(argv[1] ?? '') !== name) return false;
+    if (name === 'codex') return argv[start] === 'exec' || argv[start] === 'e';
+    for (const arg of argv.slice(start)) {
+      if (arg === '--') break;
+      if (arg === '-p' || arg === '--print') return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /** A client can keep git cat-file open for repeated object queries. */
 export function isGitBatch(pid: number): boolean {
   try {

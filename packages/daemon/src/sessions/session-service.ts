@@ -49,6 +49,7 @@ import {
   interpreterIdentity,
   isGeminiCheck,
   isGitBatch,
+  isHeadlessClient,
   isProfileCheck,
   mayRunMcpLauncher,
 } from '../agents/gemini-process.ts';
@@ -402,17 +403,18 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
     const row = pending.pop()!;
     if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
     const script = runsScript(row);
-    if ((row.name !== 'claude' && row.name !== 'codex') || script) {
+    const client = row.name === 'claude' || row.name === 'codex' ? row.name : undefined;
+    if (!client || script) {
       pending.push(...(children.get(row.pid) ?? []));
       children.delete(row.pid);
     }
-    if (row !== job && row.name !== 'claude' && row.name !== 'codex') {
+    if (row !== job) {
       if (isHelper(row.name)) {
         if (row.name !== 'git' || !isGitBatch(row.pid)) hasHelper = true;
         continue;
       }
       const reader = readsTerminal(row);
-      if (reader === false) continue;
+      if (reader === false && (!client || isHeadlessClient(row.pid, client))) continue;
       if (reader) readers.add(row.pid);
     }
     members.set(
