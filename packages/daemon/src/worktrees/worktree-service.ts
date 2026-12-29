@@ -92,7 +92,7 @@ export class WorktreeService {
   async list(session: SessionRecord): Promise<Worktree[]> {
     const claimed = await this.claimed(session);
     await this.detect(claimed);
-    const folders = await this.processFolders().catch(() => []);
+    const folders = await this.processFolders().catch(() => null);
     return Promise.all(claimed.map((entry) => this.describe(entry, folders)));
   }
 
@@ -120,7 +120,7 @@ export class WorktreeService {
   async remove(session: SessionRecord, path: string): Promise<WorktreeRemoval> {
     const entry = await this.find(session, path);
     const tracked = this.trackedPullRequest(entry);
-    const described = await this.describe(entry, await this.processFolders().catch(() => []));
+    const described = await this.describe(entry, await this.processFolders().catch(() => null));
     if (described.state !== 'safe')
       throw new RpcError(`${described.name} is not safe to remove: ${described.reason}`, 'invalid');
     const { worktree, main } = entry;
@@ -270,7 +270,7 @@ export class WorktreeService {
     changesChanged(this.notifier, this.store, sessionId);
   }
 
-  private async describe(entry: Claimed, folders: string[]): Promise<Worktree> {
+  private async describe(entry: Claimed, folders: string[] | null): Promise<Worktree> {
     const { worktree, main, sessionId } = entry;
     const review = this.reviewOf(entry);
     const pr = review ? null : await this.matchedPullRequest(entry);
@@ -286,6 +286,12 @@ export class WorktreeService {
       mainCheckout: main,
       rootOf: this.rootOf(worktree.path),
     };
+    if (!folders)
+      return {
+        ...base,
+        state: 'in_use',
+        reason: 'Sessionhub could not check which processes use this folder.',
+      };
     const user = folders.filter((folder) => isWithin(worktree.path, folder)).length;
     if (user > 0)
       return {

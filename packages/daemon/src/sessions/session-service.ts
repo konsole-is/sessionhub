@@ -1793,23 +1793,17 @@ export class SessionService {
     }
     // A worktree can belong to several sessions. Wait for all stops before removing it.
     const owners = new Set(archived);
-    for (const id of archived) {
-      const session = this.get(id);
-      for (const parentId of this.store.ancestorsOf(id)) {
-        if (owners.has(parentId)) continue;
-        const parent = this.store.getSession(parentId);
-        const created = parent?.createdWorktree;
-        if (parent?.state !== 'archived' || !created) continue;
-        const folder = realPathOrSame(created.path);
-        if (
-          sessionUsesFolder(session, folder) &&
-          this.store
-            .listSessions()
-            .some((other) => this.isGeminiSession(other) && sessionUsesFolder(other, folder)) &&
-          (await sessionMarkerFile(created.path))?.read() === parentId
-        )
-          owners.add(parentId);
-      }
+    const sessions = this.store.listSessions();
+    const stopped = sessions.filter((session) => owners.has(session.id));
+    for (const { id, state, createdWorktree } of sessions) {
+      if (owners.has(id) || state !== 'archived' || !createdWorktree) continue;
+      const folder = realPathOrSame(createdWorktree.path);
+      if (
+        stopped.some((session) => sessionUsesFolder(session, folder)) &&
+        sessions.some((other) => this.isGeminiSession(other) && sessionUsesFolder(other, folder)) &&
+        (await sessionMarkerFile(folder))?.read() === id
+      )
+        owners.add(id);
     }
     for (const id of owners) await this.removeCreatedWorktree(id, archived, starting.get(id));
   }

@@ -444,7 +444,7 @@ describe('starting agents and typing to them', () => {
           case "$*" in
             --version) echo 1.6.3 ;;
             "server status")
-              if test -f "$HOME/hold"; then
+              if test -f "$HOME/hold" && { test ! -f "$HOME/late" || test -f "$HOME/conversation.command"; }; then
                 touch "$HOME/checking"
                 while test -f "$HOME/hold"; do sleep 0.02; done
               fi
@@ -625,6 +625,34 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(join(home, 'conversation.input'))).toBe(false);
       });
 
+      it('keeps an archived Gemini worktree while a new report is still being written', async () => {
+        const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+        onTestFinished(() => {
+          scan.mockRestore();
+        });
+        const { path, remove } = await archivedWorktree();
+        conversation();
+        const ready = join(home, 'reading');
+        const preload = join(home, 'preload.cjs');
+        writeFileSync(preload, `require('node:fs').writeFileSync(${JSON.stringify(ready)}, '')`);
+        scan.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+          const command = readFileSync(join(home, 'conversation.command'), 'utf8');
+          const child = spawnProcess(command, {
+            shell: true,
+            env: { ...process.env, NODE_OPTIONS: '--require=' + JSON.stringify(preload) },
+          });
+          const closed = once(child, 'close');
+          onTestFinished(async () => {
+            child.stdin.end();
+            await closed;
+          });
+          await waitFor(() => existsSync(ready));
+          return [];
+        });
+        await expect(remove()).rejects.toThrow(/Antigravity/);
+        expect(existsSync(path)).toBe(true);
+      });
+
       it.each(['manual', 'automatic'])(
         'keeps an archived Gemini worktree if work resumes during the %s process scan',
         async (mode) => {
@@ -747,8 +775,10 @@ describe('starting agents and typing to them', () => {
         'idle',
         'verified after archive',
         'parent first',
+        'independent session last',
         'non-Gemini sibling last',
         'new process',
+        'late process',
       ])(
         'removes a shared Gemini worktree only with fresh confirmation from the child (%s)',
         async (mode) => {
@@ -757,15 +787,19 @@ describe('starting agents and typing to them', () => {
           const parent = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
           expect(parent.cwd).not.toBe(repo);
           const child = await daemon.sessions.create({
-            cwd: '.',
+            cwd: mode === 'independent session last' ? parent.cwd : '.',
             agent: 'gemini',
-            parentId: parent.id,
+            parentId: mode === 'independent session last' ? undefined : parent.id,
           });
           expect(child.cwd).toBe(parent.cwd);
           expect(daemon.store.getSession(child.id)?.createdWorktree).toBeNull();
           await launchArgs(child.id);
           await reportIdle(child.id, 0, null);
-          if (mode === 'parent first' || mode === 'non-Gemini sibling last') {
+          if (
+            mode === 'parent first' ||
+            mode === 'non-Gemini sibling last' ||
+            mode === 'independent session last'
+          ) {
             const sibling =
               mode === 'non-Gemini sibling last'
                 ? await daemon.sessions.create({ cwd: '.', agent: 'fake', parentId: parent.id })
@@ -781,9 +815,10 @@ describe('starting agents and typing to them', () => {
             expect(existsSync(parent.cwd)).toBe(false);
             return;
           }
-          if (mode === 'new process') {
+          if (mode === 'new process' || mode === 'late process') {
             await daemon.sessions.archive(child.id, 'archive');
             conversation();
+            if (mode === 'late process') writeFileSync(join(home, 'late'), '');
             writeFileSync(join(home, 'hold'), '');
             const archiving = daemon.sessions.archive(parent.id, 'archive');
             await waitFor(() => existsSync(join(home, 'checking')));

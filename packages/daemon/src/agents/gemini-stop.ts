@@ -3,6 +3,7 @@ import { mkdtempDisposableSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { shellQuote } from '@sessionhub/protocol/node';
 import { z } from 'zod';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { commandFor, run } from '../processes/command.ts';
@@ -55,10 +56,12 @@ function idleReports(file: string, { conversationId, transcriptPath }: ArchivedC
   const data = readRegularFile(file, 256 * 1024);
   if (!data) return;
   const text = data.bytes.toString('utf8');
-  if (data.truncated || !text.endsWith('\0')) return false;
+  if (data.truncated) return false;
+  if (!text.endsWith('\0')) return;
   let confirmed = false;
   for (const raw of text.slice(0, -1).split('\0')) {
-    const report = JSON.parse(raw);
+    if (!/^start\r?\n/.test(raw)) return false;
+    const report = JSON.parse(raw.slice(raw.indexOf('\n') + 1));
     if (!confirmed && report.conversation_id === '' && report.agent_state === 'initializing')
       continue;
     const status = idleStatus.parse(report);
@@ -86,7 +89,11 @@ function statusSettings(file: string) {
     },
     process.platform,
   );
-  return JSON.stringify({ statusLine: { type: 'command', enabled: true, command } });
+  // Mark the report before Node starts. Disconnect can interrupt a writer waiting for input.
+  const path = process.platform === 'win32' ? `"${file}"` : shellQuote(file);
+  return JSON.stringify({
+    statusLine: { type: 'command', enabled: true, command: `echo start>>${path}&& ${command}` },
+  });
 }
 
 /**
@@ -140,12 +147,13 @@ export async function watchArchivedGemini(
       if (results.every(Boolean)) break;
       await sleep(50);
     }
+    if (!(await local())) return;
     const cleanup = resources.move();
     return {
       pids,
       async idle() {
         try {
-          if (!(await local()) || checks.some(({ id }) => !client.isAlive(id))) return false;
+          if (checks.some(({ id, idle }) => !client.isAlive(id) || !idle())) return false;
           await disconnect();
           return checks.every(({ id, idle }) => !client.isAlive(id) && idle());
         } catch {

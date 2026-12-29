@@ -385,6 +385,18 @@ describe('WorktreeService.list', () => {
 });
 
 describe('WorktreeService.remove', () => {
+  it('keeps the worktree in use when the process scan fails', async () => {
+    const { worktree, service, session, trackPr, pushCommit } = setup({
+      folders: () => {
+        throw new Error('cannot read processes');
+      },
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    expect(await service.list(session())).toMatchObject([{ state: 'in_use' }]);
+    await expect(service.remove(session(), worktree)).rejects.toThrow(/process/);
+    expect(existsSync(worktree)).toBe(true);
+  });
+
   it.each([1, 2])(
     'keeps a worktree if its pull request reopens during Gemini check %i',
     async (when) => {
