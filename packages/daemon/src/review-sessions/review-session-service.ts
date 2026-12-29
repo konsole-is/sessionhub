@@ -62,7 +62,7 @@ import { localClones, withClones, type Clone } from './candidates.ts';
 import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
 import { withMatches } from './assessed-points.ts';
 import { concernsOf, isConcern, markOf, markOfPoint, type ConcernMark } from './concerns.ts';
-import { NOT_FOLLOWED, type Point } from './following.ts';
+import { afterReview, NOT_FOLLOWED, type Point } from './following.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import {
   openPoints,
@@ -1517,12 +1517,10 @@ export class ReviewSessionService {
       reviewedHead: review.head,
       reviewedBase: review.base,
       coveredReview: reviewId,
-      following: {
-        ...following,
+      following: afterReview(following, {
         reviewedCode: following.code,
         reviewedBaseRef: review.baseRefName,
-        assessment: null,
-      },
+      }),
       pendingReview: false,
       proposedReview: null,
       overall: null,
