@@ -309,20 +309,23 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
   });
 
-  it.each(['bash', 'python3'])(
+  it.each(['bash', 'python3', 'external picker'])(
     'remembers a wrapped Gemini client after interactive setup in %s',
-    async (launcher) => {
+    async (setupKind) => {
       const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
         [{ id: 'A' }],
         [],
       );
       reopen('A');
       runAgyWrapper('A');
+      const launcher = setupKind === 'external picker' ? 'python3' : setupKind;
       sessionService.launchOf('A')!.command = launcher + ' wrapper';
       const rows = await readProcesses();
       rows[1]!.name = launcher;
       vi.spyOn(host, 'foreground').mockReturnValue(launcher);
-      readProcesses.mockResolvedValue(rows.slice(0, 2));
+      const setupRows = rows.slice(0, 2);
+      if (setupKind === 'external picker') setupRows.push({ ...rows[2]!, pid: 24, name: 'fzf' });
+      readProcesses.mockResolvedValue(setupRows);
       sessionService['uncheckedLaunches'].add('term-A');
       await sessionService.expireStarts(Date.now());
       sessionService.ownerTypes('term-A', 'work\r');

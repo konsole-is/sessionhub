@@ -2721,12 +2721,13 @@ export class SessionService {
       return;
     }
     const launch = this.launches.get(terminalId);
-    if (launch?.firstKeys) {
+    if (launch?.firstKeys && !launch.checkedKeys) {
       launch.firstKeys.keys.push(data);
       return;
     }
     if (
       launch &&
+      !launch.firstKeys &&
       session &&
       (!launch.stateFile || readShellJob(launch.stateFile) === 'agent') &&
       !this.gemini.has(terminalId) &&
@@ -2737,8 +2738,8 @@ export class SessionService {
     ) {
       const group = this.host.foregroundGroup(terminalId, true);
       const { name: foreground, agy } = this.observeForeground(terminalId);
-      const wrapper =
-        launch.job?.members.size === 1 && runsScript(launch.job.members.get(launch.job.pid)!);
+      const script = launch.job && runsScript(launch.job.members.get(launch.job.pid)!);
+      const wrapper = script && launch.job?.members.size === 1;
       if (
         !agy &&
         (group || launch.stateFile) &&
@@ -2784,10 +2785,7 @@ export class SessionService {
                   return;
                 launch.group ??= scanned.group ?? group;
                 launch.checkedKeys = true;
-                delete launch.firstKeys;
                 for (const key of keys) this.ownerTypes(terminalId, key);
-                if (!scanned.clients && (!launch.job || launch.job.members.size === 1))
-                  delete launch.checkedKeys;
               })
               .catch(() => {
                 launch.clientChanged = true;
@@ -2804,6 +2802,16 @@ export class SessionService {
         } else if (foreground && shellProgram.test(programName(foreground))) {
           launch.group = group;
         }
+      }
+      if (
+        !agy &&
+        !this.stopping &&
+        (!launch.job || script) &&
+        this.store.value(geminiKey(session.id)) !== 'active'
+      ) {
+        void this.scanGeminiJobs([terminalId]).catch(() => {
+          process.stderr.write('Could not check the terminal for Gemini before input.\n');
+        });
       }
     }
     this.host.write(terminalId, data);
