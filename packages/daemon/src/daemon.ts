@@ -1117,7 +1117,8 @@ export class Daemon {
         const sent = await this.reviewSessions.submit(params);
         this.keepSubmitChoice(params.approveWhenSettled);
         // The owner allows it with an approval of their own.
-        if (params.event === 'approve') await this.reviewApprover.resolveSettled(params.sessionId);
+        if (params.event === 'approve')
+          await this.reviewApprover.resolveSettled(params.sessionId, { byOwner: true });
         // The app opens the sent review, with the threads that the host made of its comments.
         await this.reviewPoller.read(params.sessionId);
         return sent;

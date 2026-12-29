@@ -70,7 +70,7 @@ export class ReviewApprover {
   private async runNow(sessionId: string): Promise<void> {
     const review = this.liveReview(sessionId);
     if (!review) return;
-    if (permissionOf(review.following) !== 'ask') await this.resolveSettled(sessionId);
+    await this.resolveSettled(sessionId);
     if (!this.isDue(sessionId)) return;
     const baseTip = await this.deps.refresh(sessionId);
     if (baseTip === null) return;
@@ -84,12 +84,13 @@ export class ReviewApprover {
     return !!review && approvalWait(review, this.deps.reviews.momentOf(sessionId)) === null;
   }
 
-  /** Resolves on the host each thread that the agent settled and that is open there. */
-  async resolveSettled(sessionId: string): Promise<void> {
+  /** Resolves each open thread that the agent settled. With `ask`, only when `byOwner` is set. */
+  async resolveSettled(sessionId: string, { byOwner = false } = {}): Promise<void> {
     const { reviews } = this.deps;
     const due = () => {
       const review = this.liveReview(sessionId);
       if (!review || review.isOwn) return [];
+      if (!byOwner && permissionOf(review.following) === 'ask') return [];
       const settled = new Set(
         concernsOf(review, reviews.momentOf(sessionId))
           .filter(({ settledBy, checking }) => settledBy === 'agent' && !checking)

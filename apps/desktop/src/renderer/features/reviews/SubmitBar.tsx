@@ -21,6 +21,7 @@ import {
   suggestedOverall,
   undecided,
 } from './review.ts';
+import { StaleReview } from './StaleReview.tsx';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import changes from '../changes/Changes.module.css';
 import styles from './SubmitBar.module.css';
@@ -107,7 +108,6 @@ export function SubmitBar({
   const held = useSubmitHeld(view.sessionId);
   // After a failed read, the view can hold a text that the owner replaced or sent.
   const stale = useReview(view.sessionId, false).isError;
-  const reread = useAction();
   const blocked = submit.busy || unsaved || held || stale;
   const comments = sendable(view);
   const replies = comments.filter((comment) => comment.replyTo !== null).length;
@@ -232,18 +232,7 @@ export function SubmitBar({
             You have a text that is not saved. Save it or cancel it, then submit.
           </p>
         )}
-        {stale && (
-          <p className={styles.warn}>
-            The app could not read the review again, so it can show old texts.{' '}
-            <Button
-              size="sm"
-              aria-disabled={reread.busy}
-              onClick={() => void reread.run(() => queryClient.refetchQueries({ queryKey }))}
-            >
-              Read it again
-            </Button>
-          </p>
-        )}
+        {stale && <StaleReview sessionId={view.sessionId} />}
         <ErrorText error={submit.error} />
       </div>
       {waiting > 0 && <Button onClick={onNext}>Next to decide</Button>}

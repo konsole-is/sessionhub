@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalWait, ReviewView as View } from '@sessionhub/protocol';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import {
@@ -14,6 +15,7 @@ import {
   sentReview,
 } from '../../test/reviews.ts';
 import { ReviewsView } from './ReviewsView.tsx';
+import { holdingSubmit, useUnsavedField } from './unsaved.ts';
 
 type Handlers = Parameters<typeof installBridge>[0];
 
@@ -27,10 +29,10 @@ const show = (view: View, handlers: Handlers = {}) => {
     ...handlers,
   });
   const onWrite = vi.fn();
-  renderWithQueries(
+  const { client } = renderWithQueries(
     <ReviewsView sessionId="s1" agent="Claude" onOpenFile={() => {}} onWrite={onWrite} />,
   );
-  return { request, onWrite, user: userEvent.setup() };
+  return { request, onWrite, client, user: userEvent.setup() };
 };
 const rowOf = async (label: string) =>
   within(await screen.findByRole('list', { name: 'The approval' })).getByRole('button', {
@@ -151,6 +153,60 @@ describe('the advice', () => {
     expect(region.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     await user.click(region.getByRole('button', { name: 'Continue your review' }));
     expect(onWrite).toHaveBeenCalled();
+  });
+
+  it('leads to a comment that the owner still types, and does not approve around it', async () => {
+    const Typing = () => {
+      useUnsavedField('s1', true);
+      return null;
+    };
+    const { onWrite, user } = show(reviewView({ host, advice: advice('approve') }));
+    const region = within(await screen.findByRole('region', { name: 'Ready to approve' }));
+    const typing = renderWithQueries(<Typing />);
+    expect(region.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    await user.click(region.getByRole('button', { name: 'Continue your review' }));
+    expect(onWrite).toHaveBeenCalled();
+    typing.unmount();
+    expect(region.getByRole('button', { name: 'Approve' })).toBeVisible();
+  });
+
+  it('approves only after every change of the review is saved', async () => {
+    const { request, user } = show(reviewView({ host, advice: advice('approve') }));
+    const button = await screen.findByRole('button', { name: 'Approve' });
+    const sends = () => request.mock.calls.filter(([method]) => method === 'reviews.submit');
+    let saved = () => {};
+    let held: Promise<void>;
+    act(() => {
+      held = holdingSubmit('s1', () => new Promise<void>((resolve) => (saved = resolve)));
+    });
+    await user.click(button);
+    expect(sends()).toHaveLength(0);
+    await act(async () => {
+      saved();
+      await held;
+    });
+    await user.click(button);
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('does not approve what an old read shows', async () => {
+    let fails = false;
+    const view = reviewView({ host, advice: advice('approve') });
+    const { client, request, user } = show(view, {
+      'reviews.get': () => {
+        if (fails) throw new Error('The daemon is gone.');
+        return view;
+      },
+    });
+    const button = await screen.findByRole('button', { name: 'Approve' });
+    fails = true;
+    await act(() => client.invalidateQueries({ queryKey: keys.review('s1') }));
+    expect(await screen.findByText(/could not read the review again/)).toBeVisible();
+    await user.click(button);
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    fails = false;
+    await user.click(screen.getByRole('button', { name: 'Read it again' }));
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'));
   });
 
   it('asks the owner to finish their review', async () => {

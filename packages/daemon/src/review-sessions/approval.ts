@@ -68,7 +68,10 @@ export function approvalWait(
   if (unsent.comments + unsent.suggestions > 0) return 'unfinished';
   if (review.pendingReview) return 'pending';
   if (refused?.assessedAt === assessment.at && refused.tries >= MAX_TRIES) return 'failed';
-  return permissionOf(following) === 'ask' ? 'permission' : null;
+  const permission = permissionOf(following);
+  if (permission === 'ask') return 'permission';
+  // An approval without a review also starts to follow the pull request.
+  return permission === 'after_review' && review.reviewedHead === null ? 'review' : null;
 }
 
 /** The permission after a Submit whose choice to approve later is `approves`, or missing. */
@@ -89,8 +92,11 @@ export function approvalsAfter(approvals: Approval[], sentReviews: HostReview[])
   return approvals.flatMap((approval) => {
     if (approval.reviewId !== null) return approval;
     const made = sentReviews.find(
-      ({ id, state, commitOid }) =>
-        state === 'approved' && commitOid === approval.head && !approval.known.includes(id),
+      ({ id, state, body, commitOid }) =>
+        // A push can dismiss it before this read. A review with a text is one of the owner.
+        (state === 'approved' || (state === 'dismissed' && body.trim() === '')) &&
+        commitOid === approval.head &&
+        !approval.known.includes(id),
     );
     return made ? { ...approval, reviewId: made.id } : [];
   });
