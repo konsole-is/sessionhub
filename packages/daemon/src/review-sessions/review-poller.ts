@@ -13,7 +13,7 @@ import type { ReviewRecord, Store } from '../store/store.ts';
 import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
 import { marksAfterRead } from './concerns.ts';
-import type { Following } from './following.ts';
+import { afterReview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import type { ReviewFollower } from './review-follower.ts';
@@ -343,7 +343,7 @@ export class ReviewPoller {
         const following = this.followingOf(review.sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
         const reviewedBaseRef = sameBranch ? current.baseRefName : null;
-        patch.following = { ...following, reviewedCode, reviewedBaseRef };
+        patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
       }
       const { approvals, reminders } = current.following;
       if (readIsNewer && [...approvals, ...reminders].some(({ reviewId }) => reviewId === null)) {

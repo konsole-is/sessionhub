@@ -144,10 +144,10 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   const advice = adviceOf(review, moment);
   if (!advice) return calls;
   // The questions on the concerns say it already, but not a question outside them.
-  const { authorAsks } = following.assessment!;
+  const { authorAsks, comments } = following.assessment!;
   if (advice.outcome === 'ask_owner' && !authorAsks && calls.length > 0) return calls;
   const { outcome } = advice;
-  const about = outcome === 'ask_owner' ? following.heard?.comments : review.head;
+  const about = outcome === 'ask_owner' ? comments : review.head;
   const key = JSON.stringify([
     outcome,
     lastReviewAt(review),

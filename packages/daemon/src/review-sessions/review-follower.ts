@@ -28,6 +28,7 @@ import {
   authorComments,
   byOthers,
   isFollowed,
+  isOvertaken,
   keyedComment,
   NO_ANSWER,
   published,
@@ -121,7 +122,12 @@ export class ReviewFollower {
         label: { from: 'sessionhub', purpose },
         ready: () => {
           const now = this.openReview(sessionId);
-          return now?.head === head && now.base === base && now.baseRefName === baseRefName;
+          return (
+            now?.head === head &&
+            now.base === base &&
+            now.baseRefName === baseRefName &&
+            (!isFollowed(review) || now.coveredReview === review.coveredReview)
+          );
         },
         // The agent can answer before the delivery ends.
         onSubmitted: () => this.told(review),
@@ -144,7 +150,7 @@ export class ReviewFollower {
             following: {
               ...now.following,
               heard: heardOf(review),
-              askedAt: Date.now(),
+              askedAt: now.coveredReview === review.coveredReview ? Date.now() : null,
               message: review.following.message + 1,
             },
           }
@@ -171,6 +177,9 @@ export class ReviewFollower {
       const { heard, owedSince } = following;
       const now = heardOf(review);
       if (heard === null) this.update(sessionId, { heard: now });
+      // Such as a push that the author took back before the message went out.
+      else if (owedSince !== null && following.askedAt === null)
+        this.update(sessionId, { owedSince: null });
       // The owner resolved or reopened a thread, so the opposite is news again.
       else if (owedSince === null && JSON.stringify(heard.threads) !== JSON.stringify(now.threads))
         this.update(sessionId, { heard: { ...heard, threads: now.threads } });
@@ -179,7 +188,7 @@ export class ReviewFollower {
     // The events of the time that the agent works on an answer go out together after it.
     if (following.askedAt !== null && now - following.askedAt < ASSESS_MS) return null;
     if (following.owedSince === null) this.update(sessionId, { owedSince: now, askedAt: null });
-    const onlyPush = events.every(({ kind }) => kind === 'head' || kind === 'first');
+    const onlyPush = events.every(({ kind }) => ['first', 'review', 'head'].includes(kind));
     if (onlyPush && now - following.headAt < PUSH_QUIET_MS) {
       const changed = following.heard
         ? await changesSince(following.heard, review)
@@ -227,9 +236,9 @@ export class ReviewFollower {
 
   /**
    * Stores the assessment `input` of the agent, and answers the agent. Refuses with `outdated`
-   * one that does not answer the last message, or is about other commits or another base branch
-   * than the pinned ones. Refuses with `invalid` one that skips an open concern or a comment of
-   * the owner, approves over an open concern, or names what does not exist.
+   * one that misses the last message or review, or is not about the pinned commits and base
+   * branch. Refuses with `invalid` one that skips an open concern or a comment of the owner,
+   * approves over an open concern, or names what does not exist.
    */
   assess(sessionId: string, input: AssessmentInput): Promise<string> {
     const { store, notifier, reviews } = this.deps;
@@ -244,6 +253,14 @@ export class ReviewFollower {
       if (!isFollowed(review))
         throw new RpcError('The owner did not submit a review yet.', 'invalid');
       const { head, base, baseRefName, following } = review;
+      if (isOvertaken(following.heard, review)) {
+        // The next message is due only while something waits for an assessment.
+        if (following.owedSince === null) this.update(sessionId, { owedSince: Date.now() });
+        throw new RpcError(
+          `The owner submitted another review after the last message, so this assessment misses it. End your turn: another message follows.`,
+          'outdated',
+        );
+      }
       if (input.message !== following.message)
         throw new RpcError(
           `Message ${input.message} is not the last one, so this assessment misses what happened since. Assess what message ${following.message} lists, and call assess_review with message ${following.message}. If you did not get it yet, end your turn: it follows.`,
@@ -345,6 +362,7 @@ export class ReviewFollower {
           asked: [...decisions].flatMap(([id, { decision }]) =>
             decision === 'ask_owner' ? id : [],
           ),
+          comments: heard.comments,
           ownReplies: heard.ownReplies,
           at,
         },
@@ -577,6 +595,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
     case 'first':
       if (reviewedHead === null) return 'The owner lets you approve it when you find nothing.';
       return `This is the first message about it. The owner reviewed the commit ${reviewedHead}.`;
+    case 'review':
+      return 'The owner submitted another review.';
     case 'head':
       return `New commits arrived: the head moved from ${event.from} to ${event.to}.`;
     case 'base':

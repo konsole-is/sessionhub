@@ -29,6 +29,8 @@ export interface Heard {
   head: string;
   base: string;
   baseRefName: string;
+  /** `ReviewRecord.coveredReview` then. */
+  review: string | null;
   /** The threads of the owner that someone answered or resolved, by id. */
   threads: Record<string, ThreadState>;
   /** The key of the newest comment of the owner in each concern, by the id of the concern. */
@@ -83,6 +85,8 @@ export interface Assessment {
   authorAsks: boolean;
   /** The ids of the concerns that the agent asked the owner about. */
   asked: string[];
+  /** `Heard.comments` that the agent knew. */
+  comments: string[];
   /** `Heard.ownReplies` then. */
   ownReplies: string[];
   at: number;
@@ -178,6 +182,25 @@ export const NOT_FOLLOWED: Following = {
   handled: [],
   notified: [],
 };
+
+/**
+ * `following` after a new review of the owner that covers `covered`. The agent did not know that
+ * review, so what it did not answer yet is due again.
+ */
+export const afterReview = (
+  following: Following,
+  covered: Pick<Following, 'reviewedCode' | 'reviewedBaseRef'>,
+): Following => ({
+  ...following,
+  ...covered,
+  assessment: null,
+  askedAt: null,
+  owedSince: following.owedSince === null ? null : Date.now(),
+});
+
+/** Whether the owner submitted another review since `heard`. */
+export const isOvertaken = (heard: Heard | null, { coveredReview }: ReviewRecord) =>
+  heard !== null && coveredReview !== null && heard.review !== coveredReview;
 
 export const published = (thread: HostReviewThread) =>
   thread.comments.filter(({ pending }) => !pending);

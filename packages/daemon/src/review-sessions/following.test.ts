@@ -97,6 +97,7 @@ const said = (outcome: Assessment['outcome'], patch: Partial<Assessment> = {}): 
   authorAsks: false,
   authorDone: false,
   asked: [],
+  comments: [],
   ownReplies: [],
   at: 10,
   ...patch,
@@ -411,8 +412,8 @@ describe('what needs the owner', () => {
     expect(inThread([edited, later])).not.toBe(inThread([answer, later]));
     const onWhole = (comments: HostComment[]) => {
       const heard = heardOf(review([], {}, {}, { comments }));
-      const assessment = said('ask_owner', { authorAsks: true });
-      return key(review([], { heard, assessment }));
+      const known = { authorAsks: true, comments: heard.comments };
+      return key(review([], { assessment: said('ask_owner', known) }));
     };
     expect(onWhole([edited, later])).not.toBe(onWhole([answer, later]));
     expect(onWhole([answer, later])).toBe(onWhole([answer, later]));
