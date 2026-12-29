@@ -57,8 +57,8 @@ typecheck: ## Type-check every package and the end-to-end tests.
 	$(PNPM) exec tsc -p test
 
 .PHONY: test
-test: ## Run the tests of every package.
-	$(PNPM) exec vitest run
+test: ## Run the tests of every package, or one part of them with SHARD=1/3.
+	$(PNPM) exec vitest run $(if $(SHARD),--shard=$(SHARD))
 
 .PHONY: test-session-programs
 test-session-programs: ## Check process identity, detached server cleanup and isolation between sessions.
