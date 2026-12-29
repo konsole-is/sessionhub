@@ -44,7 +44,7 @@ import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
 import { geminiSettings } from '../agents/gemini-status.ts';
-import { isGeminiCheck, isProfileCheck } from '../agents/gemini-process.ts';
+import { isGeminiCheck, isGitBatch, isProfileCheck } from '../agents/gemini-process.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
@@ -312,8 +312,11 @@ function otherProfileCommand(
         : programName(words[index] ?? '');
     const option = words[index + 1];
     const single = words.length === index + 2 ? option : undefined;
-    const args = client.argumentsAt === undefined ? single : line.slice(client.argumentsAt).trim();
-    if (args === '--version' || args === '--help') {
+    const firstOption =
+      client.argumentsAt === undefined
+        ? single
+        : line.slice(client.argumentsAt).trim().split(' ', 1)[0];
+    if (firstOption === '--version' || firstOption === '--help') {
       checks.add(executable);
       return [];
     }
@@ -411,7 +414,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
     }
     if (row !== job && row.name !== 'claude' && row.name !== 'codex') {
       if (isHelper(row.name)) {
-        hasHelper = true;
+        if (row.name !== 'git' || !isGitBatch(row.pid)) hasHelper = true;
         continue;
       }
       const reader = readsTerminal(row);

@@ -1466,6 +1466,36 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'accepts a saved prompt while a Git batch helper runs',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'git');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      const child = spawn('git', ['cat-file', '--batch']);
+      try {
+        child.stdin.write('HEAD:package.json\n');
+        await once(child.stdout, 'data');
+        Object.assign(rows[2]!, { pid: child.pid, started: linuxProcess(child.pid!)?.started });
+        readProcesses.mockResolvedValue(rows);
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(sessionService.canAutoFix('A')).toBe(true);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+        expect(host.written).toEqual([['term-A', 'Next task']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
   it.skipIf(process.platform !== 'linux').each([
     ['pipe', 'rg', 'node'],
     ['ignore', 'rg', 'node'],
@@ -1659,7 +1689,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
     runWrapper('A', 'codex');
-    sessionService.launchOf('A')!.command = 'codex --version && codex';
+    const launch = sessionService['launchCommand']('A', 'codex --version && codex', '');
+    sessionService.launchOf('A')!.command = launch.command;
     const rows = (pid: number) => [
       { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
       { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'codex' },

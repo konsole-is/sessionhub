@@ -3,8 +3,24 @@ import { once } from 'node:events';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import * as windows from '@sessionhub/protocol/windows';
 import { isGeminiCheck, isProfileCheck } from './gemini-process.ts';
+
+it.each(['tool.exe', '"C:\\Program Files\\tool.exe"'])(
+  'recognizes a Windows client without arguments (%s)',
+  (line) => {
+    const platform = process.platform;
+    const command = vi.spyOn(windows, 'windowsProcessCommand').mockReturnValue(line);
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      expect(isProfileCheck(20)).toBe(false);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      command.mockRestore();
+    }
+  },
+);
 
 it.each([
   ['--help', true],
@@ -14,7 +30,11 @@ it.each([
 ] as const)('checks whether %s is a probe (literal prompt %s)', async (text, literal) => {
   const cwd = mkdtempSync(join(tmpdir(), 'profile-'));
   writeFileSync(join(cwd, 'claude'), 'console.log("ready"); process.stdin.resume()');
-  const child = spawn(process.execPath, ['claude', ...(literal ? ['--'] : []), text], { cwd });
+  const child = spawn(
+    process.execPath,
+    ['claude', ...(literal ? ['--'] : []), text, '--no-daemon'],
+    { cwd },
+  );
   try {
     await once(child.stdout, 'data');
     expect(isProfileCheck(child.pid!)).toBe(!literal);

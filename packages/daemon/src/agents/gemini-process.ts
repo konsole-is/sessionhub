@@ -8,9 +8,9 @@ function processArgs(pid: number) {
   if (process.platform === 'darwin') return macProcessArgs(pid);
   if (process.platform === 'win32') {
     const line = windowsProcessCommand(pid);
-    const match = /^(?:"([^"]+)"|([^"\s]+))[ \t]+([^"\r\n]+)$/.exec(line ?? '');
+    const match = /^(?:"([^"]+)"|([^"\s]+))(?:[ \t]+([^"\r\n]+))?$/.exec(line?.trim() ?? '');
     if (!match) return;
-    return [match[1] ?? match[2]!, ...match[3]!.split(/[ \t]+/)];
+    return [match[1] ?? match[2]!, ...(match[3]?.split(/[ \t]+/) ?? [])];
   }
   const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
   if (argv.pop() === '') return argv;
@@ -21,11 +21,24 @@ export function isProfileCheck(pid: number): boolean | undefined {
   try {
     const argv = processArgs(pid);
     if (!argv?.[0]) return;
-    if (argv.includes('--')) return false;
-    const option = argv.at(-1);
-    return option === '--version' || option === '--help';
+    for (const option of argv.slice(1)) {
+      if (option === '--') break;
+      if (option === '--version' || option === '--help') return true;
+    }
+    return false;
   } catch {
     return;
+  }
+}
+
+/** A client can keep git cat-file open for repeated object queries. */
+export function isGitBatch(pid: number): boolean {
+  try {
+    const argv = processArgs(pid);
+    if (!argv?.includes('cat-file')) return false;
+    return argv.some((arg) => /^--batch(?:-check|-command)?(?:=|$)/.test(arg));
+  } catch {
+    return false;
   }
 }
 
