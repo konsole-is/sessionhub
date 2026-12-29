@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { userEvent, within } from 'storybook/test';
 import type { ReviewOverall, ReviewView as View } from '@sessionhub/protocol';
 import { reviewView } from '../../test/reviews.ts';
 import { OverallPage } from './OverallPage.tsx';
@@ -40,6 +41,14 @@ export const Empty: Story = {};
 
 /** The agent suggests a text, which the owner did not decide on. */
 export const Suggested: Story = { parameters: { view: reviewView({ proposedReview }) } };
+
+/** The owner edits the suggestion: a save leaves it to decide. */
+export const EditedSuggestion: Story = {
+  parameters: { view: reviewView({ proposedReview }) },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await within(canvasElement).findByRole('button', { name: 'Edit' }));
+  },
+};
 
 /** The text of the owner. */
 export const Written: Story = { parameters: { view: reviewView({ overall: mine }) } };

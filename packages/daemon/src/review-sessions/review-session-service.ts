@@ -462,6 +462,7 @@ export class ReviewSessionService {
       overall: review.overall,
       discussions: true,
       discards: true,
+      savesSuggestions: true,
       suggestions: this.sessions.agentRunning(sessionId)
         ? review.suggestions
         : stoppedRequest(review.suggestions),
@@ -576,6 +577,7 @@ export class ReviewSessionService {
       const event = before?.head === at.head && before.base === at.base ? before.event : null;
       // Without a text of the owner, a proposal that waits would go out in its place.
       const waits = !changed && this.proposedNow(review) !== null;
+      const isIn = !!review.overall?.body && !review.overall.proposed;
       this.store.updateReview(sessionId, {
         overall:
           text === null && !waits
@@ -586,9 +588,7 @@ export class ReviewSessionService {
                 by,
                 at: Date.now(),
                 ...at,
-                ...(proposed && text !== null && review.overall?.proposed
-                  ? { proposed: true as const }
-                  : {}),
+                ...(proposed && text !== null && !isIn ? { proposed: true as const } : {}),
               },
         ...(changed ? { proposedReview: null } : {}),
       });
@@ -1500,7 +1500,7 @@ export class ReviewSessionService {
         return null;
       case 'edit': {
         if (comment.state !== 'proposed' && comment.state !== 'draft') refuse();
-        patch = { state: 'draft' };
+        patch = { state: params.proposed ? comment.state : 'draft' };
         if (params.body !== undefined) {
           checkReplaces(params.replaces, comment.body);
           Object.assign(patch, { body: checkedBody(params.body), previous: null });

@@ -207,6 +207,17 @@ describe('drafts and comment actions', manyGitCommands, () => {
     });
   });
 
+  it('keeps an edited proposal to decide on request, and an edited draft in the review', async () => {
+    const { id } = proposal();
+    const edit = (body: string) => update({ id, action: 'edit', body, proposed: true });
+    expect(await edit('Name it LIMIT.')).toMatchObject({
+      state: 'proposed',
+      body: 'Name it LIMIT.',
+    });
+    await update({ id, action: 'accept' });
+    expect(await edit('Name it MAX.')).toMatchObject({ state: 'draft', body: 'Name it MAX.' });
+  });
+
   it('edits the lines picked at the pinned head, and refuses them without a head or at another', async () => {
     const { id } = await draft();
     await expect(update({ id, action: 'edit', fromLine: 1, toLine: 2 })).rejects.toMatchObject({
@@ -404,8 +415,10 @@ describe('drafts and comment actions', manyGitCommands, () => {
       const { head, base } = env.daemon.store.review(session.id)!;
       return { body, event: 'request_changes' as const, at, head, base };
     };
-    const set = (body: string, more: { proposal?: number; head?: string; base?: string } = {}) =>
-      env.client.request('reviews.setOverall', { sessionId: session.id, body, ...more });
+    const set = (
+      body: string,
+      more: { proposal?: number; head?: string; base?: string; proposed?: true } = {},
+    ) => env.client.request('reviews.setOverall', { sessionId: session.id, body, ...more });
 
     it('counts as a suggestion to decide while the owner has no text of their own', async () => {
       const attention = async () =>
@@ -429,6 +442,23 @@ describe('drafts and comment actions', manyGitCommands, () => {
         overall: { body: 'Too slow for large exports.', event: 'request_changes', by: 'you' },
         proposedReview: null,
       });
+    });
+
+    it('stays a suggestion to decide after an edit that asks for that', async () => {
+      const unsent = () => env.daemon.reviewSessions.momentOf(session.id).unsent;
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(5, 'Too slow.'));
+      await set('Too slow for large exports.', { proposal: 5, proposed: true });
+      const { overall, proposedReview } = await view();
+      expect(overall).toMatchObject({
+        body: 'Too slow for large exports.',
+        event: 'request_changes',
+        by: 'you',
+        proposed: true,
+      });
+      expect(proposedReview).toBeNull();
+      expect(unsent()).toEqual({ comments: 0, suggestions: 1 });
+      await set('Too slow for large exports.');
+      expect(unsent()).toEqual({ comments: 1, suggestions: 0 });
     });
 
     it('keeps a proposal that arrived while the owner wrote, beside the text of the owner', async () => {
