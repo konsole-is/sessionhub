@@ -741,6 +741,23 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('uses the scanned client when the cached group still names the setup job', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'git fetch && codex';
+    vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(15);
+    vi.spyOn(host, 'foreground').mockReturnValue('codex');
+    sessionService.ownerTypes('term-A', '\r');
+    await sessionService['waitForGeminiScans']('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([
+      ['term-A', '\r'],
+      ['term-A', 'Next task'],
+    ]);
+  });
+
   it('refuses a message when the refreshed job differs from the process snapshot', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -1035,6 +1052,36 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.skipIf(process.platform !== 'linux')(
+    'follows a client through a redirected shell',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'sh');
+      sessionService.launchOf('A')!.command = 'bash wrapper.sh';
+      const rows = await readProcesses();
+      rows[1]!.name = 'bash';
+      const script = spawn('/bin/sh', ['-c', 'echo ready; read answer']);
+      try {
+        await once(script.stdout, 'data');
+        rows[2]!.pid = script.pid!;
+        const client = { ...rows[2]!, pid: 33, ppid: script.pid!, name: 'aider' };
+        readProcesses
+          .mockResolvedValueOnce([...rows, client])
+          .mockResolvedValue([...rows, { ...client, pid: 34, name: 'cat' }]);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(host.written).toEqual([['term-A', 'Private text']]);
+      } finally {
+        script.stdin.end();
+        await once(script, 'exit');
+      }
+    },
+  );
+
   it.skipIf(process.platform !== 'linux').each(['pipe', 'ignore'] as const)(
     'ignores a helper that reads from a redirected input (%s)',
     async (stdin) => {
@@ -1110,7 +1157,23 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('does not let a status probe authorize the last program in a profile', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'agy server status; aider; codex';
+    const rows = await readProcesses();
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
   it.each([
+    'mkdir -p .cache && codex',
     'echo ready; codex',
     'test -f .env && codex',
     'command -v codex >/dev/null && codex',

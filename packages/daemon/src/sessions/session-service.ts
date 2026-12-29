@@ -290,16 +290,20 @@ function otherProfileCommand(
 ) {
   const commands = profileCommands(command);
   if (commands.length < 2) return false;
-  const programs = commands.flatMap(({ words }) => {
+  const programs = commands.flatMap(({ words, separator }) => {
     const line = words.map(shellQuote).join(' ');
-    if (codexCommand(line).matches) return ['codex'];
-    if (claudeCommand(line).matches) return ['claude'];
+    if (codexCommand(line).matches) return [{ name: 'codex', separator }];
+    if (claudeCommand(line).matches) return [{ name: 'claude', separator }];
     const index = words.findIndex(
       (word) => !word.includes('=') && word !== 'exec' && programName(word) !== 'env',
     );
     const executable = programName(words[index] ?? '');
-    if (!executable || (isAgyExecutableName(executable) && isAgyCheck(words, index + 1))) return [];
-    return [executable];
+    if (
+      !executable ||
+      (isAgyExecutableName(executable) && (isAgyCheck(words, index + 1) || !isAgyCommand(command)))
+    )
+      return [];
+    return [{ name: executable, separator }];
   });
   const setup = [
     'cd',
@@ -317,18 +321,16 @@ function otherProfileCommand(
     'source',
     'git',
   ];
-  const target = programs.find((name) => agents.includes(name) || !setup.includes(name));
+  const named = programs.find(({ name }) => agents.includes(name));
+  const target = programs.find(
+    ({ name, separator }) =>
+      agents.includes(name) ||
+      (!setup.includes(name) && (!named || !['&&', '||'].includes(separator))),
+  );
   return names.some((program) => {
     if (!program) return false;
     const name = programName(program);
-    if (
-      agents.includes(name) &&
-      !agents.includes(target ?? '') &&
-      commands.some(({ words }) => words.some(isAgyExecutableName)) &&
-      !isAgyCommand(command)
-    )
-      return false;
-    return target !== name && programs.includes(name);
+    return target?.name !== name && programs.some((program) => program.name === name);
   });
 }
 
@@ -355,14 +357,16 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   while (pending.length) {
     const row = pending.pop()!;
     if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
+    if ((row.name !== 'claude' && row.name !== 'codex') || runsScript(row)) {
+      pending.push(...(children.get(row.pid) ?? []));
+      children.delete(row.pid);
+    }
     if (row !== job && row.name !== 'claude' && row.name !== 'codex') {
       const reader = readsTerminal(row.pid);
       if (reader === false) continue;
       if (reader) readers.add(row.pid);
     }
     members.set(row.pid, row);
-    if ((row.name !== 'claude' && row.name !== 'codex') || runsScript(row))
-      pending.push(...(children.get(row.pid) ?? []));
   }
   return { pid: job.pid, members, readers };
 }
@@ -2701,7 +2705,6 @@ export class SessionService {
         } else if (
           !otherProfileCommand(launch.command, [foreground], [session.agent, 'claude', 'codex'])
         ) {
-          launch.group = group;
           if (!launch.job && !this.stopping) {
             // On macOS ps can take its snapshot after an exit key changes the client.
             const keys = [data];
@@ -2709,16 +2712,18 @@ export class SessionService {
             void this.scanGeminiJobs([terminalId])
               .then(async (jobs) => {
                 await this.refreshAgents();
+                const scanned = jobs.get(terminalId);
                 if (
                   this.launches.get(terminalId) !== launch ||
                   this.stopping ||
                   this.closing.has(session.id) ||
-                  jobs.get(terminalId)?.blocked == null ||
+                  scanned?.blocked == null ||
                   !this.agentRunning(session.id) ||
-                  this.host.foregroundGroup(terminalId) !== group ||
+                  this.host.foregroundGroup(terminalId) !== (scanned.group ?? group) ||
                   this.host.foreground(terminalId) !== foreground
                 )
                   return;
+                launch.group ??= scanned.group ?? group;
                 delete launch.firstKeys;
                 for (const key of keys) this.ownerTypes(terminalId, key);
               })
@@ -2731,6 +2736,7 @@ export class SessionService {
               });
             return;
           }
+          launch.group = group;
         }
       }
     }
