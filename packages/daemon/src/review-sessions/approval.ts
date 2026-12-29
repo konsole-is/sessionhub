@@ -83,7 +83,10 @@ export function approvalWait(
   if (unsent.comments + unsent.suggestions > 0) return 'unfinished';
   if (review.pendingReview) return 'pending';
   if (refused?.assessedAt === assessment.at && refused.tries >= MAX_TRIES) return 'failed';
-  return permissionOf(following) === 'ask' ? 'permission' : null;
+  const permission = permissionOf(following);
+  if (permission === 'ask') return 'permission';
+  // An approval without a review also starts to follow the pull request.
+  return permission === 'after_review' && review.reviewedHead === null ? 'review' : null;
 }
 
 /** The permission after a Submit whose choice to approve later is `approves`, or missing. */
@@ -117,7 +120,13 @@ export function confirmed<T extends AutomaticReview>(
 
 /** `approvals` after the host listed `listed`, as `confirmed` says. */
 export const approvalsAfter = (approvals: Approval[], listed: HostReview[]) =>
-  confirmed(approvals, listed, ({ state }) => state === 'approved');
+  confirmed(
+    approvals,
+    listed,
+    ({ state, body }) =>
+      // A push can dismiss it before this read. A review with a text is one of the owner.
+      state === 'approved' || (state === 'dismissed' && body.trim() === ''),
+  );
 
 const counted = (count: number, one: string, more = `${one}s`) =>
   count > 0 ? [`${count} ${count === 1 ? one : more}`] : [];

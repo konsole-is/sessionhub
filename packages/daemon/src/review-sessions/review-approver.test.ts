@@ -245,6 +245,24 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       expect((await view()).approval!.waitsOn).toBe('concerns');
     });
 
+    it('is not resolved any more once the owner wants to be asked', async () => {
+      const { host, daemon } = world.env;
+      const resolve = host.setResolved.bind(host);
+      let asks: Promise<unknown> | null = null;
+      host.setResolved = async (id, resolved) => {
+        asks ??= daemon.reviewSessions.setPermission({
+          sessionId: world.session.id,
+          permission: 'ask',
+        });
+        await resolve(id, resolved);
+      };
+      await poll(['T_1', 'T_2'].map((id) => thread(id, [asked(), comment(id, world.author)])));
+      await assess({ concerns: [decide('T_1'), decide('T_2')] });
+      await settle();
+      await asks;
+      expect(host.writes).toEqual(['resolve T_1']);
+    });
+
     it('stays settled in sessionhub when the owner cannot resolve it', async () => {
       let tries = 0;
       world.env.host.setResolved = async () => {
@@ -280,6 +298,26 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       expect((await view()).approval!.sent).toMatchObject([{ reviewId: 'PRR_1' }]);
       expect(world.alerts).toMatchObject([{ title: expect.stringMatching(/Approved for you$/) }]);
       expect((await view()).reviewedHead).toBe(world.env.repo.head);
+    });
+
+    it('is no review of the owner, also when a push dismissed it before the next read', async () => {
+      const { host } = world.env;
+      const send = host.submitReview.bind(host);
+      host.submitReview = async (input) => {
+        await send(input);
+        throw new Error(MAY_HAVE_PUBLISHED_TEXT);
+      };
+      const first = push({ 'added.txt': 'new\nmore\n' });
+      await poll([], { headRefOid: first });
+      await assess(approve);
+      await settle();
+      const nodes = ownReviews().map((each) =>
+        each.id === 'PRR_1' ? { ...each, state: 'DISMISSED' } : each,
+      );
+      const head = push({ 'added.txt': 'new\nmore\n1\n' });
+      const { approval, reviewedHead } = await poll([], { headRefOid: head, reviews: { nodes } });
+      expect(reviewedHead).toBe(world.env.repo.head);
+      expect(approval!.sent).toMatchObject([{ reviewId: 'PRR_1', reason: 'All is settled.' }]);
     });
 
     it('goes out again when the next read does not find it', async () => {
@@ -352,6 +390,28 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       expect(world.alerts).toMatchObject([
         { title: expect.stringMatching(/: Your decision$/), body: 'The retry has no limit.' },
       ]);
+    });
+
+    it('comes only from the owner once they want to review first', async () => {
+      await allow('without_review');
+      await assess(approve);
+      await settle();
+      await allow('after_review');
+      const nodes = [
+        ownReview('PRR_1', 'DISMISSED', world.env.repo.head, new Date().toISOString()),
+      ];
+      const head = push({ 'added.txt': 'new\nmore\n' });
+      await poll([], { reviews: { nodes }, headRefOid: head });
+      await assess(approve);
+      await settle();
+      expect(approvals()).toEqual([world.env.repo.head]);
+      expect(await view()).toMatchObject({
+        approval: { waitsOn: 'review' },
+        advice: { outcome: 'approve' },
+      });
+      expect(world.alerts.at(-1)).toMatchObject({
+        title: expect.stringMatching(/: Ready to approve$/),
+      });
     });
 
     it('is followed after the approval, and still no review of the owner', async () => {

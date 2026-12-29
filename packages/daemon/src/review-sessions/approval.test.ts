@@ -107,6 +107,18 @@ describe('what an approval waits on', () => {
     expect(wait(review({ permission: 'without_review' }, before, none))).toBeNull();
   });
 
+  it('is a review of the owner again when they want one after an approval without it', () => {
+    const none = { sentReviews: [sent(20, { id: 'R20', state: 'dismissed' })] };
+    const assessment = { ...approve, at: 30 };
+    const later = (permission: Following['permission']) =>
+      review({ permission, approvals: [approval()], assessment }, { reviewedHead: null }, none);
+    expect(wait(later('after_review'))).toBe('review');
+    expect(wait(later('ask'))).toBe('permission');
+    expect(wait(later('without_review'))).toBeNull();
+    const open = { ...later('after_review'), hostThreads: [thread()] };
+    expect(wait(open)).toBe('concerns');
+  });
+
   it('is a concern that is not settled', () => {
     const open = { hostThreads: [thread()] };
     expect(wait(review({}, open))).toBe('concerns');
@@ -195,6 +207,13 @@ describe('an approval that has no answer of the host', () => {
   it('takes the new approval of the same commit that the host lists', () => {
     const listed = [sent(1, { state: 'approved' }), sent(30, { state: 'approved' })];
     expect(approvalsAfter([open], listed)).toEqual([{ ...open, reviewId: 'R30' }]);
+  });
+
+  it('takes it also after a push dismissed it, but no dismissed review with a text', () => {
+    const dismissed = sent(30, { state: 'dismissed' });
+    const written = sent(29, { state: 'dismissed', body: 'Please fix.' });
+    expect(approvalsAfter([open], [written, dismissed])).toEqual([{ ...open, reviewId: 'R30' }]);
+    expect(approvalsAfter([open], [written])).toEqual([]);
   });
 
   it('did not go out when the host lists none', () => {

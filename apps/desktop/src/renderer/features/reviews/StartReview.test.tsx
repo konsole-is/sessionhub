@@ -1,7 +1,7 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig, type ReviewCandidate } from '@sessionhub/protocol';
+import { defaultConfig, FEATURES, type Feature, type ReviewCandidate } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { StartReview } from './StartReview.tsx';
@@ -32,7 +32,7 @@ const parser = candidate({
 
 type Handlers = Parameters<typeof installBridge>[0];
 
-const show = (handlers: Handlers = {}) => {
+const show = (handlers: Handlers = {}, features: Feature[] = [...FEATURES]) => {
   const { request } = installBridge({
     'reviews.repositories': () => [
       { slug: 'acme/api', name: 'api', path: '/work/api' },
@@ -42,6 +42,7 @@ const show = (handlers: Handlers = {}) => {
     'reviews.requested': () => ({ pullRequests: [cache, parser], incomplete: null }),
     ...handlers,
   });
+  window.sessionhub!.daemonInfo = async () => ({ app: '0.2.0', daemon: '0.1.0', features });
   const onStart = vi.fn();
   const onClose = vi.fn();
   return {
@@ -116,6 +117,19 @@ describe('StartReview', () => {
     const { user } = show({ 'config.get': () => config });
     await openApi(user);
     expect(await screen.findByRole('checkbox', { name: /^Let Claude approve/ })).toBeChecked();
+  });
+
+  it('does not offer that choice when the daemon cannot approve', async () => {
+    const config = defaultConfig();
+    config.reviews.follow.approveWithoutReview = true;
+    const { user, onStart, request } = show({ 'config.get': () => config }, []);
+    await openApi(user);
+    await waitFor(() => expect(request).toHaveBeenCalledWith('config.get', {}));
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    await user.keyboard('cache{Enter}');
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ review: { slug: 'acme/api', number: 14 } }),
+    );
   });
 
   it('starts a review with clicks', async () => {
