@@ -479,6 +479,29 @@ describe('what needs the owner', () => {
     });
   });
 
+  it('is a new review only when the author was ready after the owner asked for more', () => {
+    const resolved = thread([asked, comment('owner', 20)], { resolved: true, resolvedBy: 'mona' });
+    const own = { own: 'owner-1@ owner-20@', answered: false };
+    const marked = { concernMarks: { T1: { ...markOf(resolved, 'owner', 'waiting'), at: 5 } } };
+    const again = (decision: ConcernAssessment['decision'], readyAt: number) => {
+      const found = { ...decided(resolved, decision, own), assessment: said('review_again') };
+      return calls(review([resolved], found, marked, { readyAt }));
+    };
+    expect(again('waiting', 10)).toEqual([]);
+    expect(again('waiting', 30)).toContain('review_again');
+    expect(again('settled', 10)).toEqual(['review_again']);
+  });
+
+  it('is a decision on another concern although the owner asked for more in one', () => {
+    const more = thread([asked, comment('owner', 20)], { resolved: true, resolvedBy: 'mona' });
+    const other = thread([asked], { id: 'T2' });
+    const waits = decided(more, 'waiting', { own: 'owner-1@ owner-20@', answered: false });
+    const differs = decided(other, 'ask_owner', { answered: false });
+    const concerns = { ...waits.concerns, ...differs.concerns };
+    const marked = { concernMarks: { T1: { ...markOf(more, 'owner', 'waiting'), at: 5 } } };
+    expect(calls(review([more, other], { concerns }, marked, { readyAt: 10 }))).toEqual(['T2']);
+  });
+
   it('is a new review only when the author is done', () => {
     const again = review([], { assessment: said('review_again') });
     expect(calls(again)).toEqual([]);

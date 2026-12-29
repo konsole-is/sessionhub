@@ -488,38 +488,72 @@ export function saidReadyAt(
   return Math.max(requested ?? 0, hostData.readyAt ?? 0, ...said);
 }
 
+/** When the owner `viewer` asked for more in the resolved `thread`, as `mark` says, or null. */
+export function askedMoreAt(
+  thread: HostReviewThread,
+  mark: ConcernMark | undefined,
+  viewer: string,
+): number | null {
+  const { own } = aroundLastOwn(thread, viewer);
+  return own && thread.resolved && mark?.group === 'waiting' && mark.resolved ? shownAt(own) : null;
+}
+
+/**
+ * Whether the author said since the last review that the work is ready, or there was no review yet.
+ * The owner can have asked for more after that. A review request that a reminder answered or can
+ * answer does not count.
+ */
+export function saysReady(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'reviewedHead'>,
+  now: number,
+): boolean {
+  const { following, hostData } = review;
+  if (review.reviewedHead === null && following.approvals.length === 0) return true;
+  if (openRequest(review) !== null && !awaitsRequest(review, now)) return true;
+  return (hostData.readyAt ?? 0) > lastReviewAt(review) || !!following.assessment?.authorDone;
+}
+
 /**
  * Whether the author finished the work on the owner's concerns, `threads` and `points`. A commit
- * alone does not say so, and neither does a review request that a reminder answered or can answer.
+ * alone does not say so, and neither does what they said before the owner asked for more.
  */
 export function authorDone(
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'concernMarks' | 'reviewedHead'>,
+  review: Pick<
+    ReviewRecord,
+    'author' | 'hostData' | 'hostThreads' | 'following' | 'concernMarks' | 'reviewedHead'
+  >,
   { threads, points }: { threads: HostReviewThread[]; points: Point[] },
   now: number,
 ): boolean {
   const { following, concernMarks, hostData } = review;
-  const { viewer, readyAt } = hostData;
-  // The author has nothing to work on before the first review.
-  if (review.reviewedHead === null && following.approvals.length === 0) return true;
-  if (openRequest(review) !== null && !awaitsRequest(review, now)) return true;
-  if ((readyAt ?? 0) > lastReviewAt(review) || following.assessment?.authorDone) return true;
-  if (viewer === null || now - following.headAt < QUIET_MS) return false;
+  const { viewer } = hostData;
+  const isReady = saysReady(review, now);
+  if (viewer === null) return isReady;
   const byAuthor = new Set(authorComments(review).map(({ id }) => id));
   const settled = (id: string, isCurrent: (found: ConcernAssessment) => boolean) => {
     const found = following.concerns[id];
     return found?.decision === 'settled' && isCurrent(found);
   };
+  const isHandled = (thread: HostReviewThread) => {
+    const mark = concernMarks[thread.id];
+    const asksMore = mark?.group === 'waiting' && mark.resolved;
+    return (
+      (thread.resolved && !asksMore) ||
+      (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
+      settled(thread.id, (found) => isAbout(found, thread, viewer)) ||
+      isAnswered(thread, viewer)
+    );
+  };
+  if (isReady) {
+    const readyAt = saidReadyAt(review, now);
+    return threads.every((thread) => {
+      const askedAt = askedMoreAt(thread, concernMarks[thread.id], viewer);
+      return askedAt === null || readyAt > askedAt || isHandled(thread);
+    });
+  }
   return (
-    threads.every((thread) => {
-      const mark = concernMarks[thread.id];
-      const asksMore = mark?.group === 'waiting' && mark.resolved;
-      return (
-        (thread.resolved && !asksMore) ||
-        (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
-        settled(thread.id, (found) => isAbout(found, thread, viewer)) ||
-        isAnswered(thread, viewer)
-      );
-    }) &&
+    now - following.headAt >= QUIET_MS &&
+    threads.every(isHandled) &&
     points.every((point) => {
       const { after } = aroundLastOwnIn(point, review);
       const mark = concernMarks[point.id];

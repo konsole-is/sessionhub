@@ -4,6 +4,7 @@ import {
   addedIn,
   aroundLastOwn,
   aroundLastOwnIn,
+  askedMoreAt,
   authorComments,
   authorDone,
   awaitsAgent,
@@ -24,13 +25,13 @@ import {
   requestedAt,
   sameState,
   saidReadyAt,
+  saysReady,
   stateOfThread,
   type ConcernAssessment,
   type Heard,
   type Point,
   type ThreadState,
 } from './following.ts';
-import { shownAt } from './new-comments.ts';
 import { openPoints, pointKey, stateOfPoint } from './points.ts';
 
 /** What the owner last decided about a concern, and what the thread held then. */
@@ -208,12 +209,7 @@ function threadSubject(thread: HostReviewThread, viewer: string): Subject {
       // The host does not say when someone resolved it, but the mark of a reply does.
       (found.resolved && thread.resolvedBy !== viewer && !mark?.resolved) ||
       newAnswers(thread, viewer).some(({ id }) => knew(found, id)),
-    askedMoreAt: (mark) => {
-      const { own } = aroundLastOwn(thread, viewer);
-      return own && thread.resolved && mark?.group === 'waiting' && mark.resolved
-        ? shownAt(own)
-        : null;
-    },
+    askedMoreAt: (mark) => askedMoreAt(thread, mark, viewer),
     plain: (mark) => plainGroup(thread, viewer, mark),
   };
 }
@@ -292,7 +288,8 @@ export function concernsOf(
   if (viewer === null) return [];
   // A reminder names only the concerns that the author did nothing about. The owner gets the rest.
   const isReviewDue = requestedAt(review) !== null && !awaitsRequest(review, now);
-  const done = isReviewDue || authorDone(review, concernParts(review), now);
+  const done =
+    isReviewDue || saysReady(review, now) || authorDone(review, concernParts(review), now);
   const waits = agentRuns && isFollowed(review) && awaitsAgent(following, now);
   return subjectsOf(review, viewer).map((subject): ReviewConcern => {
     const { concern, state, closed, answered, isAbout: about, holds: isCurrent, plain } = subject;
