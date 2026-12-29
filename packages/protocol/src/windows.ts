@@ -368,17 +368,19 @@ export function windowsProcessFolder(pid: number): string | null {
   });
 }
 
+const MAX_ENVIRONMENT_BYTES = 16n * 1024n * 1024n;
+
 /**
- * The environment that the process `pid` started with, as `NAME=value` texts, or null when
- * this user cannot read it.
+ * The environment of the process `pid` as `NAME=value` texts. Returns null when this user
+ * cannot read it or the byte count is zero, odd or greater than 16 MiB.
  */
 export function windowsProcessEnvironment(pid: number): string[] | null {
   return readParameters(pid, (memory, parameters) => {
-    // Environment and EnvironmentSize.
-    const address = memory(parameters + 0x80n, 8);
-    const size = memory(parameters + 0x3f0n, 8);
-    const text =
-      address && size && memory(address.readBigUInt64LE(), Number(size.readBigUInt64LE()));
+    const address = memory(parameters + 0x80n, 8)?.readBigUInt64LE();
+    const size = memory(parameters + 0x3f0n, 8)?.readBigUInt64LE();
+    // Another process supplies the byte count for this UTF-16 block.
+    if (!address || !size || size > MAX_ENVIRONMENT_BYTES || size % 2n !== 0n) return null;
+    const text = memory(address, Number(size));
     return text ? text.toString('utf16le').split('\0') : null;
   });
 }
