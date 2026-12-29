@@ -1,4 +1,9 @@
-import type { HostComment, ReviewEntry, SessionAlert } from '@sessionhub/protocol';
+import type {
+  HostComment,
+  HostReviewThread,
+  ReviewEntry,
+  SessionAlert,
+} from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
 
@@ -8,6 +13,7 @@ export interface NewComment {
   author: string;
   body: string;
   at: number;
+  editedAt?: number | null;
   /** The entry of the Reviews tab that shows it. */
   entry: ReviewEntry;
   /** What its author did, such as "commented". */
@@ -20,20 +26,30 @@ export interface NewComment {
 export const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>) =>
   comment.publishedAt ?? comment.createdAt;
 
+/** The entry of the Reviews tab that shows `thread`. */
+export function entryOfThread(
+  { reviewId }: HostReviewThread,
+  { hostData }: Pick<ReviewRecord, 'hostData'>,
+): ReviewEntry {
+  return reviewId && hostData.sentReviews.some(({ id }) => id === reviewId)
+    ? { kind: 'sent', id: reviewId }
+    : { kind: 'others' };
+}
+
 /**
  * The comments of `review` that are new to the owner, oldest first. None is from a bot or from
  * before `newSince`. An answer that the owner wrote on the host clears what came before it in
  * its thread. A reply from sessionhub is in `seenComments`, with what the owner could see then.
  */
 export function newComments(review: ReviewRecord): NewComment[] {
-  const { viewer, comments, reviews, sentReviews } = review.hostData;
+  const { viewer, comments, reviews } = review.hostData;
   // Without the login, the comments of the owner look like those of someone else.
   if (viewer === null) return [];
   const seen = new Set(review.seenComments);
-  const own = new Set(sentReviews.map((sent) => sent.id));
   const found: NewComment[] = [];
   const add = (
-    comment: Pick<HostComment, 'id' | 'author' | 'body' | 'createdAt' | 'publishedAt'>,
+    comment: Pick<HostComment, 'id' | 'author' | 'body' | 'createdAt' | 'publishedAt'> &
+      Partial<Pick<HostComment, 'editedAt'>>,
     place: Pick<NewComment, 'entry' | 'did'>,
     toOwner = false,
   ) => {
@@ -46,6 +62,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
       author: login,
       body: comment.body,
       at,
+      ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
       ...place,
       notifies: toOwner || login === review.author,
     });
@@ -54,9 +71,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
   for (const sent of reviews)
     add({ ...sent, createdAt: sent.submittedAt }, { entry: { kind: 'others' }, did: 'reviewed' });
   for (const thread of review.hostThreads) {
-    const { reviewId } = thread;
-    const entry: ReviewEntry =
-      reviewId && own.has(reviewId) ? { kind: 'sent', id: reviewId } : { kind: 'others' };
+    const entry = entryOfThread(thread, review);
     const owners = thread.comments[0]?.author.login === viewer;
     const shown = thread.comments
       .filter(({ pending }) => !pending)

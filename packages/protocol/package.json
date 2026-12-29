@@ -8,6 +8,7 @@
     "./node": "./src/node.ts",
     "./windows": "./src/windows.ts",
     "./auto-fix": "./src/auto-fix-messages.ts",
+    "./review-messages": "./src/review-messages.ts",
     "./agent-instructions": "./src/agent-instructions.ts",
     "./themes": "./src/themes/index.ts"
   },

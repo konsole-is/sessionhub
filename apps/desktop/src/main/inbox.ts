@@ -14,7 +14,7 @@ export function noticeSource(alert: GitAlert | SessionAlert): NoticeSource {
         entry: alert.entry,
         ...(alert.entries ? { entries: alert.entries } : {}),
       }
-    : { kind: 'session', sessionId };
+    : { kind: 'session', sessionId, ...(alert.tab ? { tab: alert.tab } : {}) };
 }
 
 export function isCurrentPopup(
@@ -41,14 +41,20 @@ function validReviewEntry(entry: ReviewEntry): boolean {
   return entry?.kind === 'others' || (entry?.kind === 'sent' && typeof entry.id === 'string');
 }
 
+const isIds = (ids: unknown): ids is string[] =>
+  Array.isArray(ids) && ids.every((id) => typeof id === 'string');
+
 function valid(n: Notice): boolean {
   const source = n?.source;
   if (typeof source?.sessionId !== 'string') return false;
   const destination =
-    source.kind === 'session' ||
+    (source.kind === 'session' &&
+      (source.tab === undefined || source.tab === 'reviews' || source.tab === 'changes')) ||
     (source.kind === 'review' &&
       Array.isArray(source.comments) &&
-      source.comments.length > 0 &&
+      (source.concerns === undefined
+        ? source.comments.length > 0
+        : isIds(source.concerns) && source.concerns.length > 0) &&
       source.comments.every(
         (each) => typeof each?.id === 'string' && validReviewEntry(each.entry),
       )) ||
@@ -158,7 +164,10 @@ export class Inbox {
     this.save(this.items.map((n) => (chosen.has(n.id) ? { ...n, read } : n)));
   }
 
-  /** Takes the comments that are no longer new out of the unread notices of review sessions. */
+  /**
+   * Takes the comments that are no longer new, and the concerns that no longer need the owner,
+   * out of the unread notices of review sessions.
+   */
   async syncReviews(read: (sessionIds: string[]) => Promise<ResultOf<'reviews.newComments'>>) {
     const before = new Set<string>();
     const sessionIds = new Set<string>();
@@ -169,15 +178,22 @@ export class Inbox {
     }
     if (!before.size) return;
     const found = await read([...sessionIds]);
-    const stillNew = new Map(found.map(({ sessionId, ids }) => [sessionId, new Set(ids)]));
+    const waiting = new Map(found.map((each) => [each.sessionId, each]));
     const updated = this.items.map((notice) => {
       const { source } = notice;
       if (notice.read || !before.has(notice.id) || source.kind !== 'review') return notice;
-      const ids = stillNew.get(source.sessionId);
-      if (!ids) return notice;
-      const comments = source.comments.filter(({ id }) => ids.has(id));
-      if (comments.length === source.comments.length) return notice;
-      if (comments.length === 0) return { ...notice, read: true };
+      const now = waiting.get(source.sessionId);
+      if (!now) return notice;
+      const comments = source.comments.filter(({ id }) => now.ids.includes(id));
+      const concerns = source.concerns?.filter((id) => now.concerns?.includes(id) ?? true);
+      const saw = comments.length < source.comments.length;
+      if ((saw && comments.length === 0) || concerns?.length === 0)
+        return { ...notice, read: true };
+      if (concerns)
+        return saw || concerns.length < source.concerns!.length
+          ? { ...notice, source: { ...source, comments, concerns } }
+          : notice;
+      if (!saw) return notice;
       const [label] = notice.title.split(': ');
       const count = comments.length === 1 ? '1 new comment' : `${comments.length} new comments`;
       return {

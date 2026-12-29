@@ -103,6 +103,33 @@ export const OpenConcern: Story = {
   parameters: { bridge: bridgeFor(answered) },
 };
 
+/** What the agent found: a fix that differs from the request, and one that it still checks. */
+export const AgentFound: Story = {
+  args: { asked: { kind: 'concerns', ids: ['T1'] } },
+  parameters: {
+    bridge: bridgeFor({
+      ...answered,
+      advice: {
+        outcome: 'review_again',
+        reason: 'The last push adds a second retry loop in upload.go, which you did not review.',
+        at: Date.now() - 4 * 60_000,
+      },
+      concerns: [
+        {
+          ...answered.concerns![0]!,
+          note: 'Retries stop after 5 attempts now. dana asks if that is enough for a long outage.',
+          assessedAt: Date.now() - 4 * 60_000,
+          fix: { commit: '3f9a2c1d', path: 'retry.go', fromLine: 5, line: 7 },
+          suggestedReply:
+            'Five attempts are enough. Can you keep the limit in the configuration, so that we can raise it during an outage?',
+        },
+        { ...answered.concerns![1]!, checking: true },
+        answered.concerns![2]!,
+      ],
+    }),
+  },
+};
+
 /** The reviews that went out. The asked one is open, because none of its concerns needs the owner. */
 export const Sent: Story = {
   args: { asked: { kind: 'sent', id: 'PRR_2' } },

@@ -1,4 +1,11 @@
-import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { Icon } from '../Icon.tsx';
 import { DraftSpeech } from '../../features/speech/DraftSpeech.tsx';
 import styles from './Chat.module.css';
@@ -57,8 +64,12 @@ export function Composer({
 }: ComposerProps) {
   const [own, setOwn] = useState('');
   const text = value ?? own;
-  // The text as typed last, read when a send that started with older text ends.
+  // The text of now, read when a send that started with older text ends.
   const latest = useRef(text);
+  // A parent can change `value` without typing.
+  useEffect(() => {
+    latest.current = text;
+  }, [text]);
   const setText = (next: string) => {
     latest.current = next;
     (onChange ?? setOwn)(next);

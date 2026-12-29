@@ -19,7 +19,7 @@ export const END_TURN_CHOICES = `Use waiting_for "answer" with your question whe
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, read_explanations, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, update_review_comment, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, read_theme, propose_theme, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
+description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, read_explanations, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, update_review_comment, assess_review, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, read_theme, propose_theme, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -150,6 +150,13 @@ request, it refuses all of them and tells you which commit to check out.
 When the owner discusses one of these comments with you, answer with \`reply_to_comment\`.
 Only after the owner agreed on a new text, call \`update_review_comment\` with the id of the
 discussion and the \`text_id\` of the message.
+
+## assess_review
+
+It works only in a review session, after the owner submitted a review. A message says what
+changed on the pull request and lists the concerns of the owner. Answer it with one call: a
+\`decision\` and a \`note\` for each listed concern, and the \`outcome\` for the whole pull
+request. It posts nothing on the code host.
 
 ## add_artifact, show_artifacts, send_to_session and declare_workspace
 

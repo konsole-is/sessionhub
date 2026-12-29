@@ -3126,6 +3126,47 @@ describe('App alerts', () => {
       'true',
     );
   });
+  it('opens the concern that a notification is about, also without a new comment', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
+    const own = { author: { login: 'owner', bot: false } };
+    const threads = ['T1', 'T2'].map((id) =>
+      hostThread({
+        id,
+        comments: [hostComment({ ...own, id: `${id}-1`, body: `Concern ${id}.` })],
+      }),
+    );
+    const { alerts } = setup([session({ id: 's2', title: 'Review Renew', review })], {
+      'reviews.get': ({ sessionId }) =>
+        reviewView({
+          sessionId,
+          ...concerns([threads[0]!, 'needs_you'], [threads[1]!, 'needs_you']),
+        }),
+      'reviews.newComments': () => [{ sessionId: 's2', ids: [], concerns: ['T1', 'T2'] }],
+    });
+    await screen.findByRole('heading', { name: 'Review Renew' });
+    act(() =>
+      alerts.open({ kind: 'review', sessionId: 's2', comments: [], concerns: ['T2'] }, 'notice-1'),
+    );
+    const list = await screen.findByRole('list', { name: 'Your concerns' });
+    const open = within(list)
+      .getAllByRole('article')
+      .map((row) => row.querySelector('[aria-expanded]')!.getAttribute('aria-expanded'));
+    expect(open).toEqual(['false', 'true']);
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['notice-1'], true]]));
+  });
+  it('opens the tab that a session notification names, and reads the notice', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
+    const { alerts } = setup([session({ id: 's2', title: 'Review Renew', review })], {
+      'reviews.get': ({ sessionId }) => reviewView({ sessionId }),
+    });
+    await screen.findByRole('heading', { name: 'Review Renew' });
+    act(() => alerts.open({ kind: 'session', sessionId: 's2', tab: 'changes' }, 'notice-1'));
+    expect(await screen.findByRole('tab', { name: 'Changes' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['notice-1'], true]]));
+  });
   it('opens the thread of the comment that a review notice names', async () => {
     const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
     const thread = hostThread({

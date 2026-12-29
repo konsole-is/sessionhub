@@ -58,7 +58,9 @@ import {
 } from '../store/store.ts';
 import { newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
+import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
 import { concernsOf, isConcern, markOf, type ConcernMark } from './concerns.ts';
+import { afterReview, NOT_FOLLOWED } from './following.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import type { ProposalRow } from './proposals.ts';
 import {
@@ -316,6 +318,7 @@ export class ReviewSessionService {
               notifiedComments: [],
               endedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : null,
               concernMarks: {},
+              following: NOT_FOLLOWED,
               createdAt: Date.now(),
             });
           } catch (error) {
@@ -432,7 +435,8 @@ export class ReviewSessionService {
         : stoppedRequest(review.suggestions),
       host: review.hostData,
       newComments: newComments(review).map((comment) => comment.id),
-      concerns: concernsOf(review),
+      concerns: concernsOf(review, { agentRuns: this.sessions.agentRunning(sessionId) }),
+      advice: adviceOf(review, Date.now()),
     };
   }
 
@@ -567,8 +571,16 @@ export class ReviewSessionService {
     const review = this.store.review(sessionId);
     // Nothing can go out any more, so no suggestion waits for a decision.
     const suggestions = !review || review.endedAt ? 0 : this.waitingSuggestions(sessionId, review);
-    const comments = review ? newComments(review).filter(({ notifies }) => notifies).length : 0;
+    const at = { agentRuns: this.sessions.agentRunning(sessionId), now: Date.now() };
+    const comments = review ? commentsForOwner(review, at).length : 0;
+    const calls = review ? attentionOf(review, at) : [];
+    const concerns = calls.filter(({ thread }) => thread).length;
+    const advice = calls.find((call) => call.advice)?.advice;
     const parts = [
+      ...(advice ? [ADVICE_TEXT[advice.outcome]] : []),
+      ...(concerns > 0
+        ? [`${concerns} ${concerns === 1 ? 'concern needs' : 'concerns need'} you`]
+        : []),
       ...(suggestions > 0
         ? [`${suggestions} ${suggestions === 1 ? 'suggestion' : 'suggestions'} to decide`]
         : []),
@@ -577,11 +589,17 @@ export class ReviewSessionService {
     return parts.length > 0 ? parts.join(', ') : null;
   }
 
-  /** The ids of the new comments of each review session of `sessionIds`. */
+  /** What waits for the owner in each review session of `sessionIds`. */
   newComments(sessionIds: string[]): ResultOf<'reviews.newComments'> {
     return sessionIds.map((sessionId) => {
       const review = this.store.review(sessionId);
-      return { sessionId, ids: review ? newComments(review).map(({ id }) => id) : [] };
+      if (!review) return { sessionId, ids: [], concerns: [] };
+      const concerns = concernsOf(review, { agentRuns: this.sessions.agentRunning(sessionId) });
+      return {
+        sessionId,
+        ids: newComments(review).map(({ id }) => id),
+        concerns: concerns.filter(({ group }) => group === 'needs_you').map(({ id }) => id),
+      };
     });
   }
 
@@ -976,12 +994,19 @@ export class ReviewSessionService {
 
   /** The change that stores what the owner decided about the concern in `thread`. */
   private marked(
-    { hostData: { viewer }, concernMarks }: ReviewRecord,
+    { hostData: { viewer }, hostThreads, concernMarks, following }: ReviewRecord,
     thread: HostReviewThread,
     group: ConcernMark['group'],
   ): Partial<ReviewRecord> {
     if (viewer === null || !isConcern(thread, viewer)) return {};
-    return { concernMarks: { ...concernMarks, [thread.id]: markOf(thread, viewer, group) } };
+    const { id, resolved } = thread;
+    const wasResolved = hostThreads.find((each) => each.id === id)?.resolved;
+    const reopened = !resolved && (wasResolved || concernMarks[id]?.reopened);
+    const mark = {
+      ...markOf(thread, viewer, group, following.code),
+      ...(reopened ? { reopened: true as const } : {}),
+    };
+    return { concernMarks: { ...concernMarks, [id]: mark } };
   }
 
   /** Stores the decision of the owner about `thread`, whose comments they saw. */
@@ -1365,12 +1390,16 @@ export class ReviewSessionService {
     const repliesOnly =
       event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     // A turn of the agent can open or close the request while the host takes the review.
-    const { suggestions } = this.reviewOf(sessionId);
+    const { suggestions, following } = this.reviewOf(sessionId);
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
       reviewedBase: review.base,
       coveredReview: reviewId,
+      following: afterReview(following, {
+        reviewedCode: following.code,
+        reviewedBaseRef: review.baseRefName,
+      }),
       pendingReview: false,
       proposedReview: null,
       overall: null,
