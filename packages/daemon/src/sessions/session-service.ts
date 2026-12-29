@@ -294,9 +294,19 @@ function otherProfileCommand(command: string, names: (string | null | undefined)
     const index = words.findIndex(
       (word) => !word.includes('=') && word !== 'exec' && programName(word) !== 'env',
     );
-    const executable = programName(words[index] ?? '');
+    const line = words.map(shellQuote).join(' ');
+    const codex = codexCommand(line);
+    if (codex.lookupOnly) return [];
+    const client = codex.matches ? codex : claudeCommand(line);
+    const executable = codex.matches
+      ? 'codex'
+      : client.matches
+        ? 'claude'
+        : programName(words[index] ?? '');
     const option = words[index + 1];
-    if (words.length === index + 2 && (option === '--version' || option === '--help')) {
+    const single = words.length === index + 2 ? option : undefined;
+    const args = client.argumentsAt === undefined ? single : line.slice(client.argumentsAt).trim();
+    if (args === '--version' || args === '--help') {
       checks.add(executable);
       return [];
     }
@@ -306,11 +316,6 @@ function otherProfileCommand(command: string, names: (string | null | undefined)
       (isAgyExecutableName(executable) && (isAgyCheck(words, index + 1) || !isAgyCommand(command)))
     )
       return [];
-    const line = words.map(shellQuote).join(' ');
-    const codex = codexCommand(line);
-    if (codex.lookupOnly) return [];
-    if (codex.matches) return ['codex'];
-    if (claudeCommand(line).matches) return ['claude'];
     if (executable === 'command') {
       return [
         programName(words.slice(index + 1).find((word) => !word.startsWith('-')) ?? executable),

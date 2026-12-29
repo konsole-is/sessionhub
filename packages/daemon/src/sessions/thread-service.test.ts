@@ -1770,6 +1770,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     'builtin command -v agy && codex',
     'command -pv agy && codex',
     'command -p -V agy && codex',
+    'command codex --version && codex',
+    'builtin command -p -- codex --help && codex',
     'node --version && codex',
     'false && agy --server; codex',
   ])('allows the agent to start after shell setup (%s)', async (command) => {
