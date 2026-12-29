@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { RpcError, type PointMatch } from '@sessionhub/protocol';
 import { commitsBetween } from '../git/git.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { authorComments, keyedComment, type ConcernAssessment, type Point } from './following.ts';
+import { isChangedSince } from './concerns.ts';
+import {
+  authorComments,
+  keyedComment,
+  type ConcernAssessment,
+  type Heard,
+  type Point,
+} from './following.ts';
 import { hasQuote, isOnlyIn, ownerComments, unreadComments } from './points.ts';
 
 /** What the agent found about one concern. */
@@ -31,12 +38,13 @@ export interface ReadComment {
 
 /**
  * The points and the read comments after the agent went through the comments `input` of the
- * owner, and what it found about each point. `told` holds the comments of the last message as
- * `OwnerComment.key`. Refuses with `invalid` a comment or a quote that does not exist, and an
- * answer without a comment that the agent did not read.
+ * owner, and what it found about each point. `heard` is what the last message said. Refuses
+ * with `invalid` a comment or a quote that does not exist, and an answer without a comment
+ * that the agent did not read.
  */
-export function readComments(review: ReviewRecord, input: ReadComment[], told: string[]) {
+export function readComments(review: ReviewRecord, input: ReadComment[], heard: Heard) {
   const { following } = review;
+  const told = heard.ownComments ?? [];
   const comments = new Map(ownerComments(review).map((each) => [each.id, each]));
   const unread = new Map(unreadComments(review).map((each) => [each.id, each]));
   const given = new Set(input.map(({ id }) => id));
@@ -96,8 +104,12 @@ export function readComments(review: ReviewRecord, input: ReadComment[], told: s
     const isNamed = new Set(current.map(({ id }) => id));
     // An edit can drop a point. The answer about a comment that the agent knows only adds to it.
     const kept = earlier.filter(
-      ({ id, by, removed }) =>
-        !isNamed.has(id) && (by === 'you' || removed || !unread.has(commentId)),
+      (point) =>
+        !isNamed.has(point.id) &&
+        (point.by === 'you' ||
+          point.removed ||
+          !unread.has(commentId) ||
+          isChangedSince(heard, review, { id: point.id, point })),
     );
     points = [...points.filter((point) => point.commentId !== commentId), ...kept, ...current];
     // An edit after the message is still unread.
