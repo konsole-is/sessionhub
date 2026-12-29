@@ -10,7 +10,7 @@ import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import type { Moment } from './approval.ts';
 import { concernsOf, concernThreads } from './concerns.ts';
-import type { Following, SentUpdate } from './following.ts';
+import type { Following, SentUpdate, UpdateDraft } from './following.ts';
 import { openPoints } from './points.ts';
 import { untouched } from './reminder.ts';
 import { heardOf } from './review-events.ts';
@@ -108,12 +108,12 @@ function isWorthIt(review: ReviewRecord, moment: Moment): boolean {
   return concerns.some(isHandled) && untouched(review, moment).length > 0;
 }
 
-/** The update as the apps show it. A request without an answer ends with the agent. */
+/** The update as the apps show it. */
 export function publicUpdate(review: ReviewRecord, moment: Moment): ReviewUpdate {
   const { hostData, following } = review;
-  const { update: draft, updates } = following;
+  const { updates } = following;
   const there = new Set(hostData.comments.map(({ id }) => id));
-  const shown = moment.agentRuns ? draft : unanswered(draft);
+  const shown = currentDraft(following, moment);
   return {
     draft: shown && {
       state: shown.state,
@@ -134,6 +134,13 @@ export const unanswered = (draft: Following['update']): Following['update'] =>
     : draft.body || draft.decisions
       ? { ...draft, state: 'ready' }
       : null;
+
+/** The draft as the owner has it: a request ends when the agent does not run. */
+export const currentDraft = ({ update }: Following, { agentRuns }: Moment) =>
+  agentRuns ? update : unanswered(update);
+
+/** The `at` of the draft that the text of `draft` comes from. */
+export const textAtOf = ({ at, textAt = at }: UpdateDraft): number => textAt;
 
 const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
 
@@ -161,17 +168,14 @@ export const withFoundUpdates = (
     return found ? withUpdate(now, sent, found.id) : now;
   }, following);
 
-/** `following` after `sent` went out as the comment `id`. A draft from after it stays. */
+/** `following` after `sent` went out as the comment `id`. A draft with another text stays. */
 export function withUpdate(following: Following, sent: SentUpdate, id: string): Following {
   const { update, updates, sentUpdates } = following;
-  const isAskedAgain = update?.state === 'asked' && update.at !== sent.draft;
+  const isOut = update !== null && textAtOf(update) === sent.draft;
+  const isAsked = update?.state === 'asked';
   return {
     ...following,
-    update: isAskedAgain
-      ? { ...update, body: '', decisions: null }
-      : update?.at === sent.draft
-        ? null
-        : update,
+    update: !isOut ? update : isAsked ? { ...update, body: '', decisions: null } : null,
     sentUpdates: sentUpdates.filter(({ body }) => body !== sent.body),
     updates: [...new Set([...updates, id])],
   };

@@ -133,6 +133,8 @@ export interface UpdateDraft {
   state: 'asked' | 'ready';
   /** When the owner asked for it. */
   at: number;
+  /** The `at` of the draft that `body` comes from, when that is an earlier one. */
+  textAt?: number;
   /** Markdown. Empty when nothing is left for the author, or when no draft was there before. */
   body: string;
   /** The line about what waits for the owner, or null without such a concern. */
@@ -145,7 +147,7 @@ export interface UpdateDraft {
 
 /** An update that sessionhub sent, until it knows its comment. */
 export interface SentUpdate {
-  /** The `at` of its draft. */
+  /** The `textAtOf` its draft. */
   draft: number;
   /** When sessionhub first sent it. */
   since: number;

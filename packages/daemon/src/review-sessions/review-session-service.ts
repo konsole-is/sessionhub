@@ -69,8 +69,10 @@ import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attentio
 import { withMatches } from './assessed-points.ts';
 import {
   concernsForUpdate,
+  currentDraft,
   draftOf,
   publicUpdate,
+  textAtOf,
   unanswered,
   updateBasis,
   withSent,
@@ -1628,6 +1630,7 @@ export class ReviewSessionService {
       decisions,
       basis,
       askedBasis,
+      ...(following.update ? { textAt: textAtOf(following.update) } : {}),
     });
   }
 
@@ -1652,8 +1655,8 @@ export class ReviewSessionService {
     if (update?.state !== 'asked')
       throw new RpcError('The owner did not ask for an update.', 'invalid');
     const draft = draftOf(review, this.momentOf(sessionId), entries);
-    const basis = update.askedBasis ?? update.basis;
-    this.storeUpdate(sessionId, { ...update, ...draft, basis, state: 'ready' });
+    const { at, basis, askedBasis = basis } = update;
+    this.storeUpdate(sessionId, { state: 'ready', at, ...draft, basis: askedBasis });
   }
 
   /** Posts an update on the pull request, as `reviews.postUpdate` says. */
@@ -1665,7 +1668,7 @@ export class ReviewSessionService {
   }: ParamsOf<'reviews.postUpdate'>): Promise<ResultOf<'reviews.postUpdate'>> {
     return this.inTurn(sessionId, async () => {
       const { hostData, following, url } = this.reviewOf(sessionId);
-      const draft = following.update;
+      const draft = currentDraft(following, this.momentOf(sessionId));
       if (draft?.state !== 'ready' || draft.at !== shown)
         throw new RpcError('The draft changed since you read it.', 'outdated');
       const line = decisions ? draft.decisions : null;
@@ -1683,7 +1686,7 @@ export class ReviewSessionService {
         this.unsure.set(key, { sent: text, since: earlier.since, held: new Set(earlier.known) });
       else this.unsure.delete(key);
       // A read can find the comment before the host answers.
-      const update = { draft: draft.at, since: Date.now(), body: text, known };
+      const update = { draft: textAtOf(draft), since: Date.now(), body: text, known };
       this.store.updateReview(sessionId, { following: withSent(following, update) });
       try {
         const { id, sent } = await this.postOnce(

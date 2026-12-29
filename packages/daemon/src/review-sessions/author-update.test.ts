@@ -285,6 +285,47 @@ describe('an update for the author', manyGitCommands, () => {
     expect((await view()).update!.draft).toBeNull();
   });
 
+  it('keeps a newer draft when it finds the comment of an earlier one', async () => {
+    vi.spyOn(world.env.host, 'addComment').mockRejectedValue(new Error(MAY_HAVE_PUBLISHED_TEXT));
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    const { body } = (await view()).update!.draft!;
+    await expect(post()).rejects.toThrow();
+    await ask();
+    await write({ id: 'T_2', missing: 'A test for the queue.' });
+    await ask();
+    await poll(threads, onHost(comment('IC_9', 'owner', body)));
+    world.env.daemon.reviewSessions.turnEnded(sessionId(), false);
+    expect((await view()).update).toMatchObject({
+      draft: { state: 'ready', body: expect.stringContaining('A test for the queue.') },
+      sent: ['IC_9'],
+    });
+  });
+
+  it('drops a draft that came back when it finds that its text went out', async () => {
+    vi.spyOn(world.env.host, 'addComment').mockRejectedValue(new Error(MAY_HAVE_PUBLISHED_TEXT));
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    const { body } = (await view()).update!.draft!;
+    await expect(post()).rejects.toThrow();
+    await ask();
+    world.env.daemon.reviewSessions.turnEnded(sessionId(), false);
+    expect((await view()).update!.draft).toMatchObject({ state: 'ready', body });
+    const { update } = await poll(threads, onHost(comment('IC_9', 'owner', body)));
+    expect(update).toMatchObject({ draft: null, sent: ['IC_9'] });
+  });
+
+  it('posts the earlier draft when the agent stopped before it wrote a new one', async () => {
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    await ask();
+    vi.spyOn(world.env.daemon.sessions, 'agentRunning').mockReturnValue(false);
+    expect((await view()).update!.draft).toMatchObject({ state: 'ready' });
+    await post();
+    expect(posted()).toHaveLength(1);
+    expect((await view()).update!.draft).toBeNull();
+  });
+
   it('posts the same text again after it knows the comment of the first one', async () => {
     const adds = vi
       .spyOn(world.env.host, 'addComment')
@@ -416,6 +457,30 @@ describe('an update for the author', manyGitCommands, () => {
     // Without the agent, the owner sees that nobody confirmed it.
     vi.spyOn(world.env.daemon.sessions, 'agentRunning').mockReturnValue(false);
     expect(second(await view())).toMatchObject({ group: 'waiting' });
+  });
+
+  it('looks again when such an answer goes away while the agent works', async () => {
+    const answer = comment('IC_a', world.author, 'The queue is gone, so no test.');
+    await poll(threads, onHost(answer));
+    await assess({ concerns: [decide('T_2', { answers: ['IC_a'] })] });
+    const other = comment('IC_b', world.author, 'I also changed the text.');
+    await poll(threads, onHost(answer, other));
+    await poll(threads, onHost(other));
+    const asked = sends().length;
+    await assess({ concerns: [decide('T_2')] });
+    expect(record().following.owedSince).not.toBeNull();
+    expect((await view()).concerns!.find(({ id }) => id === 'T_2')).toMatchObject({
+      checking: true,
+    });
+    await poll(threads, onHost(other));
+    expect(sends()).toHaveLength(asked + 1);
+    expect(sends().at(-1)).toContain('T_2 ·');
+    // The next assessment knows that the answer is gone.
+    await assess({ concerns: [decide('T_2')] });
+    expect((await view()).concerns!.find(({ id }) => id === 'T_2')).toMatchObject({
+      group: 'settled',
+    });
+    expect(record().following.owedSince).toBeNull();
   });
 
   it.each([

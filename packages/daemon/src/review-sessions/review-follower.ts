@@ -341,10 +341,13 @@ export class ReviewFollower {
         } = decisions.get(concern.id)!;
         // An answer to a thread can be a comment on the whole pull request.
         const earlier = following.concerns[concern.id]?.answers?.map(keyedComment) ?? [];
+        // The agent did not see that an answer went away after the message.
+        const gone = earlier.filter((id) => heardKeys.has(id) && !currentKeys.has(id));
         const answers = concern.thread
-          ? laterAnswers(review, concern.thread, [...new Set([...earlier, ...named])]).map(
-              (id) => heardKeys.get(id) ?? currentKeys.get(id)!,
-            )
+          ? [
+              ...laterAnswers(review, concern.thread, [...new Set([...earlier, ...named])]),
+              ...gone,
+            ].map((id) => heardKeys.get(id) ?? currentKeys.get(id)!)
           : [];
         concerns[concern.id] = {
           decision,
