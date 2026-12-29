@@ -165,9 +165,10 @@ describe('sessions in a project', () => {
     ).rejects.toThrow(/not your parent/);
     await expect(
       daemon.mcp.call({ sessionEnv: independent.id, parentPid: 0 }, 'send_to_session', {
+        session_id: child.id,
         text: 'Done.',
       }),
-    ).rejects.toThrow(/no parent/);
+    ).rejects.toThrow(/not your parent/);
   });
 
   it('adds a session to a project, and refuses one that is in another project', async () => {

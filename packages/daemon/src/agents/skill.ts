@@ -16,7 +16,7 @@ export const SESSION_MESSAGE_RULE =
   'Message another sessionhub session only with send_to_session, which reaches your parent and your direct children. Do not use a messaging tool of your own agent program for it, unless the owner asks for it.';
 
 export const PARENT_WORK_RULE =
-  "For another part of your parent's task, start no session. Tell your parent about the work with send_to_session. The parent decides if it starts another child.";
+  "For another part of your parent's task, start no session. Tell your parent about the work with send_to_session. The parent decides if it starts another child. If read_status shows no parent, tell the owner in your own session instead.";
 
 export const INDEPENDENT_RULE =
   'An independent session reports only to the owner. Do not ask it to report back. Neither session messages the other, with sessionhub or with any other tool, unless the owner asks for it.';

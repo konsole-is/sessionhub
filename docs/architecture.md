@@ -96,7 +96,7 @@ To track an existing issue or pull request, the agent calls `add_artifact` with 
 
 ### Starting another session
 
-Choose the session that needs the result. For your own task use `spawn_session`. For another part of your parent's task, start no session. Tell your parent about the work, and the parent decides if it starts another child.
+Choose the session that needs the result. For your own task use `spawn_session`. For another part of your parent's task, start no session. Tell your parent about the work, and the parent decides if it starts another child. If the parent ended or is archived, `read_status` shows no parent and a message cannot reach it. Then tell the owner in your own session instead.
 
 The owner works with a child directly. A child asks its questions in its own session with `end_turn`, and messages its parent only when the work is finished, when a result changes what the parent must do, or when the parent asked for something. For the progress of its children, a parent reads `read_status`: each child has the title of the phase and the step that it works on, as `current_phase` and `current_step`. Agents get this rule from the server instructions, the `send_to_session` description and the bundled skill, and the daemon does not enforce it.
 

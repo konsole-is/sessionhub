@@ -2303,7 +2303,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
         });
       const sent = await start();
       const database = join(home, 'before-command.db');
-      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+      changeDuringShellStart(() => {
         daemon.store.db.prepare('VACUUM INTO ?').run(database);
       });
       const pending = await start();
