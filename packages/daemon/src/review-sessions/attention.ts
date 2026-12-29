@@ -75,36 +75,66 @@ function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number
   });
 }
 
-/**
- * Whether a review request of the author gets no reminder and no other notification, once the
- * agent assessed it or took too long.
- */
-function isUnanswered(review: ReviewRecord, moment: Moment): boolean {
+/** When the author made the review request that no reminder answered, or null. */
+function openRequest(review: ReviewRecord): number | null {
+  const at = requestedAt(review);
+  return at === null || isReminded(review, at) ? null : at;
+}
+
+/** Whether the agent can still say what the open review request means. */
+function awaitsRequest(review: ReviewRecord, moment: Moment): boolean {
+  if (openRequest(review) === null) return false;
   const { following } = review;
-  const request = requestedAt(review);
-  if (request === null || isReminded(review, request) || dueReminder(review, moment)) return false;
-  const concerns = concernsOf(review, moment);
-  if (concerns.some(({ group }) => group === 'needs_you')) return false;
   return following.owedSince === null
-    ? isAssessed(review, concerns)
-    : !awaitsAgent(following, moment.now);
+    ? !isAssessed(review, concernsOf(review, moment))
+    : awaitsAgent(following, moment.now);
+}
+
+/** Whether the owner gets a notification about `concern`. */
+const isCall = ({ group, note }: ReviewConcern) => group === 'needs_you' && note !== undefined;
+
+/** The last assessment, or null without one since the last review of the owner. */
+function currentAssessment(review: ReviewRecord): Assessment | null {
+  const { assessment } = review.following;
+  return assessment && assessment.at > lastReviewAt(review) ? assessment : null;
 }
 
 /** What the owner must do about the whole pull request, or null while the author has to act. */
 export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
-  const { following, head, base, baseRefName } = review;
-  const { assessment, refused, reminders } = following;
-  if (!assessment || !isFollowed(review) || assessment.at <= lastReviewAt(review)) return null;
+  if (!isFollowed(review)) return null;
+  const assessment = currentAssessment(review);
+  return (
+    (assessment && assessedAdvice(review, assessment, moment)) ?? requestAdvice(review, moment)
+  );
+}
+
+/** The advice about a review request that would otherwise stay without any answer, or null. */
+function requestAdvice(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
+  const at = openRequest(review);
+  if (at === null || awaitsRequest(review, moment) || dueReminder(review, moment)) return null;
+  if (concernsOf(review, moment).some(isCall)) return null;
+  const assessment = currentAssessment(review);
+  const isLate = review.following.owedSince !== null;
+  if (!isLate && assessment?.outcome !== 'wait') return null;
+  const why = isLate ? 'The agent did not assess it in time.' : assessment!.reason;
+  return { outcome: 'review_again', reason: `${review.author} requests your review. ${why}`, at };
+}
+
+/** The advice that `assessment` gives now, or null. */
+function assessedAdvice(
+  review: ReviewRecord,
+  assessment: Assessment,
+  moment: Moment,
+): ReviewAdvice | null {
+  const { following, hostData, head, base, baseRefName } = review;
+  const { refused, reminders } = following;
   const { outcome, reason, at, authorAsks } = assessment;
-  if (outcome === 'wait') {
-    if (!isUnanswered(review, moment)) return null;
-    return {
-      outcome: 'review_again',
-      reason: `${review.author} requests your review. ${reason}`,
-      at,
-    };
-  }
+  if (outcome === 'wait') return null;
   const asks = outcome === 'ask_owner' && authorAsks;
+  // The request can lead to a reminder, so it does not say yet that the author is done.
+  const asked = awaitsRequest(review, moment)
+    ? { ...review, hostData: { ...hostData, reviewRequest: null } }
+    : review;
   const isMoved =
     assessment.head !== head || assessment.base !== base || assessment.baseRefName !== baseRefName;
   if (outcome === 'approve') {
@@ -126,7 +156,7 @@ export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | n
     !asks &&
     (dueReminder(review, moment) !== null ||
       reminders.at(-1)?.assessedAt === at ||
-      !authorDone(review, concernParts(review), moment.now))
+      !authorDone(asked, concernParts(review), moment.now))
   ) {
     return null;
   }
@@ -160,7 +190,7 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
   const points = new Map(openPoints(review).map((point) => [point.id, point]));
   const calls: Attention[] = concernsOf(review, moment)
-    .filter(({ group, note }) => group === 'needs_you' && note !== undefined)
+    .filter(isCall)
     .map((concern) => {
       const { id } = concern;
       const thread = threads.get(id);
@@ -171,17 +201,19 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
     });
   const advice = adviceOf(review, moment);
   if (!advice) return calls;
-  // The questions on the concerns say it already, but not a question outside them.
-  const { authorAsks, comments } = following.assessment!;
-  if (advice.outcome === 'ask_owner' && !authorAsks && calls.length > 0) return calls;
   const { outcome } = advice;
-  const about = outcome === 'ask_owner' ? comments : review.head;
+  const { assessment } = following;
+  // The questions on the concerns say it already, but not a question outside them.
+  if (outcome === 'ask_owner' && !assessment!.authorAsks && calls.length > 0) return calls;
+  const about = outcome === 'ask_owner' ? assessment!.comments : review.head;
+  const request = awaitsRequest(review, moment) ? null : openRequest(review);
   const key = JSON.stringify([
     outcome,
     lastReviewAt(review),
     // The owner knows after the first call that a new review is due.
     ...(outcome === 'review_again' ? [] : [about]),
-    ...(following.assessment!.outcome === 'wait' ? [requestedAt(review)] : []),
+    // Each request of the author is another call.
+    ...(request === null ? [] : [request]),
   ]);
   return [...calls, { key, advice }];
 }
