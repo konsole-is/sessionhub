@@ -5,6 +5,7 @@ import type { ReviewRecord } from '../store/store.ts';
 import { isChangedSince } from './concerns.ts';
 import {
   authorComments,
+  commentTimes,
   keyedComment,
   type ConcernAssessment,
   type Heard,
@@ -118,13 +119,6 @@ export function readComments(review: ReviewRecord, input: ReadComment[], heard: 
   }
   return { points, listed, read };
 }
-
-/** When each comment on the whole pull request was made, by its id. */
-const commentTimes = ({ hostData: { comments, reviews, sentReviews } }: ReviewRecord) =>
-  new Map([
-    ...comments.map(({ id, createdAt }) => [id, createdAt] as const),
-    ...[...reviews, ...sentReviews].map(({ id, submittedAt }) => [id, submittedAt] as const),
-  ]);
 
 /** Adds `matches` to `since`, oldest first and each one time. */
 export function withMatches(

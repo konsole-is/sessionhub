@@ -325,6 +325,15 @@ export function wholeKey(
   return marked ? `${marked.id}@${textId(marked.body)}` : null;
 }
 
+/** When each comment on the whole pull request was made, by its id. */
+export const commentTimes = ({
+  hostData: { comments, reviews, sentReviews },
+}: Pick<ReviewRecord, 'hostData'>) =>
+  new Map([
+    ...comments.map(({ id, createdAt }) => [id, createdAt] as const),
+    ...[...reviews, ...sentReviews].map(({ id, submittedAt }) => [id, submittedAt] as const),
+  ]);
+
 /** The key of what the owner wrote about a point, and what belongs to it since. */
 export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostData'>) {
   const { since } = point;
@@ -339,7 +348,13 @@ export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostDa
     wholeKey(point, review),
     ...since.flatMap((match) => (match.kind === 'comment' ? (byOwner.get(match.id) ?? []) : [])),
   ];
-  return { own: keys.filter((key) => key !== null).join(' ') || null, after: since.slice(at + 1) };
+  const times = commentTimes(review);
+  const askedAt = times.get(point.commentId) ?? 0;
+  // The agent can match a comment from before the request, which is no answer to it.
+  const after = since
+    .slice(at + 1)
+    .filter((match) => match.kind === 'commit' || (times.get(match.id) ?? askedAt) >= askedAt);
+  return { own: keys.filter((key) => key !== null).join(' ') || null, after };
 }
 
 /** Whether the author edited or deleted a comment of `known`, as `commentKey`, about a point. */
