@@ -5,7 +5,7 @@ import type { ReviewConcern, ReviewPoint, ReviewView as View } from '@sessionhub
 import { installBridge } from '../../test/bridge.ts';
 import { thread } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { hostComment, reviewView, sentReview } from '../../test/reviews.ts';
+import { hostComment, reviewPullRequest, reviewView, sentReview } from '../../test/reviews.ts';
 import { ReviewsView, type ReviewsPage } from './ReviewsView.tsx';
 
 type Handlers = Parameters<typeof installBridge>[0];
@@ -115,6 +115,20 @@ describe('a concern from a comment on the whole pull request', () => {
       action: 'unmatch',
       commentId: 'IC_2',
     });
+  });
+
+  it('marks a new comment about it, which the owner saw once the card is open', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { request, user } = show(viewOf({ newComments: ['IC_2'] }));
+    const article = await card();
+    const seen = () => request.mock.calls.filter(([method]) => method === 'reviews.markSeen');
+    expect(seen()).toEqual([]);
+    await user.click(toggle(article));
+    const since = within(article).getByRole('list', { name: 'Since then' });
+    expect(since).toHaveTextContent('New');
+    await waitFor(() =>
+      expect(seen()).toEqual([['reviews.markSeen', { sessionId: 's1', ids: ['IC_2'] }]]),
+    );
   });
 
   it('answers with a comment that quotes the owner, and asks the agent in private', async () => {
@@ -243,6 +257,14 @@ describe('the comments of everyone', () => {
       'true',
     );
     expect(toggle(await card())).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('offer nothing to mark on a pull request of the owner', async () => {
+    const pullRequest = reviewPullRequest({ author: 'owner', isOwn: true });
+    const { user } = show(viewOf({ pullRequest, concerns: [], points: [] }), { kind: 'others' });
+    const article = await screen.findByRole('article', { name: 'Comment by owner' });
+    await user.click(toggle(article));
+    expect(within(article).queryByRole('button', { name: 'Mark as a concern' })).toBeNull();
   });
 
   it('offer to mark a comment of the owner', async () => {

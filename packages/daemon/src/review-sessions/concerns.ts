@@ -11,6 +11,7 @@ import {
   holds,
   holdsForPoint,
   isAbout,
+  isAboutPoint,
   isFollowed,
   isKnown,
   isRewritten,
@@ -178,8 +179,7 @@ function pointSubjects(review: ReviewRecord): Subject[] {
     closed: false,
     own: aroundLastOwnIn(point, review).own,
     answered: false,
-    // Without the agent, nobody knows if a new comment of the author is about the point.
-    isAbout: ({ own }) => own === aroundLastOwnIn(point, review).own,
+    isAbout: (found) => isAboutPoint(found, point, review),
     holds: (mark) => holdsForPoint(mark, point, review),
     plain: () => 'waiting',
   }));

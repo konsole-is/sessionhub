@@ -552,6 +552,42 @@ describe('following a pull request after the review of the owner', manyGitComman
       await expect(edit('point-9', 'remove')).rejects.toMatchObject({ code: 'invalid' });
     });
 
+    it('opens a point that the agent settled when the edited comment asks for more', async () => {
+      const { first, id } = await withPoint({ decision: 'settled', note: 'It moved.' });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'settled' }]);
+      await poll([], withComments({ ...first, body: `${BODY} Both retries.` }));
+      const comments = [read(listed({ note: 'One of two moved.' }))];
+      await expect(assess({ comments, outcome: 'approve' })).rejects.toThrow(id);
+      await assess({ comments });
+      expect((await view()).concerns).toMatchObject([
+        { id, group: 'waiting', note: 'One of two moved.' },
+      ]);
+    });
+
+    it('does not bring a removed point back with fewer words, and hides no other one', async () => {
+      const { first, id } = await withPoint();
+      await edit(id, 'remove');
+      await poll([], withComments({ ...first, body: `${BODY} Rename the retry.` }));
+      const fewer = listed({ text: 'Use the queue.', quote: 'move the retry to the queue' });
+      const other = listed({ text: 'Rename the retry.', quote: 'the retry' });
+      await assess({ comments: [read(fewer, other)] });
+      const { concerns, points } = await view();
+      expect(points).toMatchObject([{ id, removed: true }, { text: 'Rename the retry.' }]);
+      expect(concerns).toHaveLength(1);
+    });
+
+    it('keeps the other point of the same words after "Not a concern"', async () => {
+      const first = own();
+      await poll([], withComments(first));
+      const other = listed({ text: 'Say when the queue runs.' });
+      await assess({ comments: [read(listed(), other)] });
+      const [removed, kept] = (await view()).points!;
+      await edit(removed!.id, 'remove');
+      await poll([], withComments({ ...first, body: `${BODY} Thanks.` }));
+      await assess({ comments: [read(other)] });
+      expect((await view()).concerns).toMatchObject([{ id: kept!.id, group: 'waiting' }]);
+    });
+
     it('is a concern when the owner marks it, and the agent then decides about it', async () => {
       const first = own();
       await poll([], withComments(first));
@@ -569,6 +605,38 @@ describe('following a pull request after the review of the owner', manyGitComman
       await assess({ concerns: [decide(id)] });
       expect((await view()).concerns).toMatchObject([{ id, group: 'settled' }]);
       await expect(mark('IC_9')).rejects.toMatchObject({ code: 'invalid' });
+    });
+
+    it('needs another decision after an edit when the owner marked it as a whole', async () => {
+      const first = own();
+      await poll([], withComments(first));
+      await assess({ comments: [read()] });
+      await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      await poll([], withComments(first));
+      const { id } = (await view()).concerns![0]!;
+      await assess({ concerns: [decide(id)] });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'settled' }]);
+      const edited = { ...first, body: `${BODY} Also add a test.` };
+      expect((await poll([], withComments(edited))).concerns).toMatchObject([{ checking: true }]);
+      await expect(assess({ comments: [read()] })).rejects.toThrow(id);
+      const waiting = decide(id, { decision: 'waiting', note: 'No test yet.' });
+      await assess({ comments: [read()], concerns: [waiting] });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'waiting' }]);
+    });
+
+    it('still gives its points after the owner took back the mark on the whole comment', async () => {
+      const first = own();
+      await poll([], withComments(first));
+      await assess({ comments: [read()] });
+      await env.client.request('reviews.markConcern', { sessionId: session.id, commentId: 'IC_1' });
+      await edit((await view()).concerns![0]!.id, 'remove');
+      await poll([], withComments({ ...first, body: `${BODY} Thanks.` }));
+      await assess({ comments: [read(listed())] });
+      const { concerns, points } = await view();
+      expect(concerns).toHaveLength(1);
+      expect(points).toContainEqual(
+        expect.objectContaining({ id: concerns![0]!.id, quote: POINT }),
+      );
     });
 
     it('is settled and answered by the owner, with a comment that quotes their words', async () => {
@@ -621,6 +689,23 @@ describe('following a pull request after the review of the owner', manyGitComman
       await assess({ concerns: [found] });
       expect((await view()).points).toMatchObject([{ since: [] }]);
       await expect(undo('IC_9')).rejects.toMatchObject({ code: 'invalid' });
+    });
+
+    it('is open again when the owner undoes a match after they settled it', async () => {
+      const { first, id } = await withPoint();
+      const answer = comment('IC_2', author);
+      await poll([], withComments(first, answer));
+      await assess({ concerns: [decide(id, { answers: ['IC_2'] })] });
+      const target = { sessionId: session.id, id };
+      await env.client.request('reviews.settle', { ...target, settled: true });
+      await env.client.request('reviews.editPoint', {
+        ...target,
+        action: 'unmatch',
+        commentId: 'IC_2',
+      });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'waiting' }]);
+      await poll([], withComments(first, answer));
+      await expect(assess()).rejects.toThrow(id);
     });
 
     it('leaves no question about a point that the owner settled', async () => {
