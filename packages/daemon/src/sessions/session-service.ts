@@ -301,16 +301,22 @@ function otherProfileCommand(
   return target?.executable !== name && programs.some(({ executable }) => executable === name);
 }
 
-function foregroundClient(rows: ProcessRow[], job: ProcessRow, agents: string[]) {
+function foregroundClient(
+  rows: ProcessRow[],
+  job: ProcessRow,
+  agents: string[],
+  recipient?: number,
+) {
   let current = job;
   const seen = new Set<number>();
   while (!seen.has(current.pid) && !agents.includes(current.name ?? '')) {
     seen.add(current.pid);
-    const children = rows.filter((row) => row.ppid === current.pid && !row.zombie);
+    const children = rows.filter(
+      (row) => row.ppid === current.pid && row.pgid === job.pgid && !row.zombie,
+    );
     const agent = children.find((row) => row.name && agents.includes(row.name));
     if (agent) return agent;
-    if (children.length !== 1 || !/^(?:bash|dash|sh|zsh|fish|ksh)$/i.test(current.name ?? ''))
-      break;
+    if (current.pid === recipient || children.length !== 1) break;
     current = children[0]!;
   }
   return current;
@@ -471,7 +477,9 @@ export class SessionService {
     AgentLaunch & {
       group?: number;
       stateFile?: string | undefined;
-      client?: Pick<ProcessRow, 'pid' | 'name'>;
+      client?: { job: number; process: ProcessRow };
+      promptWritten?: boolean;
+      clientChange?: symbol;
     }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -2926,14 +2934,36 @@ export class SessionService {
         }
         const agents = [this.get(terminal.sessionId).agent, 'claude', 'codex'];
         if (otherProfileCommand(launch.command, job.name, agents)) {
+          launch.clientChange = Symbol();
           check.blocked = true;
           continue;
         }
         if (!launch.stateFile) launch.group ??= shell.tpgid;
-        const client = foregroundClient(rows, job, agents);
-        launch.client ??= client;
-        if (forPrompt && (client.pid !== launch.client.pid || client.name !== launch.client.name))
-          check.blocked = true;
+        const previous = launch.client?.process;
+        const client = foregroundClient(
+          rows,
+          job,
+          agents,
+          launch.promptWritten ? previous?.pid : undefined,
+        );
+        // A wrapper can run setup commands before it starts the agent.
+        if (
+          !previous ||
+          (!launch.promptWritten &&
+            !agents.includes(previous.name ?? '') &&
+            agents.includes(client.name ?? '') &&
+            launch.client?.job === job.pid)
+        ) {
+          launch.client = { job: job.pid, process: client };
+        } else if (
+          launch.client?.job !== job.pid ||
+          client.pid !== previous.pid ||
+          client.name !== previous.name ||
+          client.started !== previous.started
+        ) {
+          launch.clientChange = Symbol();
+          if (forPrompt) check.blocked = true;
+        }
       }
       return result;
     });
@@ -2984,13 +3014,19 @@ export class SessionService {
     const native = this.gemini.has(id);
     const launch = this.launches.get(id);
     const observed = launch && this.geminiObservations.get(launch);
+    const clientChange = launch?.clientChange;
     let scannedGroup: number | undefined;
     const blocked = () => {
       if (native) return !this.gemini.has(id) || this.gemini.blocksInput(id);
       if (this.agyInForeground(id)) return true;
       if (scannedGroup !== undefined && this.host.foregroundGroup(id) !== scannedGroup) return true;
-      if (ready) return launch && this.geminiObservations.get(launch) !== observed;
-      return this.store.value(geminiKey(sessionId)) === 'active' || !prompt?.current();
+      if (launch && this.geminiObservations.get(launch) !== observed) return true;
+      if (ready) return false;
+      return (
+        launch?.clientChange !== clientChange ||
+        this.store.value(geminiKey(sessionId)) === 'active' ||
+        !prompt?.current()
+      );
     };
     if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
@@ -3014,6 +3050,7 @@ export class SessionService {
       if (ready && !ready()) return false;
       const input = toInputText(text);
       this.host.write(id, input);
+      if (prompt && launch) launch.promptWritten = true;
       if (!submit) {
         this.drafts.typed(id, input);
         return true;
