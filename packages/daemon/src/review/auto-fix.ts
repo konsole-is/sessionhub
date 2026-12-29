@@ -161,7 +161,9 @@ export class AutoFix {
           withOpenQuestion(
             settings.instructions,
             session,
-            groups.some(({ entries }) => entries.some((entry) => entry.answer)),
+            groups.some(({ entries }) => entries.some((entry) => entry.answer))
+              ? 'an answer of the owner'
+              : null,
           ),
         );
         for (const key of sent.keys()) reviews.touch(key);

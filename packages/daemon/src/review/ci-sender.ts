@@ -15,7 +15,13 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
 import type { DueCiResult, PullRequestNews, ReviewService } from './review-service.ts';
-import { awaitingAgent, expectsTurnHooks, takesInput, withOpenQuestion } from './takes-input.ts';
+import {
+  awaitingAgent,
+  expectsTurnHooks,
+  hearsOfMerges,
+  takesInput,
+  withOpenQuestion,
+} from './takes-input.ts';
 
 /**
  * Whether the agent can take a PR update now, later, or no longer at all. `queueOpen` is
@@ -213,8 +219,7 @@ export class CiSender {
   private newsDelivery({ sessionId, event }: PullRequestNews): 'send' | 'keep' | 'drop' {
     const { store, sessions, config } = this.options;
     const session = store.getSession(sessionId);
-    if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
-    if (!expectsTurnHooks(sessions, session)) return 'drop';
+    if (!session || !hearsOfMerges(store, sessions, session)) return 'drop';
     if (session.state === 'ended' || session.state === 'archived') return 'drop';
     // The state of a held session is not final yet.
     if (this.stopped || this.held.has(sessionId)) return 'keep';
@@ -235,11 +240,14 @@ export class CiSender {
     for (const [sessionId, all] of Map.groupBy(due, (entry) => entry.sessionId)) {
       if (!sessions.takesMessage(sessionId, NEWS_PURPOSE)) continue;
       const lines = all.map(({ ref, event }) => `[sessionhub] ${labelOf(ref)} ${newsText[event]}.`);
-      const next = all.every(({ event }) => isEnd(event))
-        ? 'If you waited for this, go on with the work. It needs no answer.'
-        : 'If you waited for this, go on with the work. If you still wait for other work, end the turn with end_turn, waiting_for "external", again.';
+      const next =
+        'If you waited for this, go on with the work. If you still wait for other work, such as the merge of another pull request, end the turn with end_turn, waiting_for "external", again.';
       const message = () =>
-        withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
+        withOpenQuestion(
+          [...lines, next].join('\n'),
+          store.getSession(sessionId)!,
+          'news of a pull request',
+        );
       const text = message();
       // The message can wait behind other typed text, during which a turn can start, a prompt
       // can open or the review can change. One that does not reach the agent stays due.
