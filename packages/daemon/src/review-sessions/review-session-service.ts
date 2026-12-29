@@ -73,7 +73,6 @@ import {
   ownerComments,
   pointsOf,
   publicPoint,
-  unassessed,
   unreadComments,
   withPoint,
 } from './points.ts';
@@ -1160,9 +1159,22 @@ export class ReviewSessionService {
     const { seenComments, following } = this.reviewOf(review.sessionId);
     const matched = point.since.flatMap((each) => (each.kind === 'comment' ? each.id : []));
     return {
-      concernMarks: { ...concernMarks, [point.id]: markOfPoint(review, group) },
+      concernMarks: { ...concernMarks, [point.id]: markOfPoint(review, point, group) },
       seenComments: [...new Set([...seenComments, ...matched])],
       following: withPoint(following, point),
+    };
+  }
+
+  /** The change that stores `point` as open, for a new decision of the agent. */
+  private pointOpened(
+    { following, concernMarks }: ReviewRecord,
+    point: Point,
+  ): Partial<ReviewRecord> {
+    const { [point.id]: _, ...concerns } = following.concerns;
+    const { [point.id]: mark, ...others } = concernMarks;
+    return {
+      following: withPoint({ ...following, concerns }, point),
+      ...(mark?.group === 'settled' ? { concernMarks: others } : {}),
     };
   }
 
@@ -1184,19 +1196,16 @@ export class ReviewSessionService {
         if (commentId === undefined || since.length === point.since.length)
           throw new RpcError(`the comment ${commentId} is not matched to ${id}`, 'invalid');
         // The agent and the owner decided with the wrong comment in mind.
-        const { [id]: mark, ...others } = review.concernMarks;
         const unmatched = [...point.unmatched, commentId];
         const next = { ...point, since, unmatched, changedAt };
+        this.store.updateReview(sessionId, this.pointOpened(review, next));
+      } else if (action === 'remove') {
         this.store.updateReview(sessionId, {
-          following: withPoint(unassessed(following, id), next),
-          ...(mark?.group === 'settled' ? { concernMarks: others } : {}),
+          following: withPoint(following, { ...point, removed: true, changedAt }),
         });
       } else {
-        const removed = action === 'remove';
-        const next = { ...point, removed, changedAt };
-        this.store.updateReview(sessionId, {
-          following: withPoint(removed ? following : unassessed(following, id), next),
-        });
+        const next = { ...point, removed: false, changedAt };
+        this.store.updateReview(sessionId, this.pointOpened(review, next));
       }
       this.notifier.changed('reviews', sessionId);
       return null;
@@ -1228,9 +1237,7 @@ export class ReviewSessionService {
         removed: false,
         changedAt: Date.now(),
       };
-      this.store.updateReview(sessionId, {
-        following: withPoint(unassessed(review.following, point.id), point),
-      });
+      this.store.updateReview(sessionId, this.pointOpened(review, point));
       this.notifier.changed('reviews', sessionId);
       return null;
     });

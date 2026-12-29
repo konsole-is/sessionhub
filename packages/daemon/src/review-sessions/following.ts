@@ -276,14 +276,20 @@ export const sameState = (a: ThreadState, b: ThreadState) =>
   a.replies.length === b.replies.length &&
   a.replies.every((key, index) => key === b.replies[index]);
 
+/** The key of the comment that the owner marked as a whole, or null for a point of the agent. */
+export function wholeKey(
+  { by, commentId }: Point,
+  { hostData: { comments, sentReviews } }: Pick<ReviewRecord, 'hostData'>,
+): string | null {
+  if (by !== 'you') return null;
+  const marked = [...comments, ...sentReviews].find(({ id }) => id === commentId);
+  return marked ? `${marked.id}@${textId(marked.body)}` : null;
+}
+
 /** The key of what the owner wrote about a point, and what belongs to it since. */
-export function aroundLastOwnIn(
-  { by, commentId, since }: Point,
-  { hostData: { viewer, comments, sentReviews } }: Pick<ReviewRecord, 'hostData'>,
-) {
-  // A point that the owner marked is about the whole comment, so an edit changes the request.
-  const marked =
-    by === 'you' ? [...comments, ...sentReviews].find(({ id }) => id === commentId) : undefined;
+export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostData'>) {
+  const { since } = point;
+  const { viewer, comments } = review.hostData;
   const byOwner = new Map(
     comments
       .filter(({ author }) => author.login === viewer)
@@ -291,10 +297,10 @@ export function aroundLastOwnIn(
   );
   const at = since.findLastIndex((match) => match.kind === 'comment' && byOwner.has(match.id));
   const keys = [
-    ...(marked ? [`${marked.id}@${textId(marked.body)}`] : []),
+    wholeKey(point, review),
     ...since.flatMap((match) => (match.kind === 'comment' ? (byOwner.get(match.id) ?? []) : [])),
   ];
-  return { own: keys.join(' ') || null, after: since.slice(at + 1) };
+  return { own: keys.filter((key) => key !== null).join(' ') || null, after: since.slice(at + 1) };
 }
 
 /** Whether the author edited a comment that belongs to a point after `known`, as `commentKey`. */
@@ -335,7 +341,7 @@ export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: strin
 
 /**
  * Whether the decision `mark` on `point` is still current. Only the agent can say if a new comment
- * is about the point, so a settled one ends only when the author edits a comment that belongs to it.
+ * is about the point, so a settled one ends only with an edit of such a comment, or of `whole`.
  */
 export function holdsForPoint(
   mark: ConcernMark,
@@ -344,6 +350,7 @@ export function holdsForPoint(
 ): boolean {
   if (mark.group === 'waiting')
     return authorComments(review).every((answer) => isKnown(mark, answer));
+  if (mark.whole !== undefined && mark.whole !== wholeKey(point, review)) return false;
   return !isAnswerEdited(mark.known, point, review);
 }
 
