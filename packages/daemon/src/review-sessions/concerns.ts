@@ -22,10 +22,11 @@ import {
   sameState,
   stateOfThread,
   type ConcernAssessment,
+  type Heard,
   type Point,
   type ThreadState,
 } from './following.ts';
-import { openPoints, stateOfPoint } from './points.ts';
+import { openPoints, pointKey, stateOfPoint } from './points.ts';
 
 /** What the owner last decided about a concern, and what the thread held then. */
 export interface ConcernMark {
@@ -47,6 +48,17 @@ export type ConcernMarks = Record<string, ConcernMark>;
 
 /** Names a decision of the owner on the concern `id`. */
 export const markKey = (id: string, { at }: ConcernMark) => `${id}@${at}`;
+
+/** Whether the owner did something with the concern `id` after the message `heard` to the agent. */
+export function isChangedSince(
+  heard: Heard,
+  { concernMarks }: Pick<ReviewRecord, 'concernMarks'>,
+  { id, point }: { id: string; point?: Point | undefined },
+): boolean {
+  const mark = concernMarks[id];
+  if (mark && heard.marks && !heard.marks.includes(markKey(id, mark))) return true;
+  return !!point && point.changedAt !== null && !heard.points?.includes(pointKey(point));
+}
 
 /** The mark for `thread` as it is now, at the changes `code` of the pull request. */
 export const markOf = (
