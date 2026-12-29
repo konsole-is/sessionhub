@@ -39,7 +39,12 @@ import {
   resolveWorktreeSettings,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
-import { geminiIdle, geminiServerRunning, stopGemini } from '../agents/gemini-stop.ts';
+import {
+  archivedGeminiIdle,
+  geminiIdle,
+  geminiServerRunning,
+  stopGemini,
+} from '../agents/gemini-stop.ts';
 import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
@@ -1516,6 +1521,40 @@ export class SessionService {
     );
   }
 
+  /** Only a fresh, unambiguous idle report can release an archived session's folders. */
+  async geminiUsesFolder(folder: string): Promise<boolean> {
+    const claims = () => {
+      const sessions = this.store.listSessions();
+      const archived = [];
+      for (const session of sessions) {
+        const marker = this.geminiConversation(session);
+        if (!marker || !sessionUsesFolder(session, folder)) continue;
+        const { id, cwd, agentSessionId: conversationId, transcriptPath } = session;
+        if (
+          session.state !== 'archived' ||
+          marker !== 'stopped' ||
+          session.agent !== 'gemini' ||
+          !conversationId ||
+          (transcriptPath && !this.gemini.ownsTranscript(session)) ||
+          this.gemini.hasClaim(conversationId) ||
+          sessions.some(
+            (other) =>
+              other.id !== id &&
+              other.agent === 'gemini' &&
+              other.agentSessionId === conversationId,
+          )
+        )
+          return null;
+        archived.push({ id, cwd, conversationId, transcriptPath });
+      }
+      return archived;
+    };
+    const before = claims();
+    if (!before) return true;
+    if (!before.length) return false;
+    return !(await archivedGeminiIdle(before, this.env)) || !isDeepStrictEqual(before, claims());
+  }
+
   private detachGemini(id: string) {
     const session = this.get(id);
     if (session.needsReopen || session.state === 'archived' || session.state === 'ended') return;
@@ -1925,14 +1964,16 @@ export class SessionService {
     if (this.startsClosed) return;
     const folders = await this.foldersAfterStop(folder);
     if (this.startsClosed) return;
-    const sessionUses = this.store
-      .listSessions()
-      .some(
-        (other) =>
-          !archived.includes(other.id) &&
-          (other.state !== 'archived' || this.geminiConversation(other) !== null) &&
-          sessionUsesFolder(other, folder),
-      );
+    const otherSessionUses = () =>
+      this.store
+        .listSessions()
+        .some(
+          (other) =>
+            !archived.includes(other.id) &&
+            other.state !== 'archived' &&
+            sessionUsesFolder(other, folder),
+        );
+    let sessionUses = otherSessionUses();
     const reservedUses = reservedBefore || reserved();
     const processUses =
       (folders?.some((dir) => isWithin(folder, dir)) ?? false) ||
@@ -1941,6 +1982,10 @@ export class SessionService {
       created,
       sessionUses || reservedUses || processUses || folders === null,
       cancelled,
+      async () => {
+        sessionUses = (await this.geminiUsesFolder(folder)) || otherSessionUses();
+        return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
+      },
     );
     if (this.startsClosed) return;
     const what = `worktree ${created.path} and its branch ${created.branch}`;

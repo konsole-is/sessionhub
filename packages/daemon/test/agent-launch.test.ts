@@ -19,10 +19,13 @@ import {
 import { windowsProcessEnvironment } from '@sessionhub/protocol/windows';
 import * as geminiExit from '../src/agents/gemini-exit.ts';
 import { messageRule } from '../src/agents/message-label.ts';
+import { git } from '../src/git/git.ts';
+import { HostRegistry } from '../src/hosts/registry.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { readProcesses } from '../src/pty/background-commands.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { writeProgram } from './fake-program.ts';
+import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine } from './helpers.ts';
 import { fakeClaude, waitFor, waitForAgentArgs, waitForAgentOutput } from './review-daemon.ts';
 import {
@@ -32,6 +35,7 @@ import {
   daemonEnv,
   home,
   hookEvent,
+  linkedWorktree,
   paths,
   replacePaths,
   repo,
@@ -448,6 +452,19 @@ describe('starting agents and typing to them', () => {
               printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n' > "$HOME/status"
               if test -f "$HOME/race"; then exit 1; fi ;;
             models) printf 'gemini-pro\\tPro\\n' ;;
+            "--server --conversation original --settings "*)
+              if test -n "$SESSIONHUB_SESSION"; then exec ${fakeAgentCommand} "$@"; fi
+              test "$#" = 5 && test -f "$HOME/conversation" || exit 1
+              exec node -e '
+                const fs = require("node:fs");
+                const file = process.env.HOME + "/conversation";
+                const input = fs.readFileSync(file);
+                if (fs.existsSync(file + ".next")) fs.renameSync(file + ".next", file);
+                process.stdin.setRawMode?.(true);
+                process.stdin.on("data", () => fs.writeFileSync(file + ".input", ""));
+                console.log("esc to cancel");
+                require("node:child_process").execSync(JSON.parse(process.argv[1]).statusLine.command, { input });
+              ' "$5" ;;
             *--server*)
               if test -f "$HOME/attach-fail"; then echo 'connection refused' >&2; exit 1; fi
               exec ${fakeAgentCommand} "$@" ;;
@@ -456,6 +473,7 @@ describe('starting agents and typing to them', () => {
         `,
         );
         await restartDaemon(undefined, {
+          hosts: new HostRegistry([new FakeCodeHost()]),
           env: {
             ...daemonEnv(),
             SHELL: shell,
@@ -516,6 +534,7 @@ describe('starting agents and typing to them', () => {
 
       const geminiWorktree = async () => {
         await useGeminiWorktree();
+        conversation();
         const { id, cwd } = await daemon.sessions.create({ cwd: repo });
         expect(cwd).not.toBe(repo);
         await launchArgs(id);
@@ -526,7 +545,159 @@ describe('starting agents and typing to them', () => {
         return { id, cwd, status };
       };
 
-      it.each(['offline', 'running', 'archived', 'idle'])(
+      const conversation = (patch = {}, suffix = '') =>
+        writeFileSync(
+          join(home, 'conversation' + suffix),
+          JSON.stringify({
+            conversation_id: 'original',
+            agent_state: 'idle',
+            transcript_path: join(home, 'original.jsonl'),
+            ...patch,
+          }),
+        );
+
+      const archivedWorktree = async () => {
+        await useGemini();
+        await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
+        const parent = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+        const path = linkedWorktree();
+        const { id } = await daemon.sessions.create({
+          cwd: path,
+          parentId: parent.id,
+          agent: 'gemini',
+        });
+        await launchArgs(id);
+        await reportIdle(id, 0, join(home, 'original.jsonl'));
+        await daemon.sessions.archive(id, 'archive');
+        const pr = daemon.store.addArtifact(parent.id, {
+          kind: 'pr',
+          title: '#5',
+          url: 'https://github.com/acme/widgets/pull/5',
+        });
+        const headRefOid = (await git(path, ['rev-parse', 'HEAD'])).trim();
+        daemon.store.setPullRequest(
+          pr.id,
+          'Export',
+          prRead({
+            state: 'MERGED',
+            headRefName: 'session/wt',
+            headRefOid,
+          }).status,
+        );
+        return {
+          id,
+          path,
+          list: () => client.request('worktrees.list', { sessionId: parent.id }),
+          remove: () => client.request('worktrees.remove', { sessionId: parent.id, path }),
+        };
+      };
+
+      it('lists an archived Gemini worktree as safe only while the original conversation is idle', async () => {
+        const { id, list } = await archivedWorktree();
+        conversation();
+        expect(await list()).toMatchObject([{ state: 'safe' }]);
+        expect(daemon.sessions.isGeminiSession(daemon.sessions.get(id))).toBe(true);
+        expect(daemon.sessions.geminiStatus(id)).toBeUndefined();
+        conversation({ task_count: 1 });
+        expect(await list()).toMatchObject([{ state: 'in_use' }]);
+      });
+
+      it('removes a clean archived Gemini worktree after confirming idle again', async () => {
+        const { path, remove } = await archivedWorktree();
+        conversation();
+        await remove();
+        expect(existsSync(path)).toBe(false);
+      });
+
+      it('keeps an archived Gemini worktree if another client resumes during removal', async () => {
+        const { path, remove } = await archivedWorktree();
+        conversation();
+        conversation({ agent_state: 'working' }, '.next');
+        await expect(remove()).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(path, '.git'))).toBe(true);
+        expect(existsSync(join(home, 'conversation.input'))).toBe(false);
+      });
+
+      it.each([
+        ['a fork', { conversation_id: 'fork' }],
+        ['a different transcript', { transcript_path: '/another.jsonl' }],
+        ['a pending approval', { tool_confirmation_pending: true }],
+        ['an unknown task count', { task_count: null }],
+        ['an unknown approval state', { tool_confirmation_pending: null }],
+        ['an unknown state', { agent_state: 'unknown' }],
+        ['queued input', { pending_input_count: 1 }],
+        ['a running subagent', { subagents: [{ status: 'running' }] }],
+      ] as const)('protects an archived Gemini worktree with %s', async (_, patch) => {
+        const { list, remove, path } = await archivedWorktree();
+        conversation(patch);
+        expect(await list()).toMatchObject([{ state: 'in_use' }]);
+        await expect(remove()).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(path, '.git'))).toBe(true);
+        expect(existsSync(join(home, 'conversation.input'))).toBe(false);
+        expect(existsSync(join(home, 'unexpected'))).toBe(false);
+      });
+
+      it('keeps an archived Gemini worktree offline even after a safe listing', async () => {
+        const { list, remove, path } = await archivedWorktree();
+        conversation();
+        expect(await list()).toMatchObject([{ state: 'safe' }]);
+        rmSync(join(home, 'status'));
+        await expect(remove()).rejects.toThrow(/Antigravity/);
+        expect(existsSync(path)).toBe(true);
+        expect(existsSync(join(home, 'status'))).toBe(false);
+      });
+
+      it('keeps an archived Gemini worktree when another client claims the same conversation', async () => {
+        const { list, path } = await archivedWorktree();
+        conversation();
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await launchArgs(id);
+        await reportIdle(id, 0, null);
+        expect(await list()).toMatchObject([{ state: 'in_use' }]);
+        expect(daemon.sessions.get(id).agentSessionId).toBeNull();
+        expect(existsSync(path)).toBe(true);
+      });
+
+      it.each(['the identity changes', 'another session declares the folder'])(
+        'keeps an archived Gemini worktree if %s during the server check',
+        async (change) => {
+          const { id, path, list } = await archivedWorktree();
+          conversation();
+          const other = await daemon.sessions.create({ cwd: repo, agent: 'gemini' });
+          await launchArgs(other.id);
+          writeFileSync(join(home, 'hold'), '');
+          const pending = list();
+          try {
+            await waitFor(() => existsSync(join(home, 'checking')));
+            if (change === 'the identity changes')
+              daemon.store.updateSession(id, { agentSessionId: 'other' });
+            else daemon.store.updateSession(other.id, { workspaces: [path] });
+          } finally {
+            rmSync(join(home, 'hold'));
+          }
+          expect(await pending).toMatchObject([{ state: 'in_use' }]);
+        },
+      );
+
+      it('still protects uncommitted changes in an idle archived Gemini worktree', async () => {
+        const { path, list, remove } = await archivedWorktree();
+        conversation();
+        writeFileSync(join(path, 'draft'), 'keep');
+        expect(await list()).toMatchObject([{ state: 'unsaved' }]);
+        await expect(remove()).rejects.toThrow(/uncommitted/);
+        expect(readFileSync(join(path, 'draft'), 'utf8')).toBe('keep');
+      });
+
+      it('keeps a Gemini worktree if work resumes between Stop and automatic removal', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        conversation({ agent_state: 'working' });
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        expect(existsSync(join(home, 'conversation.input'))).toBe(false);
+      });
+
+      it.each(['offline', 'running', 'archived', 'idle', 'verified after archive'])(
         'removes a shared Gemini worktree only with fresh confirmation from the child (%s)',
         async (mode) => {
           await useGeminiWorktree();
@@ -542,7 +713,10 @@ describe('starting agents and typing to them', () => {
           expect(daemon.store.getSession(child.id)?.createdWorktree).toBeNull();
           await launchArgs(child.id);
           await reportIdle(child.id, 0, null);
-          if (mode === 'idle') {
+          if (mode === 'idle' || mode === 'verified after archive') {
+            if (mode === 'verified after archive')
+              await daemon.sessions.archive(child.id, 'archive');
+            conversation();
             await daemon.sessions.archive(parent.id, 'archive');
             expect(existsSync(parent.cwd)).toBe(false);
             return;
