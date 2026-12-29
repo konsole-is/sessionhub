@@ -1062,9 +1062,15 @@ describe('the review poller', manyGitCommands, () => {
   });
 
   it('queues one new-head message at a time, and goes on with the poll', async () => {
-    let deliver!: (sent: boolean) => void;
+    let deliver!: () => void;
     vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
-      () => new Promise((resolve) => (deliver = resolve)),
+      (_id, _text, { onSubmitted }) =>
+        new Promise((resolve) => {
+          deliver = () => {
+            onSubmitted!();
+            resolve(true);
+          };
+        }),
     );
     const head = push({ 'added.txt': 'new\nmore\n' });
     answer(head);
@@ -1072,7 +1078,7 @@ describe('the review poller', manyGitCommands, () => {
     await env.daemon.reviewPoller.poll();
     expect(sends().filter((text) => text.includes(NEW_HEAD_TEXT))).toHaveLength(1);
     expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(env.repo.head);
-    deliver(true);
+    deliver();
     await vi.waitFor(() => expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(head));
   });
 
