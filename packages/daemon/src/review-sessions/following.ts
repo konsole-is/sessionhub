@@ -216,10 +216,6 @@ export function aroundLastOwn(thread: HostReviewThread, viewer: string) {
   return { own: comments[at], before: comments.slice(0, at), after: comments.slice(at + 1) };
 }
 
-/** The newest comment of the owner `viewer` in `thread`, or null. */
-export const lastOwn = (thread: HostReviewThread, viewer: string) =>
-  aroundLastOwn(thread, viewer).own ?? null;
-
 /** The comments of other people in `thread` after the newest one of the owner `viewer`. */
 export const newAnswers = (thread: HostReviewThread, viewer: string) =>
   byOthers({ ...thread, comments: aroundLastOwn(thread, viewer).after }, viewer);
@@ -242,15 +238,18 @@ export function authorComments({ author, hostData }: Pick<ReviewRecord, 'author'
   return [...comments, ...reviews].filter((each) => each.author.login === author);
 }
 
-/** The key of the newest comment of the owner `viewer` in `thread`, or null. */
-export function ownKey(thread: HostReviewThread, viewer: string): string | null {
-  const own = lastOwn(thread, viewer);
-  return own && commentKey(own);
-}
+/** The key of the comments of the owner `viewer` in `thread`, or null without one. */
+export const ownKey = (thread: HostReviewThread, viewer: string): string | null =>
+  published(thread)
+    .filter(({ author }) => author.login === viewer)
+    .map(commentKey)
+    .join(' ') || null;
 
-/** Whether `now` is the key of the same comment as `before`, after an edit. */
-export const isRewritten = (before: string | null, now: string | null) =>
-  before !== null && now !== null && before !== now && keyedComment(before) === keyedComment(now);
+/** Whether `now` has a comment of `before` after an edit. Each is a `commentKey` or an `ownKey`. */
+export function isRewritten(before: string | null, now: string | null): boolean {
+  const known = new Map(before?.split(' ').map((key) => [keyedComment(key), key]));
+  return (now?.split(' ') ?? []).some((key) => (known.get(keyedComment(key)) ?? key) !== key);
+}
 
 export const stateOfThread = (thread: HostReviewThread, viewer: string): ThreadState => ({
   replies: byOthers(thread, viewer).map(commentKey),
