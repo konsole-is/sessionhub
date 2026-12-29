@@ -360,11 +360,11 @@ export function approvalCounts({
   head,
   hostData,
 }: Pick<ReviewRecord, 'head' | 'hostData'>): boolean {
-  const { sentReviews, reviewRequest, reviewRequired } = hostData;
+  const { sentReviews, reviewRequest, headNeedsApproval } = hostData;
   const last = sentReviews.findLast(({ state }) => state !== 'commented');
   if (last?.state !== 'approved' || (reviewRequest?.at ?? 0) > last.submittedAt) return false;
   // Some repositories want an approval of the last push, and keep showing the older one.
-  return !reviewRequired || last.commitOid === head;
+  return !headNeedsApproval || last.commitOid === head;
 }
 
 /** Whether an assessment that is due since `following.owedSince` can still arrive in time. */

@@ -19,6 +19,8 @@ export interface ReviewApproverDeps {
   log?: (line: string) => void;
 }
 
+const CHANGED = 'the review changed before the approval went out';
+
 /**
  * Approves a pull request for the owner when nothing holds the approval back, and resolves the
  * threads that the agent settled. It does so only in a review whose owner allowed it.
@@ -133,17 +135,6 @@ export class ReviewApprover {
     const { slug, number, head, baseRefName, following, hostData } = review;
     const { reason, at: assessedAt } = following.assessment!;
     const host = reviews.hostOf(review);
-    // The host refuses no approval because of the base branch, so this is the last thing to read.
-    const now = await host.pullRequestForReview(slug, number);
-    if (
-      now?.state !== 'open' ||
-      now.headRefOid !== head ||
-      now.baseRefName !== baseRefName ||
-      now.baseRefOid !== baseTip ||
-      // The owner can start to type during that read.
-      !this.isDue(sessionId)
-    )
-      return;
     const approval: Approval = {
       reviewId: null,
       head,
@@ -155,8 +146,23 @@ export class ReviewApprover {
       const current = store.review(sessionId)!.following;
       store.updateReview(sessionId, { following: { ...current, ...change(current) } });
     };
-    // Stored first, so that a daemon that stops here finds out later if the approval went out.
-    update(({ approvals }) => ({ approvals: [...approvals, approval] }));
+    let isStored = false;
+    const beforeWrite = async () => {
+      // The host refuses no approval because of the base branch, so this is the last thing to read.
+      const now = await host.pullRequestForReview(slug, number);
+      if (
+        now?.state !== 'open' ||
+        now.headRefOid !== head ||
+        now.baseRefName !== baseRefName ||
+        now.baseRefOid !== baseTip ||
+        // The owner can start to type during that read.
+        !this.isDue(sessionId)
+      )
+        throw new Error(CHANGED);
+      // Stored first, so that a daemon that stops here finds out later if the approval went out.
+      update(({ approvals }) => ({ approvals: [...approvals, approval] }));
+      isStored = true;
+    };
     try {
       const reviewId = await host.submitReview({
         slug,
@@ -166,6 +172,7 @@ export class ReviewApprover {
         body: '',
         threads: [],
         replies: [],
+        beforeWrite,
       });
       update(({ approvals }) => ({
         approvals: approvals.map((each) => (each.reviewId === null ? { ...each, reviewId } : each)),
@@ -190,6 +197,9 @@ export class ReviewApprover {
       });
     } catch (error) {
       const { message } = error as Error;
+      if (message === CHANGED) return;
+      // The host did not refuse the approval, because it did not get one.
+      if (!isStored) throw error;
       // The next read of the host finds out.
       if (message === MAY_HAVE_PUBLISHED_TEXT) throw error;
       const isPending = error instanceof RpcError && error.code === 'pending_review';
@@ -208,8 +218,10 @@ export class ReviewApprover {
       }));
       throw error;
     } finally {
-      reviews.countWrite(sessionId);
-      notifier.changed('reviews', sessionId);
+      if (isStored) {
+        reviews.countWrite(sessionId);
+        notifier.changed('reviews', sessionId);
+      }
     }
   }
 }

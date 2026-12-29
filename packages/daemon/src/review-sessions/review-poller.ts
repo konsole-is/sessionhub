@@ -296,7 +296,9 @@ export class ReviewPoller {
         sentReviews: listed,
         reviewRequest: detail.viewerReviewRequest ?? null,
         readyAt: detail.readyAt ?? null,
-        reviewRequired: detail.reviewDecision === 'review_required',
+        // Without an answer about the last push, a missing review can be the one of the owner.
+        headNeedsApproval:
+          detail.reviewDecision === 'review_required' && detail.lastPushApproval !== false,
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;

@@ -599,6 +599,11 @@ export interface PullRequestDetail {
   approvalIds?: string[];
   /** The approvals that the base branch requires, or null when the host does not say. */
   requiredApprovals: number | null;
+  /**
+   * Whether the base branch wants an approval of the last push, or null when the host does not
+   * say. Missing in older stored data.
+   */
+  lastPushApproval?: boolean | null;
   mergeable: 'clean' | 'conflicting' | 'unknown';
   /** The files with conflicts, or null when the host does not give them. */
   conflictFiles: string[] | null;
@@ -1398,8 +1403,8 @@ export interface ReviewHostData {
   reviewRequest?: { by: string | null; at: number } | null;
   /** When a draft last became ready for review, or null for never. */
   readyAt?: number | null;
-  /** True while the repository still requires a review. */
-  reviewRequired?: boolean;
+  /** True while an approval of an earlier commit does not count, because of the last push. */
+  headNeedsApproval?: boolean;
 }
 
 /** The overall comment of a review in progress, as the owner keeps it. */

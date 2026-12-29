@@ -95,6 +95,20 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     expect(approvals()).toEqual([world.env.repo.head, head]);
   });
 
+  it.each([
+    ['no longer counts when the host wants one of the last push', true, 'agent'],
+    ['still counts when only another reviewer is missing', false, 'approved'],
+    ['no longer counts when the host does not show its rules', null, 'agent'],
+  ])('of an earlier commit %s', async (_, lastPush, waitsOn) => {
+    await assess(approve);
+    await settle();
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    const rule = { requiredApprovingReviewCount: 2, requireLastPushApproval: lastPush };
+    const baseRef = { branchProtectionRule: lastPush === null ? null : rule, rules: { nodes: [] } };
+    await poll([], { headRefOid: head, reviewDecision: 'REVIEW_REQUIRED', baseRef });
+    expect((await view()).approval!.waitsOn).toBe(waitsOn);
+  });
+
   it('does not go out after a push that the agent did not see', async () => {
     const head = push({ 'added.txt': 'new\nmore\n' });
     answer([], { headRefOid: head });
@@ -130,6 +144,20 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     await poll([]);
     await settle();
     expect(approvals()).toHaveLength(1);
+  });
+
+  it('does not go out when the base branch changed while the host prepared it', async () => {
+    const { host } = world.env;
+    const send = host.submitReview.bind(host);
+    host.submitReview = (input) => {
+      const known = host.reviewable.get('acme/widgets#1')!;
+      host.reviewable.set('acme/widgets#1', { ...known, baseRefOid: 'd'.repeat(40) });
+      return send(input);
+    };
+    await assess(approve);
+    await settle();
+    expect(approvals()).toEqual([]);
+    expect(record().following).toMatchObject({ approvals: [], refused: null });
   });
 
   it('goes out when the base branch only got new commits of its own', async () => {
@@ -228,6 +256,19 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       await assess(approve);
       await settle();
       expect(approvals()).toEqual([]);
+    });
+
+    it('waits also when they start while the host prepares the approval', async () => {
+      const { host } = world.env;
+      const send = host.submitReview.bind(host);
+      host.submitReview = async (input) => {
+        await type(true);
+        return send(input);
+      };
+      await assess(approve);
+      await settle();
+      expect(approvals()).toEqual([]);
+      expect(record().following).toMatchObject({ approvals: [], refused: null });
     });
 
     it('waits no longer once the app stops to say so', async () => {
