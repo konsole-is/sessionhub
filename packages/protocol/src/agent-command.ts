@@ -1483,7 +1483,7 @@ function compoundCommands(command: string, shell: string) {
   return Array.from(shellCommands(command, shell, 'compound'), ({ parsed }) => parsed);
 }
 
-/** Lists nested profile commands without lookups. Undefined if a function cannot be resolved. */
+/** Lists nested profile commands without lookups. Undefined for eval or unresolved functions. */
 export function profileCommands(command: string) {
   const commands: { program: string; args: string[] }[] = [];
   const frame = (calls: ShellCall[], functions = new Map<string, ShellGroup | null>()) => ({
@@ -1520,6 +1520,7 @@ export function profileCommands(command: string) {
     const { profile } = agentCommand(parsed.command, null, parsed);
     if (!profile) continue;
     const { program, args } = profile;
+    if (program === 'eval') return;
     if (functions.size && !parsed.pipeline && (program === 'unset' || program === 'functions')) {
       const removal = functionRemoval(parsed.shell, [program, ...args], 0);
       for (const key of removal?.names ?? []) {

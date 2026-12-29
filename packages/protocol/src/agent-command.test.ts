@@ -65,6 +65,15 @@ it.each(['run() { run; }; run; codex', 'test -f flag && run() { claude; }; run; 
   },
 );
 
+it.each([
+  "eval 'claude; exec cat'",
+  'builtin eval "$profile"',
+  'sh -c \'eval "$profile"\'',
+  'run() { eval "$1"; }; run claude',
+])('leaves the recipient unknown when a profile executes eval in %s', (profile) => {
+  expect(profileCommands(profile)).toBeUndefined();
+});
+
 it('distinguishes a fallback from a quoted operator', () => {
   expect(bashCommands("one || two 'x || y'")).toEqual([
     { words: ['one'], separator: '||', redirects: [] },
