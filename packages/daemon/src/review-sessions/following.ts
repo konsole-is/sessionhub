@@ -474,15 +474,16 @@ export function saidReadyAt(
   now: number,
 ): number {
   const { author, hostData, hostThreads, following } = review;
-  const times = commentTimes(review);
-  const said = following.assessment?.authorDone
-    ? [
-        ...authorComments(review).map(({ id }) => times.get(id) ?? 0),
-        ...hostThreads
-          .flatMap(published)
-          .filter((comment) => comment.author.login === author)
-          .map(shownAt),
-      ]
+  const { assessment } = following;
+  const wrote = [
+    ...hostData.reviews.map((each) => ({ ...each, times: [each.submittedAt] })),
+    ...[...hostData.comments, ...hostThreads.flatMap(published)].map((each) => ({
+      ...each,
+      times: [shownAt(each), each.editedAt ?? 0],
+    })),
+  ].filter((each) => each.author.login === author);
+  const said = assessment?.authorDone
+    ? wrote.flatMap(({ times }) => times).filter((time) => time <= assessment.at)
     : [];
   const requested = awaitsRequest(review, now) ? null : requestedAt(review);
   return Math.max(requested ?? 0, hostData.readyAt ?? 0, ...said);

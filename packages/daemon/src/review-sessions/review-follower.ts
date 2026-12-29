@@ -52,7 +52,13 @@ import {
   unreadComments,
   type OwnerComment,
 } from './points.ts';
-import { heardAtReview, heardOf, reviewEvents, type FollowEvent } from './review-events.ts';
+import {
+  heardAtReview,
+  heardOf,
+  reviewEvents,
+  withSettledReplies,
+  type FollowEvent,
+} from './review-events.ts';
 import { pullRequestOf, type ReviewSessionService } from './review-session-service.ts';
 
 /** How long no other push must arrive before the agent hears of one. */
@@ -169,10 +175,15 @@ export class ReviewFollower {
 
   /** The review when a message about it is due now, or null. */
   private async withDueEvents(sessionId: string): Promise<ReviewRecord | null> {
-    const review = this.openReview(sessionId);
-    if (!review) return null;
-    if (!isFollowed(review)) return review.notifiedHead === review.head ? null : review;
-    const { following } = review;
+    const found = this.openReview(sessionId);
+    if (!found) return null;
+    if (!isFollowed(found)) return found.notifiedHead === found.head ? null : found;
+    const before = found.following.heard;
+    const heard = before && withSettledReplies(before, found);
+    if (JSON.stringify(heard?.own) !== JSON.stringify(before?.own))
+      this.update(sessionId, { heard });
+    const following = { ...found.following, heard };
+    const review = { ...found, following };
     const events = reviewEvents(following.heard, review);
     const now = Date.now();
     if (events.length === 0) {
@@ -182,12 +193,9 @@ export class ReviewFollower {
       // Such as a push that the author took back before the message went out.
       else if (owedSince !== null && following.askedAt === null)
         this.update(sessionId, { owedSince: null });
-      // What the owner did with a thread is no news, but the opposite is, and so is a later reply.
-      else if (
-        owedSince === null &&
-        JSON.stringify([heard.threads, heard.own]) !== JSON.stringify([now.threads, now.own])
-      )
-        this.update(sessionId, { heard: { ...heard, threads: now.threads, own: now.own } });
+      // The owner resolved or reopened a thread, so the opposite is news again.
+      else if (owedSince === null && JSON.stringify(heard.threads) !== JSON.stringify(now.threads))
+        this.update(sessionId, { heard: { ...heard, threads: now.threads } });
       return null;
     }
     // The events of the time that the agent works on an answer go out together after it.

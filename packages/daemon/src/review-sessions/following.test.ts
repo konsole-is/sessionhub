@@ -336,11 +336,17 @@ describe('a concern that the agent assessed', () => {
       return review([resolved], { ...waits, heard }, marked, host);
     };
     expect(groups(asks)).toEqual(both);
-    const wrote = (at: number) =>
-      review([resolved], { ...waits, assessment: said('wait', { authorDone: true }) }, marked, {
-        comments: [comment('mona', at)],
-      });
-    expect(groups(wrote)).toEqual(both);
+    const assessment = said('wait', { authorDone: true, at: 40 });
+    const wrote = (each: HostComment) =>
+      review([resolved], { ...waits, assessment }, marked, { comments: [each] });
+    expect(groups((at) => wrote(comment('mona', at)))).toEqual(both);
+    expect(groups((editedAt) => wrote(comment('mona', 2, { editedAt })))).toEqual(both);
+    // The agent did not see it yet.
+    expect(concern(wrote(comment('mona', 50)))?.group).toBe('waiting');
+    const other = (editedAt: number) => thread([comment('mona', 2, { editedAt })], { id: 'T2' });
+    expect(
+      groups((editedAt) => review([resolved, other(editedAt)], { ...waits, assessment }, marked)),
+    ).toEqual(both);
   });
 
   it('goes by the later one of the agent and the owner', () => {

@@ -1276,6 +1276,28 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(sends()).toHaveLength(count);
     });
 
+    it('tells nothing of an older reply either when the concern opens while the agent works', async () => {
+      const second = comment('q2', 'owner', 'Rename it.');
+      const both = [thread('T_1', [asked()]), thread('T_2', [second])];
+      await poll(both);
+      both[1] = thread('T_2', [second, comment('a2', world.author, 'Renamed.')]);
+      await poll(both);
+      const count = sends().length;
+      const { client } = world.env;
+      const sessionId = world.session.id;
+      const target = { kind: 'thread', threadId: 'T_1' } as const;
+      await client.request('reviews.reply', { sessionId, target, body: 'Fine.', settle: true });
+      const posted = record().hostThreads[0]!.comments[1]!;
+      both[0] = thread('T_1', [asked(), comment(posted.id, 'owner', 'Fine.')]);
+      await poll(both);
+      await client.request('reviews.settle', { sessionId, id: 'T_1', settled: false });
+      await poll(both);
+      expect(await assess({ concerns: [decide('T_2')] })).toBe('Recorded the assessment.');
+      await poll(both);
+      expect(count).toBe(1);
+      expect(sends()).toHaveLength(count);
+    });
+
     it('does not come for a reply that asks for more, also in a resolved thread', async () => {
       const [q, a] = [asked(), comment('a', world.author, 'Done.')];
       await poll([thread('T_1', [q])]);

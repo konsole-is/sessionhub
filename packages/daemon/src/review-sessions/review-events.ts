@@ -135,6 +135,25 @@ export function heardAtReview(review: ReviewRecord): Heard {
   };
 }
 
+/** The ids of the concerns that the owner settled. */
+const settledByYou = (review: ReviewRecord) =>
+  new Set(concernsOf(review).flatMap(({ id, settledBy }) => (settledBy === 'you' ? id : [])));
+
+/**
+ * `before` with each comment that the owner added to a concern that they settled. It is no news,
+ * also not after they open the concern again.
+ */
+export function withSettledReplies(before: Heard, review: ReviewRecord): Heard {
+  const now = ownInConcerns(review);
+  const own = { ...before.own };
+  for (const id of settledByYou(review)) {
+    const added = new Set(addedIn(own[id] ?? null, now[id] ?? null));
+    const keys = (now[id]?.split(' ') ?? []).filter((key) => added.has(keyedComment(key)));
+    if (keys.length > 0) own[id] = [...(own[id]?.split(' ') ?? []), ...keys].join(' ');
+  }
+  return { ...before, own };
+}
+
 /**
  * What changed for the agent since it heard `before`. Null in place of `before` starts to follow
  * the pull request: the events are the ones since the owner's last review, and each comment of the
@@ -190,9 +209,7 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
       return { id, lost: hasLost(known, now.comments) };
     }),
   ];
-  const settled = new Set(
-    concernsOf(review).flatMap(({ id, settledBy }) => (settledBy === 'you' ? id : [])),
-  );
+  const settled = settledByYou(review);
   const openings = [
     ...concernThreads(review).map((thread) => ({ id: thread.id, first: published(thread)[0]?.id })),
     ...openPoints(review).map(({ id, commentId }) => ({ id, first: commentId })),
