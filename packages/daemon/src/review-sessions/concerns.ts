@@ -299,8 +299,11 @@ export function concernsOf(
         : found
           ? !unchanged || found.code !== following.code || isRewritten(found.own, subject.own)
           : state.replies.length > 0 || state.resolved || following.code !== following.reviewedCode;
-    const wasAnswered = newer?.answered && newer.own === subject.own;
-    const isDone = newer !== undefined && (done || wasAnswered || subject.isAnswered(newer, mark));
+    const wasAnswered =
+      newer !== undefined &&
+      newer.answered !== false &&
+      ((newer.answered && newer.own === subject.own) || subject.isAnswered(newer, mark));
+    const isDone = newer !== undefined && (done || wasAnswered);
     const assessed = newer ? assessedGroup(newer, isDone) : 'waiting';
     const isHeld =
       newer?.decision === 'ask_owner' &&

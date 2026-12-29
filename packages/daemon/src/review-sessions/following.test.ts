@@ -296,6 +296,21 @@ describe('a concern that the agent assessed', () => {
     });
   });
 
+  it('does not count that resolve while the agent checks why the thread is open again', () => {
+    const comments = [asked, answer, comment('owner', 20)];
+    const resolved = thread(comments, { resolved: true, resolvedBy: 'mona' });
+    const own = { own: 'owner-1@ owner-20@' };
+    const waits = decided(resolved, 'waiting', { ...own, answered: false });
+    expect(concern(review([thread(comments)], { ...due, ...waits }))).toEqual({
+      id: 'T1',
+      kind: 'thread',
+      group: 'waiting',
+      checking: true,
+    });
+    const edited = [asked, answer, comment('owner', 20, { editedAt: 30 })];
+    expect(concern(review([thread(edited)], { ...due, ...waits }))?.group).toBe('waiting');
+  });
+
   it('goes by the later one of the agent and the owner', () => {
     const marked = { concernMarks: { T1: { ...markOf(answered, 'owner', 'waiting'), at: 5 } } };
     const question = decided(answered, 'ask_owner', { authorAsks: true });
