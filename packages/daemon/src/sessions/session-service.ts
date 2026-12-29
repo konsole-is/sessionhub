@@ -3166,10 +3166,13 @@ export class SessionService {
     const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
     if (antigravityProcesses(fresh, pid)?.length) return fresh;
     if (missingStart(snapshot)) return [];
-    const starts = new Map(rows.map((row) => [row.pid, row.started]));
     for (const row of fresh) {
-      if (row.ppid === interactive && (!row.started || starts.get(row.pid) !== row.started))
-        return [];
+      if (row.ppid !== interactive || row.zombie) continue;
+      const original = rows.find((before) => before.pid === row.pid);
+      if (!original || !row.started) return [];
+      const before = foregroundJob(rows, original);
+      const after = foregroundJob(fresh, row);
+      if (before.members.size !== after.members.size || replacedClient(before, after)) return [];
     }
     return fresh;
   }
