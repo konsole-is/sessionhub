@@ -1346,6 +1346,8 @@ export interface ReviewConcern {
   suggestedReply?: string;
   /** Who settled it, for a settled concern. */
   settledBy?: 'you' | 'agent';
+  /** The owner has to decide on it once the author is done. An older daemon leaves it out. */
+  held?: true;
 }
 
 /** The commit of a fix, or its lines on the new side of the diff at the pinned head. */

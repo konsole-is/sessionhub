@@ -11,7 +11,7 @@ import { Answer } from './Answer.tsx';
 import { releaseConcern } from './concernFilter.ts';
 import { NewMark } from './NewMark.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
-import { commentOf, groupName, isReviewId, noteOfPoint } from './review.ts';
+import { commentOf, groupName, isReviewId, noteOfPoint, waitOf } from './review.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import type { Rows } from './rows.ts';
 import styles from './Concerns.module.css';
@@ -111,7 +111,7 @@ export function PointCard({
   const from = isReviewId(view, point.commentId)
     ? 'From your overall comment'
     : 'From your comment';
-  const note = noteOfPoint(view, point, concern.checking ? agent : undefined);
+  const note = noteOfPoint(view, point, waitOf(view, concern, agent));
   const run = (send: () => Promise<unknown>) => {
     if (action.busy) return;
     void action.run(send).then((done) => {

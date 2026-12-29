@@ -211,7 +211,7 @@ const finding = {
     .boolean()
     .default(false)
     .describe(
-      'True when the author waits for an answer of the owner here: a question, a disagreement, or a wish to do it later. The owner then hears of it at once.',
+      'True when the author waits for an answer of the owner here: a question, a disagreement, or a wish to do it later. The owner then hears of it at once. Without it, they hear of ask_owner once the author answered or resolved the concern, or is done with the whole pull request.',
     ),
   fix: z
     .object({
