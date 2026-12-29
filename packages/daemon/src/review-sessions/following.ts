@@ -33,7 +33,7 @@ export interface Heard {
   review: string | null;
   /** The threads of the owner that someone answered or resolved, by id. */
   threads: Record<string, ThreadState>;
-  /** The key of the newest comment of the owner in each concern, by the id of the concern. */
+  /** The key of what the owner wrote in each concern, by the id of the concern. */
   own: Record<string, string>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
   comments: string[];
@@ -67,7 +67,7 @@ export interface ConcernAssessment extends ThreadState {
   suggestedReply?: string;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
-  /** The key of the newest comment of the owner that the agent knew. */
+  /** The key of what the owner wrote in it, as the agent knew it. */
   own: string | null;
   /** `Following.code` then. */
   code: string;
