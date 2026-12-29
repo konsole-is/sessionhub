@@ -101,6 +101,7 @@ export function OverallPage() {
   const proposal = discussed ? undefined : suggested?.at;
   const shown = overall ?? suggested;
   if (editing && !shown && !edited) setEditing(null);
+  const isSuggestion = editing?.proposal !== undefined || !!discussed;
   const isNew = !editing && (typed !== null || !shown);
   const waits = editing?.proposal !== undefined && !!view.proposedReview;
   const newer = view.overall === undefined || !(kept || typed) ? null : view.proposedReview;
@@ -195,9 +196,14 @@ export function OverallPage() {
               <EditField
                 label="Overall comment"
                 value={kept?.body ?? (waits ? editing.body : '')}
-                saveLabel={editing.proposal === undefined && !discussed ? 'Save' : 'Add to review'}
+                saveLabel={isSuggestion ? 'Add to review' : 'Save'}
                 onDirty={setEdited}
                 onSave={(body, replaces) => save(body, replaces, editing)}
+                onKeep={
+                  isSuggestion && view.savesSuggestions
+                    ? (body, replaces) => save(body, replaces, editing, true)
+                    : undefined
+                }
                 onClose={() => setEditing(null)}
               />
             ) : (
