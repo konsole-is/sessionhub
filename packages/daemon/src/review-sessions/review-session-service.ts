@@ -66,7 +66,7 @@ import { afterSubmit, approvalWait, permissionOf, type Moment } from './approval
 import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
 import { withMatches } from './assessed-points.ts';
 import { concernsOf, isConcern, markOf, markOfPoint, type ConcernMark } from './concerns.ts';
-import { isFollowed, NOT_FOLLOWED, stateOfThread, type Point } from './following.ts';
+import { afterReview, isFollowed, NOT_FOLLOWED, stateOfThread, type Point } from './following.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import {
   openPoints,
@@ -1648,10 +1648,10 @@ export class ReviewSessionService {
       reviewedBase: review.base,
       coveredReview: reviewId,
       following: {
-        ...following,
-        reviewedCode: following.code,
-        reviewedBaseRef: review.baseRefName,
-        assessment: null,
+        ...afterReview(following, {
+          reviewedCode: following.code,
+          reviewedBaseRef: review.baseRefName,
+        }),
         permission: afterSubmit(following.permission, approveWhenSettled),
       },
       pendingReview: false,
