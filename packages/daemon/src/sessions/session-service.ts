@@ -44,7 +44,7 @@ import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
 import { geminiSettings } from '../agents/gemini-status.ts';
-import { isGeminiCheck } from '../agents/gemini-process.ts';
+import { isGeminiCheck, isProfileCheck } from '../agents/gemini-process.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
@@ -287,7 +287,7 @@ function otherProfileCommand(
   command: string,
   names: (string | null | undefined)[],
   agents: string[],
-  changedGroup = false,
+  { pid, changedGroup = false }: { pid?: number; changedGroup?: boolean } = {},
 ) {
   const commands = profileCommands(command);
   if (commands.length < 2) return changedGroup;
@@ -310,11 +310,16 @@ function otherProfileCommand(
     const line = words.map(shellQuote).join(' ');
     if (codexCommand(line).matches) return ['codex'];
     if (claudeCommand(line).matches) return ['claude'];
+    if (executable === 'command') {
+      if (option === '-v' || option === '-V') return [];
+      return [
+        programName(words.slice(index + 1).find((word) => !word.startsWith('-')) ?? executable),
+      ];
+    }
     return [executable];
   });
   const setup = [
     'cd',
-    'command',
     'true',
     'false',
     'test',
@@ -335,6 +340,7 @@ function otherProfileCommand(
   const target = targets[0];
   const live = names.flatMap((name) => (name ? [programName(name)] : []));
   if (changedGroup && (targets.length !== 1 || !target || !live.includes(target))) return true;
+  if (target && checks.has(target) && pid && isProfileCheck(pid)) return true;
   if (live.some((name) => target !== name && targets.includes(name))) return true;
   if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
   if (live.some((name) => programs.includes(name) || checks.has(name))) return true;
@@ -2720,7 +2726,7 @@ export class SessionService {
       if (!agy && group && launch.group === undefined) {
         if (group === this.host.pid(terminalId)) {
           if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
-        } else if (!otherProfileCommand(launch.command, [foreground], agents)) {
+        } else if (!otherProfileCommand(launch.command, [foreground], agents, { pid: group })) {
           if (!launch.job && !this.stopping) {
             // On macOS ps can take its snapshot after an exit key changes the client.
             const keys = [data];
@@ -2737,7 +2743,9 @@ export class SessionService {
                   scanned?.blocked == null ||
                   (scanned.group !== undefined &&
                     scanned.group !== group &&
-                    otherProfileCommand(launch.command, [foreground], agents, true)) ||
+                    otherProfileCommand(launch.command, [foreground], agents, {
+                      changedGroup: true,
+                    })) ||
                   launch.clientChanged ||
                   (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                   !this.agentRunning(session.id) ||
@@ -3094,7 +3102,7 @@ export class SessionService {
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
-        const other = otherProfileCommand(launch.command, names, agents);
+        const other = otherProfileCommand(launch.command, names, agents, { pid: job.pid });
         if (setup || starting || (other ?? forPrompt)) {
           check.blocked = true;
           continue;
@@ -3171,15 +3179,15 @@ export class SessionService {
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = !native && this.launches.has(id);
     const canWrite = async () => {
-      if (checkJob) {
-        await this.waitForGeminiScans(sessionId);
-        if (this.stopping || this.closing.has(sessionId)) return false;
-        const jobs = await this.scanGeminiJobs([id], !!prompt);
-        const job = jobs.get(id);
-        if (job?.blocked !== false) return false;
-        scannedGroup = job.group;
-      }
-      return this.stillRuns(sessionId, id);
+      if (!checkJob) return this.stillRuns(sessionId, id);
+      await this.waitForGeminiScans(sessionId);
+      if (!(await this.stillRuns(sessionId, id)) || this.stopping || this.closing.has(sessionId))
+        return false;
+      const jobs = await this.scanGeminiJobs([id], !!prompt);
+      const job = jobs.get(id);
+      if (job?.blocked !== false) return false;
+      scannedGroup = job.group;
+      return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
     };
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
     // submit it. A separate write a moment later is a key press. A message waits for the one

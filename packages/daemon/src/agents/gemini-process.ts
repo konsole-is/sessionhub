@@ -16,6 +16,16 @@ function processArgs(pid: number) {
   if (argv.pop() === '') return argv;
 }
 
+/** True for a live --version or --help check. False if the arguments are unreadable. */
+export function isProfileCheck(pid: number): boolean {
+  try {
+    const option = processArgs(pid)?.at(-1);
+    return option === '--version' || option === '--help';
+  } catch {
+    return false;
+  }
+}
+
 /** Unreadable arguments cannot rule out a client that leaves work on the server. */
 export function isGeminiCheck(pid: number): boolean {
   try {

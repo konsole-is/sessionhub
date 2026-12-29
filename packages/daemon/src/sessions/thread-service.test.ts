@@ -647,26 +647,35 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['before text', 'before Enter'])(
-    'refuses a replacement during the final foreground refresh %s',
-    async (when) => {
-      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
-      reopen('A');
-      runWrapper('A', 'aider');
-      sessionService.launchOf('A')!.command = "sh -c 'aider; exec cat'";
-      const rows = await readProcesses();
-      rows[1]!.name = 'sh';
-      readProcesses.mockResolvedValue(rows);
-      readProcesses.mockClear();
-      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('sh');
-      vi.spyOn(host, 'refreshForeground').mockImplementation(async () => {
-        if (readProcesses.mock.calls.length === (when === 'before text' ? 1 : 2))
-          foreground.mockReturnValue('cat');
-      });
-      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
-      expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private text']]);
-    },
-  );
+  it.each([
+    ['before text', 'exec'],
+    ['before Enter', 'exec'],
+    ['before text', 'child'],
+    ['before Enter', 'child'],
+  ])('refuses a replacement during the final foreground refresh %s (%s)', async (when, kind) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command =
+      kind === 'exec' ? "sh -c 'aider; exec cat'" : "sh -c 'aider; cat; echo done'";
+    const rows = await readProcesses();
+    rows[1]!.name = 'sh';
+    readProcesses.mockResolvedValue(rows);
+    const foreground = vi.spyOn(host, 'foreground').mockReturnValue('sh');
+    let refreshes = 0;
+    vi.spyOn(host, 'refreshForeground').mockImplementation(async () => {
+      if (++refreshes !== (when === 'before text' ? 2 : 3)) return;
+      if (kind === 'exec') foreground.mockReturnValue('cat');
+      else
+        readProcesses.mockResolvedValue([
+          rows[0]!,
+          rows[1]!,
+          { ...rows[2]!, pid: 22, name: 'cat' },
+        ]);
+    });
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private text']]);
+  });
 
   it('lets a custom agent receive prompts after shell setup', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -1243,6 +1252,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['aider && codex', 'codex', true],
     ['aider || codex', 'codex', true],
     ['aider; env bash -i', 'bash', false],
+    ['command aider; bash -i', 'bash', false],
     ['aider; "$SHELL" -i', 'bash', false],
     ["aider; sh -c 'exec tee output.log'", 'tee', false],
     ['claude --profile first; claude --profile second', 'claude', false],
@@ -1269,6 +1279,35 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       ]);
       expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
       expect(host.written).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'does not pin a version check with the same name as the client',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = 'aider --version && aider';
+      const script = join(mkdtempSync(join(tmpdir(), 'probe-')), 'aider');
+      writeFileSync(script, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
+      const child = spawn(script, ['--version']);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        readProcesses.mockResolvedValueOnce([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+          { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'aider' },
+        ]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+      host.group = 20;
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
     },
   );
 
