@@ -100,7 +100,7 @@ export class CiSender {
   private readonly sending = new Set<string>();
   private readonly queued = new Set<string>();
   /** The keys of the pull requests whose news is on its way to the agent. */
-  private readonly telling = new Set<string>();
+  private readonly telling = new Map<string, string>();
 
   constructor(options: CiSenderOptions) {
     this.options = options;
@@ -239,7 +239,10 @@ export class CiSender {
     const due = reviews.pullRequestNews().filter((entry) => {
       const delivery = this.newsDelivery(entry);
       if (delivery === 'drop') reviews.markTold(entry);
-      return delivery === 'send' && !this.telling.has(entry.key);
+      const owner = this.telling.get(entry.key);
+      // Adding the PR in another session only wakes the new owner's queue.
+      if (owner && owner !== entry.sessionId) sessions.geminiMessages.wake(owner);
+      return delivery === 'send' && !owner;
     });
     if (due.length === 0) return;
     await sessions.refreshAgents();
@@ -273,7 +276,7 @@ export class CiSender {
         );
       };
       if (!ready()) continue;
-      for (const { key } of all) this.telling.add(key);
+      for (const { key } of all) this.telling.set(key, sessionId);
       sessions
         .deliverToAgent(sessionId, text, {
           label: { from: 'sessionhub', purpose: NEWS_PURPOSE },
