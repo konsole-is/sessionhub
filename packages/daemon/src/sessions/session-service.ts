@@ -304,6 +304,7 @@ function otherProfileCommand(
   return names.some((program) => {
     if (!program) return false;
     const name = programName(program);
+    if (agents.includes(name) && !agents.includes(target ?? '')) return false;
     return target !== name && programs.includes(name);
   });
 }
@@ -347,8 +348,9 @@ function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
     if (after) {
       if (before.started !== after.started || before.name !== after.name) return true;
     } else {
+      const parent = previous.members.get(before.ppid);
       if (
-        (before.ppid === previous.pid && runsScript(previous.members.get(previous.pid)!)) ||
+        (parent && before.name !== 'git' && runsScript(parent)) ||
         before.name === 'claude' ||
         before.name === 'codex'
       )
@@ -520,6 +522,7 @@ export class SessionService {
       stateFile?: string | undefined;
       job?: ForegroundJob;
       clientChanged?: boolean;
+      firstKeys?: string[];
     }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -2636,6 +2639,10 @@ export class SessionService {
       return;
     }
     const launch = this.launches.get(terminalId);
+    if (launch?.firstKeys) {
+      launch.firstKeys.push(data);
+      return;
+    }
     if (
       launch &&
       session &&
@@ -2655,10 +2662,22 @@ export class SessionService {
           !otherProfileCommand(launch.command, [foreground], [session.agent, 'claude', 'codex'])
         ) {
           launch.group = group;
-          if (!launch.job && !this.stopping)
-            void this.scanGeminiJobs([terminalId]).catch(() => {
-              launch.clientChanged = true;
-            });
+          if (!launch.job && !this.stopping) {
+            // On macOS ps can take its snapshot after an exit key changes the client.
+            const keys = [data];
+            launch.firstKeys = keys;
+            void this.scanGeminiJobs([terminalId])
+              .catch(() => {
+                launch.clientChanged = true;
+              })
+              .then(() => {
+                delete launch.firstKeys;
+                if (this.launches.get(terminalId) !== launch || this.stopping) return;
+                for (const key of keys) this.ownerTypes(terminalId, key);
+              })
+              .catch(() => process.stderr.write('Could not write keys to the agent terminal.\n'));
+            return;
+          }
         }
       }
     }

@@ -860,7 +860,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['python3', 'node'])(
+  it.each(['python3', 'node', 'sh'])(
     'refuses input after the custom client exits back to its wrapper (%s)',
     async (program) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
@@ -873,7 +873,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       sessionService.launchOf('A')!.command = program + ' run';
       const rows = await readProcesses();
       rows[1]!.name = program;
-      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+      if (program === 'sh') {
+        rows[2]!.ppid = 22;
+        rows.splice(2, 0, { ...rows[1]!, pid: 22, ppid: 20 });
+      }
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, -1));
       expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
       expect(host.written).toEqual([['term-A', 'Private text']]);
     },
@@ -941,6 +945,44 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('keeps a Node client available after a Git helper exits', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'git');
+    sessionService.launchOf('A')!.command = 'node agent.js';
+    const rows = await readProcesses();
+    rows[1]!.name = 'node';
+    readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+    await sessionService.refreshAutoFixTargets(['A']);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it('captures a delayed process list before an exit key changes the client', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const next = [rows[0]!, { ...rows[1]!, name: 'cat' }];
+    readProcesses
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return host.written.length ? next : rows;
+      })
+      .mockResolvedValue(next);
+    sessionService.ownerTypes('term-A', '/quit\r');
+    sessionService.ownerTypes('term-A', 'x');
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([
+      ['term-A', '/quit\r'],
+      ['term-A', 'x'],
+    ]);
+  });
+
   it('sees a client leave its wrapper on the first manual exit key', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -979,11 +1021,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('allows the agent to start after a message from the shell', async () => {
+  it.each([
+    'echo ready; codex',
+    'command -v agy >/dev/null && codex',
+    'false && agy --server; codex',
+  ])('allows the agent to start after shell setup (%s)', async (command) => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
     runWrapper('A', 'codex');
-    sessionService.launchOf('A')!.command = 'echo ready; codex';
+    sessionService.launchOf('A')!.command = command;
     const rows = await readProcesses();
     readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
     expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
