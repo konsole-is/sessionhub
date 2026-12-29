@@ -244,11 +244,13 @@ When `git worktree add` checks out a new worktree, the `post-checkout` script wr
 
 Each worktree gets the first state that applies:
 
-1. In use: a process works in it (from `/proc` on Linux, from the memory of each process on Windows, or from `lsof`), or git locked it. A Gemini session keeps the worktree in use if its working folder or a declared folder is in it, even after the client detaches. Antigravity tasks can keep running on the server.
+1. In use: a process works in it (from `/proc` on Linux, from the memory of each process on Windows, or from `lsof`), or git locked it. A Gemini session also keeps the worktree in use if its working folder or a declared folder is inside it. The exception for archived sessions is below.
 2. Unsaved work: it has uncommitted files, or commits that no remote branch holds and that are not the last commit of its pull request.
 3. Pull request open: its pull request is open or a draft.
 4. Safe to remove: its pull request is merged or closed.
 5. No pull request.
+
+Another client can resume an archived Gemini conversation after Stop. For each archived session, the list requires fresh confirmation that the original conversation is idle with no tasks, queued input or pending approval. Manual removal and automatic cleanup repeat this check just before deletion, even when a parent archives later. A temporary client reads the status line without sending input or interrupting work. If the server is offline or the result is uncertain, the checkout stays.
 
 The pull request of a worktree is a pull request of the session whose head branch has the worktree's branch name and whose last commit is in the worktree's history. An open one wins over a merged one. When the session has none, the daemon asks GitHub for the pull requests of the branch, at most once per idle interval of the GitHub configuration, and adds the match to the session as a pull request artifact.
 

@@ -34,7 +34,7 @@ function status(patch: Partial<PullRequestStatus>): PullRequestStatus {
  */
 function setup(
   options: {
-    isGemini?: (session: ReturnType<typeof sessionRecord>) => boolean;
+    geminiUsesFolder?: (folder: string) => Promise<boolean>;
     graphql?: (query: string) => Promise<unknown>;
     folders?: (worktree: string) => string[];
   } = {},
@@ -58,7 +58,7 @@ function setup(
     config: () => config,
     hosts: new HostRegistry([new GithubHost(graphql)]),
     env: process.env,
-    isGemini: options.isGemini ?? (() => false),
+    geminiUsesFolder: options.geminiUsesFolder ?? (async () => false),
     pollPullRequests,
     dropDone,
     processFolders: async () => options.folders?.(worktree) ?? [],
@@ -383,17 +383,16 @@ describe('WorktreeService.list', () => {
 
 describe('WorktreeService.remove', () => {
   it('rechecks Gemini sessions that claim a folder during the final pull request lookup', async () => {
-    const { worktree, dir, store, service, session, trackPr, pushCommit } = setup({
-      isGemini: (session) => session.id === 'other',
+    let claimed: string | undefined;
+    const { worktree, service, session, trackPr, pushCommit } = setup({
+      geminiUsesFolder: async (folder) => folder === claimed,
     });
     const head = pushCommit();
     trackPr({ state: 'merged', headRefOid: head });
-    store.insertSession(sessionRecord({ id: 'other', cwd: dir, needsReopen: true }));
     const git = gitCommands.git;
     let lookups = 0;
     const lookup = vi.spyOn(gitCommands, 'git').mockImplementation((cwd, args, ...rest) => {
-      if (args[0] === 'merge-base' && ++lookups === 2)
-        store.updateSession('other', { workspaces: [worktree] });
+      if (args[0] === 'merge-base' && ++lookups === 2) claimed = worktree;
       return git(cwd, args, ...rest);
     });
     try {

@@ -28,6 +28,8 @@ export interface SpawnOptions {
   id: string;
   shell: string;
   args: string[];
+  /** commandFor already quoted the arguments for cmd.exe. */
+  windowsVerbatimArguments?: boolean;
   cwd: string;
   env: Record<string, string>;
   family?: ProcessFamily;
@@ -132,7 +134,8 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       shell = join(dirname(findPackageJSON('.', import.meta.url)!), 'out', 'session-reaper');
       accessSync(shell, constants.X_OK);
     }
-    const child = pty.spawn(shell, args, {
+    const argv = windows && options.windowsVerbatimArguments ? args.join(' ') : args;
+    const child = pty.spawn(shell, argv, {
       name: 'xterm-256color',
       cols: options.cols ?? 120,
       rows: options.rows ?? 32,

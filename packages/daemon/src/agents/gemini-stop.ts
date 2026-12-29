@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempDisposableSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { z } from 'zod';
+import { readRegularFile } from '../fs/regular-file.ts';
 import { commandFor, run } from '../processes/command.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { childEnv } from '../sessions/child-process.ts';
+import { geminiCommand } from './gemini-command.ts';
 
 interface StopOptions {
   cwd: string;
@@ -25,6 +31,115 @@ export function geminiIdle(state: Conversation | undefined, conversationId: stri
     state.taskCount === 0 &&
     !state.toolConfirmationPending
   );
+}
+
+interface ArchivedConversation {
+  cwd: string;
+  conversationId: string;
+  transcriptPath: string | null;
+}
+
+// Antigravity omits zero counts and a false confirmation flag.
+const idleStatus = z.object({
+  conversation_id: z.string(),
+  session_id: z.string().optional(),
+  transcript_path: z.string().optional(),
+  agent_state: z.literal('idle'),
+  task_count: z.literal(0).optional(),
+  pending_input_count: z.literal(0).optional(),
+  tool_confirmation_pending: z.literal(false).optional(),
+  subagents: z.array(z.object({ status: z.literal('completed') })).optional(),
+});
+
+function idleReports(file: string, { conversationId, transcriptPath }: ArchivedConversation) {
+  const data = readRegularFile(file, 256 * 1024);
+  if (!data) return;
+  const text = data.bytes.toString('utf8');
+  if (data.truncated || !text.endsWith('\0')) return false;
+  let confirmed = false;
+  for (const raw of text.slice(0, -1).split('\0')) {
+    const report = JSON.parse(raw);
+    if (!confirmed && report.conversation_id === '' && report.agent_state === 'initializing')
+      continue;
+    const status = idleStatus.parse(report);
+    if (
+      status.conversation_id !== conversationId ||
+      (status.session_id !== undefined && status.session_id !== conversationId) ||
+      (transcriptPath && status.transcript_path !== transcriptPath)
+    )
+      return false;
+    confirmed = true;
+  }
+  return confirmed || undefined;
+}
+
+function statusSettings(file: string) {
+  // Keep every status change until all the clients have reported. A later idle
+  // report must not hide a different conversation or work that just resumed.
+  const append =
+    "const fs=require('node:fs');fs.appendFileSync(process.argv[1],fs.readFileSync(0,'utf8')+'\\0')";
+  const command = geminiCommand(
+    {
+      command: process.execPath,
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      args: ['-e', append, file],
+    },
+    process.platform,
+  );
+  return JSON.stringify({ statusLine: { type: 'command', enabled: true, command } });
+}
+
+/**
+ * Check every archived conversation on the local server without sending input.
+ * The temporary clients never claim a session. Any uncertain result keeps the checkout.
+ */
+export async function archivedGeminiIdle(
+  conversations: ArchivedConversation[],
+  environment: NodeJS.ProcessEnv,
+  timeoutMs = 5000,
+): Promise<boolean> {
+  const first = conversations[0];
+  if (!first) return false;
+  const local = () => geminiServerRunning(environment, first.cwd, timeoutMs);
+  if (!(await local())) return false;
+  const env = childEnv(environment);
+  const client = new TerminalHost();
+  try {
+    using dir = mkdtempDisposableSync(join(tmpdir(), 'sessionhub-agy-'));
+    const checks: { id: string; idle: () => boolean | undefined }[] = [];
+    try {
+      for (const conversation of conversations) {
+        const { cwd, conversationId } = conversation;
+        if (!/^\w[\w-]*$/.test(conversationId)) return false;
+        const id = randomUUID();
+        const file = join(dir.path, id);
+        const args = [
+          '--server',
+          '--conversation',
+          conversationId,
+          '--settings',
+          statusSettings(file),
+        ];
+        const start = commandFor('agy', args, { env, cwd });
+        client.spawn({ id, shell: start.command, args: start.args, env, cwd, ...start.options });
+        checks.push({ id, idle: () => idleReports(file, conversation) });
+      }
+      const deadline = performance.now() + timeoutMs;
+      for (;;) {
+        const results = checks.map(({ id, idle }) => client.isAlive(id) && idle());
+        if (results.includes(false) || performance.now() >= deadline) return false;
+        if (results.every(Boolean)) break;
+        await sleep(50);
+      }
+      if (!(await local()) || checks.some(({ id }) => !client.isAlive(id))) return false;
+    } finally {
+      for (const { id } of checks) client.kill(id);
+      await Promise.all(checks.map(({ id }) => client.waitForExit(id, 1000)));
+    }
+    return checks.every(({ id, idle }) => !client.isAlive(id) && idle());
+  } catch {
+    return false;
+  }
 }
 
 export async function geminiServerRunning(

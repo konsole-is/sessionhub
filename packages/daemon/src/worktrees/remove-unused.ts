@@ -10,6 +10,7 @@ import { isWithin, realPathOrSame } from '../fs/folders.ts';
  * Removes the worktree and branch only at the base commit on the original branch, with
  * no upstream, local edits, checked-out submodules or other sessions using it.
  * Cancelled launches keep the checkout for explicit cleanup.
+ * The caller can veto removal after the Git checks if a session resumed work.
  * Never forces removal. 'kept' retains the checkout. It returns 'branch-kept'
  * when git removed the folder but not the branch, and 'holds-worktree', with nothing
  * changed, when the folder contains another checkout.
@@ -18,6 +19,7 @@ export async function removeUnusedWorktree(
   created: CreatedWorktree,
   inUseByOtherSession: boolean,
   cancelled = false,
+  mayRemove?: () => Promise<boolean>,
 ): Promise<'removed' | 'kept' | 'branch-kept' | 'holds-worktree'> {
   if (cancelled || inUseByOtherSession) return 'kept';
   // A filter program of the repository's configuration would run in the daemon when git
@@ -35,6 +37,7 @@ export async function removeUnusedWorktree(
   const nested = await holdsWorktree(created.path, env);
   if (nested === null) return 'kept';
   if (nested) return 'holds-worktree';
+  if (mayRemove && !(await mayRemove())) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
   return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))
     ? 'removed'
