@@ -1080,11 +1080,15 @@ export class ReviewSessionService {
         const since = point.since.filter((each) => each.kind === 'commit' || each.id !== commentId);
         if (commentId === undefined || since.length === point.since.length)
           throw new RpcError(`the comment ${commentId} is not matched to ${id}`, 'invalid');
-        // The agent decided with the wrong comment in mind.
+        // The agent and the owner decided with the wrong comment in mind.
         const { [id]: _, ...concerns } = following.concerns;
+        const { [id]: mark, ...others } = review.concernMarks;
         const unmatched = [...point.unmatched, commentId];
         const next = withPoint(following, { ...point, since, unmatched, changedAt });
-        this.store.updateReview(sessionId, { following: { ...next, concerns } });
+        this.store.updateReview(sessionId, {
+          following: { ...next, concerns },
+          ...(mark?.group === 'settled' ? { concernMarks: others } : {}),
+        });
       } else {
         const removed = action === 'remove';
         const next = { ...point, removed, changedAt: removed ? point.changedAt : changedAt };

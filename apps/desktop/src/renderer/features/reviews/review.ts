@@ -305,6 +305,13 @@ export const newInThread = (view: ReviewView, thread: HostReviewThread) =>
     thread.comments.map(({ id }) => id),
   );
 
+/** The new comments that belong to `point`. */
+export const newInPoint = (view: ReviewView, { since }: ReviewPoint) =>
+  onlyNew(
+    view,
+    since.flatMap((match) => (match.kind === 'comment' ? match.id : [])),
+  );
+
 /** The new comments in `item`. */
 export const newInItem = (view: ReviewView, item: OtherItem) =>
   item.kind === 'thread' ? newInThread(view, item.thread) : onlyNew(view, [otherItemId(item)]);

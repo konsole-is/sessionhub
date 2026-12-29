@@ -268,8 +268,14 @@ export class ReviewFollower {
         input.comments,
         heard.ownComments ?? [],
       );
-      const known = { ...review, following: { ...following, points, read } };
-      const open = openConcerns(known);
+      // An edited comment can ask for more than the earlier assessment of its points knew.
+      const earlier = Object.fromEntries(
+        Object.entries(following.concerns).filter(([id]) => !listed.has(id)),
+      );
+      const open = openConcerns({
+        ...review,
+        following: { ...following, points, read, concerns: earlier },
+      });
       const decisions = new Map<string, FindingInput>([
         ...input.concerns.map((each) => [each.id, each] as const),
         ...listed,
