@@ -1160,6 +1160,25 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect([shown!.state, shown!.attention]).toEqual(['needs_you', '1 concern needs you']);
     });
 
+    it('comes once for a decision that the author answered, while another concern has no answer', async () => {
+      const threads = await answered();
+      const both = [...threads, thread('T_2', [comment('q2', 'owner', 'Rename it.')])];
+      await poll(both);
+      setFollowing({ headAt: Date.now() });
+      const differs = decide('T_1', { decision: 'ask_owner', note: 'The fix differs.' });
+      const open = decide('T_2', { decision: 'waiting', note: 'Nothing yet.' });
+      await assess({ concerns: [differs, open], outcome: 'ask_owner' });
+      await poll(both);
+      expect((await view()).concerns).toMatchObject([
+        { id: 'T_1', group: 'needs_you' },
+        { id: 'T_2', group: 'waiting' },
+      ]);
+      const { following } = record();
+      setFollowing({ assessment: { ...following.assessment!, authorDone: true } });
+      await poll(both);
+      expect(world.alerts.map(({ body }) => body)).toEqual(['The fix differs.']);
+    });
+
     it('about a thread that the author resolved in silence names the concern, and no comment', async () => {
       const q = asked();
       await poll([thread('T_1', [q])]);

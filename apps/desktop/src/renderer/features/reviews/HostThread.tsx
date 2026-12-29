@@ -13,7 +13,7 @@ import { Markdown } from '../overview/Markdown.tsx';
 import { Answer } from './Answer.tsx';
 import { NewMark } from './NewMark.tsx';
 import { CommentBlock } from './ReviewComments.tsx';
-import { groupName, linesOfThread, noteOf } from './review.ts';
+import { groupName, linesOfThread, noteOf, waitOf } from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import styles from './Concerns.module.css';
 
@@ -150,7 +150,7 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
           {lines && <span>· {lines}</span>}
           <span>
             {concern && `· ${groupName(view, concern.group)} `}·{' '}
-            {noteOf(view, thread, concern?.checking ? agent : undefined)}
+            {noteOf(view, thread, waitOf(view, concern, agent))}
           </span>
           {thread.outdated && <Badge>outdated</Badge>}
           {!open && <span className={styles.folded}>{first?.body}</span>}

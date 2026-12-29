@@ -1,6 +1,7 @@
 import type { KeyboardEvent } from 'react';
 import type { HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
 import { Badge } from '../../components/Badge.tsx';
+import { plural } from '../../components/format.ts';
 import conversation from '../git/Conversation.module.css';
 import git from '../git/Git.module.css';
 import { step } from '../git/git.ts';
@@ -20,6 +21,7 @@ import {
   linesOfThread,
   newInThread,
   noteOf,
+  waitOf,
   type ConcernItem,
 } from './review.ts';
 import { useReviewState } from './reviewState.ts';
@@ -74,7 +76,7 @@ export function ConcernRow({
   const { group } = concern;
   const lines = linesOfThread(thread);
   const place = `${filename(thread.path)}${lines && ` · ${lines}`}`;
-  const note = noteOf(view, thread, concern.checking ? agent : undefined);
+  const note = noteOf(view, thread, waitOf(view, concern, agent));
   const text = thread.comments[0]?.body ?? '';
   const isNew =
     newInThread(view, thread).length > 0 || thread.comments.some(({ id }) => fresh?.has(id));
@@ -172,6 +174,7 @@ function ConcernList({
   const { view } = useReviewState();
   const restartHint = useRestartHint();
   const all = concernItems(view);
+  const held = all.filter(({ concern }) => concern.held).length;
   const inOrder = groups.flatMap((group) =>
     all.filter(({ concern }) => filter.placeOf(concern) === group),
   );
@@ -224,6 +227,12 @@ function ConcernList({
         </div>
         <span>Needs you first</span>
       </div>
+      {held > 0 && (
+        <p className={styles.held}>
+          {plural(held, 'decision')} for you {held === 1 ? 'waits' : 'wait'} until{' '}
+          {view.pullRequest.author} is done.
+        </p>
+      )}
       {!all.some(({ concern }) => filter.shows(concern)) && (
         <p className={styles.dim}>No concern is in this group.</p>
       )}

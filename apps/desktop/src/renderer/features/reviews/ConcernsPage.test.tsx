@@ -378,6 +378,30 @@ describe('what the agent found', () => {
     expect(inside.getByRole('status', { name: 'Claude is checking what changed' })).toBeVisible();
   });
 
+  it.each([
+    [1, '1 decision for you waits until dana is done.'],
+    [2, '2 decisions for you wait until dana is done.'],
+  ])('says that %i of its questions wait until the author is done', async (count, text) => {
+    const at = (id: string, line: number) => mine(id, 'Add a limit.', { line, originalLine: line });
+    const { concerns: all, hostThreads } = concerns(
+      [at('T1', 20), 'waiting'],
+      [at('T2', 21), 'waiting'],
+    );
+    const held = all!.map((each, index) =>
+      index < count ? { ...each, note: 'The fix differs.', held: true as const } : each,
+    );
+    show(reviewView({ host, hostThreads, concerns: held }));
+    expect(await screen.findByText(text)).toBeVisible();
+    const rows = screen.getAllByRole('article').map((article) => article.textContent);
+    expect(rows.filter((row) => row.includes('you decide once dana is done'))).toHaveLength(count);
+  });
+
+  it('says nothing about held questions when there are none', async () => {
+    show(reviewView({ host, ...concerns([mine('T1', 'Add a limit.'), 'waiting']) }));
+    await row(/Your comment/);
+    expect(screen.queryByText(/until dana is done/)).not.toBeInTheDocument();
+  });
+
   it('posts the suggested reply as it is, only on the click of the owner', async () => {
     const { user, request, inside } = await open(found({ suggestedReply: reply }));
     const box = within(inside.getByRole('region', { name: 'Suggested reply to dana, not sent' }));

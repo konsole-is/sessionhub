@@ -73,11 +73,11 @@ In the rest of this document, "thread" also means such a point, except where it 
 
 The list holds each thread that the owner started, from sessionhub or from the browser. Each thread is in one group:
 
-| Group                  | When                                                                                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Needs you              | The agent asks the owner about it. If the author resolved it and the agent does not find the fix, it moves here once the author is done. |
-| Waiting for the author | The agent assessed it, and the author must act. A new thread starts here.                                                                |
-| Settled                | The agent found the fix in the code, or the owner settled the thread.                                                                    |
+| Group                  | When                                                                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Needs you              | The agent asks the owner about it, and the author answered or resolved it. If the author resolved it and the agent does not find the fix, it moves here too. |
+| Waiting for the author | The agent assessed it, and the author must act. A new thread starts here.                                                                                    |
+| Settled                | The agent found the fix in the code, or the owner settled the thread.                                                                                        |
 
 An assessment belongs to a state of the thread: its last comment, whether it is resolved, and the head commit. When one of these changes, the agent must assess the thread again. Until then, the thread stays in its group, and its card has the mark "Claude is checking", with the name of the agent of the session. The mark is not a group, because the owner has nothing to do there (owner, 2026-12-28). For a new head, this applies only when the changes of the pull request itself changed. A thread that the owner settled changes only when someone else writes in it or reopens it.
 
@@ -153,7 +153,9 @@ These events reach the owner at once, because nothing gets better by waiting:
 - The author asks the owner something, disagrees, or wants to do it later. The author can be blocked until the owner answers.
 - Every concern is settled and nothing new needs the owner. sessionhub then approves, or shows "Ready to approve".
 
-Everything else waits until the author is done. This covers a thread that was resolved without a fix, a fix that differs from the request, and new code that the owner did not review. The author is done when one of these is true:
+A decision about one thread reaches the owner once the author answered or resolved that thread after the last comment of the owner, also while other threads have no answer (owner, 2026-12-29). This covers a thread that was resolved without a fix, and a fix that differs from the request.
+
+Everything else waits until the author is done. This covers a fix that differs from the request and that has only a commit, and new code that the owner did not review. The list says how many decisions wait for that. The author is done when one of these is true:
 
 - The author requests a review from the owner again. If that leads to a reminder, only the concerns that need the owner notify.
 - The author marks a draft pull request as ready.

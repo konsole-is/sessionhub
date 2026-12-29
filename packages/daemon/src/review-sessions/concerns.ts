@@ -16,6 +16,7 @@ import {
   isFollowed,
   isKnown,
   isRewritten,
+  keyedComment,
   newAnswers,
   ownKey,
   published,
@@ -107,13 +108,17 @@ function plainGroup(
   return answers.length > 0 ? 'needs_you' : 'waiting';
 }
 
-/** The group that the assessment `found` gives, while the author is `done` or not. */
+/** The group that the assessment `found` gives, while the author is `done` with it or not. */
 function assessedGroup(found: ConcernAssessment, done: boolean): ConcernGroup {
   if (found.decision === 'settled') return 'settled';
   // The author sees a resolved thread as closed, so nobody goes on with it.
   const asks = found.decision === 'ask_owner' || found.resolved;
   return asks && (found.authorAsks || done) ? 'needs_you' : 'waiting';
 }
+
+/** Whether the comment `id` was there at the assessment `found`. */
+const knew = (found: ConcernAssessment, id: string) =>
+  found.replies.some((key) => keyedComment(key) === id);
 
 /** Whether the owner `viewer` started `thread`, and others can see it. */
 export const isConcern = (thread: HostReviewThread, viewer: string | null) =>
@@ -176,6 +181,11 @@ interface Subject {
   isAbout: (found: ConcernAssessment) => boolean;
   /** Whether the decision `mark` of the owner is still current. */
   holds: (mark: ConcernMark) => boolean;
+  /**
+   * Whether someone answered or resolved it after the last comment of the owner, as `found` knew
+   * it. `decided` is the current decision of the owner.
+   */
+  isAnswered: (found: ConcernAssessment, decided: ConcernMark | null) => boolean;
   /** The group without an assessment, when the last decision `mark` is no longer current. */
   plain: (mark: ConcernMark | undefined) => ConcernGroup;
 }
@@ -189,12 +199,17 @@ function threadSubject(thread: HostReviewThread, viewer: string): Subject {
     answered: published(thread).at(-1)?.author.login === viewer,
     isAbout: (found) => isAbout(found, thread, viewer),
     holds: (mark) => holds(mark, thread, viewer),
+    isAnswered: (found, decided) =>
+      // The host does not say when someone resolved it, but the mark of a reply does.
+      (found.resolved && thread.resolvedBy !== viewer && !decided?.resolved) ||
+      newAnswers(thread, viewer).some(({ id }) => knew(found, id)),
     plain: (mark) => plainGroup(thread, viewer, mark),
   };
 }
 
 function pointSubjects(review: ReviewRecord): Subject[] {
   const state = stateOfPoint(review);
+  const byAuthor = new Set(authorComments(review).map(({ id }) => id));
   return openPoints(review).map((point) => ({
     concern: { id: point.id, kind: 'point' },
     state,
@@ -203,6 +218,10 @@ function pointSubjects(review: ReviewRecord): Subject[] {
     answered: false,
     isAbout: (found) => isAboutPoint(found, point, review),
     holds: (mark) => holdsForPoint(mark, point, review),
+    isAnswered: (found) =>
+      aroundLastOwnIn(point, review).after.some(
+        (match) => match.kind === 'comment' && byAuthor.has(match.id) && knew(found, match.id),
+      ),
     plain: () => 'waiting',
   }));
 }
@@ -263,13 +282,15 @@ export function concernsOf(
         : found
           ? !unchanged || found.code !== following.code || isRewritten(found.own, subject.own)
           : state.replies.length > 0 || state.resolved || following.code !== following.reviewedCode;
+    const isDone = newer !== undefined && (done || subject.isAnswered(newer, decided));
     if (waits && isDue) {
-      const group = newer ? assessedGroup(newer, done) : 'waiting';
+      const group = newer ? assessedGroup(newer, isDone) : 'waiting';
       return { ...concern, group: closed && !newer ? 'settled' : group, checking: true };
     }
     if (newer && about(newer)) {
-      const { note, at, fix, suggestedReply } = newer;
-      const group = assessedGroup(newer, done);
+      const { note, at, fix, suggestedReply, decision } = newer;
+      const group = assessedGroup(newer, isDone);
+      const held = decision === 'ask_owner' && group === 'waiting' && review.endedAt === null;
       return {
         ...concern,
         group,
@@ -278,6 +299,7 @@ export function concernsOf(
         ...(fix ? { fix } : {}),
         ...(suggestedReply && group !== 'settled' ? { suggestedReply } : {}),
         ...(group === 'settled' ? { settledBy: 'agent' } : {}),
+        ...(held ? { held: true as const } : {}),
       };
     }
     if (decided) return { ...concern, group: decided.group };
