@@ -130,8 +130,10 @@ export interface UpdateDraft {
   body: string;
   /** The line about what waits for the owner, or null without such a concern. */
   decisions: string | null;
-  /** `updateBasis` when the owner asked for it. */
+  /** `updateBasis` when the owner asked for the text in `body`. */
   basis: string;
+  /** `updateBasis` when the owner asked for the text that the agent works on. */
+  askedBasis?: string;
   /** The text on its way to the host, and the ids of the comments that were there before it. */
   sent?: { body: string; known: string[] };
 }

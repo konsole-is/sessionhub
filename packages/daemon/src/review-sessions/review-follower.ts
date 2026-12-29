@@ -5,8 +5,6 @@ import {
   type Config,
   type CommentToRead,
   type ConcernFix,
-  type FollowedConcern,
-  type HostReviewThread,
   type ReviewOutcome,
   type SessionAlert,
 } from '@sessionhub/protocol';
@@ -33,26 +31,15 @@ import {
   isOvertaken,
   keyedComment,
   NO_ANSWER,
-  published,
   sameState,
-  stateOfThread,
   type Following,
   type Heard,
-  type Point,
   type ThreadState,
 } from './following.ts';
 import { allConcerns, followed, placeOf, type OpenConcern } from './followed-concerns.ts';
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
-import {
-  hasQuote,
-  matchesNow,
-  openPoints,
-  pointsOf,
-  stateOfPoint,
-  unreadComments,
-  type OwnerComment,
-} from './points.ts';
+import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
 import { heardAtReview, heardOf, reviewEvents, type FollowEvent } from './review-events.ts';
 import { pullRequestOf, type ReviewSessionService } from './review-session-service.ts';
 

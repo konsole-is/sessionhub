@@ -44,7 +44,7 @@ import { END_TURN_CHOICES } from './turn-reports.ts';
 function setup(
   options: Pick<
     McpToolsOptions,
-    'pullRequestStates' | 'assessReview' | 'readsPullRequests' | 'toldToOthers'
+    'pullRequestStates' | 'assessReview' | 'writeUpdate' | 'readsPullRequests' | 'toldToOthers'
   > = {},
   stateDir?: string,
 ) {
@@ -2590,6 +2590,18 @@ describe('propose_review_comments', () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe('write_update', () => {
+  it('hands over what is missing for each concern, and answers what the review says', async () => {
+    const writeUpdate = vi.fn(async () => 'The owner has the draft.');
+    const { store, tools } = setup({ writeUpdate });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    const caller = { sessionEnv: 'r', parentPid: 0 };
+    const entries = [{ id: 'T_1', missing: 'A test.' }, { id: 'T_2' }];
+    expect(await tools.call(caller, 'write_update', { entries })).toBe('The owner has the draft.');
+    expect(writeUpdate).toHaveBeenCalledWith('r', entries);
   });
 });
 

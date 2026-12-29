@@ -1,0 +1,170 @@
+import { useState } from 'react';
+import type { ReviewUpdate } from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
+import { Button } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import { when } from '../../components/format.ts';
+import { LoadingDots } from '../../components/LoadingDots.tsx';
+import changes from '../changes/Changes.module.css';
+import { Markdown } from '../overview/Markdown.tsx';
+import { EditField } from './ReviewComments.tsx';
+import { focusBlock, useReviewState } from './reviewState.ts';
+import styles from './Concerns.module.css';
+
+type Draft = NonNullable<ReviewUpdate['draft']>;
+
+/** Asks the agent for a draft. Rejects when the agent does not run. */
+function useAskUpdate() {
+  const { view, agent } = useReviewState();
+  const action = useAction();
+  const ask = () => {
+    if (action.busy) return;
+    void action.run(async () => {
+      if (!(await request('reviews.askUpdate', { sessionId: view.sessionId })))
+        throw new Error(`${agent} is not running. Reopen the session, then ask again.`);
+    });
+  };
+  return { ask, busy: action.busy, error: action.error };
+}
+
+/** The draft of an update. It goes out only when the owner posts it. */
+function UpdateDraft({ draft, canAsk }: { draft: Draft; canAsk: boolean }) {
+  const { view, agent } = useReviewState();
+  const { author } = view.pullRequest;
+  const { sessionId } = view;
+  const action = useAction();
+  const again = useAskUpdate();
+  const [editing, setEditing] = useState(false);
+  const [decisions, setDecisions] = useState(true);
+  const post = (body: string) =>
+    request('reviews.postUpdate', {
+      sessionId,
+      draft: draft.at,
+      body,
+      decisions: decisions && draft.decisions !== null,
+    });
+  const run = (block: Element, send: () => Promise<unknown>) => {
+    if (action.busy) return;
+    focusBlock(block);
+    void action.run(send);
+  };
+  const discard = () => request('reviews.discardUpdate', { sessionId });
+  const title = `Update for ${author}, not sent`;
+  return (
+    <section className={`${styles.block} ${styles.update}`} aria-label={title} data-part>
+      <h4>{title}</h4>
+      {draft.outdated && (
+        <p role="status" className={styles.dim}>
+          Something changed on the pull request since you asked for it, so it can be out of date.{' '}
+          {canAsk && !editing && (
+            <Button size="sm" variant="ghost" aria-disabled={again.busy} onClick={again.ask}>
+              Write a new one
+            </Button>
+          )}
+        </p>
+      )}
+      {!draft.body ? (
+        <p>
+          {agent} found nothing left for {author}.
+        </p>
+      ) : editing ? (
+        <EditField
+          label={`Update for ${author}`}
+          value={draft.body}
+          saveLabel="Post on GitHub"
+          onSave={post}
+          onClose={() => setEditing(false)}
+        />
+      ) : (
+        <Markdown breaks text={draft.body} />
+      )}
+      {draft.body && draft.decisions && (
+        <label className={styles.updateLine}>
+          <input
+            type="checkbox"
+            className={changes.checkbox}
+            checked={decisions}
+            onChange={({ target }) => setDecisions(target.checked)}
+          />
+          <span>{draft.decisions.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replaceAll('`', '')}</span>
+        </label>
+      )}
+      {!editing && (
+        <div className={styles.updateActions}>
+          {draft.body && (
+            <>
+              <Button
+                size="sm"
+                variant="primary"
+                aria-disabled={action.busy}
+                onClick={({ currentTarget }) => run(currentTarget, () => post(draft.body))}
+              >
+                Post on GitHub
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-disabled={action.busy}
+                onClick={() => !action.busy && setEditing(true)}
+              >
+                Edit first
+              </Button>
+            </>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-disabled={action.busy}
+            onClick={({ currentTarget }) => run(currentTarget, discard)}
+          >
+            {draft.body ? 'Discard' : 'Close'}
+          </Button>
+        </div>
+      )}
+      <ErrorText error={action.error ?? again.error} />
+    </section>
+  );
+}
+
+/** Tells the author what is open: the button for a draft, the draft, and when the last one went out. */
+export function AuthorUpdate() {
+  const { view, agent } = useReviewState();
+  const { ask, busy, error } = useAskUpdate();
+  const { update, concerns, host, pullRequest } = view;
+  if (!update) return null;
+  const { draft, suggested, sent } = update;
+  const ended = pullRequest.state === 'merged' || pullRequest.state === 'closed';
+  const canAsk = !ended && !!concerns?.some(({ group }) => group !== 'settled');
+  if (draft?.state === 'ready') return <UpdateDraft draft={draft} canAsk={canAsk} />;
+  const last = host?.comments.find(({ id }) => id === sent.at(-1));
+  if (!draft && !canAsk && !last) return null;
+  return (
+    <div className={styles.updateRow}>
+      {draft ? (
+        <p className={styles.dim} role="status">
+          {agent} writes an update for {pullRequest.author}
+          <LoadingDots />
+        </p>
+      ) : (
+        canAsk && (
+          <Button
+            size="sm"
+            {...(suggested ? { variant: 'primary' as const } : {})}
+            aria-disabled={busy}
+            onClick={ask}
+          >
+            Write an update
+          </Button>
+        )
+      )}
+      {canAsk && suggested && !draft && (
+        <p className={styles.dim}>
+          {pullRequest.author} handled some of your concerns, and others have no answer.
+        </p>
+      )}
+      {last && <p className={styles.dim}>Last update: {when(last.createdAt)}</p>}
+      <ErrorText error={error} />
+    </div>
+  );
+}

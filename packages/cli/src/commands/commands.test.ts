@@ -289,6 +289,7 @@ describe('sessionhub mcp', () => {
         'spawn_session',
         'spawn_sibling_session',
         'update_review_comment',
+        'write_update',
       ]);
       const sibling = tools.find((tool) => tool.name === 'spawn_sibling_session')!;
       expect(sibling.inputSchema.required).toContain('placement');

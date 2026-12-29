@@ -191,6 +191,15 @@ describe('an update for the author', manyGitCommands, () => {
     });
   });
 
+  it('still says that the earlier draft is out of date when no new one comes', async () => {
+    await ask();
+    await write({ id: 'T_2', missing: 'A test.' });
+    await poll(threads, { headRefOid: world.push({ 'other.txt': 'more\n' }) });
+    await ask();
+    world.env.daemon.reviewSessions.turnEnded(sessionId(), false);
+    expect((await view()).update!.draft).toMatchObject({ state: 'ready', outdated: true });
+  });
+
   it('asks nothing when the agent does not run or no concern is open', async () => {
     message.mockReturnValue(false);
     expect(await ask()).toBe(false);

@@ -1609,9 +1609,16 @@ export class ReviewSessionService {
   /** Stores that the agent works on an update from now on, and keeps the text from before. */
   private openUpdate(review: ReviewRecord): void {
     const { sessionId, following } = review;
-    const { body = '', decisions = null } = following.update ?? {};
-    const basis = updateBasis(review, this.momentOf(sessionId));
-    this.storeUpdate(sessionId, { state: 'asked', at: Date.now(), body, decisions, basis });
+    const askedBasis = updateBasis(review, this.momentOf(sessionId));
+    const { body = '', decisions = null, basis = askedBasis } = following.update ?? {};
+    this.storeUpdate(sessionId, {
+      state: 'asked',
+      at: Date.now(),
+      body,
+      decisions,
+      basis,
+      askedBasis,
+    });
   }
 
   private storeUpdate(sessionId: string, update: Following['update']): void {
@@ -1629,7 +1636,8 @@ export class ReviewSessionService {
       if (update?.state !== 'asked')
         throw new RpcError('The owner did not ask for an update.', 'invalid');
       const draft = draftOf(review, this.momentOf(sessionId), entries);
-      this.storeUpdate(sessionId, { ...update, ...draft, state: 'ready' });
+      const basis = update.askedBasis ?? update.basis;
+      this.storeUpdate(sessionId, { ...update, ...draft, basis, state: 'ready' });
       return 'The owner has the draft. They edit it and post it, or not.';
     });
   }
