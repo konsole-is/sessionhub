@@ -335,16 +335,16 @@ function otherProfileCommand(
   const target = targets[0];
   const live = names.flatMap((name) => (name ? [programName(name)] : []));
   if (changedGroup && (targets.length !== 1 || !target || !live.includes(target))) return true;
-  if (live.some((name) => target !== name && (programs.includes(name) || checks.has(name))))
-    return true;
+  if (live.some((name) => target !== name && targets.includes(name))) return true;
+  if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
+  if (live.some((name) => programs.includes(name) || checks.has(name))) return true;
   if (
     live.length === 1 &&
     live[0] !== target &&
     /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/.test(live[0]!)
   )
     return true;
-  if (targets.length > 1 && !live.some((name) => name === target || agents.includes(name)))
-    return undefined;
+  if (targets.length > 1 && !live.some((name) => agents.includes(name))) return undefined;
   return false;
 }
 
@@ -816,7 +816,7 @@ export class SessionService {
   private shellReplaced({ execs, terminalId }: UnreportedStart): boolean {
     // On Windows the shell itself tells that it is idle.
     if (!execs || process.platform === 'win32') return false;
-    const program = this.host.foreground(terminalId);
+    const program = this.observeForeground(terminalId).name;
     return program !== null && programName(program) !== programName(this.ownShell());
   }
 
@@ -1434,7 +1434,7 @@ export class SessionService {
       if (this.store.value(geminiKey(id)) === 'active') continue;
       const terminal = this.agentTerminal(id);
       if (!terminal) continue;
-      this.agyInForeground(terminal.id);
+      this.observeForeground(terminal.id);
       const pid = this.host.pid(terminal.id);
       if (pid) jobs.push({ id, pid });
     }
@@ -2623,7 +2623,7 @@ export class SessionService {
     // prompt, so a shell without one still starts, and can have the agent's command waiting.
     if (process.platform === 'win32') return true;
     // On macOS /bin/sh runs bash, so there the bare shell of /bin/sh counts as a job.
-    const foreground = this.host.foreground(terminal.id);
+    const foreground = this.observeForeground(terminal.id).name;
     return foreground !== null && programName(foreground) !== programName(this.ownShell());
   }
 
@@ -2715,9 +2715,9 @@ export class SessionService {
         data.includes('\x04'))
     ) {
       const group = this.host.foregroundGroup(terminalId);
-      const foreground = this.host.foreground(terminalId);
+      const { name: foreground, agy } = this.observeForeground(terminalId);
       const agents = [session.agent, 'claude', 'codex'];
-      if (!this.agyInForeground(terminalId, foreground) && group && launch.group === undefined) {
+      if (!agy && group && launch.group === undefined) {
         if (group === this.host.pid(terminalId)) {
           if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
         } else if (!otherProfileCommand(launch.command, [foreground], agents)) {
@@ -2742,7 +2742,7 @@ export class SessionService {
                   (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                   !this.agentRunning(session.id) ||
                   this.host.foregroundGroup(terminalId) !== (scanned.group ?? group) ||
-                  this.host.foreground(terminalId) !== foreground
+                  this.observeForeground(terminalId).name !== foreground
                 )
                   return;
                 launch.group ??= scanned.group ?? group;
@@ -2790,7 +2790,9 @@ export class SessionService {
 
   private blocksMessages(id: string): boolean {
     const launch = this.launches.get(id);
-    return !!(launch && isAgyCommand(launch.command, launch.shell)) || this.agyInForeground(id);
+    return (
+      !!(launch && isAgyCommand(launch.command, launch.shell)) || this.observeForeground(id).agy
+    );
   }
 
   /** Checks the live jobs of sessions with pending feedback before auto-fix records a send. */
@@ -3111,14 +3113,16 @@ export class SessionService {
     }
   }
 
-  private agyInForeground(id: string, foreground = this.host.foreground(id)): boolean {
-    if (!isAgyExecutableName(basename(foreground ?? ''))) return false;
+  private observeForeground(id: string) {
+    const name = this.host.foreground(id);
+    const agy = isAgyExecutableName(basename(name ?? ''));
+    if (!agy || this.gemini.has(id)) return { name, agy };
     const terminal = this.store.getTerminal(id);
     if (terminal) this.noteGeminiJob(terminal.sessionId);
     const group = this.host.foregroundGroup(id);
     if (terminal && (!group || !isGeminiCheck(group)))
       this.store.setValue(geminiKey(terminal.sessionId), 'active');
-    return true;
+    return { name, agy };
   }
 
   /** True when the agent still runs in the same terminal, from a fresh read. */
@@ -3153,7 +3157,7 @@ export class SessionService {
     let scannedGroup: number | undefined;
     const blocked = () => {
       if (native) return !this.gemini.has(id) || this.gemini.blocksInput(id);
-      if (this.agyInForeground(id)) return true;
+      if (this.observeForeground(id).agy) return true;
       if (scannedGroup !== undefined && this.host.foregroundGroup(id) !== scannedGroup) return true;
       if (launch && this.geminiObservations.get(launch) !== observed) return true;
       if (ready) return false;
@@ -3257,7 +3261,7 @@ export class SessionService {
     const terminalId = this.agentTerminal(sessionId)?.id;
     if (!terminalId) return false;
     const originalGroup = this.host.foregroundGroup(terminalId);
-    const foreground = this.host.foreground(terminalId);
+    const foreground = this.observeForeground(terminalId).name;
     const questionId =
       submit && this.gemini.has(terminalId) ? this.geminiMessages.questionId(sessionId) : undefined;
     await this.refreshAgents();
@@ -3277,7 +3281,7 @@ export class SessionService {
         )
           return false;
       }
-      if (this.host.foreground(terminalId) !== foreground) return false;
+      if (this.observeForeground(terminalId).name !== foreground) return false;
       const launch = this.launches.get(terminalId);
       if (launch?.stateFile) return readShellJob(launch.stateFile) === 'agent';
       return (

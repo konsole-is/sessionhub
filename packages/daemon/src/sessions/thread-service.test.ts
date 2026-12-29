@@ -770,6 +770,21 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('keeps the worktree when a prompt sees agy just before a foreground refresh', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    vi.spyOn(host, 'foreground').mockReturnValueOnce('agy');
+    vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+      host.group = host.pid();
+    });
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual([]);
+    host.exited.add('term-A');
+    readProcesses.mockResolvedValue([]);
+    await expect(sessionService.archive('A', 'archive')).rejects.toThrow(/Antigravity/);
+  });
+
   it('uses the scanned client when the cached group still names the setup job', async () => {
     const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -1230,6 +1245,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['aider; env bash -i', 'bash', false],
     ['aider; "$SHELL" -i', 'bash', false],
     ["aider; sh -c 'exec tee output.log'", 'tee', false],
+    ['claude --profile first; claude --profile second', 'claude', false],
   ])(
     'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
     async (command, next, scanned) => {
@@ -1255,6 +1271,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       expect(host.written).toEqual([]);
     },
   );
+
+  it('lets Codex receive input when its Node launcher checks its own version first', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'node --version && codex';
+    const rows = await readProcesses();
+    rows[1]!.name = 'node';
+    readProcesses.mockResolvedValue(rows);
+    await sessionService.refreshAutoFixTargets(['A']);
+    expect(sessionService.canAutoFix('A')).toBe(true);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
 
   it('does not let a status probe authorize the last program in a profile', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
