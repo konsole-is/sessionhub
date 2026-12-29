@@ -407,6 +407,19 @@ describe('the list of the new review', () => {
     expect(within(await list()).queryByText('1 to decide')).toBeNull();
   });
 
+  it('stays folded when the owner adds a comment on a line', async () => {
+    const { user, request } = show(reviewView({ comments: [suggestion()] }), {
+      'reviews.addDraft': () => reviewComment({ id: 3 }),
+    });
+    await user.click(await entry(/^Your new review/));
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    const field = screen.getByRole('textbox', { name: 'Comment on line 5' });
+    await user.type(field, 'Too short{Enter}');
+    await waitFor(() => expect(field).not.toBeInTheDocument());
+    expect(request).toHaveBeenCalledWith('reviews.addDraft', expect.anything());
+    expect(await entry(/^Your new review/)).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('is open again when the owner continues the review', async () => {
     const { user } = show(followed({ comments: [suggestion()] }));
     const next = async () =>

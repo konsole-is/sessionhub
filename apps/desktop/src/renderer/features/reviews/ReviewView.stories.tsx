@@ -133,7 +133,7 @@ export const ManySuggestions: Story = { parameters: { bridge: bridgeFor(many) } 
 /** The owner folded the list of the new review to look at the files. */
 export const Folded: Story = {
   args: { sessionId: 'folded' },
-  parameters: { bridge: bridgeFor(many) },
+  parameters: { bridge: bridgeFor({ ...many, sessionId: 'folded' }) },
   play: async ({ canvasElement }) => {
     const fold = await within(canvasElement).findByRole('button', { name: /^Your new review/ });
     if (fold.getAttribute('aria-expanded') === 'true') await userEvent.click(fold);

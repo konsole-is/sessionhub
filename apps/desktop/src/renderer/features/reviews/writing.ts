@@ -14,12 +14,12 @@ const subscribe = (listener: () => void) => {
 
 /**
  * Shows the new review in Changes, or the concerns. With null, the review decides again. The list
- * of the new review is open after it.
+ * of the new review is open the next time, unless `writing` is true.
  */
 export function setWriting(sessionId: string, writing: boolean | null) {
   if (writing === null) chosen.delete(sessionId);
   else chosen.set(sessionId, writing);
-  folded.delete(sessionId);
+  if (!writing) folded.delete(sessionId);
   for (const listener of listeners) listener();
 }
 
