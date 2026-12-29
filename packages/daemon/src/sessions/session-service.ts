@@ -104,6 +104,7 @@ import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SOFT_NEWLINE, SUBMIT, toInputText } from './terminal-input.ts';
 import { DraftTracker, KITTY_ENTER } from './draft-tracker.ts';
+import type { PullRequestNews } from '../review/review-service.ts';
 import { takesInput } from '../review/takes-input.ts';
 import type { AgentInbox } from '../agents/agent-inbox.ts';
 import {
@@ -137,6 +138,7 @@ export interface SessionServiceOptions {
   confirmComment?: (id: number, pending: PendingComment) => void;
   geminiCommentAccepted?: (sessionId: string) => void;
   hasReadItem?: (key: string) => boolean;
+  currentNews?: (news: PullRequestNews) => boolean;
   canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait';
   recordPermissionAnswer?: (
     session: SessionRecord,
@@ -521,7 +523,10 @@ export interface SendOptions {
   discussion?: { key: string; ref: string };
   expireOnRestart?: boolean;
   ciResult?: { key: string; version: string; foundAt: number };
+  prNews?: PullRequestNews;
   projectNote?: () => { projectId: string; changeId?: string } | undefined;
+  /** Gemini keeps the attempted delivery after Stop releases the caller with false. */
+  onUnconfirmed?: () => void;
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
@@ -736,6 +741,7 @@ export class SessionService {
       options.hasReadItem,
       () => this.notifier.changed('sessions'),
       options.geminiCommentAccepted,
+      options.currentNews,
     );
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;

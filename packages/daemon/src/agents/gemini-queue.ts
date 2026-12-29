@@ -1,8 +1,9 @@
 import { statSync } from 'node:fs';
 import { readRegularFile, type FileIdentity } from '../fs/regular-file.ts';
 import { randomUUID } from 'node:crypto';
-import { aborted } from 'node:util';
+import { aborted, isDeepStrictEqual } from 'node:util';
 import { RpcError, type Overview } from '@sessionhub/protocol';
+import type { PullRequestNews } from '../review/review-service.ts';
 import type { SendOptions } from '../sessions/session-service.ts';
 import type { PendingComment, Store } from '../store/store.ts';
 import { entryRevision } from '../review/waiting.ts';
@@ -22,6 +23,7 @@ interface Message {
   manualFix?: { id: number; body: string };
   expireOnRestart?: boolean | undefined;
   ciResult?: SendOptions['ciResult'];
+  prNews?: SendOptions['prNews'];
   projectNote?: ReturnType<NonNullable<SendOptions['projectNote']>>;
   autoFix?: Array<{ id: number; pending: PendingComment; head: string | null | undefined }>;
   comment?: {
@@ -87,6 +89,7 @@ export class GeminiQueue {
   private readonly canRetryFeedback:
     ((sessionId: string, requests: PendingComment[]) => boolean | 'wait') | undefined;
   private readonly hasReadItem: ((key: string) => boolean) | undefined;
+  private readonly currentNews: ((entry: PullRequestNews) => boolean) | undefined;
   private readonly questionAnswered: (() => void) | undefined;
   private readonly commentAccepted: ((sessionId: string) => void) | undefined;
   private readonly submit: typeof sendToGemini;
@@ -109,6 +112,7 @@ export class GeminiQueue {
     hasReadItem?: (key: string) => boolean,
     questionAnswered?: () => void,
     commentAccepted?: (sessionId: string) => void,
+    currentNews?: (entry: PullRequestNews) => boolean,
   ) {
     this.store = store;
     this.binding = binding;
@@ -118,6 +122,7 @@ export class GeminiQueue {
     this.confirmComment = confirmComment;
     this.canRetryFeedback = canRetryFeedback;
     this.hasReadItem = hasReadItem;
+    this.currentNews = currentNews;
     this.questionAnswered = questionAnswered;
     this.commentAccepted = commentAccepted;
   }
@@ -318,19 +323,22 @@ export class GeminiQueue {
       !(m.attempted && options.beforeSubmit) &&
       this.needsProducer(m) &&
       (!m.ciResult || m.ciResult.key === options.ciResult?.key) &&
+      (!m.prNews || m.prNews.key === options.prNews?.key) &&
       m.label.purpose === label.purpose &&
       m.label.from === label.from;
+    const sameUpdate = (m: Message) => {
+      if (options.prNews) return isDeepStrictEqual(m.prNews, options.prNews);
+      if (options.ciResult) return isDeepStrictEqual(m.ciResult, options.ciResult);
+      return isDeepStrictEqual(m.texts, texts);
+    };
     let message = queue.find(
       (m) =>
         label.from === 'sessionhub' &&
         orphan(m) &&
         m.conversationId === session.agentSessionId &&
-        (options.ciResult
-          ? m.ciResult?.version === options.ciResult.version &&
-            m.ciResult.foundAt === options.ciResult.foundAt
-          : m.texts.length === texts.length && m.texts.every((t, i) => t === texts[i])),
+        sameUpdate(m),
     );
-    if (message && options.ciResult) message.texts = texts;
+    if (message && (options.ciResult || options.prNews)) message.texts = texts;
     if (!message) {
       queue = queue.filter((m) => !orphan(m));
       message = {
@@ -341,6 +349,7 @@ export class GeminiQueue {
         questionId,
         expireOnRestart: options.expireOnRestart,
         ciResult: options.ciResult,
+        prNews: options.prNews,
         conversationId: session.agentSessionId,
         attempted: false,
       };
@@ -549,8 +558,10 @@ export class GeminiQueue {
       const queue = this.recoverManualFixes(sessionId);
       const current = queue.filter((entry) => {
         if (!entry.attempted && this.missingChecks(entry)) return false;
-        const { id, ciResult } = entry;
-        if (!ciResult || this.listeners.has(id)) return true;
+        const { id, ciResult, prNews } = entry;
+        if (this.listeners.has(id)) return true;
+        if (prNews) return this.currentNews?.(prNews) !== false;
+        if (!ciResult) return true;
         const result = this.store.ciResult(ciResult.key);
         return result?.status === 'due' && result.foundAt === ciResult.foundAt;
       });
@@ -787,8 +798,10 @@ export class GeminiQueue {
   /** Once the sender stops, release waiting callers without confirming delivery. */
   finishSession(sessionId: string) {
     const queue = this.read(sessionId);
-    for (const { id } of queue) {
-      this.listeners.get(id)?.resolve(false);
+    for (const { id, attempted } of queue) {
+      const listener = this.listeners.get(id);
+      if (attempted) listener?.options.onUnconfirmed?.();
+      listener?.resolve(false);
       this.listeners.delete(id);
     }
     this.recoverManualFixes(sessionId, queue);

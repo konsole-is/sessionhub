@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -81,29 +81,26 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
   const settings: Config = defaultConfig();
   settings.hosts.github.enabled = true;
   const config = () => settings;
-  const sessions = new SessionService({
-    store,
-    host: terminals as unknown as TerminalHost,
-    notifier,
-    config,
-  });
   const hosts = new HostRegistry([code]);
-  const reviews = new ReviewService({ store, notifier, config, hosts });
-  const sender = new CiSender({ store, reviews, sessions, notifier, config, hosts });
+  const reopen = () => {
+    const reviews = new ReviewService({ store, notifier, config, hosts });
+    const sessions = new SessionService({
+      store,
+      host: terminals as unknown as TerminalHost,
+      notifier,
+      config,
+      currentNews: (news) => reviews.currentNews(news),
+    });
+    const sender = new CiSender({ store, reviews, sessions, notifier, config, hosts });
+    return { reviews, sessions, sender };
+  };
+  const { reviews, sessions, sender } = reopen();
   await sender.run();
   /** Lets the host give `reads` by pull request number, and reads twice, so that the reads agree. */
   const settle = async (reads: Record<number, ReturnType<typeof ciRead>>) => {
     code.answer = (ref) => (ref.kind === 'pr' ? reads[ref.number]! : issueRead());
     await reviews.poll(true);
     await reviews.poll(true);
-  };
-  /** A sender and its review service as a new daemon makes them from the same store. */
-  const reopen = () => {
-    const next = new ReviewService({ store, notifier, config, hosts });
-    return {
-      reviews: next,
-      sender: new CiSender({ store, reviews: next, sessions, notifier, config, hosts }),
-    };
   };
   const typed = () => terminals.written.join('');
   const activity = () => store.activityOf(['A']).map((entry) => entry.text);
@@ -381,8 +378,7 @@ describe('CiSender', () => {
   });
 
   it('tells a session that waits when its pull request merges, once', async () => {
-    const { store, sender, settle, typed, activity, sessions } = await setup();
-    const deliver = vi.spyOn(sessions, 'deliverToAgent');
+    const { store, sender, settle, typed, activity, reviews } = await setup();
     await settle({ 5: ciRead(passing) });
     await sender.run();
     store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
@@ -391,7 +387,7 @@ describe('CiSender', () => {
     await sender.run();
     await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
     expect(typed().match(/acme\/widgets #5 was merged\./g)).toHaveLength(1);
-    expect(deliver.mock.calls.at(-1)?.[2].expireOnRestart).toBe(true);
+    expect(reviews.pullRequestNews()).toEqual([]);
   });
 
   it('tells a session to keep waiting for the merge of its other pull request', async () => {
@@ -528,6 +524,98 @@ describe('CiSender', () => {
     } as never);
 
   const wait = { state: 'waiting', attention: 'Review of #5' } as const;
+
+  async function restartWithNews(read: ReturnType<typeof ciRead>, accepted: boolean) {
+    const first = await setup([5, 6], { ...wait, agent: 'gemini', agentSessionId: 'original' });
+    const transcriptPath = join(first.cwd, 'original.jsonl');
+    writeFileSync(transcriptPath, '{}\n');
+    const connect = (sessions: SessionService) => {
+      vi.spyOn(sessions.gemini, 'has').mockReturnValue(true);
+      vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue({
+        conversationId: 'original',
+        transcriptPath,
+        agentState: 'idle',
+        taskCount: 0,
+        toolConfirmationPending: false,
+        searchPath: '',
+      });
+      return vi.spyOn(sessions.gemini, 'deliver').mockResolvedValue(true);
+    };
+    const send = connect(first.sessions).mockResolvedValueOnce(false);
+    await first.settle({ 5: approvedRead(0), 6: approvedRead(0) });
+    await first.settle({ 5: read, 6: approvedRead(0) });
+    await first.sender.run();
+    await first.sessions.geminiMessages.settle();
+    const [{ id, text }] = send.mock.calls[0]!;
+    if (accepted)
+      writeFileSync(
+        transcriptPath,
+        JSON.stringify({
+          type: 'USER_INPUT',
+          source: 'USER_EXPLICIT',
+          status: 'DONE',
+          content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+        }) + '\n',
+      );
+    first.sender.stop();
+    await first.sessions.geminiMessages.stop();
+    const next = first.reopen();
+    const resumed = connect(next.sessions);
+    const queue = next.sessions.geminiMessages;
+    onTestFinished(() => next.sender.stop());
+    queue.wake('A');
+    await queue.settle();
+    return { ...next, queue, resumed, id, code: first.code, activity: first.activity };
+  }
+
+  it.each([true, false])(
+    'recovers one Gemini merge notice after restart (receipt %s)',
+    async (accepted) => {
+      const { sender, reviews, queue, resumed, id, activity } = await restartWithNews(
+        ciRead([], 'abc', 'MERGED'),
+        accepted,
+      );
+      await sender.run();
+      await queue.settle();
+      expect(resumed).not.toHaveBeenCalled();
+      if (!accepted) {
+        expect(queue.pending('A')).toMatchObject({ id, state: 'uncertain', count: 1 });
+        queue.retry('A', id);
+        await queue.settle();
+        expect(resumed.mock.calls.map(([delivery]) => delivery.id)).toEqual([id]);
+      }
+      expect(reviews.pullRequestNews()).toEqual([]);
+      expect(queue.pending('A')).toBeUndefined();
+      expect(activity().filter((text) => text === 'Told the agent: #5 was merged')).toHaveLength(1);
+    },
+  );
+
+  it('keeps a newer approval separate from an earlier Gemini receipt with the same text', async () => {
+    const { sender, reviews, queue, resumed, id, code } = await restartWithNews(
+      approvedRead(1),
+      true,
+    );
+    code.answer = (ref) => (ref.number === 5 ? approvedRead(1, null, 'new') : approvedRead(0));
+    await reviews.poll(true);
+    await sender.run();
+    await queue.settle();
+    expect(resumed).toHaveBeenCalledOnce();
+    const [delivery] = resumed.mock.calls[0]!;
+    expect(delivery.id).not.toBe(id);
+    expect(delivery.text).toContain('#5 was approved');
+    expect(reviews.pullRequestNews()).toEqual([]);
+  });
+
+  it('discards a withdrawn Gemini approval after a fresh read on restart', async () => {
+    const { sender, reviews, queue, resumed, code } = await restartWithNews(approvedRead(1), false);
+    code.answer = (ref) => approvedRead(ref.number === 6 ? 1 : 0);
+    await reviews.poll(true);
+    await sender.run();
+    await queue.settle();
+    expect(resumed).toHaveBeenCalledOnce();
+    expect(resumed.mock.calls[0]![0].text).toContain('#6 was approved');
+    expect(queue.pending('A')).toBeUndefined();
+  });
 
   it('keeps an approval for a reconnecting Gemini session until the PR is readable', async () => {
     const { sessions, store, sender, settle, code, reviews } = await setup([5], {
