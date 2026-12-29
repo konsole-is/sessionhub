@@ -134,6 +134,24 @@ export const AgentFound: Story = {
   },
 };
 
+/** A decision for the owner that waits, because its fix is only a commit so far. */
+export const HeldDecision: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...answered,
+      concerns: answered.concerns!.map((concern, index) =>
+        index === 1
+          ? {
+              ...concern,
+              note: 'The limit is in the configuration now, and not in the code as you asked.',
+              held: true,
+            }
+          : concern,
+      ),
+    }),
+  },
+};
+
 const settled: View = {
   ...answered,
   concerns: answered.concerns!.map((concern) => ({ ...concern, group: 'settled' as const })),
