@@ -39,7 +39,7 @@ import type { Placement } from './features/terminal/placement.ts';
 import type { SideChoice } from './features/terminal/side.ts';
 import type { SideActions } from './features/terminal/TerminalView.tsx';
 import { useProjectFolds } from './features/sidebar/folds.ts';
-import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
+import { groupSessions, navigationOrder, needsYouOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
 import { useSessionSwitcher } from './features/switcher/useSessionSwitcher.ts';
@@ -157,6 +157,7 @@ export function App({
   // Every row, folded or not, so a fold changes Ctrl+Tab but not the session that shows.
   const rows = useMemo(() => navigationOrder(grouped), [grouped]);
   const order = useMemo(() => navigationOrder(grouped, projectFolded), [grouped, projectFolded]);
+  const needsYou = useMemo(() => needsYouOrder(grouped), [grouped]);
   const [selectedId, setSelectedId] = useState<string | null>(
     () => openAt.session ?? localStorage.getItem(LAST_SESSION),
   );
@@ -350,9 +351,13 @@ export function App({
   }
   const switchTarget = useSessionSwitcher({
     active: order,
+    needsYou,
     // The project view and setup show no session, so Ctrl+Tab can open the one behind them.
     current: view === 'project' || view === 'setup' ? null : currentId,
+    showing: view === 'session',
+    shortcuts: shortcutMap,
     enabled: () => !touring && !dialogOrInboxOpen(),
+    onStart: () => sideActions.current?.endSwitch(false),
     onOpen: select,
   });
 

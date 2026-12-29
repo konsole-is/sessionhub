@@ -205,14 +205,24 @@ export function linesOfThread(thread: HostReviewThread): string {
   return linesText(from, line);
 }
 
-/** What happened last in a thread, in a few words, and that the agent `checking` looks at it. */
-export function noteOf(view: ReviewView, thread: HostReviewThread, checking?: string): string {
-  const last = lastEvent(view, thread);
-  return checking ? `${last} · ${checking} is checking` : last;
+/** What a concern waits on besides its author, in a few words, or null. */
+export function waitOf(
+  view: ReviewView,
+  concern: ReviewConcern | undefined,
+  agent: string,
+): string | null {
+  if (concern?.checking) return `${agent} is checking`;
+  return concern?.held ? `you decide once ${view.pullRequest.author} is done` : null;
 }
 
-/** What happened last about a point, in a few words, and that the agent `checking` looks at it. */
-export function noteOfPoint(view: ReviewView, point: ReviewPoint, checking?: string): string {
+/** What happened last in a thread, in a few words, and what else it waits on, as `waitOf`. */
+export function noteOf(view: ReviewView, thread: HostReviewThread, wait: string | null): string {
+  const last = lastEvent(view, thread);
+  return wait ? `${last} · ${wait}` : last;
+}
+
+/** What happened last about a point, in a few words, and what else it waits on, as `waitOf`. */
+export function noteOfPoint(view: ReviewView, point: ReviewPoint, wait: string | null): string {
   const match = point.since.at(-1);
   const comment = match?.kind === 'comment' ? commentOf(view, match.id) : undefined;
   const login = comment?.author.login;
@@ -222,7 +232,7 @@ export function noteOfPoint(view: ReviewView, point: ReviewPoint, checking?: str
       : login
         ? `${login === view.host?.viewer ? 'you' : login} commented`
         : 'no answer yet';
-  return checking ? `${last} · ${checking} is checking` : last;
+  return wait ? `${last} · ${wait}` : last;
 }
 
 function lastEvent(view: ReviewView, thread: HostReviewThread): string {

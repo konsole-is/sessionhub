@@ -61,7 +61,7 @@ const show = (view: View, asked: ReviewsPage | null = null, handlers: Handlers =
     'threads.create': () => thread(),
     ...handlers,
   });
-  renderWithQueries(
+  const { client } = renderWithQueries(
     <ReviewsView
       sessionId="s1"
       agent="Claude"
@@ -70,7 +70,7 @@ const show = (view: View, asked: ReviewsPage | null = null, handlers: Handlers =
       onWrite={() => {}}
     />,
   );
-  return { request, user: userEvent.setup() };
+  return { client, request, user: userEvent.setup() };
 };
 const card = (name = 'Your concern: Move the retry to the queue.') =>
   screen.findByRole('article', { name });
@@ -184,6 +184,26 @@ describe('a concern from a comment on the whole pull request', () => {
       id: 'P1',
       action: 'remove',
     });
+  });
+
+  it.each([
+    ['Settle', 'waiting', 'settled', /Waiting for dana/],
+    ['Reopen', 'settled', 'waiting', /Settled/],
+  ] as const)('leaves the chosen group after %s', async (name, from, to, chosen) => {
+    let now = viewOf({ concerns: [concern({ group: from })] });
+    const { client, user } = show(now, null, {
+      'reviews.get': () => now,
+      'reviews.settle': () => {
+        now = viewOf({ concerns: [concern({ group: to })] });
+        return null;
+      },
+    });
+    await user.click(await screen.findByRole('radio', { name: chosen }));
+    const article = await card();
+    await user.click(toggle(article));
+    await press(user, article, name);
+    await client.invalidateQueries();
+    await waitFor(() => expect(article).not.toBeVisible());
   });
 
   it('opens again after it was settled', async () => {

@@ -724,6 +724,16 @@ describe('following a pull request after the review of the owner', manyGitComman
       );
     });
 
+    it('needs the owner after the author deleted the answer to it, until the agent looked', async () => {
+      const { first, id } = await withPoint();
+      await poll([], withComments(first, comment('IC_2', world.author, 'Not now.')));
+      const found = { decision: 'ask_owner' as const, note: 'They want to wait.' };
+      await assess({ concerns: [decide(id, { ...found, answers: ['IC_2'] })] });
+      expect((await view()).concerns).toMatchObject([{ id, group: 'needs_you' }]);
+      const { concerns } = await poll([], withComments(first));
+      expect(concerns).toMatchObject([{ id, group: 'needs_you', checking: true }]);
+    });
+
     it('is settled and answered by the owner, with a comment that quotes their words', async () => {
       const { first, id } = await withPoint();
       const settle = (settled: boolean) =>
@@ -1158,6 +1168,63 @@ describe('following a pull request after the review of the owner', manyGitComman
         world.env.daemon.store.getSession(world.session.id)!,
       ]);
       expect([shown!.state, shown!.attention]).toEqual(['needs_you', '1 concern needs you']);
+    });
+
+    it('leaves the decision with the owner when the author deletes the answer', async () => {
+      const [{ comments }] = (await answered()) as [ReturnType<typeof thread>];
+      const differs = decide('T_1', { decision: 'ask_owner', note: 'It differs.' });
+      await assess({ concerns: [differs] });
+      const deleted = [thread('T_1', [comments.nodes[0]!])];
+      const checking = { id: 'T_1', group: 'needs_you', checking: true };
+      expect((await poll(deleted)).concerns).toMatchObject([checking]);
+      await assess({ concerns: [differs] });
+      expect((await poll(deleted)).concerns).toMatchObject([{ group: 'waiting', held: true }]);
+    });
+
+    it('leaves the decision with the owner when the answer goes while the agent assesses it', async () => {
+      const [{ comments }] = (await answered()) as [ReturnType<typeof thread>];
+      const open = thread('T_2', [comment('q2', 'owner', 'Rename it.')]);
+      await poll([thread('T_1', comments.nodes), open]);
+      await poll([thread('T_1', [comments.nodes[0]!]), open]);
+      const waiting = decide('T_2', { decision: 'waiting' });
+      const differs = decide('T_1', { decision: 'ask_owner', note: 'It differs.' });
+      await assess({ concerns: [differs, waiting], outcome: 'ask_owner' });
+      expect((await view()).concerns).toMatchObject([
+        { id: 'T_1', group: 'needs_you', checking: true },
+        { id: 'T_2', group: 'waiting' },
+      ]);
+    });
+
+    it('still counts as a decision that waits while the agent checks a push', async () => {
+      const threads = [thread('T_1', [asked()])];
+      await poll(threads);
+      await poll(threads, { headRefOid: world.push({ 'other.txt': 'one\n' }) });
+      setFollowing({ headAt: 0 });
+      await poll(threads);
+      await assess({ concerns: [decide('T_1', { decision: 'ask_owner', note: 'It differs.' })] });
+      const headRefOid = world.push({ 'other.txt': 'two\n' });
+      expect((await poll(threads, { headRefOid })).concerns).toMatchObject([
+        { id: 'T_1', group: 'waiting', held: true, checking: true },
+      ]);
+    });
+
+    it('comes once for a decision that the author answered, while another concern has no answer', async () => {
+      const threads = await answered();
+      const both = [...threads, thread('T_2', [comment('q2', 'owner', 'Rename it.')])];
+      await poll(both);
+      setFollowing({ headAt: Date.now() });
+      const differs = decide('T_1', { decision: 'ask_owner', note: 'The fix differs.' });
+      const open = decide('T_2', { decision: 'waiting', note: 'Nothing yet.' });
+      await assess({ concerns: [differs, open], outcome: 'ask_owner' });
+      await poll(both);
+      expect((await view()).concerns).toMatchObject([
+        { id: 'T_1', group: 'needs_you' },
+        { id: 'T_2', group: 'waiting' },
+      ]);
+      const { following } = record();
+      setFollowing({ assessment: { ...following.assessment!, authorDone: true } });
+      await poll(both);
+      expect(world.alerts.map(({ body }) => body)).toEqual(['The fix differs.']);
     });
 
     it('about a thread that the author resolved in silence names the concern, and no comment', async () => {
