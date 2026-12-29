@@ -26,6 +26,7 @@ const example: ReviewPullRequest = {
 
 /** A message after an answer of the author, for the preview. */
 const followExample: FollowUp = {
+  message: 1,
   pullRequest: example,
   events: ['octocat answered in the thread PRRT_1 on src/export.ts:19.'],
   head: '3f9a2c1d5e6b7a8c9d0e1f2a3b4c5d6e7f8a9b0c',

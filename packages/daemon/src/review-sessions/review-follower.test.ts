@@ -111,8 +111,9 @@ describe('following a pull request after the review of the owner', manyGitComman
     ...patch,
   });
   const assess = (patch: Partial<AssessmentInput> = {}) => {
-    const { head, base, baseRefName } = record();
+    const { head, base, baseRefName, following } = record();
     return env.daemon.reviewFollower.assess(session.id, {
+      message: following.message,
       head,
       base,
       base_branch: baseRefName,
@@ -333,6 +334,42 @@ describe('following a pull request after the review of the owner', manyGitComman
       await expect(assess()).rejects.toThrow('did not submit a review yet');
       await poll([thread('T_1', [asked()])], { state: 'MERGED', merged: true });
       await expect(assess({ concerns: [decide('T_1')] })).rejects.toThrow('merged');
+    });
+
+    it('is refused when it answers an older message than the last one', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      expect(sends()[0]).toContain('Give it message 1,');
+      setFollowing({ askedAt: Date.now() - 11 * MINUTE });
+      await poll([thread('T_1', [q, a, comment('b', author, 'Or do you want both?')])]);
+      expect(sends()[1]).toContain('Give it message 2,');
+      const late = { message: 1, concerns: [decide('T_1')] };
+      await expect(assess(late)).rejects.toMatchObject({
+        code: 'outdated',
+        message: expect.stringContaining('call assess_review with message 2'),
+      });
+      expect(record().following).toMatchObject({ assessment: null, handled: [] });
+      await assess({ message: 2, concerns: [decide('T_1')] });
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'agent' }]);
+    });
+
+    it('needs a decision again when the author edits a reply that the owner settled', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q, a])]);
+      const settle = { sessionId: session.id, id: 'T_1', settled: true };
+      await env.client.request('reviews.settle', settle);
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
+      await assess();
+      const edited = { ...a, body: 'Or upper case?', lastEditedAt: a.createdAt };
+      await poll([thread('T_1', [q, edited])]);
+      expect(sends().at(-1)).toContain('Or upper case?');
+      await expect(assess()).rejects.toThrow('T_1');
+      await assess({ concerns: [decide('T_1', { decision: 'ask_owner', author_asks: true })] });
+      expect((await view()).concerns).toMatchObject([{ group: 'needs_you' }]);
+      await env.client.request('reviews.settle', settle);
+      await poll([thread('T_1', [q, edited])]);
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
     });
 
     it('needs no decision for what the owner or the agent settled, until it changes', async () => {

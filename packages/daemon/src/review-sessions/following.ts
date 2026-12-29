@@ -87,6 +87,8 @@ export interface Following {
   owedSince: number | null;
   /** When the agent got the message that it did not answer yet. */
   askedAt: number | null;
+  /** The number of the last message, or 0 before the first one. */
+  message: number;
   assessment: Assessment | null;
   /** By the id of the concern. */
   concerns: Record<string, ConcernAssessment>;
@@ -111,6 +113,7 @@ export const NOT_FOLLOWED: Following = {
   heard: null,
   owedSince: null,
   askedAt: null,
+  message: 0,
   assessment: null,
   concerns: {},
   points: [],
@@ -207,11 +210,34 @@ export function aroundLastOwnIn(
 export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
   sameState(found, stateOfThread(thread, viewer)) && found.own === ownKey(thread, viewer);
 
+/** Whether `mark` knew `comment` as it is now. */
+export const isKnown = (mark: ConcernMark, comment: Parameters<typeof commentKey>[0]) =>
+  // Older versions stored the ids only.
+  mark.known.includes(commentKey(comment)) || mark.known.includes(comment.id);
+
 /** Whether nobody but the owner changed `thread` since the decision `mark`. */
 export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boolean {
-  if (!byOthers(thread, viewer).every(({ id }) => mark.known.includes(id))) return false;
+  if (!byOthers(thread, viewer).every((comment) => isKnown(mark, comment))) return false;
   if (mark.group === 'settled') return !mark.resolved || thread.resolved;
   return mark.resolved === thread.resolved;
+}
+
+/**
+ * Whether the decision `mark` on `point` is still current. Only the agent can say if a new comment
+ * is about the point, so a settled one ends only when the author edits a comment that belongs to it.
+ */
+export function holdsForPoint(
+  mark: ConcernMark,
+  { since }: Point,
+  review: Pick<ReviewRecord, 'author' | 'hostData'>,
+): boolean {
+  const answers = authorComments(review);
+  if (mark.group === 'waiting') return answers.every((answer) => isKnown(mark, answer));
+  const matched = new Set(since.map((match) => (match.kind === 'comment' ? match.id : null)));
+  return !answers.some(
+    (answer) =>
+      matched.has(answer.id) && mark.known.some((key) => isRewritten(key, commentKey(answer))),
+  );
 }
 
 /** Whether the agent assesses each change of the pull request: from the owner's first review on. */
@@ -258,8 +284,9 @@ export function authorDone(
     }) &&
     points.every((point) => {
       const { own, after } = aroundLastOwnIn(point, review);
+      const mark = concernMarks[point.id];
       return (
-        concernMarks[point.id]?.group === 'settled' ||
+        (mark?.group === 'settled' && holdsForPoint(mark, point, review)) ||
         settled(point.id, (found) => found.own === own) ||
         after.some((match) => match.kind === 'comment' && byAuthor.has(match.id))
       );
