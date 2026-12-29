@@ -1466,13 +1466,10 @@ describe('the life of a session', () => {
     const { session, terminal } = await startSession();
     const refresh = daemon.sessions.refreshAgents.bind(daemon.sessions);
     await refresh();
-    expect(
-      daemon.sessions.sendToAgent(session.id, 'first', {
-        label: { from: 'sessionhub', purpose: 'test' },
-      }),
-    ).toBe(true);
+    const first = daemon.sessions.deliverToAgent(session.id, 'first', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
     const sent = daemon.sessions.sendPrompt(session.id, 'second', false);
-    // The check before the Enter of the first message finds a new terminal in its place.
     vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
       await daemon.sessions.stop(session.id);
       await daemon.sessions.reopen(session.id);
@@ -1483,7 +1480,10 @@ describe('the life of a session', () => {
       }
     });
     expect(await sent).toBe(false);
+    // The prompt can be refused as soon as Stop begins, before the old terminal exits.
+    expect(await first).toBe(false);
     expect(daemon.host.isAlive(terminal.id)).toBe(false);
+    expect(daemon.sessions.agentRunning(session.id)).toBe(true);
     vi.restoreAllMocks();
   });
 
