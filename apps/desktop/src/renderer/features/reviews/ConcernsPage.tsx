@@ -59,18 +59,18 @@ export function ConcernRow({
   concern,
   thread,
   rows,
-  onAct,
+  onPost,
   onOpenFile,
 }: {
   concern: ReviewConcern;
   thread: HostReviewThread;
   rows: Rows;
-  /** Called before the owner replies, settles or opens the concern. */
-  onAct?: () => void;
+  /** Called before the reply of the owner goes out. */
+  onPost?: () => void;
   onOpenFile: OpenFile;
 }) {
   const { view, agent, fresh } = useReviewState();
-  const { buttons, error } = useDecisions(concern, thread, onAct);
+  const { buttons, error } = useDecisions(concern, thread);
   const { group } = concern;
   const lines = linesOfThread(thread);
   const place = `${filename(thread.path)}${lines && ` · ${lines}`}`;
@@ -117,7 +117,7 @@ export function ConcernRow({
         </span>
       </div>
       <LostCode thread={thread} />
-      <ThreadTalk thread={thread} {...(onAct ? { onAct } : {})} />
+      <ThreadTalk thread={thread} {...(onPost ? { onPost } : {})} />
     </ReviewRow>
   );
 }
@@ -129,7 +129,7 @@ export function ConcernItemRow({
 }: {
   item: ConcernItem;
   rows: Rows;
-  onAct?: () => void;
+  onPost?: () => void;
   onOpenFile: OpenFile;
 }) {
   if (item.thread) return <ConcernRow concern={item.concern} thread={item.thread} {...rest} />;
@@ -234,7 +234,7 @@ function ConcernList({
             <ConcernItemRow
               item={item}
               rows={rows}
-              onAct={() => filter.hold(item.concern)}
+              onPost={() => filter.hold(item.concern)}
               onOpenFile={onOpenFile}
             />
           </li>
