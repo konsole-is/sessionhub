@@ -166,9 +166,13 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     if (was.resolved !== is.resolved && !byOwner)
       events.push({ kind: is.resolved ? 'resolved' : 'reopened', threadId: id });
   }
-  for (const [concernId, key] of Object.entries(now.own))
-    if (review.following.concerns[concernId] && isRewritten(before.own[concernId] ?? null, key))
+  const pointIds = new Set(openPoints(review).map(({ id }) => id));
+  for (const [concernId, key] of Object.entries(now.own)) {
+    // The owner can settle a point before the agent assesses it, and an edit opens it.
+    const matters = review.following.concerns[concernId] || pointIds.has(concernId);
+    if (matters && isRewritten(before.own[concernId] ?? null, key))
       events.push({ kind: 'rewritten', concernId });
+  }
   for (const key of now.comments)
     if (!before.comments.includes(key)) events.push({ kind: 'comment', id: keyedComment(key) });
   const { ownComments = [], points = [] } = before;

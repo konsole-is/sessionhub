@@ -20,7 +20,6 @@ import {
   published,
   sameState,
   stateOfThread,
-  wholeKey,
   type ConcernAssessment,
   type Point,
   type ThreadState,
@@ -33,8 +32,8 @@ export interface ConcernMark {
   resolved: boolean;
   /** The `commentKey` of each comment of other people that sessionhub knew. */
   known: string[];
-  /** The `wholeKey` of a point then. */
-  whole?: string | null;
+  /** What the owner wrote about a point then, as `aroundLastOwnIn` says. */
+  own?: string | null;
   at: number;
   /** `Following.code` then. */
   code: string;
@@ -71,7 +70,7 @@ export const markOfPoint = (
   group,
   resolved: false,
   known: authorComments(review).map(commentKey),
-  whole: wholeKey(point, review),
+  own: aroundLastOwnIn(point, review).own,
   at: Date.now(),
   code: review.following.code,
 });
