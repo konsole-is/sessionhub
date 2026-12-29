@@ -1998,17 +1998,18 @@ export class SessionService {
             other.state !== 'archived' &&
             sessionUsesFolder(other, folder),
         );
-    let connected = !gemini.connected || (await gemini.connected());
-    if (connected && gemini.connected && folders) {
-      const current = await this.processFolders().catch(() => null);
-      folders = current && folders.concat(current);
-      connected = await gemini.connected();
-    }
+    const connected = !gemini.connected || (await gemini.connected());
     let sessionUses = !connected || gemini.inUse() || otherSessionUses();
     const reservedUses = reservedBefore || reserved();
-    const processUses =
+    let processUses =
       (folders?.some((dir) => isWithin(folder, dir)) ?? false) ||
       (!sessionUses && !reservedUses && folders !== null && isHeldOpen(folder));
+    const refresh = async () => {
+      folders = await this.processFolders().catch(() => null);
+      processUses = folders?.some((dir) => isWithin(folder, dir)) ?? false;
+      sessionUses = !(await gemini.connected!());
+      return folders !== null && !processUses && !sessionUses;
+    };
     const result = await removeUnusedWorktree(
       created,
       sessionUses || reservedUses || processUses || folders === null,
@@ -2017,6 +2018,7 @@ export class SessionService {
         sessionUses = gemini.inUse() || otherSessionUses();
         return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
       },
+      gemini.connected ? refresh : undefined,
     );
     if (this.startsClosed) return;
     const what = `worktree ${created.path} and its branch ${created.branch}`;

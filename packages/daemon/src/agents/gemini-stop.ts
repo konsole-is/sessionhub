@@ -144,11 +144,15 @@ export async function watchArchivedGemini(
       await sleep(50);
     }
     const cleanup = resources.move();
+    const expires = performance.now() + timeoutMs;
     return {
       connected,
       idle() {
         try {
-          return checks.every(({ id, idle }) => client.isAlive(id) && idle());
+          return (
+            performance.now() < expires &&
+            checks.every(({ id, idle }) => client.isAlive(id) && idle())
+          );
         } catch {
           return false;
         }

@@ -22,6 +22,7 @@ import { windowsProcessEnvironment } from '@sessionhub/protocol/windows';
 import * as geminiExit from '../src/agents/gemini-exit.ts';
 import { messageRule } from '../src/agents/message-label.ts';
 import { git } from '../src/git/git.ts';
+import * as gitCommands from '../src/git/git.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { readProcesses } from '../src/pty/background-commands.ts';
@@ -879,15 +880,16 @@ describe('starting agents and typing to them', () => {
         },
       );
 
-      const addNestedCheckout = async (path: string) => {
+      const addNestedCheckout = async (path: string, independent = false) => {
         const nested = join(path, 'ignored', 'nested');
         mkdirSync(join(repo, '.git', 'info'), { recursive: true });
         writeFileSync(join(repo, '.git', 'info', 'exclude'), 'ignored/\n');
-        await git(repo, ['worktree', 'add', '-q', '-b', 'nested', nested, 'main']);
+        if (independent) await git(repo, ['init', '-q', nested]);
+        else await git(repo, ['worktree', 'add', '-q', '-b', 'nested', nested, 'main']);
         writeFileSync(join(nested, 'draft'), 'keep');
       };
 
-      it.each(['before listing', 'during removal'])(
+      it.each(['before listing', 'during removal', 'in another repository'])(
         'protects an ignored nested checkout in an archived Gemini worktree created %s',
         async (when) => {
           const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
@@ -904,7 +906,7 @@ describe('starting agents and typing to them', () => {
               .mockResolvedValueOnce([])
               .mockResolvedValueOnce([])
               .mockImplementationOnce(async () => {
-                await addNestedCheckout(path);
+                await addNestedCheckout(path, when === 'in another repository');
                 return [];
               });
           }
@@ -949,7 +951,7 @@ describe('starting agents and typing to them', () => {
         },
       );
 
-      it.each(['branch', 'nested checkout'])(
+      it.each(['branch', 'nested checkout', 'nested repository'])(
         'keeps an archived Gemini worktree after a change to the %s during the last process scan',
         async (mode) => {
           const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
@@ -961,7 +963,7 @@ describe('starting agents and typing to them', () => {
           const nested = join(cwd, 'ignored', 'nested');
           scan.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
             if (mode === 'branch') await git(cwd, ['switch', '-c', 'other']);
-            else await addNestedCheckout(cwd);
+            else await addNestedCheckout(cwd, mode === 'nested repository');
             return [];
           });
           await daemon.sessions.archive(id, 'archive');
@@ -971,6 +973,92 @@ describe('starting agents and typing to them', () => {
           else expect(readFileSync(join(nested, 'draft'), 'utf8')).toBe('keep');
         },
       );
+
+      it('stops listing an archived Gemini worktree as safe if a commit lands while connecting', async () => {
+        const { path, list } = await archivedWorktree();
+        conversation();
+        writeFileSync(join(home, 'hold'), '');
+        const listing = list();
+        try {
+          await waitFor(() => existsSync(join(home, 'checking')));
+          await git(path, ['commit', '--allow-empty', '-m', 'local work']);
+        } finally {
+          rmSync(join(home, 'hold'));
+        }
+        expect(await listing).toMatchObject([{ state: 'in_use' }]);
+      });
+
+      it.each([
+        ['listing', 'offline'],
+        ['manual', 'offline'],
+        ['manual', 'process'],
+        ['automatic', 'offline'],
+        ['automatic', 'process'],
+      ])(
+        'keeps an archived Gemini worktree if something changes during the %s Git checks (%s)',
+        async (mode, change) => {
+          let entered: string | undefined;
+          const scan = vi
+            .spyOn(folderUse, 'processFolders')
+            .mockImplementation(async () => (entered ? [entered] : []));
+          const tryGit = gitCommands.tryGit;
+          let checks = 0;
+          const check = vi
+            .spyOn(gitCommands, 'tryGit')
+            .mockImplementation(async (dir, args, ...rest) => {
+              if (
+                args[0] === 'worktree' &&
+                args[1] === 'list' &&
+                ++checks === (mode === 'manual' ? 2 : 1)
+              ) {
+                if (change === 'offline') rmSync(join(home, 'status'));
+                else entered = dir;
+              }
+              return tryGit(dir, args, ...rest);
+            });
+          onTestFinished(() => {
+            scan.mockRestore();
+            check.mockRestore();
+          });
+          if (mode === 'listing') {
+            const { list } = await archivedWorktree();
+            conversation();
+            expect(await list()).toMatchObject([
+              { state: 'in_use', reason: expect.stringMatching(/Antigravity/) },
+            ]);
+          } else if (mode === 'manual') {
+            const { path, remove } = await archivedWorktree();
+            conversation();
+            await expect(remove()).rejects.toThrow(
+              change === 'offline' ? /Antigravity/ : /program/,
+            );
+            expect(existsSync(path)).toBe(true);
+          } else {
+            const { id, cwd, status } = await geminiWorktree();
+            await status(0);
+            await daemon.sessions.archive(id, 'archive');
+            expect(existsSync(cwd)).toBe(true);
+          }
+        },
+      );
+
+      it('keeps an archived Gemini worktree if the final checks outlast the observation', async () => {
+        const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+        const now = performance.now.bind(performance);
+        const clock = vi.spyOn(performance, 'now');
+        onTestFinished(() => {
+          clock.mockRestore();
+          scan.mockRestore();
+        });
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        scan.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+          clock.mockImplementation(() => now() + 10_000);
+          return [];
+        });
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(cwd)).toBe(true);
+      });
 
       it('watches the archived Gemini worktree until Git removes the folder', async () => {
         const { path, remove } = await archivedWorktree();

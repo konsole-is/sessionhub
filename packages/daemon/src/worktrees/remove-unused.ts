@@ -19,6 +19,7 @@ export async function removeUnusedWorktree(
   inUseByOtherSession: boolean,
   cancelled = false,
   mayRemove?: () => boolean,
+  refresh?: () => Promise<boolean>,
 ): Promise<'removed' | 'kept' | 'branch-kept' | 'holds-worktree'> {
   if (cancelled || inUseByOtherSession) return 'kept';
   // A filter program of the repository's configuration would run in the daemon when git
@@ -36,6 +37,12 @@ export async function removeUnusedWorktree(
   const nested = await holdsWorktree(created.path, env);
   if (nested === null) return 'kept';
   if (nested) return 'holds-worktree';
+  // Both the directory walk and the process scan can take time. Recheck Git after
+  // refreshing the holders, including nested repositories unknown to Git.
+  if (refresh) {
+    if (!(await refresh()) || !(await isUnused(created, env))) return 'kept';
+    if ((await holdsWorktree(created.path, env)) !== false) return 'kept';
+  }
   if (mayRemove && !mayRemove()) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
   return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))

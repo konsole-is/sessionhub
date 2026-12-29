@@ -281,8 +281,8 @@ export interface Methods {
   /** Runs the editor command with the worktree's folder as `{file}` and `{dir}`. */
   'worktrees.openInEditor': { params: { sessionId: string; path: string }; result: null };
   /**
-   * Removes a worktree that is safe to remove, and its local branch, and its remote branch
-   * when its pull request merged. Refuses any other worktree.
+   * Removes only a safe worktree. Tries to delete its local branch and, for a merged
+   * pull request, the remote branch. A branch that moved stays.
    */
   'worktrees.remove': { params: { sessionId: string; path: string }; result: WorktreeRemoval };
   /** Older daemons ignore pagedActivity and return entries without an activitySummary. */

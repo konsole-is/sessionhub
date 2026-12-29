@@ -130,13 +130,14 @@ export class WorktreeService {
     const { worktree, main } = entry;
     const pr = await this.matchedPullRequest(entry);
     await using gemini = await this.checkGeminiUse(worktree.path, main);
-    let folders = await this.processFolders();
+    const folders = await this.processFolders();
     if (gemini.connected) {
-      if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
-      folders = folders.concat(await this.processFolders());
-      if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
-      if ((await holdsWorktree(worktree.path)) !== false)
-        throw new RpcError(NESTED_CHECKOUT, 'invalid');
+      for (let pass = 0; pass < 2; pass++) {
+        if (pass) folders.push(...(await this.processFolders()));
+        if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
+        if ((await holdsWorktree(worktree.path)) !== false)
+          throw new RpcError(NESTED_CHECKOUT, 'invalid');
+      }
     }
     if (pr && pr.headRefOid !== worktree.head && !this.reviewOf(entry)) {
       const unsaved = await this.unsavedWork(worktree, pr);
@@ -288,6 +289,7 @@ export class WorktreeService {
 
   private async describe(entry: Claimed, folders: string[] | null): Promise<Worktree> {
     const { worktree, main, sessionId } = entry;
+    const tracked = this.trackedPullRequest(entry);
     const review = this.reviewOf(entry);
     const pr = review ? null : await this.matchedPullRequest(entry);
     const base = {
@@ -330,6 +332,20 @@ export class WorktreeService {
     if (gemini.connected) {
       if ((await holdsWorktree(worktree.path)) !== false)
         return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
+      if (!(await gemini.connected()) || gemini.inUse())
+        return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
+      const current = (await linkedWorktrees(main))?.worktrees.find(
+        (tree) => tree.path === worktree.path,
+      );
+      if (
+        !isDeepStrictEqual(worktree, current) ||
+        !isDeepStrictEqual(tracked, this.trackedPullRequest(entry))
+      )
+        return {
+          ...base,
+          state: 'in_use',
+          reason: 'The worktree or its pull request changed during the check.',
+        };
       if (gemini.inUse()) return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     }
     if (review) return { ...base, state: 'safe', reason: 'The review session is archived.' };
