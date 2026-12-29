@@ -3178,9 +3178,9 @@ export class SessionService {
         const names = Array.from(current.members.values(), (row) => row.name);
         const setup =
           (!launch.job &&
-            !agents.includes(job.name ?? '') &&
             current.hasHelper &&
-            names.length === 1) ||
+            names.length === 1 &&
+            (!agents.includes(job.name ?? '') || runsScript(job))) ||
           Array.from(current.members.keys()).some(
             (pid) => !launch.job?.members.has(pid) && isProfileCheck(pid),
           );

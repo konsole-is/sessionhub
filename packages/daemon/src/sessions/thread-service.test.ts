@@ -1015,6 +1015,46 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.skipIf(process.platform !== 'linux')(
+    'lets a script named after its profile finish setup before exec',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'sleep');
+      sessionService.launchOf('A')!.command = 'work';
+      const script = join(mkdtempSync(join(tmpdir(), 'profile-')), 'work');
+      writeFileSync(script, '#!/bin/sh\necho ready\nread answer\n', { mode: 0o755 });
+      const child = spawn(script);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' };
+        const job = {
+          pid,
+          ppid: 10,
+          pgid: pid,
+          tpgid: pid,
+          name: 'work',
+          started: linuxProcess(pid)?.started,
+        };
+        readProcesses
+          .mockResolvedValueOnce([shell, job, { ...job, pid: 21, ppid: pid, name: 'sleep' }])
+          .mockResolvedValue([shell, { ...job, name: 'codex' }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+        expect(host.written).toEqual([['term-A', 'Next task']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
   it('uses the startup scan even when a prompt arrives before it finishes', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
