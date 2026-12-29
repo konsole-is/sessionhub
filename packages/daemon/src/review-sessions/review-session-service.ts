@@ -463,7 +463,7 @@ export class ReviewSessionService {
       host: review.hostData,
       newComments: newComments(review).map((comment) => comment.id),
       concerns: concernsOf(review, { agentRuns: this.sessions.agentRunning(sessionId) }),
-      points: pointsOf(review).map(publicPoint),
+      points: pointsOf(review).map((point) => publicPoint(point, review)),
       unreadComments: unreadComments(review).map(({ id }) => id),
       advice: adviceOf(review, this.momentOf(sessionId)),
       approval: this.approvalOf(review),

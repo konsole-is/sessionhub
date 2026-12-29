@@ -5,6 +5,7 @@ import {
   approvalCounts,
   authorComments,
   commentKey,
+  hasLost,
   isOvertaken,
   isRewritten,
   keyedComment,
@@ -28,6 +29,8 @@ export type FollowEvent =
   | { kind: 'answered' | 'edited' | 'resolved' | 'reopened'; threadId: string }
   /** The owner edited the comment that the assessment of a concern is about. */
   | { kind: 'rewritten'; concernId: string }
+  /** A comment in a thread or about a point is gone. */
+  | { kind: 'deleted'; concernId: string }
   | { kind: 'comment'; id: string }
   /** A comment of the owner that the agent must go through. */
   | { kind: 'own'; id: string; edited: boolean }
@@ -166,12 +169,25 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     if (was.resolved !== is.resolved && !byOwner)
       events.push({ kind: is.resolved ? 'resolved' : 'reopened', threadId: id });
   }
-  const pointIds = new Set(openPoints(review).map(({ id }) => id));
-  for (const [concernId, key] of Object.entries(now.own)) {
-    // The owner can settle a point before the agent assesses it, and an edit opens it.
-    const matters = review.following.concerns[concernId] || pointIds.has(concernId);
-    if (matters && isRewritten(before.own[concernId] ?? null, key))
-      events.push({ kind: 'rewritten', concernId });
+  const concerns = [
+    ...concernThreads(review)
+      .filter(({ id }) => review.following.concerns[id])
+      .map(({ id }) => ({
+        id,
+        lost: hasLost(before.threads[id]?.replies ?? [], now.threads[id]?.replies ?? []),
+      })),
+    // The owner can settle a point before the agent assesses it, and a change opens it.
+    ...openPoints(review).map(({ id, since }) => {
+      const matched = new Set(since.map((match) => (match.kind === 'comment' ? match.id : '')));
+      const known = before.comments.filter((key) => matched.has(keyedComment(key)));
+      return { id, lost: hasLost(known, now.comments) };
+    }),
+  ];
+  for (const { id: concernId, lost } of concerns) {
+    const [was, is] = [before.own[concernId] ?? null, now.own[concernId] ?? null];
+    if (isRewritten(was, is)) events.push({ kind: 'rewritten', concernId });
+    if (lost || hasLost(was?.split(' ') ?? [], is?.split(' ') ?? []))
+      events.push({ kind: 'deleted', concernId });
   }
   for (const key of now.comments)
     if (!before.comments.includes(key)) events.push({ kind: 'comment', id: keyedComment(key) });
