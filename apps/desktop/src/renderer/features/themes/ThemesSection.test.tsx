@@ -138,6 +138,18 @@ function holdSave(saveConfig: ReturnType<typeof installBridge>['saveConfig']) {
   return (result: SaveConfigResult) => end(result);
 }
 
+function setupAtThemeLimit(kept?: Theme) {
+  // Each gallery card renders a miniature app. Keep the interactive preview in the editor.
+  const { ThemeSample } = previews;
+  const sample = vi
+    .spyOn(previews, 'ThemeSample')
+    .mockImplementation((props) => (props.onPick ? <ThemeSample {...props} /> : <></>));
+  onTestFinished(() => sample.mockRestore());
+  const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
+  const theme = kept ? { use: 'kept', kept, saved } : { use: 'a', saved };
+  return { ...setup(withTheme(theme)), saved };
+}
+
 describe('a look that the owner kept from an agent', () => {
   const kept = { ...builtInThemes[1]!, name: 'Deep water' };
 
@@ -217,8 +229,7 @@ describe('a look that the owner kept from an agent', () => {
   });
 
   it('does not bring an older look into use when the theme it replaces came into use', async () => {
-    const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
-    const { press, saveConfig, user } = setup(withTheme({ use: 'kept', kept, saved }));
+    const { press, saved, saveConfig, user } = setupAtThemeLimit(kept);
     const end = holdSave(saveConfig);
     await press('Notifications');
     await user.click(await screen.findByRole('switch', { name: 'Play a sound' }));
@@ -304,17 +315,6 @@ describe('the theme editor', () => {
       ],
     });
   });
-
-  function setupAtThemeLimit() {
-    // Each gallery card renders a miniature app. Keep the interactive preview in the editor.
-    const { ThemeSample } = previews;
-    const sample = vi
-      .spyOn(previews, 'ThemeSample')
-      .mockImplementation((props) => (props.onPick ? <ThemeSample {...props} /> : <></>));
-    onTestFinished(() => sample.mockRestore());
-    const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
-    return { ...setup(withTheme({ use: 'a', saved })), saved };
-  }
 
   it('asks which theme a sixth one replaces, and does not offer the one in use', async () => {
     const { press, stored, saveConfig } = setupAtThemeLimit();

@@ -736,7 +736,8 @@ export class ReviewService {
 
   /**
    * Keeps what the owning session knows of a pull request in step with the read `detail`. The
-   * first read is no news, and an approval that is gone can be news again when it returns.
+   * first read is no news, unless the pull request merged or closed after a session added it.
+   * An approval that is gone can be news again when it returns.
    */
   private keepTold(
     member: ItemMember,
@@ -748,6 +749,9 @@ export class ReviewService {
       const wasOpen = before && !isFinal(before);
       const first = wasOpen && (before.approvalIds || isFinal(detail)) ? before : detail;
       if (!isFinal(first)) this.store.setToldReview(member.key, reviewOf(first));
+      // The clock of the code host can differ from this one.
+      else if (!before && detail.updatedAt > member.addedAt - MINUTE)
+        this.store.setToldReview(member.key, { approvalIds: [], approved: false });
       return;
     }
     if (isFinal(detail)) return;
@@ -789,6 +793,27 @@ export class ReviewService {
       news.push({ ...entry, event: complete ? 'approved' : 'partly approved', told });
     }
     return news;
+  }
+
+  /**
+   * The pull requests of the session `sessionId`, such as `acme/widgets #5`, that did not merge
+   * or close yet and whose news goes to another session that added them later.
+   */
+  toldToOthers(sessionId: string): string[] {
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    return [...members.values()]
+      .filter(
+        ({ key, ref, linkedOnly, sessions, ownerSessionId }) =>
+          ref.kind === 'pr' &&
+          !linkedOnly &&
+          sessions.has(sessionId) &&
+          ownerSessionId !== sessionId &&
+          !isFinal(rows.get(key)?.detail ?? null),
+      )
+      .map(({ ref }) => `${ref.owner}/${ref.repo} #${ref.number}`);
   }
 
   markTold({ key, told }: PullRequestNews): void {
