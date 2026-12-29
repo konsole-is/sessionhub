@@ -1396,7 +1396,12 @@ export class ReviewSessionService {
       reviewedHead: review.head,
       reviewedBase: review.base,
       coveredReview: reviewId,
-      following: { ...following, reviewedCode: following.code, assessment: null },
+      following: {
+        ...following,
+        reviewedCode: following.code,
+        reviewedBaseRef: review.baseRefName,
+        assessment: null,
+      },
       pendingReview: false,
       proposedReview: null,
       overall: null,

@@ -445,7 +445,6 @@ export const toolSchemas = {
             ),
         }),
       )
-      .max(500)
       .default([])
       .describe('One decision for each concern that the message lists.'),
     outcome: z
