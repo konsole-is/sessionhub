@@ -4,6 +4,7 @@ import {
   addedIn,
   aroundLastOwn,
   aroundLastOwnIn,
+  askedMoreAt,
   authorComments,
   authorDone,
   awaitsAgent,
@@ -23,6 +24,8 @@ import {
   published,
   requestedAt,
   sameState,
+  saidReadyAt,
+  saysReady,
   stateOfThread,
   type ConcernAssessment,
   type Heard,
@@ -187,6 +190,8 @@ interface Subject {
    * it. `mark` is the last decision of the owner, also when it is no longer current.
    */
   isAnswered: (found: ThreadState, mark: ConcernMark | undefined) => boolean;
+  /** When the owner asked for more after someone resolved it, as `mark` says, or null. */
+  askedMoreAt: (mark: ConcernMark | undefined) => number | null;
   /** The group without an assessment, when the last decision `mark` is no longer current. */
   plain: (mark: ConcernMark | undefined) => ConcernGroup;
 }
@@ -204,6 +209,7 @@ function threadSubject(thread: HostReviewThread, viewer: string): Subject {
       // The host does not say when someone resolved it, but the mark of a reply does.
       (found.resolved && thread.resolvedBy !== viewer && !mark?.resolved) ||
       newAnswers(thread, viewer).some(({ id }) => knew(found, id)),
+    askedMoreAt: (mark) => askedMoreAt(thread, mark, viewer),
     plain: (mark) => plainGroup(thread, viewer, mark),
   };
 }
@@ -223,6 +229,7 @@ function pointSubjects(review: ReviewRecord): Subject[] {
       aroundLastOwnIn(point, review).after.some(
         (match) => match.kind === 'comment' && byAuthor.has(match.id) && knew(found, match.id),
       ),
+    askedMoreAt: () => null,
     plain: () => 'waiting',
   }));
 }
@@ -281,7 +288,8 @@ export function concernsOf(
   if (viewer === null) return [];
   // A reminder names only the concerns that the author did nothing about. The owner gets the rest.
   const isReviewDue = requestedAt(review) !== null && !awaitsRequest(review, now);
-  const done = isReviewDue || authorDone(review, concernParts(review), now);
+  const done =
+    isReviewDue || saysReady(review, now) || authorDone(review, concernParts(review), now);
   const waits = agentRuns && isFollowed(review) && awaitsAgent(following, now);
   return subjectsOf(review, viewer).map((subject): ReviewConcern => {
     const { concern, state, closed, answered, isAbout: about, holds: isCurrent, plain } = subject;
@@ -305,8 +313,10 @@ export function concernsOf(
           : state.replies.length > 0 ||
             state.resolved ||
             following.code !== following.reviewedCode);
+    const askedMoreAt = newer?.decision === 'waiting' ? subject.askedMoreAt(mark) : null;
+    const isReady = done && (askedMoreAt === null || saidReadyAt(review, now) > askedMoreAt);
     const isDone =
-      newer !== undefined && (done || (newer.answered ?? subject.isAnswered(newer, mark)));
+      newer !== undefined && (isReady || (newer.answered ?? subject.isAnswered(newer, mark)));
     const assessed = newer ? assessedGroup(newer, isDone) : 'waiting';
     const isHeld =
       newer?.decision === 'ask_owner' &&

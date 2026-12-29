@@ -123,7 +123,7 @@ Before the first review there is nothing to follow, so Changes starts in the wri
 
 **The overall comment** is an entry like the others. It opens in the place of the file. Without a text, it shows a field to type or dictate in. When the agent wrote one, it shows as a suggestion.
 
-**A suggestion** of the agent, on a line or as the overall comment, uses the block of every other thread in Changes. It has "Reject", "Edit" and "Add to review". The private chat about it is open below the text, because the owner discusses suggestions often. After an answer of the agent, "Update the comment" puts the agreed text in, as today, with a way back to the old text. A comment in the review has the same chat behind "Discuss".
+**A suggestion** of the agent, on a line or as the overall comment, uses the block of every other thread in Changes. It has "Reject", "Edit" and "Add to review". While the owner edits it, "Add to review" puts the new text into the review, and "Save" keeps the new text and leaves the decision open (owner, 2026-12-29). The private chat about it is open below the text, because the owner discusses suggestions often. After an answer of the agent, "Update the comment" puts the agreed text in, as today, with a way back to the old text. A comment in the review has the same chat behind "Discuss".
 
 **The bar** below the code says what goes out and what waits, such as "Will be sent: your overall comment and 1 line comment. 1 suggestion to decide." "Next to decide" goes through the suggestions, starting with the overall comment. "Submit review…" opens the menu with the verdicts, as today. Submit leaves out the suggestions that the owner did not decide on, and the menu says how many.
 

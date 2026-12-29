@@ -40,7 +40,13 @@ import { allConcerns, followed, placeOf, type OpenConcern } from './followed-con
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
 import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
-import { heardAtReview, heardOf, reviewEvents, type FollowEvent } from './review-events.ts';
+import {
+  heardAtReview,
+  heardOf,
+  reviewEvents,
+  withSettledReplies,
+  type FollowEvent,
+} from './review-events.ts';
 import { pullRequestOf, type ReviewSessionService } from './review-session-service.ts';
 
 /** How long no other push must arrive before the agent hears of one. */
@@ -157,10 +163,15 @@ export class ReviewFollower {
 
   /** The review when a message about it is due now, or null. */
   private async withDueEvents(sessionId: string): Promise<ReviewRecord | null> {
-    const review = this.openReview(sessionId);
-    if (!review) return null;
-    if (!isFollowed(review)) return review.notifiedHead === review.head ? null : review;
-    const { following } = review;
+    const found = this.openReview(sessionId);
+    if (!found) return null;
+    if (!isFollowed(found)) return found.notifiedHead === found.head ? null : found;
+    const before = found.following.heard;
+    const heard = before && withSettledReplies(before, found);
+    if (JSON.stringify(heard?.own) !== JSON.stringify(before?.own))
+      this.update(sessionId, { heard });
+    const following = { ...found.following, heard };
+    const review = { ...found, following };
     const events = reviewEvents(following.heard, review);
     const now = Date.now();
     if (events.length === 0) {
