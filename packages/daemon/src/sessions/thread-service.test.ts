@@ -1590,7 +1590,26 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('captures a delayed process list before an exit key changes the client', async () => {
+  it.each(['group', 'name'])(
+    'drops buffered keys if an exit key changes the foreground %s during replay',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const write = host.write.bind(host);
+      vi.spyOn(host, 'write').mockImplementation((id, data) => {
+        write(id, data);
+        if (change === 'group') host.group = 30;
+        else vi.spyOn(host, 'foreground').mockReturnValue('cat');
+      });
+      sessionService.ownerTypes('term-A', '/quit\r');
+      sessionService.ownerTypes('term-A', 'private');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual([['term-A', '/quit\r']]);
+    },
+  );
+
+  it('captures a delayed process list and drops later keys if the exit key changes the client', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
     runWrapper('A', 'claude');
@@ -1605,10 +1624,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     sessionService.ownerTypes('term-A', '/quit\r');
     sessionService.ownerTypes('term-A', 'x');
     expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
-    expect(host.written).toEqual([
-      ['term-A', '/quit\r'],
-      ['term-A', 'x'],
-    ]);
+    expect(host.written).toEqual([['term-A', '/quit\r']]);
   });
 
   it.each([true, false])(

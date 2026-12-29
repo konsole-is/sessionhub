@@ -2783,26 +2783,28 @@ export class SessionService {
             const observed = this.geminiObservations.get(launch);
             const captured = this.scanGeminiJobs([terminalId])
               .then(async () => {
-                await this.refreshAgents();
-                if (this.stopping || this.closing.has(session.id)) return;
-                const scanned = (await this.scanGeminiJobs([terminalId])).get(terminalId);
-                if (
-                  this.launches.get(terminalId) !== launch ||
-                  this.stopping ||
-                  this.closing.has(session.id) ||
-                  scanned?.blocked == null ||
-                  (launch.stateFile && readShellJob(launch.stateFile) !== 'agent') ||
-                  pending.changed ||
-                  (scanned.group !== undefined && scanned.group !== group) ||
-                  (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
-                  !this.agentRunning(session.id) ||
-                  this.host.foregroundGroup(terminalId, true) !== (scanned.group ?? group) ||
-                  this.observeForeground(terminalId).name !== foreground
-                )
-                  return;
-                launch.group ??= scanned.group ?? group;
+                for (const key of keys) {
+                  await this.refreshAgents();
+                  if (this.stopping || this.closing.has(session.id)) return;
+                  const scanned = (await this.scanGeminiJobs([terminalId])).get(terminalId);
+                  if (
+                    this.launches.get(terminalId) !== launch ||
+                    this.stopping ||
+                    this.closing.has(session.id) ||
+                    scanned?.blocked == null ||
+                    (launch.stateFile && readShellJob(launch.stateFile) !== 'agent') ||
+                    pending.changed ||
+                    (scanned.group !== undefined && scanned.group !== group) ||
+                    (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
+                    !this.agentRunning(session.id) ||
+                    this.host.foregroundGroup(terminalId, true) !== (scanned.group ?? group) ||
+                    this.observeForeground(terminalId).name !== foreground
+                  )
+                    return;
+                  launch.group ??= scanned.group ?? group;
+                  this.writeOwnerInput(terminalId, key, this.store.getSession(session.id));
+                }
                 launch.checkedKeys = true;
-                for (const key of keys) this.ownerTypes(terminalId, key);
               })
               .catch(() => {
                 launch.clientChanged = true;
@@ -2831,6 +2833,10 @@ export class SessionService {
         });
       }
     }
+    this.writeOwnerInput(terminalId, data, session);
+  }
+
+  private writeOwnerInput(terminalId: string, data: string, session: SessionRecord | null) {
     this.host.write(terminalId, data);
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
