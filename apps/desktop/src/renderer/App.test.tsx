@@ -2258,6 +2258,161 @@ describe('App session switcher', () => {
     expect(row(/Add retries/)).not.toHaveAttribute('data-switch-target');
     await user.keyboard('{/Control}');
   });
+
+  describe('for sessions that need the owner', () => {
+    const asks = { state: 'needs_you', attention: 'Merge it?' } as const;
+    const mixed = [
+      session({ id: 's0', title: 'Update deps', createdAt: 0, ...asks }),
+      session({ id: 's1', state: 'idle', createdAt: 1 }),
+      session({ id: 's2', title: 'Fix login', state: 'working', createdAt: 2 }),
+      session({ id: 's3', title: 'Ship docs', createdAt: 3, ...asks }),
+    ];
+    const target = () =>
+      document.querySelector('[data-switch-target]')?.getAttribute('data-session-id') ?? null;
+
+    it('opens the first one from the top on one press', async () => {
+      setup(mixed, liveTerminals());
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.keyboard('{Control>}{Alt>}j');
+      expect(target()).toBe('s0');
+      expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+      await user.keyboard('{/Alt}{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Update deps' })).toBeInTheDocument();
+      expect(target()).toBeNull();
+    });
+
+    it('goes on to the next one, back with Shift, and wraps at the end', async () => {
+      setup(mixed, liveTerminals());
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.keyboard('{Control>}{Alt>}jj');
+      expect(target()).toBe('s3');
+      await user.keyboard('j');
+      expect(target()).toBe('s0');
+      await user.keyboard('{Shift>}j{/Shift}');
+      expect(target()).toBe('s3');
+      await user.keyboard('{/Control}{/Alt}');
+      expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+    });
+
+    it('starts below the open session when that one needs the owner too', async () => {
+      localStorage.setItem('sessionhub.lastSession', 's0');
+      setup(mixed, liveTerminals());
+      await agentTextarea();
+      await userEvent.setup().keyboard('{Control>}{Alt>}j{/Alt}{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+    });
+
+    it('opens nothing after Escape', async () => {
+      setup(mixed, liveTerminals());
+      await agentTextarea();
+      await userEvent.setup().keyboard('{Control>}{Alt>}j{Escape}{/Alt}{/Control}');
+      expect(target()).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+    });
+
+    it('keeps the key from the terminal when no other session needs the owner', async () => {
+      setup(threeSessions, liveTerminals());
+      const terminal = await agentTextarea();
+      const reached = vi.fn();
+      terminal.addEventListener('keydown', reached);
+      const press = { key: 'j', code: 'KeyJ', ctrlKey: true, altKey: true };
+      expect(fireEvent.keyDown(terminal, press)).toBe(false);
+      expect(reached).not.toHaveBeenCalled();
+      expect(target()).toBeNull();
+    });
+
+    it('opens the session behind Settings', async () => {
+      localStorage.setItem('sessionhub.lastSession', 's0');
+      setup(mixed.slice(0, 3), liveTerminals());
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Settings' }));
+      await screen.findByRole('heading', { name: 'Settings' });
+      await user.keyboard('{Control>}{Alt>}j{/Alt}{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Update deps' })).toBeInTheDocument();
+    });
+
+    it('starts over with the other list when the key changes during a switch', async () => {
+      setup(mixed, liveTerminals());
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.keyboard('{Control>}{Tab}');
+      expect(target()).toBe('s2');
+      await user.keyboard('{Alt>}j');
+      expect(target()).toBe('s0');
+      await user.keyboard('{/Alt}{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Update deps' })).toBeInTheDocument();
+    });
+
+    it('ends a switch of the session panel, so only the session changes', async () => {
+      setup(mixed, liveTerminals());
+      await agentTextarea();
+      const user = userEvent.setup();
+      const marked = () =>
+        screen.queryAllByRole('tab').filter((tab) => 'switchTarget' in tab.dataset);
+      await user.keyboard('{Control>}p');
+      expect(marked()).toHaveLength(1);
+      await user.keyboard('{Alt>}j');
+      expect(marked()).toHaveLength(0);
+      expect(target()).toBe('s0');
+      await user.keyboard('{/Alt}{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Update deps' })).toBeInTheDocument();
+    });
+
+    it('marks the row of a folded project that holds the session', async () => {
+      localStorage.setItem('sidebar.project.p1', 'folded');
+      onTestFinished(() => localStorage.removeItem('sidebar.project.p1'));
+      setup(
+        [
+          session({ id: 's1' }),
+          session({ id: 's2', title: 'Export API', projectId: 'p1', ...asks }),
+        ],
+        {
+          ...liveTerminals(),
+          'projects.list': () => [
+            {
+              id: 'p1',
+              name: 'Session export',
+              summary: '',
+              ownerId: 'owner',
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        },
+      );
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.keyboard('{Control>}{Alt>}j');
+      expect(row(/^Session export/)).toHaveAttribute('data-switch-target', 'true');
+      await user.keyboard('{/Alt}{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Export API' })).toBeInTheDocument();
+      expect(row(/^Session export/)).not.toHaveAttribute('data-switch-target');
+    });
+
+    it('goes by the key of the configuration, and leaves it to a recording in Settings', async () => {
+      setup(mixed, {
+        ...liveTerminals(),
+        'config.get': () => ({ ...defaultConfig(), shortcuts: { nextNeedsYou: 'Alt+N' } }),
+      });
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.keyboard('{Control>}{Alt>}j{/Alt}{/Control}');
+      expect(target()).toBeNull();
+      await user.keyboard('{Alt>}n');
+      expect(target()).toBe('s0');
+      await user.keyboard('{Escape}{/Alt}');
+      await user.click(screen.getByRole('button', { name: 'Settings' }));
+      await user.click(await findTab('Shortcuts'));
+      const setting = await screen.findByRole('row', { name: /^Next session that needs you/ });
+      await user.click(within(setting).getByRole('button', { name: 'Change' }));
+      await user.keyboard('{Alt>}n{/Alt}');
+      expect(within(setting).queryByText(/Press the new keys/)).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
+    });
+  });
 });
 
 describe('App thread focus', () => {

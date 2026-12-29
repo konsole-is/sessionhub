@@ -1,90 +1,150 @@
 import { useEffect, useRef, useState } from 'react';
-import { switchOrder } from './switch-order.ts';
+import type { ShortcutMap } from '../../keys/shortcuts-map.ts';
+import { isTextField, needsYouStep } from '../../shortcuts.ts';
+import { needsYouSwitchOrder, switchOrder } from './switch-order.ts';
 
 interface SwitcherOptions {
   /** The active sessions, in the order of the sidebar. */
   active: readonly string[];
+  /** The sessions that need the owner, in the order of the sidebar. */
+  needsYou: readonly string[];
   current: string | null;
+  /** Whether `current` is on screen, and not behind another view such as Settings. */
+  showing: boolean;
+  shortcuts: ShortcutMap;
   /** Whether the switcher may start now, such as no dialog being open. */
   enabled: () => boolean;
+  /** Called when a switch starts. */
+  onStart: () => void;
   onOpen: (sessionId: string) => void;
 }
 
-/**
- * Switches sessions with Ctrl+Tab. While Ctrl is held, each Tab marks the next session of
- * switchOrder and Shift+Tab the one before; releasing Ctrl opens the marked session. Escape,
- * or the window losing the focus, ends the switch without opening anything. Returns the
- * marked session, or null when no switch is under way.
- */
-export function useSessionSwitcher({
-  active,
-  current,
-  enabled,
-  onOpen,
-}: SwitcherOptions): string | null {
-  const [marked, setMarked] = useState<string | null>(null);
+type Kind = 'active' | 'needsYou';
+
+interface Switch {
+  kind: Kind;
   // The order is fixed when the switch starts, so a session that moves in the sidebar during
   // the switch does not move under the mark.
-  const order = useRef<string[] | null>(null);
-  const markedRef = useRef<string | null>(null);
-  const latest = useRef({ active, current, enabled, onOpen });
+  order: string[];
+  from: string | null;
+  marked: string | null;
+}
+
+/** The step of a key event and the list that it goes through, or null for any other key. */
+function stepOf(
+  event: KeyboardEvent,
+  shortcuts: ShortcutMap,
+  switching: boolean,
+): { kind: Kind; step: 1 | -1 } | null {
+  if (event.isComposing) return null;
+  if (event.code === 'Tab' && event.ctrlKey && !event.altKey && !event.metaKey)
+    return { kind: 'active', step: event.shiftKey ? -1 : 1 };
+  // Settings records a new key for a shortcut.
+  if (event.target instanceof Element && event.target.closest('[data-key-recorder]')) return null;
+  const input = {
+    key: event.key,
+    code: event.code,
+    ctrlKey: event.ctrlKey,
+    shiftKey: event.shiftKey,
+    altKey: event.altKey,
+    metaKey: event.metaKey,
+    inTextField: isTextField(event.target),
+  };
+  const step = needsYouStep(input, shortcuts, switching);
+  return step && { kind: 'needsYou', step };
+}
+
+/** Whether a keyup lets go of a modifier that holds the switch. */
+function lifts(event: KeyboardEvent, kind: Kind, shortcuts: ShortcutMap): boolean {
+  if (kind === 'active') return event.key === 'Control';
+  const key = shortcuts.get('nextNeedsYou')?.key;
+  if (!key) return true;
+  // Alt can have the name of another key while Shift is down, so its flag counts too.
+  return (
+    (key.ctrl && (event.key === 'Control' || !event.ctrlKey)) ||
+    (key.alt && (event.key === 'Alt' || !event.altKey)) ||
+    (key.mod && (event.key === 'Meta' || !event.metaKey))
+  );
+}
+
+/**
+ * Switches sessions with Ctrl+Tab, or with the key of `nextNeedsYou` for the sessions that need
+ * the owner. While the modifiers of the key are held, each press marks the next session of that
+ * list and a press with Shift the one before; releasing a modifier opens the marked session.
+ * Escape, or the window losing the focus, ends the switch without opening anything. The other
+ * key starts over with its own list. Returns the marked session, or null when no switch is
+ * under way.
+ */
+export function useSessionSwitcher(options: SwitcherOptions): string | null {
+  const [marked, setMarked] = useState<string | null>(null);
+  const running = useRef<Switch | null>(null);
+  const latest = useRef(options);
   useEffect(() => {
-    latest.current = { active, current, enabled, onOpen };
+    latest.current = options;
   });
 
   useEffect(() => {
-    const mark = (id: string | null) => {
-      markedRef.current = id;
-      setMarked(id);
+    const run = (next: Switch | null) => {
+      running.current = next;
+      setMarked(next?.marked ?? null);
     };
-    const end = () => {
-      order.current = null;
-      mark(null);
+    const start = (kind: Kind): Switch | null => {
+      const { active, needsYou, current, showing } = latest.current;
+      const from = kind === 'active' || showing ? current : null;
+      const order =
+        kind === 'active' ? switchOrder(active, from) : needsYouSwitchOrder(needsYou, from);
+      const startsAtOpen = from !== null && order[0] === from;
+      // With no open session in the order, a single session is a target.
+      if (order.length < (startsAtOpen ? 2 : 1)) return null;
+      return { kind, order, from, marked: startsAtOpen ? from : null };
+    };
+    const take = (event: KeyboardEvent) => {
+      event.preventDefault();
+      // The shortcuts of the app listen on the window too, and must not act on this key.
+      event.stopImmediatePropagation();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (order.current && event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        end();
+      if (running.current && event.key === 'Escape') {
+        take(event);
+        run(null);
         return;
       }
-      if (event.code !== 'Tab' || !event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.isComposing) return;
-      const now = latest.current;
-      if (!order.current) {
-        if (!now.enabled()) return;
-        const found = switchOrder(now.active, now.current);
-        // With no open session in the order, a single session is a target.
-        if (found.length < (now.current && found[0] === now.current ? 2 : 1)) return;
-        order.current = found;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      const list = order.current;
-      const step = event.shiftKey ? -1 : 1;
-      const at = markedRef.current
-        ? Math.max(list.indexOf(markedRef.current), 0)
-        : list[0] === now.current
-          ? 0
-          : null;
-      // The first Tab without an open session at the start marks the first or the last row.
-      if (at === null) mark(step === 1 ? list[0]! : list[list.length - 1]!);
-      else mark(list[(at + step + list.length) % list.length]!);
+      const { shortcuts, enabled, onStart } = latest.current;
+      const pressed = stepOf(event, shortcuts, running.current !== null);
+      if (!pressed) return;
+      let now = running.current;
+      if (now?.kind !== pressed.kind) {
+        if (!enabled()) return;
+        now = start(pressed.kind);
+        // The agent would read Ctrl+Alt+J as a new line in its prompt.
+        if (now || pressed.kind === 'needsYou') take(event);
+        if (!now) return;
+        onStart();
+      } else take(event);
+      const { order } = now;
+      const at = now.marked ? order.indexOf(now.marked) : null;
+      // The first press without an open session at the start marks the first or the last row.
+      const next =
+        at === null
+          ? order.at(pressed.step === 1 ? 0 : -1)!
+          : order[(at + pressed.step + order.length) % order.length]!;
+      run({ ...now, marked: next });
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key !== 'Control' || !order.current) return;
-      const target = markedRef.current;
-      end();
-      if (target && target !== latest.current.current) latest.current.onOpen(target);
+      const now = running.current;
+      if (!now || !lifts(event, now.kind, latest.current.shortcuts)) return;
+      run(null);
+      if (now.marked && now.marked !== now.from) latest.current.onOpen(now.marked);
     };
+    const onBlur = () => run(null);
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('blur', end);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
-      window.removeEventListener('blur', end);
+      window.removeEventListener('blur', onBlur);
     };
   }, []);
 
