@@ -830,7 +830,7 @@ export class ReviewService {
   /**
    * The end or the approvals of each pull request that its owning session was not told of, as
    * the last read gives them. An entry stays until `markTold`, also after a restart. Only
-   * receipts can use the last known state while the host is unavailable.
+   * `acknowledge` can return news for a pull request the host reports as missing.
    */
   pullRequestNews(phase: 'send' | 'acknowledge' = 'send'): PullRequestNews[] {
     const rows = this.store.hostItems();

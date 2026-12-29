@@ -41,7 +41,7 @@ import {
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { geminiIdle, geminiServerRunning, stopGemini } from '../agents/gemini-stop.ts';
 import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
-import { GeminiQueue } from '../agents/gemini-queue.ts';
+import { GeminiQueue, type GeminiNews } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
 import { geminiSettings } from '../agents/gemini-status.ts';
 import {
@@ -138,7 +138,7 @@ export interface SessionServiceOptions {
   confirmComment?: (id: number, pending: PendingComment) => void;
   geminiCommentAccepted?: (sessionId: string) => void;
   hasReadItem?: (key: string) => boolean;
-  currentNews?: (news: PullRequestNews) => boolean;
+  geminiNews?: GeminiNews;
   canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait';
   recordPermissionAnswer?: (
     session: SessionRecord,
@@ -738,7 +738,7 @@ export class SessionService {
       options.hasReadItem,
       () => this.notifier.changed('sessions'),
       options.geminiCommentAccepted,
-      options.currentNews,
+      options.geminiNews,
     );
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;

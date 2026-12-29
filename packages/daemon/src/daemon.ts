@@ -258,7 +258,10 @@ export class Daemon {
       confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
       geminiCommentAccepted: (id) => this.recoverReplies(id),
       hasReadItem: (key) => this.reviews.hasReadItem(key),
-      currentNews: (news) => this.reviews.currentNews(news),
+      geminiNews: {
+        current: (news) => this.reviews.currentNews(news),
+        confirm: (news) => this.ciSender.confirmNews(news),
+      },
       canRetryFeedback: (id, requests) => this.reviews.canRetryFeedback(id, requests),
       mcpUrl: () => this.hostedMcp.url,
       recordPermissionAnswer: (session, allow) =>

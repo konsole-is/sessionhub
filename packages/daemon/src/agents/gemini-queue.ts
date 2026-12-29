@@ -79,6 +79,11 @@ function transcriptIdentity(path: string) {
 type Retry = { id: string; transcript: FileIdentity };
 type Listener = { sessionId: string; options: SendOptions; resolve: (sent: boolean) => void };
 
+export interface GeminiNews {
+  current(entry: PullRequestNews): boolean;
+  confirm(entry: PullRequestNews): void;
+}
+
 /** Pending messages belong to the original conversation, including across a daemon restart. */
 export class GeminiQueue {
   private readonly store: Store;
@@ -89,7 +94,7 @@ export class GeminiQueue {
   private readonly canRetryFeedback:
     ((sessionId: string, requests: PendingComment[]) => boolean | 'wait') | undefined;
   private readonly hasReadItem: ((key: string) => boolean) | undefined;
-  private readonly currentNews: ((entry: PullRequestNews) => boolean) | undefined;
+  private readonly news: GeminiNews | undefined;
   private readonly questionAnswered: (() => void) | undefined;
   private readonly commentAccepted: ((sessionId: string) => void) | undefined;
   private readonly submit: typeof sendToGemini;
@@ -112,7 +117,7 @@ export class GeminiQueue {
     hasReadItem?: (key: string) => boolean,
     questionAnswered?: () => void,
     commentAccepted?: (sessionId: string) => void,
-    currentNews?: (entry: PullRequestNews) => boolean,
+    news?: GeminiNews,
   ) {
     this.store = store;
     this.binding = binding;
@@ -122,7 +127,7 @@ export class GeminiQueue {
     this.confirmComment = confirmComment;
     this.canRetryFeedback = canRetryFeedback;
     this.hasReadItem = hasReadItem;
-    this.currentNews = currentNews;
+    this.news = news;
     this.questionAnswered = questionAnswered;
     this.commentAccepted = commentAccepted;
   }
@@ -559,9 +564,12 @@ export class GeminiQueue {
       const current = queue.filter((entry) => {
         if (!entry.attempted && this.missingChecks(entry)) return false;
         const { id, ciResult, prNews } = entry;
-        if (this.listeners.has(id)) return true;
-        if (prNews) return this.currentNews?.(prNews) !== false;
-        if (!ciResult) return true;
+        if (prNews && this.news && !this.news.current(prNews)) {
+          this.listeners.get(id)?.resolve(false);
+          this.listeners.delete(id);
+          return false;
+        }
+        if (!ciResult || this.listeners.has(id)) return true;
         const result = this.store.ciResult(ciResult.key);
         return result?.status === 'due' && result.foundAt === ciResult.foundAt;
       });
@@ -586,7 +594,7 @@ export class GeminiQueue {
       const comment = message.comment;
       const local = message.local;
       const feedback = message.autoFix;
-      if (this.needsProducer(message)) return;
+      if (this.needsProducer(message) && !(message.prNews && this.news)) return;
       const pending = () =>
         message.comment &&
         JSON.stringify(this.store.pendingComment(message.comment.id)) ===
@@ -748,7 +756,8 @@ export class GeminiQueue {
             const { key, ref } = comment.discussion;
             if (this.canRetryComment(sessionId, comment))
               this.store.setDiscussionWait(key, ref, sessionId);
-          } else options?.onSubmitted?.();
+          } else if (!listener && message.prNews) this.news?.confirm(message.prNews);
+          else options?.onSubmitted?.();
         } else if (local && !listener && this.store.getThread(local.id)?.sessionId === sessionId) {
           this.store.keepUnsentComment(local.id, local.body);
         } else if (attempted && feedback) {
