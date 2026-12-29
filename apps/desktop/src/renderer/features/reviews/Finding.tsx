@@ -92,7 +92,7 @@ export function Advice({
   if (!view.advice) return null;
   const { outcome, reason } = view.advice;
   const { sessionId, head, base } = view;
-  const canApprove = outcome === 'approve' || outcome === 'ask_owner';
+  const canApprove = (outcome === 'approve' || outcome === 'ask_owner') && !view.pullRequest.isOwn;
   const blocked = action.busy || held || stale;
   return (
     <section className={styles.advice} aria-label={adviceName[outcome]} data-part>

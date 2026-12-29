@@ -96,6 +96,13 @@ export function SubmitBar({
   const pr = view.pullRequest;
   // On their own pull request the owner cannot approve, and an older daemon sends no approval.
   const canApprove = !!view.approval && !pr.isOwn;
+  const permission = view.approval?.permission;
+  const [choseAt, setChoseAt] = useState(permission);
+  // A later choice in Your concerns counts more than the checkbox.
+  if (choseAt !== permission) {
+    setChoseAt(permission);
+    setApproves(null);
+  }
   const approveWhenSettled = approves ?? view.approval?.onSubmit ?? false;
   const ended = pr.state === 'merged' || pr.state === 'closed';
   const overall = overallOf(view);
@@ -168,6 +175,7 @@ export function SubmitBar({
       })
       .then((ok) => {
         if (!ok) return;
+        setApproves(null);
         setSent(comments.length > replies ? 'comments' : 'replies');
         onSent();
       });

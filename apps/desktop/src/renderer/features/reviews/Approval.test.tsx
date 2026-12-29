@@ -141,6 +141,13 @@ describe('the advice', () => {
     },
   );
 
+  it('has no approval for the pull request of the owner', async () => {
+    const pullRequest = reviewPullRequest({ isOwn: true });
+    show(reviewView({ host, pullRequest, advice: advice('ask_owner') }));
+    const region = within(await screen.findByRole('region', { name: 'Your decision' }));
+    expect(region.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+
   it('leads to the review that is not sent, and does not approve around it', async () => {
     const { onWrite, user } = show(
       reviewView({

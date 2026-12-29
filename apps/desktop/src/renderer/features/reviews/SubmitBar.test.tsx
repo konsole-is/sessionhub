@@ -25,10 +25,11 @@ const show = (
 ) => {
   const { request } = installBridge(handlers);
   const on = { onWrite: vi.fn(), onNext: vi.fn(), onSent: vi.fn(), onOpenConcerns: vi.fn() };
-  const { client } = renderWithQueries(
-    <SubmitBar view={view} agent="Claude" writing={writing} {...on} />,
-  );
-  return { client, request, on, user: userEvent.setup() };
+  const bar = (shown: View) => <SubmitBar view={shown} agent="Claude" writing={writing} {...on} />;
+  const { client, rerender } = renderWithQueries(bar(view));
+  /** Shows the next read of the review. */
+  const read = (next: View) => rerender(bar(next));
+  return { client, request, on, read, user: userEvent.setup() };
 };
 const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('button', { name: 'Submit review…' }));
@@ -108,6 +109,28 @@ describe('SubmitBar', () => {
       await user.click(choice());
       await user.click(within(menu).getByRole('menuitem', { name: /Request changes/ }));
       expect(sent(request)).toMatchObject({ approveWhenSettled: false });
+    });
+
+    it.each([
+      [
+        'the owner submitted',
+        async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(screen.getByRole('menuitem', { name: /Request changes/ }));
+        },
+        'ask',
+      ],
+      ['the owner chose another permission', async () => {}, 'without_review'],
+    ] as const)('starts as the daemon says again after %s', async (_, act, permission) => {
+      const shown = (patch: Parameters<typeof approval>[0]) =>
+        reviewView({ overall, approval: approval(patch) });
+      const { read, user } = show(shown({ permission: 'ask', onSubmit: false }));
+      await openMenu(user);
+      await user.click(choice());
+      expect(choice()).toBeChecked();
+      await act(user);
+      read(shown({ permission, onSubmit: false }));
+      if (!screen.queryByRole('menu')) await openMenu(user);
+      expect(choice()).not.toBeChecked();
     });
 
     it.each([

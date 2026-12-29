@@ -94,7 +94,8 @@ export function approvalsAfter(approvals: Approval[], sentReviews: HostReview[])
     const made = sentReviews.find(
       ({ id, state, body, commitOid }) =>
         // A push can dismiss it before this read. A review with a text is one of the owner.
-        (state === 'approved' || (state === 'dismissed' && body.trim() === '')) &&
+        (state === 'approved' || state === 'dismissed') &&
+        body.trim() === '' &&
         commitOid === approval.head &&
         !approval.known.includes(id),
     );
