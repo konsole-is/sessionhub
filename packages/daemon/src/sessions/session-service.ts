@@ -46,6 +46,7 @@ import { GeminiAdapter } from '../agents/gemini-adapter.ts';
 import { geminiSettings } from '../agents/gemini-status.ts';
 import {
   hasCheckOption,
+  interpreterIdentity,
   isGeminiCheck,
   isGitBatch,
   isProfileCheck,
@@ -369,9 +370,11 @@ interface JobCheck {
   recipients?: Map<number, ProcessRow>;
 }
 
+type Recipient = ProcessRow & { invocation?: string | null };
+
 interface ForegroundJob {
   pid: number;
-  members: Map<number, ProcessRow>;
+  members: Map<number, Recipient>;
   readers: Set<number>;
   hasHelper: boolean;
 }
@@ -391,14 +394,15 @@ function readsTerminal(row: ProcessRow): boolean | undefined {
 
 function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
-  const members = new Map<number, ProcessRow>();
+  const members = new Map<number, Recipient>();
   const readers = new Set<number>();
   let hasHelper = false;
   const pending = [job];
   while (pending.length) {
     const row = pending.pop()!;
     if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
-    if ((row.name !== 'claude' && row.name !== 'codex') || runsScript(row)) {
+    const script = runsScript(row);
+    if ((row.name !== 'claude' && row.name !== 'codex') || script) {
       pending.push(...(children.get(row.pid) ?? []));
       children.delete(row.pid);
     }
@@ -411,7 +415,12 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
       if (reader === false) continue;
       if (reader) readers.add(row.pid);
     }
-    members.set(row.pid, row);
+    members.set(
+      row.pid,
+      script && row.started && process.platform !== 'win32'
+        ? { ...row, invocation: interpreterIdentity(row.pid) }
+        : row,
+    );
   }
   return { pid: job.pid, members, readers, hasHelper };
 }
@@ -439,7 +448,13 @@ function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
   for (const [pid, before] of previous.members) {
     const after = current.members.get(pid);
     if (after) {
-      if (before.started !== after.started || before.name !== after.name) return true;
+      if (
+        before.started !== after.started ||
+        before.name !== after.name ||
+        before.stackStart !== after.stackStart ||
+        before.invocation !== after.invocation
+      )
+        return true;
     } else {
       const parent = previous.members.get(before.ppid);
       if (
@@ -3164,6 +3179,10 @@ export class SessionService {
         const agent = this.get(terminal.sessionId).agent;
         const agents = [agent, 'claude', 'codex'];
         const current = foregroundJob(rows, job);
+        if (Array.from(current.members.values()).some((row) => row.invocation === null)) {
+          check.blocked = null;
+          continue;
+        }
         const message = launch.message;
         if (message) {
           if (message.recipient && replacedClient(message.recipient, current))

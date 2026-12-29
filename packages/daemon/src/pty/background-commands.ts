@@ -16,6 +16,8 @@ export interface ProcessRow {
   zombie?: boolean;
   /** Start time when available, to distinguish processes that reuse an id. */
   started?: string;
+  /** Linux can give a new stack to a program that replaces itself with exec. */
+  stackStart?: string;
   /** The program name. On Windows the process groups are zero. */
   name?: string;
 }
@@ -156,6 +158,7 @@ export function linuxProcess(pid: number): ProcessRow | undefined {
       tpgid: Number(fields[5]),
       zombie: fields[0] === 'Z',
       started: fields[19],
+      stackStart: fields[25], // startstack is field 28 in proc_pid_stat(5).
     };
   } catch {
     return undefined;

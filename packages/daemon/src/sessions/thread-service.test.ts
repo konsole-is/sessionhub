@@ -959,6 +959,49 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'review']]);
   });
 
+  it.skipIf(process.platform !== 'linux').each(['before text', 'before Enter'])(
+    'refuses a saved prompt when the interpreter execs another script under the same PID %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'node');
+      const cwd = mkdtempSync(join(tmpdir(), 'exec-'));
+      writeFileSync(
+        join(cwd, 'first.cjs'),
+        [
+          'console.log("ready")',
+          'process.stdin.once("data", () => process.execve(process.execPath, [process.execPath, "other.cjs"], process.env))',
+        ].join('\n'),
+      );
+      writeFileSync(join(cwd, 'other.cjs'), 'console.log("replaced"); process.stdin.resume()');
+      const child = spawn(process.execPath, ['first.cjs'], { cwd });
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const original = linuxProcess(pid)!;
+        const rows = () => [
+          { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+          { ...linuxProcess(pid)!, name: original.name!, ppid: 10, pgid: pid, tpgid: pid },
+        ];
+        let replacement;
+        readProcesses.mockResolvedValueOnce(rows()).mockImplementationOnce(async () => {
+          child.stdin.write('replace\n');
+          await once(child.stdout, 'data');
+          replacement = linuxProcess(pid);
+          return rows();
+        });
+        if (when === 'before text') await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(replacement).toMatchObject({ name: original.name, started: original.started });
+        expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private text']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
   it('refuses a message when the refreshed job differs from the process snapshot', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');

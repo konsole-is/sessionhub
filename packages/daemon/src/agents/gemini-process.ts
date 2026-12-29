@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { isAgyCheck, isAgyExecutableName } from '@sessionhub/protocol';
@@ -14,6 +15,16 @@ function processArgs(pid: number) {
   }
   const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
   if (argv.pop() === '') return argv;
+}
+
+/** Compares interpreter invocations without keeping prompt text. Null means unreadable. */
+export function interpreterIdentity(pid: number): string | null {
+  try {
+    const argv = processArgs(pid);
+    return argv?.[0] ? hash('sha256', argv.join('\0')) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Looks for --version or --help before -- in the arguments after the program name. */
