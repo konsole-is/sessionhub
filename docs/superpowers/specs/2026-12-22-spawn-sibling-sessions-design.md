@@ -1,5 +1,11 @@
 # Spawn sibling sessions
 
+> Changed on 2026-12-29: the tool is now `spawn_independent_session` and has no
+> `placement`. It only starts independent top-level sessions, which report only
+> to the owner. A child that finds more work for its parent's task tells the
+> parent, which decides if it starts another child. The text below describes
+> the first version.
+
 An agent can discover work outside its current task. The session that needs
 the result should be able to track that work. An independent topic should
 have its own top-level session, even when it concerns the same repository.

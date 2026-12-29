@@ -37,7 +37,7 @@ import { ProjectService } from '../projects/project-service.ts';
 import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
 import { NOT_FOLLOWED } from '../review-sessions/following.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
-import { CHILD_REPORT_RULE, SKILL_MARKDOWN } from './skill.ts';
+import { CHILD_REPORT_RULE, INDEPENDENT_RULE, SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
@@ -1023,44 +1023,14 @@ describe('guidance on session worktrees', () => {
   });
 });
 
-describe('McpTools spawn_sibling_session', () => {
-  const caller = { sessionEnv: 'caller', parentPid: 0 };
-  const args = { cwd: '.', prompt: 'Write the guide' };
-
-  it('teaches agents how to place work that belongs to the parent or to neither task', () => {
-    for (const text of [SKILL_MARKDOWN, toolDescriptions.spawn_sibling_session]) {
+describe('McpTools spawn_independent_session', () => {
+  it('teaches agents that an independent session reports only to the owner', () => {
+    for (const text of [SKILL_MARKDOWN, toolDescriptions.spawn_independent_session]) {
       expect(text).toContain('spawn_session');
-      expect(text).toContain('parent');
-      expect(text).toContain('root');
-      expect(text).toContain('independent');
+      expect(text).toContain(INDEPENDENT_RULE);
     }
-    expect(SKILL_MARKDOWN).toContain('spawn_sibling_session');
+    expect(SKILL_MARKDOWN).toContain('spawn_independent_session');
   });
-
-  it.each([undefined, 'child'])(
-    'requires an explicit valid placement, got %s',
-    async (placement) => {
-      const { store, tools } = setup();
-      store.insertSession(sessionRecord({ id: 'caller' }));
-      await expect(
-        tools.call(caller, 'spawn_sibling_session', { ...args, placement }),
-      ).rejects.toThrow(/placement/);
-      expect(store.listSessions()).toHaveLength(1);
-    },
-  );
-
-  it.each([null, 'ended', 'archived'] as const)(
-    'refuses parent placement when the parent is %s',
-    async (state) => {
-      const { store, tools } = setup();
-      if (state) store.insertSession(sessionRecord({ id: 'parent', state }));
-      store.insertSession(sessionRecord({ id: 'caller', parentId: state ? 'parent' : null }));
-      await expect(
-        tools.call(caller, 'spawn_sibling_session', { ...args, placement: 'parent' }),
-      ).rejects.toThrow(/parent.*root/);
-      expect(store.listSessions()).toHaveLength(state ? 2 : 1);
-    },
-  );
 });
 
 describe('McpTools send_to_session', () => {

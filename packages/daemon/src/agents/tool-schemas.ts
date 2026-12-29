@@ -6,6 +6,7 @@ import {
   CHILD_REPORT_RULE,
   END_TURN_CHOICES,
   IDLE_RULE,
+  INDEPENDENT_RULE,
   MERGE_RULE,
   PRIVATE_COMMENT_RULE,
 } from './skill.ts';
@@ -551,12 +552,7 @@ export const toolSchemas = {
       .describe('Copy asked_at from the matching pending_questions entry in read_status.'),
   }),
   spawn_session: spawnSession,
-  spawn_sibling_session: spawnSession.extend({
-    placement: z
-      .enum(['parent', 'root'])
-      .describe(
-        'Use parent for another part of your live parent’s task, or root for independent work outside the project.',
-      ),
+  spawn_independent_session: spawnSession.extend({
     cwd: z
       .string()
       .describe(
@@ -726,9 +722,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   resolve_owner_question:
     'Clear your pending Git question only when the owner clearly answered it in the terminal. Use the exact comment_id and asked_at from read_status. This does not post, authorize a fix or resolve a thread on the code host.',
   spawn_session:
-    'Start a child session for part of your task in the folder cwd. For other tasks use spawn_sibling_session. To let the child work on your branch, pass the folder of your own worktree. To give the child a separate branch, pass the main checkout of the repository. sessionhub then creates a session worktree for the child when the setting of the repository is on. Sessions nest at most 3 levels below a top-level session, and a session runs at most 10 child sessions at a time. The owner works with the child directly. Do not ask the child for progress reports: read_status shows the phase that it works on.',
-  spawn_sibling_session:
-    'Start a separate session. For another part of your parent’s task, use parent to share that live parent and its project. For an independent topic, use root to start outside the session tree and project. For your own subtasks use spawn_session. Give a self-contained prompt. You cannot message a sibling. Each original tree can have at most 10 independent sessions running at once.',
+    'Start a child session for part of your task in the folder cwd. For unrelated work use spawn_independent_session. To let the child work on your branch, pass the folder of your own worktree. To give the child a separate branch, pass the main checkout of the repository. sessionhub then creates a session worktree for the child when the setting of the repository is on. Sessions nest at most 3 levels below a top-level session, and a session runs at most 10 child sessions at a time. The owner works with the child directly. Do not ask the child for progress reports: read_status shows the phase that it works on.',
+  spawn_independent_session: `Start a separate top-level session for work that is unrelated to your task. It has no parent, stays outside your project and keeps running when your session is archived. For a part of your own task use spawn_session. Give a self-contained prompt. ${INDEPENDENT_RULE} Each original tree can have at most 10 independent sessions running at once.`,
   send_to_session: `Send a message to your parent session or to one of your direct child sessions. sessionhub hands it to the agent of that session, which starts a turn for it. ${CHILD_REPORT_RULE} read_status lists your parent and children with their ids.`,
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
   name_session:
