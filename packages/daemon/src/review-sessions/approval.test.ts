@@ -48,6 +48,8 @@ const approve: Assessment = {
   reason: 'All is settled.',
   authorAsks: false,
   authorDone: false,
+  asked: [],
+  ownReplies: [],
   at: 10,
 };
 const approval = (patch: Partial<Approval> = {}): Approval => ({

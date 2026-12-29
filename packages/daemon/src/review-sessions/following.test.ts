@@ -96,6 +96,8 @@ const said = (outcome: Assessment['outcome'], patch: Partial<Assessment> = {}): 
   reason: 'Because.',
   authorAsks: false,
   authorDone: false,
+  asked: [],
+  ownReplies: [],
   at: 10,
   ...patch,
 });
@@ -317,19 +319,21 @@ describe('what needs the owner', () => {
   });
 
   it('is no question any more once the owner answered it on the whole pull request', () => {
-    const question = { assessment: said('ask_owner', { authorAsks: true }) };
-    const wrote = (login: string, at: number) =>
-      calls(review([], question, {}, { comments: [comment(login, at)] }));
-    expect(wrote('owner', 11)).toEqual([]);
-    expect(wrote('owner', 9)).toEqual(['ask_owner']);
-    expect(wrote('mona', 11)).toEqual(['ask_owner']);
+    const wrote = (each: HostComment, ownReplies: string[] = []) => {
+      const question = { assessment: said('ask_owner', { authorAsks: true, ownReplies }) };
+      return calls(review([], question, {}, { comments: [each] }));
+    };
+    const reply = comment('owner', 9);
+    expect(wrote(reply)).toEqual([]);
+    expect(wrote(reply, [commentKey(reply)])).toEqual(['ask_owner']);
+    expect(wrote(comment('mona', 11))).toEqual(['ask_owner']);
   });
 
   it('is nothing more once the owner answered each concern that the outcome was about', () => {
     const answered = thread([asked, answer]);
     const question = decided(answered, 'ask_owner', { authorAsks: true });
     const replied = thread([asked, answer, comment('owner', 20)]);
-    const done = { authorDone: true };
+    const done = { authorDone: true, asked: ['T1'] };
     const asks = { ...question, assessment: said('ask_owner', done) };
     expect(calls(review([replied], asks))).toEqual([]);
     const marked = { concernMarks: { T1: markOf(answered, 'owner', 'settled') } };
@@ -635,7 +639,12 @@ describe('a point of a comment of the owner', () => {
           {
             ...found({ decision: 'ask_owner' }),
             points: [point(patch)],
-            assessment: said('ask_owner', { authorDone: true, authorAsks }),
+            assessment: said('ask_owner', {
+              authorDone: true,
+              authorAsks,
+              asked: ['P1'],
+              ownReplies: [commentKey(request)],
+            }),
           },
           [request, ...comments],
         ),
