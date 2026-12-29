@@ -404,7 +404,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
 }
 
 function runsScript(job: ProcessRow) {
-  const interpreter = /^(?:sh|bash|dash|zsh|ksh|fish|node|python[\d.]*)$/;
+  const interpreter = /^(?:sh|bash|dash|zsh|ksh|fish|node|python[\d.]*|ruby[\d.]*|perl|php|lua)$/;
   if (interpreter.test(job.name ?? '')) return true;
   if (!sameLinuxProcess(job)) return false;
   try {
@@ -416,7 +416,7 @@ function runsScript(job: ProcessRow) {
 }
 
 function isHelper(name: ProcessRow['name']) {
-  return name === 'git' || name === 'rg';
+  return name === 'git' || name === 'rg' || name === 'sleep';
 }
 
 function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
@@ -601,7 +601,7 @@ export class SessionService {
       stateFile?: string | undefined;
       job?: ForegroundJob;
       clientChanged?: boolean;
-      firstKeys?: string[];
+      firstKeys?: { keys: string[]; initial?: JobCheck; changed: boolean };
     }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -2719,7 +2719,7 @@ export class SessionService {
     }
     const launch = this.launches.get(terminalId);
     if (launch?.firstKeys) {
-      launch.firstKeys.push(data);
+      launch.firstKeys.keys.push(data);
       return;
     }
     if (
@@ -2743,22 +2743,20 @@ export class SessionService {
           if (!launch.job && !this.stopping) {
             // On macOS ps can take its snapshot after an exit key changes the client.
             const keys = [data];
-            launch.firstKeys = keys;
+            const pending = { keys, changed: false };
+            launch.firstKeys = pending;
             const observed = this.geminiObservations.get(launch);
             const captured = this.scanGeminiJobs([terminalId])
-              .then(async (jobs) => {
+              .then(async () => {
                 await this.refreshAgents();
                 if (this.stopping || this.closing.has(session.id)) return;
-                const initial = jobs.get(terminalId);
                 const scanned = (await this.scanGeminiJobs([terminalId])).get(terminalId);
                 if (
                   this.launches.get(terminalId) !== launch ||
                   this.stopping ||
                   this.closing.has(session.id) ||
                   scanned?.blocked == null ||
-                  initial?.blocked !== scanned.blocked ||
-                  initial.group !== scanned.group ||
-                  !isDeepStrictEqual(initial.clients, scanned.clients) ||
+                  pending.changed ||
                   (scanned.group !== undefined &&
                     scanned.group !== group &&
                     otherProfileCommand(launch.command, [foreground], session.agent, {
@@ -3134,6 +3132,12 @@ export class SessionService {
         if (!launch.stateFile) launch.group ??= shell.tpgid;
         if (!launch.clientChanged) launch.job = current;
         else if (forPrompt) check.blocked = true;
+      }
+      for (const [id, check] of result) {
+        const pending = this.launches.get(id)?.firstKeys;
+        if (!pending) continue;
+        pending.initial ??= check;
+        if (!isDeepStrictEqual(pending.initial, check)) pending.changed = true;
       }
       return result;
     });

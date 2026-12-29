@@ -873,24 +873,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('allows a custom launcher to run Git before starting Codex', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
-      [{ id: 'A' }],
-      [],
-    );
-    reopen('A');
-    store.updateSession('A', { agent: 'work' });
-    runWrapper('A', 'git');
-    sessionService.launchOf('A')!.command = 'start-custom';
-    const rows = await readProcesses();
-    rows[1]!.name = 'start-custom';
-    readProcesses
-      .mockResolvedValueOnce(rows)
-      .mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
-    await sessionService.refreshAutoFixTargets(['A']);
-    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
-    expect(host.written).toEqual([['term-A', 'Next task']]);
-  });
+  it.each(['git', 'sleep'])(
+    'allows a custom launcher to run %s before starting Codex',
+    async (helper) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', helper);
+      sessionService.launchOf('A')!.command = 'start-custom';
+      const rows = await readProcesses();
+      rows[1]!.name = 'start-custom';
+      readProcesses
+        .mockResolvedValueOnce(rows)
+        .mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
 
   it('uses the startup scan even when a prompt arrives before it finishes', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -950,6 +953,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       expect(host.written).toEqual(stays ? [['term-A', 'Private text']] : []);
     },
   );
+
+  it('refuses Enter when a Ruby launcher restarts a client with the same name', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command = 'ruby launcher.rb';
+    const rows = await readProcesses();
+    rows[1]!.name = 'ruby';
+    readProcesses
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValue([rows[0]!, rows[1]!, { ...rows[2]!, pid: 22 }]);
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual([['term-A', 'Private text']]);
+  });
 
   it.each(['python3', 'node', 'sh'])(
     'refuses input after the custom client exits back to its wrapper (%s)',
@@ -1098,6 +1115,29 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       expect(host.written).toEqual([]);
     },
   );
+
+  it('drops a buffered paste when a newer scan saw a different wrapped Gemini client', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    vi.spyOn(host, 'foreground').mockReturnValue('wrapper');
+    const rows = await readProcesses();
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<typeof rows>();
+    readProcesses
+      .mockResolvedValueOnce(rows)
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return finish.promise;
+      })
+      .mockResolvedValue([rows[0]!, rows[1]!, { ...rows[2]!, pid: 22 }]);
+    sessionService.ownerTypes('term-A', 'Private paste\r');
+    await started.promise;
+    await sessionService.refreshAutoFixTargets(['A']);
+    finish.resolve(rows);
+    await sessionService['waitForGeminiScans']('A');
+    expect(host.written).toEqual([]);
+  });
 
   it.each(['same client', 'new PID', 'reused PID'])(
     'checks whether the wrapped Gemini client changes before releasing a paste (%s)',
