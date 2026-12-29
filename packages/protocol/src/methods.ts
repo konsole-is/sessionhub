@@ -566,10 +566,10 @@ export interface Methods {
    * missing. When `replaces` is given, every action but `undo` and an edit without `body` fails
    * with the code `outdated` if it is not the body that the comment has now. `accept` takes only a
    * proposal, `delete` only a draft, `reject` and `edit` a proposal or a draft, and an edited
-   * comment is a draft. With `proposed`, an edited proposal stays a proposal. `undo` takes a comment that was rejected since the last Submit, and gives
-   * it the state from before. `restore` takes a proposal or a draft with `previous`, and gives it
-   * that text back. Any other action, and any action on a `submitted` comment, fails with the code
-   * `invalid`.
+   * comment is a draft. With `proposed`, an edited proposal stays a proposal. `undo` takes a
+   * comment that was rejected since the last Submit, and gives it the state from before. `restore`
+   * takes a proposal or a draft with `previous`, and gives it that text back. Any other action, and
+   * any action on a `submitted` comment, fails with the code `invalid`.
    */
   'reviews.updateComment': {
     params: {
