@@ -69,7 +69,7 @@ describe('following a pull request after the review of the owner', manyGitComman
     it('comes again when the owner rewrites an earlier one of their comments in a thread', async () => {
       const [q, a, more] = [
         asked(),
-        comment('a', author),
+        comment('a', world.author),
         comment('more', 'owner', 'And test it.'),
       ];
       await poll([thread('T_1', [q])]);
