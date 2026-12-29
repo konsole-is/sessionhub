@@ -23,21 +23,22 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 
 ## PRs / worktrees
 
-| Issue | Branch                                       | Worktree path                              | PR to feat/gemini-antigravity | Status      |
-| ----- | -------------------------------------------- | ------------------------------------------ | ----------------------------- | ----------- |
-| #430  | feat/gemini-antigravity--launch-models       | ../gemini-antigravity--launch-models       | #445                          | self-merged |
-| #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       | #446                          | self-merged |
-| #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations | #475                          | self-merged |
-| #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    | #492                          | self-merged |
-| #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    | #493                          | self-merged |
-| #504  | fix/gemini-antigravity--integration-guards   | ../gemini-antigravity--integration-guards  | #505                          | self-merged |
-| #508  | fix/gemini-antigravity--session-status       | ../gemini-antigravity--session-status      | #509                          | self-merged |
-| #517  | fix/gemini-antigravity--terminal-replies     | ../gemini-antigravity--terminal-replies    | #531                          | self-merged |
-| #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
-| #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
-| #540  | fix/gemini-antigravity--keep-conversation    | ../sessionhub-2ad21ee5                     | #544                          | self-merged |
-| #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     | #547                          | self-merged |
-| #576  | fix/gemini-antigravity--protect-client       | ../sessionhub-9a03bd1b                     | #586                          | in progress |
+| Issue | Branch                                              | Worktree path                              | PR to feat/gemini-antigravity | Status      |
+| ----- | --------------------------------------------------- | ------------------------------------------ | ----------------------------- | ----------- |
+| #430  | feat/gemini-antigravity--launch-models              | ../gemini-antigravity--launch-models       | #445                          | self-merged |
+| #431  | feat/gemini-antigravity--connect-agent              | ../gemini-antigravity--connect-agent       | #446                          | self-merged |
+| #432  | feat/gemini-antigravity--route-conversations        | ../gemini-antigravity--route-conversations | #475                          | self-merged |
+| #433  | feat/gemini-antigravity--deliver-messages           | ../gemini-antigravity--deliver-messages    | #492                          | self-merged |
+| #434  | feat/gemini-antigravity--recover-sessions           | ../gemini-antigravity--recover-sessions    | #493                          | self-merged |
+| #504  | fix/gemini-antigravity--integration-guards          | ../gemini-antigravity--integration-guards  | #505                          | self-merged |
+| #508  | fix/gemini-antigravity--session-status              | ../gemini-antigravity--session-status      | #509                          | self-merged |
+| #517  | fix/gemini-antigravity--terminal-replies            | ../gemini-antigravity--terminal-replies    | #531                          | self-merged |
+| #532  | fix/gemini-antigravity--delivery-checks             | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
+| #533  | fix/gemini-antigravity--delivery-checks             | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
+| #540  | fix/gemini-antigravity--keep-conversation           | ../sessionhub-2ad21ee5                     | #544                          | self-merged |
+| #541  | fix/gemini-antigravity--expire-choices              | ../sessionhub-6c3160fe                     | #547                          | self-merged |
+| #576  | fix/gemini-antigravity--protect-client              | ../sessionhub-9a03bd1b                     | #586                          | self-merged |
+| #599  | fix/gemini-antigravity--guard-approvals-and-removal | ../sessionhub-a71b3de1                     | pending                       | in progress |
 
 ## Contracts
 
@@ -153,10 +154,16 @@ Draft #565 now includes the first five fixes for #576 through 7e4176fe. The CLI 
 
 Main through 5e17ada2 is in #565 at b4c19998. The macOS check reached its 30-minute limit during `make test`. The other 11 checks passed. The macOS check now has the same 90-minute limit as Windows. The owner authorized merging #565 once CI passes. Live cancellation with two active clients and native macOS and Windows delivery and shutdown remain unverified.
 
+PR #586 merged into the Gemini branch at bb07f07e after all 12 checks passed on 719800c9. The merged tree matches the result of combining that commit with cbe7a0f7. Issue #576 is closed. Saved prompts and buffered input follow the original client through wrappers and pipelines. A replacement client cannot receive the remaining keys when Sessionhub detects the switch.
+
+Integration review round 7 compared bb07f07e with main at 42e89c14. The Linux suite passed 10,225 tests with 51 skipped and 91.93% line coverage. The run allowed 20 seconds for each test and hook. All six daemon workflows, type checks, lint, formatting and ShellCheck passed.
+
+The review found three issues and declined none. A buffered Enter can reach an approval in a fork. The Worktrees tab can offer to remove a detached Gemini checkout while work continues on the server. Archive can miss a wrapped client when the process list is unreadable. Sibling session a71b3de1-2981-4fdb-a1ab-889bf3060e21 is fixing them together in #599.
+
 ## Pending snapshot
 
-1. Use feature-dev-workflow:fanning-out-with-worktrees to review #586 against #576. The sibling branch includes the checks for both the original prompt recipient and newer process observations. Merge #586 into feat/gemini-antigravity after review and green CI, then close #576.
-2. Use feature-dev-workflow:reviewing-feature-progress and feature-dev-workflow:local-review-loop on the combined branch against main. Use feature-dev-workflow:opening-a-pull-request to mark #565 ready. Keep the live test limits in the PR and merge it once the latest commit passes CI.
+1. Check the sibling PR for #599 and its merge into feat/gemini-antigravity. Confirm that #599 closes. The sibling session owns that PR.
+2. Repeat the combined review and Linux checks on the feature branch. Update #565 with the results and mark it ready when clean. Keep the live test limits in the PR. The owner authorized merging it once the latest commit passes CI.
 
 ## Resume checklist
 
