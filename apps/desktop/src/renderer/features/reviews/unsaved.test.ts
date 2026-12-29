@@ -1,7 +1,7 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
-import { useUnsavedField } from './unsaved.ts';
+import { useHasUnsaved, useUnpostedReply, useUnsavedField } from './unsaved.ts';
 
 describe('a field with a text that is not saved', () => {
   beforeEach(() => void vi.useFakeTimers());
@@ -40,6 +40,19 @@ describe('a field with a text that is not saved', () => {
     first.unmount();
     expect(told()).toEqual([says(true)]);
     second.unmount();
+    expect(told()).toEqual([says(true), says(false)]);
+  });
+
+  it('tells it of a reply too, which does not hold Submit back', () => {
+    const told = install();
+    const reply = renderHook(() => useUnpostedReply('s1', true));
+    const { result } = renderHook(() => useHasUnsaved('s1'));
+    expect(result.current).toBe(false);
+    const review = field(true);
+    expect(result.current).toBe(true);
+    review.unmount();
+    expect(told()).toEqual([says(true)]);
+    reply.unmount();
     expect(told()).toEqual([says(true), says(false)]);
   });
 });
