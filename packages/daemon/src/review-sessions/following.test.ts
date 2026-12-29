@@ -291,6 +291,21 @@ describe('a concern that the agent assessed', () => {
     expect(concern(review([replied], found, marked))?.group).toBe('waiting');
   });
 
+  it('does not count that resolve either after an edit of an earlier answer', () => {
+    const resolved = { resolved: true, resolvedBy: 'mona' };
+    const reply = comment('owner', 20);
+    const mark = markOf(thread([asked, answer, reply], resolved), 'owner', 'waiting');
+    const edited = thread([asked, { ...answer, editedAt: 30 }, reply], resolved);
+    const marked = { concernMarks: { T1: mark } };
+    const own = { own: 'owner-1@ owner-20@' };
+    expect(concern(review([edited], decided(edited, 'waiting', own), marked))).toMatchObject({
+      group: 'waiting',
+    });
+    expect(concern(review([edited], decided(edited, 'ask_owner', own), marked))).toMatchObject({
+      held: true,
+    });
+  });
+
   it('goes by the later one of the agent and the owner', () => {
     const marked = { concernMarks: { T1: { ...markOf(answered, 'owner', 'waiting'), at: 5 } } };
     const question = decided(answered, 'ask_owner', { authorAsks: true });
@@ -340,6 +355,12 @@ describe('when the author is done', () => {
     const marked = { concernMarks: { T1: markOf(resolved, 'owner', 'waiting') } };
     expect(isDone(review([resolved]), later)).toBe(true);
     expect(isDone(review([resolved], {}, marked), later)).toBe(false);
+    const [first, reply] = resolved.comments;
+    const between = thread([first!, { ...answer, editedAt: 30 }, reply!], {
+      resolved: true,
+      resolvedBy: 'mona',
+    });
+    expect(isDone(review([between], {}, marked), later)).toBe(false);
     const again = { ...resolved, comments: [...resolved.comments, comment('mona', 30)] };
     expect(isDone(review([again], {}, marked), later)).toBe(true);
   });
