@@ -43,6 +43,28 @@ it('keeps profile commands inside groups and quoted shell scripts in order', () 
   ]);
 });
 
+it.each([
+  ['later() { claude; }; codex; later', ['codex', 'claude']],
+  ['unused() { claude; }; codex', ['codex']],
+  ['later() { claude; }; first() { codex; }; VAR=1 first; later', ['codex', 'claude']],
+  ['run() { helper; }; helper() { codex; }; run; run', ['codex', 'codex']],
+  ['run() { claude; }; (run() { codex; }; run); run', ['codex', 'claude']],
+  ['codex() { claude; }; command codex; codex', ['codex', 'claude']],
+  ['codex() { claude; }; sh -c "codex"; codex', ['codex', 'claude']],
+  ['codex() { claude; }; unset -f codex; codex', ['unset', 'codex']],
+  ['run() { claude; }; run() { codex; }; run', ['codex']],
+  ['codex() { claude; }; builtin unset -f codex; codex', ['unset', 'codex']],
+] as const)('lists profile functions in call order for %s', (command, programs) => {
+  expect(profileCommands(command)?.map(({ program }) => program)).toEqual(programs);
+});
+
+it.each(['run() { run; }; run; codex', 'test -f flag && run() { claude; }; run; codex'])(
+  'leaves the recipient unknown for an uncertain profile function in %s',
+  (profile) => {
+    expect(profileCommands(profile)).toBeUndefined();
+  },
+);
+
 it('distinguishes a fallback from a quoted operator', () => {
   expect(bashCommands("one || two 'x || y'")).toEqual([
     { words: ['one'], separator: '||', redirects: [] },

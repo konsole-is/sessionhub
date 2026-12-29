@@ -1483,19 +1483,36 @@ function compoundCommands(command: string, shell: string) {
   return Array.from(shellCommands(command, shell, 'compound'), ({ parsed }) => parsed);
 }
 
-/** Lists profile programs and arguments, including nested shell scripts, without lookups. */
+/** Lists nested profile commands without lookups. Undefined if a function cannot be resolved. */
 export function profileCommands(command: string) {
   const commands: { program: string; args: string[] }[] = [];
-  const stack = [compoundCommands(command, 'bash').values()];
+  const frame = (calls: ShellCall[], functions = new Map<string, ShellGroup | null>()) => ({
+    calls: calls.values(),
+    functions,
+  });
+  const stack = [frame(compoundCommands(command, 'bash'))];
+  let expansions = 0;
   while (stack.length) {
-    const next = stack.at(-1)!.next();
+    const { calls, functions } = stack.at(-1)!;
+    const next = calls.next();
     if (next.done) {
       stack.pop();
       continue;
     }
     const parsed = next.value;
-    if (parsed.group) {
-      stack.push(parsed.group.calls.values());
+    if (parsed.group?.name) {
+      if (!parsed.pipeline)
+        functions.set(parsed.group.name, parsed.conditional ? null : parsed.group);
+      continue;
+    }
+    const name = parsed.words.find((word) => !assignment.test(word));
+    const body = name && functions.get(name);
+    // Recursive calls and repeated nested calls can expand without a practical bound.
+    if (body === null || (body && ++expansions > 64)) return;
+    const group = parsed.group ?? body;
+    if (group) {
+      const isolated = group.subshell || parsed.pipeline;
+      stack.push(frame(group.calls, isolated ? new Map(functions) : functions));
       continue;
     }
     const first = parsed.spans[0];
@@ -1503,8 +1520,16 @@ export function profileCommands(command: string) {
     const { profile } = agentCommand(parsed.command, null, parsed);
     if (!profile) continue;
     const { program, args } = profile;
+    if (functions.size && !parsed.pipeline && (program === 'unset' || program === 'functions')) {
+      const removal = functionRemoval(parsed.shell, [program, ...args], 0);
+      for (const key of removal?.names ?? []) {
+        if (!functions.has(key)) continue;
+        if (parsed.conditional || removal?.uncertain) functions.set(key, null);
+        else functions.delete(key);
+      }
+    }
     const script = commandShells.has(program) && shellScript(program, args, 0)?.script;
-    if (script) stack.push(compoundCommands(script, program).values());
+    if (script) stack.push(frame(compoundCommands(script, program)));
     else commands.push(profile);
   }
   return commands;

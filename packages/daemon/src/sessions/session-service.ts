@@ -301,6 +301,7 @@ function otherProfileCommand(
   job?: ForegroundJob,
 ) {
   const commands = profileCommands(command);
+  if (!commands) return undefined;
   if (commands.length < 2) return false;
   const checks = new Set<string>();
   const programs = commands.flatMap(({ program, args }) => {
