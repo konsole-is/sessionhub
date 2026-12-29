@@ -905,6 +905,60 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ]);
   });
 
+  it.each(['replacement', 'restart', 'cancel'])(
+    'stops remaining message writes when a wrapper changes clients (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const label = { from: 'sessionhub', purpose: 'test' } as const;
+      const rows = await readProcesses();
+      const next = { ...rows[2]!, pid: 22, name: change === 'restart' ? 'claude' : 'cat' };
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue([rows[0]!, rows[1]!, next]);
+      const submitted = vi.fn();
+      expect(
+        await sessionService.deliverToAgent('A', 'first', {
+          label,
+          canSubmit: () => change !== 'cancel',
+          onSubmitted: submitted,
+        }),
+      ).toBe(false);
+      expect(submitted).not.toHaveBeenCalled();
+      expect(host.written).toEqual([['term-A', 'first']]);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(false);
+
+      readProcesses.mockResolvedValue([rows[0]!, rows[1]!, { ...next, pid: 23, name: 'codex' }]);
+      sessionService.ownerTypes('term-A', '\x03');
+      expect(await sessionService.deliverToAgent('A', 'second', { label })).toBe(true);
+      expect(host.written.slice(-2)).toEqual([
+        ['term-A', 'second'],
+        ['term-A', '\r'],
+      ]);
+    },
+  );
+
+  it('rejects a stale message snapshot after a newer scan saw a replacement', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<typeof rows>();
+    readProcesses.mockResolvedValueOnce(rows).mockImplementationOnce(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const delivery = sessionService.deliverToAgent('A', 'review', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await started.promise;
+    runWrapper('A', 'cat');
+    await sessionService.refreshAutoFixTargets(['A']);
+    pending.resolve(rows);
+    expect(await delivery).toBe(false);
+    expect(host.written).toEqual([['term-A', 'review']]);
+  });
+
   it('refuses a message when the refreshed job differs from the process snapshot', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');

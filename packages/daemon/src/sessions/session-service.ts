@@ -632,6 +632,7 @@ export class SessionService {
       stateFile?: string | undefined;
       job?: ForegroundJob;
       clientChanged?: boolean;
+      message?: { recipient?: ForegroundJob; changed?: boolean };
       checkedKeys?: boolean;
       firstKeys?: { keys: string[]; initial?: Omit<JobCheck, 'blocked'>; changed: boolean };
     }
@@ -3172,12 +3173,19 @@ export class SessionService {
             );
         }
         if (!job) {
-          if (forPrompt || (launch.firstKeys && !check.recipients)) check.blocked = null;
+          if (forPrompt || launch.message || (launch.firstKeys && !check.recipients))
+            check.blocked = null;
           continue;
         }
         const agent = this.get(terminal.sessionId).agent;
         const agents = [agent, 'claude', 'codex'];
         const current = foregroundJob(rows, job);
+        const message = launch.message;
+        if (message) {
+          if (message.recipient && replacedClient(message.recipient, current))
+            message.changed = true;
+          message.recipient = current;
+        }
         const names = Array.from(current.members.values(), (row) => row.name);
         const setup =
           (!launch.job &&
@@ -3276,7 +3284,7 @@ export class SessionService {
       if (scannedGroup !== undefined && this.host.foregroundGroup(id, true) !== scannedGroup)
         return true;
       if (launch && this.geminiObservations.get(launch) !== observed) return true;
-      if (ready) return false;
+      if (ready) return this.launches.get(id) !== launch || !!launch?.message?.changed;
       return launch?.clientChanged || this.store.value(geminiKey(sessionId)) === 'active';
     };
     if (blocked()) return null;
@@ -3298,6 +3306,7 @@ export class SessionService {
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
+      if (ready && launch) launch.message = {};
       if ((waited || checkJob) && (!(await canWrite()) || blocked())) return false;
       if (ready && !ready()) return false;
       const input = toInputText(text);
@@ -3343,7 +3352,10 @@ export class SessionService {
     const afterWait = () => type(true);
     const typed = before ? before.then(afterWait, afterWait) : type(false);
     // The next text waits for the held keys too, but the sender of this one does not.
-    const release = () => this.releaseKeys(sessionId, id);
+    const release = () => {
+      if (ready && launch) delete launch.message;
+      return this.releaseKeys(sessionId, id);
+    };
     const released = typed.then(release, release);
     this.typing.set(id, released);
     const done = () => {
