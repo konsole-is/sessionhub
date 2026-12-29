@@ -139,24 +139,31 @@ export class ProcessFamily {
     if (!job) return rows;
     const shell = rows.find((row) => row.pid === interactive);
     if (!shell?.started || !job.includes(interactive, shell.started)) return rows;
-    const marker = windowsProcessEnvironment(interactive)?.find((v) =>
-      v.startsWith('SESSIONHUB_TERMINAL='),
-    );
+    const terminalOf = (pid: number) =>
+      windowsProcessEnvironment(pid)?.find((v) => v.startsWith('SESSIONHUB_TERMINAL='));
+    const marker = terminalOf(interactive);
     if (!marker) return rows;
-    const pids = new Set(rows.map((row) => row.pid));
-    return rows.map((row) => {
-      if (
-        row.pid === launcher ||
-        row.pid === interactive ||
-        !row.ppid ||
-        pids.has(row.ppid) ||
-        !row.started ||
-        !job.includes(row.pid, row.started) ||
-        !windowsProcessEnvironment(row.pid)?.includes(marker)
-      )
-        return row;
-      return { ...row, ppid: interactive };
+    const byPid = new Map(rows.map((row) => [row.pid, row]));
+    const children = Map.groupBy(rows, (row) => row.ppid);
+    const detached = rows.filter((row) => {
+      const parent = byPid.get(row.ppid);
+      return (
+        !parent || (parent.started && row.started && BigInt(parent.started) > BigInt(row.started))
+      );
     });
+    const roots = new Set<ProcessRow>();
+    while (detached.length) {
+      const row = detached.pop()!;
+      if (row.pid === launcher || row.pid === interactive || !row.started) continue;
+      if (!job.includes(row.pid, row.started)) continue;
+      const terminal = terminalOf(row.pid);
+      if (terminal === marker) roots.add(row);
+      else if (!terminal) {
+        detached.push(...(children.get(row.pid) ?? []));
+        children.delete(row.pid);
+      }
+    }
+    return rows.map((row) => (roots.has(row) ? { ...row, ppid: interactive } : row));
   }
 
   /** True when the Bash reading the startup file has joined this session's job. */

@@ -452,6 +452,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
 
   it.each([
     ['same client', ['Feedback', '\r']],
+    ['detached shell', ['Feedback', '\r']],
+    ['other terminal shell', []],
+    ['two wrapped clients', []],
+    ['parent PID reused', ['Feedback', '\r']],
+    ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
     ['missing marker', []],
@@ -474,7 +479,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
-          if (scenario === 'missing marker') return [];
+          if (pid === 19 && scenario === 'other terminal shell') return ['SESSIONHUB_TERMINAL=b'];
+          if (scenario === 'missing marker' || pid === 19) return [];
           return [
             pid === 20 && scenario === 'other terminal'
               ? 'SESSIONHUB_TERMINAL=b'
@@ -496,7 +502,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           started: String(pid),
         });
         const shells = [row(10, 1, 'bash'), row(11, 10, 'bash')];
-        const node = row(20, 19, scenario === 'agy' ? 'agy' : 'node');
+        const node = row(20, 19, scenario.endsWith('agy') ? 'agy' : 'node');
         const other = row(21, 19, 'node');
         sessionService['family']('A').job = {
           add: () => false,
@@ -505,6 +511,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           close: vi.fn(),
         };
         readProcesses.mockImplementation(async () => {
+          if (['detached shell', 'other terminal shell', 'wrapped agy'].includes(scenario))
+            return [...shells, row(19, 18, 'sh'), node];
+          if (scenario === 'two wrapped clients')
+            return [...shells, row(19, 18, 'sh'), node, other];
+          if (scenario === 'parent PID reused')
+            return [...shells, { ...row(19, 1, 'other'), started: '30' }, node];
           if (scenario === 'reused PID' && host.written.length)
             return [...shells, { ...node, started: '99' }];
           if (scenario === 'replacement' && host.written.length) return [...shells, other];
@@ -519,7 +531,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
-        if (scenario === 'agy') expect(store.value('gemini-conversation:A')).toBe('active');
+        if (scenario.endsWith('agy')) expect(store.value('gemini-conversation:A')).toBe('active');
       } finally {
         Object.defineProperty(process, 'platform', { value: platform });
         environment.mockRestore();

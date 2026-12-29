@@ -16,9 +16,11 @@ import {
   type Config,
   type Notifications,
 } from '@sessionhub/protocol';
+import { windowsProcessEnvironment } from '@sessionhub/protocol/windows';
 import * as geminiExit from '../src/agents/gemini-exit.ts';
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
+import { readProcesses } from '../src/pty/background-commands.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { writeProgram } from './fake-program.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine } from './helpers.ts';
@@ -862,8 +864,20 @@ describe('starting agents and typing to them', () => {
         const sent = await daemon.sessions.deliverToAgent(id, 'message from a parent', {
           label: { from: 'session', purpose: 'a message between sessions' },
         });
-        expect(sent).toBe(true);
         const [agent] = daemon.sessions.terminals(id);
+        if (!sent && process.platform === 'win32') {
+          const shell = daemon.host.interactivePid(agent!.id);
+          const job = daemon.sessions['remainingPrograms'].get(id)?.job;
+          const programs = (await readProcesses(true)).flatMap(({ pid, ppid, name, started }) => {
+            if (!started || !job?.includes(pid, started)) return [];
+            const marked = windowsProcessEnvironment(pid)?.some((v) =>
+              v.startsWith('SESSIONHUB_TERMINAL='),
+            );
+            return [{ pid, ppid, name, marked }];
+          });
+          throw new Error(`Delivery refused in Git Bash: ${JSON.stringify({ shell, programs })}`);
+        }
+        expect(sent).toBe(true);
         await waitFor(() => daemon.host.buffer(agent!.id).includes('got: message from a parent'));
       };
 
