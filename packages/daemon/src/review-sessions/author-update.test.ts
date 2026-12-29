@@ -820,6 +820,45 @@ describe('an update for the author', manyGitCommands, () => {
     expect(await isSuggested()).toBe(false);
   });
 
+  it.each(['a thread', 'a point of a comment'])(
+    'stands out for a second fix commit of %s, and not for a rebase of the first one',
+    async (kind) => {
+      const { fork, git } = world.env.repo;
+      const commit = (...args: string[]) => {
+        git(fork, 'commit', '-q', '--allow-empty', ...args);
+        git(fork, 'push', '-q', '-f', 'origin', 'HEAD:refs/pull/1/head');
+        return git(fork, 'rev-parse', 'HEAD');
+      };
+      const text = 'Move the retry to the queue.';
+      const own = comment('IC_1', 'owner', text);
+      const all = [...threads, thread('T_3', [comment('q3', 'owner', 'Name it.')])];
+      const waits = decide('T_2', { decision: 'waiting', note: 'Not yet.' });
+      await poll(all, onHost(own));
+      const point = { ...waits, text, quote: text };
+      await assess({
+        concerns: [decide('T_1'), waits, { ...waits, id: 'T_3' }],
+        comments: [{ id: 'IC_1', points: [point] }],
+      });
+      const pointId = record().following.points[0]!.id;
+      const [id, other] = kind === 'a thread' ? ['T_3', pointId] : [pointId, 'T_3'];
+      const isSuggestedAfter = async (oid: string) => {
+        await poll(all, { ...onHost(own), headRefOid: oid });
+        const fix = kind === 'a thread' ? { commit: oid } : { path: 'changed.txt', line: 2 };
+        const commits = kind === 'a thread' ? [] : [oid];
+        const asks = decide(id, { decision: 'ask_owner', note: 'It differs.', fix, commits });
+        await assess({ concerns: [decide('T_1'), waits, { ...waits, id: other }, asks] });
+        return (await view()).update!.suggested;
+      };
+      expect(await isSuggestedAfter(commit('-m', 'Add a queue'))).toBe(true);
+      await ask();
+      await write({ id: 'T_2', missing: 'A test.' }, { id: other, missing: 'All of it.' });
+      await post();
+      const rebased = commit('--amend', '--date=2026-01-01T00:00:00Z', '-m', 'Add a queue');
+      expect(await isSuggestedAfter(rebased)).toBe(false);
+      expect(await isSuggestedAfter(commit('-m', 'Use the queue'))).toBe(true);
+    },
+  );
+
   it('does not stand out when the author answered the rest on the pull request', async () => {
     await poll(threads, onHost(comment('IC_a', world.author, 'The test follows tomorrow.')));
     const waits = { decision: 'waiting' as const, note: 'It follows.', answers: ['IC_a'] };

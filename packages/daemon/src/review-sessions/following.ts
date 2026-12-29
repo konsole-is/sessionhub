@@ -70,6 +70,8 @@ export interface ConcernAssessment extends ThreadState {
   decision: 'settled' | 'waiting' | 'ask_owner';
   note: string;
   fix?: ConcernFix;
+  /** The first line of the commit that `fix` names. */
+  fixSubject?: string;
   suggestedReply?: string;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
@@ -95,13 +97,13 @@ export interface AssessedConcern {
   since: PointMatch[] | null;
 }
 
-/** What the author wrote about a concern, and whether a commit belongs to it. */
+/** What the author wrote about a concern, and the commits that belong to it. */
 function doneIn({ found, since }: AssessedConcern): string[] {
   if (!since) return [...found.replies, ...(found.answers ?? [])];
   const keys = new Map(found.replies.map((key) => [keyedComment(key), key]));
-  // A rebase gives a commit another id.
+  // A rebase gives a commit another id, and keeps its subject.
   return since.flatMap((match) =>
-    match.kind === 'commit' ? 'commit' : (keys.get(match.id) ?? []),
+    match.kind === 'commit' ? `commit ${match.subject}` : (keys.get(match.id) ?? []),
   );
 }
 
@@ -109,12 +111,14 @@ function doneIn({ found, since }: AssessedConcern): string[] {
 export function progressAtOf(before: AssessedConcern | null, now: AssessedConcern): number {
   const { found } = now;
   if (!before) return found.at;
-  const { decision, own, fix, resolved, progressAt = before.found.at } = before.found;
+  const { decision, own, fix, fixSubject, resolved } = before.found;
+  const { progressAt = before.found.at } = before.found;
   if (decision === 'settled' && own === found.own) return progressAt;
   const known = new Set(doneIn(before));
   const isNew =
     (found.decision === 'settled' && decision !== 'settled') ||
     (found.fix && !fix) ||
+    (fixSubject && found.fixSubject && found.fixSubject !== fixSubject) ||
     (found.resolved && !resolved) ||
     doneIn(now).some((key) => !known.has(key));
   return isNew ? found.at : progressAt;

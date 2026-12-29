@@ -156,6 +156,24 @@ export function checkAnswers(
     );
 }
 
+/** The first line of the commit that the fix of each of `decisions` names, by its id. */
+export async function fixSubjects(
+  { mainCheckout, base, head }: ReviewRecord,
+  decisions: ReadonlyMap<string, FindingInput>,
+): Promise<Map<string, string>> {
+  const named = [...decisions].flatMap(([id, { fix }]) =>
+    fix?.commit ? [[id, fix.commit.toLowerCase()] as const] : [],
+  );
+  if (named.length === 0) return new Map();
+  const commits = await commitsBetween(mainCheckout, base, head).catch(() => []);
+  return new Map(
+    named.flatMap(([id, hash]) => {
+      const commit = commits.find(({ oid }) => oid.startsWith(hash));
+      return commit ? [[id, commit.subject] as const] : [];
+    }),
+  );
+}
+
 /**
  * What belongs to each of `points` after the `decisions` of the agent, by the id of the point.
  * Refuses with `invalid` a commit that the pull request does not have.

@@ -12,7 +12,13 @@ import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import type { Moment } from './approval.ts';
-import { checkAnswers, matchesOf, readComments, type FindingInput } from './assessed-points.ts';
+import {
+  checkAnswers,
+  fixSubjects,
+  matchesOf,
+  readComments,
+  type FindingInput,
+} from './assessed-points.ts';
 import {
   adviceOf,
   approvedAlert,
@@ -326,6 +332,7 @@ export class ReviewFollower {
         decided.flatMap(({ point }) => point ?? []),
         decisions,
       );
+      const subjects = await fixSubjects(review, decisions);
       const at = Date.now();
       const byId = (keys: string[]) => new Map(keys.map((key) => [keyedComment(key), key]));
       const heardKeys = byId(heard.comments);
@@ -344,6 +351,7 @@ export class ReviewFollower {
         const earlier = following.concerns[concern.id]?.answers?.map(keyedComment) ?? [];
         // The agent did not see that an answer went away after the message.
         const matches = [...new Set([...earlier, ...named])];
+        const fixSubject = subjects.get(concern.id);
         const gone = matches.filter((id) => heardKeys.has(id) && !currentKeys.has(id));
         const answers = concern.thread
           ? [...laterAnswers(review, concern.thread, matches), ...gone].map(
@@ -355,6 +363,7 @@ export class ReviewFollower {
           note,
           authorAsks: author_asks,
           ...(fix ? { fix: concernFix(fix) } : {}),
+          ...(fixSubject === undefined ? {} : { fixSubject }),
           ...(suggested_reply ? { suggestedReply: suggested_reply } : {}),
           ...(answers.length > 0 ? { answers } : {}),
           // The agent did not see what anyone wrote after the message.
