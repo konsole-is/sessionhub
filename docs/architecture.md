@@ -244,7 +244,7 @@ When `git worktree add` checks out a new worktree, the `post-checkout` script wr
 
 Each worktree gets the first state that applies:
 
-1. In use: a process works in it (from `/proc` on Linux, from the memory of each process on Windows, or from `lsof`), or git locked it.
+1. In use: a process works in it (from `/proc` on Linux, from the memory of each process on Windows, or from `lsof`), or git locked it. A Gemini session keeps the worktree in use if its working folder or a declared folder is in it, even after the client detaches. Antigravity tasks can keep running on the server.
 2. Unsaved work: it has uncommitted files, or commits that no remote branch holds and that are not the last commit of its pull request.
 3. Pull request open: its pull request is open or a draft.
 4. Safe to remove: its pull request is merged or closed.
