@@ -585,6 +585,24 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('recognizes a different interactive shell running under the original shell PID', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'cat');
+    sessionService.launchOf('A')!.command = 'aider';
+    const shell = sessionService.shellName() === 'zsh' ? 'bash' : 'zsh';
+    host.group = host.pid();
+    vi.spyOn(host, 'foreground').mockReturnValueOnce(shell).mockReturnValue('cat');
+    sessionService.ownerTypes('term-A', 'cat\r');
+    host.group = 20;
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: shell },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual([['term-A', 'cat\r']]);
+  });
+
   it('does not pin a stale shell group when the agent already takes keys', async () => {
     const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -1359,6 +1377,42 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.each(['exec', 'Git Bash helper'])(
+    'lets the owner send manual control keys after setup (%s)',
+    async (setupKind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      const rows = await readProcesses();
+      const launch = sessionService.launchOf('A')!;
+      launch.command = 'python3 launch.py';
+      const shell = rows[0]!;
+      const codex = { ...rows[1]!, name: 'codex' };
+      vi.spyOn(host, 'foreground').mockReturnValue('codex');
+      if (setupKind === 'exec') {
+        readProcesses
+          .mockResolvedValueOnce([shell, { ...codex, name: 'python3' }])
+          .mockResolvedValue([shell, codex]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } else {
+        const stateFile = join(mkdtempSync(join(tmpdir(), 'shell-')), 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(launch, { stateFile });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        readProcesses.mockResolvedValue([shell, codex, { ...codex, pid: 30, name: 'helper' }]);
+      }
+      for (const key of ['\r', '\x03', '\x04']) {
+        sessionService.ownerTypes('term-A', key);
+        await sessionService['waitForGeminiScans']('A');
+      }
+      expect(host.written).toEqual([
+        ['term-A', '\r'],
+        ['term-A', '\x03'],
+        ['term-A', '\x04'],
+      ]);
+    },
+  );
+
   it.each(['Unix', 'Git Bash', 'early scan'])(
     'sees a client leave its wrapper on the first manual exit key on %s',
     async (shell) => {
@@ -1404,6 +1458,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ["aider; sh -c 'exec tee output.log'", 'tee', false],
     ["aider; sh -c 'exec codex'", 'codex', false],
     ["env NO_COLOR=1 sh -c 'aider; exec bash -i'", 'bash', false],
+    ["env NO_COLOR=1 sh -c 'aider; exec cat'", 'cat', false],
     ['claude --profile first; claude --profile second', 'claude', false],
   ])(
     'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',

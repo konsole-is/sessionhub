@@ -284,6 +284,8 @@ function programName(path: string): string {
   return basename(path).replace(/^-/, '');
 }
 
+const shellProgram = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
+
 function otherProfileCommand(
   command: string,
   names: (string | null | undefined)[],
@@ -345,11 +347,10 @@ function otherProfileCommand(
   if (live.some((name) => target !== name && targets.includes(name))) return true;
   if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
   if (live.some((name) => programs.includes(name) || checks.has(name))) return true;
-  const shell = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
-  if (live.length === 1 && shell.test(live[0]!)) return true;
+  if (live.length === 1 && shellProgram.test(live[0]!)) return true;
   if (
     targets.length > 1 &&
-    (!live.includes(agent) || targets.slice(1).some((name) => shell.test(name)))
+    (!live.includes(agent) || targets.slice(1).some((name) => shellProgram.test(name)))
   )
     return undefined;
   return false;
@@ -359,6 +360,7 @@ interface JobCheck {
   blocked: boolean | null;
   group?: number;
   clients?: Map<number, string | undefined>;
+  recipients?: Map<number, ProcessRow>;
 }
 
 interface ForegroundJob {
@@ -2747,7 +2749,12 @@ export class SessionService {
         (launch.group === undefined || (wrapper && launch.group === group))
       ) {
         if (group && group === this.host.pid(terminalId)) {
-          if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
+          if (
+            !foreground ||
+            shellProgram.test(programName(foreground)) ||
+            programName(foreground) === this.shellName()
+          )
+            launch.group = group;
         } else if (
           launch.stateFile ||
           (group && !otherProfileCommand(launch.command, [foreground], session.agent))
@@ -2773,7 +2780,6 @@ export class SessionService {
                   (scanned.group !== undefined &&
                     scanned.group !== group &&
                     otherProfileCommand(launch.command, [foreground], session.agent, true)) ||
-                  launch.clientChanged ||
                   (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                   !this.agentRunning(session.id) ||
                   this.host.foregroundGroup(terminalId) !== (scanned.group ?? group) ||
@@ -3112,18 +3118,23 @@ export class SessionService {
           // Git Bash keeps one marker across all the commands on a line.
           const interactive = this.host.interactivePid(terminal.id);
           const children = rows.filter((row) => row.ppid === interactive && !row.zombie);
+          if (launch.firstKeys && children.length > 1)
+            check.recipients = new Map(
+              children.flatMap((child) => [...foregroundJob(rows, child).members]),
+            );
           if (children.length === 1 && readShellJob(launch.stateFile) === 'agent')
             job = children[0];
         } else {
           job = rows.find((row) => row.pid === shell.tpgid && !row.zombie);
         }
         if (!job) {
-          if (forPrompt || launch.firstKeys) check.blocked = null;
+          if (forPrompt || (launch.firstKeys && !check.recipients)) check.blocked = null;
           continue;
         }
         const agent = this.get(terminal.sessionId).agent;
         const agents = [agent, 'claude', 'codex'];
         const current = foregroundJob(rows, job);
+        if (launch.firstKeys) check.recipients = current.members;
         const names = Array.from(current.members.values(), (row) => row.name);
         const setup =
           !launch.job &&
@@ -3137,8 +3148,7 @@ export class SessionService {
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
-        const loneShell =
-          names.length === 1 && /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/.test(job.name ?? '');
+        const loneShell = names.length === 1 && shellProgram.test(job.name ?? '');
         const other = otherProfileCommand(launch.command, names, agent);
         if (loneShell || setup || starting || (other ?? forPrompt)) {
           check.blocked = true;
