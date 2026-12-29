@@ -286,14 +286,11 @@ describe('sessionhub mcp', () => {
         'send_to_session',
         'share_project_file',
         'show_artifacts',
+        'spawn_independent_session',
         'spawn_session',
-        'spawn_sibling_session',
         'update_review_comment',
         'write_update',
       ]);
-      const sibling = tools.find((tool) => tool.name === 'spawn_sibling_session')!;
-      expect(sibling.inputSchema.required).toContain('placement');
-      expect(sibling.inputSchema.properties?.placement).toMatchObject({ enum: ['parent', 'root'] });
       // The agent sees each kind of plan change in the schema of the tool.
       const propose = tools.find((tool) => tool.name === 'propose_plan_change')!;
       for (const kind of ['summary', 'add', 'rename', 'move', 'assign', 'remove'])

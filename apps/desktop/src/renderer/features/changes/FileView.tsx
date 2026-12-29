@@ -302,6 +302,8 @@ interface FileViewProps {
   targetLine?: number;
   /** Set when the file is a test of a changed code file: the agent's notes and the way back. */
   testOf?: { codePath: string; notes: LineNote[]; onBack: () => void };
+  /** Set when the caller shows the `FileDescription` itself. */
+  withoutDescription?: boolean;
   /**
    * More blocks under a line of the new file, after its threads. Return null for a line
    * without any, so that the line keeps its render.
@@ -355,6 +357,33 @@ export function FileFallback({
   );
 }
 
+/** What the change of `file` does, and what the agent says about the file. */
+export function FileDescription({
+  workspace,
+  change,
+  file,
+}: Pick<FileViewProps, 'workspace' | 'change' | 'file'>) {
+  return (
+    <header className={styles.changeBox} data-part>
+      <div className={styles.changeHead}>
+        <div className={styles.changeTitle}>{change.title}</div>
+        {change.kind !== 'landed' && !workspace.detailsPending && (
+          <GroupReview workspace={workspace} change={change} />
+        )}
+      </div>
+      <p className={styles.changeSummary}>{change.summary}</p>
+      {file.note && (
+        <p className={styles.fileNote}>
+          <span className={file.noteBy === 'agent' ? styles.agentName : styles.muted}>
+            {file.noteBy === 'agent' ? 'Agent' : 'sessionhub'}:
+          </span>{' '}
+          {file.note}
+        </p>
+      )}
+    </header>
+  );
+}
+
 /** One changed file: its change, its diff or whole content, its comments and its tests. */
 export function FileView({
   workspace,
@@ -368,6 +397,7 @@ export function FileView({
   visible = true,
   targetLine,
   testOf,
+  withoutDescription = false,
   renderLineExtras,
   lineMarks,
   renderLineForm,
@@ -449,23 +479,7 @@ export function FileView({
 
   return (
     <article className={styles.file} aria-busy={patch.isFetching || read.isFetching || undefined}>
-      <header className={styles.changeBox} data-part>
-        <div className={styles.changeHead}>
-          <div className={styles.changeTitle}>{change.title}</div>
-          {change.kind !== 'landed' && !workspace.detailsPending && (
-            <GroupReview workspace={workspace} change={change} />
-          )}
-        </div>
-        <p className={styles.changeSummary}>{change.summary}</p>
-        {file.note && (
-          <p className={styles.fileNote}>
-            <span className={file.noteBy === 'agent' ? styles.agentName : styles.muted}>
-              {file.noteBy === 'agent' ? 'Agent' : 'sessionhub'}:
-            </span>{' '}
-            {file.note}
-          </p>
-        )}
-      </header>
+      {!withoutDescription && <FileDescription workspace={workspace} change={change} file={file} />}
       <div className={styles.fileHeader} data-part>
         {testOf && (
           <Button size="sm" variant="ghost" onClick={testOf.onBack}>
