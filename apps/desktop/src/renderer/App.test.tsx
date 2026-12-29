@@ -2323,6 +2323,31 @@ describe('App session switcher', () => {
       expect(target()).toBeNull();
     });
 
+    it('cancels a switch with Ctrl+Tab when no session needs the owner', async () => {
+      setup(threeSessions, liveTerminals());
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.keyboard('{Control>}{Tab}');
+      expect(target()).toBe('s2');
+      await user.keyboard('{Alt>}j');
+      expect(target()).toBeNull();
+      await user.keyboard('{/Alt}{/Control}');
+      expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+    });
+
+    it('cancels a switch of the session panel when no session needs the owner', async () => {
+      setup(threeSessions, liveTerminals());
+      await agentTextarea();
+      const user = userEvent.setup();
+      const marked = () =>
+        screen.queryAllByRole('tab').filter((tab) => 'switchTarget' in tab.dataset);
+      await user.keyboard('{Control>}p');
+      expect(marked()).toHaveLength(1);
+      await user.keyboard('{Alt>}j');
+      expect(marked()).toHaveLength(0);
+      await user.keyboard('{/Alt}{/Control}');
+    });
+
     it('opens the session behind Settings', async () => {
       localStorage.setItem('sessionhub.lastSession', 's0');
       setup(mixed.slice(0, 3), liveTerminals());

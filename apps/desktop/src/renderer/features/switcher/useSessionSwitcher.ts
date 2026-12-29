@@ -14,7 +14,7 @@ interface SwitcherOptions {
   shortcuts: ShortcutMap;
   /** Whether the switcher may start now, such as no dialog being open. */
   enabled: () => boolean;
-  /** Called when a switch starts. */
+  /** Called when a switch starts, and when the key of `nextNeedsYou` finds no session. */
   onStart: () => void;
   onOpen: (sessionId: string) => void;
 }
@@ -117,9 +117,14 @@ export function useSessionSwitcher(options: SwitcherOptions): string | null {
         if (!enabled()) return;
         now = start(pressed.kind);
         // The agent would read Ctrl+Alt+J as a new line in its prompt.
-        if (now || pressed.kind === 'needsYou') take(event);
-        if (!now) return;
-        onStart();
+        if (now || pressed.kind === 'needsYou') {
+          take(event);
+          onStart();
+        }
+        if (!now) {
+          run(null);
+          return;
+        }
       } else take(event);
       const { order } = now;
       const at = now.marked ? order.indexOf(now.marked) : null;
