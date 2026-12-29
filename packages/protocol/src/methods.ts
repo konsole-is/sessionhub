@@ -478,8 +478,8 @@ export interface Methods {
    * `threadId`, as an answer that quotes the comment or the review `commentId`, or as a new
    * comment on the pull request. With `settle`, the concern that the reply is about is settled in
    * sessionhub when the reply is out, and otherwise it waits for the author. Fails with the code
-   * `invalid` for a target that the review does not have, and in a thread with `pending_review` while the owner has a review on GitHub that is
-   * not submitted.
+   * `invalid` for a target that the review does not have, and in a thread with `pending_review`
+   * while the owner has a review on GitHub that is not submitted.
    */
   'reviews.reply': {
     params: { sessionId: string; target: ReviewReplyTarget; body: string; settle?: boolean };
