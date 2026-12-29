@@ -26,7 +26,10 @@ describe('following a pull request after the review of the owner', manyGitComman
     alerts = [];
     author = env.daemon.store.review(session.id)!.author;
     env.client.on('session.alert', (alert) => alerts.push(alert));
-    vi.spyOn(env.daemon.sessions, 'deliverToAgent').mockResolvedValue(true);
+    vi.spyOn(env.daemon.sessions, 'deliverToAgent').mockImplementation(async (_id, _text, sent) => {
+      sent.onSubmitted?.();
+      return true;
+    });
   });
   afterEach(() => env.close());
 
@@ -331,6 +334,23 @@ describe('following a pull request after the review of the owner', manyGitComman
       await expect(assess()).rejects.toThrow('did not submit a review yet');
       await poll([thread('T_1', [asked()])], { state: 'MERGED', merged: true });
       await expect(assess({ concerns: [decide('T_1')] })).rejects.toThrow('merged');
+    });
+
+    it('counts when it comes before the delivery of its message ends', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      const answers: string[] = [];
+      vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
+        async (_id, _text, sent) => {
+          sent.onSubmitted?.();
+          answers.push(await assess({ message: 1, concerns: [decide('T_1')] }));
+          return true;
+        },
+      );
+      await poll([thread('T_1', [q, a])]);
+      expect(answers).toEqual(['Recorded the assessment.']);
+      expect(record().following).toMatchObject({ message: 1, askedAt: null, owedSince: null });
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'agent' }]);
     });
 
     it('is refused when it answers an older message than the last one', async () => {
