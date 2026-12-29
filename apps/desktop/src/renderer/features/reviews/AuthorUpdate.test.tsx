@@ -128,6 +128,22 @@ describe('an update for the author', () => {
     });
   });
 
+  it('posts only the line about the decisions when the owner clears the text', async () => {
+    const { user, request } = await show(withUpdate({ draft: draft({ decisions: 'Mine.' }) }));
+    await user.click(button('Edit first'));
+    await user.clear(screen.getByRole('textbox', { name: 'Update for dana' }));
+    await user.click(screen.getByRole('checkbox'));
+    expect(button('Post on GitHub')).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(button('Post on GitHub'));
+    expect(request).toHaveBeenCalledWith('reviews.postUpdate', {
+      sessionId: 's1',
+      draft: 7,
+      body: '',
+      decisions: true,
+    });
+  });
+
   it('keeps the text of the owner when it cannot go out', async () => {
     const { user } = await show(withUpdate({ draft: draft() }), {
       'reviews.postUpdate': () => {

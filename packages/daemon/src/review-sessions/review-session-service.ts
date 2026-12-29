@@ -1710,7 +1710,7 @@ export class ReviewSessionService {
           id,
           author: { login: hostData.viewer ?? host.viewer() ?? '', bot: false },
           body: sent,
-          createdAt: Date.now(),
+          createdAt: at,
           editedAt: null,
         };
         this.store.updateReview(sessionId, {

@@ -77,6 +77,7 @@ function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; l
           label={`Update for ${author}`}
           value={draft.body}
           saveLabel="Post on GitHub"
+          allowEmpty={!!line && decisions}
           onSave={post}
           onClose={() => setIsOpen(false)}
         />

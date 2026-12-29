@@ -39,6 +39,7 @@ export function EditField({
   saveLabel = 'Save',
   placeholder,
   cancelable = true,
+  allowEmpty = false,
   keepAs,
   onDirty,
   onSave,
@@ -50,6 +51,7 @@ export function EditField({
   saveLabel?: string;
   placeholder?: string;
   cancelable?: boolean;
+  allowEmpty?: boolean;
   /** The name in `KeptTexts` that keeps the text. Drop it in `onClose`. */
   keepAs?: string;
   /** Called when the field starts or stops to hold a text that is not saved. */
@@ -86,7 +88,7 @@ export function EditField({
   const dirty = save.busy || dictating || body !== start;
   useUnsavedField(view.sessionId, dirty);
   useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
-  const blocked = save.busy || dictating || body.trim() === '';
+  const blocked = save.busy || dictating || (!allowEmpty && body.trim() === '');
   const close = () => {
     focusBlock(root.current);
     onClose();

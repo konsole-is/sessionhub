@@ -680,8 +680,12 @@ describe('an update for the author', manyGitCommands, () => {
     const waits = decide('T_2', { decision: 'waiting', note: 'No test yet.' });
     await assess({ concerns: [waits, decide('T_3')] });
     await new Promise((resolve) => setTimeout(resolve, 5));
+    const retriedAt = Date.now();
     await post();
-    expect((await view()).update).toMatchObject({ sent: [found ?? 'IC_10'], suggested });
+    const { update, host } = await view();
+    expect(update).toMatchObject({ sent: [found ?? 'IC_10'], suggested });
+    const { createdAt } = host!.comments.find(({ id }) => update!.sent.includes(id))!;
+    expect(createdAt < retriedAt).toBe(found !== null);
   });
 
   it.each(['a read', 'one more retry'])(
