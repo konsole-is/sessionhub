@@ -1593,6 +1593,11 @@ export class ReviewSessionService {
     const { author, owner } = concernsForUpdate(review, this.momentOf(sessionId));
     if (review.endedAt !== null || author.length + owner.length === 0)
       throw new RpcError('No concern is open.', 'invalid');
+    if (author.length === 0) {
+      this.openUpdate(review);
+      await this.writeUpdate(sessionId, []);
+      return true;
+    }
     const waiting = new Set(author.map(({ id }) => id));
     const message = reviewUpdateMessage(
       pullRequestOf(review),

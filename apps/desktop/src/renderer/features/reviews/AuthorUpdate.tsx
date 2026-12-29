@@ -30,7 +30,7 @@ function useAskUpdate() {
 
 /** The draft of an update. It goes out only when the owner posts it. */
 function UpdateDraft({ draft, canAsk }: { draft: Draft; canAsk: boolean }) {
-  const { view, agent } = useReviewState();
+  const { view } = useReviewState();
   const { author } = view.pullRequest;
   const { sessionId } = view;
   const action = useAction();
@@ -65,9 +65,7 @@ function UpdateDraft({ draft, canAsk }: { draft: Draft; canAsk: boolean }) {
         </p>
       )}
       {!draft.body ? (
-        <p>
-          {agent} found nothing left for {author}.
-        </p>
+        <p>Nothing waits for {author}.</p>
       ) : editing ? (
         <EditField
           label={`Update for ${author}`}

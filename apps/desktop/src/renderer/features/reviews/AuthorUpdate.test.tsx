@@ -160,7 +160,7 @@ describe('an update for the author', () => {
 
   it('says that nothing is left, and has nothing to post', async () => {
     const { user, request } = await show(withUpdate({ draft: draft({ body: '' }) }));
-    expect(screen.getByText(/found nothing left for dana/)).toBeVisible();
+    expect(screen.getByText('Nothing waits for dana.')).toBeVisible();
     noButton('Post on GitHub');
     await user.click(button('Close'));
     expect(request).toHaveBeenCalledWith('reviews.discardUpdate', { sessionId: 's1' });

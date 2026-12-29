@@ -200,6 +200,20 @@ describe('an update for the author', manyGitCommands, () => {
     expect((await view()).update!.draft).toMatchObject({ state: 'ready', outdated: true });
   });
 
+  it('asks the agent nothing when every open concern waits for the owner', async () => {
+    await assess({
+      concerns: [decide('T_2', { decision: 'ask_owner', note: 'It differs.' })],
+      outcome: 'ask_owner',
+    });
+    expect(await ask()).toBe(true);
+    expect(message).not.toHaveBeenCalled();
+    expect((await view()).update!.draft).toMatchObject({
+      state: 'ready',
+      body: '',
+      decisions: expect.stringContaining('changed.txt'),
+    });
+  });
+
   it('asks nothing when the agent does not run or no concern is open', async () => {
     message.mockReturnValue(false);
     expect(await ask()).toBe(false);
