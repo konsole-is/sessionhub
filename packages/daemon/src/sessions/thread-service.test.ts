@@ -3,6 +3,7 @@ import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn as spawnPty } from 'node-pty';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type HostItem } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
@@ -1001,30 +1002,70 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([]);
   });
 
-  it.skipIf(process.platform !== 'linux')('ignores a helper that reads from a pipe', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
-      [{ id: 'A' }],
-      [],
-    );
-    reopen('A');
-    store.updateSession('A', { agent: 'work' });
-    runWrapper('A', 'rg');
-    sessionService.launchOf('A')!.command = 'node agent.js';
-    const rows = await readProcesses();
-    rows[1]!.name = 'node';
-    const helper = spawn(process.execPath, ['-e', 'process.stdin.resume(); console.log("ready")']);
-    try {
-      await once(helper.stdout, 'data');
-      rows[2]!.pid = helper.pid!;
-      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
-      await sessionService.refreshAutoFixTargets(['A']);
-    } finally {
-      helper.stdin.end();
-      await once(helper, 'exit');
-    }
-    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
-    expect(host.written).toEqual([['term-A', 'Next task']]);
-  });
+  it.skipIf(process.platform !== 'linux')(
+    'detects a terminal reader exiting under an unknown wrapper',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = 'ruby run.rb';
+      const rows = await readProcesses();
+      rows[1]!.name = 'ruby';
+      const child = spawnPty(
+        process.execPath,
+        ['-e', 'process.stdin.resume(); console.log("ready")'],
+        { cwd: tmpdir() },
+      );
+      const exited = new Promise<void>((resolve) => child.onExit(() => resolve()));
+      try {
+        await new Promise<void>((resolve) => child.onData(() => resolve()));
+        rows[2]!.pid = child.pid;
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.kill();
+        await exited;
+      }
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux').each(['pipe', 'ignore'] as const)(
+    'ignores a helper that reads from a redirected input (%s)',
+    async (stdin) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'rg');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      const helper = spawn(
+        process.execPath,
+        ['-e', 'setInterval(() => {}, 1000); console.log("ready")'],
+        { stdio: [stdin, 'pipe', 'pipe'] },
+      );
+      try {
+        await once(helper.stdout!, 'data');
+        rows[2]!.pid = helper.pid!;
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        helper.kill();
+        await once(helper, 'exit');
+      }
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
 
   it('sees a client leave its wrapper on the first manual exit key', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -1041,6 +1082,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     [';', 'codex', true],
     [';', 'codex', false],
     ['&&', 'cat', true],
+    [';', 'bash', false],
   ])(
     'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
     async (separator, next, scanned) => {
@@ -1051,7 +1093,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       reopen('A');
       store.updateSession('A', { agent: 'work' });
       runWrapper('A', 'aider');
-      sessionService.launchOf('A')!.command = 'aider' + separator + ' ' + next;
+      sessionService.launchOf('A')!.command =
+        'aider' + separator + ' ' + (next === 'bash' ? 'env bash -i' : next);
       const rows = await readProcesses();
       if (scanned) {
         readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
@@ -1069,6 +1112,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
 
   it.each([
     'echo ready; codex',
+    'test -f .env && codex',
     'command -v codex >/dev/null && codex',
     'command -v agy >/dev/null && codex',
     'false && agy --server; codex',

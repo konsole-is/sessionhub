@@ -294,7 +294,9 @@ function otherProfileCommand(
     const line = words.map(shellQuote).join(' ');
     if (codexCommand(line).matches) return ['codex'];
     if (claudeCommand(line).matches) return ['claude'];
-    const index = words.findIndex((word) => !word.includes('=') && word !== 'exec');
+    const index = words.findIndex(
+      (word) => !word.includes('=') && word !== 'exec' && programName(word) !== 'env',
+    );
     const executable = programName(words[index] ?? '');
     if (!executable || (isAgyExecutableName(executable) && isAgyCheck(words, index + 1))) return [];
     return [executable];
@@ -302,6 +304,9 @@ function otherProfileCommand(
   const setup = [
     'cd',
     'command',
+    'test',
+    '[',
+    '[[',
     'echo',
     'printf',
     'export',
@@ -330,32 +335,36 @@ function otherProfileCommand(
 interface ForegroundJob {
   pid: number;
   members: Map<number, ProcessRow>;
+  readers: Set<number>;
 }
 
-function readsFromPipe(pid: number) {
-  if (process.platform !== 'linux') return false;
+function readsTerminal(pid: number): boolean | undefined {
+  if (process.platform !== 'linux') return;
   try {
-    const input = statSync(`/proc/${pid}/fd/0`);
-    return input.isFIFO() || input.isSocket();
+    return /^\/dev\/(?:pts\/\d+|tty\w*|console)$/.test(readlinkSync(`/proc/${pid}/fd/0`));
   } catch {
-    return false;
+    return;
   }
 }
 
 function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
   const members = new Map<number, ProcessRow>();
+  const readers = new Set<number>();
   const pending = [job];
   while (pending.length) {
     const row = pending.pop()!;
     if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
-    if (row !== job && row.name !== 'claude' && row.name !== 'codex' && readsFromPipe(row.pid))
-      continue;
+    if (row !== job && row.name !== 'claude' && row.name !== 'codex') {
+      const reader = readsTerminal(row.pid);
+      if (reader === false) continue;
+      if (reader) readers.add(row.pid);
+    }
     members.set(row.pid, row);
     if ((row.name !== 'claude' && row.name !== 'codex') || runsScript(row))
       pending.push(...(children.get(row.pid) ?? []));
   }
-  return { pid: job.pid, members };
+  return { pid: job.pid, members, readers };
 }
 
 function runsScript(job: ProcessRow) {
@@ -380,6 +389,7 @@ function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
     } else {
       const parent = previous.members.get(before.ppid);
       if (
+        previous.readers.has(pid) ||
         (parent && before.name !== 'git' && runsScript(parent)) ||
         before.name === 'claude' ||
         before.name === 'codex'
