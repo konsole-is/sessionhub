@@ -631,9 +631,9 @@ export interface Methods {
     result: null;
   };
   /**
-   * Says whether the owner types a text for the review that the daemon does not have yet. It holds
-   * an automatic approval back for three minutes, so say it again while the owner types. `editor`
-   * is an id of the window: the approval waits until no window has such a text.
+   * Says whether the owner types a text for the pull request that is not in sessionhub yet. It
+   * holds an automatic approval back for three minutes, so say it again while the owner types.
+   * `editor` is an id of the window: the approval waits until no window has such a text.
    */
   'reviews.setWriting': {
     params: { sessionId: string; editor: string; writing: boolean };
