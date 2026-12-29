@@ -3,7 +3,7 @@ import type { HostComment, HostReview, HostReviewThread } from '@sessionhub/prot
 import { reviewRecord } from '../../test/helpers.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import { attentionAlert, attentionOf } from './attention.ts';
-import { concernParts, concernsOf, markOf } from './concerns.ts';
+import { concernParts, concernsOf, markOf, markOfPoint } from './concerns.ts';
 import {
   authorDone,
   commentKey,
@@ -680,6 +680,21 @@ describe('a point of a comment of the owner', () => {
         ),
       ),
     ).not.toBe(first);
+  });
+
+  it('stays settled by the owner until the author edits a comment about it', () => {
+    const settledWith = (since: Point['since'], comments: HostComment[]) => {
+      const points = [point({ since })];
+      const before = withPoint({ points }, [request, later]);
+      const concernMarks = { P1: markOfPoint(before, 'settled') };
+      return withPoint({ points, ...due }, [request, ...comments], { concernMarks });
+    };
+    const about = [{ kind: 'comment' as const, id: 'IC2' }];
+    const edited = { ...later, editedAt: 40 };
+    const settled = { group: 'settled', settledBy: 'you' };
+    expect(concern(settledWith(about, [later, comment('mona', 30)]))).toMatchObject(settled);
+    expect(concern(settledWith([], [edited]))).toMatchObject(settled);
+    expect(concern(settledWith(about, [edited]))).toMatchObject({ checking: true });
   });
 
   it('is checked again, and can notify again, after an edit of a comment about it', () => {

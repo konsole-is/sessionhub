@@ -81,6 +81,12 @@ describe('concernsOf', () => {
     expect(group(old)).toBe('settled');
   });
 
+  it('keeps a decision of an older version, which has the ids of the comments only', () => {
+    const mark = { ...markOf(thread([asked, answer]), 'owner', 'settled'), known: [answer.id] };
+    expect(group(thread([asked, answer]), { T1: mark })).toBe('settled');
+    expect(group(thread([asked, answer, comment('mona', 3)]), { T1: mark })).toBe('needs_you');
+  });
+
   it('lists only the threads that the owner started, and none before the login is known', () => {
     expect(group(thread([answer, asked]))).toBeUndefined();
     expect(group(thread([comment('owner', 1, { pending: true })]))).toBeUndefined();
