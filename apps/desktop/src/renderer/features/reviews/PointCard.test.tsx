@@ -6,6 +6,7 @@ import { installBridge } from '../../test/bridge.ts';
 import { thread } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { hostComment, reviewPullRequest, reviewView, sentReview } from '../../test/reviews.ts';
+import { waitingIn } from './review.ts';
 import { ReviewsView, type ReviewsPage } from './ReviewsView.tsx';
 
 type Handlers = Parameters<typeof installBridge>[0];
@@ -129,6 +130,19 @@ describe('a concern from a comment on the whole pull request', () => {
     await waitFor(() =>
       expect(seen()).toEqual([['reviews.markSeen', { sessionId: 's1', ids: ['IC_2'] }]]),
     );
+  });
+
+  it('counts a new comment about it once, also when two concerns have it', async () => {
+    const second = { id: 'P2', text: 'Say when it runs.' };
+    const view = viewOf({
+      concerns: [concern({ group: 'waiting' }), concern({ id: 'P2', group: 'settled' })],
+      points: [point(), point(second)],
+      newComments: ['IC_2'],
+    });
+    show(view);
+    const tab = await screen.findByRole('tab', { name: /^Your concerns/ });
+    expect(within(tab).getByRole('img', { name: '1 new comment' })).toHaveTextContent('1');
+    expect(waitingIn(view)).toEqual({ count: 1, label: '1 new comment' });
   });
 
   it('answers with a comment that quotes the owner, and asks the agent in private', async () => {

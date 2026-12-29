@@ -307,11 +307,15 @@ export const newInThread = (view: ReviewView, thread: HostReviewThread) =>
   );
 
 /** The new comments that belong to `point`. */
-export const newInPoint = (view: ReviewView, { since }: ReviewPoint) =>
+const newInPoint = (view: ReviewView, { since }: ReviewPoint) =>
   onlyNew(
     view,
     since.flatMap((match) => (match.kind === 'comment' ? match.id : [])),
   );
+
+/** The new comments that a concern shows. */
+export const newInConcern = (view: ReviewView, { thread, point }: ConcernItem) =>
+  thread ? newInThread(view, thread) : newInPoint(view, point);
 
 /** The new comments in `item`. */
 export const newInItem = (view: ReviewView, item: OtherItem) =>
@@ -344,22 +348,29 @@ export function countOf({ concerns = 0, suggestions = 0, comments = 0 }: Waiting
   };
 }
 
+const needsYou = ({ concern }: ConcernItem) => concern.group === 'needs_you';
+
+/** The new comments in the concerns that do not need the owner, each one time. */
+const newInOtherConcerns = (view: ReviewView) => [
+  ...new Set(
+    concernItems(view)
+      .filter((item) => !needsYou(item))
+      .flatMap((item) => newInConcern(view, item)),
+  ),
+];
+
 /** The concerns that need the owner, and the new comments in the other ones. */
-export function waitingInConcerns(view: ReviewView) {
-  const needsYou = ({ concern }: ConcernItem) => concern.group === 'needs_you';
-  const rest = concernThreads(view).filter((item) => !needsYou(item));
-  return {
-    concerns: concernItems(view).filter(needsYou).length,
-    comments: rest.flatMap(({ thread }) => newInThread(view, thread)).length,
-  };
-}
+export const waitingInConcerns = (view: ReviewView) => ({
+  concerns: concernItems(view).filter(needsYou).length,
+  comments: newInOtherConcerns(view).length,
+});
 
 /** What waits for the owner in the Reviews tab. */
 export function waitingIn(view: ReviewView) {
-  const { concerns, comments } = waitingInConcerns(view);
   return countOf({
-    concerns,
+    concerns: waitingInConcerns(view).concerns,
     suggestions: undecided(view).length,
-    comments: comments + newFromOthers(view).length,
+    // A comment about a point is also in the list of everyone else.
+    comments: new Set([...newInOtherConcerns(view), ...newFromOthers(view)]).size,
   });
 }
