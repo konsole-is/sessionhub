@@ -1,6 +1,14 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -292,9 +300,9 @@ function otherProfileCommand(
     if (!executable || (isAgyExecutableName(executable) && isAgyCheck(words, index + 1))) return [];
     return [{ executable, separator }];
   });
-  const target =
-    programs.find(({ executable }) => agents.includes(executable)) ??
-    programs.find(({ separator }) => separator !== '&&');
+  const target = programs.find(
+    ({ executable, separator }) => agents.includes(executable) || separator !== '&&',
+  );
   return names.some((program) => {
     if (!program) return false;
     const name = programName(program);
@@ -321,9 +329,20 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   return { pid: job.pid, members };
 }
 
-function replacedClient(previous: ForegroundJob, current: ForegroundJob, agent: string) {
+function runsScript(job: ProcessRow) {
+  const shell = /^(?:sh|bash|dash|zsh|ksh|fish)$/;
+  if (shell.test(job.name ?? '') || /^python[\d.]*$/.test(job.name ?? '')) return true;
+  if (process.platform !== 'linux') return false;
+  try {
+    // Linux can report the script name in stat and its interpreter in exe.
+    return shell.test(basename(readlinkSync(`/proc/${job.pid}/exe`)));
+  } catch {
+    return false;
+  }
+}
+
+function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
   if (previous.pid !== current.pid) return true;
-  const wrapper = previous.members.get(previous.pid)?.name !== agent;
   let exited = false;
   for (const [pid, before] of previous.members) {
     const after = current.members.get(pid);
@@ -331,7 +350,7 @@ function replacedClient(previous: ForegroundJob, current: ForegroundJob, agent: 
       if (before.started !== after.started || before.name !== after.name) return true;
     } else {
       if (
-        (wrapper && before.ppid === previous.pid) ||
+        (before.ppid === previous.pid && runsScript(previous.members.get(previous.pid)!)) ||
         before.name === 'claude' ||
         before.name === 'codex'
       )
@@ -2633,8 +2652,13 @@ export class SessionService {
           if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
         } else if (
           !otherProfileCommand(launch.command, [foreground], [session.agent, 'claude', 'codex'])
-        )
+        ) {
           launch.group = group;
+          if (!launch.job && !this.stopping)
+            void this.scanGeminiJobs([terminalId]).catch(() => {
+              launch.clientChanged = true;
+            });
+        }
       }
     }
     this.host.write(terminalId, data);
@@ -2961,7 +2985,7 @@ export class SessionService {
           ['sh', 'dash', 'bash'].includes(job.name ?? '') &&
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
-        if (launch.job && replacedClient(launch.job, current, agent)) launch.clientChanged = true;
+        if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
         if (starting || otherProfileCommand(launch.command, names, agents)) {
           check.blocked = true;
           continue;

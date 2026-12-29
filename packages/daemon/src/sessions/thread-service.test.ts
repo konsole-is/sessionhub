@@ -1,4 +1,5 @@
-import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -910,8 +911,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Next task']]);
   });
 
-  it.each(['direct', 'wrapped'])(
-    'keeps a %s custom client available across a helper restart',
+  it.each(['direct', 'alias', 'wrapped'])(
+    'keeps the custom client available across a helper restart (%s)',
     async (kind) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
         [{ id: 'A' }],
@@ -921,8 +922,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       store.updateSession('A', { agent: 'work' });
       runWrapper('A', 'aider');
       const rows = await readProcesses();
-      if (kind === 'direct') {
-        store.updateSession('A', { agent: 'aider' });
+      if (kind !== 'wrapped') {
+        if (kind === 'direct') store.updateSession('A', { agent: 'aider' });
         sessionService.launchOf('A')!.command = 'aider';
         rows.pop();
         rows[1]!.name = 'aider';
@@ -934,6 +935,74 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       readProcesses.mockResolvedValue([...rows, { ...helper, pid: 23 }]);
       expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
       expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it('sees a client leave its wrapper on the first manual exit key', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    sessionService.ownerTypes('term-A', '/quit\r');
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'cat' }]);
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([['term-A', '/quit\r']]);
+  });
+
+  it('keeps prompts with a custom client when a known agent follows it', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command = 'aider; codex';
+    const rows = await readProcesses();
+    readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    host.group = 30;
+    readProcesses.mockResolvedValue([
+      { ...rows[0]!, tpgid: 30 },
+      { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'codex' },
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== 'linux')(
+    'looks through a script named after its profile',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = 'work';
+      const script = join(mkdtempSync(join(tmpdir(), 'profile-')), 'work');
+      writeFileSync(script, '#!/bin/sh\necho ready\nread answer\n', { mode: 0o755 });
+      const child = spawn(script);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' };
+        const wrapper = { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'work' };
+        readProcesses
+          .mockResolvedValueOnce([
+            shell,
+            wrapper,
+            { ...wrapper, pid: 21, ppid: pid, name: 'aider' },
+          ])
+          .mockResolvedValue([shell, wrapper]);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(host.written).toEqual([['term-A', 'Private text']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
     },
   );
 
