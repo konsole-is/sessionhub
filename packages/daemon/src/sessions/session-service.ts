@@ -290,10 +290,10 @@ function otherProfileCommand(
 ) {
   const commands = profileCommands(command);
   if (commands.length < 2) return false;
-  const programs = commands.flatMap(({ words, separator }) => {
+  const programs = commands.flatMap(({ words }) => {
     const line = words.map(shellQuote).join(' ');
-    if (codexCommand(line).matches) return [{ name: 'codex', separator }];
-    if (claudeCommand(line).matches) return [{ name: 'claude', separator }];
+    if (codexCommand(line).matches) return ['codex'];
+    if (claudeCommand(line).matches) return ['claude'];
     const index = words.findIndex(
       (word) => !word.includes('=') && word !== 'exec' && programName(word) !== 'env',
     );
@@ -303,11 +303,13 @@ function otherProfileCommand(
       (isAgyExecutableName(executable) && (isAgyCheck(words, index + 1) || !isAgyCommand(command)))
     )
       return [];
-    return [{ name: executable, separator }];
+    return [executable];
   });
   const setup = [
     'cd',
     'command',
+    'true',
+    'false',
     'test',
     '[',
     '[[',
@@ -320,17 +322,13 @@ function otherProfileCommand(
     '.',
     'source',
     'git',
+    'mkdir',
   ];
-  const named = programs.find(({ name }) => agents.includes(name));
-  const target = programs.find(
-    ({ name, separator }) =>
-      agents.includes(name) ||
-      (!setup.includes(name) && (!named || !['&&', '||'].includes(separator))),
-  );
+  const target = programs.find((name) => agents.includes(name) || !setup.includes(name));
   return names.some((program) => {
     if (!program) return false;
     const name = programName(program);
-    return target?.name !== name && programs.some((program) => program.name === name);
+    return target !== name && programs.includes(name);
   });
 }
 
@@ -394,7 +392,7 @@ function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
       const parent = previous.members.get(before.ppid);
       if (
         previous.readers.has(pid) ||
-        (parent && before.name !== 'git' && runsScript(parent)) ||
+        (parent && before.name !== 'git' && before.name !== 'rg' && runsScript(parent)) ||
         before.name === 'claude' ||
         before.name === 'codex'
       )
@@ -2709,6 +2707,7 @@ export class SessionService {
             // On macOS ps can take its snapshot after an exit key changes the client.
             const keys = [data];
             launch.firstKeys = keys;
+            const observed = this.geminiObservations.get(launch);
             void this.scanGeminiJobs([terminalId])
               .then(async (jobs) => {
                 await this.refreshAgents();
@@ -2718,6 +2717,8 @@ export class SessionService {
                   this.stopping ||
                   this.closing.has(session.id) ||
                   scanned?.blocked == null ||
+                  launch.clientChanged ||
+                  (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                   !this.agentRunning(session.id) ||
                   this.host.foregroundGroup(terminalId) !== (scanned.group ?? group) ||
                   this.host.foreground(terminalId) !== foreground

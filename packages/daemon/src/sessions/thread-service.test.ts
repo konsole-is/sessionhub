@@ -963,22 +963,25 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('keeps a Node client available after a Git helper exits', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
-      [{ id: 'A' }],
-      [],
-    );
-    reopen('A');
-    store.updateSession('A', { agent: 'work' });
-    runWrapper('A', 'git');
-    sessionService.launchOf('A')!.command = 'node agent.js';
-    const rows = await readProcesses();
-    rows[1]!.name = 'node';
-    readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
-    await sessionService.refreshAutoFixTargets(['A']);
-    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
-    expect(host.written).toEqual([['term-A', 'Next task']]);
-  });
+  it.each(['git', 'rg'])(
+    'keeps a Node client available after a %s helper exits',
+    async (helper) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', helper);
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
 
   it('captures a delayed process list before an exit key changes the client', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -999,6 +1002,25 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       ['term-A', '/quit\r'],
       ['term-A', 'x'],
     ]);
+  });
+
+  it('drops a buffered paste when a concurrent scan saw a replacement', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const start = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+      start.resolve();
+      await finish.promise;
+    });
+    sessionService.ownerTypes('term-A', 'private paste\r');
+    await start.promise;
+    runWrapper('A', 'cat');
+    await sessionService.refreshAutoFixTargets(['A']);
+    finish.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(host.written).toEqual([]);
   });
 
   it('drops buffered keys if the shell regains control during the scan', async () => {
@@ -1129,6 +1151,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     [';', 'codex', true],
     [';', 'codex', false],
     ['&&', 'cat', true],
+    ['&&', 'codex', true],
+    ['||', 'codex', true],
     [';', 'bash', false],
   ])(
     'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
