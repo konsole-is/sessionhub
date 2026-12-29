@@ -19,17 +19,17 @@ status: in-progress
 
 ## PRs / worktrees
 
-| Issue | Plan task | Branch                        | Worktree               | PR   | Status      |
-| ----- | --------- | ----------------------------- | ---------------------- | ---- | ----------- |
-| #550  | 1         | feat/follow-submitted-reviews | ../sessionhub-69e53f29 | #561 | merged      |
-| #551  | 2         | feat/review-ends              | ../sessionhub-69e53f29 | #562 | merged      |
-| #552  | 3         | feat/review-concerns          | ../sessionhub-69e53f29 | #571 | merged      |
-| #553  | 4         | feat/write-review-in-changes  | ../sessionhub-69e53f29 | #572 | merged      |
-| #554  | 5         | feat/assess-changes           | ../sessionhub-69e53f29 | #582 | merged      |
-| #555  | 6         | feat/concerns-from-comments   | ../sessionhub-69e53f29 | #584 | merged      |
-| #556  | 7         | feat/approve-when-settled     | ../sessionhub-69e53f29 | #585 | merged      |
-| #557  | 8         | feat/remind-early-request     | ../sessionhub-69e53f29 | #587 | in-review   |
-| #558  | 9         |                               |                        |      | not-started |
+| Issue | Plan task | Branch                         | Worktree               | PR   | Status    |
+| ----- | --------- | ------------------------------ | ---------------------- | ---- | --------- |
+| #550  | 1         | feat/follow-submitted-reviews  | ../sessionhub-69e53f29 | #561 | merged    |
+| #551  | 2         | feat/review-ends               | ../sessionhub-69e53f29 | #562 | merged    |
+| #552  | 3         | feat/review-concerns           | ../sessionhub-69e53f29 | #571 | merged    |
+| #553  | 4         | feat/write-review-in-changes   | ../sessionhub-69e53f29 | #572 | merged    |
+| #554  | 5         | feat/assess-changes            | ../sessionhub-69e53f29 | #582 | merged    |
+| #555  | 6         | feat/concerns-from-comments    | ../sessionhub-69e53f29 | #584 | merged    |
+| #556  | 7         | feat/approve-when-settled      | ../sessionhub-69e53f29 | #585 | merged    |
+| #557  | 8         | feat/remind-early-request      | ../sessionhub-69e53f29 | #587 | merged    |
+| #558  | 9         | feat/tour-of-following-reviews | ../sessionhub-69e53f29 |      | in-review |
 
 The PR of #550 also carries the design, the plan and this file.
 
