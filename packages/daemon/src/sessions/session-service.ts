@@ -1490,7 +1490,7 @@ export class SessionService {
     const snapshot = await scan();
     let retry: ProcessRow[] | undefined;
     for (const { terminal, pid } of jobs) {
-      const rows = this.terminalRows(terminal, pid, snapshot);
+      const rows = await this.terminalRows(terminal, pid, snapshot);
       const { blocked } = this.checkGeminiJob(terminal.sessionId, rows, pid);
       if (blocked !== null || !this.host.isAlive(terminal.id)) continue;
       // The shell can start a job between listing PIDs and reading its foreground group.
@@ -3138,11 +3138,40 @@ export class SessionService {
     }
   }
 
-  private terminalRows(terminal: TerminalRecord, pid: number, rows: ProcessRow[]) {
+  private async terminalRows(terminal: TerminalRecord, pid: number, rows: ProcessRow[]) {
     const family = this.remainingPrograms.get(terminal.sessionId);
     if (!family?.job || this.host.pid(terminal.id) !== pid) return rows;
     const interactive = this.host.interactivePid(terminal.id);
-    return interactive ? family.windowsTerminalRows(rows, pid, interactive) : rows;
+    if (!interactive) return rows;
+    const job = family.job;
+    const linked = family.windowsTerminalRows(rows, pid, interactive);
+    // Git Bash can exit between the process snapshot and the creation time lookup.
+    const missingStart = (list: ProcessRow[]) =>
+      list.some(
+        (parent) =>
+          !parent.started &&
+          /^(sh|bash)$/i.test(parent.name ?? '') &&
+          list.some(
+            (child) =>
+              child.ppid === parent.pid &&
+              child.pid !== pid &&
+              child.started &&
+              job.includes(child.pid, child.started),
+          ),
+      );
+    if (!missingStart(rows)) return linked;
+    // A fresh list can lose evidence of Gemini or reveal another recipient.
+    if (antigravityProcesses(linked, pid)?.length) return linked;
+    const snapshot = await this.readProcesses(true).catch(() => []);
+    const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
+    if (antigravityProcesses(fresh, pid)?.length) return fresh;
+    if (missingStart(snapshot)) return [];
+    const starts = new Map(rows.map((row) => [row.pid, row.started]));
+    for (const row of fresh) {
+      if (row.ppid === interactive && (!row.started || starts.get(row.pid) !== row.started))
+        return [];
+    }
+    return fresh;
   }
 
   private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number): JobCheck {
@@ -3181,7 +3210,7 @@ export class SessionService {
     const scan = this.trackStop(async () => {
       const snapshot = await this.readProcesses(true);
       for (const { terminal, pid } of jobs) {
-        const rows = this.terminalRows(terminal, pid, snapshot);
+        const rows = await this.terminalRows(terminal, pid, snapshot);
         const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
         result.set(terminal.id, check);
         const launch = this.launches.get(terminal.id);

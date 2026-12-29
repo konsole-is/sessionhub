@@ -528,9 +528,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['exiting parent', ['Feedback', '\r']],
     ['exiting parent with agy', []],
     ['exiting parent with unmarked agy', []],
+    ['exiting parent followed by agy', []],
+    ['exiting parent with two clients', []],
+    ['exiting parent with replacement', []],
     ['exiting parent in other terminal', []],
     ['exiting parent scan fails', []],
     ['unreadable parent', []],
+    ['exiting agy', []],
     ['other terminal shell', []],
     ['two wrapped clients', []],
     ['parent PID reused', ['Feedback', '\r']],
@@ -554,7 +558,6 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       runWrapper('A', 'node');
       const dir = mkdtempSync(join(tmpdir(), 'shell-'));
       const platform = process.platform;
-      const list = vi.spyOn(windows, 'windowsProcesses');
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
@@ -582,7 +585,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           started: String(pid),
         });
         const shells = [row(10, 1, 'bash'), row(11, 10, 'bash')];
-        const node = row(20, 19, scenario.endsWith('agy') ? 'agy' : 'node');
+        const clientIsAgy =
+          scenario.endsWith('agy') &&
+          scenario !== 'exiting agy' &&
+          scenario !== 'exiting parent followed by agy';
+        const node = row(20, 19, clientIsAgy ? 'agy' : 'node');
         const other = row(21, 19, 'node');
         sessionService['family']('A').job = {
           add: () => false,
@@ -590,19 +597,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           remain: () => true,
           close: vi.fn(),
         };
+        let initial = true;
         readProcesses.mockImplementation(async () => {
+          if (scenario === 'exiting agy') {
+            return [...shells, { ...row(19, 11, 'agy'), started: undefined }, node];
+          }
           if (scenario.startsWith('exiting parent') || scenario === 'unreadable parent') {
-            const linked =
-              scenario === 'exiting parent' || scenario === 'exiting parent with unmarked agy';
-            const parent = { ...row(18, linked ? 11 : 1, 'sh'), started: undefined };
             const live = [...shells, row(19, 18, 'sh'), node];
+            if (initial || scenario === 'unreadable parent') {
+              initial = false;
+              const linked =
+                scenario === 'exiting parent' ||
+                scenario === 'exiting parent with unmarked agy' ||
+                scenario === 'unreadable parent';
+              return [...live, { ...row(18, linked ? 11 : 1, 'sh'), started: undefined }];
+            }
             if (scenario === 'exiting parent scan fails')
-              list.mockImplementation(() => {
-                throw new Error('Windows did not list the processes');
-              });
-            else list.mockReturnValue(scenario === 'unreadable parent' ? [...live, parent] : live);
-            if (host.written.length) return live;
-            return [...live, parent];
+              throw new Error('Windows did not list the processes');
+            if (scenario === 'exiting parent followed by agy') return [...live, row(21, 20, 'agy')];
+            if (scenario === 'exiting parent with two clients') return [...live, other];
+            if (scenario === 'exiting parent with replacement') return [...shells, other];
+            return live;
           }
           if (['detached shell', 'other terminal shell', 'wrapped agy'].includes(scenario))
             return [...shells, row(19, 18, 'sh'), node];
@@ -627,7 +642,6 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         if (scenario.endsWith('agy')) expect(store.value('gemini-conversation:A')).toBe('active');
       } finally {
         Object.defineProperty(process, 'platform', { value: platform });
-        list.mockRestore();
         environment.mockRestore();
         rmSync(dir, { recursive: true, force: true });
       }

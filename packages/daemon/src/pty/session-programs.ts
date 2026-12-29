@@ -144,21 +144,6 @@ export class ProcessFamily {
     const marker = terminalOf(interactive);
     if (!marker) return rows;
     const byPid = new Map(rows.map((row) => [row.pid, row]));
-    // A Git Bash wrapper can exit between the process snapshot and the creation time lookup.
-    let live: Set<number> | undefined;
-    for (const row of rows) {
-      const parent = byPid.get(row.ppid);
-      if (!parent || parent.started || !row.started || row.pid === launcher) continue;
-      if (!job.includes(row.pid, row.started)) continue;
-      try {
-        live ??= new Set(windowsProcesses().map((entry) => entry.pid));
-      } catch {
-        return [];
-      }
-      if (!live.has(parent.pid)) byPid.delete(parent.pid);
-    }
-    // Keep the ancestry for Gemini detection, but an exited wrapper cannot receive input.
-    if (live) rows = rows.map((row) => (byPid.has(row.pid) ? row : { ...row, zombie: true }));
     const children = Map.groupBy(rows, (row) => row.ppid);
     const detached = rows.filter((row) => {
       const parent = byPid.get(row.ppid);
