@@ -745,6 +745,36 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.each(['first scan', 'before text', 'before Enter', 'same child'])(
+    'checks the recipient in a peer pipeline stage (%s)',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      vi.spyOn(host, 'foreground').mockReturnValue('tee');
+      sessionService.launchOf('A')!.command =
+        when === 'first scan'
+          ? "tee /dev/null | sh -c 'claude; exec cat'"
+          : 'tee /dev/null | run-agent';
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' };
+      const tee = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'tee' };
+      const peer = { ...tee, pid: 21, name: 'sh' };
+      const child = { ...tee, pid: 22, ppid: 21, name: 'claude' };
+      const original = [shell, tee, peer, child];
+      readProcesses.mockResolvedValue(original);
+      if (when !== 'first scan') await sessionService.refreshAutoFixTargets(['A']);
+      if (when === 'before Enter') readProcesses.mockResolvedValueOnce(original);
+      if (when !== 'same child')
+        readProcesses.mockResolvedValue([shell, tee, { ...peer, name: 'cat' }]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(
+        when === 'same child',
+      );
+      const expected = when === 'first scan' || when === 'before text' ? [] : ['Private text'];
+      if (when === 'same child') expected.push('\r');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+    },
+  );
+
   it.each(['before text', 'before Enter'])(
     'does not follow a replacement inside the same foreground group %s',
     async (when) => {

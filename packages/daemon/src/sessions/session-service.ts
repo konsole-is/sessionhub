@@ -395,7 +395,14 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
   const members = new Map<number, Recipient>();
   let hasHelper = false;
-  const pending = [job];
+  const roots = new Set([job]);
+  if (job.pgid > 0) {
+    // Pipeline stages can be siblings of the group leader.
+    const group = rows.filter((row) => row.pgid === job.pgid && !row.zombie);
+    const pids = new Set(group.map((row) => row.pid));
+    for (const row of group) if (!pids.has(row.ppid)) roots.add(row);
+  }
+  const pending = [...roots];
   while (pending.length) {
     const row = pending.pop()!;
     if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
@@ -405,7 +412,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
       pending.push(...(children.get(row.pid) ?? []));
       children.delete(row.pid);
     }
-    if (row !== job) {
+    if (!roots.has(row)) {
       if (isHelper(row.name)) {
         if (row.name !== 'git' || !isGitBatch(row.pid)) hasHelper = true;
         continue;
