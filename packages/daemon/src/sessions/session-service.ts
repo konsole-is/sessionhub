@@ -288,7 +288,7 @@ function otherProfileCommand(
   command: string,
   names: (string | null | undefined)[],
   agent: string,
-  { pids, changedGroup = false }: { pids?: Iterable<number>; changedGroup?: boolean } = {},
+  changedGroup = false,
 ) {
   const commands = profileCommands(command);
   if (commands.length < 2) return changedGroup;
@@ -342,7 +342,6 @@ function otherProfileCommand(
   const target = targets[0];
   const live = names.flatMap((name) => (name ? [programName(name)] : []));
   if (changedGroup && (targets.length !== 1 || !target || !live.includes(target))) return true;
-  if (target && checks.has(target) && pids && Array.from(pids).some(isProfileCheck)) return true;
   if (live.some((name) => target !== name && targets.includes(name))) return true;
   if (target && live.includes(target)) return targets.lastIndexOf(target) > 0 ? undefined : false;
   if (live.some((name) => programs.includes(name) || checks.has(name))) return true;
@@ -601,6 +600,7 @@ export class SessionService {
       stateFile?: string | undefined;
       job?: ForegroundJob;
       clientChanged?: boolean;
+      checkedKeys?: boolean;
       firstKeys?: { keys: string[]; initial?: JobCheck; changed: boolean };
     }
   >();
@@ -2725,7 +2725,7 @@ export class SessionService {
     if (
       launch &&
       session &&
-      (!launch.stateFile || (!launch.job && readShellJob(launch.stateFile) === 'agent')) &&
+      (!launch.stateFile || readShellJob(launch.stateFile) === 'agent') &&
       !this.gemini.has(terminalId) &&
       (/[\r\n]/.test(data) ||
         data.includes(KITTY_ENTER) ||
@@ -2734,15 +2734,21 @@ export class SessionService {
     ) {
       const group = this.host.foregroundGroup(terminalId);
       const { name: foreground, agy } = this.observeForeground(terminalId);
-      if (!agy && (group || launch.stateFile) && launch.group === undefined) {
+      const wrapper =
+        launch.job?.members.size === 1 && runsScript(launch.job.members.get(launch.job.pid)!);
+      if (
+        !agy &&
+        (group || launch.stateFile) &&
+        !launch.checkedKeys &&
+        (launch.group === undefined || (wrapper && launch.group === group))
+      ) {
         if (group && group === this.host.pid(terminalId)) {
           if (!foreground || programName(foreground) === this.shellName()) launch.group = group;
         } else if (
           launch.stateFile ||
-          (group &&
-            !otherProfileCommand(launch.command, [foreground], session.agent, { pids: [group] }))
+          (group && !otherProfileCommand(launch.command, [foreground], session.agent))
         ) {
-          if (!launch.job && !this.stopping) {
+          if ((!launch.job || wrapper) && !this.stopping) {
             // On macOS ps can take its snapshot after an exit key changes the client.
             const keys = [data];
             const pending = { keys, changed: false };
@@ -2762,9 +2768,7 @@ export class SessionService {
                   pending.changed ||
                   (scanned.group !== undefined &&
                     scanned.group !== group &&
-                    otherProfileCommand(launch.command, [foreground], session.agent, {
-                      changedGroup: true,
-                    })) ||
+                    otherProfileCommand(launch.command, [foreground], session.agent, true)) ||
                   launch.clientChanged ||
                   (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                   !this.agentRunning(session.id) ||
@@ -2773,6 +2777,7 @@ export class SessionService {
                 )
                   return;
                 launch.group ??= scanned.group ?? group;
+                launch.checkedKeys = true;
                 delete launch.firstKeys;
                 for (const key of keys) this.ownerTypes(terminalId, key);
               })
@@ -3118,19 +3123,20 @@ export class SessionService {
         const names = Array.from(current.members.values(), (row) => row.name);
         const setup =
           !launch.job &&
-          !agents.includes(job.name ?? '') &&
-          names.length > 1 &&
-          names.slice(1).every(isHelper);
+          ((!agents.includes(job.name ?? '') &&
+            names.length > 1 &&
+            names.slice(1).every(isHelper)) ||
+            Array.from(current.members.keys()).some(isProfileCheck));
         // The hosted MCP launcher checks the configuration in sh before it execs the agent.
         const starting =
           ['sh', 'dash', 'bash'].includes(job.name ?? '') &&
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex')));
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
-        const other = otherProfileCommand(launch.command, names, agent, {
-          pids: current.members.keys(),
-        });
-        if (setup || starting || (other ?? forPrompt)) {
+        const loneShell =
+          names.length === 1 && /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/.test(job.name ?? '');
+        const other = otherProfileCommand(launch.command, names, agent);
+        if (loneShell || setup || starting || (other ?? forPrompt)) {
           check.blocked = true;
           continue;
         }

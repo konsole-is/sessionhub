@@ -1327,7 +1327,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['Unix', 'Git Bash'])(
+  it.each(['Unix', 'Git Bash', 'early scan'])(
     'sees a client leave its wrapper on the first manual exit key on %s',
     async (shell) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -1335,6 +1335,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       runWrapper('A', 'claude');
       const rows = await readProcesses();
       const launch = sessionService.launchOf('A')!;
+      if (shell === 'early scan') {
+        launch.command = 'python launch.py';
+        rows[1]!.name = 'python';
+        vi.spyOn(host, 'foreground').mockReturnValue('python');
+        readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+        sessionService['uncheckedLaunches'].add('term-A');
+        await sessionService.expireStarts(Date.now());
+      }
       if (shell === 'Git Bash') {
         launch.command = 'python launch.py';
         const stateFile = join(mkdtempSync(join(tmpdir(), 'shell-')), 'terminal.state');
@@ -1363,6 +1371,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['aider; "$SHELL" -i', 'bash', false],
     ["aider; sh -c 'exec tee output.log'", 'tee', false],
     ["aider; sh -c 'exec codex'", 'codex', false],
+    ["env NO_COLOR=1 sh -c 'aider; exec bash -i'", 'bash', false],
     ['claude --profile first; claude --profile second', 'claude', false],
   ])(
     'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
@@ -1390,17 +1399,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.skipIf(process.platform === 'win32').each(['direct', 'shell'])(
+  it.skipIf(process.platform === 'win32').each(['direct', 'shell', 'custom'])(
     'does not pin a version check with the same name as the client (%s)',
     async (kind) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
       reopen('A');
       runWrapper('A', 'aider');
-      const wrapped = kind === 'shell';
-      sessionService.launchOf('A')!.command = wrapped
-        ? "sh -c 'claude --version && exec claude'"
-        : 'aider --version && aider';
-      const name = wrapped ? 'claude' : 'aider';
+      const wrapped = kind !== 'direct';
+      sessionService.launchOf('A')!.command =
+        kind === 'custom'
+          ? 'start-custom'
+          : wrapped
+            ? "sh -c 'claude --version && exec claude'"
+            : 'aider --version && aider';
+      const name = kind === 'custom' ? 'codex' : wrapped ? 'claude' : 'aider';
       const script = join(mkdtempSync(join(tmpdir(), 'probe-')), name);
       writeFileSync(script, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
       const child = spawn(script, ['--version']);
@@ -1411,7 +1423,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         host.group = group;
         readProcesses.mockResolvedValueOnce([
           { pid: 10, ppid: 1, pgid: 10, tpgid: group, name: 'sh' },
-          ...(wrapped ? [{ pid: group, ppid: 10, pgid: group, tpgid: group, name: 'sh' }] : []),
+          ...(wrapped
+            ? [
+                {
+                  pid: group,
+                  ppid: 10,
+                  pgid: group,
+                  tpgid: group,
+                  name: kind === 'custom' ? 'start-custom' : 'sh',
+                },
+              ]
+            : []),
           { pid, ppid: wrapped ? group : 10, pgid: group, tpgid: group, name },
         ]);
         await sessionService.refreshAutoFixTargets(['A']);
