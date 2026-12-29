@@ -738,6 +738,45 @@ describe('CiSender', () => {
     expect(reviews.pullRequestNews()).toEqual([]);
   });
 
+  it('keeps one Gemini notice when an overlapping reply and poll see the same change', async () => {
+    const { reviews, sender, queue, resumed, first } = await restartWithNews(
+      approvedRead(1, 'APPROVED'),
+      false,
+    );
+    const { code } = first;
+    code.answer = (ref) =>
+      ref.number === 5 ? approvedRead(1, 'CHANGES_REQUESTED') : approvedRead(0);
+    const fetch = code.fetchItems.bind(code);
+    const start = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    vi.spyOn(code, 'fetchItems')
+      .mockImplementationOnce(async (refs) => {
+        start.resolve();
+        return fetch(refs);
+      })
+      .mockImplementationOnce(async (refs) => {
+        await finish.promise;
+        return fetch(refs);
+      });
+    const reply = reviews.reply(key(5), { kind: 'item' }, 'Thanks.');
+    await start.promise;
+    const poll = reviews.poll(true);
+    await reply;
+    resumed.mockResolvedValueOnce(false);
+    await sender.run();
+    await queue.settle();
+    const pending = queue.pending('A');
+    expect(pending?.state).toBe('uncertain');
+    finish.resolve();
+    await poll;
+    queue.wake('A');
+    await queue.settle();
+    await sender.run();
+    await queue.settle();
+    expect(resumed).toHaveBeenCalledOnce();
+    expect(queue.pending('A')).toEqual(pending);
+  });
+
   it('uses the Gemini receipt for only one of two simultaneous merges', async () => {
     const merged = ciRead([], 'abc', 'MERGED');
     const { sender, reviews, queue, resumed, id, first } = await restartWithNews(

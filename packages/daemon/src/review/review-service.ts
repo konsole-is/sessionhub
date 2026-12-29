@@ -376,7 +376,7 @@ export class ReviewService {
             continue;
           }
           try {
-            if (await this.keepRead(host, member, rows.get(member.key), read, start, fetches))
+            if (await this.keepRead(host, member, read, start, fetches))
               for (const id of member.sessions.keys()) touched.add(id);
           } catch (error) {
             if (rows.get(member.key)?.error !== (error as Error).message)
@@ -444,13 +444,13 @@ export class ReviewService {
   private async keepRead(
     host: CodeHost,
     member: ItemMember,
-    previous: HostItemRecord | undefined,
     read: ItemRead | undefined,
     start: ReadStart,
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
     // Reads can overlap, and one that started earlier can end later.
     if (start.order < (this.readThisRun.get(member.key)?.order ?? 0)) return false;
+    const previous = this.store.hostItems().get(member.key);
     if (read === 'missing') {
       this.readThisRun.set(member.key, { order: start.order });
       this.store.setHostItemMissing(member.key, Date.now());
@@ -1492,14 +1492,7 @@ export class ReviewService {
     try {
       const start = this.startRead();
       const reads = await host.fetchItems([member.ref]);
-      await this.keepRead(
-        host,
-        member,
-        this.store.hostItems().get(member.key),
-        reads.get(member.key),
-        start,
-        new Map(),
-      );
+      await this.keepRead(host, member, reads.get(member.key), start, new Map());
     } catch (error) {
       // The write worked; the next poll brings the new state.
       process.stderr.write(
