@@ -60,7 +60,6 @@ export function ConcernRow({
   thread,
   rows,
   onPost,
-  onDecide,
   onOpenFile,
 }: {
   concern: ReviewConcern;
@@ -68,12 +67,10 @@ export function ConcernRow({
   rows: Rows;
   /** Called before the reply of the owner goes out. */
   onPost?: () => void;
-  /** Called after the owner settled or reopened the concern. */
-  onDecide?: () => void;
   onOpenFile: OpenFile;
 }) {
   const { view, agent, fresh } = useReviewState();
-  const { buttons, error } = useDecisions(concern, thread, onDecide);
+  const { buttons, error } = useDecisions(concern, thread);
   const { group } = concern;
   const lines = linesOfThread(thread);
   const place = `${filename(thread.path)}${lines && ` · ${lines}`}`;
@@ -133,7 +130,6 @@ export function ConcernItemRow({
   item: ConcernItem;
   rows: Rows;
   onPost?: () => void;
-  onDecide?: () => void;
   onOpenFile: OpenFile;
 }) {
   if (item.thread) return <ConcernRow concern={item.concern} thread={item.thread} {...rest} />;
@@ -239,7 +235,6 @@ function ConcernList({
               item={item}
               rows={rows}
               onPost={() => filter.hold(item.concern)}
-              onDecide={() => filter.release(item.concern)}
               onOpenFile={onOpenFile}
             />
           </li>

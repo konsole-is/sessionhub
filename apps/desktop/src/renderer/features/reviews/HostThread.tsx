@@ -11,6 +11,7 @@ import changes from '../changes/Changes.module.css';
 import conversation from '../git/Conversation.module.css';
 import { Markdown } from '../overview/Markdown.tsx';
 import { Answer } from './Answer.tsx';
+import { releaseConcern } from './concernFilter.ts';
 import { NewMark } from './NewMark.tsx';
 import { CommentBlock } from './ReviewComments.tsx';
 import { groupName, linesOfThread, noteOf } from './review.ts';
@@ -47,18 +48,14 @@ export function ThreadTalk({ thread, onPost }: { thread: HostReviewThread; onPos
 }
 
 /** Settles or opens a concern. Resolve and Reopen act on GitHub. */
-export function useDecisions(
-  concern: ReviewConcern | undefined,
-  thread: HostReviewThread,
-  onDecide?: () => void,
-) {
+export function useDecisions(concern: ReviewConcern | undefined, thread: HostReviewThread) {
   const { view } = useReviewState();
   const action = useAction();
   const { sessionId } = view;
   const run = (send: () => Promise<unknown>) => {
     if (action.busy) return;
     void action.run(send).then((done) => {
-      if (done) onDecide?.();
+      if (done) releaseConcern(sessionId, thread.id);
     });
   };
   const resolve = (resolved: boolean) =>

@@ -8,6 +8,7 @@ import { when } from '../../components/format.ts';
 import conversation from '../git/Conversation.module.css';
 import { Markdown } from '../overview/Markdown.tsx';
 import { Answer } from './Answer.tsx';
+import { releaseConcern } from './concernFilter.ts';
 import { NewMark } from './NewMark.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
 import { commentOf, groupName, isReviewId, noteOfPoint } from './review.ts';
@@ -93,15 +94,12 @@ export function PointCard({
   point,
   rows,
   onPost,
-  onDecide,
 }: {
   concern: ReviewConcern;
   point: ReviewPoint;
   rows: Rows;
   /** Called before the reply of the owner goes out. */
   onPost?: () => void;
-  /** Called after the owner settled, reopened or removed the concern. */
-  onDecide?: () => void;
 }) {
   const { view, agent } = useReviewState();
   const action = useAction();
@@ -117,7 +115,7 @@ export function PointCard({
   const run = (send: () => Promise<unknown>) => {
     if (action.busy) return;
     void action.run(send).then((done) => {
-      if (done) onDecide?.();
+      if (done) releaseConcern(sessionId, point.id);
     });
   };
   const settle = (settled: boolean) =>

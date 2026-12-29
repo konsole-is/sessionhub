@@ -355,6 +355,24 @@ describe('a decision on a concern', () => {
     },
   );
 
+  it('moves the row out of the chosen group after a decision below its sent review', async () => {
+    const first = answered('T1', 'Add a limit.');
+    const { user, change } = show(reviewView({ host, ...concerns([first, 'needs_you']) }));
+    await user.click(await screen.findByRole('radio', { name: /Needs you/ }));
+    const article = await row(/Your comment/);
+    await user.click(toggle(article));
+    await user.click(within(article).getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(within(article).getByRole('textbox'), 'Fine.{Enter}');
+    await change(reviewView({ host, ...concerns([first, 'waiting']) }));
+    await user.click(screen.getByRole('tab', { name: /^Reviews you sent/ }));
+    await user.click(toggle(screen.getAllByRole('article')[0]!));
+    await user.click(screen.getByRole('button', { name: 'Resolve' }));
+    await change(reviewView({ host, ...concerns([first, 'settled']) }));
+    await user.click(screen.getByRole('tab', { name: /^Your concerns/ }));
+    await waitFor(() => expect(article).not.toBeVisible());
+    expect(screen.getByText('No concern is in this group.')).toBeVisible();
+  });
+
   it('keeps the row and the error in the chosen group when the decision fails', async () => {
     const first = answered('T1', 'Add a limit.');
     const { user, change } = show(reviewView({ host, ...concerns([first, 'needs_you']) }), {
