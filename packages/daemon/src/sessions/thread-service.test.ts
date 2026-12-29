@@ -1191,6 +1191,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it.each(['new PID', 'same PID'])(
+    'submits the draft when the client switches helpers (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'git');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+      const next = { ...rows[2]!, name: 'rg', pid: change === 'new PID' ? 22 : 21 };
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue([rows[0]!, rows[1]!, next]);
+      expect(await sessionService.sendPrompt('A', 'Next task', true)).toBe(true);
+      expect(host.written).toEqual([
+        ['term-A', 'Next task'],
+        ['term-A', '\r'],
+      ]);
+    },
+  );
+
   it.each([true, false])(
     'keeps a buffered paste when a helper exits under the same client (scanned %s)',
     async (scanned) => {

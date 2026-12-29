@@ -363,6 +363,7 @@ interface ForegroundJob {
   pid: number;
   members: Map<number, ProcessRow>;
   readers: Set<number>;
+  hasHelper: boolean;
 }
 
 function sameLinuxProcess({ pid, started }: ProcessRow) {
@@ -382,6 +383,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
   const members = new Map<number, ProcessRow>();
   const readers = new Set<number>();
+  let hasHelper = false;
   const pending = [job];
   while (pending.length) {
     const row = pending.pop()!;
@@ -391,13 +393,17 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
       children.delete(row.pid);
     }
     if (row !== job && row.name !== 'claude' && row.name !== 'codex') {
+      if (isHelper(row.name)) {
+        hasHelper = true;
+        continue;
+      }
       const reader = readsTerminal(row);
-      if (reader === false && !isHelper(row.name)) continue;
+      if (reader === false) continue;
       if (reader) readers.add(row.pid);
     }
     members.set(row.pid, row);
   }
-  return { pid: job.pid, members, readers };
+  return { pid: job.pid, members, readers, hasHelper };
 }
 
 function runsScript(job: ProcessRow) {
@@ -427,7 +433,8 @@ function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
     } else {
       const parent = previous.members.get(before.ppid);
       if (
-        (!isHelper(before.name) && (previous.readers.has(pid) || (parent && runsScript(parent)))) ||
+        previous.readers.has(pid) ||
+        (parent && runsScript(parent)) ||
         before.name === 'claude' ||
         before.name === 'codex'
       )
@@ -3151,9 +3158,7 @@ export class SessionService {
         const names = Array.from(current.members.values(), (row) => row.name);
         const setup =
           !launch.job &&
-          ((!agents.includes(job.name ?? '') &&
-            names.length > 1 &&
-            names.slice(1).every(isHelper)) ||
+          ((!agents.includes(job.name ?? '') && current.hasHelper && names.length === 1) ||
             Array.from(current.members.keys()).some(isProfileCheck));
         // The hosted MCP launcher checks the configuration in sh before it execs the agent.
         const starting =
@@ -3163,10 +3168,7 @@ export class SessionService {
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
         const loneShell = names.length === 1 && shellProgram.test(job.name ?? '');
         const other = otherProfileCommand(launch.command, names, agent);
-        if (launch.firstKeys)
-          check.recipients = new Map(
-            [...current.members].filter(([pid, row]) => pid === current.pid || !isHelper(row.name)),
-          );
+        if (launch.firstKeys) check.recipients = current.members;
         if (loneShell || setup || starting || (other ?? forPrompt)) {
           check.blocked = true;
           continue;
