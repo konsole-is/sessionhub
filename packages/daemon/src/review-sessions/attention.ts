@@ -14,7 +14,7 @@ import {
   type Assessment,
   type Point,
 } from './following.ts';
-import { newComments, shownAt, type NewComment } from './new-comments.ts';
+import { newComments, type NewComment } from './new-comments.ts';
 import { openPoints } from './points.ts';
 
 /** What the owner must do, in the words of the app. */
@@ -37,30 +37,35 @@ export function awaitsAssessment(comment: NewComment, review: ReviewRecord): boo
   );
 }
 
-/** Whether the owner answered since `assessment` what the agent asked them there. */
-function ownerAnswered(review: ReviewRecord, { at, authorAsks }: Assessment): boolean {
+/** Whether the owner answered what the agent asked, also while the agent worked on `assessment`. */
+function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number): boolean {
   const { hostData, following, concernMarks } = review;
+  const { at, authorAsks, asked, ownReplies } = assessment;
   const { threads, points } = concernParts(review);
   // A reply about a point answers only that point.
   const matched = new Set(
     points.flatMap(({ since }) => since.map((each) => (each.kind === 'comment' ? each.id : ''))),
   );
   const isAnswer = (each: HostComment) =>
-    each.author.login === hostData.viewer && shownAt(each) > at && !matched.has(each.id);
+    each.author.login === hostData.viewer &&
+    !ownReplies.includes(commentKey(each)) &&
+    !matched.has(each.id);
   if (hostData.comments.some(isAnswer)) return true;
+  if (authorAsks || asked.length === 0) return false;
   const open = new Set([...threads, ...points].map(({ id }) => id));
   const own = ownInConcerns(review);
-  const asked = Object.entries(following.concerns).filter(
-    ([, found]) => found.at === at && found.decision === 'ask_owner',
+  const settled = new Set(
+    concernsOf(review, { now }).flatMap(({ id, settledBy }) => (settledBy === 'you' ? id : [])),
   );
-  return (
-    !authorAsks &&
-    asked.length > 0 &&
-    asked.every(
-      ([id, found]) =>
-        !open.has(id) || (concernMarks[id]?.at ?? 0) > at || (own[id] ?? null) !== found.own,
-    )
-  );
+  return asked.every((id) => {
+    const found = following.concerns[id];
+    return (
+      !open.has(id) ||
+      settled.has(id) ||
+      (concernMarks[id]?.at ?? 0) > at ||
+      (found?.at === at && (own[id] ?? null) !== found.own)
+    );
+  });
 }
 
 /** What the owner must do about the whole pull request, or null while the author has to act. */
@@ -82,7 +87,7 @@ export function adviceOf(review: ReviewRecord, now: number): ReviewAdvice | null
     if (concernsOf(review, { now }).some(({ group }) => group !== 'settled')) return null;
   } else if (isMoved && !asks && (following.owedSince === null || awaitsAgent(following, now))) {
     return null;
-  } else if (outcome === 'ask_owner' && ownerAnswered(review, assessment)) {
+  } else if (outcome === 'ask_owner' && ownerAnswered(review, assessment, now)) {
     return null;
   } else if (!asks && !authorDone(review, concernParts(review), now)) {
     return null;
@@ -127,8 +132,10 @@ export function attentionOf(
       return { key: JSON.stringify([id, own, replies, resolved]), concern };
     });
   const advice = adviceOf(review, now);
-  // The questions on the concerns say it already.
-  if (!advice || (advice.outcome === 'ask_owner' && calls.length > 0)) return calls;
+  if (!advice) return calls;
+  // The questions on the concerns say it already, but not a question outside them.
+  const { authorAsks } = following.assessment!;
+  if (advice.outcome === 'ask_owner' && !authorAsks && calls.length > 0) return calls;
   const { outcome } = advice;
   const about = outcome === 'ask_owner' ? following.heard?.comments : review.head;
   const key = JSON.stringify([

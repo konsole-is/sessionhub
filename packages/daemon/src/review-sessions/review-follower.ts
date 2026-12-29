@@ -332,6 +332,10 @@ export class ReviewFollower {
           reason: input.reason,
           authorAsks: input.author_asks,
           authorDone: input.author_done,
+          asked: [...decisions].flatMap(([id, { decision }]) =>
+            decision === 'ask_owner' ? id : [],
+          ),
+          ownReplies: heard.ownReplies,
           at,
         },
         handled: [

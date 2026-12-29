@@ -46,6 +46,7 @@ export function heardOf(review: ReviewRecord): Heard {
     threads: Object.fromEntries(states.filter(([, state]) => !sameState(state, NO_ANSWER))),
     own: ownInConcerns(review),
     comments: authorComments(review).map(commentKey),
+    ownReplies: hostData.comments.filter((each) => each.author.login === viewer).map(commentKey),
     ownComments: ownerComments(review).map(({ key }) => key),
     points: openPoints(review)
       .filter(({ changedAt }) => changedAt !== null)

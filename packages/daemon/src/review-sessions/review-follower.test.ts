@@ -717,6 +717,23 @@ describe('following a pull request after the review of the owner', manyGitComman
       await expect(undo('IC_9')).rejects.toMatchObject({ code: 'invalid' });
     });
 
+    it('leaves no question about a point that the owner settled', async () => {
+      await poll([], withComments(own()));
+      await assess({
+        comments: [read(listed({ decision: 'ask_owner', note: 'Now or later?' }))],
+        outcome: 'ask_owner',
+        author_done: true,
+      });
+      const [found] = (await view()).concerns!;
+      expect(found!.group).toBe('needs_you');
+      await env.client.request('reviews.settle', {
+        sessionId: session.id,
+        id: found!.id,
+        settled: true,
+      });
+      expect((await view()).advice).toBeNull();
+    });
+
     it('notifies the owner of a question about its point, once', async () => {
       const { first, id } = await withPoint();
       await poll([], withComments(first, comment('IC_2', author, 'Now or later?')));
@@ -793,6 +810,62 @@ describe('following a pull request after the review of the owner', manyGitComman
         settled: true,
       });
       expect(await waiting()).toEqual([{ sessionId: session.id, ids: [], concerns: [] }]);
+    });
+
+    it('comes for a question on the whole pull request while a concern needs the owner already', async () => {
+      const threads = await answered();
+      const question = decide('T_1', { decision: 'ask_owner', author_asks: true });
+      await assess({ concerns: [question], outcome: 'ask_owner' });
+      await poll(threads);
+      expect(alerts).toHaveLength(1);
+      const nodes = [comment('IC_1', author, 'Can this wait for the next release?')];
+      const patch = { comments: { totalCount: 1, nodes } };
+      await poll(threads, patch);
+      const reason = 'They ask if it can wait.';
+      await assess({ concerns: [question], outcome: 'ask_owner', author_asks: true, reason });
+      await poll(threads, patch);
+      expect(alerts.slice(1)).toEqual([
+        {
+          sessionId: session.id,
+          title: expect.stringMatching(/: Your decision$/),
+          body: reason,
+          tab: 'reviews',
+        },
+      ]);
+    });
+
+    it('does not come for a question that the owner answered while the agent worked', async () => {
+      const asks = comment('IC_1', author, 'Can this wait for the next release?');
+      const talk = (...nodes: Comment[]) => ({ comments: { totalCount: nodes.length, nodes } });
+      await poll([], talk(asks));
+      expect(sends()).toHaveLength(1);
+      const answers = talk(asks, comment('IC_2', 'owner', 'Yes, it can.'));
+      await poll([], answers);
+      env.daemon.store.updateReview(session.id, {
+        hostData: {
+          ...record().hostData,
+          comments: record().hostData.comments.map((each) => ({
+            ...each,
+            createdAt: Date.now() - 1,
+          })),
+        },
+      });
+      await assess({ outcome: 'ask_owner', author_asks: true, reason: 'They ask if it can wait.' });
+      expect((await view()).advice).toBeNull();
+      expect(alerts).toEqual([]);
+    });
+
+    it('does not come for a concern that the owner settled while the agent worked', async () => {
+      await answered();
+      await env.client.request('reviews.settle', {
+        sessionId: session.id,
+        id: 'T_1',
+        settled: true,
+      });
+      await assess({ concerns: [decide('T_1', { decision: 'ask_owner' })], outcome: 'ask_owner' });
+      setFollowing({ headAt: Date.now() - 30 * MINUTE });
+      expect((await view()).advice).toBeNull();
+      expect(alerts).toEqual([]);
     });
 
     it('does not come for an answer that the agent settled', async () => {
