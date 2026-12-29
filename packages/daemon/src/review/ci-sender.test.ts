@@ -685,6 +685,40 @@ describe('CiSender', () => {
     expect(queue.pending('A')).toBeUndefined();
   });
 
+  it('keeps the Gemini receipt when only the repository capitalization changes', async () => {
+    const { sender, reviews, queue, resumed, first } = await restartWithNews(
+      ciRead([], 'abc', 'MERGED'),
+      true,
+    );
+    first.store.db
+      .prepare('UPDATE artifacts SET url = ? WHERE url = ?')
+      .run(url(5).replace('acme/widgets', 'Acme/Widgets'), url(5));
+    expect(reviews.pullRequestNews()[0]?.ref.repo).toBe('Widgets');
+    await sender.run();
+    await queue.settle();
+    expect(resumed).not.toHaveBeenCalled();
+    expect(reviews.pullRequestNews()).toEqual([]);
+    expect(first.activity()).toContain('Told the agent: #5 was merged');
+  });
+
+  it('sends a new Gemini notice when a reopened PR closes again before reconnect', async () => {
+    const closed = ciRead([], 'abc', 'CLOSED');
+    const { sender, reviews, queue, resumed, first, id } = await restartWithNews(closed, true);
+    first.code.answer = () => approvedRead(0);
+    await reviews.poll(true);
+    expect(reviews.pullRequestNews()).toEqual([]);
+    first.code.answer = (ref) => (ref.number === 5 ? closed : approvedRead(0));
+    await reviews.poll(true);
+    queue.wake('A');
+    await queue.settle();
+    await sender.run();
+    await queue.settle();
+    expect(resumed).toHaveBeenCalledOnce();
+    expect(resumed.mock.calls[0]![0].id).not.toBe(id);
+    expect(resumed.mock.calls[0]![0].text).toContain('#5 was closed');
+    expect(reviews.pullRequestNews()).toEqual([]);
+  });
+
   it('uses the Gemini receipt for only one of two simultaneous merges', async () => {
     const merged = ciRead([], 'abc', 'MERGED');
     const { sender, reviews, queue, resumed, id, first } = await restartWithNews(

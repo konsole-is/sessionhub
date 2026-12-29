@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import {
@@ -15,7 +14,12 @@ import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
-import type { DueCiResult, PullRequestNews, ReviewService } from './review-service.ts';
+import {
+  sameNews,
+  type DueCiResult,
+  type PullRequestNews,
+  type ReviewService,
+} from './review-service.ts';
 import {
   awaitingAgent,
   expectsResults,
@@ -270,8 +274,7 @@ export class CiSender {
         return (
           all.every(
             (entry) =>
-              this.newsDelivery(entry) === 'send' &&
-              current.some((now) => isDeepStrictEqual(now, entry)),
+              this.newsDelivery(entry) === 'send' && current.some((now) => sameNews(now, entry)),
           ) && message() === text
         );
       };

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { takesInput, withOpenQuestion } from './takes-input.ts';
 import type {
@@ -119,9 +120,22 @@ export interface PullRequestNews {
   ref: PullRequestRef;
   /** 'partly approved' means that the review still needs something else. */
   event: 'merged' | 'closed' | 'approved' | 'partly approved';
+  closureId?: string | null;
   /** What the session knows once it hears this, null for the end of the pull request. */
   told: ToldReview | null;
 }
+
+export function sameNews(a: PullRequestNews, b: PullRequestNews): boolean {
+  return (
+    a.key === b.key &&
+    a.sessionId === b.sessionId &&
+    a.event === b.event &&
+    a.closureId === b.closureId &&
+    isDeepStrictEqual(a.told, b.told)
+  );
+}
+
+const closureKey = (key: string) => 'pr-closure:' + key;
 
 const reviewOf = (detail: PullRequestDetail): ToldReview => ({
   approvalIds: detail.approvalIds ?? [],
@@ -321,6 +335,7 @@ export class ReviewService {
       const { members, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
         this.hosts.parseItemUrl(url),
       );
+      for (const key of rows.keys()) if (!keep.has(key)) this.store.setValue(closureKey(key), null);
       this.store.keepHostItems(keep);
       for (const id of this.uncertain.keys()) {
         if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
@@ -810,6 +825,9 @@ export class ReviewService {
     detail: PullRequestDetail,
   ): void {
     const told = this.store.toldReview(member.key);
+    // A PR can reopen and close again on the same commit before Gemini reconnects.
+    if (told && before?.state === 'closed' && !isFinal(detail))
+      this.store.setValue(closureKey(member.key), randomUUID());
     if (!told) {
       const wasOpen = before && !isFinal(before);
       const first = wasOpen && (before.approvalIds || isFinal(detail)) ? before : detail;
@@ -848,7 +866,8 @@ export class ReviewService {
       const entry = { sessionId: ownerSessionId, key, ref };
       if (isFinal(detail)) {
         const event = detail.state === 'merged' ? 'merged' : 'closed';
-        news.push({ ...entry, event, told: null });
+        const closureId = this.store.value(closureKey(key));
+        news.push({ ...entry, event, told: null, closureId });
         continue;
       }
       // The review can have changed while the daemon was stopped.
@@ -863,7 +882,7 @@ export class ReviewService {
   }
 
   currentNews(entry: PullRequestNews): boolean {
-    return this.pullRequestNews('acknowledge').some((now) => isDeepStrictEqual(now, entry));
+    return this.pullRequestNews('acknowledge').some((now) => sameNews(now, entry));
   }
 
   /**
@@ -889,6 +908,7 @@ export class ReviewService {
 
   markTold({ key, told }: PullRequestNews): void {
     this.store.setToldReview(key, told);
+    if (!told) this.store.setValue(closureKey(key), null);
   }
 
   /**
