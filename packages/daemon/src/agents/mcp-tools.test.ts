@@ -35,12 +35,16 @@ import { testRepo, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
 import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
+import { NOT_FOLLOWED } from '../review-sessions/following.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
-import { SKILL_MARKDOWN } from './skill.ts';
+import { CHILD_REPORT_RULE, SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
-function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}, stateDir?: string) {
+function setup(
+  options: Pick<McpToolsOptions, 'pullRequestStates' | 'assessReview'> = {},
+  stateDir?: string,
+) {
   const store = memoryStore();
   const notifier = quietNotifier();
   const config = () => defaultConfig();
@@ -568,6 +572,38 @@ describe('McpTools root of a change', () => {
     expect(store.explanationsOf('a', root)).toEqual([]);
   });
 
+  it('gives the explanation back in the shape that explain_changes takes', async () => {
+    const { store, tools } = setup();
+    const root = gitRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    const changes = [
+      {
+        title: 'Retry failed restores',
+        summary: 'A restore that failed starts again.',
+        files: [
+          { path: 'src/b.ts', read_order: 1, note: 'Holds the retry.' },
+          { path: 'src/a.ts' },
+        ],
+      },
+      { title: 'Rename a flag', summary: 'The flag says what it does.', files: [{ path: 'c.ts' }] },
+    ];
+    await tools.call(caller, 'explain_changes', { changes });
+
+    const read = JSON.parse(await tools.call(caller, 'read_explanations', { root: `${root}/src` }));
+
+    expect(read).toEqual({ root, changes });
+    const before = store.explanationsOf('a', root).map(({ id: _, ...rest }) => rest);
+    await tools.call(caller, 'explain_changes', read);
+    expect(store.explanationsOf('a', root).map(({ id: _, ...rest }) => rest)).toEqual(before);
+  });
+
+  it('says that a repository has no explanation yet', async () => {
+    const { store, tools } = setup();
+    const root = gitRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    expect(await tools.call(caller, 'read_explanations', {})).toMatch(/^No explanation yet/);
+  });
+
   it('stores explained paths in the form of the diff', async () => {
     const { store, tools } = setup();
     const root = gitRepo();
@@ -613,6 +649,44 @@ describe('McpTools read_status', () => {
     const read = JSON.parse(await tools.call(caller, 'read_status', {}));
     expect(read.parent).toEqual({ id: 'p', title: 'Release 2.0', state: 'working' });
     expect(read.children).toEqual([{ id: 'c', title: 'Add tests', state: 'idle' }]);
+  });
+
+  it.each([
+    {
+      name: 'the phase and the step in progress',
+      reported: phases,
+      shown: { current_phase: 'Fix the flaky tests', current_step: 'Git fetch timeouts' },
+    },
+    {
+      name: 'a phase in progress before one that waits for the owner',
+      reported: [
+        { title: 'Pick a name', state: 'waiting' },
+        { title: 'Write the parser', state: 'doing' },
+      ],
+      shown: { current_phase: 'Write the parser' },
+    },
+    {
+      name: 'what waits for the owner when nothing is in progress',
+      reported: [
+        { title: 'Design', state: 'done' },
+        { title: 'Review', state: 'waiting', items: [{ title: 'Pick a name', state: 'waiting' }] },
+      ],
+      shown: { current_phase: 'Review', current_step: 'Pick a name' },
+    },
+    {
+      name: 'nothing when the work is finished',
+      reported: [{ title: 'Design', state: 'done' }],
+      shown: {},
+    },
+  ])('shows for a child $name', async ({ reported, shown }) => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.insertSession(sessionRecord({ id: 'c', title: 'Add tests', parentId: 'a' }));
+    const child = { sessionEnv: 'c', parentPid: 0 };
+    await tools.call(child, 'report_status', { summary: 'Tests.', phases: reported });
+    await tools.call(caller, 'report_status', { summary: 'Fixing the API.' });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read.children).toEqual([{ id: 'c', title: 'Add tests', state: 'idle', ...shown }]);
   });
 
   it('leaves out the parent and the children when the session has none', async () => {
@@ -1168,6 +1242,11 @@ it('tells agents to leave a session idle after questions or exploration alone', 
       'If you only answered a question, investigated a problem or suggested next steps, use waiting_for "nothing" for Idle.',
     );
   }
+});
+
+it('tells a child to ask the owner itself and to message its parent only when that matters', () => {
+  for (const guidance of [SKILL_MARKDOWN, serverInstructions, toolDescriptions.send_to_session])
+    expect(guidance).toContain(CHILD_REPORT_RULE);
 });
 
 describe('guidance on CI', () => {
@@ -2400,6 +2479,7 @@ describe('propose_review_comments', () => {
       notifiedComments: [],
       endedAt: null,
       concernMarks: {},
+      following: NOT_FOLLOWED,
       createdAt: 1,
     });
     const propose = (comments: unknown[]) =>
@@ -2522,6 +2602,58 @@ describe('propose_review_comments', () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe('assess_review', () => {
+  const caller = { sessionEnv: 'r', parentPid: 0 };
+  const input = {
+    message: 1,
+    head: 'a1',
+    base: 'b1',
+    base_branch: 'main',
+    outcome: 'wait',
+    reason: 'One of two limits is missing.',
+  };
+  const found = { id: 'T_1', decision: 'waiting', note: 'No limit yet.' };
+
+  it('hands the assessment over with its defaults, and answers what the review says', async () => {
+    const assessReview = vi.fn(async () => 'Recorded the assessment.');
+    const { store, tools } = setup({ assessReview });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    const reply = await tools.call(caller, 'assess_review', { ...input, concerns: [found] });
+    expect(reply).toBe('Recorded the assessment.');
+    expect(assessReview).toHaveBeenCalledWith('r', {
+      ...input,
+      author_asks: false,
+      author_done: false,
+      concerns: [{ ...found, author_asks: false }],
+    });
+  });
+
+  it('takes a decision for each concern, however many there are', async () => {
+    const assessReview = vi.fn(async () => '');
+    const { store, tools } = setup({ assessReview });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    const concerns = Array.from({ length: 501 }, (_, n) => ({ ...found, id: `T_${n}` }));
+    await tools.call(caller, 'assess_review', { ...input, concerns });
+    expect(assessReview).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a decision or an outcome that it does not know, and an empty note', async () => {
+    const assessReview = vi.fn(async () => '');
+    const { store, tools } = setup({ assessReview });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    for (const wrong of [
+      { ...input, outcome: 'merge' },
+      { ...input, reason: '' },
+      { ...input, concerns: [{ ...found, decision: 'approve' }] },
+      { ...input, concerns: [{ ...found, note: '' }] },
+    ])
+      await expect(tools.call(caller, 'assess_review', wrong)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    expect(assessReview).not.toHaveBeenCalled();
   });
 });
 

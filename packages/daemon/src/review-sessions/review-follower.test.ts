@@ -1,0 +1,814 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Session, SessionAlert } from '@sessionhub/protocol';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
+import { prNode } from '../../test/github-answers.ts';
+import { reviewDaemon } from '../../test/review-daemon.ts';
+import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
+import type { Following } from './following.ts';
+import type { AssessmentInput } from './review-follower.ts';
+
+const MINUTE = 60_000;
+
+describe('following a pull request after the review of the owner', manyGitCommands, () => {
+  let env: Awaited<ReturnType<typeof reviewDaemon>>;
+  let session: Session;
+  let alerts: SessionAlert[];
+  let author: string;
+  /** Each comment is later than the one before it. */
+  let clock: number;
+
+  beforeEach(async () => {
+    env = await reviewDaemon();
+    session = await env.start();
+    clock = Date.now();
+    alerts = [];
+    author = env.daemon.store.review(session.id)!.author;
+    env.client.on('session.alert', (alert) => alerts.push(alert));
+    vi.spyOn(env.daemon.sessions, 'deliverToAgent').mockImplementation(async (_id, _text, sent) => {
+      sent.onSubmitted?.();
+      return true;
+    });
+  });
+  afterEach(() => env.close());
+
+  const comment = (id: string, login: string, body = `${id}.`) => ({
+    id,
+    body,
+    createdAt: new Date((clock += 1000)).toISOString(),
+    lastEditedAt: null as string | null,
+    author: { login, __typename: 'User' },
+  });
+  type Comment = ReturnType<typeof comment>;
+  const thread = (id: string, nodes: Comment[], resolvedBy: string | null = null) => ({
+    id,
+    isResolved: resolvedBy !== null,
+    resolvedBy: resolvedBy && { login: resolvedBy },
+    isOutdated: false,
+    path: 'changed.txt',
+    line: 2,
+    startLine: null,
+    originalLine: 2,
+    originalStartLine: null,
+    comments: { nodes },
+    reviewOf: { nodes: [{ pullRequestReview: { id: 'R_1' } }] },
+  });
+  /** Reads the pull request, which the owner reviewed at the first head. */
+  const poll = async (
+    threads: Array<ReturnType<typeof thread>>,
+    patch: Record<string, unknown> = {},
+  ) => {
+    env.host.answer = () =>
+      toSnapshot(
+        {
+          ...prNode(),
+          headRefOid: env.repo.head,
+          baseRefOid: env.repo.baseTip,
+          comments: { totalCount: 0, nodes: [] },
+          reviews: {
+            nodes: [
+              {
+                id: 'R_1',
+                state: 'CHANGES_REQUESTED',
+                body: 'See below.',
+                submittedAt: new Date(session.createdAt).toISOString(),
+                createdAt: new Date(session.createdAt).toISOString(),
+                commit: { oid: env.repo.head },
+                viewerDidAuthor: true,
+                author: { login: 'owner', __typename: 'User' },
+              },
+            ],
+          },
+          reviewThreads: { nodes: threads },
+          ...patch,
+        } as PullRequestNode,
+        Date.now(),
+      );
+    await env.daemon.reviewPoller.poll();
+    return view();
+  };
+  const view = () => env.client.request('reviews.get', { sessionId: session.id });
+  const push = (files: Record<string, string>) => {
+    const { fork, git } = env.repo;
+    for (const [path, text] of Object.entries(files)) writeFileSync(join(fork, path), text);
+    git(fork, 'add', '.');
+    git(fork, 'commit', '-q', '-m', 'push');
+    git(fork, 'push', '-q', '-f', 'origin', 'HEAD:refs/pull/1/head');
+    return git(fork, 'rev-parse', 'HEAD');
+  };
+  const sends = () =>
+    vi.mocked(env.daemon.sessions.deliverToAgent).mock.calls.map(([, text]) => String(text));
+  const record = () => env.daemon.store.review(session.id)!;
+  /** Changes what the daemon stored about the time, as if the time went by. */
+  const setFollowing = (patch: Partial<Following>) =>
+    env.daemon.store.updateReview(session.id, { following: { ...record().following, ...patch } });
+  type Decision = AssessmentInput['concerns'][number];
+  const decide = (id: string, patch: Partial<Decision> = {}): Decision => ({
+    id,
+    decision: 'settled',
+    note: 'The text is lower case now.',
+    author_asks: false,
+    ...patch,
+  });
+  const assess = (patch: Partial<AssessmentInput> = {}) => {
+    const { head, base, baseRefName, following } = record();
+    return env.daemon.reviewFollower.assess(session.id, {
+      message: following.message,
+      head,
+      base,
+      base_branch: baseRefName,
+      concerns: [],
+      outcome: 'wait',
+      reason: 'The author still works on it.',
+      author_asks: false,
+      author_done: false,
+      ...patch,
+    });
+  };
+  const asked = () => comment('q', 'owner', 'Keep it lower case.');
+
+  describe('the message to the agent', () => {
+    it('comes only after something happened, with the concerns, the commits and the instructions', async () => {
+      const config = await env.client.request('config.get', {});
+      await env.client.request('config.set', {
+        config: {
+          ...config,
+          reviews: { ...config.reviews, follow: { instructions: 'Be strict.' } },
+        },
+      });
+      const q = asked();
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q])]);
+      expect(sends()).toEqual([]);
+      await poll([thread('T_1', [q, comment('a', author, 'Done.\nReally.')])]);
+      const [text] = sends();
+      expect(sends()).toHaveLength(1);
+      expect(text).toContain(`- ${author} answered in the thread T_1 on changed.txt:2.`);
+      expect(text).toContain('T_1 · changed.txt:2 · not resolved');
+      expect(text).toContain('owner (the owner): Keep it lower case.');
+      expect(text).toContain(`${author}: Done.\n  Really.`);
+      const { head, base, baseRefName } = record();
+      for (const value of [head, base, baseRefName]) expect(text).toContain(value);
+      expect(text).not.toContain('git checkout');
+      expect(text).toMatch(/The owner's instructions:\nBe strict\.$/);
+    });
+
+    it('has each comment of a long thread, and comes again when one in the middle changes', async () => {
+      const q = asked();
+      const talk = Array.from({ length: 9 }, (_, index) => comment(`a${index}`, author));
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, ...talk])]);
+      for (const { body } of talk) expect(sends()[0]).toContain(body);
+      await assess({ concerns: [decide('T_1')] });
+      const changed = { ...talk[2]!, body: 'It was wrong.', lastEditedAt: talk[8]!.createdAt };
+      await poll([thread('T_1', [q, ...talk.with(2, changed)])]);
+      expect(sends()[1]).toContain(`${author}: It was wrong.`);
+    });
+
+    it('comes again when the owner rewrites what the agent assessed', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      await assess({ concerns: [decide('T_1')] });
+      const rewritten = { ...q, body: 'Make it upper case.', lastEditedAt: a.createdAt };
+      await poll([thread('T_1', [rewritten, a])]);
+      expect(sends()[1]).toContain('The owner rewrote their comment in the thread T_1');
+      expect(sends()[1]).toContain('Make it upper case.');
+      await assess({ concerns: [decide('T_1')] });
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'agent' }]);
+      await poll([thread('T_1', [rewritten, a])]);
+      expect(sends()).toHaveLength(2);
+    });
+
+    it('collects what happens during an assessment for the next message', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      const b = comment('b', author);
+      expect((await poll([thread('T_1', [q, a, b])])).concerns).toMatchObject([{ checking: true }]);
+      expect(sends()).toHaveLength(1);
+      expect(await assess({ concerns: [decide('T_1')] })).toContain('another message follows');
+      expect((await view()).concerns).toMatchObject([{ checking: true }]);
+      await poll([thread('T_1', [q, a, b])]);
+      expect(sends()).toHaveLength(2);
+      expect(await assess({ concerns: [decide('T_1')], outcome: 'approve' })).toBe(
+        'Recorded the assessment.',
+      );
+      await poll([thread('T_1', [q, a, b])]);
+      expect(sends()).toHaveLength(2);
+    });
+
+    it('goes out again at a later poll when the agent did not take it', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      vi.mocked(env.daemon.sessions.deliverToAgent).mockResolvedValueOnce(false);
+      await poll([thread('T_1', [q, a])]);
+      await poll([thread('T_1', [q, a])]);
+      expect(sends()).toHaveLength(2);
+      await poll([thread('T_1', [q, a])]);
+      expect(sends()).toHaveLength(2);
+    });
+
+    it('waits after a push until none follows for five minutes, unless something else happened', async () => {
+      const q = asked();
+      await poll([thread('T_1', [q])]);
+      const head = { headRefOid: push({ 'changed.txt': 'one\ntwo lower\nthree\n' }) };
+      expect((await poll([thread('T_1', [q])], head)).concerns).toMatchObject([{ checking: true }]);
+      expect(sends()).toEqual([]);
+      setFollowing({ headAt: Date.now() - 5 * MINUTE });
+      await poll([thread('T_1', [q])], head);
+      expect(sends()).toHaveLength(1);
+      expect(sends()[0]).toContain(`git checkout --detach ${head.headRefOid}`);
+      expect(sends()[0]).toContain('explain_changes');
+      expect(sends()[0]).toContain('read_explanations');
+      await assess({ concerns: [decide('T_1', { decision: 'waiting' })] });
+      const next = { headRefOid: push({ 'changed.txt': 'one\ntwo\nthree\n' }) };
+      await poll([thread('T_1', [q, comment('a', author)])], next);
+      expect(sends()).toHaveLength(2);
+    });
+
+    it('tells at the first read what the author did since the review, and waits after a push', async () => {
+      const head = { headRefOid: push({ 'changed.txt': 'one\ntwo lower\nthree\n' }) };
+      const threads = [thread('T_1', [asked()])];
+      await poll(threads, head);
+      expect(sends()).toEqual([]);
+      const said = comment('c', author, 'All of it is fixed.');
+      await poll(threads, { ...head, comments: { totalCount: 1, nodes: [said] } });
+      expect(sends()).toHaveLength(1);
+      expect(sends()[0]).toContain('This is the first message about it.');
+      expect(sends()[0]).toContain('New commits arrived');
+      expect(sends()[0]).toContain(`${author}: All of it is fixed.`);
+    });
+
+    it('goes out once when two reads end at the same time', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      vi.mocked(env.daemon.sessions.deliverToAgent).mockResolvedValueOnce(false);
+      await poll([thread('T_1', [q, a])]);
+      expect(sends()).toHaveLength(1);
+      const { reviewFollower } = env.daemon;
+      await Promise.all([reviewFollower.tell(session.id), reviewFollower.tell(session.id)]);
+      expect(sends()).toHaveLength(2);
+    });
+
+    it('comes when the author resolves a thread again that the owner reopened', async () => {
+      const q = asked();
+      const resolved = [thread('T_1', [q], author)];
+      await poll([thread('T_1', [q])]);
+      await poll(resolved);
+      await assess({ concerns: [decide('T_1')] });
+      await env.client.request('reviews.resolveThread', {
+        sessionId: session.id,
+        threadId: 'T_1',
+        resolved: false,
+      });
+      // The owner decides once more before the next read.
+      await env.client.request('reviews.settle', {
+        sessionId: session.id,
+        id: 'T_1',
+        settled: false,
+      });
+      await poll([thread('T_1', [q])]);
+      expect(sends()).toHaveLength(1);
+      await poll(resolved);
+      expect(sends()).toHaveLength(2);
+      expect(sends()[1]).toContain(`${author} resolved the thread T_1`);
+    });
+
+    it('does not wait after a push that only merges the base branch', async () => {
+      const { fork, git, dir, baseTip } = env.repo;
+      const q = asked();
+      await poll([thread('T_1', [q])]);
+      git(fork, 'fetch', '-q', dir, baseTip);
+      git(fork, 'merge', '-q', '-m', 'merge the base', baseTip);
+      git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+      await poll([thread('T_1', [q])], { headRefOid: git(fork, 'rev-parse', 'HEAD') });
+      expect(sends()).toHaveLength(1);
+      expect(sends()[0]).toContain('changes the same as at the last review');
+      expect(sends()[0]).not.toContain('explain_changes');
+    });
+
+    it('does not come for a pull request that merged', async () => {
+      const q = asked();
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, comment('a', author)])], { state: 'MERGED', merged: true });
+      expect(sends()).toEqual([]);
+    });
+  });
+
+  describe('an assessment', () => {
+    it('is refused when it is about other commits, a different base branch, or not every concern', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      const threads = [thread('T_1', [q, a]), thread('T_2', [asked()])];
+      await poll(threads);
+      const both = [decide('T_1'), decide('T_2')];
+      const outdated = { code: 'outdated' };
+      await expect(assess({ concerns: both, head: 'c'.repeat(40) })).rejects.toMatchObject(
+        outdated,
+      );
+      await expect(assess({ concerns: both, base: 'c'.repeat(40) })).rejects.toMatchObject(
+        outdated,
+      );
+      await expect(assess({ concerns: both, base_branch: 'next' })).rejects.toMatchObject(outdated);
+      await expect(assess({ concerns: [decide('T_1')] })).rejects.toThrow('T_2 (changed.txt:2)');
+      await expect(assess({ concerns: [...both, decide('T_9')] })).rejects.toThrow(
+        'no concern T_9. The open ones are: T_1, T_2.',
+      );
+      await expect(
+        assess({
+          concerns: [decide('T_1'), decide('T_2', { decision: 'waiting' })],
+          outcome: 'approve',
+        }),
+      ).rejects.toThrow('not settled: T_2');
+      expect(record().following.assessment).toBeNull();
+    });
+
+    it('is refused in a session that reviews nothing', async () => {
+      await expect(
+        env.daemon.reviewFollower.assess('other', {} as AssessmentInput),
+      ).rejects.toThrow('This tool works only in a review session.');
+    });
+
+    it('is refused before the first review of the owner and after the merge', async () => {
+      await expect(assess()).rejects.toThrow('did not submit a review yet');
+      await poll([thread('T_1', [asked()])], { state: 'MERGED', merged: true });
+      await expect(assess({ concerns: [decide('T_1')] })).rejects.toThrow('merged');
+    });
+
+    it('counts when it comes before the delivery of its message ends', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      const answers: string[] = [];
+      vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
+        async (_id, _text, sent) => {
+          sent.onSubmitted?.();
+          answers.push(await assess({ message: 1, concerns: [decide('T_1')] }));
+          return true;
+        },
+      );
+      await poll([thread('T_1', [q, a])]);
+      expect(answers).toEqual(['Recorded the assessment.']);
+      expect(record().following).toMatchObject({ message: 1, askedAt: null, owedSince: null });
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'agent' }]);
+    });
+
+    it('is refused when it answers an older message than the last one', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      expect(sends()[0]).toContain('Give it message 1,');
+      setFollowing({ askedAt: Date.now() - 11 * MINUTE });
+      await poll([thread('T_1', [q, a, comment('b', author, 'Or do you want both?')])]);
+      expect(sends()[1]).toContain('Give it message 2,');
+      const late = { message: 1, concerns: [decide('T_1')] };
+      await expect(assess(late)).rejects.toMatchObject({
+        code: 'outdated',
+        message: expect.stringContaining('call assess_review with message 2'),
+      });
+      expect(record().following).toMatchObject({ assessment: null, handled: [] });
+      await assess({ message: 2, concerns: [decide('T_1')] });
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'agent' }]);
+    });
+
+    it('needs a decision again when the author edits a reply that the owner settled', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q, a])]);
+      const settle = { sessionId: session.id, id: 'T_1', settled: true };
+      await env.client.request('reviews.settle', settle);
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
+      await assess();
+      const edited = { ...a, body: 'Or upper case?', lastEditedAt: a.createdAt };
+      await poll([thread('T_1', [q, edited])]);
+      expect(sends().at(-1)).toContain('Or upper case?');
+      await expect(assess()).rejects.toThrow('T_1');
+      await assess({ concerns: [decide('T_1', { decision: 'ask_owner', author_asks: true })] });
+      expect((await view()).concerns).toMatchObject([{ group: 'needs_you' }]);
+      await env.client.request('reviews.settle', settle);
+      await poll([thread('T_1', [q, edited])]);
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
+    });
+
+    it('needs no decision for what the owner or the agent settled, until it changes', async () => {
+      const [q1, q2, a] = [asked(), asked(), comment('a', author)];
+      await poll([thread('T_1', [q1]), thread('T_2', [q2, a])]);
+      await env.client.request('reviews.settle', {
+        sessionId: session.id,
+        id: 'T_1',
+        settled: true,
+      });
+      await assess({ concerns: [decide('T_2')], outcome: 'approve' });
+      await expect(assess({ outcome: 'approve' })).resolves.toBe('Recorded the assessment.');
+      const more = [thread('T_1', [q1]), thread('T_2', [q2, a, comment('b', author)])];
+      await poll(more);
+      await expect(assess({ outcome: 'approve' })).rejects.toThrow('T_2');
+    });
+
+    it('shows its note, fix and suggested reply on the concern', async () => {
+      const q = asked();
+      await poll([thread('T_1', [q, comment('a', author)])]);
+      const fix = { commit: 'abc1234', path: 'changed.txt', from_line: 1, line: 2 };
+      const shown = {
+        id: 'T_1',
+        kind: 'thread',
+        note: 'The text is lower case now.',
+        assessedAt: expect.any(Number),
+        fix: { commit: 'abc1234', path: 'changed.txt', fromLine: 1, line: 2 },
+      };
+      const asks = { decision: 'ask_owner' as const, author_asks: true, suggested_reply: 'Yes.' };
+      await assess({ concerns: [decide('T_1', { fix, ...asks })] });
+      expect((await view()).concerns).toEqual([
+        { ...shown, group: 'needs_you', suggestedReply: 'Yes.' },
+      ]);
+      await assess({ concerns: [decide('T_1', { fix })] });
+      expect((await view()).concerns).toEqual([{ ...shown, group: 'settled', settledBy: 'agent' }]);
+    });
+
+    it('does not settle what the owner asked for after the message', async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      await poll([thread('T_1', [q, a, comment('more', 'owner', 'Also in the test.')])]);
+      await assess({ concerns: [decide('T_1')] });
+      expect((await view()).concerns).toEqual([{ id: 'T_1', kind: 'thread', group: 'waiting' }]);
+    });
+
+    it('is gone after the next review of the owner', async () => {
+      await poll([]);
+      await assess({ outcome: 'approve', reason: 'All is settled.' });
+      expect((await view()).advice).toMatchObject({
+        outcome: 'approve',
+        reason: 'All is settled.',
+      });
+      await env.client.request('reviews.submit', {
+        sessionId: session.id,
+        event: 'comment',
+        body: 'One more thing.',
+        head: record().head,
+      });
+      expect((await view()).advice).toBeNull();
+    });
+  });
+
+  describe('a new review of the owner while the agent works on a message', () => {
+    // Without the read that follows a Submit in the app.
+    const submit = () =>
+      env.daemon.reviewSessions.submit({
+        sessionId: session.id,
+        event: 'comment',
+        body: 'One more thing.',
+        head: record().head,
+      });
+    const waiting = async () => {
+      const [q, a] = [asked(), comment('a', author)];
+      await poll([thread('T_1', [q])]);
+      return [thread('T_1', [q, a])];
+    };
+    const late = { message: 1, concerns: [decide('T_1')], outcome: 'approve' as const };
+
+    it('refuses the answer to that message, and sends another one at once', async () => {
+      const threads = await waiting();
+      await poll(threads);
+      await submit();
+      await expect(assess(late)).rejects.toMatchObject({
+        code: 'outdated',
+        message: expect.stringContaining('submitted another review'),
+      });
+      expect(await view()).toMatchObject({ advice: null, concerns: [{ checking: true }] });
+      await poll(threads);
+      expect(sends()).toHaveLength(2);
+      expect(sends()[1]).toContain('- The owner submitted another review.');
+      expect(sends()[1]).toContain('T_1 · changed.txt:2 · not resolved');
+      await assess({ ...late, message: 2 });
+      expect((await view()).advice).toMatchObject({ outcome: 'approve' });
+    });
+
+    it('does the same for a review that the owner sent on the host', async () => {
+      const threads = await waiting();
+      await poll(threads);
+      const own = (id: string) => ({
+        id,
+        state: 'CHANGES_REQUESTED',
+        body: 'See below.',
+        submittedAt: new Date(clock).toISOString(),
+        createdAt: new Date(clock).toISOString(),
+        commit: { oid: env.repo.head },
+        viewerDidAuthor: true,
+        author: { login: 'owner', __typename: 'User' },
+      });
+      await poll(threads, { reviews: { nodes: [own('R_1'), own('R_2')] } });
+      expect(sends()).toHaveLength(2);
+      expect(sends()[1]).toContain('- The owner submitted another review.');
+      await expect(assess(late)).rejects.toMatchObject({ code: 'outdated' });
+    });
+
+    it('holds back a message that still waits for its turn', async () => {
+      const threads = await waiting();
+      const ready: Array<boolean | undefined> = [];
+      vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
+        async (_id, _text, sent) => {
+          ready.push(sent.ready?.());
+          await submit();
+          ready.push(sent.ready?.());
+          return false;
+        },
+      );
+      await poll(threads);
+      expect(ready).toEqual([true, false]);
+      await poll(threads);
+      expect(sends()[1]).toContain('Give it message 1,');
+    });
+
+    it('sends another message when the first one was on its way already', async () => {
+      const threads = await waiting();
+      vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
+        async (_id, _text, sent) => {
+          await submit();
+          sent.onSubmitted?.();
+          return true;
+        },
+      );
+      await poll(threads);
+      await expect(assess(late)).rejects.toMatchObject({ code: 'outdated' });
+      await poll(threads);
+      expect(sends()[1]).toContain('- The owner submitted another review.');
+    });
+
+    it('sends no message when nothing waits for an answer, except after a refused one', async () => {
+      const threads = await waiting();
+      await poll(threads);
+      await assess({ ...late, outcome: 'wait' });
+      await submit();
+      await poll(threads);
+      expect(sends()).toHaveLength(1);
+      await expect(assess(late)).rejects.toMatchObject({ code: 'outdated' });
+      await poll(threads);
+      expect(sends()).toHaveLength(2);
+    });
+  });
+
+  it('waits for nothing any more when the author takes a push back before the message', async () => {
+    await poll([]);
+    await poll([], { headRefOid: push({ 'added.txt': 'one\n' }) });
+    expect(record().following.owedSince).not.toBeNull();
+    await poll([]);
+    expect(sends()).toEqual([]);
+    expect(record().following.owedSince).toBeNull();
+  });
+
+  it('tells the agent of a new base branch from right after the first Submit', async () => {
+    const first = push({ 'added.txt': 'one\n' });
+    const head = { headRefOid: push({ 'more.txt': 'two\n' }), reviews: { nodes: [] } };
+    await poll([], head);
+    // Without the read that follows a Submit in the app.
+    await env.daemon.reviewSessions.submit({
+      sessionId: session.id,
+      event: 'comment',
+      body: 'Looks fine so far.',
+      head: head.headRefOid,
+    });
+    await poll([], { ...head, baseRefName: 'develop', baseRefOid: first });
+    expect(record()).toMatchObject({ base: first, baseRefName: 'develop' });
+    expect(sends().at(-1)).toContain('The base branch changed from main to develop.');
+  });
+
+  describe('a notification', () => {
+    const answered = async () => {
+      const [q, a] = [asked(), comment('a', author, 'Do you mean this?')];
+      await poll([thread('T_1', [q])]);
+      const threads = [thread('T_1', [q, a])];
+      await poll(threads);
+      return threads;
+    };
+
+    it('waits for the agent, and comes once for a question of the author', async () => {
+      const threads = await answered();
+      await view();
+      expect(alerts).toEqual([]);
+      const question = decide('T_1', {
+        decision: 'ask_owner',
+        note: 'They ask which text you mean.',
+        author_asks: true,
+      });
+      await assess({ concerns: [question], outcome: 'ask_owner' });
+      await poll(threads);
+      await assess({ concerns: [question], outcome: 'ask_owner' });
+      await view();
+      expect(alerts).toEqual([
+        {
+          sessionId: session.id,
+          title: expect.stringMatching(/ #1: your concern on changed\.txt needs you$/),
+          body: 'They ask which text you mean.',
+          review: {
+            comments: [{ id: 'a', entry: { kind: 'sent', id: 'R_1' } }],
+            concerns: ['T_1'],
+          },
+        },
+      ]);
+      env.daemon.store.updateSession(session.id, { state: 'idle' });
+      const [shown] = env.daemon.reviewSessions.asShown([env.daemon.store.getSession(session.id)!]);
+      expect([shown!.state, shown!.attention]).toEqual(['needs_you', '1 concern needs you']);
+    });
+
+    it('about a thread that the author resolved in silence names the concern, and no comment', async () => {
+      const q = asked();
+      await poll([thread('T_1', [q])]);
+      const resolved = [thread('T_1', [q], author)];
+      await poll(resolved);
+      setFollowing({ headAt: Date.now() - 30 * MINUTE });
+      await assess({ concerns: [decide('T_1', { decision: 'ask_owner' })], outcome: 'ask_owner' });
+      await poll(resolved);
+      expect(alerts).toMatchObject([{ review: { comments: [], concerns: ['T_1'] } }]);
+      const waiting = () => env.client.request('reviews.newComments', { sessionIds: [session.id] });
+      expect(await waiting()).toEqual([{ sessionId: session.id, ids: [], concerns: ['T_1'] }]);
+      await env.client.request('reviews.settle', {
+        sessionId: session.id,
+        id: 'T_1',
+        settled: true,
+      });
+      expect(await waiting()).toEqual([{ sessionId: session.id, ids: [], concerns: [] }]);
+    });
+
+    it('comes for a question on the whole pull request while a concern needs the owner already', async () => {
+      const threads = await answered();
+      const question = decide('T_1', { decision: 'ask_owner', author_asks: true });
+      await assess({ concerns: [question], outcome: 'ask_owner' });
+      await poll(threads);
+      expect(alerts).toHaveLength(1);
+      const nodes = [comment('IC_1', author, 'Can this wait for the next release?')];
+      const patch = { comments: { totalCount: 1, nodes } };
+      await poll(threads, patch);
+      const reason = 'They ask if it can wait.';
+      await assess({ concerns: [question], outcome: 'ask_owner', author_asks: true, reason });
+      await poll(threads, patch);
+      expect(alerts.slice(1)).toEqual([
+        {
+          sessionId: session.id,
+          title: expect.stringMatching(/: Your decision$/),
+          body: reason,
+          tab: 'reviews',
+        },
+      ]);
+    });
+
+    it('comes once for each question on the whole pull request, also after a later message', async () => {
+      const talk = (...nodes: Comment[]) => ({ comments: { totalCount: nodes.length, nodes } });
+      const first = comment('IC_1', author, 'Can this wait for the next release?');
+      const ask = (reason: string) => assess({ outcome: 'ask_owner', author_asks: true, reason });
+      await poll([], talk(first));
+      await ask('They ask if it can wait.');
+      const second = talk(first, comment('IC_2', author, 'And who writes the docs?'));
+      await poll([], second);
+      await poll([], second);
+      expect(sends()).toHaveLength(2);
+      expect(alerts.map(({ body }) => body)).toEqual(['They ask if it can wait.']);
+      await ask('They ask who writes the docs.');
+      await poll([], second);
+      expect(alerts.map(({ body }) => body)).toEqual([
+        'They ask if it can wait.',
+        'They ask who writes the docs.',
+      ]);
+    });
+
+    it('does not come for a question that the owner answered while the agent worked', async () => {
+      const asks = comment('IC_1', author, 'Can this wait for the next release?');
+      const talk = (...nodes: Comment[]) => ({ comments: { totalCount: nodes.length, nodes } });
+      await poll([], talk(asks));
+      expect(sends()).toHaveLength(1);
+      const answers = talk(asks, comment('IC_2', 'owner', 'Yes, it can.'));
+      await poll([], answers);
+      env.daemon.store.updateReview(session.id, {
+        hostData: {
+          ...record().hostData,
+          comments: record().hostData.comments.map((each) => ({
+            ...each,
+            createdAt: Date.now() - 1,
+          })),
+        },
+      });
+      await assess({ outcome: 'ask_owner', author_asks: true, reason: 'They ask if it can wait.' });
+      expect((await view()).advice).toBeNull();
+      expect(alerts).toEqual([]);
+    });
+
+    it('does not come for a concern that the owner settled while the agent worked', async () => {
+      await answered();
+      await env.client.request('reviews.settle', {
+        sessionId: session.id,
+        id: 'T_1',
+        settled: true,
+      });
+      await assess({ concerns: [decide('T_1', { decision: 'ask_owner' })], outcome: 'ask_owner' });
+      setFollowing({ headAt: Date.now() - 30 * MINUTE });
+      expect((await view()).advice).toBeNull();
+      expect(alerts).toEqual([]);
+    });
+
+    it('does not come for an answer that the agent settled', async () => {
+      const threads = await answered();
+      await assess({ concerns: [decide('T_1')] });
+      await poll(threads);
+      expect(alerts).toEqual([]);
+    });
+
+    /** Lets the ten minutes go by in which a comment waits for the agent. */
+    const waitTenMinutes = () => {
+      const held = Object.entries(record().following.held);
+      setFollowing({ held: Object.fromEntries(held.map(([id, at]) => [id, at - 10 * MINUTE])) });
+    };
+
+    it('comes for the comment itself when the agent does not answer in ten minutes', async () => {
+      const threads = await answered();
+      waitTenMinutes();
+      await poll(threads);
+      expect(alerts).toMatchObject([
+        { title: expect.stringMatching(/ answered on changed\.txt$/), body: 'Do you mean this?' },
+      ]);
+      const attention = () => {
+        const [shown] = env.daemon.reviewSessions.asShown([
+          env.daemon.store.getSession(session.id)!,
+        ]);
+        return shown!.attention;
+      };
+      env.daemon.store.updateSession(session.id, { state: 'idle' });
+      await poll(threads);
+      expect(attention()).toBe('1 new comment');
+      await assess({ concerns: [decide('T_1')] });
+      expect(attention()).toBeNull();
+    });
+
+    it('comes for an edit of a comment that the agent assessed and that the owner did not see', async () => {
+      const [q, a] = [asked(), comment('a', author, 'Done.')];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      waitTenMinutes();
+      await poll([thread('T_1', [q, a])]);
+      await assess({ concerns: [decide('T_1')] });
+      const edited = { ...a, body: 'I cannot do this.', lastEditedAt: a.createdAt };
+      await poll([thread('T_1', [q, edited])]);
+      expect(sends()).toHaveLength(2);
+      expect(alerts.map(({ body }) => body)).toEqual(['Done.']);
+      waitTenMinutes();
+      await poll([thread('T_1', [q, edited])]);
+      expect(alerts.map(({ body }) => body)).toEqual(['Done.', 'I cannot do this.']);
+    });
+
+    it('comes for an edit that arrived while the agent worked on the text before it', async () => {
+      const [q, a] = [asked(), comment('a', author, 'Done.')];
+      await poll([thread('T_1', [q])]);
+      await poll([thread('T_1', [q, a])]);
+      waitTenMinutes();
+      const edited = { ...a, body: 'I cannot do this.', lastEditedAt: a.createdAt };
+      await poll([thread('T_1', [q, edited])]);
+      await assess({ concerns: [decide('T_1')] });
+      expect(alerts).toEqual([]);
+      waitTenMinutes();
+      await poll([thread('T_1', [q, edited])]);
+      expect(alerts.map(({ body }) => body)).toEqual(['I cannot do this.']);
+    });
+
+    it('says that a new review is due only once the author is done', async () => {
+      await poll([]);
+      setFollowing({ headAt: Date.now() });
+      await assess({ outcome: 'review_again', reason: 'The retry is new.' });
+      await view();
+      expect(alerts).toEqual([]);
+      setFollowing({ headAt: Date.now() - 30 * MINUTE });
+      await poll([]);
+      await poll([]);
+      expect(alerts).toEqual([
+        {
+          sessionId: session.id,
+          title: expect.stringMatching(/: Review again$/),
+          body: 'The retry is new.',
+          tab: 'changes',
+        },
+      ]);
+    });
+
+    it('says that the pull request is ready to approve, and never late', async () => {
+      const config = await env.client.request('config.get', {});
+      const { notifications } = config.reviews;
+      const enable = (enabled: boolean) =>
+        env.client.request('config.set', {
+          config: {
+            ...config,
+            reviews: { ...config.reviews, notifications: { ...notifications, enabled } },
+          },
+        });
+      await enable(false);
+      await poll([]);
+      await assess({ outcome: 'approve', reason: 'All is settled.' });
+      await enable(true);
+      await poll([]);
+      expect(alerts).toEqual([]);
+      const head = { headRefOid: push({ 'added.txt': 'new\nmore\n' }) };
+      await poll([], head);
+      await assess({ outcome: 'approve', reason: 'All is settled.' });
+      await view();
+      expect(alerts).toMatchObject([
+        { title: expect.stringMatching(/: Ready to approve$/), tab: 'reviews' },
+      ]);
+    });
+  });
+});

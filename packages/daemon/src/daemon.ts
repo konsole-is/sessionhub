@@ -68,6 +68,7 @@ import { ChangeNotes } from './projects/change-notes.ts';
 import { ProjectService } from './projects/project-service.ts';
 import { ReviewService } from './review/review-service.ts';
 import { isReviewSession } from './review-sessions/is-review-session.ts';
+import { ReviewFollower } from './review-sessions/review-follower.ts';
 import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
@@ -172,6 +173,7 @@ export class Daemon {
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
+  readonly reviewFollower: ReviewFollower;
   readonly reviewPoller: ReviewPoller;
   readonly projects: ProjectService;
   private readonly changeNotes: ChangeNotes;
@@ -373,6 +375,7 @@ export class Daemon {
         this.reviewSessions.storeProposals(sessionId, rows, overall),
       updateDiscussed: (sessionId, threadId, readId, body) =>
         this.reviewSessions.updateDiscussed(sessionId, threadId, readId, body),
+      assessReview: (sessionId, input) => this.reviewFollower.assess(sessionId, input),
       store: this.store,
       sessions: this.sessions,
       threads: this.threads,
@@ -464,14 +467,22 @@ export class Daemon {
       repositories: () => this.launcher.repositories(),
       startInstructions: () => config().reviews.startInstructions,
     });
+    this.reviewFollower = new ReviewFollower({
+      store: this.store,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      reviews: this.reviewSessions,
+      config,
+      alert: (alert) => this.server.broadcast('session.alert', alert),
+    });
     this.reviewPoller = new ReviewPoller({
       store: this.store,
       sessions: this.sessions,
       notifier: this.notifier,
       hosts,
       reviews: this.reviewSessions,
+      follower: this.reviewFollower,
       config,
-      alert: (alert) => this.server.broadcast('session.alert', alert),
     });
     this.server = new SocketServer(this.handlers());
 
@@ -1299,6 +1310,7 @@ export class Daemon {
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
+      'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
       'reviews.submit': async (params) => {
         const sent = await this.reviewSessions.submit(params);
         // The app opens the sent review, with the threads that the host made of its comments.

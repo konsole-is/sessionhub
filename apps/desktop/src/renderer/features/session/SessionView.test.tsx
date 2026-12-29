@@ -65,6 +65,28 @@ describe('SessionView', () => {
     );
   });
 
+  it('shows no dot on the Git tab for what waits in a live child session', async () => {
+    const { request } = installBridge({
+      'terminals.list': () => [],
+      'sessions.list': () => [session(), session({ id: 'child', parentId: session().id })],
+      'git.get': () => ({
+        items: [
+          prItem(5, { waiting: [waitingComment('a')] }),
+          prItem(6, {
+            ownerSessionId: 'child',
+            sessionIds: ['child'],
+            waiting: [waitingComment('b')],
+          }),
+        ],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    renderWithQueries(view('terminal'));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('sessions.list', expect.anything()));
+    expect(await screen.findByRole('img', { name: '1 thing waits for you' })).toBeInTheDocument();
+  });
+
   it('keeps the terminals in their own look while the Overview tab shows', async () => {
     installBridge({
       'terminals.list': () => [],

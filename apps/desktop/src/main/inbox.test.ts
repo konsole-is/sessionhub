@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Inbox, isCurrentPopup } from './inbox.ts';
 
 const alert = {
@@ -347,5 +347,54 @@ it('keeps in a notice only the comments that are still new, and reads it after t
   expect(restored.list()).toMatchObject([
     { read: true },
     { read: true, source: { comments: [b] } },
+  ]);
+});
+
+describe('a notice about concerns', () => {
+  const comment = { id: 'a', entry: { kind: 'sent' as const, id: 'R_1' } };
+  const noticeOf = (comments: Array<typeof comment>, concerns: string[]) => {
+    const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    const file = join(folder, 'notifications.json');
+    new Inbox(file, () => {}).receive({
+      sessionId: 's',
+      title: 'acme/w #1: 2 concerns need you',
+      body: 'Both limits are open.',
+      review: { comments, concerns },
+    });
+    return new Inbox(file, () => {});
+  };
+
+  it('stays unread without a new comment, until none of its concerns needs the owner', async () => {
+    const inbox = noticeOf([], ['T_1', 'T_2']);
+    await inbox.syncReviews(async () => [{ sessionId: 's', ids: [], concerns: ['T_2', 'T_3'] }]);
+    expect(inbox.list()).toMatchObject([
+      {
+        read: false,
+        title: 'acme/w #1: 2 concerns need you',
+        source: { concerns: ['T_2'], comments: [] },
+      },
+    ]);
+    await inbox.syncReviews(async () => [{ sessionId: 's', ids: [], concerns: ['T_3'] }]);
+    expect(inbox.list()).toMatchObject([{ read: true }]);
+  });
+
+  it('is read once the owner saw its comments', async () => {
+    const inbox = noticeOf([comment], ['T_1']);
+    await inbox.syncReviews(async () => [{ sessionId: 's', ids: ['a'], concerns: ['T_1'] }]);
+    expect(inbox.list()).toMatchObject([{ read: false }]);
+    await inbox.syncReviews(async () => [{ sessionId: 's', ids: [], concerns: ['T_1'] }]);
+    expect(inbox.list()).toMatchObject([{ read: true }]);
+  });
+});
+
+it('keeps the tab that a session notice opens', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const alert = { sessionId: 's', title: 'Review again', body: '', tab: 'changes' as const };
+  new Inbox(file, () => {}).receive(alert);
+  expect(new Inbox(file, () => {}).list()).toMatchObject([
+    { source: { kind: 'session', sessionId: 's', tab: 'changes' } },
   ]);
 });

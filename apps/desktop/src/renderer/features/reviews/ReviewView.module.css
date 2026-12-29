@@ -122,6 +122,11 @@
   padding: var(--space-3) var(--space-5);
 }
 
+.lineless[hidden],
+.lost[hidden] {
+  display: none;
+}
+
 .lost,
 .aboutAll {
   border-top: var(--border-width) var(--border-style) var(--border);

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 import {
+  FOLLOW_INSTRUCTIONS_LIMIT,
   REVIEW_RULE,
   REVIEW_SKILL_NAME,
+  reviewFollowMessage,
   reviewNewHeadMessage,
   reviewProposeMessage,
   reviewReference,
@@ -80,6 +82,12 @@ describe('review messages', () => {
     expect(message).toContain('not what you did');
   });
 
+  it('new head message sends the agent to its earlier groups before it groups the files again', () => {
+    const message = reviewNewHeadMessage(pr, 'a'.repeat(40), 'b'.repeat(40));
+    expect(message).toContain('read_explanations');
+    expect(message.indexOf('read_explanations')).toBeLessThan(message.indexOf('explain_changes'));
+  });
+
   it("start prompt ends with the owner's instructions", () => {
     const prompt = reviewStartPrompt(pr, '\n  Name the risks first.\n\nBe brief.\n');
     expect(prompt).toBe(
@@ -144,5 +152,103 @@ describe('review messages', () => {
     expect(message).toContain(oldHead);
     expect(message).toContain(`git checkout --detach ${newHead}`);
     expect(message).toContain('explain_changes');
+  });
+});
+
+describe('reviewFollowMessage', () => {
+  const concern = (id: string, body: string) => ({
+    id,
+    place: 'src/retry.ts:19',
+    state: 'not resolved',
+    earlier: null,
+    comments: [{ author: 'owner', body }],
+  });
+  const follow = (patch: Partial<Parameters<typeof reviewFollowMessage>[0]> = {}) => ({
+    message: 3,
+    pullRequest: pr,
+    events: ['mona pushed.'],
+    head: 'a'.repeat(40),
+    base: 'b'.repeat(40),
+    newHead: false,
+    sameChanges: false,
+    concerns: [concern('T_1', 'Too slow.')],
+    comments: [],
+    ...patch,
+  });
+
+  it('leaves out the end when the owner cleared the instructions', () => {
+    expect(reviewFollowMessage(follow(), 'Be strict.')).toMatch(/instructions:\nBe strict\.$/);
+    expect(reviewFollowMessage(follow(), ' \n')).not.toContain('instructions:');
+  });
+
+  it('cuts long comments, but no concern, to fit the input box of an agent', () => {
+    const many = Array.from({ length: 12 }, (_, index) => concern(`T_${index}`, 'x'.repeat(3000)));
+    const text = reviewFollowMessage(follow({ concerns: many }), 'Be strict.');
+    expect(text.length).toBeLessThan(8000);
+    for (const { id } of many) expect(text).toContain(`${id} · src/retry.ts:19`);
+    expect(text).toContain('read the rest on the host');
+    expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('shortens long conversations, but leaves out no concern', () => {
+    const talk = Array.from({ length: 6 }, (_, index) => ({
+      author: 'owner',
+      body: `${index} ${'x'.repeat(3000)}`,
+    }));
+    const many = Array.from({ length: 12 }, (_, index) => ({
+      ...concern(`T_${index}`, ''),
+      comments: talk,
+    }));
+    const text = reviewFollowMessage(follow({ concerns: many }), 'Be strict.');
+    expect(text.length).toBeLessThanOrEqual(8000);
+    for (const { id } of many) expect(text).toContain(`${id} · src/retry.ts:19`);
+    expect(text).toMatch(/more comments, read them on the host/);
+    expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('counts what does not fit, and keeps the start and the instructions', () => {
+    const count = 200;
+    const text = reviewFollowMessage(
+      follow({
+        events: Array.from({ length: count }, (_, index) => `mona answered in T_${index}.`),
+        concerns: Array.from({ length: count }, (_, index) => concern(`T_${index}`, 'Slow.')),
+        comments: Array.from({ length: count }, () => ({ author: 'mona', body: 'y'.repeat(90) })),
+      }),
+      'Be strict.',
+    );
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text).toContain('T_0 · src/retry.ts:19');
+    expect(text).toMatch(/and \d+ more concerns/);
+    expect(text).toContain(`Give it message 3, head ${'a'.repeat(40)}`);
+    expect(text).toMatch(/Be strict\.$/);
+  });
+
+  it('fits with the longest instructions, names and places that it can get', () => {
+    const at = { ...concern('T', 'x'.repeat(90)), place: `${'d/'.repeat(500)}retry.ts:19` };
+    const own = `${'y'.repeat(FOLLOW_INSTRUCTIONS_LIMIT - 1)}.`;
+    const text = reviewFollowMessage(
+      follow({ events: Array(50).fill(`mona answered on ${at.place}.`), concerns: [at, at, at] }),
+      own,
+    );
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text).toMatch(/and \d+ more concerns/);
+    expect(text.endsWith(own)).toBe(true);
+  });
+
+  it('keeps the start and the last comments of a long conversation before it cuts each short', () => {
+    const comments = Array.from({ length: 60 }, (_, index) => ({
+      author: 'mona',
+      body: `Comment ${index} ${'x'.repeat(250)}`,
+    }));
+    const text = reviewFollowMessage(
+      follow({ concerns: [{ ...concern('T_1', ''), comments }] }),
+      '',
+    );
+    for (const index of [0, 55, 59]) expect(text).toContain(`Comment ${index} ${'x'.repeat(250)}`);
+    expect(text).toContain('54 more comments, read them on the host');
+  });
+
+  it('says that the owner has no open concern', () => {
+    expect(reviewFollowMessage(follow({ concerns: [] }), '')).toContain('no open concern');
   });
 });

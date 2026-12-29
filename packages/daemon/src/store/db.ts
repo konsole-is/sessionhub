@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { isFromOwner } from '@sessionhub/protocol';
 import { makePrivateDir } from '../private-dir.ts';
 
+const addReviewFollowing = 'ALTER TABLE reviews ADD COLUMN following TEXT;';
+
 /**
  * Each entry moves the schema one version forward. Never edit an entry that has
  * shipped: add a new one.
@@ -455,6 +457,7 @@ const migrations: string[] = [
     approved INTEGER NOT NULL
   );`,
   `ALTER TABLE reviews ADD COLUMN concern_marks TEXT;`,
+  addReviewFollowing,
   `ALTER TABLE threads ADD COLUMN pending_fix TEXT;`,
   `ALTER TABLE threads RENAME COLUMN pending_fix TO pending_comment;
   ALTER TABLE messages ADD COLUMN pending_answer TEXT;`,
@@ -487,6 +490,18 @@ export function openDatabase(file: string): Database {
   return db;
 }
 
+function missingReviewFollowing(db: Database, version: number): boolean {
+  // Gemini preview builds used versions 42–44 for comment recovery before main added review tracking at 42.
+  if (version < 42 || version > 44) return false;
+  return !!db
+    .prepare(
+      `SELECT 1 FROM pragma_table_info('reviews') WHERE name = 'concern_marks'
+       AND NOT EXISTS (SELECT 1 FROM pragma_table_info('reviews') WHERE name = 'following')
+       AND EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name IN ('pending_fix', 'pending_comment'))`,
+    )
+    .get();
+}
+
 function migrate(db: Database): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
   if (row.user_version > migrations.length) {
@@ -498,7 +513,7 @@ function migrate(db: Database): void {
   for (let version = row.user_version; version < migrations.length; version++) {
     db.exec('BEGIN');
     try {
-      db.exec(migrations[version]!);
+      db.exec(missingReviewFollowing(db, version) ? addReviewFollowing : migrations[version]!);
       db.exec(`PRAGMA user_version = ${version + 1}`);
       db.exec('COMMIT');
     } catch (error) {

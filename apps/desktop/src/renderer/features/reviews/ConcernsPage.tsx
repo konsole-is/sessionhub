@@ -1,10 +1,13 @@
+import type { KeyboardEvent } from 'react';
 import type { HostReviewThread, ReviewConcern } from '@sessionhub/protocol';
 import { Badge } from '../../components/Badge.tsx';
 import conversation from '../git/Conversation.module.css';
 import git from '../git/Git.module.css';
+import { step } from '../git/git.ts';
 import { useRestartHint } from '../restart/hint.ts';
 import type { ConcernFilter } from './concernFilter.ts';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
+import { Advice } from './Finding.tsx';
 import { ThreadTalk, useDecisions } from './HostThread.tsx';
 import { OpenThread, type OpenFile } from './Place.tsx';
 import { ReviewRow } from './ReviewRow.tsx';
@@ -12,6 +15,8 @@ import { concernThreads, groupName, groups, linesOfThread, newInThread, noteOf }
 import { useReviewState } from './reviewState.ts';
 import type { Rows } from './rows.ts';
 import styles from './Concerns.module.css';
+
+const filters = ['all', ...groups] as const;
 
 const filename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -54,12 +59,12 @@ export function ConcernRow({
   onAct?: () => void;
   onOpenFile: OpenFile;
 }) {
-  const { view, fresh } = useReviewState();
+  const { view, agent, fresh } = useReviewState();
   const { buttons, error } = useDecisions(concern, thread, onAct);
   const { group } = concern;
   const lines = linesOfThread(thread);
   const place = `${filename(thread.path)}${lines && ` · ${lines}`}`;
-  const note = noteOf(view, thread);
+  const note = noteOf(view, thread, concern.checking ? agent : undefined);
   const text = thread.comments[0]?.body ?? '';
   const isNew =
     newInThread(view, thread).length > 0 || thread.comments.some(({ id }) => fresh?.has(id));
@@ -131,23 +136,36 @@ export function ConcernsPage({
     );
   if (all.length === 0)
     return (
-      <p className={styles.dim}>
-        {view.host?.sentReviews.length
-          ? 'You raised no concern on a line of this pull request.'
-          : 'You did not send a review yet.'}
-      </p>
+      <div className={conversation.conversation}>
+        <Advice view={view} />
+        <p className={styles.dim}>
+          {view.host?.sentReviews.length
+            ? 'You raised no concern on a line of this pull request.'
+            : 'You did not send a review yet.'}
+        </p>
+      </div>
     );
+  const onFilterKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = step(event, index, filters.length, 'ArrowLeft', 'ArrowRight');
+    if (next === null) return;
+    event.preventDefault();
+    filter.choose(filters[next]!);
+    event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
+  };
   return (
     <div className={conversation.conversation}>
+      <Advice view={view} />
       <div className={conversation.bar}>
         <div className={git.filters} role="radiogroup" aria-label="Show concerns">
-          {(['all', ...groups] as const).map((id) => (
+          {filters.map((id, index) => (
             <button
               key={id}
               type="button"
               role="radio"
               aria-checked={filter.chosen === id}
+              tabIndex={filter.chosen === id ? 0 : -1}
               onClick={() => filter.choose(id)}
+              onKeyDown={(event) => onFilterKey(event, index)}
             >
               {id === 'all' ? 'All' : groupName(view, id)}{' '}
               <span

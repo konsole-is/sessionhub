@@ -641,6 +641,13 @@ export interface PullRequestDetail {
   viewerReviewCommit?: string | null;
   /** True when the owner has a review that is not submitted. Missing in older stored data. */
   viewerHasPendingReview?: boolean;
+  /**
+   * Who last asked the owner for a review and when, or null when no request is open. Missing in
+   * older stored data.
+   */
+  viewerReviewRequest?: { by: string | null; at: number } | null;
+  /** When a draft last became ready for review, or null for never. Missing in older stored data. */
+  readyAt?: number | null;
   threads: HostReviewThread[];
   /** The issues that it closes, then those that its description mentions. */
   issues: HostItemLink[];
@@ -700,8 +707,17 @@ export interface AgentWaitingEntry extends WaitingEntry {
 
 export interface SessionAlert {
   sessionId: string;
-  /** The new comments that the alert is about, oldest first, each with its entry of Reviews. */
-  review?: { comments: Array<{ id: string; entry: ReviewEntry }> };
+  /**
+   * The new comments that the alert is about, oldest first, each with its entry of Reviews. An
+   * alert about concerns can have none, such as when the author resolved a thread in silence.
+   */
+  review?: {
+    comments: Array<{ id: string; entry: ReviewEntry }>;
+    /** The concerns of the owner that the alert is about, by id. */
+    concerns?: string[];
+  };
+  /** The tab of the session that shows what the alert is about, when it is not the overview. */
+  tab?: 'reviews' | 'changes';
   title: string;
   body: string;
 }
@@ -1248,6 +1264,11 @@ export interface ReviewView {
   overall?: ReviewOverall | null;
   /** True when the daemon keeps discussions about comments. An older daemon leaves it out. */
   discussions?: true;
+  /**
+   * True when the daemon takes `reviews.discard`, and `undecided` in `reviews.submit`. An older
+   * daemon leaves it out.
+   */
+  discards?: true;
   /** The newest request for comments of the review session, or null when none is open or answered. */
   suggestions: SuggestionRequest | null;
   /** The pull request on the code host, outside its files. An older daemon leaves it out. */
@@ -1259,6 +1280,11 @@ export interface ReviewView {
   newComments?: string[];
   /** The concerns of the owner in all their sent reviews. An older daemon leaves it out. */
   concerns?: ReviewConcern[];
+  /**
+   * What the owner must do about the pull request after a change. Null while nothing is left to
+   * do, and before the author is done. A daemon before 0.13 omits it.
+   */
+  advice?: ReviewAdvice | null;
 }
 
 /** Whose turn a concern is: the owner, the author of the pull request, or nobody any more. */
@@ -1270,10 +1296,41 @@ export interface ReviewConcern {
   id: string;
   kind: 'thread';
   group: ConcernGroup;
+  /** True while the agent has to look at it again. Until then, it stays in its group. */
+  checking?: boolean;
+  /** What the agent found, in plain words. */
+  note?: string;
+  /** When the agent found it. */
+  assessedAt?: number;
+  /** Where the agent found the fix. */
+  fix?: ConcernFix;
+  /** A reply to the author that the agent suggests. Only the owner can send it. */
+  suggestedReply?: string;
+  /** Who settled it, for a settled concern. */
+  settledBy?: 'you' | 'agent';
+}
+
+/** The commit of a fix, or its lines on the new side of the diff at the pinned head. */
+export interface ConcernFix {
+  commit?: string;
+  path?: string;
+  fromLine?: number;
+  line?: number;
+}
+
+/** What the agent of a review session says about the whole pull request after a change. */
+export type ReviewOutcome = 'approve' | 'ask_owner' | 'review_again' | 'wait';
+
+/** What the owner must do about the pull request, as its review session found. */
+export interface ReviewAdvice {
+  outcome: Exclude<ReviewOutcome, 'wait'>;
+  /** In plain words. */
+  reason: string;
+  at: number;
 }
 
 /** An entry of the list in the Reviews tab. `id` is the id of a sent review. */
-export type ReviewEntry = { kind: 'yours' } | { kind: 'others' } | { kind: 'sent'; id: string };
+export type ReviewEntry = { kind: 'others' } | { kind: 'sent'; id: string };
 
 /** Where a public reply of a review session goes. */
 export type ReviewReplyTarget =
@@ -1291,6 +1348,10 @@ export interface ReviewHostData {
   reviews: HostReview[];
   /** The submitted reviews of the owner, oldest first, as `PullRequestDetail.viewerReviews`. */
   sentReviews: HostReview[];
+  /** The open request for a review of the owner, as `PullRequestDetail.viewerReviewRequest`. */
+  reviewRequest?: { by: string | null; at: number } | null;
+  /** When a draft last became ready for review, or null for never. */
+  readyAt?: number | null;
 }
 
 /** The overall comment of a review in progress, as the owner keeps it. */
@@ -1299,6 +1360,11 @@ export interface ReviewOverall {
   body: string;
   /** The text from before the agent updated it after a discussion, with its author. */
   previous?: { body: string; by: 'you' | 'agent' };
+  /**
+   * True while the text is a proposal that the owner discussed and did not decide on. It does not
+   * go out before the owner saves it.
+   */
+  proposed?: true;
   /** The verdict that the review session proposed with the text, or null. */
   event: ReviewEvent | null;
   /** Who wrote the text as it is now. */

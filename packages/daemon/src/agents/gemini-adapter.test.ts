@@ -1151,6 +1151,19 @@ it.each([
   },
 );
 
+it('keeps a fork approval from releasing a competing claim on malformed input', async () => {
+  const a = await start();
+  const b = await start();
+  await a.status('a');
+  await b.status('b');
+  await a.status('b', { tool_confirmation_pending: true });
+  await a.status('b', { task_count: null });
+  expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+  expect(daemon.sessions.geminiStatus(b.id)).toBeUndefined();
+  await a.status('a');
+  expect(daemon.sessions.geminiStatus(b.id)?.conversationId).toBe('b');
+});
+
 it('does not press Enter after Gemini detaches during a saved prompt', async () => {
   const a = await start();
   await a.status('a');
@@ -1529,6 +1542,20 @@ it('falls back to the first confirmed invocation after a missed startup hook', a
   await stop('a');
   expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build' });
 });
+
+it.each([{ task_count: null }, { tool_confirmation_pending: null }])(
+  'requires fresh shutdown evidence after an explicit null in %j',
+  async (invalid) => {
+    const a = await start();
+    await a.status('a');
+    const check = daemon.sessions.gemini.stopCheck(a.id);
+    expect(check()?.agentState).toBe('idle');
+    await a.status('a', invalid);
+    expect(check()).toBeUndefined();
+    await a.status('a');
+    expect(check()).toMatchObject({ taskCount: 0, toolConfirmationPending: false });
+  },
+);
 
 it('treats a blank or malformed visible status as unavailable', async () => {
   const a = await start();

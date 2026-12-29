@@ -299,6 +299,16 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.isAlive('term-A')).toBe(true);
   });
 
+  it('remembers a foreground Gemini client seen only during refresh', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'wrapper');
+    vi.spyOn(host, 'foreground').mockReturnValueOnce('/opt/tools/agy');
+    await sessionService.refreshAgents();
+    host.exit('term-A');
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
+  });
+
   it('keeps the worktree when an earlier scan sees Gemini but Archive sees no job', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
@@ -454,6 +464,28 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       expect(host.written).toEqual(typed ? [['term-A', 'Private draft']] : []);
       expect(sessionService.takesMessage('A', 'feedback')).toBe(!typed);
       expect(sessionService.get('A').state).toBe('idle');
+    },
+  );
+
+  it.each(['text', 'Enter'])(
+    'withholds saved prompt %s when a new program takes over the same process group',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const foreground = vi.spyOn(host, 'foreground');
+      if (when === 'text') {
+        vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+          foreground.mockReturnValue('cat');
+        });
+      } else {
+        vi.spyOn(host, 'write').mockImplementationOnce((id, data) => {
+          host.written.push([id, data]);
+          foreground.mockReturnValue('cat');
+        });
+      }
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual(when === 'text' ? [] : [['term-A', 'Private draft']]);
     },
   );
 
@@ -2239,6 +2271,29 @@ describe('ThreadService.reply on a GitHub review thread', () => {
         ['term-A', 'two'],
         ['term-A', '\r'],
       ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a queued saved prompt when the previous submission starts a new job', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
+      reopen('A');
+      const first = sessionService.sendPrompt('A', 'one', true);
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      expect(host.written).toEqual([
+        ['term-A', 'one'],
+        ['term-A', '\r'],
+      ]);
+      const next = sessionService.sendPrompt('A', 'two', true);
+      await vi.advanceTimersByTimeAsync(0);
+      host.group++;
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS * 3);
+      expect(await first).toBe(true);
+      expect(await next).toBe(false);
+      expect(host.written).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }

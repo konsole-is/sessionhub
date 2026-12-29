@@ -102,6 +102,11 @@ describe('configFromOlderDaemon', () => {
     expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
   });
 
+  it('gives Review alerts without instructions for after a review their default', () => {
+    const { follow: _follow, ...reviews } = defaultConfig().reviews;
+    expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
+  });
+
   it('gives Review alerts without the CI results settings their defaults', () => {
     const {
       ciResults: _results,

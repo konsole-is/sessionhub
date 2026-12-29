@@ -1,7 +1,12 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { HostReviewThread, Message, ReviewView as View } from '@sessionhub/protocol';
+import type {
+  HostReviewThread,
+  Message,
+  ReviewConcern,
+  ReviewView as View,
+} from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { thread } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -43,7 +48,7 @@ const show = (view: View, handlers: Handlers = {}) => {
   });
   const onOpenFile = vi.fn();
   const result = renderWithQueries(
-    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={onOpenFile} />,
+    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={onOpenFile} onWrite={() => {}} />,
   );
   const change = async (next: View) => {
     now = next;
@@ -111,6 +116,14 @@ describe('the list of concerns', () => {
     expect(screen.getByText('You did not send a review yet.')).toBeVisible();
     await change(reviewView({ host, concerns: [] }));
     expect(await screen.findByText(/You raised no concern on a line/)).toBeVisible();
+  });
+
+  it('gives the reason of the agent also when no concern is left', async () => {
+    const advice = { outcome: 'approve' as const, reason: 'Nothing is open.', at: 1 };
+    show(reviewView({ host, concerns: [], advice }));
+    const region = await screen.findByRole('region', { name: 'Ready to approve' });
+    expect(region).toHaveTextContent('Nothing is open.');
+    expect(screen.getByText(/You raised no concern on a line/)).toBeVisible();
   });
 
   it('says to restart a daemon that does not list them, and shows the threads elsewhere', async () => {
@@ -317,5 +330,105 @@ describe('a decision on a concern', () => {
     expect(screen.getAllByRole('article')).toEqual([article, await row(/line 21/)]);
     await user.click(needsYou);
     expect(screen.getAllByRole('article')).toHaveLength(1);
+  });
+});
+
+describe('what the agent found', () => {
+  const found = (patch: Partial<ReviewConcern>, view: Partial<View> = {}) => {
+    const base = reviewView({
+      host,
+      ...concerns([answered('T1', 'Add a limit.'), 'needs_you']),
+      ...view,
+    });
+    return { ...base, concerns: [{ ...base.concerns![0]!, ...patch }] };
+  };
+  const reply = 'Can you keep the limit in the configuration?';
+  const open = async (view: View, handlers: Handlers = {}) => {
+    const shown = show(view, handlers);
+    const article = await row(/Your comment/);
+    await shown.user.click(toggle(article));
+    return { ...shown, article, inside: within(article) };
+  };
+
+  it('shows in the private chat, between the messages by its time, with the place of the fix', async () => {
+    const chat = thread({
+      about: { kind: 'hostThread', id: 'T1' },
+      messages: [say(1, 'you', 'Is it fixed?'), say(3, 'agent', 'Yes, all of it.')],
+    });
+    const fix = { commit: '3f9a2c1d5e6b', path: 'retry.go', fromLine: 5, line: 7 };
+    const { inside } = await open(
+      found({ note: 'Retries stop after 5 attempts.', assessedAt: 2, fix }, { threads: [chat] }),
+    );
+    const messages = inside
+      .getAllByRole('listitem')
+      .filter((item) => item.dataset.author)
+      .map((item) => item.textContent);
+    expect(messages).toEqual([
+      expect.stringContaining('Is it fixed?'),
+      expect.stringMatching(
+        /Claude.*Retries stop after 5 attempts\.\s*Fix: commit 3f9a2c1 · retry.go · lines 5-7/,
+      ),
+      expect.stringContaining('Yes, all of it.'),
+    ]);
+  });
+
+  it('says on the row and in the chat that the agent is checking', async () => {
+    const { article, inside } = await open(found({ checking: true }));
+    expect(toggle(article)).toHaveTextContent('dana replied · Claude is checking');
+    expect(inside.getByRole('status', { name: 'Claude is checking what changed' })).toBeVisible();
+  });
+
+  it('posts the suggested reply as it is, only on the click of the owner', async () => {
+    const { user, request, inside } = await open(found({ suggestedReply: reply }));
+    const box = within(inside.getByRole('region', { name: 'Suggested reply to dana, not sent' }));
+    expect(box.getByText(reply)).toBeVisible();
+    expect(request).not.toHaveBeenCalledWith('reviews.reply', expect.anything());
+    await user.click(box.getByRole('button', { name: 'Post on GitHub' }));
+    expect(request).toHaveBeenCalledWith('reviews.reply', {
+      sessionId: 's1',
+      target: { kind: 'thread', threadId: 'T1' },
+      body: reply,
+    });
+  });
+
+  it('says why GitHub refused the suggested reply, and keeps it', async () => {
+    const { user, inside } = await open(found({ suggestedReply: reply }), {
+      'reviews.reply': () => {
+        throw new Error('GitHub is not reachable.');
+      },
+    });
+    await user.click(inside.getByRole('button', { name: 'Post on GitHub' }));
+    expect(await inside.findByRole('alert')).toHaveTextContent('GitHub is not reachable.');
+    expect(inside.getByText(reply)).toBeVisible();
+  });
+
+  it('puts the suggested reply in the public field to edit, after what the owner wrote there', async () => {
+    const { user, inside } = await open(found({ suggestedReply: reply }));
+    await user.click(inside.getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(inside.getByRole('textbox'), 'Thanks.');
+    await user.click(inside.getByRole('tab', { name: /Claude/ }));
+    await user.click(inside.getByRole('button', { name: 'Edit first' }));
+    expect(inside.getByRole('textbox', { name: 'Reply on GitHub' })).toHaveValue(
+      `Thanks.\n\n${reply}`,
+    );
+  });
+
+  it('clears the public field after the owner posts the suggested reply from there', async () => {
+    const { user, request, inside } = await open(found({ suggestedReply: reply }));
+    await user.click(inside.getByRole('button', { name: 'Edit first' }));
+    await user.click(inside.getByRole('button', { name: 'Post' }));
+    expect(request).toHaveBeenCalledWith('reviews.reply', expect.objectContaining({ body: reply }));
+    await waitFor(() =>
+      expect(inside.getByRole('textbox', { name: 'Reply on GitHub' })).toHaveValue(''),
+    );
+  });
+
+  it.each([
+    ['approve', 'Ready to approve'],
+    ['review_again', 'Review again'],
+    ['ask_owner', 'Your decision'],
+  ] as const)('gives the reason of the outcome %s above the list', async (outcome, name) => {
+    show(found({}, { advice: { outcome, reason: 'The retry is new.', at: 1 } }));
+    expect(await screen.findByRole('region', { name })).toHaveTextContent('The retry is new.');
   });
 });

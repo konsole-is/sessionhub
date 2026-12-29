@@ -36,7 +36,8 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #532  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
 | #533  | fix/gemini-antigravity--delivery-checks      | ../gemini-antigravity--delivery-checks     | #534                          | self-merged |
 | #540  | fix/gemini-antigravity--keep-conversation    | ../sessionhub-2ad21ee5                     | #544                          | self-merged |
-| #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     | #547                          | open        |
+| #541  | fix/gemini-antigravity--expire-choices       | ../sessionhub-6c3160fe                     | #547                          | self-merged |
+| #576  | fix/gemini-antigravity--protect-client       | ../sessionhub-9a03bd1b                     |                               | in progress |
 
 ## Contracts
 
@@ -132,11 +133,28 @@ The owner asked for sibling sessions to take the fixes through review. The prepa
 
 PR #544 merged at a9531882. Draft #565 takes the feature branch to main and links to #429. The merge of main at dbe8575f keeps the database upgrade from #560 ahead of the Gemini migrations. A private question or fix waits for the agent once the sender confirms delivery. A canceled turn gives the discussion back to the owner.
 
+PR #547 merged at 8701cef7 after all 12 checks passed on ca37afe3. Both commits have the same tree. Issue #541 is closed. An answer in the original conversation prevents a queued choice from sending again. A draft, a reply in a fork or a failed Enter leaves the question open. A replacement question keeps its own choices.
+
+The branch includes main through df0afef1. A database created by that commit kept its review marks, approvals and discussion ownership when it upgraded from schema 41 to 44. On Linux, two Antigravity 1.6.4 clients waited for workspace trust. Stop and Archive kept both clients and worktrees. Cancellation with two active conversations and native macOS and Windows delivery and shutdown still need live checks.
+
+Integration review round 6 compared 8701cef7 with main at df0afef1. On Linux, 9,419 tests passed and 51 were skipped. Line coverage was 91.52%. All six daemon workflows, type checks, lint, formatting and ShellCheck passed.
+
+The review found four issues and declined none. Archive can lose track of a wrapped client after it exits. A click can answer a newer question. A saved prompt can reach a replacement job, and an invalid status can let it reach an approval dialog in a fork. The follow-up for #576 starts at 8701cef7. Draft #565 links to it.
+
+The local preparation branch fix/gemini-antigravity--guard-input holds 5cac552f and 8b8e4de0. On 8b8e4de0, 122 focused tests, six daemon workflows and static checks passed. The Gemini workflow uses a stand-in client.
+
+Sibling session 9a03bd1b-6901-4166-94a0-513cbcd200d0 started from 8b8e4de0. Its review covers server checks, wrapped clients, process scans during Archive and automatic delivery when Claude or Codex resumes.
+
+All 12 checks passed on #565 at db81bc94. The branch now includes main through cddbb998, including review drafts, the read_explanations tool and child session reporting. On Linux, 831 focused tests passed and three were skipped after the merge. The fixes for #576 are still on the sibling branch.
+
+Main through 4ea2543a adds review tracking at schema 42. The Gemini preview used the same version for pending fixes. Databases made with 4ea2543a and 82b97fc0 both reopened at schema 45 with their review and message data intact. On Linux, 1,432 focused tests and six daemon workflows passed, with seven focused tests skipped. Type checks, lint, formatting and ShellCheck passed. Sibling session 23c61b99 is handling the separate Ubuntu window-close test that failed on 82b97fc0.
+
+Draft #565 now includes the first five fixes for #576 through 7e4176fe. The CLI preserves explicit null fields. A malformed status blocks input and keeps any pending approval. The daemon remembers a client seen during refresh, checks the original job before text and Enter, and rejects clicks on an old question. On Linux, 1,765 tests passed and 22 were skipped. Six daemon workflows with stand-in clients and seven focused checks also passed.
+
 ## Pending snapshot
 
-1. The sibling session for #541 owns PR #547. Keep the combined preparation branch local.
-2. Once #547 lands on feat/gemini-antigravity, repeat the integration checkpoint and local review on the combined head.
-3. Update #565 with the checks and remaining platform limits before marking it ready. Leave the final merge to the owner.
+1. The sibling session owns the remaining fixes and PR for #576. Use feature-dev-workflow:fanning-out-with-worktrees to review the PR against #576 and check the code. When merging `queueTyping`, keep the check for the original prompt recipient before the native client check, along with the sibling's checks for newer process observations. Wait for clean reviews and green CI on the latest commit before merging into feat/gemini-antigravity. Then close #576.
+2. Use feature-dev-workflow:reviewing-feature-progress and feature-dev-workflow:local-review-loop on the combined branch against main. After a clean review and green checks, use feature-dev-workflow:opening-a-pull-request to update #565 and mark it ready. Keep the remaining platform limits in #565 and leave the final merge to the owner.
 
 ## Resume checklist
 

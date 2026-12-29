@@ -205,7 +205,7 @@ export class GeminiAdapter {
     const generation = launch.generation;
     const parsed = statusSchema.safeParse(params);
     if (!parsed.success) {
-      delete launch.claim;
+      if (!launch.claim?.toolConfirmationPending) delete launch.claim;
       delete launch.status;
       return null;
     }

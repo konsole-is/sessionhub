@@ -2623,8 +2623,12 @@ export class SessionService {
   }
 
   /** Resolves once agentRunning answers from a fresh read. */
-  refreshAgents(): Promise<void> {
-    return this.host.refreshForeground();
+  async refreshAgents(): Promise<void> {
+    await this.host.refreshForeground();
+    if (this.stopping) return;
+    for (const id of this.launches.keys()) {
+      if (!this.gemini.has(id)) this.observeForeground(id);
+    }
   }
 
   /**
@@ -3167,7 +3171,11 @@ export class SessionService {
     const terminal = this.store.getTerminal(id);
     if (terminal) this.noteGeminiJob(terminal.sessionId);
     const group = this.host.foregroundGroup(id);
-    if (terminal && (!group || !isGeminiCheck(group)))
+    if (
+      terminal &&
+      this.store.value(geminiKey(terminal.sessionId)) !== 'active' &&
+      (!group || !isGeminiCheck(group))
+    )
       this.store.setValue(geminiKey(terminal.sessionId), 'active');
     return { name, agy };
   }
@@ -3203,16 +3211,13 @@ export class SessionService {
     const observed = launch && this.geminiObservations.get(launch);
     let scannedGroup: number | undefined;
     const blocked = () => {
+      if (prompt && !prompt.current()) return true;
       if (native) return !this.gemini.has(id) || this.gemini.blocksInput(id);
       if (this.observeForeground(id).agy) return true;
       if (scannedGroup !== undefined && this.host.foregroundGroup(id) !== scannedGroup) return true;
       if (launch && this.geminiObservations.get(launch) !== observed) return true;
       if (ready) return false;
-      return (
-        launch?.clientChanged ||
-        this.store.value(geminiKey(sessionId)) === 'active' ||
-        !prompt?.current()
-      );
+      return launch?.clientChanged || this.store.value(geminiKey(sessionId)) === 'active';
     };
     if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
