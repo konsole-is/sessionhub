@@ -1,10 +1,15 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { request } from '../../api/bridge.ts';
 
 /** How many fields of each review session hold a text that is not saved. */
 const fields = new Map<string, number>();
 /** How many actions of each review session change several comments now. */
 const runs = new Map<string, number>();
 const listeners = new Set<() => void>();
+/** The timer of each review session with such a field. */
+const repeats = new Map<string, ReturnType<typeof setInterval>>();
+/** Well within the time that `reviews.setWriting` lasts. */
+const REPEAT_MS = 30_000;
 
 function add(counts: Map<string, number>, sessionId: string, count: number) {
   counts.set(sessionId, (counts.get(sessionId) ?? 0) + count);
@@ -16,12 +21,30 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
+/** Keeps the daemon from an approval while a field of the review holds a text. */
+function tellDaemon(sessionId: string) {
+  const writing = (fields.get(sessionId) ?? 0) > 0;
+  if (writing === repeats.has(sessionId)) return;
+  // An older daemon does not know the method, and approves nothing.
+  const say = () => void request('reviews.setWriting', { sessionId, writing }).catch(() => {});
+  if (writing) repeats.set(sessionId, setInterval(say, REPEAT_MS));
+  else {
+    clearInterval(repeats.get(sessionId));
+    repeats.delete(sessionId);
+  }
+  say();
+}
+
 /** Counts a field of the review as not saved while `unsaved` is true. */
 export function useUnsavedField(sessionId: string, unsaved: boolean) {
   useEffect(() => {
     if (!unsaved) return;
     add(fields, sessionId, 1);
-    return () => add(fields, sessionId, -1);
+    tellDaemon(sessionId);
+    return () => {
+      add(fields, sessionId, -1);
+      tellDaemon(sessionId);
+    };
   }, [sessionId, unsaved]);
 }
 

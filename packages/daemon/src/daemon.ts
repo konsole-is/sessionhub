@@ -1127,12 +1127,12 @@ export class Daemon {
       'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
       'reviews.setPermission': (params) => this.reviewSessions.setPermission(params),
       'reviews.setReminder': (params) => this.reviewSessions.setReminder(params),
+      'reviews.setWriting': (params) => this.reviewSessions.setWriting(params),
       'reviews.submit': async (params) => {
         const sent = await this.reviewSessions.submit(params);
         this.keepSubmitChoices(params);
         // The owner allows it with an approval of their own.
-        if (params.event === 'approve')
-          await this.reviewApprover.resolveSettled(params.sessionId, { byOwner: true });
+        if (params.event === 'approve') await this.reviewApprover.resolveForOwner(params.sessionId);
         // The app opens the sent review, with the threads that the host made of its comments.
         await this.reviewPoller.read(params.sessionId);
         return sent;

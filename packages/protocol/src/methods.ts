@@ -633,6 +633,11 @@ export interface Methods {
   /** Changes whether sessionhub reminds the author of open concerns in the review. */
   'reviews.setReminder': { params: { sessionId: string; on: boolean }; result: null };
   /**
+   * Says whether the owner types a text for the review that the daemon does not have yet. It holds
+   * an automatic approval back for three minutes, so say it again while the owner types.
+   */
+  'reviews.setWriting': { params: { sessionId: string; writing: boolean }; result: null };
+  /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
    * not submitted. `head` is the `ReviewView.head` that the owner reviewed. The daemon refuses

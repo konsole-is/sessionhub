@@ -216,6 +216,11 @@ describe('an approval that has no answer of the host', () => {
     expect(approvalsAfter([open], [written])).toEqual([]);
   });
 
+  it('leaves an approval with a text to the owner, who wrote it', () => {
+    const written = sent(30, { state: 'approved', body: 'Nice work.' });
+    expect(approvalsAfter([open], [written])).toEqual([]);
+  });
+
   it('did not go out when the host lists none', () => {
     const others = [
       sent(1, { state: 'approved' }),

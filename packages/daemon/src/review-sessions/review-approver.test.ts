@@ -132,6 +132,18 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     expect(approvals()).toHaveLength(1);
   });
 
+  it('goes out when the base branch only got new commits of its own', async () => {
+    const { fork, git, head } = world.env.repo;
+    await assess(approve);
+    git(fork, 'fetch', '-q', 'origin', 'main');
+    git(fork, 'checkout', '-q', '--detach', 'FETCH_HEAD');
+    git(fork, 'commit', '-q', '--allow-empty', '-m', 'on main');
+    git(fork, 'push', '-q', 'origin', 'HEAD:main');
+    answer([], { baseRefOid: git(fork, 'rev-parse', 'HEAD') });
+    await settle();
+    expect(approvals()).toEqual([head]);
+  });
+
   it('waits for an open concern and for a draft pull request', async () => {
     const q = asked();
     await poll([thread('T_1', [q])]);
@@ -160,6 +172,56 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     await world.env.client.request('reviews.discard', { sessionId: world.session.id });
     await settle();
     expect(approvals()).toHaveLength(1);
+  });
+
+  describe('while the owner types a comment', () => {
+    const type = (writing: boolean) =>
+      world.env.client.request('reviews.setWriting', { sessionId: world.session.id, writing });
+
+    it('waits, and tells the owner to finish the review', async () => {
+      await type(true);
+      await assess(approve);
+      await settle();
+      expect(approvals()).toEqual([]);
+      expect(await view()).toMatchObject({
+        approval: { waitsOn: 'unfinished' },
+        advice: {
+          outcome: 'finish_review',
+          reason: expect.stringContaining('Finish your review: 1 comment not sent.'),
+        },
+      });
+      await type(false);
+      await settle();
+      expect(approvals()).toHaveLength(1);
+    });
+
+    it('counts that comment once, also when it is in the review already', async () => {
+      await draft();
+      await type(true);
+      await assess(approve);
+      expect((await view()).advice!.reason).toContain('1 comment not sent.');
+    });
+
+    it('waits also when they start during the last look at the pull request', async () => {
+      const { host } = world.env;
+      const read = host.pullRequestForReview.bind(host);
+      host.pullRequestForReview = async (...params) => {
+        await type(true);
+        return read(...params);
+      };
+      await assess(approve);
+      await settle();
+      expect(approvals()).toEqual([]);
+    });
+
+    it('waits no longer once the app stops to say so', async () => {
+      await type(true);
+      await assess(approve);
+      const later = Date.now() + 5 * 60_000;
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+      await settle().finally(() => clock.mockRestore());
+      expect(approvals()).toHaveLength(1);
+    });
   });
 
   it('comes after the owner settled the last concern, once the agent agrees', async () => {
@@ -244,6 +306,29 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       expect(hostThreads.map(({ resolved }) => resolved)).toEqual([true, false]);
       expect((await view()).approval!.waitsOn).toBe('concerns');
     });
+
+    it.each(['after_review', 'ask'] as const)(
+      'stays open on the host when the author answered since, with the permission %s',
+      async (permission) => {
+        await allow(permission);
+        const first = [asked(), comment('a', world.author)];
+        await poll([thread('T_1', first)]);
+        await assess({ ...approve, concerns: [decide('T_1')] });
+        answer([thread('T_1', [...first, comment('b', world.author)])]);
+        if (permission === 'ask') {
+          const { head, base } = await view();
+          await world.env.client.request('reviews.submit', {
+            sessionId: world.session.id,
+            event: 'approve',
+            body: '',
+            head,
+            base,
+            comments: [],
+          });
+        } else await settle();
+        expect(world.env.host.writes).toEqual([]);
+      },
+    );
 
     it('is not resolved any more once the owner wants to be asked', async () => {
       const { host, daemon } = world.env;
