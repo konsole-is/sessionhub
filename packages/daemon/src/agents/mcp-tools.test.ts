@@ -2201,6 +2201,7 @@ describe('end_turn done', () => {
     expect(indexes.mock.calls.map(([dir]) => dir).sort()).toEqual(expected);
     expect(peak).toBeLessThanOrEqual(8);
     expect(status.mock.calls.map(([dir]) => dir).sort()).toEqual(expected);
+    expect(folders.filter((dir) => refused.includes(dir))).toEqual([folders[13]]);
     expect(refused).toContain(`${folders[13]} has 1 uncommitted file`);
     expect(refused).toContain(`refers_to "${folders[13]}"`);
     expect(refused.match(/refers_to/g)).toHaveLength(1);
