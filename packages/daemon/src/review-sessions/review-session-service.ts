@@ -154,8 +154,8 @@ export class ReviewSessionService {
   private readonly resolveWrites = new Map<string, number>();
   /** What the apps last heard that each session waits for, by session id. */
   private readonly shownWaiting = new Map<string, string>();
-  /** Until when the owner counts as typing in each review session. */
-  private readonly writingUntil = new Map<string, number>();
+  /** Until when the owner counts as typing in each review session, by the editor. */
+  private readonly writingUntil = new Map<string, Map<string, number>>();
 
   constructor(options: ReviewSessionDeps) {
     this.store = options.store;
@@ -525,18 +525,22 @@ export class ReviewSessionService {
   /** Holds an approval back while the owner types, as `reviews.setWriting` says. */
   setWriting({
     sessionId,
+    editor,
     writing,
   }: ParamsOf<'reviews.setWriting'>): ResultOf<'reviews.setWriting'> {
     this.reviewOf(sessionId);
     const before = this.isWriting(sessionId);
-    if (writing) this.writingUntil.set(sessionId, Date.now() + WRITING_MS);
-    else this.writingUntil.delete(sessionId);
-    if (before !== writing) this.notifier.changed('reviews', sessionId);
+    const editors = this.writingUntil.get(sessionId) ?? new Map<string, number>();
+    if (writing) editors.set(editor, Date.now() + WRITING_MS);
+    else editors.delete(editor);
+    this.writingUntil.set(sessionId, editors);
+    if (before !== this.isWriting(sessionId)) this.notifier.changed('reviews', sessionId);
     return null;
   }
 
   private isWriting(sessionId: string): boolean {
-    return (this.writingUntil.get(sessionId) ?? 0) > Date.now();
+    const editors = this.writingUntil.get(sessionId)?.values() ?? [];
+    return [...editors].some((until) => until > Date.now());
   }
 
   /** The proposed overall comment, unless it reviewed another diff than the pinned one. */

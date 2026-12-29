@@ -121,6 +121,7 @@ export function Advice({
                     head,
                     base,
                     overall: null,
+                    proposal: null,
                     comments: [],
                   }),
                 );
