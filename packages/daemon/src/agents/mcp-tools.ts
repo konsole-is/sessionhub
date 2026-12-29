@@ -660,8 +660,9 @@ export class McpTools {
       case 'ask_owner':
         return this.askOwner(session, args);
       case 'spawn_session':
-      case 'spawn_sibling_session':
-        return this.spawnSession(session, args);
+        return this.spawnSession(session, 'child', args);
+      case 'spawn_independent_session':
+        return this.spawnSession(session, 'independent', args);
       case 'send_to_session':
         return this.sendToSession(session, args);
       case 'declare_workspace':
@@ -1049,18 +1050,9 @@ export class McpTools {
 
   private async spawnSession(
     session: SessionRecord,
-    args:
-      z.infer<typeof toolSchemas.spawn_session> | z.infer<typeof toolSchemas.spawn_sibling_session>,
+    relation: 'child' | 'independent',
+    args: z.infer<typeof toolSchemas.spawn_session>,
   ): Promise<string> {
-    const placement = 'placement' in args ? args.placement : 'child';
-    const parent =
-      placement === 'child'
-        ? session
-        : placement === 'parent'
-          ? familyOf(this.store, session).parent
-          : null;
-    if (placement === 'parent' && !parent)
-      throw new RpcError('No live parent. Use root only for independent work.', 'invalid');
     const agent = this.sessions.agentForSpawn(session, args.agent);
     const copyWarnings: string[] = [];
     const started = await this.sessions.create(
@@ -1068,14 +1060,18 @@ export class McpTools {
         cwd: args.cwd,
         agent,
         prompt: args.prompt,
-        ...(parent ? { parentId: parent.id } : {}),
-        ...(parent?.projectId ? { projectId: parent.projectId } : {}),
+        ...(relation === 'child'
+          ? {
+              parentId: session.id,
+              ...(session.projectId ? { projectId: session.projectId } : {}),
+            }
+          : {}),
         ...(args.title ? { title: args.title } : {}),
         ...(args.model !== undefined ? { model: args.model } : {}),
-        warnIfWorktreeInUse: placement !== 'child',
+        warnIfWorktreeInUse: relation === 'independent',
       },
       'agent',
-      placement === 'child' ? {} : { siblingOf: session.id, copyWarnings },
+      relation === 'child' ? {} : { siblingOf: session.id, copyWarnings },
     );
     const model = started.model ? ` and the model ${started.model}` : '';
     return [

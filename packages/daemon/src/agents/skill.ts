@@ -12,6 +12,15 @@ export const PRIVATE_COMMENT_RULE =
 export const CHILD_REPORT_RULE =
   'A child session asks the owner its questions in its own session, with end_turn and waiting_for "answer". It messages its parent only when the work that the parent gave it is finished, when a result changes what the parent must do, or when the parent asked for something.';
 
+export const SESSION_MESSAGE_RULE =
+  'Message another sessionhub session only with send_to_session, which reaches your parent and your direct children. Do not use a messaging tool of your own agent program for it, unless the owner asks for it.';
+
+export const PARENT_WORK_RULE =
+  "For another part of your parent's task, start no session. Tell your parent about the work with send_to_session. The parent decides if it starts another child. If read_status shows no parent, or send_to_session cannot reach it, tell the owner in your own session instead.";
+
+export const INDEPENDENT_RULE =
+  'An independent session reports only to the owner. Do not ask it to report back. Neither session messages the other, with sessionhub or with any other tool, unless the owner asks for it.';
+
 export const IDLE_RULE =
   'If you only answered a question, investigated a problem or suggested next steps, use waiting_for "nothing" for Idle.';
 
@@ -22,7 +31,7 @@ export const END_TURN_CHOICES = `Use waiting_for "answer" with your question whe
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, read_explanations, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, update_review_comment, assess_review, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, read_theme, propose_theme, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
+description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, read_explanations, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, update_review_comment, assess_review, spawn_session, spawn_independent_session, send_to_session, declare_workspace, name_session, read_theme, propose_theme, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -189,18 +198,19 @@ request. It posts nothing on the code host.
 
 ## Starting another session
 
-Which task needs the result? Use that task to choose where to start the session,
-even when both tasks concern the same repository.
+Does your task need the result? Decide by the task, even when both tasks concern the
+same repository.
 
 - For part of your own task, start a child with \`spawn_session\`. It joins your project if you have one.
-- For another part of your parent's task, use \`spawn_sibling_session\` with \`placement: "parent"\`.
-  Check \`read_status\` for a live parent first. The sibling joins that parent's project, if any.
-- For an independent topic, use \`spawn_sibling_session\` with \`placement: "root"\`.
-  It starts at the top level, outside the project, even when you have a parent.
+- For work that is unrelated to your task and to the task of your parent, use
+  \`spawn_independent_session\`. The session starts at the top level, outside the project.
+- ${PARENT_WORK_RULE}
+
+${INDEPENDENT_RULE}
 
 Give the session a short task name and a self-contained first prompt with the goal and
-context it needs. You can message your children directly. You cannot message a
-sibling or an independent session. For a separate branch, see Session worktrees below.
+context it needs. You can message your children directly. You cannot message another
+child of your parent. For a separate branch, see Session worktrees below.
 
 The new session runs the same agent as you. Pass \`agent\` only when the owner asks for
 another one or the task needs it.
@@ -235,6 +245,8 @@ from your parent session or from one of your child sessions. Do the work that it
 for. If the sender waits for an answer, answer with \`send_to_session\` and that id.
 A report of finished work needs no answer.
 
+${SESSION_MESSAGE_RULE}
+
 ## name_session
 
 Once you know what the session is about, call \`name_session\` with a few words that
@@ -257,7 +269,7 @@ for this task, run \`git branch -m <name>\`, and then push.
 
 Both tools resolve a relative \`cwd\` from your own session. For a separate branch,
 pass the main checkout with session worktrees enabled. With worktrees off, a main
-checkout stays shared. \`spawn_sibling_session\` refuses a linked worktree in use.
+checkout stays shared. \`spawn_independent_session\` refuses a linked worktree in use.
 For independent work, also avoid linked worktrees your session tree still tracks in Changes.
 
 If you pass your own worktree to \`spawn_session\`, the child works on your branch.
