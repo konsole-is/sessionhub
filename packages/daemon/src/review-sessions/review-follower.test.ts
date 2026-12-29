@@ -227,6 +227,23 @@ describe('following a pull request after the review of the owner', manyGitComman
       await expect(assess({ concerns: [decide('T_1')] })).rejects.toThrow('merged');
     });
 
+    it('counts when it comes before the delivery of its message ends', async () => {
+      const [q, a] = [asked(), comment('a', world.author)];
+      await poll([thread('T_1', [q])]);
+      const answers: string[] = [];
+      vi.mocked(world.env.daemon.sessions.deliverToAgent).mockImplementationOnce(
+        async (_id, _text, sent) => {
+          sent.onSubmitted?.();
+          answers.push(await assess({ message: 1, concerns: [decide('T_1')] }));
+          return true;
+        },
+      );
+      await poll([thread('T_1', [q, a])]);
+      expect(answers).toEqual(['Recorded the assessment.']);
+      expect(record().following).toMatchObject({ message: 1, askedAt: null, owedSince: null });
+      expect((await view()).concerns).toMatchObject([{ group: 'settled', settledBy: 'agent' }]);
+    });
+
     it('is refused when it answers an older message than the last one', async () => {
       const [q, a] = [asked(), comment('a', world.author)];
       await poll([thread('T_1', [q])]);
