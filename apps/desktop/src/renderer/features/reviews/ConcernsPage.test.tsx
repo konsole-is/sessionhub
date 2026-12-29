@@ -373,6 +373,47 @@ describe('a decision on a concern', () => {
     expect(screen.getByText('No concern is in this group.')).toBeVisible();
   });
 
+  it('moves the row out of the chosen group after a reply that settles it', async () => {
+    const [first, second] = [
+      answered('T1', 'Add a limit.'),
+      answered('T2', 'Name the constant.', { line: 21 }),
+    ];
+    const { user, request, change } = show(
+      reviewView({ host, ...concerns([first, 'needs_you'], [second, 'needs_you']) }),
+    );
+    await user.click(await screen.findByRole('radio', { name: /Needs you/ }));
+    const article = await row(/line 20/);
+    await user.click(toggle(article));
+    await user.click(within(article).getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(within(article).getByRole('textbox'), 'Fine for me.');
+    await user.click(within(article).getByRole('button', { name: 'Reply and settle' }));
+    expect(request).toHaveBeenCalledWith('reviews.reply', {
+      sessionId: 's1',
+      target: { kind: 'thread', threadId: 'T1' },
+      body: 'Fine for me.',
+      settle: true,
+    });
+    await change(reviewView({ host, ...concerns([first, 'settled'], [second, 'needs_you']) }));
+    await waitFor(() => expect(article).not.toBeVisible());
+    expect(screen.getAllByRole('article')).toEqual([await row(/line 21/)]);
+  });
+
+  it.each([
+    ['a settled concern', 'settled', {}],
+    ['a daemon that cannot settle with a reply', 'needs_you', { settlesReplies: undefined }],
+  ] as const)('offers no reply that settles for %s', async (_, group, patch) => {
+    const { user } = show(
+      reviewView({ host, ...concerns([answered('T1', 'Add a limit.'), group]), ...patch }),
+    );
+    const article = await row(/Your comment/);
+    await user.click(toggle(article));
+    await user.click(within(article).getByRole('tab', { name: 'GitHub · Public' }));
+    expect(within(article).getByRole('button', { name: 'Post' })).toBeVisible();
+    expect(
+      within(article).queryByRole('button', { name: 'Reply and settle' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('keeps the row and the error in the chosen group when the decision fails', async () => {
     const first = answered('T1', 'Add a limit.');
     const { user, change } = show(reviewView({ host, ...concerns([first, 'needs_you']) }), {
@@ -435,6 +476,30 @@ describe('what the agent found', () => {
     const { article, inside } = await open(found({ checking: true }));
     expect(toggle(article)).toHaveTextContent('dana replied · Claude is checking');
     expect(inside.getByRole('status', { name: 'Claude is checking what changed' })).toBeVisible();
+  });
+
+  it.each([
+    [1, '1 decision for you waits until dana is done.'],
+    [2, '2 decisions for you wait until dana is done.'],
+  ])('says that %i of its questions wait until the author is done', async (count, text) => {
+    const at = (id: string, line: number) => mine(id, 'Add a limit.', { line, originalLine: line });
+    const { concerns: all, hostThreads } = concerns(
+      [at('T1', 20), 'waiting'],
+      [at('T2', 21), 'waiting'],
+    );
+    const held = all!.map((each, index) =>
+      index < count ? { ...each, note: 'The fix differs.', held: true as const } : each,
+    );
+    show(reviewView({ host, hostThreads, concerns: held }));
+    expect(await screen.findByText(text)).toBeVisible();
+    const rows = screen.getAllByRole('article').map((article) => article.textContent);
+    expect(rows.filter((row) => row.includes('you decide once dana is done'))).toHaveLength(count);
+  });
+
+  it('says nothing about held questions when there are none', async () => {
+    show(reviewView({ host, ...concerns([mine('T1', 'Add a limit.'), 'waiting']) }));
+    await row(/Your comment/);
+    expect(screen.queryByText(/until dana is done/)).not.toBeInTheDocument();
   });
 
   it('posts the suggested reply as it is, only on the click of the owner', async () => {

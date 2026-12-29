@@ -24,7 +24,7 @@ import type { LineRange } from '../changes/CodeView.tsx';
 import { ChangeTotals } from '../changes/ChangeTotals.tsx';
 import { FileNav, nextInFolder, type FileRef } from '../changes/FileNav.tsx';
 import { findFocusedThread, type ThreadFocus } from '../changes/focus.ts';
-import { FileView, TestFileView, type ViewMode } from '../changes/FileView.tsx';
+import { FileDescription, FileView, TestFileView, type ViewMode } from '../changes/FileView.tsx';
 import { basename, plural } from '../../components/format.ts';
 import { useParts } from '../../keys/useParts.ts';
 import { rangeLabel, ThreadBlock } from '../changes/ThreadBlock.tsx';
@@ -913,19 +913,29 @@ export function ReviewView({
                       data-part
                       data-part-self
                     >
-                      {lineless.length > 0 && (
-                        <div
-                          className={styles.lineless}
-                          hidden={!lineless.some(({ id }) => partIds.has(id))}
-                        >
-                          <p className={changesStyles.muted}>
-                            Threads on GitHub without a line in this version of the file.
-                          </p>
-                          {lineless.map((thread) => (
-                            <div key={thread.id} hidden={!partIds.has(thread.id)}>
-                              <HostThreadBlock thread={thread} />
+                      {located && (
+                        <div className={styles.described} hidden={testLink !== null}>
+                          <FileDescription
+                            key={`${located.file.path}@${view.head}`}
+                            workspace={view.workspace}
+                            change={located.change}
+                            file={located.file}
+                          />
+                          {lineless.length > 0 && (
+                            <div
+                              className={styles.lineless}
+                              hidden={!lineless.some(({ id }) => partIds.has(id))}
+                            >
+                              <p className={changesStyles.muted}>
+                                Threads on GitHub without a line in this version of the file.
+                              </p>
+                              {lineless.map((thread) => (
+                                <div key={thread.id} hidden={!partIds.has(thread.id)}>
+                                  <HostThreadBlock thread={thread} />
+                                </div>
+                              ))}
                             </div>
-                          ))}
+                          )}
                         </div>
                       )}
                       {located && testLink ? (
@@ -968,6 +978,7 @@ export function ReviewView({
                           targetLine={
                             scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined
                           }
+                          withoutDescription
                           renderLineExtras={renderLineExtras}
                           {...(marks ? { lineMarks: marks } : {})}
                           renderLineForm={(filePath, range, close) => (

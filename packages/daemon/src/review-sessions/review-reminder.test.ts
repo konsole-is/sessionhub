@@ -30,6 +30,17 @@ describe('a reminder of open concerns', manyGitCommands, () => {
   const waiting = { decision: 'waiting' as const, note: 'Nobody changed it.' };
 
   beforeEach(async () => {
+    // The daemon can check for late starts while the clock is a minute ahead.
+    const { env, session } = world;
+    await env.client.request('hooks.event', {
+      agent: 'claude',
+      event: 'SessionStart',
+      payload: { session_id: 'agent-1', cwd: session.cwd },
+      ancestors: [],
+      configDir: null,
+      sessionEnv: session.id,
+      at: Date.now(),
+    });
     await poll([thread('T_1', [asked()])]);
     await remind(true);
   });
@@ -305,24 +316,28 @@ describe('a reminder of open concerns', manyGitCommands, () => {
       const threads = [thread('T_1', [asked()])];
       const request = requested();
       const answerOf = { concerns: [decide('T_1', waiting)], outcome, reason: 'Nothing changed.' };
+      const alert = expect.objectContaining({
+        sessionId: world.session.id,
+        title: expect.stringContaining(title),
+        body: expect.stringContaining(answerOf.reason),
+      });
       await poll(threads, request);
       await assess(answerOf);
       await settle();
       expect(sent()).toEqual([]);
       expect((await view()).advice).not.toBeNull();
-      expect(world.alerts).toHaveLength(1);
-      expect(world.alerts[0]!.title).toContain(title);
-      expect(world.alerts[0]!.body).toContain('Nothing changed.');
+      expect(world.alerts).toEqual([alert]);
       await poll(threads, request);
-      expect(world.alerts).toHaveLength(1);
+      expect(world.alerts).toEqual([alert]);
       vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
       try {
         const later = requested();
         expect((await poll(threads, later)).advice).toBeNull();
-        expect(world.alerts).toHaveLength(1);
+        expect(world.alerts).toEqual([alert]);
         await assess(answerOf);
+        await world.env.daemon.sessions.expireStarts(Date.now());
         expect((await view()).advice).not.toBeNull();
-        expect(world.alerts).toHaveLength(2);
+        expect(world.alerts).toEqual([alert, alert]);
         // Without the request, only the author has something to do.
         expect((await poll(threads)).advice).toBeNull();
       } finally {

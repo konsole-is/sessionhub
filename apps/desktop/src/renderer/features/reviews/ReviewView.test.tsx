@@ -166,6 +166,16 @@ describe('ReviewView files', () => {
     expect(toggle).toHaveTextContent('outdated');
   });
 
+  it('shows the threads without a line between the description of the file and its code', async () => {
+    bridge(reviewView({ hostThreads: [hostThread({ line: null, outdated: true })] }));
+    show();
+    const code = await screen.findByRole('button', { name: 'Select line 5' });
+    const threads = screen.getByText(/without a line in this version/);
+    const description = screen.getByRole('checkbox', { name: 'Whole group reviewed' });
+    expect(description.compareDocumentPosition(threads)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(threads.compareDocumentPosition(code)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it('folds a resolved thread of someone else, which opens again', async () => {
     bridge(
       reviewView({
@@ -715,6 +725,38 @@ describe('ReviewView comments', () => {
     });
   });
 
+  it('leaves the other groups unmarked while it marks one group reviewed', async () => {
+    const base = reviewView();
+    const group = base.workspace.changes[0]!;
+    bridge(
+      reviewView({
+        workspace: {
+          ...base.workspace,
+          diff: [diffFile(), diffFile({ path: 'clock.go' })],
+          changes: [
+            { ...group, files: [changeFile()] },
+            {
+              ...group,
+              id: 'clock',
+              title: 'A clock for tests',
+              files: [changeFile({ path: 'clock.go' })],
+            },
+          ],
+        },
+      }),
+      { 'files.setReviewed': () => new Promise(() => {}) },
+    );
+    show();
+    const user = userEvent.setup();
+    const box = () => screen.findByRole('checkbox', { name: 'Whole group reviewed' });
+    await user.click(await box());
+    expect(await box()).toBeChecked();
+    await user.click(screen.getByRole('button', { name: /clock\.go/ }));
+    await screen.findByText('clock.go', { selector: 'code' });
+    expect(await box()).not.toBeChecked();
+    expect(await box()).toHaveAttribute('aria-disabled', 'false');
+  });
+
   it('unticks Reviewed when the review read after the mark still says not reviewed', async () => {
     bridge(reviewView(), { 'files.setReviewed': () => null });
     show();
@@ -924,6 +966,20 @@ describe('ReviewView after a new head', () => {
     });
     show();
     await waitFor(() => expect(gets).toBeGreaterThanOrEqual(2));
+  });
+
+  it('keeps an unsent reply to a thread without a line when a new head arrives', async () => {
+    const hostThreads = [hostThread({ line: null, outdated: true })];
+    let view = reviewView({ hostThreads });
+    bridge(view, { 'reviews.get': () => view });
+    const { client } = show();
+    const user = userEvent.setup();
+    const field = () => screen.findByRole('textbox', { name: 'Ask Claude about this' });
+    await user.type(await field(), 'Is it gone?');
+    view = reviewView({ hostThreads, head: 'bbbb' });
+    await client.invalidateQueries({ queryKey: ['reviews', 's1'] });
+    await screen.findByText(/bbbb/);
+    expect(await field()).toHaveValue('Is it gone?');
   });
 
   it('drops the selected lines and the form text when a new head arrives', async () => {

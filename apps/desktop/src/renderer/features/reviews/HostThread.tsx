@@ -14,7 +14,7 @@ import { Answer } from './Answer.tsx';
 import { releaseConcern } from './concernFilter.ts';
 import { NewMark } from './NewMark.tsx';
 import { CommentBlock } from './ReviewComments.tsx';
-import { groupName, linesOfThread, noteOf } from './review.ts';
+import { groupName, linesOfThread, noteOf, waitOf } from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import styles from './Concerns.module.css';
 
@@ -148,10 +148,10 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
           {lines && <span>· {lines}</span>}
           <span>
             {concern && `· ${groupName(view, concern.group)} `}·{' '}
-            {noteOf(view, thread, concern?.checking ? agent : undefined)}
+            {noteOf(view, thread, waitOf(view, concern, agent))}
           </span>
           {thread.outdated && <Badge>outdated</Badge>}
-          {!open && <span className={styles.folded}>{first?.body}</span>}
+          {!open && <span className={changes.threadExcerpt}>{first?.body}</span>}
           <Icon name={open ? 'up' : 'chevron'} size={14} />
         </button>
         {open && buttons && <span className={styles.decisions}>{buttons}</span>}

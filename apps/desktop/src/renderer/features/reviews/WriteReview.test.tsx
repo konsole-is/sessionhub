@@ -927,6 +927,26 @@ describe('the overall comment', () => {
     );
   });
 
+  it('saves the edited text of the agent without a decision', async () => {
+    const { user, request } = show(
+      reviewView({ proposedReview: proposal('Too slow.', 7) }),
+      setOverall,
+    );
+    const section = within(await openOverall(user));
+    await user.click(section.getByRole('button', { name: 'Edit' }));
+    await user.type(section.getByRole('textbox', { name: 'Overall comment' }), ' Cache it.');
+    await user.click(section.getByRole('button', { name: 'Save' }));
+    expect(request).toHaveBeenCalledWith('reviews.setOverall', {
+      sessionId: 's1',
+      body: 'Too slow. Cache it.',
+      replaces: 'Too slow.',
+      head,
+      base,
+      proposal: 7,
+      proposed: true,
+    });
+  });
+
   describe('that the owner discussed before a decision', () => {
     const discussed = {
       body: 'One concern.',
@@ -962,6 +982,16 @@ describe('the overall comment', () => {
       await user.type(section.getByRole('textbox', { name: 'Overall comment' }), ' Mine.');
       await user.click(section.getByRole('button', { name: 'Add to review' }));
       const sent = { body: 'One concern. Mine.', head, base };
+      expect(request).toHaveBeenCalledWith('reviews.setOverall', { ...set, ...sent });
+    });
+
+    it('stays a suggestion with a text that the owner saves', async () => {
+      const { user, request } = show(reviewView({ overall: discussed }), setOverall);
+      const section = within(await openOverall(user));
+      await user.click(section.getByRole('button', { name: 'Edit' }));
+      await user.type(section.getByRole('textbox', { name: 'Overall comment' }), ' Mine.');
+      await user.click(section.getByRole('button', { name: 'Save' }));
+      const sent = { body: 'One concern. Mine.', head, base, proposed: true };
       expect(request).toHaveBeenCalledWith('reviews.setOverall', { ...set, ...sent });
     });
 
@@ -1300,6 +1330,44 @@ describe('the private chat about a comment', () => {
     await user.click(article.getByRole('button', { name: 'Cancel' }));
     expect(article.getByRole('textbox')).toHaveValue('Half a mess');
     expect(article.getByRole('textbox')).not.toHaveFocus();
+  });
+
+  it('saves an edited suggestion without a decision', async () => {
+    const saved = suggestion({ body: 'Old. Mine.' });
+    const { user, request } = show(reviewView({ comments: [suggestion({ body: 'Old.' })] }), {
+      'reviews.updateComment': () => saved,
+    });
+    const article = within(await block(/^Suggested comment/));
+    await user.click(article.getByRole('button', { name: 'Edit' }));
+    await user.type(article.getByRole('textbox', { name: 'Comment text' }), ' Mine.');
+    await user.click(article.getByRole('button', { name: 'Save' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 2,
+      action: 'edit',
+      body: 'Old. Mine.',
+      replaces: 'Old.',
+      proposed: true,
+    });
+    expect(await article.findByText('Old. Mine.')).toBeVisible();
+    expect(article.getByRole('button', { name: 'Add to review' })).toBeVisible();
+    expect(article.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('offers no save without a decision on an older daemon, which would accept the suggestion', async () => {
+    const { savesSuggestions: _none, ...older } = reviewView({
+      proposedReview: proposal('Too slow.', 7),
+      comments: [suggestion()],
+    });
+    const { user } = show(older);
+    const article = within(await block(/^Suggested comment/));
+    await user.click(article.getByRole('button', { name: 'Edit' }));
+    expect(article.queryByRole('button', { name: 'Save' })).toBeNull();
+    await user.click(article.getByRole('button', { name: 'Cancel' }));
+    const section = within(await openOverall(user));
+    await user.click(section.getByRole('button', { name: 'Edit' }));
+    expect(section.getByRole('button', { name: 'Add to review' })).toBeVisible();
+    expect(section.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
   it('shows an update that arrives during an edit, and names it in the save', async () => {

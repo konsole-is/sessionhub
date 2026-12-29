@@ -1,9 +1,10 @@
+import type { ComponentProps } from 'react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Composer } from './Composer.tsx';
 
-function setup(onSend = vi.fn(), props: { allowEmpty?: boolean; onCancel?: () => void } = {}) {
+function setup(onSend = vi.fn(), props: Partial<ComponentProps<typeof Composer>> = {}) {
   render(<Composer placeholder="Reply to the session" onSend={onSend} {...props} />);
   return {
     onSend,
@@ -70,6 +71,25 @@ describe('Composer', () => {
     await user.type(field, 'Why?{Enter}');
     expect(await screen.findByText('Enter to send, Shift + Enter for newline')).toBeInTheDocument();
     expect(field).toHaveValue('Why?');
+  });
+
+  it('sends the text the other way with its second button, as it does with Send', async () => {
+    const other = vi.fn().mockRejectedValueOnce(new Error('GitHub is not reachable.'));
+    const { onSend, field, user } = setup(vi.fn(), {
+      otherSend: { label: 'Reply and settle', onSend: other },
+    });
+    const button = screen.getByRole('button', { name: 'Reply and settle' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await user.click(button);
+    expect(other).not.toHaveBeenCalled();
+    await user.type(field, ' Fine. ');
+    await user.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('GitHub is not reachable.');
+    expect(field).toHaveValue(' Fine. ');
+    await user.click(button);
+    expect(other).toHaveBeenLastCalledWith('Fine.');
+    expect(field).toHaveValue('');
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it('tells the owner how to send and how to add a line', () => {

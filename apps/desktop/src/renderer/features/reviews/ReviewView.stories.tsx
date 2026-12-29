@@ -263,3 +263,28 @@ export const WithConcerns: Story = {
     }),
   },
 };
+
+/** Threads whose lines are gone show below the description of the file, and a folded one is short. */
+export const WithoutLine: Story = {
+  parameters: {
+    bridge: bridgeFor(
+      reviewView({
+        hostThreads: [
+          hostThread({
+            line: null,
+            originalLine: 12,
+            outdated: true,
+            resolved: true,
+            comments: [
+              hostComment({
+                id: 'c1',
+                body: 'Both checks drop the result, so a restore can start without enough space.\n\nKeep the computed size, and wait until the status shows it before the check passes. The same problem is in the second check.',
+              }),
+            ],
+          }),
+          hostThread({ id: 'PRRT_2', line: null, originalLine: 14, outdated: true }),
+        ],
+      }),
+    ),
+  },
+};
