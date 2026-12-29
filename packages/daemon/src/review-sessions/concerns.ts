@@ -7,9 +7,12 @@ import {
   authorDone,
   awaitsAgent,
   byOthers,
+  commentKey,
   holds,
+  holdsForPoint,
   isAbout,
   isFollowed,
+  isKnown,
   isRewritten,
   newAnswers,
   ownKey,
@@ -26,7 +29,7 @@ import { openPoints, stateOfPoint } from './points.ts';
 export interface ConcernMark {
   group: Exclude<ConcernGroup, 'needs_you'>;
   resolved: boolean;
-  /** The ids of the comments of other people that sessionhub knew. */
+  /** The `commentKey` of each comment of other people that sessionhub knew. */
   known: string[];
   at: number;
   /** `Following.code` then. */
@@ -47,7 +50,7 @@ export const markOf = (
 ): ConcernMark => ({
   group,
   resolved: thread.resolved,
-  known: byOthers(thread, viewer).map(({ id }) => id),
+  known: byOthers(thread, viewer).map(commentKey),
   at: Date.now(),
   code,
 });
@@ -59,7 +62,7 @@ export const markOfPoint = (
 ): ConcernMark => ({
   group,
   resolved: false,
-  known: authorComments(review).map(({ id }) => id),
+  known: authorComments(review).map(commentKey),
   at: Date.now(),
   code: review.following.code,
 });
@@ -76,7 +79,7 @@ function plainGroup(
     if (thread.resolvedBy === undefined) return 'settled';
     if (thread.resolvedBy !== viewer) return 'needs_you';
     // Without a mark of the resolved thread, nothing says if a comment came after the resolve.
-    const isLater = mark?.resolved && answers.some(({ id }) => !mark.known.includes(id));
+    const isLater = mark?.resolved && answers.some((answer) => !isKnown(mark, answer));
     return isLater ? 'needs_you' : 'settled';
   }
   return answers.length > 0 ? 'needs_you' : 'waiting';
@@ -170,7 +173,6 @@ function threadSubject(thread: HostReviewThread, viewer: string): Subject {
 
 function pointSubjects(review: ReviewRecord): Subject[] {
   const state = stateOfPoint(review);
-  const answers = authorComments(review);
   return openPoints(review).map((point) => ({
     concern: { id: point.id, kind: 'point' },
     state,
@@ -179,9 +181,7 @@ function pointSubjects(review: ReviewRecord): Subject[] {
     answered: false,
     // Without the agent, nobody knows if a new comment of the author is about the point.
     isAbout: ({ own }) => own === aroundLastOwnIn(point, review).own,
-    // Only the agent can say if a new comment is about the point, so a settled one stays settled.
-    holds: ({ group, known }) =>
-      group === 'settled' || answers.every((answer) => known.includes(answer.id)),
+    holds: (mark) => holdsForPoint(mark, point, review),
     plain: () => 'waiting',
   }));
 }

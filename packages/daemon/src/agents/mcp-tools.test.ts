@@ -2537,6 +2537,7 @@ describe('propose_review_comments', () => {
 describe('assess_review', () => {
   const caller = { sessionEnv: 'r', parentPid: 0 };
   const input = {
+    message: 1,
     head: 'a1',
     base: 'b1',
     base_branch: 'main',
