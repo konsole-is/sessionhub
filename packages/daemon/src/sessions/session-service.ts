@@ -2772,12 +2772,7 @@ export class SessionService {
         (launch.group === undefined || ((!launch.job || wrapper) && launch.group === group))
       ) {
         if (group && group === this.host.pid(terminalId)) {
-          if (
-            !foreground ||
-            shellProgram.test(programName(foreground)) ||
-            programName(foreground) === this.shellName()
-          )
-            launch.group = group;
+          launch.group = group;
         } else if (
           launch.stateFile ||
           (group && !otherProfileCommand(launch.command, [foreground], session.agent))

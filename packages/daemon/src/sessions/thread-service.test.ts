@@ -620,7 +620,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['original shell PID', 'cached setup group'])(
+  it.each(['original shell PID', 'cached setup group', 'ash executable'])(
     'recognizes a different interactive shell with the %s',
     async (kind) => {
       const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -628,8 +628,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       runWrapper('A', 'cat');
       sessionService.launchOf('A')!.command =
         kind === 'cached setup group' ? 'git fetch && codex' : 'aider';
-      const shell = sessionService.shellName() === 'zsh' ? 'bash' : 'zsh';
+      const shell =
+        kind === 'ash executable' ? 'ash' : sessionService.shellName() === 'zsh' ? 'bash' : 'zsh';
       host.group = kind === 'cached setup group' ? 15 : host.pid();
+      readProcesses.mockResolvedValue([{ pid: 10, ppid: 1, pgid: 10, tpgid: 10, name: shell }]);
       vi.spyOn(host, 'foreground').mockReturnValueOnce(shell).mockReturnValue('cat');
       sessionService.ownerTypes('term-A', 'cat\r');
       host.group = 20;
@@ -646,7 +648,9 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
     reopen('A');
     runWrapper('A', 'claude');
-    vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(host.pid());
+    vi.spyOn(host, 'foregroundGroup').mockImplementation((_id, fresh) =>
+      fresh ? host.group : host.pid(),
+    );
     sessionService.ownerTypes('term-A', '\r');
     expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
     expect(host.written.at(-1)).toEqual(['term-A', 'Next task']);
