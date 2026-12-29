@@ -120,7 +120,11 @@ export function confirmed<T extends AutomaticReview>(
     if (each.reviewId !== null) return each;
     const made = listed.find(
       (review) =>
-        review.commitOid === each.head && !each.known.includes(review.id) && isLike(review, each),
+        // sessionhub comments on no line.
+        !review.commentCount &&
+        review.commitOid === each.head &&
+        !each.known.includes(review.id) &&
+        isLike(review, each),
     );
     return made ? { ...each, reviewId: made.id } : [];
   });
