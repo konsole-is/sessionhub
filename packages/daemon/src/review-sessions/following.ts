@@ -143,6 +143,8 @@ export interface Following {
   code: string;
   /** `code` at the owner's last review. */
   reviewedCode: string;
+  /** The base branch at the owner's last review, or null while sessionhub does not know it. */
+  reviewedBaseRef: string | null;
   /** When sessionhub last pinned a new head. */
   headAt: number;
   /** When sessionhub first held back each comment for an assessment, by comment id. */
@@ -170,6 +172,7 @@ export const NOT_FOLLOWED: Following = {
   read: {},
   code: '',
   reviewedCode: '',
+  reviewedBaseRef: null,
   headAt: 0,
   held: {},
   handled: [],

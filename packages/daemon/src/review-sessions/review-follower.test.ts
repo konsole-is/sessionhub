@@ -645,6 +645,22 @@ describe('following a pull request after the review of the owner', manyGitComman
     });
   });
 
+  it('tells the agent of a new base branch from right after the first Submit', async () => {
+    const first = push({ 'added.txt': 'one\n' });
+    const head = { headRefOid: push({ 'more.txt': 'two\n' }), reviews: { nodes: [] } };
+    await poll([], head);
+    // Without the read that follows a Submit in the app.
+    await world.env.daemon.reviewSessions.submit({
+      sessionId: world.session.id,
+      event: 'comment',
+      body: 'Looks fine so far.',
+      head: head.headRefOid,
+    });
+    await poll([], { ...head, baseRefName: 'develop', baseRefOid: first });
+    expect(record()).toMatchObject({ base: first, baseRefName: 'develop' });
+    expect(sends().at(-1)).toContain('The base branch changed from main to develop.');
+  });
+
   describe('a notification', () => {
     const answered = async () => {
       const [q, a] = [asked(), comment('a', world.author, 'Do you mean this?')];
@@ -780,6 +796,17 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect(world.alerts).toMatchObject([
         { title: expect.stringMatching(/ answered on changed\.txt$/), body: 'Do you mean this?' },
       ]);
+      const attention = () => {
+        const [shown] = world.env.daemon.reviewSessions.asShown([
+          world.env.daemon.store.getSession(world.session.id)!,
+        ]);
+        return shown!.attention;
+      };
+      world.env.daemon.store.updateSession(world.session.id, { state: 'idle' });
+      await poll(threads);
+      expect(attention()).toBe('1 new comment');
+      await assess({ concerns: [decide('T_1')] });
+      expect(attention()).toBeNull();
     });
 
     it('says that a new review is due only once the author is done', async () => {
