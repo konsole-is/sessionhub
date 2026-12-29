@@ -1191,25 +1191,28 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('keeps a buffered paste when a helper exits under the same client', async () => {
-    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
-    reopen('A');
-    runWrapper('A', 'sleep');
-    sessionService.launchOf('A')!.command = 'node agent.js';
-    const rows = await readProcesses();
-    rows[1]!.name = 'node';
-    vi.spyOn(host, 'foreground').mockReturnValue('node');
-    readProcesses.mockResolvedValue(rows.slice(0, 2));
-    await sessionService.refreshAutoFixTargets(['A']);
-    readProcesses.mockResolvedValueOnce(rows);
-    sessionService.ownerTypes('term-A', 'Run tests\r');
-    sessionService.ownerTypes('term-A', 'x');
-    await sessionService['waitForGeminiScans']('A');
-    expect(host.written).toEqual([
-      ['term-A', 'Run tests\r'],
-      ['term-A', 'x'],
-    ]);
-  });
+  it.each([true, false])(
+    'keeps a buffered paste when a helper exits under the same client (scanned %s)',
+    async (scanned) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'sleep');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      vi.spyOn(host, 'foreground').mockReturnValue('node');
+      readProcesses.mockResolvedValue(rows.slice(0, 2));
+      if (scanned) await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValueOnce(rows);
+      sessionService.ownerTypes('term-A', 'Run tests\r');
+      sessionService.ownerTypes('term-A', 'x');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual([
+        ['term-A', 'Run tests\r'],
+        ['term-A', 'x'],
+      ]);
+    },
+  );
 
   it('captures a delayed process list before an exit key changes the client', async () => {
     const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
@@ -1437,19 +1440,23 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.skipIf(process.platform !== 'linux').each(['pipe', 'ignore'] as const)(
-    'ignores a helper that reads from a redirected input (%s)',
-    async (stdin) => {
+  it.skipIf(process.platform !== 'linux').each([
+    ['pipe', 'rg', 'node'],
+    ['ignore', 'rg', 'node'],
+    ['ignore', 'git', 'python3'],
+  ] as const)(
+    'ignores a helper that reads from a redirected input (%s, %s, %s)',
+    async (stdin, helperName, launcher) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
         [{ id: 'A' }],
         [],
       );
       reopen('A');
       store.updateSession('A', { agent: 'work' });
-      runWrapper('A', 'rg');
-      sessionService.launchOf('A')!.command = 'node agent.js';
+      runWrapper('A', helperName);
+      sessionService.launchOf('A')!.command = launcher + ' agent';
       const rows = await readProcesses();
-      rows[1]!.name = 'node';
+      rows[1]!.name = launcher;
       const helper = spawn(
         process.execPath,
         ['-e', 'setInterval(() => {}, 1000); console.log("ready")'],
@@ -1458,7 +1465,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       try {
         await once(helper.stdout!, 'data');
         Object.assign(rows[2]!, { pid: helper.pid, started: linuxProcess(helper.pid!)?.started });
-        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        const client = launcher === 'python3' ? 'codex' : launcher;
+        readProcesses
+          .mockResolvedValueOnce(rows)
+          .mockResolvedValue([rows[0]!, { ...rows[1]!, name: client }]);
         await sessionService.refreshAutoFixTargets(['A']);
       } finally {
         helper.kill();

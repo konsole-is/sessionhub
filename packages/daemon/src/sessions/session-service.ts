@@ -392,7 +392,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
     }
     if (row !== job && row.name !== 'claude' && row.name !== 'codex') {
       const reader = readsTerminal(row);
-      if (reader === false) continue;
+      if (reader === false && !isHelper(row.name)) continue;
       if (reader) readers.add(row.pid);
     }
     members.set(row.pid, row);
@@ -600,7 +600,7 @@ export class SessionService {
       job?: ForegroundJob;
       clientChanged?: boolean;
       checkedKeys?: boolean;
-      firstKeys?: { keys: string[]; initial?: JobCheck; changed: boolean };
+      firstKeys?: { keys: string[]; initial?: Omit<JobCheck, 'blocked'>; changed: boolean };
     }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -3163,15 +3163,14 @@ export class SessionService {
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
         const loneShell = names.length === 1 && shellProgram.test(job.name ?? '');
         const other = otherProfileCommand(launch.command, names, agent);
-        if (loneShell || setup || starting || (other ?? forPrompt)) {
-          if (launch.firstKeys) check.recipients = current.members;
-          check.blocked = true;
-          continue;
-        }
         if (launch.firstKeys)
           check.recipients = new Map(
             [...current.members].filter(([pid, row]) => pid === current.pid || !isHelper(row.name)),
           );
+        if (loneShell || setup || starting || (other ?? forPrompt)) {
+          check.blocked = true;
+          continue;
+        }
         if (!launch.stateFile) launch.group ??= shell.tpgid;
         if (!launch.clientChanged) launch.job = current;
         else if (forPrompt) check.blocked = true;
@@ -3179,8 +3178,10 @@ export class SessionService {
       for (const [id, check] of result) {
         const pending = this.launches.get(id)?.firstKeys;
         if (!pending) continue;
-        pending.initial ??= check;
-        if (!isDeepStrictEqual(pending.initial, check)) pending.changed = true;
+        const { blocked, ...identity } = check;
+        pending.initial ??= identity;
+        if (blocked === null || !isDeepStrictEqual(pending.initial, identity))
+          pending.changed = true;
       }
       return result;
     });
