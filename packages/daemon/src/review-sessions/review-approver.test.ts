@@ -175,8 +175,12 @@ describe('an approval by sessionhub', manyGitCommands, () => {
   });
 
   describe('while the owner types a comment', () => {
-    const type = (writing: boolean) =>
-      world.env.client.request('reviews.setWriting', { sessionId: world.session.id, writing });
+    const type = (writing: boolean, editor = 'first') =>
+      world.env.client.request('reviews.setWriting', {
+        sessionId: world.session.id,
+        editor,
+        writing,
+      });
 
     it('waits, and tells the owner to finish the review', async () => {
       await type(true);
@@ -200,6 +204,18 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       await type(true);
       await assess(approve);
       expect((await view()).advice!.reason).toContain('1 comment not sent.');
+    });
+
+    it('waits until they finished in each window', async () => {
+      await type(true);
+      await type(true, 'second');
+      await type(false, 'second');
+      await assess(approve);
+      await settle();
+      expect(approvals()).toEqual([]);
+      await type(false);
+      await settle();
+      expect(approvals()).toHaveLength(1);
     });
 
     it('waits also when they start during the last look at the pull request', async () => {
@@ -329,6 +345,52 @@ describe('an approval by sessionhub', manyGitCommands, () => {
         expect(world.env.host.writes).toEqual([]);
       },
     );
+
+    it('stays open after a push until the agent looked at it again', async () => {
+      await allow('ask');
+      const threads = [thread('T_1', [asked(), comment('a', world.author)])];
+      await poll(threads);
+      await assess({ ...approve, concerns: [decide('T_1')] });
+      const head = push({ 'added.txt': 'new\nmore\n' });
+      answer(threads, { headRefOid: head });
+      await allow('after_review');
+      await settle();
+      expect((await view()).head).toBe(head);
+      expect(world.env.host.writes).toEqual([]);
+      await poll(threads, { headRefOid: head });
+      await assess({ ...approve, concerns: [decide('T_1')] });
+      await settle();
+      expect(world.env.host.writes).toEqual(['resolve T_1']);
+    });
+
+    it('stays open when the owner wants to review first, and did not yet', async () => {
+      const { host, daemon } = world.env;
+      const threads = [thread('T_1', [asked(), comment('a', world.author)])];
+      const reviews = { nodes: [] };
+      daemon.store.updateReview(world.session.id, { reviewedHead: null });
+      await allow('ask');
+      await poll(threads, { reviews });
+      await allow('without_review');
+      await poll(threads, { reviews });
+      const last = host.answer;
+      let changes: Promise<unknown> | null = null;
+      host.answer = (...params) => {
+        changes ??= daemon.reviewSessions.setPermission({
+          sessionId: world.session.id,
+          permission: 'after_review',
+        });
+        return last(...params);
+      };
+      await assess({ ...approve, concerns: [decide('T_1')] });
+      await settle();
+      await changes;
+      expect(record().reviewedHead).toBeNull();
+      expect(host.writes).toEqual([]);
+      host.answer = last;
+      await allow('without_review');
+      await settle();
+      expect(host.writes).toEqual(['resolve T_1']);
+    });
 
     it('is not resolved any more once the owner wants to be asked', async () => {
       const { host, daemon } = world.env;

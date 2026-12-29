@@ -6,6 +6,8 @@ const fields = new Map<string, number>();
 /** How many actions of each review session change several comments now. */
 const runs = new Map<string, number>();
 const listeners = new Set<() => void>();
+/** Names this window, because several windows can write one review. */
+const EDITOR = crypto.randomUUID();
 /** The timer of each review session with such a field. */
 const repeats = new Map<string, ReturnType<typeof setInterval>>();
 /** Well within the time that `reviews.setWriting` lasts. */
@@ -26,7 +28,8 @@ function tellDaemon(sessionId: string) {
   const writing = (fields.get(sessionId) ?? 0) > 0;
   if (writing === repeats.has(sessionId)) return;
   // An older daemon does not know the method, and approves nothing.
-  const say = () => void request('reviews.setWriting', { sessionId, writing }).catch(() => {});
+  const say = () =>
+    void request('reviews.setWriting', { sessionId, editor: EDITOR, writing }).catch(() => {});
   if (writing) repeats.set(sessionId, setInterval(say, REPEAT_MS));
   else {
     clearInterval(repeats.get(sessionId));
