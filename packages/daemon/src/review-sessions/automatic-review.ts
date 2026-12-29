@@ -17,6 +17,8 @@ export interface AutomaticReviewDeps {
   log?: (line: string) => void;
 }
 
+const CHANGED = 'the review changed before it went out';
+
 /** A review to send, and how `Following` keeps it. */
 export interface Outgoing {
   event: ReviewEvent;
@@ -105,24 +107,28 @@ export abstract class AutomaticReviewer {
     const { slug, number, head, baseRefName, hostData } = review;
     const { event, state, body } = outgoing;
     const host = reviews.hostOf(review);
-    // The host refuses no review because of the base branch, so this is the last thing to read.
-    const now = await host.pullRequestForReview(slug, number);
-    if (
-      now?.state !== 'open' ||
-      now.headRefOid !== head ||
-      now.baseRefName !== baseRefName ||
-      now.baseRefOid !== baseTip ||
-      // The owner can start to type during that read.
-      !this.dueNow(sessionId)
-    )
-      return;
     const update = (change: (following: Following) => Partial<Following>) => {
       const current = store.review(sessionId)!.following;
       store.updateReview(sessionId, { following: { ...current, ...change(current) } });
     };
     const known = hostData.sentReviews.map(({ id }) => id);
-    // Stored first, so that a daemon that stops here finds out later if the review went out.
-    update((following) => outgoing.start(following, { reviewId: null, head, known }));
+    let isStored = false;
+    const beforeWrite = async () => {
+      // The host refuses no review because of the base branch, so this is the last thing to read.
+      const now = await host.pullRequestForReview(slug, number);
+      if (
+        now?.state !== 'open' ||
+        now.headRefOid !== head ||
+        now.baseRefName !== baseRefName ||
+        now.baseRefOid !== baseTip ||
+        // The owner can start to type during that read.
+        !this.dueNow(sessionId)
+      )
+        throw new Error(CHANGED);
+      // Stored first, so that a daemon that stops here finds out later if the review went out.
+      update((following) => outgoing.start(following, { reviewId: null, head, known }));
+      isStored = true;
+    };
     try {
       const reviewId = await host.submitReview({
         slug,
@@ -132,6 +138,7 @@ export abstract class AutomaticReviewer {
         body,
         threads: [],
         replies: [],
+        beforeWrite,
       });
       update((following) => outgoing.sent(following, reviewId));
       store.updateReview(sessionId, {
@@ -153,6 +160,9 @@ export abstract class AutomaticReviewer {
       });
     } catch (error) {
       const { message } = error as Error;
+      if (message === CHANGED) return;
+      // The host did not refuse the review, because it did not get one.
+      if (!isStored) throw error;
       // The next read of the host finds out.
       if (message === MAY_HAVE_PUBLISHED_TEXT) throw error;
       const isPending = error instanceof RpcError && error.code === 'pending_review';
@@ -160,8 +170,10 @@ export abstract class AutomaticReviewer {
       update((following) => outgoing.refused(following, isPending ? null : message));
       throw error;
     } finally {
-      reviews.countWrite(sessionId);
-      notifier.changed('reviews', sessionId);
+      if (isStored) {
+        reviews.countWrite(sessionId);
+        notifier.changed('reviews', sessionId);
+      }
     }
   }
 }

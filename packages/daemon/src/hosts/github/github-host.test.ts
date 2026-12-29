@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { withFirstOnPath, writeProgram } from '../../../test/fake-program.ts';
 import { issueNode, prNode } from '../../../test/github-answers.ts';
 import {
@@ -601,6 +601,28 @@ describe('GithubHost.submitReview', () => {
       '{ path: $path1, line: 9, side: RIGHT, startLine: 5, startSide: RIGHT, body: $body1 }',
     );
     expect(variables).toMatchObject({ path0: 'src/a.ts', body0: 'One line "quoted" }' });
+  });
+
+  it.each([
+    ['of threads', []],
+    ['of replies', [{ threadId: 'PRRT_1', body: 'Agreed.' }]],
+  ])('asks after its last read if a review %s can still go out', async (_, replies) => {
+    const { host, calls } = recordingHost();
+    const kinds = () => calls.map(({ query }) => /^\s*(\w+)/.exec(query)![1]);
+    const beforeWrite = vi.fn(async () => {
+      expect(kinds()).toEqual(['query', 'query']);
+    });
+    await host.submitReview(input({ replies, beforeWrite }));
+    expect(beforeWrite).toHaveBeenCalledOnce();
+    expect(kinds().slice(2)).toContain('mutation');
+    calls.length = 0;
+    const stopped = async () => {
+      throw new Error('stop');
+    };
+    await expect(host.submitReview(input({ replies, beforeWrite: stopped }))).rejects.toThrow(
+      'stop',
+    );
+    expect(kinds()).toEqual(['query', 'query']);
   });
 
   it('gives the event in the enum of GitHub', async () => {
