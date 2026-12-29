@@ -2580,6 +2580,16 @@ describe('assess_review', () => {
     });
   });
 
+  it('takes each concern and each comment, however many there are', async () => {
+    const assessReview = vi.fn(async () => '');
+    const { store, tools } = setup({ assessReview });
+    store.insertSession(sessionRecord({ id: 'r' }));
+    const concerns = Array.from({ length: 501 }, (_, n) => ({ ...found, id: `T_${n}` }));
+    const comments = concerns.map(({ id }) => ({ id, points: [] }));
+    await tools.call(caller, 'assess_review', { ...input, concerns, comments });
+    expect(assessReview).toHaveBeenCalledOnce();
+  });
+
   it('refuses a decision or an outcome that it does not know, and an empty note', async () => {
     const assessReview = vi.fn(async () => '');
     const { store, tools } = setup({ assessReview });

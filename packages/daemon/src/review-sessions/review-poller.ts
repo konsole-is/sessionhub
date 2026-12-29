@@ -304,7 +304,8 @@ export class ReviewPoller {
       if (isNew) {
         const following = this.followingOf(review.sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
-        patch.following = { ...following, reviewedCode };
+        const reviewedBaseRef = sameBranch ? current.baseRefName : null;
+        patch.following = { ...following, reviewedCode, reviewedBaseRef };
       }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);

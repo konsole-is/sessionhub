@@ -194,19 +194,21 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
 
 /**
  * The new comments that the owner must see now: not one that the agent assessed, and not one that
- * waits for an assessment that can still arrive.
+ * waits for an assessment that can still arrive. One that a notification covered stays.
  */
 export function commentsForOwner(
   review: ReviewRecord,
   { agentRuns, now }: { agentRuns: boolean; now: number },
 ): NewComment[] {
-  const { handled, held } = review.following;
+  const { notifiedComments, following } = review;
+  const { handled, held } = following;
   return newComments(review).filter(
     (comment) =>
       comment.notifies &&
       !handled.includes(comment.id) &&
       !(
         agentRuns &&
+        !notifiedComments.includes(comment.id) &&
         awaitsAssessment(comment, review) &&
         now - (held[comment.id] ?? now) < ASSESS_MS
       ),
