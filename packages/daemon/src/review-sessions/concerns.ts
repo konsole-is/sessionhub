@@ -145,7 +145,7 @@ interface Subject {
   state: ThreadState;
   /** The owner closed it on the host. */
   closed: boolean;
-  /** The key of the newest comment of the owner in it, or null. */
+  /** The key of what the owner wrote in it, or null. */
   own: string | null;
   /** The last comment in it is of the owner. */
   answered: boolean;
@@ -191,7 +191,7 @@ export const concernParts = (review: ReviewRecord) => ({
   points: openPoints(review),
 });
 
-/** The key of the newest comment of the owner in each concern that has one, by its id. */
+/** The key of what the owner wrote in each concern, if anything, by the id of the concern. */
 export function ownInConcerns(review: ReviewRecord): Record<string, string> {
   const { threads, points } = concernParts(review);
   const { viewer } = review.hostData;
