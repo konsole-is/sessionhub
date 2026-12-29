@@ -28,7 +28,7 @@ status: in-progress
 | #554  | 5         | feat/assess-changes           | ../sessionhub-69e53f29 | #582 | merged      |
 | #555  | 6         | feat/concerns-from-comments   | ../sessionhub-69e53f29 | #584 | merged      |
 | #556  | 7         | feat/approve-when-settled     | ../sessionhub-69e53f29 | #585 | merged      |
-| #557  | 8         | feat/remind-early-request     | ../sessionhub-69e53f29 |      | in-review   |
+| #557  | 8         | feat/remind-early-request     | ../sessionhub-69e53f29 | #587 | in-review   |
 | #558  | 9         |                               |                        |      | not-started |
 
 The PR of #550 also carries the design, the plan and this file.
