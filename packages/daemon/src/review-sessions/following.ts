@@ -418,9 +418,34 @@ export function approvalCounts({
 export const awaitsAgent = ({ owedSince, askedAt }: Following, now: number) =>
   owedSince !== null && now - (askedAt ?? owedSince) < ASSESS_MS;
 
+/** When the author made the review request that no reminder answered, or null. */
+export function openRequest(review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>) {
+  const at = requestedAt(review);
+  return at === null || isReminded(review, at) ? null : at;
+}
+
+/** The entry in `following.notified` for a notification since the request of `requestAt`. */
+export const requestKey = (requestAt: number) => JSON.stringify(['request', requestAt]);
+
+/**
+ * Whether the open request can still lead to a reminder in place of a notification: the owner
+ * did not hear of it, and the agent can still go through it in time.
+ */
+export function awaitsRequest(
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
+  now: number,
+): boolean {
+  const { following } = review;
+  const request = openRequest(review);
+  if (request === null || following.notified.includes(requestKey(request))) return false;
+  return following.owedSince === null
+    ? following.heard?.request !== request
+    : awaitsAgent(following, now);
+}
+
 /**
  * Whether the author finished the work on the owner's concerns, `threads` and `points`. A commit
- * alone does not say so, and neither does a review request that a reminder answered.
+ * alone does not say so, and neither does a review request that a reminder answered or can answer.
  */
 export function authorDone(
   review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'concernMarks' | 'reviewedHead'>,
@@ -431,8 +456,7 @@ export function authorDone(
   const { viewer, readyAt } = hostData;
   // The author has nothing to work on before the first review.
   if (review.reviewedHead === null && following.approvals.length === 0) return true;
-  const request = requestedAt(review);
-  if (request !== null && !isReminded(review, request)) return true;
+  if (openRequest(review) !== null && !awaitsRequest(review, now)) return true;
   if ((readyAt ?? 0) > lastReviewAt(review) || following.assessment?.authorDone) return true;
   if (viewer === null || now - following.headAt < QUIET_MS) return false;
   const byAuthor = new Set(authorComments(review).map(({ id }) => id));

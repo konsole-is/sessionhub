@@ -1,18 +1,19 @@
 import type { HostComment, ReviewAdvice, ReviewConcern, SessionAlert } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvalWait, finishReason, isAssessed, type Moment } from './approval.ts';
+import { approvalWait, finishReason, type Moment } from './approval.ts';
 import { concernParts, concernsOf, concernThreads, ownInConcerns } from './concerns.ts';
 import {
   ASSESS_MS,
   authorDone,
   awaitsAgent,
+  awaitsRequest,
   commentKey,
   isFollowed,
-  isReminded,
   lastReviewAt,
+  openRequest,
   ownKey,
-  requestedAt,
+  requestKey,
   stateOfThread,
   wholeKey,
   type Approval,
@@ -75,21 +76,6 @@ function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number
   });
 }
 
-/** When the author made the review request that no reminder answered, or null. */
-function openRequest(review: ReviewRecord): number | null {
-  const at = requestedAt(review);
-  return at === null || isReminded(review, at) ? null : at;
-}
-
-/** Whether the agent can still say what the open review request means. */
-function awaitsRequest(review: ReviewRecord, moment: Moment): boolean {
-  if (openRequest(review) === null) return false;
-  const { following } = review;
-  return following.owedSince === null
-    ? !isAssessed(review, concernsOf(review, moment))
-    : awaitsAgent(following, moment.now);
-}
-
 /** Whether the owner gets a notification about `concern`. */
 const isCall = ({ group, note }: ReviewConcern) => group === 'needs_you' && note !== undefined;
 
@@ -111,10 +97,11 @@ export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | n
 /** The advice about a review request that would otherwise stay without any answer, or null. */
 function requestAdvice(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
   const at = openRequest(review);
-  if (at === null || awaitsRequest(review, moment) || dueReminder(review, moment)) return null;
+  if (at === null || awaitsRequest(review, moment.now) || dueReminder(review, moment)) return null;
   if (concernsOf(review, moment).some(isCall)) return null;
   const assessment = currentAssessment(review);
-  const isLate = review.following.owedSince !== null;
+  const { following } = review;
+  const isLate = following.owedSince !== null && !awaitsAgent(following, moment.now);
   if (!isLate && assessment?.outcome !== 'wait') return null;
   const why = isLate ? 'The agent did not assess it in time.' : assessment!.reason;
   return { outcome: 'review_again', reason: `${review.author} requests your review. ${why}`, at };
@@ -126,15 +113,11 @@ function assessedAdvice(
   assessment: Assessment,
   moment: Moment,
 ): ReviewAdvice | null {
-  const { following, hostData, head, base, baseRefName } = review;
+  const { following, head, base, baseRefName } = review;
   const { refused, reminders } = following;
   const { outcome, reason, at, authorAsks } = assessment;
   if (outcome === 'wait') return null;
   const asks = outcome === 'ask_owner' && authorAsks;
-  // The request can lead to a reminder, so it does not say yet that the author is done.
-  const asked = awaitsRequest(review, moment)
-    ? { ...review, hostData: { ...hostData, reviewRequest: null } }
-    : review;
   const isMoved =
     assessment.head !== head || assessment.base !== base || assessment.baseRefName !== baseRefName;
   if (outcome === 'approve') {
@@ -156,7 +139,7 @@ function assessedAdvice(
     !asks &&
     (dueReminder(review, moment) !== null ||
       reminders.at(-1)?.assessedAt === at ||
-      !authorDone(asked, concernParts(review), moment.now))
+      !authorDone(review, concernParts(review), moment.now))
   ) {
     return null;
   }
@@ -216,17 +199,17 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
 }
 
 /**
- * The open review request of the author, or null. While it is due, the owner hears again of
- * everything that needs them, unless a notification since the request said it.
+ * The open review request of the author, or null while the agent can still go through it. When
+ * it is due, the owner hears again of everything that needs them, unless a notification since the
+ * request said it.
  */
 export function requestCall(
   review: ReviewRecord,
   moment: Moment,
 ): { key: string; isDue: boolean } | null {
   const at = openRequest(review);
-  if (at === null) return null;
-  const isDue = !awaitsRequest(review, moment) && dueReminder(review, moment) === null;
-  return { key: JSON.stringify(['request', at]), isDue };
+  if (at === null || awaitsRequest(review, moment.now)) return null;
+  return { key: requestKey(at), isDue: dueReminder(review, moment) === null };
 }
 
 /** The notification about an approval that sessionhub sent. */
