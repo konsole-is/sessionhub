@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { followedReview } from '../../test/followed-review.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
@@ -294,29 +294,92 @@ describe('a reminder of open concerns', manyGitCommands, () => {
     },
   );
 
-  it('leaves each early request to the owner while it is off', async () => {
-    await remind(false);
-    const { threads, request } = await askEarly();
-    expect(sent()).toEqual([]);
-    expect((await view()).advice).toMatchObject({ outcome: 'review_again' });
-    expect(world.alerts).toHaveLength(1);
-    expect(world.alerts[0]!.title).toContain('Review again');
-    expect(world.alerts[0]!.body).toContain(`${world.author} requests your review.`);
-    await poll(threads, request);
-    expect(world.alerts).toHaveLength(1);
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
-    try {
-      const later = requested();
-      expect((await poll(threads, later)).advice).toBeNull();
-      expect(world.alerts).toHaveLength(1);
-      await assess({ concerns: [decide('T_1', waiting)] });
+  it.each([
+    ['wait', 'Review again'],
+    ['review_again', 'Review again'],
+    ['ask_owner', 'Your decision'],
+  ] as const)(
+    'leaves each request to the owner while it is off, with %s',
+    async (outcome, title) => {
+      await remind(false);
+      const threads = [thread('T_1', [asked()])];
+      const request = requested();
+      const answerOf = { concerns: [decide('T_1', waiting)], outcome, reason: 'Nothing changed.' };
+      await poll(threads, request);
+      await assess(answerOf);
+      await settle();
+      expect(sent()).toEqual([]);
       expect((await view()).advice).not.toBeNull();
-      expect(world.alerts).toHaveLength(2);
-      // Without the request, only the author has something to do.
-      expect((await poll(threads)).advice).toBeNull();
-    } finally {
+      expect(world.alerts).toHaveLength(1);
+      expect(world.alerts[0]!.title).toContain(title);
+      expect(world.alerts[0]!.body).toContain('Nothing changed.');
+      await poll(threads, request);
+      expect(world.alerts).toHaveLength(1);
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
+      try {
+        const later = requested();
+        expect((await poll(threads, later)).advice).toBeNull();
+        expect(world.alerts).toHaveLength(1);
+        await assess(answerOf);
+        expect((await view()).advice).not.toBeNull();
+        expect(world.alerts).toHaveLength(2);
+        // Without the request, only the author has something to do.
+        expect((await poll(threads)).advice).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  describe('without an answer of the agent to the request', () => {
+    /** The author requests a review, and `ms` go by. The thread is resolved with `resolvedBy`. */
+    const askInVain = async (ms: number, resolvedBy: string | null = null) => {
+      const threads = [thread('T_1', [asked()], resolvedBy)];
+      const request = requested();
+      await poll(threads, request);
+      expect((await view()).advice).toBeNull();
+      expect(world.alerts).toEqual([]);
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms });
+      return poll(threads, request);
+    };
+    const late = 11 * 60_000;
+
+    afterEach(() => {
       vi.useRealTimers();
-    }
+    });
+
+    it.each([
+      [null, 'review_again', 'The agent did not assess it in time.'],
+      ['wait', 'review_again', 'The agent did not assess it in time.'],
+      ['review_again', 'review_again', 'An old reason.'],
+      ['ask_owner', 'ask_owner', 'An old reason.'],
+    ] as const)(
+      'tells the owner after ten minutes, with %s before it',
+      async (outcome, now, why) => {
+        if (outcome)
+          await assess({ concerns: [decide('T_1', waiting)], outcome, reason: 'An old reason.' });
+        const { advice } = await askInVain(late);
+        expect(advice).toMatchObject({ outcome: now, reason: expect.stringContaining(why) });
+        expect(world.alerts).toMatchObject([{ body: expect.stringContaining(why) }]);
+        expect(sent()).toEqual([]);
+      },
+    );
+
+    it('tells the owner nothing before that', async () => {
+      await assess({
+        concerns: [decide('T_1', waiting)],
+        outcome: 'review_again',
+        reason: 'An old reason.',
+      });
+      expect((await askInVain(60_000)).advice).toBeNull();
+      expect(world.alerts).toEqual([]);
+    });
+
+    it('tells the owner also when the author resolved the thread', async () => {
+      await assess({ concerns: [decide('T_1', waiting)] });
+      expect((await askInVain(late, world.author)).advice).not.toBeNull();
+      expect(world.alerts).toHaveLength(1);
+    });
   });
 
   it('follows the choice of Submit, and is off for a review from the browser', async () => {
