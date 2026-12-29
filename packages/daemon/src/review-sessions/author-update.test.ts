@@ -34,8 +34,9 @@ describe('an update for the author', manyGitCommands, () => {
   let message: ReturnType<typeof vi.fn>;
   /** The host shows what the owner posted from the app. */
   const onHost = (...more: Array<ReturnType<typeof comment>>) => {
+    const others = posted().filter(({ id }) => !more.some((each) => each.id === id));
     const nodes = [
-      ...posted().map(({ id, body, createdAt }) => ({
+      ...others.map(({ id, body, createdAt }) => ({
         ...comment(id, 'owner', body),
         createdAt: new Date(createdAt).toISOString(),
       })),
@@ -128,6 +129,58 @@ describe('an update for the author', manyGitCommands, () => {
     expect([concerns, unreadComments, points]).toEqual([before, [], []]);
     expect(sends()).toHaveLength(sent);
   });
+
+  it.each(['a review', 'a comment on the pull request'])(
+    'names an open point of %s with its link, and makes no concern again',
+    async (kind) => {
+      const body = 'Move the retry to the queue. Rename the flag.';
+      const url = 'https://github.com/acme/widgets/pull/1#overall';
+      const overall =
+        kind === 'a review'
+          ? { ...world.ownReviews()[0]!, body, url }
+          : { ...comment('IC_1', 'owner', body), url };
+      const answer = () =>
+        kind === 'a review'
+          ? { ...onHost(), reviews: { nodes: [overall] } }
+          : onHost(overall as ReturnType<typeof comment>);
+      await poll(threads, answer());
+      const point = (text: string, decision: 'waiting' | 'settled') => ({
+        text,
+        quote: text,
+        decision,
+        note: 'I looked at the code.',
+        author_asks: false,
+        answers: [],
+        commits: [],
+      });
+      const points = [
+        point('Move the retry to the queue.', 'waiting'),
+        point('Rename the flag.', 'settled'),
+      ];
+      const waits = decide('T_2', { decision: 'waiting', note: 'No test yet.' });
+      await assess({ concerns: [waits], comments: [{ id: overall.id, points }] });
+      const { concerns } = await view();
+      const [open, settled] = concerns!.filter((concern) => concern.kind === 'point');
+      expect([open?.group, settled?.group]).toEqual(['waiting', 'settled']);
+
+      await ask();
+      const request = message.mock.calls[0]![1];
+      expect(request).toContain(open!.id);
+      expect(request).not.toContain(settled!.id);
+      await write({ id: 'T_2' }, { id: open!.id, missing: 'The retry is not in the queue.' });
+      const { body: draft } = (await view()).update!.draft!;
+      expect(draft.match(/^- .*/gm)).toEqual([`- The retry is not in the queue. ([link](${url}))`]);
+
+      await post();
+      const sent = sends().length;
+      const after = await poll(threads, answer());
+      const out = posted().filter((each) => each.body === draft);
+      expect(out).toHaveLength(1);
+      expect(after.update).toMatchObject({ draft: null, sent: [out[0]!.id] });
+      expect([after.concerns, after.unreadComments]).toEqual([concerns, []]);
+      expect(sends()).toHaveLength(sent);
+    },
+  );
 
   it('does not count as an answer to what the agent asked the owner', async () => {
     const [q, a] = [comment('q3', 'owner', 'Rename it.'), comment('a3', world.author, 'Why?')];
