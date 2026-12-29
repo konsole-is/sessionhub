@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon } from '@sessionhub/protocol/node';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
 import { waitTimeout } from '../../../../test/timeouts.ts';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
@@ -3022,6 +3022,8 @@ it('starts working immediately after a canceled permission wait', async () => {
 it.each(['late receipt', 'manual retry'])(
   'keeps one project notice across Stop and Reopen until a %s',
   async (recovery) => {
+    const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+    onTestFinished(() => support.mockRestore());
     const a = await start();
     const file = join(home, 'a.jsonl');
     writeFileSync(file, '{}\n');

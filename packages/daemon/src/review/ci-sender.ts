@@ -235,7 +235,7 @@ export class CiSender {
 
   /** Tells the owning agents that their pull requests merged, closed or got an approval. */
   private async sendNews(): Promise<void> {
-    const { store, reviews, sessions, notifier } = this.options;
+    const { store, reviews, sessions } = this.options;
     const due = reviews.pullRequestNews().filter((entry) => {
       const delivery = this.newsDelivery(entry);
       if (delivery === 'drop') reviews.markTold(entry);
@@ -281,15 +281,7 @@ export class CiSender {
           ready,
           canSubmit: ready,
           onSubmitted: () => {
-            for (const entry of all) {
-              if (!reviews.currentNews(entry)) continue;
-              reviews.markTold(entry);
-              store.addActivity(
-                sessionId,
-                `Told the agent: #${entry.ref.number} ${newsText[entry.event]}`,
-              );
-            }
-            overviewChanged(notifier, store, sessionId);
+            for (const entry of all) this.confirmNews(entry);
           },
         })
         .then((sent) => {
@@ -301,6 +293,17 @@ export class CiSender {
           process.stderr.write(`cannot record the news of a pull request: ${error.message}\n`);
         });
     }
+  }
+
+  confirmNews(entry: PullRequestNews): void {
+    const { reviews, store, notifier } = this.options;
+    if (!reviews.currentNews(entry)) return;
+    reviews.markTold(entry);
+    store.addActivity(
+      entry.sessionId,
+      `Told the agent: #${entry.ref.number} ${newsText[entry.event]}`,
+    );
+    overviewChanged(notifier, store, entry.sessionId);
   }
 
   /** Gives the next tool or stop hook the ready results and marks them sent. */
