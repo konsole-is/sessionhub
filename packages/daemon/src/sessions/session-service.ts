@@ -376,7 +376,6 @@ type Recipient = ProcessRow & { invocation?: string | null };
 interface ForegroundJob {
   pid: number;
   members: Map<number, Recipient>;
-  readers: Set<number>;
   hasHelper: boolean;
 }
 
@@ -384,10 +383,12 @@ function sameLinuxProcess({ pid, started }: ProcessRow) {
   return process.platform === 'linux' && started && linuxProcess(pid)?.started === started;
 }
 
-function readsTerminal(row: ProcessRow): boolean | undefined {
+function standardInput(row: ProcessRow) {
   if (!sameLinuxProcess(row)) return;
   try {
-    return /^\/dev\/(?:pts\/\d+|tty\w*|console)$/.test(readlinkSync(`/proc/${row.pid}/fd/0`));
+    const input = readlinkSync(`/proc/${row.pid}/fd/0`);
+    if (input === '/dev/null') return 'disconnected';
+    return /^\/dev\/(?:pts\/\d+|tty\w*|console)$/.test(input) ? 'terminal' : 'redirected';
   } catch {
     return;
   }
@@ -396,7 +397,6 @@ function readsTerminal(row: ProcessRow): boolean | undefined {
 function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
   const members = new Map<number, Recipient>();
-  const readers = new Set<number>();
   let hasHelper = false;
   const pending = [job];
   while (pending.length) {
@@ -413,9 +413,9 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
         if (row.name !== 'git' || !isGitBatch(row.pid)) hasHelper = true;
         continue;
       }
-      const reader = readsTerminal(row);
-      if (reader === false && (!client || isHeadlessClient(row.pid, client))) continue;
-      if (reader) readers.add(row.pid);
+      const input = standardInput(row);
+      if (!client && input === 'disconnected') continue;
+      if (client && input && input !== 'terminal' && isHeadlessClient(row.pid, client)) continue;
     }
     members.set(
       row.pid,
@@ -424,7 +424,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
         : row,
     );
   }
-  return { pid: job.pid, members, readers, hasHelper };
+  return { pid: job.pid, members, hasHelper };
 }
 
 function runsScript(job: ProcessRow) {
@@ -446,32 +446,16 @@ function isHelper(name: ProcessRow['name']) {
 
 function replacedClient(previous: ForegroundJob, current: ForegroundJob) {
   if (previous.pid !== current.pid) return true;
-  const added = [...current.members.values()].filter((row) => !previous.members.has(row.pid));
   for (const [pid, before] of previous.members) {
     const after = current.members.get(pid);
-    if (after) {
-      if (
-        before.started !== after.started ||
-        before.name !== after.name ||
-        before.stackStart !== after.stackStart ||
-        before.invocation !== after.invocation
-      )
-        return true;
-    } else {
-      const parent = previous.members.get(before.ppid);
-      if (
-        previous.readers.has(pid) ||
-        (parent && runsScript(parent)) ||
-        before.name === 'claude' ||
-        before.name === 'codex'
-      )
-        return true;
-      if (
-        added.length &&
-        !added.some((row) => row.ppid === before.ppid && row.name === before.name)
-      )
-        return true;
-    }
+    if (
+      !after ||
+      before.started !== after.started ||
+      before.name !== after.name ||
+      before.stackStart !== after.stackStart ||
+      before.invocation !== after.invocation
+    )
+      return true;
   }
   return false;
 }

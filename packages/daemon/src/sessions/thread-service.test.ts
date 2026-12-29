@@ -1224,7 +1224,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([['term-A', 'Private text']]);
   });
 
-  it.each(['a watcher', 'a second agent', 'a helper that exits'])(
+  it.each(['a watcher', 'a second agent', 'a helper that exits', 'an unknown child that exits'])(
     'keeps the original custom client with %s',
     async (change) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
@@ -1239,15 +1239,16 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const wrapper = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'python3' };
       const client = { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'aider' };
       const watcher = { ...client, pid: 22, name: 'tail' };
-      const helper = { ...client, pid: 23, ppid: 21, name: 'node' };
-      const stays = change === 'a helper that exits';
+      const accepts = change === 'a helper that exits';
+      const child = { ...client, pid: 23, ppid: 21, name: accepts ? 'rg' : 'node' };
+      const sameClient = accepts || change === 'an unknown child that exits';
       const group = change === 'a watcher' ? [shell, wrapper, watcher] : [shell, wrapper];
-      readProcesses.mockResolvedValueOnce([...group, client, ...(stays ? [helper] : [])]);
+      readProcesses.mockResolvedValueOnce([...group, client, ...(sameClient ? [child] : [])]);
       await sessionService.refreshAutoFixTargets(['A']);
       const next = { ...client, pid: 24, name: change === 'a second agent' ? 'codex' : 'cat' };
-      readProcesses.mockResolvedValue([...group, stays ? client : next]);
-      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(stays);
-      expect(host.written).toEqual(stays ? [['term-A', 'Private text']] : []);
+      readProcesses.mockResolvedValue([...group, sameClient ? client : next]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(accepts);
+      expect(host.written).toEqual(accepts ? [['term-A', 'Private text']] : []);
     },
   );
 
@@ -1265,6 +1266,43 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         .mockResolvedValue([rows[0]!, rows[1]!, { ...rows[2]!, pid: 22 }]);
       expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
       expect(host.written).toEqual([['term-A', 'Private text']]);
+    },
+  );
+
+  it.each([
+    ['Unix', 'text', 'aider'],
+    ['Unix', 'Enter', 'node'],
+    ['Git Bash', 'text', 'node'],
+    ['Git Bash', 'Enter', 'aider'],
+    ['Git Bash', 'after exit', 'node'],
+  ])(
+    'keeps the original child of a native launcher without stdin details on %s (%s, %s)',
+    async (shell, step, client) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', client);
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      try {
+        if (shell === 'Git Bash') {
+          const stateFile = join(dir, 'terminal.state');
+          writeFileSync(stateFile, 'agent');
+          Object.assign(sessionService.launchOf('A')!, { stateFile });
+          vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        }
+        const rows = await readProcesses();
+        const next = rows.slice(0, 2);
+        if (step !== 'after exit') next.push({ ...rows[2]!, pid: 22 });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(next);
+        if (step !== 'Enter') await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(host.written).toEqual(step === 'Enter' ? [['term-A', 'Private text']] : []);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
   );
 
@@ -1357,9 +1395,18 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it.each(['direct', 'alias', 'wrapped', 'immediate restart'])(
-    'keeps the custom client available across a helper restart (%s)',
-    async (kind) => {
+  it.each([
+    ['direct', 'rg'],
+    ['alias', 'rg'],
+    ['wrapped', 'rg'],
+    ['immediate restart', 'rg'],
+    ['direct', 'node'],
+    ['alias', 'node'],
+    ['wrapped', 'node'],
+    ['immediate restart', 'node'],
+  ])(
+    'keeps the custom client available only across a known helper restart (%s, %s)',
+    async (kind, name) => {
       const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
         [{ id: 'A' }],
         [],
@@ -1374,13 +1421,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         rows.pop();
         rows[1]!.name = 'aider';
       }
-      const helper = { pid: 22, ppid: rows.at(-1)!.pid, pgid: 20, tpgid: 20, name: 'node' };
-      readProcesses.mockResolvedValueOnce([...rows, helper]).mockResolvedValue(rows);
+      const child = { pid: 22, ppid: rows.at(-1)!.pid, pgid: 20, tpgid: 20, name };
+      readProcesses.mockResolvedValue(rows);
+      await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValueOnce([...rows, child]);
       await sessionService.refreshAutoFixTargets(['A']);
       if (kind !== 'immediate restart') await sessionService.refreshAutoFixTargets(['A']);
-      readProcesses.mockResolvedValue([...rows, { ...helper, pid: 23 }]);
-      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
-      expect(host.written).toEqual([['term-A', 'Next task']]);
+      readProcesses.mockResolvedValue([...rows, { ...child, pid: 23 }]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(name === 'rg');
+      expect(host.written).toEqual(name === 'rg' ? [['term-A', 'Next task']] : []);
     },
   );
 
@@ -1618,6 +1667,55 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       }
       expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(accepts);
       expect(host.written).toEqual(accepts ? [['term-A', 'Private text']] : []);
+    },
+  );
+
+  it
+    .skipIf(process.platform !== 'linux')
+    .each(['same client', 'replacement', 'message', 'disconnected helper'])(
+    'checks the input of a custom child before Enter (%s)',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'node');
+      const rows = await readProcesses();
+      const disconnected = kind === 'disconnected helper';
+      const program = 'process.stdin.resume(); setInterval(() => {}, 1000); console.log("ready")';
+      const children = [0, 1].map(() =>
+        spawn(process.execPath, ['-e', program], {
+          stdio: [disconnected ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+        }),
+      );
+      try {
+        await Promise.all(children.map((child) => once(child.stdout!, 'data')));
+        const job = (index: number) => {
+          const pid = children[index]!.pid!;
+          return [rows[0]!, rows[1]!, { ...rows[2]!, pid, started: linuxProcess(pid)!.started }];
+        };
+        const same = kind === 'same client';
+        readProcesses.mockResolvedValueOnce(job(0)).mockResolvedValue(job(same ? 0 : 1));
+        const sent =
+          kind === 'message'
+            ? sessionService.deliverToAgent('A', 'Private text', {
+                label: { from: 'sessionhub', purpose: 'test' },
+              })
+            : sessionService.sendPrompt('A', 'Private text', true);
+        expect(await sent).toBe(same || disconnected);
+        expect(host.written.map(([, data]) => data)).toEqual(
+          same || disconnected ? ['Private text', '\r'] : ['Private text'],
+        );
+      } finally {
+        await Promise.all(
+          children.map(async (child) => {
+            child.kill();
+            await once(child, 'exit');
+          }),
+        );
+      }
     },
   );
 
