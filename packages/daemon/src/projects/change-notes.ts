@@ -135,6 +135,7 @@ export class ChangeNotes {
       const sameNote = () =>
         projects.projectOf(sessionId) === projectId && projects.peekNote(sessionId) === note;
       let delivery: ReturnType<ProjectService['claimNote']> = null;
+      let pending = false;
       const current = () => !this.stopped && !!delivery?.current();
       const take = () => {
         if (delivery) return current();
@@ -147,6 +148,9 @@ export class ChangeNotes {
       void sessions
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
+          onUnconfirmed: () => {
+            pending = true;
+          },
           projectNote: () =>
             projectId
               ? { projectId, ...(delivery?.changeId && { changeId: delivery.changeId }) }
@@ -162,7 +166,7 @@ export class ChangeNotes {
           if ((delivery && (sent || !current())) || !sameNote()) this.schedule();
           if (!delivery) return;
           this.unsubmitted.delete(delivery.retry);
-          if (!sent && !this.stopped) delivery.retry();
+          if (!sent && !pending && !this.stopped) delivery.retry();
         })
         .finally(() => {
           this.sending.delete(sessionId);

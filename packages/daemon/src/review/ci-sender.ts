@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { fitsGeminiMessage } from '../agents/gemini-queue.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import {
@@ -15,7 +14,12 @@ import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
-import type { DueCiResult, PullRequestNews, ReviewService } from './review-service.ts';
+import {
+  sameNews,
+  type DueCiResult,
+  type PullRequestNews,
+  type ReviewService,
+} from './review-service.ts';
 import {
   awaitingAgent,
   expectsResults,
@@ -56,6 +60,8 @@ const newsText: Record<PullRequestNews['event'], string> = {
 const isEnd = (event: PullRequestNews['event']) => event === 'merged' || event === 'closed';
 
 const labelOf = (ref: PullRequestRef) => `${ref.owner}/${ref.repo} #${ref.number}`;
+const newsLine = ({ ref, event }: PullRequestNews) =>
+  `[sessionhub] ${labelOf(ref)} ${newsText[event]}.`;
 
 /** A due result whose block, with its saved logs, waits for a hook of the working agent. */
 interface ReadyResult {
@@ -100,10 +106,23 @@ export class CiSender {
   private readonly sending = new Set<string>();
   private readonly queued = new Set<string>();
   /** The keys of the pull requests whose news is on its way to the agent. */
-  private readonly telling = new Set<string>();
+  private readonly telling = new Map<string, string>();
 
   constructor(options: CiSenderOptions) {
     this.options = options;
+    // Older daemons saved only the lines of a group. A fresh poll could replace an approval with the same wording.
+    let saved: PullRequestNews[] | undefined;
+    options.sessions.geminiMessages.restoreNews(NEWS_PURPOSE, (sessionId, text) => {
+      saved ??= options.reviews.pullRequestNews('acknowledge');
+      const lines = new Set<string>();
+      for (const line of text.split('\n')) {
+        if (!line.startsWith('[sessionhub] ')) break;
+        lines.add(line.toLowerCase());
+      }
+      return saved.filter(
+        (entry) => entry.sessionId === sessionId && lines.has(newsLine(entry).toLowerCase()),
+      );
+    });
   }
 
   /** Starts to watch the changes of the daemon. */
@@ -235,17 +254,27 @@ export class CiSender {
 
   /** Tells the owning agents that their pull requests merged, closed or got an approval. */
   private async sendNews(): Promise<void> {
-    const { store, reviews, sessions, notifier } = this.options;
+    const { store, reviews, sessions } = this.options;
     const due = reviews.pullRequestNews().filter((entry) => {
       const delivery = this.newsDelivery(entry);
       if (delivery === 'drop') reviews.markTold(entry);
-      return delivery === 'send' && !this.telling.has(entry.key);
+      const owner = this.telling.get(entry.key);
+      // Adding the PR in another session only wakes the new owner's queue.
+      if (owner && owner !== entry.sessionId) sessions.geminiMessages.wake(owner);
+      return delivery === 'send' && !owner;
     });
     if (due.length === 0) return;
     await sessions.refreshAgents();
-    for (const [sessionId, all] of Map.groupBy(due, (entry) => entry.sessionId)) {
+    // Gemini receipts must still match when other PRs refresh in a different order.
+    const groups = Map.groupBy(due, (entry) =>
+      sessions.gemini.ownsSession(entry.sessionId)
+        ? (sessions.geminiMessages.newsGroup(entry) ?? entry.key)
+        : entry.sessionId,
+    );
+    for (const all of groups.values()) {
+      const { sessionId } = all[0]!;
       if (!sessions.takesMessage(sessionId, NEWS_PURPOSE)) continue;
-      const lines = all.map(({ ref, event }) => `[sessionhub] ${labelOf(ref)} ${newsText[event]}.`);
+      const lines = all.map(newsLine);
       const next =
         'If you waited for this, go on with the work. If you still wait for other work, such as the merge of another pull request, end the turn with end_turn, waiting_for "external", again.';
       const message = () =>
@@ -262,28 +291,20 @@ export class CiSender {
         return (
           all.every(
             (entry) =>
-              this.newsDelivery(entry) === 'send' &&
-              current.some((now) => isDeepStrictEqual(now, entry)),
+              this.newsDelivery(entry) === 'send' && current.some((now) => sameNews(now, entry)),
           ) && message() === text
         );
       };
       if (!ready()) continue;
-      for (const { key } of all) this.telling.add(key);
+      for (const { key } of all) this.telling.set(key, sessionId);
       sessions
         .deliverToAgent(sessionId, text, {
           label: { from: 'sessionhub', purpose: NEWS_PURPOSE },
-          expireOnRestart: true,
+          prNews: all,
           ready,
           canSubmit: ready,
           onSubmitted: () => {
-            for (const entry of all) {
-              reviews.markTold(entry);
-              store.addActivity(
-                sessionId,
-                `Told the agent: #${entry.ref.number} ${newsText[entry.event]}`,
-              );
-            }
-            overviewChanged(notifier, store, sessionId);
+            for (const entry of all) this.confirmNews(entry);
           },
         })
         .then((sent) => {
@@ -295,6 +316,18 @@ export class CiSender {
           process.stderr.write(`cannot record the news of a pull request: ${error.message}\n`);
         });
     }
+  }
+
+  confirmNews(entry: PullRequestNews): void {
+    const { reviews, store, notifier } = this.options;
+    const current = reviews.currentNews(entry);
+    if (!current) return;
+    reviews.markTold(current);
+    store.addActivity(
+      entry.sessionId,
+      `Told the agent: #${entry.ref.number} ${newsText[entry.event]}`,
+    );
+    overviewChanged(notifier, store, entry.sessionId);
   }
 
   /** Gives the next tool or stop hook the ready results and marks them sent. */

@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon } from '@sessionhub/protocol/node';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
 import { waitTimeout } from '../../../../test/timeouts.ts';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
@@ -3018,6 +3018,52 @@ it('starts working immediately after a canceled permission wait', async () => {
   await a.status('a', { agent_state: 'working' });
   expect(a.session().state).toBe('working');
 });
+
+it.each(['late receipt', 'manual retry'])(
+  'keeps one project notice across Stop and Reopen until a %s',
+  async (recovery) => {
+    const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+    onTestFinished(() => support.mockRestore());
+    const a = await start();
+    const file = join(home, 'a.jsonl');
+    writeFileSync(file, '{}\n');
+    await a.status('a');
+    await hook('a', 'SessionStart');
+    const project = await rpc.request('projects.create', { name: 'Export', fromSessionId: a.id });
+    const { gemini, geminiMessages: queue } = daemon.sessions;
+    const send = vi.spyOn(gemini, 'deliver').mockResolvedValueOnce(false).mockResolvedValue(true);
+    daemon.projects.changePlan({
+      projectId: project.id,
+      changes: [{ kind: 'add', title: 'Export CSV', after: null, sessionId: null }],
+    });
+    await waitFor(() => queue.pending(a.id)?.state === 'uncertain');
+    const [{ id, text }] = send.mock.calls[0]!;
+    await daemon.sessions.stop(a.id);
+    expect(a.session().state).toBe('ended');
+    await daemon.sessions.reopen(a.id);
+    const resumed = await waitForLaunch(a.id);
+    await resumed.status('a');
+    await hook('a', 'SessionStart');
+    await queue.settle();
+    expect(daemon.projects.peekNote(a.id)).toBeNull();
+    expect(queue.pending(a.id)).toMatchObject({ id, count: 1, state: 'uncertain' });
+    if (recovery === 'late receipt') {
+      writeGeminiTurns(file, [
+        {
+          type: 'USER_INPUT',
+          source: 'USER_EXPLICIT',
+          content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+        },
+      ]);
+      await resumed.status('a');
+    } else queue.retry(a.id, id);
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    expect(send.mock.calls.map(([delivery]) => delivery.id)).toEqual(
+      recovery === 'late receipt' ? [id] : [id, id],
+    );
+  },
+);
 
 it('keeps project tools and artifacts with their original Gemini caller', async () => {
   const a = await start(),

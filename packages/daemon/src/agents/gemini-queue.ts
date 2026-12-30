@@ -1,8 +1,9 @@
 import { statSync } from 'node:fs';
 import { readRegularFile, type FileIdentity } from '../fs/regular-file.ts';
 import { randomUUID } from 'node:crypto';
-import { aborted } from 'node:util';
+import { aborted, isDeepStrictEqual } from 'node:util';
 import { RpcError, type Overview } from '@sessionhub/protocol';
+import { sameNews, type PullRequestNews } from '../review/review-service.ts';
 import type { SendOptions } from '../sessions/session-service.ts';
 import type { PendingComment, Store } from '../store/store.ts';
 import { entryRevision } from '../review/waiting.ts';
@@ -22,6 +23,7 @@ interface Message {
   manualFix?: { id: number; body: string };
   expireOnRestart?: boolean | undefined;
   ciResult?: SendOptions['ciResult'];
+  prNews?: SendOptions['prNews'];
   projectNote?: ReturnType<NonNullable<SendOptions['projectNote']>>;
   autoFix?: Array<{ id: number; pending: PendingComment; head: string | null | undefined }>;
   comment?: {
@@ -77,6 +79,11 @@ function transcriptIdentity(path: string) {
 type Retry = { id: string; transcript: FileIdentity };
 type Listener = { sessionId: string; options: SendOptions; resolve: (sent: boolean) => void };
 
+export interface GeminiNews {
+  current(entry: PullRequestNews): PullRequestNews | undefined;
+  confirm(entry: PullRequestNews): void;
+}
+
 /** Pending messages belong to the original conversation, including across a daemon restart. */
 export class GeminiQueue {
   private readonly store: Store;
@@ -87,6 +94,7 @@ export class GeminiQueue {
   private readonly canRetryFeedback:
     ((sessionId: string, requests: PendingComment[]) => boolean | 'wait') | undefined;
   private readonly hasReadItem: ((key: string) => boolean) | undefined;
+  private readonly news: GeminiNews | undefined;
   private readonly questionAnswered: (() => void) | undefined;
   private readonly commentAccepted: ((sessionId: string) => void) | undefined;
   private readonly submit: typeof sendToGemini;
@@ -109,6 +117,7 @@ export class GeminiQueue {
     hasReadItem?: (key: string) => boolean,
     questionAnswered?: () => void,
     commentAccepted?: (sessionId: string) => void,
+    news?: GeminiNews,
   ) {
     this.store = store;
     this.binding = binding;
@@ -118,6 +127,7 @@ export class GeminiQueue {
     this.confirmComment = confirmComment;
     this.canRetryFeedback = canRetryFeedback;
     this.hasReadItem = hasReadItem;
+    this.news = news;
     this.questionAnswered = questionAnswered;
     this.commentAccepted = commentAccepted;
   }
@@ -209,6 +219,38 @@ export class GeminiQueue {
     return this.read(sessionId).find((m) => m.ciResult && m.attempted)?.ciResult;
   }
 
+  restoreNews(purpose: string, identify: (sessionId: string, text: string) => PullRequestNews[]) {
+    for (const { id } of this.store.listSessions()) {
+      const queue = this.read(id);
+      let changed = false;
+      const current = queue.filter((message) => {
+        if (
+          !message.expireOnRestart ||
+          message.prNews ||
+          message.label.from !== 'sessionhub' ||
+          message.label.purpose !== purpose
+        )
+          return true;
+        changed = true;
+        if (!message.attempted) return false;
+        message.prNews = identify(id, message.texts[0]!);
+        delete message.expireOnRestart;
+        return message.prNews.length > 0;
+      });
+      if (changed) this.write(id, current);
+    }
+  }
+
+  newsGroup(entry: PullRequestNews) {
+    const conversation = this.store.getSession(entry.sessionId)?.agentSessionId;
+    return this.read(entry.sessionId).find(
+      (message) =>
+        message.attempted &&
+        message.conversationId === conversation &&
+        message.prNews?.some((old) => sameNews(old, entry)),
+    )?.id;
+  }
+
   private expired(message: Message) {
     const listener = this.listeners.get(message.id);
     if (listener) return !!listener.options.signal?.aborted;
@@ -246,6 +288,8 @@ export class GeminiQueue {
 
   private read(sessionId: string): Message[] {
     const queue: Message[] = JSON.parse(this.store.value('gemini-messages:' + sessionId) ?? '[]');
+    for (const message of queue)
+      if (message.prNews && !Array.isArray(message.prNews)) message.prNews = [message.prNews];
     const waiting = (m: Message) =>
       this.needsProducer(m) || this.awaitingRefresh(m)
         ? 2
@@ -310,27 +354,39 @@ export class GeminiQueue {
     const session = this.store.getSession(sessionId)!;
     const guarded = !!(options.ready || options.canSubmit || signal || options.beforeSubmit);
     let queue = this.recoverManualFixes(sessionId);
-    const { label, questionId } = options;
+    const { label, questionId, prNews } = options;
     if (questionId && queue.some((m) => m.questionId === questionId)) return null;
+    const includes = (old: PullRequestNews) => prNews?.some((now) => sameNews(old, now));
     // A restarted producer must supply fresh checks. Its new notification supersedes stale work.
     const orphan = (m: Message) =>
       guarded &&
       !(m.attempted && options.beforeSubmit) &&
       this.needsProducer(m) &&
       (!m.ciResult || m.ciResult.key === options.ciResult?.key) &&
+      (!m.prNews || m.prNews.some(includes)) &&
       m.label.purpose === label.purpose &&
       m.label.from === label.from;
+    const sameUpdate = (m: Message) => {
+      if (prNews) return !!m.prNews;
+      if (options.ciResult) return isDeepStrictEqual(m.ciResult, options.ciResult);
+      return isDeepStrictEqual(m.texts, texts);
+    };
     let message = queue.find(
       (m) =>
         label.from === 'sessionhub' &&
         orphan(m) &&
         m.conversationId === session.agentSessionId &&
-        (options.ciResult
-          ? m.ciResult?.version === options.ciResult.version &&
-            m.ciResult.foundAt === options.ciResult.foundAt
-          : m.texts.length === texts.length && m.texts.every((t, i) => t === texts[i])),
+        sameUpdate(m),
     );
-    if (message && options.ciResult) message.texts = texts;
+    if (message?.prNews && prNews) {
+      // One PR can be waiting for its first refresh while another in the same prompt is ready.
+      if (message.prNews.some((old) => !includes(old) && this.news?.current(old))) {
+        this.wake(sessionId);
+        return null;
+      }
+      message.prNews = prNews;
+    }
+    if (message && (options.ciResult || prNews)) message.texts = texts;
     if (!message) {
       queue = queue.filter((m) => !orphan(m));
       message = {
@@ -341,6 +397,7 @@ export class GeminiQueue {
         questionId,
         expireOnRestart: options.expireOnRestart,
         ciResult: options.ciResult,
+        prNews,
         conversationId: session.agentSessionId,
         attempted: false,
       };
@@ -547,14 +604,26 @@ export class GeminiQueue {
   private async drain(sessionId: string, runSignal: AbortSignal, retry?: Retry) {
     while (!runSignal.aborted) {
       const queue = this.recoverManualFixes(sessionId);
+      let changed = false;
       const current = queue.filter((entry) => {
         if (!entry.attempted && this.missingChecks(entry)) return false;
-        const { id, ciResult } = entry;
+        const { id, ciResult, prNews } = entry;
+        const news = this.news;
+        if (prNews && news) {
+          const valid = prNews.filter((entry) => news.current(entry));
+          if (valid.length !== prNews.length) {
+            this.listeners.get(id)?.resolve(false);
+            this.listeners.delete(id);
+            if (!valid.length) return false;
+            entry.prNews = valid;
+            changed = true;
+          }
+        }
         if (!ciResult || this.listeners.has(id)) return true;
         const result = this.store.ciResult(ciResult.key);
         return result?.status === 'due' && result.foundAt === ciResult.foundAt;
       });
-      if (current.length !== queue.length) {
+      if (changed || current.length !== queue.length) {
         this.write(sessionId, current);
         continue;
       }
@@ -575,7 +644,7 @@ export class GeminiQueue {
       const comment = message.comment;
       const local = message.local;
       const feedback = message.autoFix;
-      if (this.needsProducer(message)) return;
+      if (this.needsProducer(message) && !(message.prNews && this.news)) return;
       const pending = () =>
         message.comment &&
         JSON.stringify(this.store.pendingComment(message.comment.id)) ===
@@ -691,6 +760,13 @@ export class GeminiQueue {
           if (attempted) throw error;
           ready = false;
         }
+        if (!ready && attempted && message.prNews) {
+          // A temporary refusal of Retry cannot rule out a receipt for the first attempt.
+          this.listeners.delete(id);
+          listener?.resolve(false);
+          retry = undefined;
+          continue;
+        }
         if (ready) {
           sent = await this.submit({
             id,
@@ -737,6 +813,8 @@ export class GeminiQueue {
             const { key, ref } = comment.discussion;
             if (this.canRetryComment(sessionId, comment))
               this.store.setDiscussionWait(key, ref, sessionId);
+          } else if (!listener && message.prNews) {
+            for (const entry of message.prNews) this.news?.confirm(entry);
           } else options?.onSubmitted?.();
         } else if (local && !listener && this.store.getThread(local.id)?.sessionId === sessionId) {
           this.store.keepUnsentComment(local.id, local.body);
@@ -787,8 +865,10 @@ export class GeminiQueue {
   /** Once the sender stops, release waiting callers without confirming delivery. */
   finishSession(sessionId: string) {
     const queue = this.read(sessionId);
-    for (const { id } of queue) {
-      this.listeners.get(id)?.resolve(false);
+    for (const { id, attempted } of queue) {
+      const listener = this.listeners.get(id);
+      if (attempted) listener?.options.onUnconfirmed?.();
+      listener?.resolve(false);
       this.listeners.delete(id);
     }
     this.recoverManualFixes(sessionId, queue);

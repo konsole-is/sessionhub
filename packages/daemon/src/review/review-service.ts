@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { takesInput, withOpenQuestion } from './takes-input.ts';
 import type {
   Config,
@@ -118,14 +120,33 @@ export interface PullRequestNews {
   ref: PullRequestRef;
   /** 'partly approved' means that the review still needs something else. */
   event: 'merged' | 'closed' | 'approved' | 'partly approved';
+  version: string | null;
+  newApprovalIds?: string[];
   /** What the session knows once it hears this, null for the end of the pull request. */
   told: ToldReview | null;
 }
+
+export function sameNews(a: PullRequestNews, b: PullRequestNews): boolean {
+  return (
+    a.key === b.key &&
+    a.sessionId === b.sessionId &&
+    a.event === b.event &&
+    a.version === b.version &&
+    a.told?.approved === b.told?.approved &&
+    isDeepStrictEqual(a.newApprovalIds, b.newApprovalIds)
+  );
+}
+
+const newsVersionKey = (key: string) => 'pr-news-version:' + key;
+const approvalVersionsKey = (key: string) => 'pr-approval-versions:' + key;
 
 const reviewOf = (detail: PullRequestDetail): ToldReview => ({
   approvalIds: detail.approvalIds ?? [],
   approved: detail.reviewDecision === 'approved',
 });
+
+const hasCompleteApproval = ({ reviewDecision, approvalIds }: PullRequestDetail) =>
+  reviewDecision === 'approved' || (reviewDecision === null && !!approvalIds?.length);
 
 /** A CI result that waits to be sent to the session that owns its pull request. */
 export interface DueCiResult {
@@ -320,6 +341,11 @@ export class ReviewService {
       const { members, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
         this.hosts.parseItemUrl(url),
       );
+      for (const key of rows.keys()) {
+        if (keep.has(key)) continue;
+        this.store.setValue(newsVersionKey(key), null);
+        this.store.setValue(approvalVersionsKey(key), null);
+      }
       this.store.keepHostItems(keep);
       for (const id of this.uncertain.keys()) {
         if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
@@ -359,7 +385,7 @@ export class ReviewService {
             continue;
           }
           try {
-            if (await this.keepRead(host, member, rows.get(member.key), read, start, fetches))
+            if (await this.keepRead(host, member, read, start, fetches))
               for (const id of member.sessions.keys()) touched.add(id);
           } catch (error) {
             if (rows.get(member.key)?.error !== (error as Error).message)
@@ -427,13 +453,13 @@ export class ReviewService {
   private async keepRead(
     host: CodeHost,
     member: ItemMember,
-    previous: HostItemRecord | undefined,
     read: ItemRead | undefined,
     start: ReadStart,
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
     // Reads can overlap, and one that started earlier can end later.
     if (start.order < (this.readThisRun.get(member.key)?.order ?? 0)) return false;
+    const previous = this.store.hostItems().get(member.key);
     if (read === 'missing') {
       this.readThisRun.set(member.key, { order: start.order });
       this.store.setHostItemMissing(member.key, Date.now());
@@ -798,6 +824,10 @@ export class ReviewService {
     return ended;
   }
 
+  private approvalVersions(key: string) {
+    return new Map<string, string>(JSON.parse(this.store.value(approvalVersionsKey(key)) ?? '[]'));
+  }
+
   /**
    * Keeps what the owning session knows of a pull request in step with the read `detail`.
    * On the first read, only a merge or closure can be news.
@@ -820,6 +850,24 @@ export class ReviewService {
     }
     if (isFinal(detail)) return;
     const now = reviewOf(detail);
+    // A closure or approval can return with the same commit and review IDs before Gemini reconnects.
+    if (
+      before?.state === 'closed' ||
+      (before?.reviewDecision === 'approved' && !now.approved) ||
+      (before && hasCompleteApproval(before) && !hasCompleteApproval(detail))
+    )
+      this.store.setValue(newsVersionKey(member.key), randomUUID());
+    const previousIds = before?.approvalIds ?? [];
+    if (!isDeepStrictEqual(previousIds, now.approvalIds)) {
+      const versions = this.approvalVersions(member.key);
+      for (const id of versions.keys()) if (!now.approvalIds.includes(id)) versions.delete(id);
+      for (const id of now.approvalIds)
+        if (!previousIds.includes(id)) versions.set(id, randomUUID());
+      this.store.setValue(
+        approvalVersionsKey(member.key),
+        versions.size ? JSON.stringify([...versions]) : null,
+      );
+    }
     this.store.setToldReview(member.key, {
       approvalIds: told.approvalIds.filter((id) => now.approvalIds.includes(id)),
       approved: told.approved && now.approved,
@@ -828,9 +876,10 @@ export class ReviewService {
 
   /**
    * The end or the approvals of each pull request that its owning session was not told of, as
-   * the last read gives them. An entry stays until `markTold`, also after a restart.
+   * the last read gives them. An entry stays until `markTold`, also after a restart. Only
+   * `acknowledge` can return news for a pull request the host reports as missing.
    */
-  pullRequestNews(): PullRequestNews[] {
+  pullRequestNews(phase: 'send' | 'acknowledge' = 'send'): PullRequestNews[] {
     const rows = this.store.hostItems();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
@@ -838,25 +887,44 @@ export class ReviewService {
     const news: PullRequestNews[] = [];
     for (const { key, ref, linkedOnly, ownerSessionId } of members.values()) {
       const row = rows.get(key);
-      if (linkedOnly || row?.kind !== 'pr' || !row.detail || row.missingAt !== null) continue;
+      if (linkedOnly || row?.kind !== 'pr' || !row.detail) continue;
+      if (phase === 'send' && row.missingAt !== null) continue;
       const known = this.store.toldReview(key);
       if (!known) continue;
       const detail = row.detail as PullRequestDetail;
-      const entry = { sessionId: ownerSessionId, key, ref };
+      const entry = {
+        sessionId: ownerSessionId,
+        key,
+        ref,
+        version: this.store.value(newsVersionKey(key)),
+      };
       if (isFinal(detail)) {
         const event = detail.state === 'merged' ? 'merged' : 'closed';
         news.push({ ...entry, event, told: null });
         continue;
       }
       // The review can have changed while the daemon was stopped.
-      if (!this.hasReadItem(key)) continue;
+      if (phase === 'send' && !this.hasReadItem(key)) continue;
       const told = reviewOf(detail);
-      const isNew = told.approvalIds.some((id) => !known.approvalIds.includes(id));
-      if (!isNew && (known.approved || !told.approved)) continue;
-      const complete = told.approved || detail.reviewDecision === null;
-      news.push({ ...entry, event: complete ? 'approved' : 'partly approved', told });
+      const newApprovalIds = told.approvalIds
+        .filter((id) => !known.approvalIds.includes(id))
+        .sort();
+      if (!newApprovalIds.length && (known.approved || !told.approved)) continue;
+      const versions = this.approvalVersions(key);
+      const newVersions = newApprovalIds.map((id) => versions.get(id)).filter(Boolean);
+      if (newVersions.length) entry.version = JSON.stringify([entry.version, ...newVersions]);
+      news.push({
+        ...entry,
+        event: hasCompleteApproval(detail) ? 'approved' : 'partly approved',
+        newApprovalIds,
+        told,
+      });
     }
     return news;
+  }
+
+  currentNews(entry: PullRequestNews): PullRequestNews | undefined {
+    return this.pullRequestNews('acknowledge').find((now) => sameNews(now, entry));
   }
 
   /**
@@ -882,6 +950,8 @@ export class ReviewService {
 
   markTold({ key, told }: PullRequestNews): void {
     this.store.setToldReview(key, told);
+    this.store.setValue(approvalVersionsKey(key), null);
+    if (!told) this.store.setValue(newsVersionKey(key), null);
   }
 
   /**
@@ -1460,14 +1530,7 @@ export class ReviewService {
     try {
       const start = this.startRead();
       const reads = await host.fetchItems([member.ref]);
-      await this.keepRead(
-        host,
-        member,
-        this.store.hostItems().get(member.key),
-        reads.get(member.key),
-        start,
-        new Map(),
-      );
+      await this.keepRead(host, member, reads.get(member.key), start, new Map());
     } catch (error) {
       // The write worked; the next poll brings the new state.
       process.stderr.write(
