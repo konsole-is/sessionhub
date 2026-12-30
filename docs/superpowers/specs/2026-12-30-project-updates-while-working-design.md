@@ -12,6 +12,8 @@ Three facts from the project "Sessionhub Projects" on 2026-12-30 show the gap:
 - #637 added waits between steps. The Design section "After one person" still describes them as later work, and no section holds the new rules.
 - #628, #630 and #637 changed the projects design document on `main`. The project still shares the version from before them.
 
+A proposal also has to reach the owner, and the owner has to be able to accept it. On the same day the app refused the owner's Accept on decision 002, and the Decisions tab did not show that two decisions waited.
+
 The project skill tells an agent what to do at the start of a step. It has no text for a change during the work or for the end. The Done check does not look at the project.
 
 ## Goals
@@ -20,6 +22,7 @@ The project skill tells an agent what to do at the start of a step. It has no te
 - A session with work under way learns about a proposal that affects it before the owner decides.
 - A session cannot say Done until it accounts for the design that its steps implement.
 - Claude, Codex and Gemini get the same behavior.
+- The owner sees which decisions wait, and can accept each one until its own content is out of date.
 
 ## Non-goals
 
@@ -81,6 +84,32 @@ Today a proposal sends no note, and only the owner gets an alert. For each saved
 - If the owner accepts, the session gets the change note that exists today, and an early note that still waits is dropped.
 - If the owner rejects, each session that received the early note gets one line: the proposal is rejected and the current design stays.
 
+## Accepting a proposal
+
+When the owner accepts a decision, the daemon compares the affected sessions and their steps with those at the time of the proposal. Any difference refuses the Accept. For a decision that changes a section for the whole project, every session is affected. So one of these events is enough to block it:
+
+- a session joins the project
+- a finished session is archived
+- a session takes a free step
+
+A replay of the project log showed each of the three. The owner cannot repair it, because only the session that made the proposal can revise it.
+
+The list of affected sessions says who gets a note. It is not part of what the owner approves. From now on, the daemon works the list out again at the moment of the Accept, and sends the notes to the sessions that are affected then.
+
+An Accept is still refused when the content is out of date: a section, a step or a phase that the proposal edits, or a decision that it builds on. The refusal then helps the owner:
+
+- It names what changed by title, and never shows the id of a session.
+- The button "Ask for a new revision" sends the request to the session that made the proposal. If that session ended, the button opens it.
+
+## Showing what waits for the owner
+
+- The Decisions tab shows the number of decisions and corrections that wait for the owner. Without any, it shows no number.
+- In the list of the Decisions tab, each waiting decision has a tag. The tag is "New" until the owner opens that revision, and "To review" after that. It goes away when the owner decides.
+- A new revision is "New" again.
+- "Waiting for review" on the Overview shows the same tags.
+
+The bell and the dot on the project row are built in #628 and #630. This part adds to them and does not change them.
+
 ## The check at Done
 
 When a session that holds steps calls `end_turn` with "done", the daemon returns a list of what to account for:
@@ -107,8 +136,11 @@ The Done card shows these answers under "Project". A line whose proposal still w
 - Each trigger of the reminder, and each case in which it stays silent.
 - The early note: who gets it, that it wakes nobody, a new revision, acceptance and rejection.
 - The check: a session without steps, a missing item, a pending proposal, and one refusal that also names other open work.
+- Accept after a session joined, was archived or took a step. Each one works, and the notes go to the sessions that are affected now.
+- Accept after an edited section changed. It is refused, and names the section by its title.
+- The number on the tab and the tag of a decision: new, opened, revised and decided.
 - One end-to-end test with a scripted agent: a proposal reaches a second session, and Done passes only after `project_review`.
 
 ## Compatibility and documents
 
-An older app ignores the new part of the Done report. The projects design document says that a proposal or a rejection sends no note. The pull request for the early note changes that text, and the project gets the new version.
+The fix of Accept needs no new data, so it also unblocks proposals that wait already. An older app ignores the new part of the Done report. The projects design document says that a proposal or a rejection sends no note. The pull request for the early note changes that text, and the project gets the new version.
