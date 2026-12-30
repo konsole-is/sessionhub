@@ -3485,14 +3485,14 @@ export class SessionService {
   private recordGeminiClients(sessionId: string, rows: ProcessRow[], processes: number[]) {
     const job = this.remainingPrograms.get(sessionId)?.job;
     const clients = new Map<number, string | undefined>();
+    const probes = new Set(processes.filter(isGeminiCheck));
     let active = false;
     for (const pid of processes) {
       const started = rows.find((row) => row.pid === pid)?.started;
-      const probe = isGeminiCheck(pid);
-      // A version probe can exit before Windows returns its command line.
+      // A client or version probe can exit while Windows reads any of the command lines.
       if (job && (!started || !job.includes(pid, started))) continue;
       clients.set(pid, started);
-      if (!probe) active = true;
+      if (!probes.has(pid)) active = true;
     }
     if (clients.size) this.noteGeminiJob(sessionId);
     if (active) this.store.setValue(geminiKey(sessionId), 'active');

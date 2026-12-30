@@ -177,20 +177,23 @@ export class ProcessFamily {
       if (row.pid === launcher || row.pid === interactive) continue;
       const member = row.started ? job.membership(row.pid, row.started) : null;
       if (member === false) continue;
-      if (unverifiedParent) {
+      // The system list includes inaccessible branches. A readable environment warrants a retry.
+      if (
+        unverifiedParent &&
+        (row.started || byPid.get(row.ppid)?.started || windowsProcessEnvironment(row.pid))
+      ) {
         if (member === null || this.sameWindowsTerminal(shell, row) !== false)
           failedRechecks.add(row.ppid);
         continue;
       }
-      if (!row.started) continue;
       const terminal = member && terminalMarker(row.pid);
-      if (terminal === marker) {
-        if (job.includes(row.pid, row.started) && job.includes(interactive, shell.started))
-          roots.add(row);
-        else failedRechecks.add(row.pid);
-      } else if (!terminal) {
+      if (row.started && terminal) {
+        if (!job.includes(row.pid, row.started) || !job.includes(interactive, shell.started))
+          failedRechecks.add(row.pid);
+        else if (terminal === marker) roots.add(row);
+      } else {
         for (const child of children.get(row.pid) ?? []) {
-          if (child.started && BigInt(child.started) < BigInt(row.started)) continue;
+          if (row.started && child.started && BigInt(child.started) < BigInt(row.started)) continue;
           pending.push({ row: child, unverifiedParent: member === null });
         }
         children.delete(row.pid);

@@ -704,6 +704,24 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['Gemini replay on retry with an unresolved shell', []],
     ['Gemini replay without a Bash child', []],
     ['Gemini replay outside the foreground Codex job', []],
+    ['detached Node without time before paste', []],
+    ['detached Node without time after paste', ['Feedback']],
+    ['detached Node without time with only Codex left', ['Feedback', '\r']],
+    ['detached Node without time with foreign Codex', ['Feedback', '\r']],
+    ['detached Node without time with Codex outside the job', ['Feedback', '\r']],
+    ['detached Node without time with an unreadable helper', []],
+    ['detached Node with a replaced foreign marker before paste', []],
+    ['detached Node with a replaced foreign marker after paste', ['Feedback']],
+    ['detached Node with a replaced foreign marker with only Codex left', ['Feedback', '\r']],
+    ['detached Node with a stable foreign marker', ['Feedback', '\r']],
+    ['Gemini replay with two live clients', ['Feedback\r']],
+    ['Gemini replay when the first of two clients exits', []],
+    ['Gemini replay of Enter when the first of two clients exits', []],
+    ['first of two clients exits during Stop', []],
+    ['detached Node without time with unknown child membership', []],
+    ['detached Node without time with missing child time', []],
+    ['detached Node without time with missing child time after paste', ['Feedback']],
+    ['detached Node without time with missing child time and no marker', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -728,6 +746,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       let exited = false;
       let liveBashStart = '11';
       const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
+        if (pid === 22 && scenario.includes('first of two clients exits')) {
+          if (scenario.endsWith('during Stop') || readProcesses.mock.calls.length > 1)
+            exited = true;
+          return 'agy --version';
+        }
         if (pid === 21) {
           if (
             scenario.startsWith('buffered paste when Codex exits') &&
@@ -753,6 +776,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 23 && scenario.startsWith('detached Node')) return null;
+          if (pid === 21 && scenario.endsWith('missing child time and no marker'))
+            return ['PATH=C:\\tools'];
+          if (
+            pid === 20 &&
+            scenario.includes('foreign marker') &&
+            scenario.startsWith('detached Node')
+          )
+            return ['SESSIONHUB_TERMINAL=b'];
           if (pid === 21 && scenario.endsWith('with unmarked Codex')) return [];
           if (pid === 21 && scenario.endsWith('with foreign Codex'))
             return ['SESSIONHUB_TERMINAL=b'];
@@ -833,11 +865,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const membership = (pid: number) => {
-          if (scenario.startsWith('wrapper lost before lookup')) {
-            if (pid === 20 || pid === 18) return null;
-            if (pid === 21 && scenario.includes('unknown child membership')) return null;
-            if (pid === 21 && scenario.endsWith('outside the job')) return false;
-          }
+          if (scenario.startsWith('wrapper lost before lookup') && (pid === 20 || pid === 18))
+            return null;
+          if (pid === 21 && scenario.includes('unknown child membership')) return null;
+          if (pid === 21 && scenario.endsWith('Codex outside the job')) return false;
           if (pid === 24 && scenario.endsWith('a lost wrapper')) return null;
           if (pid === 21 && (exited || scenario.startsWith('unverified probe'))) return null;
           if (pid === 21 && scenario === 'detached replacement in another job') return false;
@@ -867,7 +898,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               if (scenario.endsWith('Codex exiting after the snapshot')) return false;
               if (scenario.endsWith('during the Codex check')) liveBashStart = '30';
             }
-            if (pid === 20 && scenario.startsWith('detached wrapper exits'))
+            if (
+              pid === 20 &&
+              (scenario.startsWith('detached wrapper exits') ||
+                scenario.includes('replaced foreign marker'))
+            )
               return !environment.mock.calls.some(([id]) => id === pid);
             if (pid === node.pid && scenario === 'stale Bash snapshot during the child check')
               liveBashStart = '30';
@@ -902,6 +937,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return [client];
         };
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (
+            scenario.includes('first of two clients exits') ||
+            scenario.endsWith('two live clients')
+          )
+            return [...shells, { ...node, ppid: 11 }, row(21, 20, 'agy'), row(22, 20, 'agy')];
           if (scenario === 'Gemini replay without a Bash child')
             return [...shells, row(21, 10, 'agy')];
           if (scenario === 'Gemini replay outside the foreground Codex job')
@@ -964,12 +1004,22 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           }
           if (
             scenario.startsWith('detached wrapper exits') ||
+            scenario.startsWith('detached Node') ||
             scenario.startsWith('wrapper lost before lookup')
           ) {
             const sibling = row(30, 11, 'node');
             if (scenario.endsWith('after paste') && !host.written.length)
               return [...shells, sibling];
             const client = row(21, 20, 'codex');
+            if (scenario.endsWith('an unreadable helper') && scenario.startsWith('detached Node')) {
+              return [
+                ...shells,
+                sibling,
+                { ...node, started: undefined },
+                { ...row(23, 20, 'git'), started: undefined },
+                row(25, 23, 'codex'),
+              ];
+            }
             if (scenario.endsWith('with older Codex')) client.started = '19';
             if (scenario.endsWith('another lost wrapper')) {
               const parents = initial ? [row(18, 1, 'sh'), { ...node, ppid: 18 }] : [];
@@ -984,9 +1034,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             }
             if (!initial && scenario.endsWith('is replaced')) client.started = '31';
             const missing = scenario.includes('missing child time');
+            const wrapper = scenario.startsWith('detached Node without time')
+              ? { ...node, started: undefined }
+              : node;
             const rows = [
               ...shells,
-              ...(initial ? [node] : []),
+              ...(initial || scenario.endsWith('stable foreign marker') ? [wrapper] : []),
               missing ? { ...client, started: undefined } : client,
             ];
             initial = false;
@@ -1266,6 +1319,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           sessionService.ownerTypes('term-A', scenario.includes('of Enter') ? '\r' : 'Feedback\r');
           await sessionService['waitForGeminiScans']('A');
           expect(host.written.map(([, data]) => data)).toEqual(keys);
+          if (scenario.includes('first of two clients exits')) expect(exited).toBe(true);
           if (
             scenario.endsWith('loses membership on second snapshot') ||
             scenario.includes('on retry')
@@ -1282,7 +1336,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             confirmed || scenario.includes('outside the job'),
           );
           expect(store.value('gemini-conversation:A')).toBe(confirmed ? 'active' : null);
-          if (!scenario.startsWith('probe exits'))
+          if (scenario.includes('first of two clients exits')) expect(exited).toBe(true);
+          else if (!scenario.startsWith('probe exits'))
             expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
           return;
         }
@@ -1310,8 +1365,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
         if (scenario.includes('during profile check')) expect(command).toHaveBeenCalledWith(21);
-        if (scenario.startsWith('wrapper lost before lookup')) {
+        if (
+          scenario.startsWith('wrapper lost before lookup') ||
+          scenario.startsWith('detached Node')
+        ) {
           const independent =
+            scenario.endsWith('stable foreign marker') ||
             scenario.endsWith('with foreign Codex') ||
             scenario.endsWith('outside the job') ||
             scenario.endsWith('with older Codex');
