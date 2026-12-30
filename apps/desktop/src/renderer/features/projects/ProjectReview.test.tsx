@@ -1,4 +1,4 @@
-import type { ContextType } from 'react';
+import type { ComponentProps, ContextType } from 'react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -98,7 +98,11 @@ const pending: ProjectDecision = {
   comments: [{ ...author, id: 'c1', text: 'Is this reversible?', revision: 1 }],
 };
 
-function show(handlers: Parameters<typeof installBridge>[0] = {}, decision = pending) {
+function show(
+  handlers: Parameters<typeof installBridge>[0] = {},
+  decision = pending,
+  props: Partial<ComponentProps<typeof ProjectView>> = {},
+) {
   const view = projectView({
     steps: [step],
     sessionIds: ['writer'],
@@ -111,6 +115,7 @@ function show(handlers: Parameters<typeof installBridge>[0] = {}, decision = pen
       projectId="p1"
       sessions={[session({ id: 'writer', title: 'Guide writer', projectId: 'p1' })]}
       onOpenSession={onOpenSession}
+      {...props}
     />,
   );
   return { ...bridge, onOpenSession, client, unmount, user: userEvent.setup(), view };
@@ -1070,6 +1075,19 @@ describe('Project review', () => {
       unmount();
       show({}, { ...pending, revision: 2, history: [pending] });
       expect((await waiting()).getByText('New')).toBeVisible();
+    });
+
+    it('stays new while the revision of an alert is not there yet', async () => {
+      const onShow = vi.fn(() => () => {});
+      const target = { item: { kind: 'decision' as const, decisionId: '003', revision: 2 } };
+      const { client, view } = show({}, pending, { target, onShow });
+      expect(await screen.findByText(/Revision unavailable/)).toBeVisible();
+      await waitFor(() => expect(onShow).toHaveBeenCalledOnce());
+      expect(row()).toHaveTextContent('New');
+      view.design!.decisions = [{ ...pending, revision: 2, history: [pending] }];
+      act(() => invalidateTopic(client, 'projects'));
+      await waitFor(() => expect(row()).toHaveTextContent('To review'));
+      expect(onShow).toHaveBeenCalledOnce();
     });
 
     it('moves between the tabs with the arrow keys', async () => {

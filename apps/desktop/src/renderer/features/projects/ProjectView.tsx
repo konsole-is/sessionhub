@@ -241,8 +241,6 @@ export function ProjectView({
             revision: shownRevision.revision,
           };
     if (!place) return;
-    if (place.kind === 'decision')
-      markOpened(place.decisionId, place.revision, view?.design?.decisions ?? []);
     onHeld.current = onShow?.(place) ?? null;
     reportHeld();
   });
@@ -257,6 +255,28 @@ export function ProjectView({
     };
   }, [reading, tab, shownRevision?.id, shownRevision?.revision, opened]);
   useEffect(() => reportHeld(), [view, error]);
+  // A clicked alert can name a revision that the app did not load yet.
+  const readRevision =
+    shownRevision &&
+    view &&
+    !error &&
+    !reading &&
+    holdsItem(view, {
+      kind: 'decision',
+      decisionId: shownRevision.id,
+      revision: shownRevision.revision,
+    })
+      ? shownRevision
+      : null;
+  const keepOpened = useEffectEvent(() => {
+    if (!readRevision || (target && target !== opened)) return;
+    markOpened(readRevision.id, readRevision.revision, view?.design?.decisions ?? []);
+  });
+  useEffect(() => {
+    // Back restores the tab after the first render, whose decision the owner never sees.
+    const timer = setTimeout(() => keepOpened());
+    return () => clearTimeout(timer);
+  }, [readRevision?.id, readRevision?.revision, opened]);
   if (error) return <p className={styles.failed}>{error.message}</p>;
   if (!view) return null;
   const { project, steps, repositories, pending } = view;
