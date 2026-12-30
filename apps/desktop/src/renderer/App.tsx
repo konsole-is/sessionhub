@@ -139,8 +139,13 @@ export function App({
     [starts.list, sessions],
   );
   const grouped = useMemo(() => {
-    const groups = groupSessions(sessions, projects);
-    const pending = shownStarts.filter((start) => start.review && start.error === null);
+    const running = shownStarts.filter((start) => start.error === null);
+    // The daemon can list a session before it answers the request. Its start row stands for it.
+    const groups = groupSessions(
+      sessions.filter(({ startId }) => !startId || !running.some(({ key }) => key === startId)),
+      projects,
+    );
+    const pending = running.filter((start) => start.review);
     if (!pending.length) return groups;
     const reviews = groups.reviews.filter(
       (session) =>

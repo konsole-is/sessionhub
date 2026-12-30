@@ -2,7 +2,11 @@ import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { macProcessIds, macProcessInfo } from '@sessionhub/protocol/node';
-import { windowsProcesses, windowsProcessStart } from '@sessionhub/protocol/windows';
+import {
+  windowsProcesses,
+  windowsProcessesWithStartTimes,
+  type WindowsProcess,
+} from '@sessionhub/protocol/windows';
 
 /**
  * One process: its id, its parent, its process group, the foreground group of its
@@ -46,11 +50,12 @@ function runsShellBelowAgent(rows: ProcessRow[], shellPid: number): boolean {
   return false;
 }
 
-/** Live agy process IDs in the terminal job, or null when the job cannot be identified. */
+/** Live agy IDs or null for an unknown job. Records Windows clients that need a second scan. */
 export function antigravityProcesses(
   rows: ProcessRow[],
   shellPid: number,
   platform: NodeJS.Platform = process.platform,
+  incomplete?: Map<number, ProcessRow>,
 ): number[] | null {
   const shell = rows.find((row) => row.pid === shellPid);
   if (!shell) return null;
@@ -60,14 +65,26 @@ export function antigravityProcesses(
     if (!rows.some((row) => row.pgid === shell.tpgid && !row.zombie)) return null;
     return agents.filter((row) => row.pgid === shell.tpgid).map((row) => row.pid);
   }
-  const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
-  const belowShell = ({ ppid }: ProcessRow) => {
-    const seen = new Set<number>();
-    while (ppid && !seen.has(ppid)) {
-      if (ppid === shellPid) return true;
-      seen.add(ppid);
-      ppid = parents.get(ppid) ?? 0;
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const belowShell = (agent: ProcessRow) => {
+    const seen = new Set([agent.pid]);
+    let child = agent;
+    let started = child.started;
+    let missingTime = !started;
+    while (child.ppid && !seen.has(child.ppid)) {
+      const parent = byPid.get(child.ppid);
+      if (!parent) break;
+      if (started && parent.started && BigInt(started) < BigInt(parent.started)) break;
+      started = parent.started ?? started;
+      missingTime ||= !parent.started;
+      seen.add(parent.pid);
+      if (parent.pid === shellPid) {
+        if (missingTime) incomplete?.set(agent.pid, agent);
+        return true;
+      }
+      child = parent;
     }
+    incomplete?.set(agent.pid, agent);
     return false;
   };
   return agents.filter(belowShell).map((row) => row.pid);
@@ -102,11 +119,14 @@ export function runsBackgroundCommands(
 }
 
 /**
- * The processes on this machine, or an empty list if unreadable. Pass forInput
- * for a live macOS snapshot and Windows creation times before typing.
+ * Local processes or an empty list on failure. Input uses live macOS data and Windows start times.
+ * On Windows the callback runs while a process with no readable start time is pinned.
  */
-export async function readProcesses(forInput = false): Promise<ProcessRow[]> {
-  if (process.platform === 'win32') return processesFromWindows(forInput);
+export async function readProcesses(
+  forInput = false,
+  checkPinned?: (row: WindowsProcess) => void,
+): Promise<ProcessRow[]> {
+  if (process.platform === 'win32') return processesFromWindows(forInput, checkPinned);
   if (forInput && process.platform === 'darwin') {
     return macProcessIds().flatMap((pid) => {
       const info = macProcessInfo(pid);
@@ -116,12 +136,13 @@ export async function readProcesses(forInput = false): Promise<ProcessRow[]> {
   return process.platform === 'linux' ? processesFromProc() : processesFromPs();
 }
 
-function processesFromWindows(forInput: boolean): ProcessRow[] {
+function processesFromWindows(
+  forInput: boolean,
+  checkPinned?: (row: WindowsProcess) => void,
+): ProcessRow[] {
   try {
-    return windowsProcesses().map((row) => {
-      const started = forInput && windowsProcessStart(row.pid);
-      return { ...row, pgid: 0, tpgid: 0, ...(started && { started }) };
-    });
+    const rows = forInput ? windowsProcessesWithStartTimes(checkPinned) : windowsProcesses();
+    return rows.map((row) => ({ ...row, pgid: 0, tpgid: 0 }));
   } catch {
     return [];
   }

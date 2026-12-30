@@ -1,6 +1,9 @@
 import xterm from '@xterm/headless';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as windows from '@sessionhub/protocol/windows';
+import type * as SessionPrograms from './session-programs.ts';
 import { currentStart } from './session-programs.ts';
+import * as shellState from './shell-state.ts';
 
 interface FakePty {
   input?: string;
@@ -48,6 +51,52 @@ const { TerminalReplays } = await import('./terminal-replays.ts');
 
 describe('TerminalHost', () => {
   afterEach(() => void vi.restoreAllMocks());
+
+  it('keeps the interactive Bash identity from startup until the terminal exits', async () => {
+    const { ProcessFamily } =
+      await vi.importActual<typeof SessionPrograms>('./session-programs.ts');
+    const family = new ProcessFamily();
+    family.job = {
+      add: () => true,
+      includes: () => true,
+      membership: () => true,
+      counts: () => null,
+      remain: () => true,
+      close: vi.fn(),
+    };
+    const shell = { pid: 107, started: '11' };
+    vi.spyOn(family, 'attachWindowsShell').mockReturnValueOnce(false).mockReturnValue(shell);
+    vi.spyOn(shellState, 'allowShellStartup').mockImplementation((_file, _mark, attach) =>
+      attach(shell.pid),
+    );
+    vi.spyOn(shellState, 'removeShellState').mockImplementation(() => {});
+    vi.spyOn(windows, 'windowsTerminalPrograms').mockReturnValue(null);
+    const platform = process.platform;
+    vi.useFakeTimers();
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const host = new TerminalHost();
+      host.spawn({
+        id: 'shell',
+        shell: 'bash',
+        args: [],
+        cwd: '/',
+        env: {},
+        family,
+        stateFile: 'state',
+      });
+      vi.advanceTimersByTime(25);
+      expect(host.windowsShell('shell')).toBeUndefined();
+      vi.advanceTimersByTime(25);
+      expect(host.interactivePid('shell')).toBe(shell.pid);
+      expect(host.windowsShell('shell')).toEqual(shell);
+      ptys.at(-1)!.exit(0);
+      expect(host.windowsShell('shell')).toBeUndefined();
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.useRealTimers();
+    }
+  });
 
   it('opens at the prompt and lets two panes read earlier rows independently', async () => {
     const host = new TerminalHost();

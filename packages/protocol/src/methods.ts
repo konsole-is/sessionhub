@@ -145,6 +145,8 @@ export interface CreateSessionParams {
   stepIds?: string[];
   /** Starts on `stepIds` also when one of them waits. The first prompt tells the agent. */
   ignoreWaits?: boolean;
+  /** An id that the caller chooses for this request, which `Session.startId` gives back. */
+  startId?: string;
 }
 
 export interface CreateThreadParams {

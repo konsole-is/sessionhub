@@ -103,6 +103,14 @@ function owner(pid: number): string | undefined {
   }
 }
 
+function terminalMarker(pid: number) {
+  return windowsProcessEnvironment(pid)?.find((v) => /^SESSIONHUB_TERMINAL=.+/.test(v));
+}
+
+export function isCodexOrClaude({ name }: Pick<ProcessRow, 'name'>) {
+  return /^(claude|codex)$/i.test(name ?? '');
+}
+
 export class ProcessFamily {
   readonly known = new Map<number, string>();
   readonly closedShells = new Map<number, string>();
@@ -133,49 +141,161 @@ export class ProcessFamily {
     this.job?.close();
   }
 
-  /** Links clients whose Git Bash wrapper exited to their own terminal for input and stop checks. */
-  windowsTerminalRows(rows: ProcessRow[], launcher: number, interactive: number) {
+  /** Start before listing processes. Recheck the counts before writing, even with the full list. */
+  windowsInputScan(launcher: number) {
+    const job = this.job;
+    if (!job) return;
+    const before = job.counts();
+    const unchanged = () => {
+      if (!before?.active || job !== this.job) return false;
+      // A replacement can keep the active count unchanged, but increases the lifetime total.
+      const after = job.counts();
+      return after?.active === before.active && after.total === before.total;
+    };
+    const filter = (rows: ProcessRow[]) => {
+      if (!before?.active) return rows;
+      const children = Map.groupBy(rows, (row) => row.ppid);
+      const branches = (roots: number[]) => {
+        const tree = new Set(roots);
+        for (const pid of tree) {
+          for (const child of children.get(pid) ?? []) tree.add(child.pid);
+        }
+        return tree;
+      };
+      const attached = branches([launcher]);
+      const verified = new Set<number>();
+      for (const { pid, started } of rows) {
+        if (attached.has(pid) && started && job.includes(pid, started)) verified.add(pid);
+      }
+      // Git Bash can leave a shell and its client in the job after their parent exits.
+      if (verified.size < before.active) {
+        for (const { pid, started } of rows) {
+          if (attached.has(pid) || !started || !job.includes(pid, started)) continue;
+          verified.add(pid);
+          if (verified.size === before.active) break;
+        }
+      }
+      if (verified.size !== before.active || !unchanged()) return rows;
+      const keep = branches([launcher, ...verified]);
+      return rows.filter((row) => keep.has(row.pid));
+    };
+    return { filter, unchanged };
+  }
+
+  /** The Windows job covers all terminals. Null if either terminal cannot be verified. */
+  sameWindowsTerminal(shell: ProcessRow | undefined, client: ProcessRow) {
+    const job = this.job;
+    if (!job || !shell) return null;
+    const live = (row: ProcessRow) => !!row.started && job.includes(row.pid, row.started);
+    if (!live(shell) || !live(client)) return null;
+    const marker = terminalMarker(shell.pid);
+    const other = terminalMarker(client.pid);
+    if (!marker || !other || !live(shell) || !live(client)) return null;
+    return marker === other;
+  }
+
+  /** Links detached clients to their terminal. Retry before input for uncertain clients or wrappers. */
+  windowsTerminalRows(
+    rows: ProcessRow[],
+    launcher: number,
+    interactive: number,
+    checks: {
+      failedRechecks: Set<number>;
+      incomplete: Map<number, ProcessRow>;
+      foreground: (rows: ProcessRow[]) => ReadonlyMap<number, ProcessRow>;
+    },
+  ) {
+    const { failedRechecks, incomplete } = checks;
     const job = this.job;
     if (!job) return rows;
     const shell = rows.find((row) => row.pid === interactive);
     if (!shell?.started || !job.includes(interactive, shell.started)) return rows;
-    const terminalOf = (pid: number) =>
-      windowsProcessEnvironment(pid)?.find((v) => v.startsWith('SESSIONHUB_TERMINAL='));
-    const marker = terminalOf(interactive);
-    if (!marker) return rows;
+    const marker = terminalMarker(interactive);
     const byPid = new Map(rows.map((row) => [row.pid, row]));
     const children = Map.groupBy(rows, (row) => row.ppid);
+    // A live wrapper can still point to a reused ID further up the client's parent chain.
+    const uncertainAncestry = (client: ProcessRow) => {
+      const seen = new Set<number>();
+      let row: ProcessRow | undefined = client;
+      while (row) {
+        if (!row.started || seen.has(row.pid)) return true;
+        if (row.pid === interactive || row.pid === launcher) break;
+        seen.add(row.pid);
+        row = byPid.get(row.ppid);
+      }
+      return false;
+    };
     const detached = rows.filter((row) => {
       const parent = byPid.get(row.ppid);
-      return (
-        !parent || (parent.started && row.started && BigInt(parent.started) > BigInt(row.started))
-      );
+      if (!parent || (isCodexOrClaude(row) && uncertainAncestry(row))) return true;
+      return parent.started && row.started && BigInt(parent.started) > BigInt(row.started);
     });
     const roots = new Set<ProcessRow>();
-    while (detached.length) {
-      const row = detached.pop()!;
-      if (row.pid === launcher || row.pid === interactive || !row.started) continue;
-      if (!job.includes(row.pid, row.started)) continue;
-      const terminal = terminalOf(row.pid);
-      if (terminal === marker) roots.add(row);
-      else if (!terminal) {
-        detached.push(...(children.get(row.pid) ?? []));
-        children.delete(row.pid);
+    const localClients = new Set<ProcessRow>();
+    const pending = detached.map((row) => ({ row, unverifiedParent: false }));
+    while (pending.length) {
+      const { row, unverifiedParent } = pending.pop()!;
+      if (row.pid === launcher || row.pid === interactive) continue;
+      const member = row.started ? job.membership(row.pid, row.started) : null;
+      if (member === false) continue;
+      // The system list includes inaccessible services as well as agents.
+      if (
+        unverifiedParent &&
+        (row.started ||
+          byPid.get(row.ppid)?.started ||
+          isCodexOrClaude(row) ||
+          /^agy$/i.test(row.name ?? '') ||
+          windowsProcessEnvironment(row.pid))
+      ) {
+        if (member === null || this.sameWindowsTerminal(shell, row) !== false)
+          failedRechecks.add(row.ppid);
+        continue;
       }
+      if (member && row.started) {
+        const terminal = terminalMarker(row.pid);
+        if (!job.includes(row.pid, row.started) || !job.includes(interactive, shell.started)) {
+          failedRechecks.add(row.pid);
+          continue;
+        }
+        if (!marker) {
+          incomplete.set(row.pid, row);
+          continue;
+        }
+        if (terminal) {
+          if (terminal === marker) {
+            if (isCodexOrClaude(row)) localClients.add(row);
+            else roots.add(row);
+          }
+          continue;
+        }
+      }
+      const reader = isCodexOrClaude(row) || (member && /^node(?:js)?$/i.test(row.name ?? ''));
+      if (reader && (!row.started || BigInt(row.started) >= BigInt(shell.started)))
+        incomplete.set(row.pid, row);
+      for (const child of children.get(row.pid) ?? []) {
+        if (row.started && child.started && BigInt(child.started) < BigInt(row.started)) continue;
+        pending.push({ row: child, unverifiedParent: member === null });
+      }
+      children.delete(row.pid);
     }
-    return rows.map((row) => (roots.has(row) ? { ...row, ppid: interactive } : row));
+    const linked = rows.map((row) => (roots.has(row) ? { ...row, ppid: interactive } : row));
+    if (!localClients.size) return linked;
+    const visible = checks.foreground(linked);
+    return linked.map((row) =>
+      localClients.has(row) && !visible.has(row.pid) ? { ...row, ppid: interactive } : row,
+    );
   }
 
-  /** True when the Bash reading the startup file has joined this session's job. */
-  attachWindowsShell(pid: number, variable: string): boolean {
+  /** Identity of the Bash reading the startup file, or false until it joins the job. */
+  attachWindowsShell(pid: number, variable: string): Shell | false {
     if (!this.job) return false;
-    let attached = false;
+    let attached: Shell | false = false;
     // Git's bin/bash.exe launches usr/bin/bash.exe. Adding only the launcher is too late.
     for (const row of windowsProcesses()) {
       if (row.pid !== pid && !/^bash$/i.test(row.name)) continue;
       const started = windowsProcessStart(row.pid);
       if (!started || !windowsProcessEnvironment(row.pid)?.includes(variable)) continue;
-      if (this.job.add(row.pid, started) && row.pid === pid) attached = true;
+      if (this.job.add(row.pid, started) && row.pid === pid) attached = { pid, started };
     }
     return attached;
   }
