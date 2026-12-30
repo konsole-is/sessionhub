@@ -110,7 +110,12 @@ export const Speech: Story = { args: { initialSection: 'speech' } };
 export const SpeechModelOnDisk: Story = {
   args: { initialSection: 'speech' },
   parameters: {
-    bridge: daemon({ speechModels: [{ id: 'moonshine-base', bytes: 245_000_000 }] }),
+    bridge: daemon({
+      speechModels: [
+        { id: 'moonshine-base', bytes: 245_000_000 },
+        { id: 'parakeet-ultra', bytes: 671_607_441 },
+      ],
+    }),
   },
 };
 

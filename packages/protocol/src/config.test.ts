@@ -164,10 +164,8 @@ describe('configSchema speech', () => {
     expect(configSchema.parse({}).speech).toEqual({ model: 'moonshine-base' });
   });
 
-  it('keeps the Parakeet model', () => {
-    expect(configSchema.parse({ speech: { model: 'parakeet-tdt-0.6b' } }).speech.model).toBe(
-      'parakeet-tdt-0.6b',
-    );
+  it.each(['parakeet-tdt-0.6b', 'parakeet-ultra'])('keeps the model %s', (model) => {
+    expect(configSchema.parse({ speech: { model } }).speech.model).toBe(model);
   });
 
   it('refuses a speech model that it does not know', () => {

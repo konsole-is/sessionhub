@@ -44,6 +44,10 @@ const PARAKEET = [
   'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
   '84b478d541cdbf0c296a7ab5f1e20a6f8f998114',
 ] as const;
+const PARAKEET_ULTRA = [
+  'sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8',
+  '4b0343cafa24552cee726dedd0c36d7aaf97d87d',
+] as const;
 
 const files: Record<SpeechModelId, ModelFile[]> = {
   'moonshine-base': [
@@ -102,6 +106,32 @@ const files: Record<SpeechModelId, ModelFile[]> = {
       'tokens.txt',
       'ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d',
       9384,
+    ),
+  ],
+  'parakeet-ultra': [
+    huggingFace(
+      ...PARAKEET_ULTRA,
+      'encoder.int8.onnx',
+      '11c856ea0e80397aeff33bdb14ff80e7adf67d331da1797626a9c57b16aa1250',
+      653312951,
+    ),
+    huggingFace(
+      ...PARAKEET_ULTRA,
+      'decoder.int8.onnx',
+      '1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922',
+      11845274,
+    ),
+    huggingFace(
+      ...PARAKEET_ULTRA,
+      'joiner.int8.onnx',
+      '8a71aaccfdba3d451775507a889afd2257d2e754463fd81095a8c8f290f924c2',
+      6355277,
+    ),
+    huggingFace(
+      ...PARAKEET_ULTRA,
+      'tokens.txt',
+      'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d',
+      93939,
     ),
   ],
 };

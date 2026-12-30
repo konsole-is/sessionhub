@@ -20,12 +20,15 @@ const setup = async (models: SpeechModelInfo[] = []) => {
 };
 
 describe('SpeechSection', () => {
-  it('saves the model that the owner picks', async () => {
+  it.each([
+    [/Parakeet TDT 0.6B/, 'parakeet-tdt-0.6b'],
+    [/Parakeet Ultra/, 'parakeet-ultra'],
+  ])('saves the model %s that the owner picks', async (name, model) => {
     const { user, saveConfig } = await setup();
     const choice = screen.getByRole('radiogroup', { name: 'Speech model' });
     expect(within(choice).getByRole('radio', { name: /Moonshine base/ })).toBeChecked();
-    await user.click(within(choice).getByRole('radio', { name: /Parakeet TDT 0.6B/ }));
-    expect(saveConfig.mock.calls.at(-1)![0].speech).toEqual({ model: 'parakeet-tdt-0.6b' });
+    await user.click(within(choice).getByRole('radio', { name }));
+    expect(saveConfig.mock.calls.at(-1)![0].speech).toEqual({ model });
   });
 
   it('lists each downloaded model with its size in MB', async () => {

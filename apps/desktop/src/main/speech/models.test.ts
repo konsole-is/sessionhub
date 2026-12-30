@@ -48,16 +48,19 @@ describe('recognizerConfig', () => {
     expect(config.modelConfig.tokens).toBe(join('/m', 'tokens.txt'));
   });
 
-  it('loads Parakeet as a NeMo transducer', () => {
-    const config = recognizerConfig('/m', 'parakeet-tdt-0.6b');
-    expect(config.modelConfig.modelType).toBe('nemo_transducer');
-    expect(config.modelConfig.transducer).toEqual({
-      encoder: join('/m', 'encoder.int8.onnx'),
-      decoder: join('/m', 'decoder.int8.onnx'),
-      joiner: join('/m', 'joiner.int8.onnx'),
-    });
-    expect(config.modelConfig.tokens).toBe(join('/m', 'tokens.txt'));
-  });
+  it.each(['parakeet-tdt-0.6b', 'parakeet-ultra'] as const)(
+    'loads %s as a NeMo transducer',
+    (id) => {
+      const config = recognizerConfig('/m', id);
+      expect(config.modelConfig.modelType).toBe('nemo_transducer');
+      expect(config.modelConfig.transducer).toEqual({
+        encoder: join('/m', 'encoder.int8.onnx'),
+        decoder: join('/m', 'decoder.int8.onnx'),
+        joiner: join('/m', 'joiner.int8.onnx'),
+      });
+      expect(config.modelConfig.tokens).toBe(join('/m', 'tokens.txt'));
+    },
+  );
 
   it.each(speechModelIds)('decodes %s at 16 kHz with two threads', (model) => {
     const config = recognizerConfig('/m', model);

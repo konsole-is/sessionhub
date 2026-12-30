@@ -14,6 +14,7 @@ import styles from './Settings.module.css';
 const modelNames: Record<SpeechModelId, string> = {
   'moonshine-base': 'Moonshine base',
   'parakeet-tdt-0.6b': 'Parakeet TDT 0.6B',
+  'parakeet-ultra': 'Parakeet Ultra',
 };
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
@@ -51,6 +52,10 @@ export function SpeechSection({
           {
             value: 'parakeet-tdt-0.6b',
             label: 'Parakeet TDT 0.6B: more accurate, more CPU, about 660 MB',
+          },
+          {
+            value: 'parakeet-ultra',
+            label: 'Parakeet Ultra: the most accurate, more CPU, about 670 MB',
           },
         ]}
         error={error}

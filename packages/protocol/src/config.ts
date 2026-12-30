@@ -216,7 +216,7 @@ const reviewsSchema = z
   }));
 
 /** The speech to text models that the app can download, by setting value. */
-export const speechModelIds = ['moonshine-base', 'parakeet-tdt-0.6b'] as const;
+export const speechModelIds = ['moonshine-base', 'parakeet-tdt-0.6b', 'parakeet-ultra'] as const;
 export type SpeechModelId = (typeof speechModelIds)[number];
 
 /** The polling of one code host. */
