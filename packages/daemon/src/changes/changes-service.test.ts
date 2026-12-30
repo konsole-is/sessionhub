@@ -1003,22 +1003,27 @@ describe('loading a Changes list before opening a file', manyGitCommands, () => 
     const kind = async () =>
       (await changes.view(session, 'details')).workspaces[0]!.changes[0]!.kind;
     const limit = new AbortController();
+    const stopped = vi.spyOn(processes, 'stopTree');
+    if (exits) stopped.mockImplementation(() => {});
+    let killed = false;
     const spawnTree = processes.spawnTree;
     const spawned = vi
       .spyOn(processes, 'spawnTree')
       .mockImplementation((command, args, options) => {
         if (!args.includes('merge-file')) return spawnTree(command, args, options);
-        // After this call returns, git.ts listens to the signal.
-        queueMicrotask(() => limit.abort());
-        return exits
+        const child = exits
           ? spawnTree(process.execPath, ['-e', 'process.exit(1)'], options)
           : spawnTree(command, args, options);
+        // After this call returns, git.ts listens to the signal.
+        queueMicrotask(() => {
+          limit.abort();
+          killed = stopped.mock.calls.some(([stoppedChild]) => stoppedChild === child);
+        });
+        return child;
       });
-    const stopped = vi.spyOn(processes, 'stopTree');
-    if (exits) stopped.mockImplementation(() => {});
     try {
       await expect(withGitSignal(limit.signal, kind)).rejects.toThrow();
-      expect(limit.signal.aborted).toBe(true);
+      expect(killed).toBe(true);
     } finally {
       spawned.mockRestore();
       stopped.mockRestore();
