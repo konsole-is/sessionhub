@@ -196,6 +196,46 @@ describe('an update for the author', () => {
     expect(request).toHaveBeenCalledWith('reviews.discardUpdate', { sessionId: 's1' });
   });
 
+  it('keeps what the owner typed and chose when another draft replaces the one in the field', async () => {
+    const first = draft({ decisions: 'Mine.' });
+    const { user, change, request } = await show(withUpdate({ draft: first }));
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(button('Edit first'));
+    const field = () => screen.findByRole('textbox', { name: 'Update for dana' });
+    await user.type(await field(), ' Please.');
+    // Such as a request from another window.
+    await change(withUpdate({ draft: { ...first, state: 'asked', at: 8 } }));
+    expect(await screen.findByText(/Claude writes an update/)).toBeVisible();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    await change(withUpdate({ draft: { ...first, at: 9, body: 'The queue has no test.' } }));
+    expect(await field()).toHaveValue(`${first.body} Please.`);
+    expect(screen.getByText('The queue has no test.')).toBeVisible();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    await user.click(button('Post on GitHub'));
+    expect(request).toHaveBeenCalledWith('reviews.postUpdate', {
+      sessionId: 's1',
+      draft: 9,
+      body: `${first.body} Please.`,
+      decisions: false,
+    });
+  });
+
+  it('keeps what the owner typed when the new draft has no text', async () => {
+    const { user, change, request } = await show(withUpdate({ draft: draft() }));
+    await user.click(button('Edit first'));
+    const field = screen.getByRole('textbox', { name: 'Update for dana' });
+    await user.type(field, ' Please.');
+    await change(withUpdate({ draft: draft({ at: 8, body: '' }) }));
+    expect(await screen.findByText(/The text was removed while you edited it/)).toBeVisible();
+    await user.click(button('Post on GitHub'));
+    expect(request).toHaveBeenCalledWith('reviews.postUpdate', {
+      sessionId: 's1',
+      draft: 8,
+      body: `${draft().body} Please.`,
+      decisions: false,
+    });
+  });
+
   it('says that nothing is left, and has nothing to post', async () => {
     const { user, request } = await show(withUpdate({ draft: draft({ body: '' }) }));
     expect(screen.getByText('Nothing waits for dana.')).toBeVisible();

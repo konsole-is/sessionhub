@@ -29,7 +29,10 @@ function useAskUpdate() {
   return { ask, busy: action.busy, error: action.error };
 }
 
-/** The draft of an update. It goes out only when the owner posts it. */
+/**
+ * The draft of an update. It goes out only when the owner posts it. While the agent writes another
+ * one, it is hidden and keeps what the owner typed and chose.
+ */
 function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; last: ReactNode }) {
   const { view } = useReviewState();
   const { author } = view.pullRequest;
@@ -37,8 +40,10 @@ function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; l
   const action = useAction();
   const again = useAskUpdate();
   const [isOpen, setIsOpen] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
   // Another draft can replace the one in the field, and have no text.
-  const editing = isOpen && !!draft.body;
+  const editing = isOpen && (!!draft.body || isDirty);
+  const hasText = !!draft.body || editing;
   const [decisions, setDecisions] = useState(true);
   const line = draft.decisions?.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replaceAll('`', '');
   const canPost = !!(draft.body || line);
@@ -47,7 +52,7 @@ function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; l
       sessionId,
       draft: draft.at,
       body,
-      decisions: !!line && (decisions || !draft.body),
+      decisions: !!line && (decisions || !hasText),
     });
   const run = (block: Element, send: () => Promise<unknown>) => {
     if (action.busy) return;
@@ -57,7 +62,12 @@ function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; l
   const discard = () => request('reviews.discardUpdate', { sessionId });
   const title = `Update for ${author}, not sent`;
   return (
-    <section className={`${styles.block} ${styles.update}`} aria-label={title} data-part>
+    <section
+      className={`${styles.block} ${styles.update}`}
+      aria-label={title}
+      hidden={draft.state !== 'ready'}
+      data-part
+    >
       <h4>{title}</h4>
       {last}
       {draft.outdated && (
@@ -70,7 +80,7 @@ function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; l
           )}
         </p>
       )}
-      {!draft.body ? (
+      {!hasText ? (
         <p>Nothing waits for {author}.</p>
       ) : editing ? (
         <EditField
@@ -78,14 +88,15 @@ function UpdateDraft({ draft, canAsk, last }: { draft: Draft; canAsk: boolean; l
           value={draft.body}
           saveLabel="Post on GitHub"
           allowEmpty={!!line && decisions}
+          onDirty={setIsDirty}
           onSave={post}
           onClose={() => setIsOpen(false)}
         />
       ) : (
         <Markdown breaks text={draft.body} />
       )}
-      {!draft.body && line && <p>{line}</p>}
-      {draft.body && line && (
+      {!hasText && line && <p>{line}</p>}
+      {hasText && line && (
         <label className={styles.updateLine}>
           <input
             type="checkbox"
@@ -146,9 +157,8 @@ export function AuthorUpdate() {
   const last = !!times?.length && (
     <p className={styles.dim}>Last update: {when(Math.max(...times))}</p>
   );
-  if (draft?.state === 'ready') return <UpdateDraft draft={draft} canAsk={canAsk} last={last} />;
   if (!draft && !canAsk && !last) return null;
-  return (
+  const row = draft?.state !== 'ready' && (
     <div className={styles.updateRow}>
       {draft ? (
         <p className={styles.dim} role="status">
@@ -175,5 +185,11 @@ export function AuthorUpdate() {
       {last}
       <ErrorText error={error} />
     </div>
+  );
+  return (
+    <>
+      {draft && <UpdateDraft draft={draft} canAsk={canAsk} last={last} />}
+      {row}
+    </>
   );
 }
