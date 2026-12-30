@@ -16,6 +16,7 @@ import { claudeCommand, codexCommand, type Session } from '@sessionhub/protocol'
 import { request } from '../../api/bridge.ts';
 import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
+import { useReopen } from '../../api/useReopen.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
@@ -307,6 +308,7 @@ export function TerminalView({
   const terminals = listed ?? [];
   const config = useConfig().data;
   const action = useAction();
+  const reopening = useReopen(session.id);
   const retryWarning = useId();
   const reconnect = session.agent === 'gemini' && session.needsReopen && !!session.agentSessionId;
   const retryLabel = reconnect ? 'Reconnect' : 'Retry';
@@ -714,7 +716,8 @@ export function TerminalView({
                       {reconnect && <span>Disconnected from Antigravity.</span>}
                       <ErrorText
                         error={
-                          action.error ?? (reconnect ? null : 'Antigravity exited with an error.')
+                          reopening.error ??
+                          (reconnect ? null : 'Antigravity exited with an error.')
                         }
                       />
                       <span id={retryWarning}>
@@ -725,12 +728,10 @@ export function TerminalView({
                     <Button
                       size="sm"
                       aria-describedby={retryWarning}
-                      disabled={action.busy}
-                      onClick={() =>
-                        void action.run(() => request('sessions.reopen', { sessionId: session.id }))
-                      }
+                      disabled={reopening.busy}
+                      onClick={reopening.reopen}
                     >
-                      {retryLabel}
+                      {reopening.restartLabel ?? retryLabel}
                     </Button>
                   </div>
                 )}
@@ -777,14 +778,12 @@ export function TerminalView({
                   </p>
                   <Button
                     variant="primary"
-                    aria-disabled={action.busy}
-                    onClick={() =>
-                      void action.run(() => request('sessions.reopen', { sessionId: session.id }))
-                    }
+                    aria-disabled={reopening.busy}
+                    onClick={reopening.reopen}
                   >
-                    {reconnect ? 'Reconnect' : 'Reopen'}
+                    {reopening.restartLabel ?? (reconnect ? 'Reconnect' : 'Reopen')}
                   </Button>
-                  <ErrorText error={action.error} />
+                  <ErrorText error={reopening.error} />
                 </div>
               )}
             </>

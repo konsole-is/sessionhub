@@ -425,6 +425,40 @@ describe('TerminalView header', () => {
     expect(retry).toBeEnabled();
   });
 
+  it.each([true, false])(
+    'offers a server restart when a reconnect finds another version, with shell alive %s',
+    async (alive) => {
+      const codes = ['gemini_server_version', 'gemini_server_busy'];
+      const { request } = installBridge({
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => [terminal({ title: 'gemini', alive })],
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.resize': () => null,
+        'sessions.reopen': () => {
+          const code = codes.shift();
+          if (code) throw Object.assign(new Error(code), { code });
+          return session();
+        },
+      });
+      renderWithQueries(<Harness profile="gemini" detached />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Reconnect' }));
+      expect(request).toHaveBeenLastCalledWith('sessions.reopen', { sessionId: 's1' });
+      await userEvent.click(await screen.findByRole('button', { name: 'Restart server' }));
+      expect(request).toHaveBeenLastCalledWith('sessions.reopen', {
+        sessionId: 's1',
+        restartServer: 'idle',
+      });
+      await userEvent.click(await screen.findByRole('button', { name: 'Restart anyway' }));
+      expect(request).toHaveBeenLastCalledWith('sessions.reopen', {
+        sessionId: 's1',
+        restartServer: 'force',
+      });
+      expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
+
   it('shows the logo of the agent beside its name and folder', () => {
     setup(0);
     const bar = within(agentRegion()).getByText('/work/widgets-api').parentElement!;

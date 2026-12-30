@@ -27,10 +27,14 @@ choose. Use `--model` for an explicit choice.
 
 Use the local shared server. Reuse a compatible running server or
 start one if absent. Never enable remote control or stop a server
-that other sessions can use. Run `agy --server` in the selected
-worktree. Add `--prompt-interactive` for an initial prompt. Let
-the owner finish onboarding in the terminal. If the server cannot
-start or attach, show the error and offer Retry.
+that other sessions can use, unless the owner agrees to a restart
+because its version differs from the installed `agy`. Ask again
+before a restart that interrupts active conversations.
+
+Run `agy --server` in the selected worktree. Add
+`--prompt-interactive` for an initial prompt. Let the owner finish
+onboarding in the terminal. If the server cannot start or attach,
+show the error and offer Retry.
 
 ## Send messages without touching the owner's draft
 

@@ -114,6 +114,13 @@ export interface McpCallParams {
   args: unknown;
 }
 
+/**
+ * Whether to restart an Antigravity server whose version differs from the installed `agy`.
+ * With `idle`, the request fails with the error code `gemini_server_busy` unless Antigravity
+ * reports that no conversation is working. `force` interrupts the conversations.
+ */
+export type ServerRestart = 'idle' | 'force';
+
 export interface CreateSessionParams {
   cwd: string;
   agent?: string;
@@ -140,6 +147,11 @@ export interface CreateSessionParams {
   projectId?: string;
   /** An id that the caller chooses for this request, which `Session.startId` gives back. */
   startId?: string;
+  /**
+   * The owner's answer to the error code `gemini_server_version`. An agent's spawn_session
+   * never sets it.
+   */
+  restartServer?: ServerRestart;
 }
 
 export interface CreateThreadParams {
@@ -202,7 +214,11 @@ export interface Methods {
   'sessions.retryDelivery': { params: { sessionId: string; id: string }; result: null };
   /** Ends the session. A done session moves from the Done group to the Ended group. */
   'sessions.stop': { params: { sessionId: string }; result: null };
-  'sessions.reopen': { params: { sessionId: string }; result: Session };
+  /** `restartServer` answers the error code `gemini_server_version`, as in `sessions.create`. */
+  'sessions.reopen': {
+    params: { sessionId: string; restartServer?: ServerRestart };
+    result: Session;
+  };
   'sessions.reopenAll': { params: Record<string, never>; result: number };
   'sessions.takeOver': { params: { sessionId: string }; result: Session };
   'sessions.answer': { params: { sessionId: string; allow: boolean }; result: boolean };

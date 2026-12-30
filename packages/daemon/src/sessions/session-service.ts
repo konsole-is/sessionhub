@@ -18,6 +18,7 @@ import type {
   CreateSessionParams,
   HookEventParams,
   RestartStatus,
+  ServerRestart,
   Session,
   Terminal,
   TerminalHistory,
@@ -1050,7 +1051,7 @@ export class SessionService {
       const originalFolder = siblingOf ? captureFolder(folder) : undefined;
       const originalLayout = siblingOf ? gitLayout(folder) : null;
       if (agent === 'gemini' && agentConfig.command === DEFAULT_AGENTS.gemini!.command)
-        await this.geminiServer.ensure(this.env);
+        await this.geminiServer.ensure(this.env, { restart: params.restartServer });
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // A sibling reserves the checkout at insertion and transfers the marker at launch.
@@ -2270,11 +2271,15 @@ export class SessionService {
    * for a missing folder or a worktree reserved by a launch, or if restarting would
    * exceed the independent session limit or need a model the agent can no longer pass.
    */
-  reopen(sessionId: string, interrupted?: string): Promise<Session> {
-    return this.whileOpening(() => this.reopenInTurn(sessionId, interrupted));
+  reopen(sessionId: string, interrupted?: string, restartServer?: ServerRestart): Promise<Session> {
+    return this.whileOpening(() => this.reopenInTurn(sessionId, interrupted, restartServer));
   }
 
-  private async reopenInTurn(sessionId: string, interrupted?: string): Promise<Session> {
+  private async reopenInTurn(
+    sessionId: string,
+    interrupted?: string,
+    restartServer?: ServerRestart,
+  ): Promise<Session> {
     if (this.archiving.has(sessionId))
       throw new RpcError('the session is being archived', 'invalid');
     const starting = this.starts.get(sessionId);
@@ -2283,11 +2288,17 @@ export class SessionService {
     return this.inTurn(sessionId, () => {
       const session = this.get(sessionId);
       if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
-      return this.withFolderInUse(session.cwd, () => this.reopenNow(sessionId, interrupted));
+      return this.withFolderInUse(session.cwd, () =>
+        this.reopenNow(sessionId, interrupted, restartServer),
+      );
     });
   }
 
-  private async reopenNow(sessionId: string, interrupted?: string): Promise<Session> {
+  private async reopenNow(
+    sessionId: string,
+    interrupted?: string,
+    restartServer?: ServerRestart,
+  ): Promise<Session> {
     const session = this.get(sessionId);
     const cancelled = this.store.value(pendingLaunchKey(sessionId)) === 'cancelled';
     const saved = cancelled && this.store.value(siblingCheckoutKey(sessionId));
@@ -2381,7 +2392,7 @@ export class SessionService {
             ? agentConfig.resume === DEFAULT_AGENTS.gemini!.resume
             : agentConfig?.command === DEFAULT_AGENTS.gemini!.command)
         ) {
-          await this.geminiServer.ensure(this.env);
+          await this.geminiServer.ensure(this.env, { restart: restartServer });
           if (agentTerminal) {
             await this.refreshAgents();
             if (this.agentProcessRunning(sessionId)) throw busyGeminiShell();
