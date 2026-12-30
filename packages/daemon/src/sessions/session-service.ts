@@ -400,33 +400,6 @@ function standardInput(row: ProcessRow) {
   }
 }
 
-function restoreGeminiPath(
-  path: ProcessRow[],
-  wrappers: Set<number>,
-  byPid: Map<number, ProcessRow>,
-  shell: number,
-) {
-  // The job covers every terminal in the session. Only this client's shell can tie it to ours.
-  if (!path.some((row) => wrappers.has(row.pid))) return [];
-  const restored: ProcessRow[] = [];
-  for (const before of path) {
-    if (wrappers.has(before.pid)) {
-      restored.push(before);
-      continue;
-    }
-    const after = byPid.get(before.pid);
-    if (
-      !after?.started ||
-      before.ppid !== after.ppid ||
-      before.name !== after.name ||
-      (before.started && before.started !== after.started)
-    )
-      return [];
-    restored.push(after);
-  }
-  return antigravityProcesses(restored, shell, 'win32')?.includes(path[0]!.pid) ? restored : [];
-}
-
 function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
   const members = new Map<number, Recipient>();
@@ -3190,28 +3163,31 @@ export class SessionService {
       return parents;
     };
     const wrappers = unresolved(rows);
-    // A launcher first seen after Windows pinned the process IDs has no creation time.
-    const incomplete = new Map<number, ProcessRow[]>();
+    // Processes first seen after Windows pinned the process IDs have no creation time.
+    const incomplete = new Map<number, ProcessRow>();
     const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
     // A fresh list can lose evidence of Gemini or reveal another recipient.
     if (!incomplete.size && (!wrappers.size || clients?.length)) return linked;
     const snapshot = await this.readProcesses(true).catch(() => []);
-    const otherTerminals = new Set<number>();
-    const fresh = family.windowsTerminalRows(snapshot, pid, interactive, otherTerminals);
-    const stillUnknown = new Map<number, ProcessRow[]>();
+    const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
+    const stillUnknown = new Map<number, ProcessRow>();
     const current = antigravityProcesses(fresh, pid, 'win32', stillUnknown);
     if (!current || stillUnknown.size) return [];
     if (current.length) return fresh;
     if (unresolved(snapshot).size || snapshot.some((row) => wrappers.has(row.pid))) return [];
-    if (clients?.length) {
+    if (clients?.some((id) => !incomplete.has(id))) return [];
+    if (incomplete.size) {
       const byPid = new Map(fresh.map((row) => [row.pid, row]));
-      for (const id of clients) {
+      for (const [id, before] of incomplete) {
         const client = byPid.get(id);
-        const path = incomplete.get(id);
-        if (!client?.started || !path || path[0]!.started !== client.started) return [];
-        if (otherTerminals.has(id)) continue;
-        if (!job.includes(id, client.started)) return [];
-        return restoreGeminiPath(path, wrappers, byPid, pid);
+        if (
+          !client ||
+          before.name !== client.name ||
+          before.ppid !== client.ppid ||
+          (before.started && before.started !== client.started) ||
+          !family.inOtherWindowsTerminal(byPid.get(interactive), client)
+        )
+          return [];
       }
     }
     // A surviving helper must not inherit a message from a client that exited.
@@ -3221,7 +3197,7 @@ export class SessionService {
       if (row.ppid === interactive || wrappers.has(row.ppid)) roots.add(row.pid);
     }
     const recipients = (list: ProcessRow[]) => {
-      const local = clients?.length ? list.filter((row) => !clients.includes(row.pid)) : list;
+      const local = incomplete.size ? list.filter((row) => !incomplete.has(row.pid)) : list;
       return new Map(
         local
           .filter((row) => roots.has(row.pid))
@@ -3283,10 +3259,10 @@ export class SessionService {
         if (!launch.stateFile) check.group = shell.tpgid;
         if (check.blocked) continue;
         let job: ProcessRow | undefined;
+        const sessionJob = launch.stateFile && this.remainingPrograms.get(terminal.sessionId)?.job;
         if (launch.stateFile) {
           // Git Bash keeps one marker across all the commands on a line.
           const interactive = this.host.interactivePid(terminal.id);
-          const sessionJob = this.remainingPrograms.get(terminal.sessionId)?.job;
           const shellStart = sessionJob && rows.find((row) => row.pid === interactive)?.started;
           // Windows keeps the original parent ID after exit. Git Bash can reuse that ID.
           const children = rows.filter(
@@ -3295,10 +3271,13 @@ export class SessionService {
               !row.zombie &&
               (!shellStart || !row.started || BigInt(row.started) >= BigInt(shellStart)),
           );
-          if (launch.firstKeys && interactive && children.length !== 1)
+          if (launch.firstKeys && interactive && children.length !== 1) {
             check.recipients = new Map(
               children.flatMap((child) => [...foregroundJob(rows, child).members]),
             );
+            if (sessionJob && [...check.recipients.values()].some((row) => !row.started))
+              check.blocked = null;
+          }
           if (children.length === 1 && readShellJob(launch.stateFile) === 'agent') {
             const child = children[0]!;
             if (sessionJob && (!child.started || !sessionJob.includes(child.pid, child.started))) {
@@ -3324,7 +3303,11 @@ export class SessionService {
         const agent = this.get(terminal.sessionId).agent;
         const agents = [agent, 'claude', 'codex'];
         const current = foregroundJob(rows, job);
-        if (Array.from(current.members.values()).some((row) => row.invocation === null)) {
+        if (
+          Array.from(current.members.values()).some(
+            (row) => row.invocation === null || (sessionJob && !row.started),
+          )
+        ) {
           check.blocked = null;
           continue;
         }

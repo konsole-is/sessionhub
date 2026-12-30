@@ -46,12 +46,12 @@ function runsShellBelowAgent(rows: ProcessRow[], shellPid: number): boolean {
   return false;
 }
 
-/** Live agy IDs or null for an unknown job. Records incomplete Windows ancestry per client. */
+/** Live agy IDs or null for an unknown job. Records Windows clients that need a second scan. */
 export function antigravityProcesses(
   rows: ProcessRow[],
   shellPid: number,
   platform: NodeJS.Platform = process.platform,
-  incomplete?: Map<number, ProcessRow[]>,
+  incomplete?: Map<number, ProcessRow>,
 ): number[] | null {
   const shell = rows.find((row) => row.pid === shellPid);
   if (!shell) return null;
@@ -66,17 +66,17 @@ export function antigravityProcesses(
     const seen = new Set([agent.pid]);
     let child = agent;
     let started = child.started;
+    let missingTime = !started;
+    if (missingTime && !byPid.has(agent.ppid)) incomplete?.set(agent.pid, agent);
     while (child.ppid && !seen.has(child.ppid)) {
       const parent = byPid.get(child.ppid);
       if (!parent) return false;
       if (started && parent.started && BigInt(started) < BigInt(parent.started)) return false;
       started = parent.started ?? started;
+      missingTime ||= !parent.started;
       seen.add(parent.pid);
       if (parent.pid === shellPid) {
-        if (incomplete) {
-          const path = [...seen].map((id) => byPid.get(id)!);
-          if (path.some((row) => !row.started)) incomplete.set(agent.pid, path);
-        }
+        if (missingTime) incomplete?.set(agent.pid, agent);
         return true;
       }
       child = parent;

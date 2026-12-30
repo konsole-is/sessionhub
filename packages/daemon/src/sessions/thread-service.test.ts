@@ -569,6 +569,19 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['shell exit with a replaced ancestor', []],
     ['shell exit in a different client path', []],
     ['new launcher with a different attached client', []],
+    ['new launcher with a marked wrapper and client elsewhere', ['Feedback', '\r']],
+    ['new launcher with a marked wrapper and unmarked survivor', []],
+    ['new launcher with a marked wrapper and replaced survivor', []],
+    ['reused shell with an unmarked survivor', []],
+    ['detached client time resolves to Gemini', []],
+    ['detached client time stays unreadable', []],
+    ['detached client time resolves elsewhere', ['Feedback', '\r']],
+    ['detached client time resolves without a marker', []],
+    ['detached client time unreadable after paste', ['Feedback']],
+    ['wrapped client time appears after paste', []],
+    ['wrapped client time stays unreadable', []],
+    ['wrapped client time disappears after paste', ['Feedback']],
+    ['buffered paste with an unreadable foreground member', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -598,6 +611,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           if (pid === 23 && scenario === 'new launcher exits before verification') return [];
           if (pid === 21 && scenario === 'shell exit in a different client path')
             return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 23 && scenario.includes('marked wrapper')) return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 21 && scenario === 'reused shell with an unmarked survivor') return [];
+          if (pid === 21 && scenario === 'detached client time resolves elsewhere')
+            return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 21 && scenario === 'detached client time resolves without a marker')
+            return [];
           if (pid === 9 && scenario.startsWith('new launcher'))
             return scenario.includes('unmarked survivor') ? [] : ['SESSIONHUB_TERMINAL=b'];
           if (
@@ -646,6 +665,31 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         };
         let initial = true;
         readProcesses.mockImplementation(async () => {
+          if (scenario.startsWith('wrapped client time')) {
+            const readable =
+              scenario === 'wrapped client time appears after paste'
+                ? host.written.length > 0
+                : scenario === 'wrapped client time disappears after paste' && !host.written.length;
+            return [
+              ...shells,
+              node,
+              { ...row(21, 20, 'codex'), started: readable ? '21' : undefined },
+            ];
+          }
+          if (scenario === 'buffered paste with an unreadable foreground member')
+            return [...shells, node, other, { ...row(22, 20, 'codex'), started: undefined }];
+          if (scenario.startsWith('detached client time')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const started = !initial && scenario.includes('resolves') ? '21' : undefined;
+            initial = false;
+            return [...shells, node, { ...row(21, 18, 'agy'), started }];
+          }
+          if (scenario === 'reused shell with an unmarked survivor') {
+            const rows = [...shells, node, row(21, 18, 'agy')];
+            if (!initial) return rows;
+            initial = false;
+            return [...rows, { ...row(18, 11, 'sh'), started: undefined }];
+          }
           if (scenario.startsWith('missing agy time')) {
             const started = initial || scenario.endsWith('unreadable') ? undefined : '20';
             initial = false;
@@ -693,6 +737,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             };
             const agy = gemini ? row(23, 22, 'agy') : { ...row(9, 22, 'agy'), started: '21' };
             const wrapper = replaced ? { ...node, started: '21' } : node;
+            if (scenario.includes('marked wrapper')) {
+              const parent = { ...row(23, 22, 'node'), started: '21' };
+              const started = known && scenario.includes('replaced survivor') ? '25' : '21';
+              return [...shells, wrapper, client, launcher, parent, { ...agy, ppid: 23, started }];
+            }
             const rows = [...shells, wrapper, client, launcher, agy];
             if (attachOther) rows.push(other);
             return rows;
@@ -754,6 +803,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return scenario === 'two clients' ? [...shells, node, other] : [...shells, node];
         });
         Object.defineProperty(process, 'platform', { value: 'win32' });
+        if (scenario === 'buffered paste with an unreadable foreground member') {
+          sessionService.ownerTypes('term-A', 'Feedback\r');
+          await sessionService['waitForGeminiScans']('A');
+          expect(host.written).toEqual([]);
+          return;
+        }
         const delivered =
           scenario === 'saved prompt'
             ? await sessionService.sendPrompt('A', 'Feedback', true)
@@ -762,14 +817,24 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
-        if (scenario.startsWith('new launcher') || scenario.startsWith('missing agy time'))
+        if (
+          scenario.startsWith('new launcher') ||
+          scenario.startsWith('missing agy time') ||
+          scenario.startsWith('detached client time')
+        )
           expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
-        if (scenario.endsWith('agy') || scenario.endsWith('Gemini'))
+        if (
+          scenario === 'exiting parent with unmarked agy' ||
+          scenario === 'reused shell with an unmarked survivor'
+        )
+          expect(store.value('gemini-conversation:A')).toBeNull();
+        else if (scenario.endsWith('agy') || scenario.endsWith('Gemini'))
           expect(store.value('gemini-conversation:A')).toBe('active');
         else if (
           scenario === 'agy older than the shell' ||
           scenario.startsWith('new launcher') ||
           scenario.startsWith('shell exit') ||
+          scenario.startsWith('detached client time') ||
           scenario.startsWith('missing agy time')
         )
           expect(store.value('gemini-conversation:A')).toBeNull();

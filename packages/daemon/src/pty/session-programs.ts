@@ -103,6 +103,10 @@ function owner(pid: number): string | undefined {
   }
 }
 
+function terminalMarker(pid: number) {
+  return windowsProcessEnvironment(pid)?.find((v) => /^SESSIONHUB_TERMINAL=.+/.test(v));
+}
+
 export class ProcessFamily {
   readonly known = new Map<number, string>();
   readonly closedShells = new Map<number, string>();
@@ -133,20 +137,24 @@ export class ProcessFamily {
     this.job?.close();
   }
 
-  /** Links detached Git Bash clients for input and Stop. Records IDs verified in other terminals. */
-  windowsTerminalRows(
-    rows: ProcessRow[],
-    launcher: number,
-    interactive: number,
-    otherTerminals?: Set<number>,
-  ) {
+  /** The Windows job covers all terminals. A different marker identifies another terminal. */
+  inOtherWindowsTerminal(shell: ProcessRow | undefined, client: ProcessRow) {
+    const job = this.job;
+    if (!job || !shell) return false;
+    const live = (row: ProcessRow) => !!row.started && job.includes(row.pid, row.started);
+    if (!live(shell) || !live(client)) return false;
+    const marker = terminalMarker(shell.pid);
+    const other = terminalMarker(client.pid);
+    return !!marker && !!other && marker !== other && live(shell) && live(client);
+  }
+
+  /** Links clients whose Git Bash wrapper exited to their own terminal for input and stop checks. */
+  windowsTerminalRows(rows: ProcessRow[], launcher: number, interactive: number) {
     const job = this.job;
     if (!job) return rows;
     const shell = rows.find((row) => row.pid === interactive);
     if (!shell?.started || !job.includes(interactive, shell.started)) return rows;
-    const terminalOf = (pid: number) =>
-      windowsProcessEnvironment(pid)?.find((v) => /^SESSIONHUB_TERMINAL=.+/.test(v));
-    const marker = terminalOf(interactive);
+    const marker = terminalMarker(interactive);
     if (!marker) return rows;
     const byPid = new Map(rows.map((row) => [row.pid, row]));
     const children = Map.groupBy(rows, (row) => row.ppid);
@@ -161,16 +169,11 @@ export class ProcessFamily {
       const row = detached.pop()!;
       if (row.pid === launcher || row.pid === interactive || !row.started) continue;
       if (!job.includes(row.pid, row.started)) continue;
-      const terminal = terminalOf(row.pid);
-      if (terminal === marker) roots.add(row);
-      else if (terminal) {
-        if (
-          otherTerminals &&
-          job.includes(row.pid, row.started) &&
-          job.includes(interactive, shell.started)
-        )
-          otherTerminals.add(row.pid);
-      } else {
+      const terminal = terminalMarker(row.pid);
+      if (terminal === marker) {
+        if (job.includes(row.pid, row.started) && job.includes(interactive, shell.started))
+          roots.add(row);
+      } else if (!terminal) {
         detached.push(...(children.get(row.pid) ?? []));
         children.delete(row.pid);
       }
