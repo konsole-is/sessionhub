@@ -791,6 +791,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['undated ancestor above a live wrapper with a foreign marker on retry', ['Feedback', '\r']],
     ['undated Bash launcher above a live wrapper with local Codex', []],
     ['cyclic parent IDs above a live wrapper with local Codex', []],
+    ['undated ancestor above a live wrapper and two launchers with local Codex', []],
+    [
+      'undated ancestor above a live wrapper and two launchers with local Claude after paste',
+      ['Feedback'],
+    ],
+    ['Gemini replay when agy exits during the Codex marker read', []],
+    ['Gemini replay of Enter when agy exits during the Codex marker read', []],
+    ['Gemini replay with a stable Codex marker read', ['Feedback\r']],
+    ['undated detached Codex outside the job', ['Feedback', '\r']],
+    ['undated detached Claude outside the job', ['Feedback', '\r']],
+    ['undated detached Codex outside the job after a failed pin', []],
+    ['undated detached Claude outside the job without a pin', []],
+    ['attached foreign Gemini with an unreadable helper', ['Feedback', '\r']],
+    ['attached foreign Gemini with a dated helper on retry', ['Feedback', '\r']],
+    ['attached foreign Gemini during Stop', []],
+    ['attached foreign Gemini with a dated helper on retry during Stop', []],
+    ['new launcher stays unreadable with a verified foreign client', ['Feedback', '\r']],
+    [
+      'new launcher stays unreadable with a verified foreign client after paste',
+      ['Feedback', '\r'],
+    ],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -821,6 +842,9 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const childless = scenario.startsWith('childless detached');
       const liveWrapper = scenario.startsWith('undated ancestor above a live wrapper');
       const undatedParent = liveWrapper || scenario.startsWith('undated parent in another tree');
+      const undatedClient = scenario.startsWith('undated detached');
+      const foreignGemini = scenario.startsWith('attached foreign Gemini');
+      let readingMarkers = false;
       let liveBashStart = '11';
       const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
         if (pid === 22 && scenario.includes('first of two clients exits')) {
@@ -829,6 +853,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return 'agy --version';
         }
         if (pid === 21) {
+          if (scenario.endsWith('Codex marker read') && readProcesses.mock.calls.length > 1)
+            readingMarkers = true;
           if (
             scenario.startsWith('buffered paste when Codex exits') &&
             readProcesses.mock.calls.length === 1
@@ -853,6 +879,9 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (readingMarkers && pid === 22 && scenario.includes('agy exits')) exited = true;
+          if (foreignGemini && pid === 21)
+            return readProcesses.mock.calls.length > 1 ? ['SESSIONHUB_TERMINAL=b'] : null;
           if (missingBashMarker) {
             if (
               pid === 11 &&
@@ -938,7 +967,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           if (pid === 21 && scenario === 'detached client time resolves without a marker')
             return [];
           if (pid === 9 && scenario.startsWith('new launcher'))
-            return scenario.includes('unmarked survivor') ? [] : ['SESSIONHUB_TERMINAL=b'];
+            return scenario.includes('unmarked survivor') ||
+              (scenario.includes('stays unreadable') && !scenario.includes('verified foreign'))
+              ? []
+              : ['SESSIONHUB_TERMINAL=b'];
           if (
             scenario === 'new launcher with a different attached client' &&
             readProcesses.mock.calls.length > 1 &&
@@ -976,6 +1008,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const membership = (pid: number) => {
+          if (pid === 21 && undatedClient) return false;
           if (pid === 18 && undatedParent) return false;
           if (reusedParent && pid === 20) return false;
           if (pid === 21 && scenario.endsWith('confirmed nonmember on retry'))
@@ -1059,6 +1092,34 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return [client];
         };
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario.endsWith('Codex marker read'))
+            return [
+              ...shells,
+              { ...node, ppid: 11 },
+              { ...row(23, 20, 'git'), started: undefined },
+              row(22, 23, 'codex'),
+              row(21, 20, 'agy'),
+            ];
+          if (undatedClient) {
+            const client = row(21, 18, scenario.includes('Claude') ? 'Claude' : 'codex');
+            if (!initial) {
+              if (readProcesses.mock.calls.length === 2) heldDuringRetry = held.has(21);
+              return [...shells, node, client];
+            }
+            initial = false;
+            if (!scenario.endsWith('without a pin')) pinned?.(client);
+            return [...shells, node, { ...client, started: undefined }];
+          }
+          if (foreignGemini) {
+            const started = !initial && scenario.includes('dated helper') ? '20' : undefined;
+            initial = false;
+            return [
+              ...shells,
+              row(20, 11, 'codex'),
+              { ...row(19, 20, 'git'), started },
+              row(21, 19, 'agy'),
+            ];
+          }
           if (
             scenario.startsWith('undated Bash launcher') ||
             scenario.startsWith('cyclic parent IDs')
@@ -1082,6 +1143,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             const branch = liveWrapper
               ? [{ ...row(19, 18, 'node'), started: undefined }, node]
               : [{ ...node, ppid: 18, started: undefined }];
+            if (scenario.includes('two launchers')) {
+              branch.push(row(24, 20, 'cmd'), row(25, 24, 'node'));
+              client.ppid = 25;
+              client.started = '26';
+            }
             return [
               ...shells,
               ...(scenario.includes('sole local') ? [] : [sibling]),
@@ -1532,7 +1598,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           sessionService.ownerTypes('term-A', scenario.includes('of Enter') ? '\r' : 'Feedback\r');
           await sessionService['waitForGeminiScans']('A');
           expect(host.written.map(([, data]) => data)).toEqual(keys);
-          if (scenario.includes('first of two clients exits')) expect(exited).toBe(true);
+          if (scenario.includes('first of two clients exits') || scenario.includes('agy exits'))
+            expect(exited).toBe(true);
           if (
             scenario.endsWith('loses membership on second snapshot') ||
             scenario.includes('on retry')
@@ -1546,7 +1613,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             scenario === 'mixed Gemini clients during Stop' ||
             scenario === 'unreadable non-shell parent during Stop';
           expect(await sessionService['detectWrappedGemini'](['A'])).toBe(
-            confirmed || scenario.includes('outside the job'),
+            confirmed || foreignGemini || scenario.includes('outside the job'),
           );
           expect(store.value('gemini-conversation:A')).toBe(confirmed ? 'active' : null);
           if (scenario.includes('first of two clients exits')) expect(exited).toBe(true);
@@ -1577,6 +1644,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
+        if (foreignGemini) expect(store.value('gemini-conversation:A')).toBeNull();
         if (
           (reusedParent || childless || undatedParent || missingBashMarker) &&
           scenario.endsWith('on retry') &&
@@ -1615,7 +1683,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               scenario.endsWith('after paste') ? 2 : 1,
             );
         }
-        if (scenario === 'detached client time resolves elsewhere') {
+        if (
+          scenario === 'detached client time resolves elsewhere' ||
+          (undatedClient && delivered)
+        ) {
           expect(pin).toHaveBeenCalledWith(21);
           expect(heldDuringRetry).toBe(true);
           expect(held.size).toBe(0);

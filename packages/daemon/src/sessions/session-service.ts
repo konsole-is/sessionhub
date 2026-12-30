@@ -97,7 +97,7 @@ import {
 } from '../pty/background-commands.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { findGitBash } from '../pty/git-bash.ts';
-import { ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
+import { isCodexOrClaude, ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
 import {
   excludePrompt,
   readShellJob,
@@ -377,13 +377,13 @@ function otherProfileCommand(
   return targets.length > 1 ? undefined : false;
 }
 
-function pinGeminiClients(handles: DisposableStack) {
+function pinWindowsClients(handles: DisposableStack) {
   const pinned = new Set<number>();
-  const pin = ({ pid, name }: WindowsProcess) => {
-    if (!isAgyExecutableName(name)) return;
+  const pin = (row: WindowsProcess) => {
+    if (!isAgyExecutableName(row.name) && !isCodexOrClaude(row)) return;
     try {
-      handles.use(windowsProcessExit(pid));
-      pinned.add(pid);
+      handles.use(windowsProcessExit(row.pid));
+      pinned.add(row.pid);
     } catch {
       // Without a handle spanning both scans, the retry may see a replacement.
     }
@@ -1547,7 +1547,7 @@ export class SessionService {
     }
     if (!jobs.length) return identified;
     using handles = new DisposableStack();
-    const { pin, pinned } = pinGeminiClients(handles);
+    const { pin, pinned } = pinWindowsClients(handles);
     const scan = () => this.readProcesses(true, pin).catch(() => []);
     const snapshot = await scan();
     let retry: ProcessRow[] | undefined;
@@ -3315,13 +3315,14 @@ export class SessionService {
     const job = family.job;
     const foreground = (list: ProcessRow[]) =>
       foregroundMembers(list, shellChildren(list, interactive, identity?.started));
-    const scan = (list: ProcessRow[], outside = new Set<number>()) => {
+    const scan = (list: ProcessRow[], retry?: { pinnedOutside: Set<number> }) => {
+      const outside = retry?.pinnedOutside ?? new Set<number>();
       const shell =
         identity &&
         list.find((row) => row.pid === identity.pid && row.started === identity.started);
       const replacedShell = identity && !shell;
       const incomplete = new Map<number, ProcessRow>();
-      const live = new Set<number>();
+      const live = new Map<number, ProcessRow>();
       const local = list.filter((row) => {
         if (!isAgyExecutableName(row.name ?? '')) return !replacedShell || row.pid !== interactive;
         if (!row.started) return !outside.has(row.pid);
@@ -3334,7 +3335,7 @@ export class SessionService {
           return false;
         }
         if (member === null) incomplete.set(row.pid, row);
-        else live.add(row.pid);
+        else live.set(row.pid, row);
         return true;
       });
       const failedRechecks = new Set<number>();
@@ -3348,16 +3349,23 @@ export class SessionService {
       // Processes first seen after Windows pinned the process IDs have no creation time.
       const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
       const marked: number[] = [];
-      for (const [id, client] of incomplete) {
-        const attached = clients?.includes(id);
-        if (!live.has(id) || (attached && !forStop)) continue;
+      for (const [id, client] of live) {
+        if (!retry && incomplete.has(id) && clients?.includes(id)) continue;
         const same = family.sameWindowsTerminal(shell, client);
-        if (same && forStop) marked.push(id);
-        if (attached || same !== false) continue;
+        if (same && forStop && incomplete.has(id)) marked.push(id);
+        if (same !== false) continue;
         outside.add(id);
         incomplete.delete(id);
       }
-      return { linked, clients, incomplete, outside, shell, failedRechecks, marked };
+      return {
+        linked: outside.size ? linked.filter((row) => !outside.has(row.pid)) : linked,
+        clients: clients?.filter((id) => !outside.has(id)) ?? null,
+        incomplete,
+        outside,
+        shell,
+        failedRechecks,
+        marked,
+      };
     };
     // Git Bash can exit between the process snapshot and the creation time lookup.
     const unresolved = (list: ProcessRow[], outside: Set<number>) => {
@@ -3395,7 +3403,7 @@ export class SessionService {
       if (isAgyExecutableName(row.name) && job.membership(row.pid, undefined) === false)
         pinnedOutside.add(row.pid);
     }).catch(() => []);
-    const retry = scan(snapshot, pinnedOutside);
+    const retry = scan(snapshot, { pinnedOutside });
     const fresh = retry.linked;
     if (!retry.clients) return [];
     const byPid = new Map(snapshot.map((row) => [row.pid, row]));
@@ -3547,7 +3555,7 @@ export class SessionService {
     if (!jobs.length) return result;
     const scan = this.trackStop(async () => {
       using handles = new DisposableStack();
-      const { pin, pinned } = pinGeminiClients(handles);
+      const { pin, pinned } = pinWindowsClients(handles);
       const snapshot = await this.readProcesses(true, pin);
       for (const { terminal, pid } of jobs) {
         const rows = await this.terminalRows(terminal, pid, snapshot, pinned);
@@ -3611,15 +3619,22 @@ export class SessionService {
         }
         const current = job && foregroundJob(rows, job, throughUnreadableHelper);
         const members = current?.members ?? check.recipients;
-        const verified = (row: Recipient) => {
-          if (!sessionJob) return row.invocation !== null;
-          if (!row.started) return false;
-          if (throughUnreadableHelper?.has(row.pid))
-            return family?.sameWindowsTerminal(bash, row) === true;
-          return sessionJob.includes(row.pid, row.started);
+        const liveRecipients = () => {
+          if (!members) return liveBash();
+          if (!sessionJob)
+            return [...members.values()].every((row: Recipient) => row.invocation !== null);
+          for (const row of members.values()) {
+            if (
+              throughUnreadableHelper?.has(row.pid) &&
+              family?.sameWindowsTerminal(bash, row) !== true
+            )
+              return false;
+          }
+          for (const row of members.values()) {
+            if (!row.started || !sessionJob.includes(row.pid, row.started)) return false;
+          }
+          return liveBash();
         };
-        const liveRecipients = () =>
-          (!members || [...members.values()].every(verified)) && liveBash();
         if (!liveRecipients()) {
           check.blocked = null;
           continue;

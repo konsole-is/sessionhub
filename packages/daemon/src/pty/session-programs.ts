@@ -107,6 +107,10 @@ function terminalMarker(pid: number) {
   return windowsProcessEnvironment(pid)?.find((v) => /^SESSIONHUB_TERMINAL=.+/.test(v));
 }
 
+export function isCodexOrClaude({ name }: Pick<ProcessRow, 'name'>) {
+  return /^(claude|codex)$/i.test(name ?? '');
+}
+
 export class ProcessFamily {
   readonly known = new Map<number, string>();
   readonly closedShells = new Map<number, string>();
@@ -168,7 +172,6 @@ export class ProcessFamily {
     const marker = terminalMarker(interactive);
     const byPid = new Map(rows.map((row) => [row.pid, row]));
     const children = Map.groupBy(rows, (row) => row.ppid);
-    const isClient = (row: ProcessRow) => /^(claude|codex)$/i.test(row.name ?? '');
     // A live wrapper can still point to a reused ID further up the client's parent chain.
     const uncertainAncestry = (client: ProcessRow) => {
       const seen = new Set<number>();
@@ -183,7 +186,7 @@ export class ProcessFamily {
     };
     const detached = rows.filter((row) => {
       const parent = byPid.get(row.ppid);
-      if (!parent || (isClient(row) && uncertainAncestry(row))) return true;
+      if (!parent || (isCodexOrClaude(row) && uncertainAncestry(row))) return true;
       return parent.started && row.started && BigInt(parent.started) > BigInt(row.started);
     });
     const roots = new Set<ProcessRow>();
@@ -199,7 +202,7 @@ export class ProcessFamily {
         unverifiedParent &&
         (row.started ||
           byPid.get(row.ppid)?.started ||
-          isClient(row) ||
+          isCodexOrClaude(row) ||
           /^agy$/i.test(row.name ?? '') ||
           windowsProcessEnvironment(row.pid))
       ) {
@@ -219,13 +222,13 @@ export class ProcessFamily {
         }
         if (terminal) {
           if (terminal === marker) {
-            if (isClient(row)) localClients.add(row);
+            if (isCodexOrClaude(row)) localClients.add(row);
             else roots.add(row);
           }
           continue;
         }
       }
-      if (isClient(row) && (!row.started || BigInt(row.started) >= BigInt(shell.started)))
+      if (isCodexOrClaude(row) && (!row.started || BigInt(row.started) >= BigInt(shell.started)))
         incomplete.set(row.pid, row);
       for (const child of children.get(row.pid) ?? []) {
         if (row.started && child.started && BigInt(child.started) < BigInt(row.started)) continue;
