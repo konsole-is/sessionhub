@@ -96,8 +96,6 @@ export function applyEvent(state: ProjectState | null, event: ProjectEvent): Pro
 
 /** The state after the body, or the same object when the body changes nothing it knows. */
 function applyBody(state: ProjectState, body: ProjectEventBody, by: string | null): ProjectState {
-  const applyAll = (changes: AppliedPlanChange[]) =>
-    changes.reduce((current, change) => applyChange(current, change, by), state);
   switch (body.kind) {
     case 'design.changed': {
       const current = state.design ?? emptyProjectDesign();
@@ -108,7 +106,7 @@ function applyBody(state: ProjectState, body: ProjectEventBody, by: string | nul
           ...new Map([...current.decisions.map((d) => [d.id, d] as const), ...updated]).values(),
         ];
       }
-      return { ...applyAll(body.changes), design };
+      return onePhaseEach({ ...applyAll(state, body.changes, by), design });
     }
     case 'discussion.changed': {
       if (!state.design) return state;
@@ -145,12 +143,7 @@ function applyBody(state: ProjectState, body: ProjectEventBody, by: string | nul
       return { ...state, repositories: [...repositories, { name: body.name, path: body.path }] };
     }
     case 'plan.changed':
-      return state.design
-        ? {
-            ...applyAll(body.changes),
-            design: reconcileDesignPlan(state.design, state.steps, body.changes),
-          }
-        : applyAll(body.changes);
+      return applyPlan(state, body.changes, by);
     case 'step.reported':
       return {
         ...state,
@@ -164,7 +157,39 @@ function applyBody(state: ProjectState, body: ProjectEventBody, by: string | nul
   }
 }
 
-/** `by` is the session that asked for the change, null for the owner. */
+/** The state after the changes of one call. `by` is the session that asked, null for the owner. */
+export function applyPlan(
+  state: ProjectState,
+  changes: AppliedPlanChange[],
+  by: string | null = null,
+): ProjectState {
+  const next = applyAll(state, changes, by);
+  return state.design
+    ? onePhaseEach({ ...next, design: reconcileDesignPlan(state.design, state.steps, changes) })
+    : next;
+}
+
+function applyAll(state: ProjectState, changes: AppliedPlanChange[], by: string | null) {
+  return changes.reduce((current, change) => applyChange(current, change, by), state);
+}
+
+/**
+ * The owner starts a recommendation from its phase. So when its steps are in several phases by
+ * now, it keeps the steps of the phase that holds the most of them.
+ */
+function onePhaseEach(state: ProjectState): ProjectState {
+  const phases = state.design?.phases ?? [];
+  if (!state.recommended?.length || phases.length === 0) return state;
+  const recommended = state.recommended.map((one) => {
+    const groups = Map.groupBy(one.stepIds, (id) => phases.find((p) => p.stepIds.includes(id))?.id);
+    if (groups.size === 1) return one;
+    const [stepIds] = [...groups.values()].toSorted((a, b) => b.length - a.length);
+    return { ...one, stepIds: stepIds! };
+  });
+  return { ...state, recommended };
+}
+
+/** One change without its effect on the phases of the design. Use `applyPlan` for that. */
 export function applyChange(
   state: ProjectState,
   change: AppliedPlanChange,

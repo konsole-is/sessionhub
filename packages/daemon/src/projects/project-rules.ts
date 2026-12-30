@@ -5,7 +5,10 @@ import {
   type PlanAdvice,
   type PlanChange,
   type PlanChangeTouch,
+  type PlanEdit,
+  type ProjectDesign,
 } from '@sessionhub/protocol';
+import { reconcileDesignPlan } from './design-plan.ts';
 import type { ProjectState } from './project-events.ts';
 
 /** Who asks for a change to a project. */
@@ -80,6 +83,7 @@ function decidePlan(state: ProjectState, changes: PlanChange[], actor: Actor): D
     const sessionId = change.kind === 'add' || change.kind === 'assign' ? change.sessionId : null;
     if (sessionId !== null && !state.sessionIds.includes(sessionId))
       return refuse('not_in_project', `Session ${sessionId} is not in the project.`);
+    advice.edit(change);
     if (change.kind === 'add') continue;
     if (!holders.has(change.stepId)) return unknownStep(change.stepId);
     const holder = holders.get(change.stepId) ?? null;
@@ -88,20 +92,21 @@ function decidePlan(state: ProjectState, changes: PlanChange[], actor: Actor): D
     // A later change of the same request cannot name a step that this one removed.
     if (change.kind === 'remove') {
       holders.delete(change.stepId);
-      advice.remove(change.stepId);
     }
   }
   return stopped.size > 0 ? { kind: 'stop', stepIds: [...stopped] } : { kind: 'allow' };
 }
 
-/** Tests the waits and recommendations of one request, each against the ones before it. */
+/** Tests the waits and recommendations of one request, each against the changes before it. */
 class AdviceRules {
   private readonly state: ProjectState;
   private readonly waits: Map<string, Set<string>>;
   private recommended: string[][];
+  private design: ProjectDesign | undefined;
 
   constructor(state: ProjectState) {
     this.state = state;
+    this.design = state.design;
     this.waits = new Map(
       state.steps.map((step) => [step.id, new Set(step.waits?.map((wait) => wait.on))]),
     );
@@ -127,7 +132,7 @@ class AdviceRules {
       case 'recommend': {
         const { stepIds } = change;
         if (stepIds.length === 0) return 'A recommendation has at least one step.';
-        const phases = this.state.design?.phases ?? [];
+        const phases = this.design?.phases ?? [];
         const used = new Set(
           stepIds.map((id) => phases.find((phase) => phase.stepIds.includes(id))?.id),
         );
@@ -149,9 +154,12 @@ class AdviceRules {
     }
   }
 
-  /** Forgets the waits of a step that the request removes. */
-  remove(stepId: string): void {
-    this.waits.delete(stepId);
+  /** Takes over an edit of the request: it can move a step to another phase, or remove it. */
+  edit(change: PlanEdit): void {
+    if (change.kind === 'remove') this.waits.delete(change.stepId);
+    // No change of the request can name an added step, so its id does not matter here.
+    const applied = change.kind === 'add' ? { ...change, id: '' } : change;
+    if (this.design) this.design = reconcileDesignPlan(this.design, this.state.steps, [applied]);
   }
 
   /** The steps from `from` to `to` along the waits, both included, or null. */

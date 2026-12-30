@@ -6,7 +6,7 @@ import {
   type PlanEdit,
 } from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
-import { applyChange, applyEvent, type ProjectEvent, type ProjectState } from './project-events.ts';
+import { applyEvent, applyPlan, type ProjectEvent, type ProjectState } from './project-events.ts';
 import { decide } from './project-rules.ts';
 
 /**
@@ -51,12 +51,12 @@ export function stillApplying(
     state.steps.find((step) => step.id === stepId)?.title ?? titles.get(stepId) ?? stepId;
   const kept: PlanChange[] = [];
   const skipped: string[] = [];
-  // What the kept changes leave behind, such as the waits.
+  // What the kept changes leave behind, such as the waits and the phases.
   let after = state;
   const keep = (change: PlanChange) => {
     kept.push(change);
     // An added step has no id yet, and no change of the call can name it.
-    if (change.kind !== 'add') after = applyChange(after, change);
+    if (change.kind !== 'add') after = applyPlan(after, [change]);
   };
   for (const change of changes) {
     if (change.kind === 'summary') {
