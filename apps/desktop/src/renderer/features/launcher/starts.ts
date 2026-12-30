@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { Session } from '@sessionhub/protocol';
+import type { ServerRestart, Session } from '@sessionhub/protocol';
 import { keys } from '../../api/queries.ts';
 import { request } from '../../api/bridge.ts';
+import { codeOf, restartFor } from '../../api/server-restart.ts';
 
 export interface StartRequest {
   cwd: string;
@@ -14,7 +15,11 @@ export interface StartRequest {
   review?: { slug: string; number: number; approveWithoutReview?: true };
 }
 
-type Params = { inMainCheckout?: true; warnIfWorktreeInUse?: true };
+type Params = {
+  inMainCheckout?: true;
+  warnIfWorktreeInUse?: true;
+  restartServer?: ServerRestart;
+};
 
 export interface Retry {
   label: string;
@@ -66,13 +71,17 @@ export const isStartKey = (id: string) => id.startsWith(KEY_PREFIX);
 const messageOf = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
 
-const codeOf = (failure: unknown) =>
-  failure instanceof Error && 'code' in failure ? failure.code : undefined;
-
 function retryFor(failure: unknown, params: Params): Retry | null {
   const code = codeOf(failure);
+  const restart = restartFor(failure);
+  if (restart)
+    return { label: restart.label, params: { ...params, restartServer: restart.restartServer } };
+  // The owner agreed to interrupt the conversations of that moment, not of a later retry.
   if (code === 'gemini_server_failed' || code === 'launch_failed')
-    return { label: 'Retry', params };
+    return {
+      label: 'Retry',
+      params: params.restartServer ? { ...params, restartServer: 'idle' } : params,
+    };
   if (code === 'worktree_failed')
     return { label: 'Start in the main checkout', params: { inMainCheckout: true } };
   if (code === 'worktree_in_use')

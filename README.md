@@ -140,6 +140,8 @@ Before the launcher or an interactive `sessionhub open` starts a session, it che
 
 Sessionhub upgrades the original Gemini profile once and keeps your edited profiles. To use reports, automatic follow-ups and reconnects, check **Settings** > **Agents** > **Providers**. The built-in command is `agy --server` and the resume command is `agy --server --conversation {id}`.
 
+If `agy` updates while its background server runs, a Gemini session cannot start until the server restarts. Choose **Restart server** on the error. If conversations are active, Sessionhub asks again before it interrupts them.
+
 Sessionhub sends automatic messages through a separate terminal so your draft stays in place. If you switch to a fork, return to the original conversation for pending messages. If Overview shows **Gemini delivery unconfirmed**, check the conversation before choosing **Recheck and retry**. Sessionhub checks the transcript again before resending.
 
 If the client disconnects, choose **Reconnect** in the agent terminal to return to the saved conversation. Copy any unsent draft before replacing the shell or archiving the session. Check any jobs in the shell first. Replacing the shell can stop them.

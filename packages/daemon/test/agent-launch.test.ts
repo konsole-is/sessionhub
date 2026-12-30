@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  renameSync,
 } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -451,6 +452,13 @@ describe('starting agents and typing to them', () => {
                 while test -f "$HOME/hold"; do sleep 0.02; done
               fi
               if test -f "$HOME/status"; then cat "$HOME/status"; else echo 'Status: inactive'; fi ;;
+            "server restart"|"server restart --force")
+              echo "$*" >> "$HOME/restarts"
+              if test -f "$HOME/restart-fail"; then echo 'could not stop' >&2; exit 1; fi
+              if test "$*" = 'server restart' && test -f "$HOME/late-turn"; then
+                cp "$HOME/late-turn" "$HOME/status"; echo 'turns are active' >&2; exit 1
+              fi
+              printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n' > "$HOME/status" ;;
             "server start")
               test -z "$SESSIONHUB_SESSION$SESSIONHUB_PROCESS_OWNER$SESSIONHUB_MCP_TOKEN" || exit 1
               echo start >> "$HOME/starts"
@@ -1783,7 +1791,7 @@ describe('starting agents and typing to them', () => {
         expect(await launchArgs(id)).toEqual(['--server']);
       });
 
-      it.each(['Mode: remote\nVersion: 1.6.3', 'Mode: local\nVersion: 0.1.0', ''])(
+      it.each(['Mode: remote\nVersion: 1.6.3', 'Mode: local', ''])(
         'leaves an incompatible running server alone (%s)',
         async (mode) => {
           await useGemini();
@@ -1795,6 +1803,103 @@ describe('starting agents and typing to them', () => {
           expect(existsSync(join(home, 'unexpected'))).toBe(false);
         },
       );
+
+      const outdatedServer = (turns: number | null) =>
+        writeFileSync(
+          join(home, 'status'),
+          'Status: running\nMode: local\nVersion: 1.6.1\nAuth: ok\n' +
+            (turns === null ? '' : `Active turns: ${turns}\n`),
+        );
+      const restarts = () =>
+        existsSync(join(home, 'restarts'))
+          ? readFileSync(join(home, 'restarts'), 'utf8').trim().split('\n')
+          : [];
+
+      it('names both versions, and restarts an idle server only when the owner asks', async () => {
+        await useGemini();
+        outdatedServer(0);
+        const start = client.request('sessions.create', { cwd: repo });
+        await expect(start).rejects.toMatchObject({ code: 'gemini_server_version' });
+        await expect(start).rejects.toThrow(/1\.6\.1.*1\.6\.3/);
+        expect(restarts()).toEqual([]);
+        const { id } = await client.request('sessions.create', {
+          cwd: repo,
+          restartServer: 'idle',
+        });
+        expect(await launchArgs(id)).toEqual(['--server']);
+        expect(restarts()).toEqual(['server restart']);
+      });
+
+      it.each([2, null])(
+        'interrupts conversations only after a second confirmation (active turns %s)',
+        async (turns) => {
+          await useGemini();
+          outdatedServer(turns);
+          await expect(
+            client.request('sessions.create', { cwd: repo, restartServer: 'idle' }),
+          ).rejects.toMatchObject({ code: 'gemini_server_busy' });
+          expect(restarts()).toEqual([]);
+          const { id } = await client.request('sessions.create', {
+            cwd: repo,
+            restartServer: 'force',
+          });
+          expect(await launchArgs(id)).toEqual(['--server']);
+          expect(restarts()).toEqual(['server restart --force']);
+        },
+      );
+
+      it('leaves a server of the installed version running when a restart is requested', async () => {
+        await useGemini();
+        await daemon.sessions.create({ cwd: repo });
+        await client.request('sessions.create', { cwd: repo, restartServer: 'force' });
+        expect(restarts()).toEqual([]);
+      });
+
+      it('reports why a restart failed', async () => {
+        await useGemini();
+        outdatedServer(0);
+        writeFileSync(join(home, 'restart-fail'), '');
+        const start = client.request('sessions.create', { cwd: repo, restartServer: 'idle' });
+        await expect(start).rejects.toMatchObject({ code: 'gemini_server_failed' });
+        await expect(start).rejects.toThrow('could not stop');
+        expect(daemon.sessions.list()).toHaveLength(0);
+      });
+
+      it('asks for confirmation when a turn starts just before the restart', async () => {
+        await useGemini();
+        outdatedServer(1);
+        renameSync(join(home, 'status'), join(home, 'late-turn'));
+        outdatedServer(0);
+        await expect(
+          client.request('sessions.create', { cwd: repo, restartServer: 'idle' }),
+        ).rejects.toMatchObject({ code: 'gemini_server_busy' });
+        expect(restarts()).toEqual(['server restart']);
+        await client.request('sessions.create', { cwd: repo, restartServer: 'force' });
+        expect(restarts()).toEqual(['server restart', 'server restart --force']);
+      });
+
+      it('restarts an outdated server once when two sessions ask for it', async () => {
+        await useGemini();
+        outdatedServer(0);
+        await Promise.all(
+          [1, 2].map(() => client.request('sessions.create', { cwd: repo, restartServer: 'idle' })),
+        );
+        expect(restarts()).toEqual(['server restart']);
+      });
+
+      it('restarts an outdated server when the owner reopens a session', async () => {
+        await useGemini();
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await launchArgs(id);
+        await reportIdle(id, 0, null);
+        await daemon.sessions.stop(id);
+        outdatedServer(0);
+        await expect(client.request('sessions.reopen', { sessionId: id })).rejects.toMatchObject({
+          code: 'gemini_server_version',
+        });
+        await client.request('sessions.reopen', { sessionId: id, restartServer: 'idle' });
+        expect(restarts()).toEqual(['server restart']);
+      });
 
       it.each([
         ['gemini', 'agy  --server'],

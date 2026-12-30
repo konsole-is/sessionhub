@@ -30,7 +30,7 @@ it.skipIf(process.platform === 'win32')(
     `,
     );
     const server = new GeminiServer();
-    const first = server.ensure(env, 500);
+    const first = server.ensure(env, { timeout: 500 });
     expect(server.ensure(env)).toBe(first);
     await expect(first).rejects.toMatchObject({
       code: 'gemini_server_failed',
