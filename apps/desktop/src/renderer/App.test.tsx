@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { keys } from './api/queries.ts';
+import { invalidateTopic, keys } from './api/queries.ts';
 import { App } from './App.tsx';
 import { loadPage } from './load-page.ts';
 import type { Notice } from '../shared/bridge.ts';
@@ -6474,6 +6474,27 @@ describe('App project alerts', () => {
     const view = loaded();
     view.design!.decisions.push(projectDecision({ id: '004', proposal: titled('Sign the file') }));
     await act(async () => fresh.resolve(view));
+    expect(await screen.findByRole('heading', { name: 'Sign the file' })).toHaveFocus();
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
+  });
+
+  it('opens the decision of an alert that arrives during the first read of the project', async () => {
+    const notice = about('n1', { kind: 'decision', decisionId: '004', revision: 1 });
+    const old = Promise.withResolvers<ReturnType<typeof loaded>>();
+    const view = loaded();
+    view.design!.decisions.push(projectDecision({ id: '004', proposal: titled('Sign the file') }));
+    let first = true;
+    const { alerts, client, user } = await start([notice], {
+      'projects.get': () => {
+        if (!first) return view;
+        first = false;
+        return old.promise;
+      },
+    });
+    await user.click(row());
+    act(() => invalidateTopic(client, 'projects'));
+    act(() => alerts.open(notice.source, 'n1'));
+    await act(async () => old.resolve(loaded()));
     expect(await screen.findByRole('heading', { name: 'Sign the file' })).toHaveFocus();
     await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
   });

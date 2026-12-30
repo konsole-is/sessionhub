@@ -594,10 +594,11 @@ export const useSetupGithub = () =>
   });
 
 // Invalidation alone reuses a pending first read. A stale overview or first
-// Activity page would keep jumps disabled until the next notice.
-function cancelOpeningOverview(client: QueryClient, sessionId?: string | null) {
+// Activity page would keep jumps disabled until the next notice, and a stale
+// project would not hold the decision that a clicked alert opens.
+function cancelFirstReads(client: QueryClient, queryKey: readonly unknown[]) {
   void client.cancelQueries({
-    queryKey: sessionId ? keys.overview(sessionId) : ['overview'],
+    queryKey,
     fetchStatus: 'fetching',
     predicate: ({ state }) => state.data === undefined,
   });
@@ -617,7 +618,8 @@ export function invalidateTopic(
     return;
   }
   if (topic === 'overview' || (topic === 'sessions' && !sessionId))
-    cancelOpeningOverview(client, sessionId);
+    cancelFirstReads(client, sessionId ? keys.overview(sessionId) : ['overview']);
+  if (topic === 'projects') cancelFirstReads(client, keys.projects);
   if (topic === 'sessions') {
     void client.invalidateQueries({ queryKey: keys.sessions });
     void client.invalidateQueries({ queryKey: keys.restart });
@@ -655,7 +657,8 @@ export function connectQueries(client: QueryClient): () => void {
   );
   const offConnection = bridge().onConnection((state) => {
     if (state === 'connected') {
-      cancelOpeningOverview(client);
+      cancelFirstReads(client, ['overview']);
+      cancelFirstReads(client, keys.projects);
       void client.invalidateQueries();
     }
   });
