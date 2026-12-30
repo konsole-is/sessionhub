@@ -70,6 +70,11 @@ it('distinguishes Windows job nonmembers from failed identity and membership che
       result[0] = Number(handle === 20);
       return Number(handle !== 22);
     },
+    GetExitCodeProcess: (_handle: number, code: Uint32Array) => {
+      code[0] = 259;
+      return 1;
+    },
+    WaitForSingleObject: () => 258,
     AssignProcessToJobObject: () => 1,
     CloseHandle: vi.fn(),
   });
@@ -88,6 +93,53 @@ it('distinguishes Windows job nonmembers from failed identity and membership che
   }
   expect(job.membership(21, '10')).toBeNull();
 });
+
+it.each([
+  ['running', 259, 258, true],
+  ['exiting before the signal', 0, 258, false],
+  ['exited with code 259', 259, 0, false],
+  ['unreadable exit code', null, 258, false],
+  ['failed wait', 259, 0xffffffff, false],
+] as const)(
+  'checks Windows job liveness on the same handle (%s)',
+  async (_state, exit, wait, live) => {
+    const opened: number[] = [];
+    const closed: number[] = [];
+    const { windowsSessionJob } = await mockWindows({
+      CreateJobObjectW: () => 99,
+      OpenProcess: (access: number) => opened.push(access),
+      GetProcessTimes: (handle: number, start: Buffer) => {
+        expect(handle).toBe(1);
+        return start.writeBigUInt64LE(10n);
+      },
+      IsProcessInJob: (handle: number, _job: number, result: Int32Array) => {
+        expect(handle).toBe(1);
+        result[0] = 1;
+        return 1;
+      },
+      GetExitCodeProcess: (handle: number, code: Uint32Array) => {
+        expect(handle).toBe(1);
+        if (exit === null) return 0;
+        code[0] = exit;
+        return 1;
+      },
+      WaitForSingleObject: (handle: number, timeout: number) => {
+        expect([handle, timeout]).toEqual([1, 0]);
+        return wait;
+      },
+      CloseHandle: (handle: number) => closed.push(handle),
+    });
+    const job = windowsSessionJob();
+    try {
+      expect(job.includes(20, '10')).toBe(live);
+      expect(opened).toHaveLength(1);
+      expect(opened[0]! & SYNCHRONIZE).toBe(SYNCHRONIZE);
+    } finally {
+      job.close();
+    }
+    expect(closed).toEqual([1, 99]);
+  },
+);
 
 it('allows a Windows snapshot membership check only while the matching handle is open', async () => {
   let open = false;

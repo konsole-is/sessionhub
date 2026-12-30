@@ -117,6 +117,8 @@ const PROCESS_SET_QUOTA = 0x100;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const SYNCHRONIZE = 0x100000;
 const WAIT_OBJECT_0 = 0;
+const WAIT_TIMEOUT = 258;
+const STILL_ACTIVE = 259;
 
 /** Pins the process id until disposal. The wait blocks and succeeds only when the process exits. */
 export function windowsProcessExit(pid: number) {
@@ -197,23 +199,33 @@ export function windowsJob(): WindowsJob {
 
 /** Tracks detached descendants after their console and parent disappear. */
 export function windowsSessionJob() {
-  const { open, close, createJob, inJob, jobInfo, assignToJob, times } = (api ??= load());
+  const { open, close, createJob, inJob, jobInfo, assignToJob, times, exitCode, wait } = (api ??=
+    load());
   const job = createJob(null, null) as number;
   if (!job) throw new Error('Could not create a session job.');
   let closed = false;
   function member(pid: number, started: string | undefined, add: boolean) {
     if (closed) return null;
     const access =
-      PROCESS_QUERY_LIMITED_INFORMATION | (add ? PROCESS_TERMINATE | PROCESS_SET_QUOTA : 0);
+      PROCESS_QUERY_LIMITED_INFORMATION |
+      (add ? PROCESS_TERMINATE | PROCESS_SET_QUOTA : SYNCHRONIZE);
     const handle = open(access, pid);
     if (!handle) return null;
     try {
       if (started !== undefined && startTime(times, handle)?.toString() !== started) return null;
       const result = new Int32Array(1);
       const checked = inJob(handle, job, result);
-      if (checked && result[0]) return true;
-      if (add) return assignToJob(job, handle) !== 0;
-      return checked ? false : null;
+      if (add) return !!(checked && result[0]) || assignToJob(job, handle) !== 0;
+      // An exited process can still belong to the job and can even exit with STILL_ACTIVE.
+      const code = new Uint32Array(1);
+      if (
+        !checked ||
+        !exitCode(handle, code) ||
+        code[0] !== STILL_ACTIVE ||
+        wait(handle, 0) !== WAIT_TIMEOUT
+      )
+        return null;
+      return !!result[0];
     } finally {
       close(handle);
     }
@@ -221,7 +233,7 @@ export function windowsSessionJob() {
   return {
     add: (pid: number, started: string) => member(pid, started, true) === true,
     includes: (pid: number, started: string) => member(pid, started, false) === true,
-    /** Null for a failed check. Without a start time, the caller must keep the PID pinned. */
+    /** Null on failure or exit. Without a start time, the caller must keep the PID pinned. */
     membership: (pid: number, started: string | undefined) => member(pid, started, false),
     remain() {
       // JobObjectBasicAccountingInformation includes processes missing from the snapshot.
@@ -464,8 +476,6 @@ export function windowsProcessStart(pid: number): string | undefined {
     close(handle);
   }
 }
-
-const STILL_ACTIVE = 259;
 
 /** Whether the program with this creation time still runs. False when Windows cannot open it. */
 export function windowsProgramRuns(pid: number, started: string): boolean {

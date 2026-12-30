@@ -39,6 +39,7 @@ import {
   resolveWorktreeSettings,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { windowsProcessExit, type WindowsProcess } from '@sessionhub/protocol/windows';
 import { geminiIdle, geminiServerRunning, stopGemini } from '../agents/gemini-stop.ts';
 import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
 import { GeminiQueue, type GeminiNews } from '../agents/gemini-queue.ts';
@@ -370,11 +371,26 @@ function otherProfileCommand(
   return targets.length > 1 ? undefined : false;
 }
 
+function pinGeminiClients(handles: DisposableStack) {
+  const pinned = new Set<number>();
+  const pin = ({ pid, name }: WindowsProcess) => {
+    if (!isAgyExecutableName(name)) return;
+    try {
+      handles.use(windowsProcessExit(pid));
+      pinned.add(pid);
+    } catch {
+      // Without a handle spanning both scans, the retry may see a replacement.
+    }
+  };
+  return { pin, pinned };
+}
+
 interface JobCheck {
   blocked: boolean | null;
   group?: number;
   clients?: Map<number, string | undefined>;
   recipients?: Map<number, ProcessRow>;
+  shellControl?: ProcessRow;
 }
 
 type Recipient = ProcessRow & { invocation?: string | null };
@@ -1504,11 +1520,13 @@ export class SessionService {
       else if (this.host.isAlive(terminal.id)) identified = false;
     }
     if (!jobs.length) return identified;
-    const scan = () => this.readProcesses(true).catch(() => []);
+    using handles = new DisposableStack();
+    const { pin, pinned } = pinGeminiClients(handles);
+    const scan = () => this.readProcesses(true, pin).catch(() => []);
     const snapshot = await scan();
     let retry: ProcessRow[] | undefined;
     for (const { terminal, pid } of jobs) {
-      const rows = await this.terminalRows(terminal, pid, snapshot);
+      const rows = await this.terminalRows(terminal, pid, snapshot, pinned);
       const { blocked } = this.checkGeminiJob(terminal.sessionId, rows, pid);
       if (blocked !== null || !this.host.isAlive(terminal.id)) continue;
       if (this.store.value(geminiKey(terminal.sessionId)) === 'active') continue;
@@ -2843,6 +2861,7 @@ export class SessionService {
                     this.stopping ||
                     this.closing.has(session.id) ||
                     scanned?.blocked == null ||
+                    (scanned.shellControl && keys.length !== 1) ||
                     (launch.stateFile && readShellJob(launch.stateFile) !== 'agent') ||
                     pending.changed ||
                     (scanned.group !== undefined && scanned.group !== group) ||
@@ -2854,6 +2873,7 @@ export class SessionService {
                     return;
                   launch.group ??= scanned.group ?? group;
                   this.writeOwnerInput(terminalId, key, this.store.getSession(session.id));
+                  if (scanned.shellControl) return;
                 }
                 launch.checkedKeys = true;
               })
@@ -3157,7 +3177,12 @@ export class SessionService {
     }
   }
 
-  private async terminalRows(terminal: TerminalRecord, pid: number, rows: ProcessRow[]) {
+  private async terminalRows(
+    terminal: TerminalRecord,
+    pid: number,
+    rows: ProcessRow[],
+    pinned: Set<number>,
+  ) {
     const family = this.remainingPrograms.get(terminal.sessionId);
     if (!family?.job || this.host.pid(terminal.id) !== pid) return rows;
     const identity = this.host.windowsShell(terminal.id);
@@ -3238,7 +3263,7 @@ export class SessionService {
         const client = byPid.get(id);
         if (
           !client ||
-          (!before.started && clients?.includes(id)) ||
+          (!before.started && !pinned.has(id)) ||
           before.name !== client.name ||
           before.ppid !== client.ppid ||
           (before.started && before.started !== client.started) ||
@@ -3306,9 +3331,11 @@ export class SessionService {
     const result = new Map<string, JobCheck>();
     if (!jobs.length) return result;
     const scan = this.trackStop(async () => {
-      const snapshot = await this.readProcesses(true);
+      using handles = new DisposableStack();
+      const { pin, pinned } = pinGeminiClients(handles);
+      const snapshot = await this.readProcesses(true, pin);
       for (const { terminal, pid } of jobs) {
-        const rows = await this.terminalRows(terminal, pid, snapshot);
+        const rows = await this.terminalRows(terminal, pid, snapshot, pinned);
         const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
         result.set(terminal.id, check);
         const launch = this.launches.get(terminal.id);
@@ -3328,10 +3355,10 @@ export class SessionService {
         const sessionJob = family?.job;
         // Git Bash keeps one marker across all the commands on a line.
         const interactive = launch.stateFile ? this.host.interactivePid(terminal.id) : null;
-        const bash = sessionJob && rows.find((row) => row.pid === interactive);
+        const bash = interactive ? rows.find((row) => row.pid === interactive) : undefined;
         const throughUnreadableHelper = sessionJob && new Set<number>();
         if (launch.stateFile) {
-          const shellStart = bash?.started;
+          const shellStart = sessionJob && bash?.started;
           // Windows keeps the original parent ID after exit. Git Bash can reuse that ID.
           const children = rows.filter(
             (row) =>
@@ -3339,7 +3366,16 @@ export class SessionService {
               !row.zombie &&
               (!shellStart || !row.started || BigInt(row.started) >= BigInt(shellStart)),
           );
-          if (launch.firstKeys && interactive && children.length !== 1) {
+          const keys = launch.firstKeys?.keys;
+          // A Bash builtin such as read takes a manual control key in the shell itself.
+          if (
+            !children.length &&
+            !launch.job &&
+            keys?.length === 1 &&
+            ['\r', '\n', KITTY_ENTER, '\x03', '\x04'].includes(keys[0]!)
+          )
+            check.shellControl = bash;
+          if (launch.firstKeys && interactive && children.length > 1) {
             check.recipients = new Map(
               children.flatMap((child) => [
                 ...foregroundJob(rows, child, throughUnreadableHelper).members,
@@ -3377,7 +3413,11 @@ export class SessionService {
           continue;
         }
         if (!job || !current) {
-          if (forPrompt || launch.message || (launch.firstKeys && !check.recipients))
+          if (
+            forPrompt ||
+            launch.message ||
+            (launch.firstKeys && !check.recipients && !check.shellControl)
+          )
             check.blocked = null;
           continue;
         }

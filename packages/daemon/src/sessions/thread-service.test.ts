@@ -635,6 +635,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['wrapped Codex with a replaced intermediate process', []],
     ['wrapped Codex check outlives Bash', []],
     ['buffered paste with wrapped Codex replaced', []],
+    ['detached replacement in another job', []],
+    ['detached replacement with foreign marker', []],
+    ['detached replacement after paste', ['Feedback']],
+    ['detached replacement after a failed pin', []],
+    ['buffered paste with no child', []],
+    ['buffered paste with only an older child', []],
+    ['manual shell key followed by a paste', ['\r']],
+    ['manual shell key buffered with a paste', []],
+    ['manual shell key with a replaced shell', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -655,9 +664,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       runWrapper('A', 'node');
       const dir = mkdtempSync(join(tmpdir(), 'shell-'));
       const platform = process.platform;
+      const held = new Set<number>();
+      const pin = vi.spyOn(windows, 'windowsProcessExit').mockImplementation((pid) => {
+        if (scenario.endsWith('failed pin')) throw new Error('Access denied');
+        held.add(pid);
+        return { wait: () => false, [Symbol.dispose]: () => void held.delete(pid) };
+      });
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 21 && scenario.startsWith('detached replacement'))
+            return ['SESSIONHUB_TERMINAL=b'];
           if (pid === 21 && scenario.includes('codex below')) {
             if (scenario.startsWith('unmarked')) return [];
             if (
@@ -731,6 +748,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const membership = (pid: number) => {
+          if (pid === 21 && scenario === 'detached replacement in another job') return false;
           if (pid === 21 && scenario.startsWith('replaced codex'))
             return !environment.mock.calls.some(([id]) => id === pid);
           if (pid === 21 && scenario.startsWith('unverified agy ID')) return false;
@@ -771,7 +789,21 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         };
         type CheckPinned = (row: windows.WindowsProcess) => void;
         let initial = true;
+        let heldDuringRetry = false;
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario === 'buffered paste with no child') return shells;
+          if (scenario === 'buffered paste with only an older child') return [...shells, unrelated];
+          if (scenario.startsWith('manual shell key')) {
+            if (scenario.endsWith('replaced shell')) liveBashStart = '30';
+            return shells;
+          }
+          if (scenario.startsWith('detached replacement')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const client = { ...row(21, 18, 'agy'), started: initial ? undefined : '30' };
+            if (initial && scenario.endsWith('failed pin')) pinned?.(client);
+            initial = false;
+            return [...shells, node, client];
+          }
           if (scenario.includes('wrapped Codex')) {
             const clients = scenario.endsWith('intermediate process')
               ? [row(21, 20, 'node'), row(22, 21, 'codex')]
@@ -860,9 +892,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             return [...shells, node, { ...agy, started: undefined }];
           }
           if (scenario.startsWith('detached clients')) {
-            const started = initial ? undefined : '23';
+            const client = { ...row(23, 18, 'agy'), started: initial ? undefined : '23' };
+            if (initial) pinned?.(client);
             initial = false;
-            return [...shells, node, other, { ...row(23, 18, 'agy'), started }];
+            return [...shells, node, other, client];
           }
           if (scenario.startsWith('unreadable non-shell parent')) {
             if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
@@ -892,9 +925,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             return [...shells, node, other, { ...row(22, 20, 'codex'), started: undefined }];
           if (scenario.startsWith('detached client time')) {
             if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            if (readProcesses.mock.calls.length === 2) heldDuringRetry = held.has(21);
             const started = !initial && scenario.includes('resolves') ? '21' : undefined;
+            const client = { ...row(21, 18, 'agy'), started };
+            if (!started) pinned?.(client);
             initial = false;
-            return [...shells, node, { ...row(21, 18, 'agy'), started }];
+            return [...shells, node, client];
           }
           if (scenario === 'reused shell with an unmarked survivor') {
             const rows = [...shells, node, row(21, 18, 'agy')];
@@ -1027,6 +1063,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
           return;
         }
+        if (scenario.startsWith('manual shell key')) {
+          sessionService.ownerTypes('term-A', '\r');
+          if (scenario.includes('followed')) await sessionService['waitForGeminiScans']('A');
+          if (scenario.endsWith('paste')) sessionService.ownerTypes('term-A', 'Feedback\r');
+          await sessionService['waitForGeminiScans']('A');
+          expect(host.written.map(([, data]) => data)).toEqual(keys);
+          return;
+        }
         if (scenario.startsWith('buffered paste')) {
           sessionService.ownerTypes('term-A', 'Feedback\r');
           await sessionService['waitForGeminiScans']('A');
@@ -1041,6 +1085,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
+        if (scenario === 'detached client time resolves elsewhere') {
+          expect(pin).toHaveBeenCalledWith(21);
+          expect(heldDuringRetry).toBe(true);
+          expect(held.size).toBe(0);
+        }
         if (
           scenario.startsWith('new launcher') ||
           scenario.startsWith('unverified agy ID') ||
@@ -1077,6 +1126,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           expect(store.value('gemini-conversation:A')).toBeNull();
       } finally {
         Object.defineProperty(process, 'platform', { value: platform });
+        pin.mockRestore();
         environment.mockRestore();
         rmSync(dir, { recursive: true, force: true });
       }
