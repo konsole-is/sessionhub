@@ -18,6 +18,7 @@ function toVersion3(db: Database): void {
     DROP TABLE artifact_requests;
     ALTER TABLE activity DROP COLUMN kind;
     ALTER TABLE sessions DROP COLUMN model;
+    ALTER TABLE sessions DROP COLUMN title_settled;
     ALTER TABLE threads DROP COLUMN written_at;
     DROP TABLE review_comments;
     DROP TABLE reviews;
@@ -442,7 +443,8 @@ describe('Store', () => {
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
        ALTER TABLE project_steps DROP COLUMN waits; ALTER TABLE projects DROP COLUMN recommended;
-       PRAGMA user_version = ${version - 27};`);
+       ALTER TABLE sessions DROP COLUMN title_settled;
+       PRAGMA user_version = ${version - 28};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -575,6 +577,25 @@ describe('openDatabase', () => {
     reopened.db.close();
   });
 
+  it('keeps that a title is settled across a restart, and not for a session of an older version', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    old.insertSession(sessionRecord({ id: 'a', titleBy: 'agent' }));
+    const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
+      user_version: number;
+    };
+    old.db.exec(`ALTER TABLE sessions DROP COLUMN title_settled;
+      PRAGMA user_version = ${version - 1}`);
+    old.db.close();
+    const upgraded = new Store(openDatabase(file));
+    expect(upgraded.getSession('a')!.titleSettled).toBe(false);
+    upgraded.updateSession('a', { titleSettled: true });
+    upgraded.db.close();
+    const reopened = new Store(openDatabase(file));
+    expect(reopened.getSession('a')!.titleSettled).toBe(true);
+    reopened.db.close();
+  });
+
   it('lets a session whose wait ran out in an older version wait again', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const store = new Store(openDatabase(file));
@@ -597,7 +618,8 @@ describe('openDatabase', () => {
       ALTER TABLE messages DROP COLUMN request_id;
       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
       ALTER TABLE project_steps DROP COLUMN waits; ALTER TABLE projects DROP COLUMN recommended;
-      PRAGMA user_version = ${version - 9}`);
+      ALTER TABLE sessions DROP COLUMN title_settled;
+      PRAGMA user_version = ${version - 10}`);
     store.db.close();
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('expired')).toMatchObject({
@@ -627,7 +649,8 @@ describe('openDatabase', () => {
     store.updateSession('asking', question);
     store.db
       .exec(`ALTER TABLE project_steps DROP COLUMN waits; ALTER TABLE projects DROP COLUMN recommended;
-      PRAGMA user_version = ${version - 2}`);
+      ALTER TABLE sessions DROP COLUMN title_settled;
+      PRAGMA user_version = ${version - 3}`);
     store.db.close();
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('warned')).toMatchObject({ state: 'idle', attention: null });
@@ -949,7 +972,8 @@ describe('Store projects', () => {
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-       PRAGMA user_version = ${version - 28}`);
+       ALTER TABLE sessions DROP COLUMN title_settled;
+       PRAGMA user_version = ${version - 29}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

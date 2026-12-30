@@ -545,6 +545,7 @@ export function publicSession(record: SessionRecord): Session {
     ancestors: _ancestors,
     independentOrigin: _independentOrigin,
     titleBy: _titleBy,
+    titleSettled: _titleSettled,
     createdWorktree: _createdWorktree,
     ...session
   } = record;
@@ -1392,6 +1393,7 @@ export class SessionService {
       workspaces: [],
       ancestors: [],
       titleBy: title ? titleBy : 'folder',
+      titleSettled: false,
       createdWorktree,
       createdAt: now,
       updatedAt: now,
@@ -1486,7 +1488,12 @@ export class SessionService {
     if (!trimmed) throw new RpcError('the title is empty', 'invalid');
     const session = this.get(sessionId);
     if (session.titleBy === 'owner') return false;
-    this.store.updateSession(sessionId, { title: trimmed, titleBy: 'agent' });
+    this.store.updateSession(sessionId, {
+      title: trimmed,
+      titleBy: 'agent',
+      titleSettled:
+        session.titleSettled || (session.titleBy === 'agent' && session.title !== trimmed),
+    });
     if (session.title !== trimmed)
       this.store.addActivity(sessionId, `Named the session "${trimmed}"`);
     this.notifier.changed('sessions');
