@@ -46,11 +46,12 @@ function runsShellBelowAgent(rows: ProcessRow[], shellPid: number): boolean {
   return false;
 }
 
-/** Live agy process IDs in the terminal job, or null when the job cannot be identified. */
+/** Live agy IDs or null for an unknown job. Records Windows parents with no start time. */
 export function antigravityProcesses(
   rows: ProcessRow[],
   shellPid: number,
   platform: NodeJS.Platform = process.platform,
+  unknownParents?: Set<number>,
 ): number[] | null {
   const shell = rows.find((row) => row.pid === shellPid);
   if (!shell) return null;
@@ -69,8 +70,13 @@ export function antigravityProcesses(
       if (!parent) return false;
       if (child.started && parent.started && BigInt(child.started) < BigInt(parent.started))
         return false;
-      if (parent.pid === shellPid) return true;
       seen.add(parent.pid);
+      if (parent.pid === shellPid) {
+        if (unknownParents) {
+          for (const id of seen) if (!byPid.get(id)?.started) unknownParents.add(id);
+        }
+        return true;
+      }
       child = parent;
     }
     return false;

@@ -552,6 +552,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['older descendant exits after paste', ['Feedback', '\r']],
     ['sleep started with the client', []],
     ['sleep with unknown start time', []],
+    ['new launcher has a reused ID', ['Feedback', '\r']],
+    ['new launcher belongs to Gemini', []],
+    ['new launcher stays unreadable', []],
+    ['new launcher scan fails', []],
+    ['new launcher loses its child', []],
+    ['new launcher with a replaced client', []],
+    ['new launcher stays unreadable after paste', ['Feedback']],
+    ['new launcher exits before verification', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -578,6 +586,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           if (pid === 19 && scenario === 'other terminal shell') return ['SESSIONHUB_TERMINAL=b'];
           if (scenario === 'missing marker' || pid === 19) return [];
           if (pid === 20 && scenario === 'exiting parent with unmarked agy') return [];
+          if (pid === 23 && scenario === 'new launcher exits before verification') return [];
           return [
             pid === 20 && scenario.endsWith('other terminal')
               ? 'SESSIONHUB_TERMINAL=b'
@@ -617,6 +626,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         };
         let initial = true;
         readProcesses.mockImplementation(async () => {
+          if (scenario.startsWith('new launcher')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            if (!initial && scenario === 'new launcher scan fails') throw new Error('Scan failed');
+            if (!initial && scenario === 'new launcher loses its child') return [...shells, node];
+            const exited = scenario === 'new launcher exits before verification';
+            if (!initial && exited) return [...shells, node, row(23, 22, 'agy')];
+            const gemini = exited || scenario === 'new launcher belongs to Gemini';
+            const replaced = !initial && scenario === 'new launcher with a replaced client';
+            const known = !initial && !scenario.includes('stays unreadable');
+            initial = false;
+            const launcher = { ...row(22, 20, 'launcher'), started: known ? '22' : undefined };
+            const agy = gemini ? row(23, 22, 'agy') : { ...row(9, 22, 'agy'), started: '21' };
+            return [...shells, replaced ? { ...node, started: '21' } : node, launcher, agy];
+          }
           if (scenario === 'exiting agy') {
             return [...shells, { ...row(19, 11, 'agy'), started: undefined }, node];
           }
@@ -685,8 +708,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
-        if (scenario.endsWith('agy')) expect(store.value('gemini-conversation:A')).toBe('active');
-        if (scenario === 'agy older than the shell')
+        if (scenario.startsWith('new launcher'))
+          expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
+        if (scenario.endsWith('agy') || scenario === 'new launcher belongs to Gemini')
+          expect(store.value('gemini-conversation:A')).toBe('active');
+        else if (scenario === 'agy older than the shell' || scenario.startsWith('new launcher'))
           expect(store.value('gemini-conversation:A')).toBeNull();
       } finally {
         Object.defineProperty(process, 'platform', { value: platform });

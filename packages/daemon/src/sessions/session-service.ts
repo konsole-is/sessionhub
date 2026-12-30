@@ -3163,13 +3163,33 @@ export class SessionService {
       return parents;
     };
     const wrappers = unresolved(rows);
-    if (!wrappers.size) return linked;
+    // A launcher first seen after Windows pinned the process IDs has no creation time.
+    const unknownParents = new Set<number>();
+    const clients = antigravityProcesses(linked, pid, 'win32', unknownParents);
     // A fresh list can lose evidence of Gemini or reveal another recipient.
-    if (antigravityProcesses(linked, pid)?.length) return linked;
+    if (!unknownParents.size && (!wrappers.size || clients?.length)) return linked;
     const snapshot = await this.readProcesses(true).catch(() => []);
     const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
-    if (antigravityProcesses(fresh, pid)?.length) return fresh;
+    const stillUnknown = new Set<number>();
+    const current = antigravityProcesses(fresh, pid, 'win32', stillUnknown);
+    if (!current || stillUnknown.size) return [];
+    if (current.length) return fresh;
     if (unresolved(snapshot).size || snapshot.some((row) => wrappers.has(row.pid))) return [];
+    if (clients?.length) {
+      const shellExited = [...unknownParents].some((id) => wrappers.has(id));
+      for (const id of clients) {
+        const client = linked.find((row) => row.pid === id)!;
+        const same = snapshot.some((row) => row.pid === id && row.started === client.started);
+        if (!client.started || !same) return [];
+        // An unmarked Gemini can outlive its shell. Its Windows job still identifies it.
+        if (shellExited && job.includes(id, client.started)) return linked;
+      }
+      for (const id of unknownParents) {
+        if (!snapshot.some((row) => row.pid === id && row.started)) return [];
+      }
+      const children = (list: ProcessRow[]) => list.filter((row) => row.ppid === interactive);
+      return isDeepStrictEqual(children(linked), children(fresh)) ? fresh : [];
+    }
     // A surviving helper must not inherit a message from a client that exited.
     const roots = new Set<number>();
     for (const row of [...linked, ...fresh]) {
