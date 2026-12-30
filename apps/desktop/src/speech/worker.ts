@@ -43,7 +43,7 @@ function oneAtATime(recognizer: Recognizer): Recognizer {
 function tryPunctuation(dir: string, model: SpeechModelId): AddPunct | null {
   // Parakeet punctuates from the audio. The punctuation model sees only the words, and splits and
   // joins sentences that Parakeet had right.
-  if (model === 'parakeet-tdt-0.6b') return null;
+  if (model !== 'moonshine-base') return null;
   try {
     return loadPunctuation(dir);
   } catch {

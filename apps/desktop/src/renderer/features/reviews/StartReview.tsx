@@ -87,7 +87,7 @@ export function StartReview({
   const [approves, setApproves] = useState<boolean | null>(null);
 
   const config = useConfig().data;
-  const canApprove = useFeature('review-approval');
+  const canApprove = useFeature('review-approval') ?? false;
   const approveWithoutReview =
     canApprove && (approves ?? config?.reviews.follow.approveWithoutReview ?? false);
   const source = sourceOf(choice, query);

@@ -149,6 +149,7 @@ it('reports a failed load after release and discards the queued recording', asyn
 it.each([
   ['moonshine-base', 'I want to add a button.'],
   ['parakeet-tdt-0.6b', 'I want to. Add a button.'],
+  ['parakeet-ultra', 'I want to. Add a button.'],
 ] as const)('gives the punctuation of a %s dictation as "%s"', async (model, text) => {
   const { speech, loading, press, events, service } = await setup();
   onTestFinished(() => service.dispose());

@@ -12,6 +12,7 @@ export const FEATURES = [
   'setup-checks',
   'review-approval',
   'start-steps',
+  'parakeet-ultra',
 ] as const;
 
 export type Feature = (typeof FEATURES)[number];
