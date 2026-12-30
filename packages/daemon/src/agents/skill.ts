@@ -257,7 +257,12 @@ ${SESSION_MESSAGE_RULE}
 
 Once you know what the session is about, call \`name_session\` with a few words that
 name its task, such as "Retry failed restores". The owner sees the title in the sidebar.
-Call it again only when the task changes. A title that the owner chose stays.
+Look at the title again when you know what you will build or deliver, such as after an
+investigation or an approved plan. If it no longer names that work, call \`name_session\`
+again. For example, "Diagnose the missing Codex prompt" becomes "Restore missing Codex
+prompts" once the cause is known. Do the same when the task changes. sessionhub asks once,
+in the reply to your first \`explain_changes\` or pull request, if the title is still the
+early one. Keep a title that still fits. A title that the owner chose stays.
 
 ## Session worktrees
 

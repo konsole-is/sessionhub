@@ -780,7 +780,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   send_to_session: `Send a message to your parent session or to one of your direct child sessions. sessionhub hands it to the agent of that session, which starts a turn for it. ${CHILD_REPORT_RULE} read_status lists your parent and children with their ids.`,
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
   name_session:
-    'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
+    'Give the session a short title that names its task, once you know what the session is about. Call it again when you know what you will build or deliver and the title no longer names that work. The title stays when the owner named the session.',
   read_theme:
     'Read how sessionhub looks now, the saved and built-in themes that you can start from, and every color and style that you can change in each section of the app, with what it accepts.',
   propose_theme:
@@ -800,7 +800,7 @@ export const serverInstructions = [
   '- Call add_artifact for each pull request or issue you create. To track an existing one, use the same tool with kind "pr" or "issue", its title and full URL. Skip links you only read for context. Also register each document you write for the owner and each missing preview URL or file you invite them to try, inspect, compare or review.',
   '- Registration and links in chat or phase details do not request review. For review now, including previews or a plan to approve, call show_artifacts once before ending the turn with the whole set, starting point first, and a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait.',
   `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
-  '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
+  '- When you know what the session is about, call name_session with a short title for its task. When you know what you will build or deliver, such as after an investigation or an approved plan, look at the title again, and call name_session if it no longer names the work. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
   `- End every turn with end_turn. ${END_TURN_CHOICES}`,
 ].join('\n');

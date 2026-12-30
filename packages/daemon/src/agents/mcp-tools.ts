@@ -993,7 +993,7 @@ export class McpTools {
     );
     changesChanged(this.notifier, this.store, session.id);
     const files = args.changes.reduce((count, change) => count + change.files.length, 0);
-    return `Recorded ${args.changes.length} changes covering ${files} files.`;
+    return `Recorded ${args.changes.length} changes covering ${files} files.${this.titleQuestion(session.id)}`;
   }
 
   private async linkTests(
@@ -1080,7 +1080,25 @@ export class McpTools {
     overviewChanged(this.notifier, this.store, session.id);
     if (args.kind === 'pr' || args.kind === 'issue')
       gitChanged(this.notifier, this.store, session.id);
-    return created ? 'Artifact added.' : 'The artifact was already listed.';
+    const reply = created ? 'Artifact added.' : 'The artifact was already listed.';
+    return args.kind === 'pr' ? `${reply}${this.titleQuestion(session.id)}` : reply;
+  }
+
+  /**
+   * A line for the end of a reply that asks if the title still names the work. A session gets
+   * it once. Empty when the title is settled, when the owner chose it, or in a review session.
+   */
+  private titleQuestion(sessionId: string): string {
+    const session = this.store.getSession(sessionId);
+    if (
+      !session ||
+      session.titleSettled ||
+      session.titleBy === 'owner' ||
+      isReviewSession(this.store, sessionId)
+    )
+      return '';
+    this.store.updateSession(sessionId, { titleSettled: true });
+    return `\nThis session is still named "${plainTitle(session)}". If that no longer names the work, call name_session.`;
   }
 
   private showArtifacts(
