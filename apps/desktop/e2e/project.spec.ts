@@ -589,7 +589,9 @@ test('starts a session on a step from the plan and stays on the project page', a
   await expect(plan.getByRole('button', { name: 'Start work on "Docs"' })).toHaveCount(0);
   await plan.getByRole('button', { name: 'Start next: Parser' }).click();
 
-  await expect(plan.getByRole('button', { name: 'Parser', exact: true })).toBeVisible();
+  // The row of Docs also names Parser, so look for the session only in the row of the step.
+  const row = plan.locator(`[data-step-id="${parser!.id}"]`);
+  await expect(row.getByRole('button', { name: 'Parser', exact: true })).toBeVisible();
   const [taken, waiting] = await read();
   const sessions = await client.request('sessions.list', {});
   expect(sessions.find((session) => session.id === taken!.sessionId)?.title).toBe('Parser');
