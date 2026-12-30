@@ -113,6 +113,38 @@ describe('the plan of a project, with script agents', () => {
     );
   });
 
+  it('starts one session on two steps, and the agent of a second one sees that they are taken', async () => {
+    await daemon.client.request('projects.changePlan', {
+      projectId: project.id,
+      changes: ['Command', 'Parser'].map((title) => ({
+        kind: 'add' as const,
+        title,
+        after: null,
+        sessionId: null,
+      })),
+    });
+    const { steps } = await view();
+    const session = await daemon.client.request('sessions.create', {
+      cwd: a.cwd,
+      projectId: project.id,
+      stepIds: steps.map((step) => step.id),
+    });
+    const own = await agentScript(daemon, session.id);
+    started.agents.push(own);
+
+    const mine = JSON.parse(await own.call('read_project', {})) as ReadProject;
+    expect(mine.steps.map(({ title, mine }) => ({ title, mine }))).toEqual([
+      { title: 'Parser', mine: true },
+      { title: 'Command', mine: true },
+    ]);
+    const answer = await agentB.call('report_status', {
+      summary: 'Writing the parser too.',
+      phases: [{ title: 'Write the parser', state: 'doing', step_id: steps[0]!.id }],
+    });
+    expect(answer).toContain('Parser');
+    expect((await view()).steps.map((step) => step.sessionId)).toEqual([session.id, session.id]);
+  });
+
   it('alerts the apps about a change that stopped, until the owner drops it', async () => {
     const alerts: ProjectAlert[] = [];
     daemon.client.on('project.alert', (alert) => alerts.push(alert));

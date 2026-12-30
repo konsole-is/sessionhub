@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { applyDesignCommand } from './design-rules.ts';
+import { chooseSteps, waitRefusal, waitsOutside } from './start-steps.ts';
 import { ProjectMirror } from './project-mirror.ts';
 import { answerAlert, decisionAlert, planChangeAlert, waitingItems } from './project-alerts.ts';
 import { ProjectUpdates } from './project-updates.ts';
@@ -23,6 +24,7 @@ import type {
 import {
   emptyProjectDesign,
   changeAnswerMessage,
+  isFreeStep,
   phaseLinks,
   PROJECT_CHANGED_NOTE,
   RpcError,
@@ -46,6 +48,18 @@ const NOTE_INTERVAL_MS = 60_000;
 
 /** The actor of a change that the owner asks for in the app. */
 const APP: Omit<Actor, 'memberId'> = { sessionId: null, confirmed: [] };
+
+/** Free steps that one start of a session holds until the session exists. */
+export interface StepReservation {
+  title: string;
+  prompt: string;
+  /** Why the session can no longer take the steps, or null. */
+  problem(): RpcError | null;
+  /** Gives the steps to the session, which is in the project. Call only without a `problem`. */
+  take(sessionId: string): void;
+  /** Ends the reservation of a start that failed, and frees the steps that its session took. */
+  cancel(): void;
+}
 
 export interface ProjectServiceOptions {
   store: Store;
@@ -73,6 +87,8 @@ export class ProjectService {
   /** The sessions whose project changed since their agent last read it. */
   private readonly changed = new Set<string>();
   private readonly deliveries = new Map<string, { at: number }>();
+  /** The free steps on which a session starts now. A restart of the daemon ends each start. */
+  private readonly startingSteps = new Set<string>();
 
   readonly mirror?: ProjectMirror;
   readonly updates: ProjectUpdates;
@@ -295,7 +311,86 @@ export class ProjectService {
     const sessionIds = state.sessionIds.filter(
       (sessionId) => this.store.getSession(sessionId)?.state !== 'archived',
     );
-    return { ...state, sessionIds, pending: this.store.pendingChanges(projectId) };
+    const starting = state.steps.flatMap((step) =>
+      this.startingSteps.has(step.id) ? [step.id] : [],
+    );
+    return {
+      ...state,
+      sessionIds,
+      pending: this.store.pendingChanges(projectId),
+      ...(starting.length > 0 ? { starting } : {}),
+    };
+  }
+
+  /**
+   * Holds the steps for a session that starts, so that no other session takes them. Only the
+   * steps are held, and the rest of their phase stays open. Fails as `chooseSteps` does, and
+   * with `not_found` for an unknown project. The caller calls `take` or `cancel`.
+   */
+  reserveSteps(projectId: string, stepIds: string[], ignoreWaits: boolean): StepReservation {
+    const { steps, title, prompt, skipped } = chooseSteps(
+      this.get(projectId),
+      stepIds,
+      ignoreWaits,
+      (sessionId) => this.store.getSession(sessionId)?.title ?? sessionId,
+    );
+    const ids = steps.map((step) => step.id);
+    for (const id of ids) this.startingSteps.add(id);
+    this.notify('projects');
+    let held = true;
+    let takenBy: string | null = null;
+    const end = () => {
+      if (!held) return;
+      held = false;
+      for (const id of ids) this.startingSteps.delete(id);
+    };
+    const assign = (stepIds: string[], sessionId: string | null, by: string) =>
+      allowed(
+        this.request(
+          projectId,
+          {
+            kind: 'changePlan',
+            changes: stepIds.map((stepId) => ({ kind: 'assign', stepId, sessionId })),
+            reason: null,
+            touches: [],
+          },
+          { sessionId: by, confirmed: [] },
+        ),
+      );
+    return {
+      title,
+      prompt,
+      problem: () => {
+        const plan = this.store.projectSteps(projectId);
+        for (const { id, title } of steps) {
+          const now = plan.find((one) => one.id === id);
+          if (!now) return new RpcError(`"${title}" is no longer in the plan.`, 'unknown_step');
+          if (!isFreeStep(now)) return new RpcError(`"${title}" is no longer free.`, 'step_taken');
+        }
+        // The owner and the prompt know only the waits from before the start.
+        const added = waitsOutside(plan, ids).find(
+          ({ step, on }) => !skipped.some((one) => one.step.id === step.id && one.on.id === on.id),
+        );
+        return added ? waitRefusal(added) : null;
+      },
+      take: (sessionId) => {
+        end();
+        assign(ids, sessionId, sessionId);
+        takenBy = sessionId;
+      },
+      cancel: () => {
+        if (held) {
+          end();
+          this.notify('projects');
+        }
+        if (takenBy === null) return;
+        const taken = this.store
+          .projectSteps(projectId)
+          .filter((step) => ids.includes(step.id) && step.sessionId === takenBy)
+          .map((step) => step.id);
+        if (taken.length > 0) assign(taken, null, takenBy);
+      },
+    };
   }
 
   /** What waits for the owner in each project. Nothing waits in a project that does not exist. */
@@ -403,6 +498,7 @@ export class ProjectService {
       const state = this.loadState(projectId);
       const decision =
         inOtherProject(this.store, projectId, request) ??
+        this.startsElsewhere(state, request) ??
         decide(state, request, { ...actor, memberId: this.identity.memberId });
       if (decision.kind === 'allow')
         this.append(state, projectId, eventBody(request), actor.sessionId);
@@ -421,6 +517,22 @@ export class ProjectService {
         this.notify('sessions');
     }
     return decision;
+  }
+
+  /** The refusal of an assign of a step on which a session starts now, else null. */
+  private startsElsewhere(state: ProjectState, request: ProjectRequest): Decision | null {
+    if (request.kind !== 'changePlan') return null;
+    const change = request.changes.find(
+      (one) =>
+        one.kind === 'assign' && one.sessionId !== null && this.startingSteps.has(one.stepId),
+    );
+    if (change?.kind !== 'assign') return null;
+    const title = state.steps.find((step) => step.id === change.stepId)?.title ?? change.stepId;
+    return {
+      kind: 'refuse',
+      code: 'held',
+      message: `A new session starts on step "${title}" now. Take another step.`,
+    };
   }
 
   /** Only the owner can erase a project. Its sessions keep their own history and running agents. */

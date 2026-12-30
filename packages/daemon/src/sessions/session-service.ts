@@ -96,7 +96,7 @@ import {
   runsBackgroundCommands,
   type ProcessRow,
 } from '../pty/background-commands.ts';
-import type { ProjectService } from '../projects/project-service.ts';
+import type { ProjectService, StepReservation } from '../projects/project-service.ts';
 import { findGitBash } from '../pty/git-bash.ts';
 import { isCodexOrClaude, ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
 import {
@@ -577,6 +577,8 @@ export interface InternalCreateOptions {
    * is archived and the start rejects with its error.
    */
   beforeLaunch?: (session: SessionRecord) => Promise<void>;
+  /** The project steps that the session takes when it joins `projectId`. */
+  steps?: StepReservation;
 }
 
 export interface SendOptions {
@@ -967,8 +969,42 @@ export class SessionService {
     internal: InternalCreateOptions = {},
   ): Promise<Session> {
     return this.whileOpening(() =>
-      withGitSignal(this.startDeadline.signal, () => this.createNow(params, titleBy, internal)),
+      withGitSignal(this.startDeadline.signal, () =>
+        params.stepIds === undefined
+          ? this.createNow(params, titleBy, internal)
+          : this.createOnSteps(params, params.stepIds, titleBy, internal),
+      ),
     );
+  }
+
+  /** Reserves the steps before anything else, so that a second start on one of them fails. */
+  private async createOnSteps(
+    params: CreateSessionParams,
+    stepIds: string[],
+    titleBy: 'owner' | 'agent',
+    internal: InternalCreateOptions,
+  ): Promise<Session> {
+    if (params.projectId === undefined || !this.projects)
+      throw new RpcError('a start on steps needs the project of the steps', 'invalid');
+    if (params.prompt !== undefined)
+      throw new RpcError('a start on steps writes its own prompt', 'invalid');
+    const steps = this.projects.reserveSteps(
+      params.projectId,
+      stepIds,
+      params.ignoreWaits === true,
+    );
+    try {
+      return await this.createNow(
+        { ...params, title: params.title ?? steps.title, prompt: steps.prompt },
+        // The agent can give the session a better name than the plan.
+        params.title === undefined ? 'agent' : titleBy,
+        { ...internal, steps },
+      );
+    } catch (error) {
+      // The store can be closed by now. The reservation ends with the daemon.
+      if (!this.startsClosed) steps.cancel();
+      throw error;
+    }
   }
 
   /** Runs `open`, which starts or reopens a session. Until it settles, the daemon is not idle. */
@@ -1107,7 +1143,7 @@ export class SessionService {
                 ? new RpcError(`no project ${params.projectId}`, 'not_found')
                 : !existsSync(placed.cwd)
                   ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
-                  : null;
+                  : (internal.steps?.problem() ?? null);
           if (refusal) throw refusal;
           if (siblingOf) this.requireLiveCaller(siblingOf);
           this.rejectReservedWorktree(realPathOrSame(placed.cwd), id);
@@ -1180,6 +1216,7 @@ export class SessionService {
             claim,
           });
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
+        internal.steps?.take(id);
         releasePlace();
         const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
         if (!siblingOf) claim?.();
@@ -1246,6 +1283,9 @@ export class SessionService {
         }
         await this.queues.get(record.id);
         this.startDeadline.signal.throwIfAborted();
+        // The agent never read the prompt that names the steps.
+        if (internal.steps)
+          throw new RpcError('The session ended before its agent started.', 'invalid');
         return publicSession(this.get(record.id));
       };
       if (!mayStart()) return cancelled();

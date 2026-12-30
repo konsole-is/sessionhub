@@ -873,7 +873,9 @@ export class McpTools {
           state: step.state,
           session: titleOf(step.sessionId),
           mine: step.sessionId === session.id,
-          ...(isReadyStep(step, view.steps) ? { ready: true } : {}),
+          ...(isReadyStep(step, view.steps) && !view.starting?.includes(step.id)
+            ? { ready: true }
+            : {}),
           ...(step.waits ? { waits_for: stepWaits(step, view.steps).map(waitText) } : {}),
           links: step.links.flatMap((link) => phaseLinkText(link, artifacts) ?? []),
         })),
