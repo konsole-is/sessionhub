@@ -89,6 +89,45 @@ it('distinguishes Windows job nonmembers from failed identity and membership che
   expect(job.membership(21, '10')).toBeNull();
 });
 
+it('allows a Windows snapshot membership check only while the matching handle is open', async () => {
+  let open = false;
+  let snapshot = 0;
+  let index = 0;
+  const next = (_handle: number, entry: object) => {
+    if (++index > snapshot) return 0;
+    Object.assign(entry, {
+      th32ProcessID: 20 + index,
+      th32ParentProcessID: 1,
+      szExeFile: 'agy.exe',
+    });
+    return 1;
+  };
+  const { windowsProcessesWithStartTimes } = await mockWindows({
+    CreateToolhelp32Snapshot: () => {
+      index = 0;
+      return ++snapshot;
+    },
+    Process32FirstW: next,
+    Process32NextW: next,
+    OpenProcess: () => {
+      open = true;
+      return 7;
+    },
+    GetProcessTimes: () => 0,
+    CloseHandle: (handle: number) => {
+      if (handle === 7) open = false;
+    },
+  });
+  const checked: number[] = [];
+  const rows = windowsProcessesWithStartTimes(({ pid }) => {
+    expect(open).toBe(true);
+    checked.push(pid);
+  });
+  expect(rows.map((row) => row.pid)).toEqual([21, 22]);
+  expect(checked).toEqual([21]);
+  expect(open).toBe(false);
+});
+
 it.each([
   { exit: 'has exit code 0 before its exit is signaled', code: 0, signaled: false, runs: false },
   { exit: 'has exit code 259 and no signal', code: 259, signaled: false, runs: true },

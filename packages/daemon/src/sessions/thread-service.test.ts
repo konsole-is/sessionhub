@@ -594,6 +594,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['orphan with unknown membership', []],
     ['orphan outside the job during Stop', []],
     ['orphan with unknown membership during Stop', []],
+    ['stale launcher with an unmarked client', []],
+    ['stale launcher with an unmarked client after paste', ['Feedback']],
+    ['stale launcher with a client older than Bash', ['Feedback', '\r']],
+    ['stale launcher with a client elsewhere', ['Feedback', '\r']],
+    ['older codex below an unreadable helper', []],
+    ['older codex below two unreadable helpers', []],
+    ['same-age codex below an unreadable helper', ['Feedback', '\r']],
+    ['unverified agy ID reused before paste', []],
+    ['unverified agy ID reused after paste', ['Feedback']],
+    ['unverified agy ID reused by another Gemini client', []],
+    ['orphan without a pinned identity', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -617,6 +628,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 21 && scenario.startsWith('stale launcher'))
+            return scenario.endsWith('elsewhere') ? ['SESSIONHUB_TERMINAL=b'] : [];
           if (scenario.startsWith('detached clients')) {
             if (pid === 23) return ['SESSIONHUB_TERMINAL=b'];
             if (pid === 20 || pid === 21) {
@@ -679,6 +692,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const membership = (pid: number) => {
+          if (pid === 21 && scenario.startsWith('unverified agy ID')) return false;
           if (pid === 21 && scenario.startsWith('orphan')) {
             if (scenario.includes('unknown membership')) return null;
             if (
@@ -701,8 +715,39 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           remain: () => true,
           close: vi.fn(),
         };
+        type CheckPinned = (row: windows.WindowsProcess) => void;
         let initial = true;
-        readProcesses.mockImplementation(async () => {
+        readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario.startsWith('stale launcher')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const started = scenario.endsWith('older than Bash') ? '10' : '21';
+            return [...shells, node, row(22, 20, 'launcher'), { ...row(21, 22, 'agy'), started }];
+          }
+          if (scenario.includes('codex below')) {
+            const git = { ...row(22, 20, 'git'), started: undefined };
+            const helpers = scenario.includes('two')
+              ? [git, { ...row(23, 22, 'rg'), started: undefined }]
+              : [git];
+            const started = scenario.startsWith('older') ? '19' : '20';
+            return [
+              ...shells,
+              node,
+              ...helpers,
+              { ...row(21, helpers.at(-1)!.pid, 'codex'), started },
+            ];
+          }
+          if (scenario.startsWith('unverified agy ID')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const agy = row(21, 20, 'agy');
+            if (!initial)
+              return [
+                ...shells,
+                node,
+                scenario.endsWith('Gemini client') ? agy : row(21, 1, 'other'),
+              ];
+            initial = false;
+            return [...shells, node, { ...agy, started: undefined }];
+          }
           if (scenario.startsWith('detached clients')) {
             const started = initial ? undefined : '23';
             initial = false;
@@ -716,8 +761,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           }
           if (scenario.startsWith('orphan')) {
             const started = !initial && scenario.endsWith('recovered time') ? '21' : undefined;
+            const agy = { ...row(21, 18, 'agy'), started };
+            if (!started && scenario !== 'orphan without a pinned identity') pinned?.(agy);
             initial = false;
-            return [...shells, node, { ...row(21, 18, 'agy'), started }];
+            return [...shells, node, agy];
           }
           if (scenario.startsWith('wrapped client time')) {
             const readable =
@@ -765,7 +812,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               ...row(19, 17, 'launcher'),
               started: initial ? undefined : replaced ? '19' : '30',
             };
-            const wrapper = { ...row(17, 18, 'node'), started: !initial && replaced ? '18' : '17' };
+            const wrapper = {
+              ...row(17, 18, 'node'),
+              started: !initial && replaced ? '18' : '17',
+            };
             const rows = [...shells, wrapper, parent, agent];
             if (initial) rows.push(sh);
             initial = false;
@@ -880,6 +930,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         expect(host.written.map(([, data]) => data)).toEqual(keys);
         if (
           scenario.startsWith('new launcher') ||
+          scenario.startsWith('unverified agy ID') ||
+          scenario.startsWith('stale launcher with an unmarked') ||
           scenario === 'unreadable non-shell parent resolves to Gemini' ||
           scenario.startsWith('missing agy time') ||
           scenario.startsWith('detached client time')
@@ -894,6 +946,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           expect(store.value('gemini-conversation:A')).toBe('active');
         else if (
           scenario === 'agy older than the shell' ||
+          scenario.startsWith('stale launcher') ||
+          scenario.startsWith('unverified agy ID') ||
           scenario.startsWith('orphan') ||
           scenario.startsWith('unreadable non-shell parent') ||
           scenario.startsWith('new launcher') ||

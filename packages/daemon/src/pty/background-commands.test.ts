@@ -169,6 +169,27 @@ describe('readProcesses', () => {
     }
   });
 
+  it('allows a membership check during a Windows snapshot for an unreadable start time', async () => {
+    const platform = process.platform;
+    const client = { pid: 21, ppid: 20, name: 'agy', started: undefined };
+    const list = vi
+      .spyOn(windows, 'windowsProcessesWithStartTimes')
+      .mockImplementation((pinned) => {
+        pinned?.(client);
+        return [client];
+      });
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const checked: number[] = [];
+      const rows = await readProcesses(true, (row) => checked.push(row.pid));
+      expect(checked).toEqual([21]);
+      expect(rows).toEqual([{ ...client, pgid: 0, tpgid: 0 }]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      list.mockRestore();
+    }
+  });
+
   it('uses the live macOS wrapper child for input without waiting for ps', async () => {
     const platform = process.platform;
     const reader = vi.spyOn(native, 'macProcessInfo');

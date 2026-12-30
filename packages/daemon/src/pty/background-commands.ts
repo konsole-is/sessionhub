@@ -2,7 +2,11 @@ import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { macProcessIds, macProcessInfo } from '@sessionhub/protocol/node';
-import { windowsProcesses, windowsProcessesWithStartTimes } from '@sessionhub/protocol/windows';
+import {
+  windowsProcesses,
+  windowsProcessesWithStartTimes,
+  type WindowsProcess,
+} from '@sessionhub/protocol/windows';
 
 /**
  * One process: its id, its parent, its process group, the foreground group of its
@@ -80,7 +84,7 @@ export function antigravityProcesses(
       }
       child = parent;
     }
-    if (missingTime) incomplete?.set(agent.pid, agent);
+    incomplete?.set(agent.pid, agent);
     return false;
   };
   return agents.filter(belowShell).map((row) => row.pid);
@@ -115,11 +119,14 @@ export function runsBackgroundCommands(
 }
 
 /**
- * The processes on this machine, or an empty list if unreadable. Pass forInput
- * for a live macOS snapshot and Windows creation times before typing.
+ * Local processes or an empty list on failure. Input uses live macOS data and Windows start times.
+ * On Windows the callback runs while a process with no readable start time is pinned.
  */
-export async function readProcesses(forInput = false): Promise<ProcessRow[]> {
-  if (process.platform === 'win32') return processesFromWindows(forInput);
+export async function readProcesses(
+  forInput = false,
+  checkPinned?: (row: WindowsProcess) => void,
+): Promise<ProcessRow[]> {
+  if (process.platform === 'win32') return processesFromWindows(forInput, checkPinned);
   if (forInput && process.platform === 'darwin') {
     return macProcessIds().flatMap((pid) => {
       const info = macProcessInfo(pid);
@@ -129,9 +136,12 @@ export async function readProcesses(forInput = false): Promise<ProcessRow[]> {
   return process.platform === 'linux' ? processesFromProc() : processesFromPs();
 }
 
-function processesFromWindows(forInput: boolean): ProcessRow[] {
+function processesFromWindows(
+  forInput: boolean,
+  checkPinned?: (row: WindowsProcess) => void,
+): ProcessRow[] {
   try {
-    const rows = forInput ? windowsProcessesWithStartTimes() : windowsProcesses();
+    const rows = forInput ? windowsProcessesWithStartTimes(checkPinned) : windowsProcesses();
     return rows.map((row) => ({ ...row, pgid: 0, tpgid: 0 }));
   } catch {
     return [];

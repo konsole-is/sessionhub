@@ -221,7 +221,7 @@ export function windowsSessionJob() {
   return {
     add: (pid: number, started: string) => member(pid, started, true) === true,
     includes: (pid: number, started: string) => member(pid, started, false) === true,
-    /** Null for an unreadable or replaced process. Without a start time only the current PID is checked. */
+    /** Null for a failed check. Without a start time, the caller must keep the PID pinned. */
     membership: (pid: number, started: string | undefined) => member(pid, started, false),
     remain() {
       // JobObjectBasicAccountingInformation includes processes missing from the snapshot.
@@ -420,10 +420,10 @@ export function windowsProcessEnvironment(pid: number): string[] | null {
 }
 
 /**
- * All processes in one Windows snapshot, including those with no known creation time.
- * Times are in units of 100 ns since 1601. Throws when Windows cannot list the processes.
+ * All processes in one snapshot. Times count 100 ns units since 1601. Throws if listing fails.
+ * The callback runs only for processes with an open handle but no readable start time.
  */
-export function windowsProcessesWithStartTimes() {
+export function windowsProcessesWithStartTimes(checkPinned?: (row: WindowsProcess) => void) {
   const { open, close, times } = (api ??= load());
   const handles = new Map<number, number>();
   try {
@@ -435,6 +435,7 @@ export function windowsProcessesWithStartTimes() {
     return windowsProcesses().map((row) => {
       const handle = handles.get(row.pid);
       const started = handle && startTime(times, handle);
+      if (handle && !started) checkPinned?.(row);
       return { ...row, started: started ? String(started) : undefined };
     });
   } finally {

@@ -411,9 +411,9 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
     const pids = new Set(group.map((row) => row.pid));
     for (const row of group) if (!pids.has(row.ppid)) roots.add(row);
   }
-  const pending = [...roots];
+  const pending = [...roots].map((row) => ({ row, started: row.started }));
   while (pending.length) {
-    const row = pending.pop()!;
+    const { row, started } = pending.pop()!;
     if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
     const script = runsScript(row);
     const client = row.name === 'claude' || row.name === 'codex' ? row.name : undefined;
@@ -421,12 +421,12 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
       for (const child of children.get(row.pid) ?? []) {
         if (
           process.platform === 'win32' &&
-          row.started &&
+          started &&
           child.started &&
-          BigInt(child.started) < BigInt(row.started)
+          BigInt(child.started) < BigInt(started)
         )
           continue;
-        pending.push(child);
+        pending.push({ row: child, started: child.started ?? started });
       }
       children.delete(row.pid);
     }
@@ -3147,11 +3147,11 @@ export class SessionService {
     const interactive = this.host.interactivePid(terminal.id);
     if (!interactive) return rows;
     const job = family.job;
-    const scan = (list: ProcessRow[]) => {
-      const outside = new Set<number>();
+    const scan = (list: ProcessRow[], outside = new Set<number>()) => {
       const local = list.filter((row) => {
-        if (!isAgyExecutableName(row.name ?? '') || job.membership(row.pid, row.started) !== false)
-          return true;
+        if (!isAgyExecutableName(row.name ?? '')) return true;
+        if (!row.started) return !outside.has(row.pid);
+        if (job.membership(row.pid, row.started) !== false) return true;
         outside.add(row.pid);
         return false;
       });
@@ -3161,7 +3161,10 @@ export class SessionService {
       const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
       const shell = linked.find((row) => row.pid === interactive);
       for (const [id, client] of incomplete) {
-        if (clients?.includes(id) || !family.inOtherWindowsTerminal(shell, client)) continue;
+        const older =
+          shell?.started && client.started && BigInt(client.started) < BigInt(shell.started);
+        if (!older && (clients?.includes(id) || !family.inOtherWindowsTerminal(shell, client)))
+          continue;
         outside.add(id);
         incomplete.delete(id);
       }
@@ -3191,8 +3194,12 @@ export class SessionService {
     const wrappers = unresolved(rows, outside);
     // A fresh list can lose evidence of Gemini or reveal another recipient.
     if (!incomplete.size && (!wrappers.size || clients?.length)) return linked;
-    const snapshot = await this.readProcesses(true).catch(() => []);
-    const retry = scan(snapshot);
+    const pinnedOutside = new Set<number>();
+    const snapshot = await this.readProcesses(true, (row) => {
+      if (isAgyExecutableName(row.name) && job.membership(row.pid, undefined) === false)
+        pinnedOutside.add(row.pid);
+    }).catch(() => []);
+    const retry = scan(snapshot, pinnedOutside);
     const fresh = retry.linked;
     if (!retry.clients || retry.incomplete.size) return [];
     if (retry.clients.length) return fresh;
@@ -3205,6 +3212,7 @@ export class SessionService {
         const client = byPid.get(id);
         if (
           !client ||
+          (!before.started && clients?.includes(id)) ||
           before.name !== client.name ||
           before.ppid !== client.ppid ||
           (before.started && before.started !== client.started) ||
