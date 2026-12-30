@@ -175,7 +175,9 @@ describe('waits and recommendations of a plan', () => {
     expect(service.get(projectId).recommended!.at(-1)).toMatchObject({ by: 'a' });
   });
 
-  it('refuses a recommendation over two phases', () => {
+  /** Publishes the phases "Build" with Parser and Command, and "Explain" with Docs and Tour. */
+  function publishPhases() {
+    const links = { sectionIds: [], decisionIds: [], files: [] };
     service.review(projectId, {
       kind: 'publish',
       requestId: 'first',
@@ -184,23 +186,75 @@ describe('waits and recommendations of a plan', () => {
       sections: [],
       links: [],
       phases: [
-        {
-          id: 'build',
-          title: 'Build',
-          stepIds: [ids.Parser, ids.Command],
-          links: { sectionIds: [], decisionIds: [], files: [] },
-        },
-        {
-          id: 'explain',
-          title: 'Explain',
-          stepIds: [ids.Docs, ids.Tour],
-          links: { sectionIds: [], decisionIds: [], files: [] },
-        },
+        { id: 'build', title: 'Build', stepIds: [ids.Parser, ids.Command], links },
+        { id: 'explain', title: 'Explain', stepIds: [ids.Docs, ids.Tour], links },
       ],
     });
+  }
+  const move = (step: keyof typeof ids, after: keyof typeof ids) =>
+    ({ kind: 'move', stepId: ids[step], after: ids[after] }) as const;
+
+  it('refuses a recommendation over two phases', () => {
+    publishPhases();
     expect(() => plan(recommend('Parser', 'Docs'))).toThrow(/are in one phase/);
     plan(recommend('Docs', 'Tour'));
     expect(recommended()).toEqual([[ids.Docs, ids.Tour]]);
+  });
+
+  it('tests a recommendation against the phases that the same call leaves', () => {
+    publishPhases();
+    expect(() => plan(move('Tour', 'Parser'), recommend('Docs', 'Tour'))).toThrow(
+      /are in one phase/,
+    );
+    plan(move('Tour', 'Parser'), recommend('Parser', 'Tour'));
+    expect(recommended()).toEqual([[ids.Parser, ids.Tour]]);
+  });
+
+  it('takes a step that moves to another phase out of its recommendation', () => {
+    publishPhases();
+    plan(move('Parser', 'Docs'), recommend('Docs', 'Parser', 'Tour'));
+    plan(move('Docs', 'Command'));
+    expect(recommended()).toEqual([[ids.Parser, ids.Tour]]);
+  });
+
+  it('keeps a recommendation in one phase when an accepted decision changes the phases', () => {
+    publishPhases();
+    plan(recommend('Docs', 'Tour'));
+    const links = { sectionIds: [], decisionIds: [], files: [] };
+    const decision = service.review(projectId, {
+      kind: 'propose',
+      proposal: {
+        title: 'Explain late',
+        reason: 'The tour needs the build',
+        alternatives: 'None',
+        consequences: 'None',
+        sections: [],
+        plan: [],
+        links: [],
+        phases: [
+          { id: 'build', title: 'Build', stepIds: [ids.Parser, ids.Command, ids.Docs], links },
+          { id: 'explain', title: 'Explain', stepIds: [ids.Tour], links },
+        ],
+      },
+    });
+    service.review(projectId, { kind: 'accept', decisionId: decision!.id, revision: 1 });
+    expect(recommended()).toEqual([[ids.Docs]]);
+  });
+
+  it('skips at the confirm a recommendation whose steps are in two phases by then', async () => {
+    publishPhases();
+    const result = planBy('a', recommend('Docs', 'Tour'), {
+      kind: 'rename',
+      stepId: ids.Command,
+      title: 'Export command',
+    });
+    if (result.applied) throw new Error('expected a stop');
+    plan(move('Tour', 'Parser'));
+    expect(await service.confirmChange(result.pending.id, 'Fine')).toEqual({
+      applied: true,
+      skipped: [expect.stringMatching(/^Recommend step "Docs": .*are in one phase/)],
+    });
+    expect(recommended()).toEqual([]);
   });
 
   it('holds back a wait in a call whose other change stops for the owner', async () => {
