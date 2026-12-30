@@ -74,6 +74,7 @@ export function toVersion48(db: Database): void {
   db.exec(`ALTER TABLE project_steps DROP COLUMN dependencies_declared;
     ALTER TABLE project_steps DROP COLUMN repository;
     ALTER TABLE ci_results DROP COLUMN told;
+    DROP TABLE project_proposal_notes;
     PRAGMA user_version = 48;`);
 }
 

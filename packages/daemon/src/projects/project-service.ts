@@ -4,6 +4,7 @@ import { chooseSteps, waitRefusal, waitsOutside } from './start-steps.ts';
 import { ProjectMirror } from './project-mirror.ts';
 import { answerAlert, decisionAlert, planChangeAlert, waitingItems } from './project-alerts.ts';
 import { ProjectUpdates } from './project-updates.ts';
+import { ProposalNotes } from './proposal-notes.ts';
 import { asksAgent, DiscussionAgent } from './discussion-agent.ts';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
@@ -92,9 +93,11 @@ export class ProjectService {
 
   readonly mirror?: ProjectMirror;
   readonly updates: ProjectUpdates;
+  private readonly proposals: ProposalNotes;
   readonly discussions: DiscussionAgent;
   constructor(options: ProjectServiceOptions) {
     this.updates = new ProjectUpdates(options.store);
+    this.proposals = new ProposalNotes(options.store);
     this.discussions = new DiscussionAgent(options.store, options.sessions, (id, d, c) =>
       this.agentStatus(id, d, c, 'failed'),
     );
@@ -233,6 +236,7 @@ export class ProjectService {
         design: next,
         changes,
         alerts,
+        concerned,
       } = applyDesignCommand(view, design, command, {
         memberId: this.identity.memberId,
         sessionId,
@@ -265,6 +269,9 @@ export class ProjectService {
       if (decisions.length) patch.decisions = decisions;
       this.append(this.loadState(id), id, { kind: 'design.changed', patch, changes }, sessionId);
       this.updates.add(id, alerts);
+      if (concerned) this.proposals.proposed(id, decisions[0]!.id, concerned);
+      if (command.kind === 'accept') this.proposals.accepted(id, command.decisionId);
+      if (command.kind === 'reject') this.proposals.rejected(id, command.decisionId);
       return decisions[0];
     });
     this.notify('projects');
@@ -521,6 +528,7 @@ export class ProjectService {
       if (request.kind === 'leaveSession') {
         this.changed.delete(request.sessionId);
         this.updates.leave(request.sessionId);
+        this.proposals.leave(request.sessionId);
         this.deliveries.delete(request.sessionId);
       }
       this.notify('projects');
@@ -705,8 +713,25 @@ export class ProjectService {
     );
   }
 
+  /**
+   * The next note for an agent that works now. Only this path gives the note about a proposal:
+   * a session that does nothing has no work to protect, so nothing types that note.
+   */
   takeNote(sessionId: string, at: number): string | null {
-    return this.claimNote(sessionId, at)?.text ?? null;
+    const change = this.claimNote(sessionId, at);
+    if (change) return change.text;
+    if (at < this.noteDueAt(sessionId)) return null;
+    const note = this.proposals.take(sessionId);
+    if (note) this.markDelivery(sessionId, at);
+    return note;
+  }
+
+  /** Keeps the record of the session, because a typed note that is under way holds it for its retry. */
+  private markDelivery(sessionId: string, at: number): { at: number } {
+    const delivery = this.deliveries.get(sessionId) ?? { at };
+    delivery.at = at;
+    this.deliveries.set(sessionId, delivery);
+    return delivery;
   }
 
   claimNote(sessionId: string, at: number) {
@@ -714,9 +739,7 @@ export class ProjectService {
     const note = this.peekNote(sessionId);
     if (!note) return null;
     const update = this.updates.next(sessionId);
-    const delivery = this.deliveries.get(sessionId) ?? { at };
-    delivery.at = at;
-    this.deliveries.set(sessionId, delivery);
+    const delivery = this.markDelivery(sessionId, at);
     if (update) {
       this.updates.setDelivered(sessionId, update.changeId, true);
       this.notify('projects');
