@@ -11,6 +11,7 @@ export const FEATURES = [
   'agent-models',
   'setup-checks',
   'review-approval',
+  'start-steps',
 ] as const;
 
 export type Feature = (typeof FEATURES)[number];

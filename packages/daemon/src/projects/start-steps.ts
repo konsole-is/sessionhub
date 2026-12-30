@@ -1,0 +1,99 @@
+import {
+  isFreeStep,
+  openWaits,
+  RpcError,
+  type ProjectStep,
+  type ProjectView,
+} from '@sessionhub/protocol';
+
+/** An open wait of a chosen step on a step outside the choice. */
+interface SkippedWait {
+  step: ProjectStep;
+  on: ProjectStep;
+}
+
+/** The steps that a new session takes, in plan order, and what its start needs to know. */
+export interface ChosenSteps {
+  steps: ProjectStep[];
+  /** The title of the new session. */
+  title: string;
+  /** The first prompt of the new session. */
+  prompt: string;
+}
+
+/**
+ * The chosen steps of the plan. Fails with `invalid` for no steps, `unknown_step` for a step
+ * that the plan does not hold, `step_taken` for one that is not free, and `step_waits` for one
+ * that waits for a step outside the choice, unless `ignoreWaits` is true.
+ */
+export function chooseSteps(
+  view: ProjectView,
+  stepIds: string[],
+  ignoreWaits: boolean,
+  sessionTitle: (sessionId: string) => string,
+): ChosenSteps {
+  if (!Array.isArray(stepIds) || stepIds.length === 0)
+    throw new RpcError('Choose at least one step.', 'invalid');
+  for (const id of stepIds)
+    if (!view.steps.some((step) => step.id === id))
+      throw new RpcError('The step is no longer in the plan.', 'unknown_step');
+  const steps = view.steps.filter((step) => stepIds.includes(step.id));
+  for (const step of steps) {
+    if (view.starting?.includes(step.id))
+      throw new RpcError(`Another session already starts on "${step.title}".`, 'step_taken');
+    if (step.sessionId !== null)
+      throw new RpcError(
+        `"${step.title}" belongs to the session "${sessionTitle(step.sessionId)}".`,
+        'step_taken',
+      );
+    if (!isFreeStep(step))
+      throw new RpcError(`Work on "${step.title}" already started or ended.`, 'step_taken');
+  }
+  const skipped = steps.flatMap((step) =>
+    openWaits(step, view.steps)
+      .filter((wait) => !stepIds.includes(wait.on))
+      .map((wait) => ({ step, on: view.steps.find((other) => other.id === wait.on)! })),
+  );
+  const [first] = skipped;
+  if (first && !ignoreWaits)
+    throw new RpcError(`"${first.step.title}" waits for "${first.on.title}".`, 'step_waits');
+  return { steps, title: startTitle(view, steps), prompt: startPrompt(steps, skipped) };
+}
+
+function startTitle(view: ProjectView, steps: ProjectStep[]): string {
+  const [first, ...more] = steps;
+  if (more.length === 0) return oneLine(first!.title);
+  const phase = view.design?.phases.find((one) => one.stepIds.includes(first!.id));
+  return phase && steps.every((step) => phase.stepIds.includes(step.id))
+    ? oneLine(phase.title)
+    : `${oneLine(first!.title)} and ${more.length} more`;
+}
+
+function startPrompt(steps: ProjectStep[], skipped: SkippedWait[]): string {
+  const one = steps.length === 1;
+  const lines = [
+    one
+      ? 'Work on this step of the project plan:'
+      : 'Work on these steps of the project plan, together in this session:',
+    ...steps.map((step) => `- "${oneLine(step.title)}" (step_id ${step.id})`),
+    '',
+    `${one ? 'The step belongs' : 'The steps belong'} to this session now. Take no other step: other sessions can work on them.`,
+    '',
+    'Before you change anything, call read_project, and call read_step for each step above. Look at what the other sessions of the project work on, and at the pull requests that their steps link to.',
+    '',
+    'If your work must wait for something that is not finished and that the plan does not record, do not start that work. Record the wait with propose_plan_change when it is on another step, then end your turn with a question that tells the owner what you found.',
+  ];
+  if (skipped.length > 0)
+    lines.push(
+      '',
+      'The owner chose to start although the plan says:',
+      ...skipped.map(
+        ({ step, on }) => `- "${oneLine(step.title)}" waits for "${oneLine(on.title)}"`,
+      ),
+      'Do not stop for that. Read what the session of the other step changes, keep its work intact, and say in your report what you had to assume.',
+    );
+  lines.push('', 'Give each phase of report_status the step_id of the step that it works on.');
+  return lines.join('\n');
+}
+
+const oneLine = (text: string) => text.replaceAll(/\s+/g, ' ').trim();

@@ -287,6 +287,8 @@ export interface ProjectView {
   pending: PendingPlanChange[];
   /** Oldest first. A step is in one at most. An older daemon leaves it out. */
   recommended?: StepRecommendation[];
+  /** The free steps on which a session starts now. Left out while there are none. */
+  starting?: string[];
 }
 
 export type PlanChangeResult =

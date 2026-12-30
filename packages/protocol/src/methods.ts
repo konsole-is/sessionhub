@@ -136,6 +136,15 @@ export interface CreateSessionParams {
   warnIfWorktreeInUse?: boolean;
   /** The project that the new session joins. */
   projectId?: string;
+  /**
+   * The steps of `projectId` that the new session takes. They belong to this start from the
+   * request on. The daemon writes the first prompt, so `prompt` is refused with it. Fails with
+   * `step_taken` for a step that is not free, and with `step_waits` for a step that waits for
+   * a step outside the list.
+   */
+  stepIds?: string[];
+  /** Starts on `stepIds` also when one of them waits. The first prompt tells the agent. */
+  ignoreWaits?: boolean;
 }
 
 export interface CreateThreadParams {
