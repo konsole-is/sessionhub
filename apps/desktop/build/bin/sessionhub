@@ -32,4 +32,11 @@ elif [ -x "$resources/../MacOS/sessionhub" ]; then
 else
   app="$resources/../sessionhub-app"
 fi
-SESSIONHUB_CLI="$self" ELECTRON_RUN_AS_NODE=1 exec "$app" "$resources/app/out/main/cli.js" "$@"
+cli="$resources/app/out/main/cli.js"
+# NODE_FLAGS in packages/cli/src/daemon-control.ts says why.
+if [ "${1-} ${2-}" = "daemon run" ]; then
+  set -- --max-semi-space-size=8 "$cli" "$@"
+else
+  set -- "$cli" "$@"
+fi
+SESSIONHUB_CLI="$self" ELECTRON_RUN_AS_NODE=1 exec "$app" "$@"
