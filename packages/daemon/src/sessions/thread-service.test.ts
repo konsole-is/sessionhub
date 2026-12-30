@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,11 +13,12 @@ import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.
 import { openDatabase } from '../store/db.ts';
 import { Store } from '../store/store.ts';
 import { collectTranscriptReplies } from '../agents/claude-adapter.ts';
+import * as geminiProcess from '../agents/gemini-process.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from '../review/review-service.ts';
-import { linuxProcess } from '../pty/background-commands.ts';
+import { linuxProcess, type ProcessRow } from '../pty/background-commands.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService, SUBMIT_DELAY_MS } from './session-service.ts';
 import { ThreadService } from './thread-service.ts';
@@ -125,7 +126,7 @@ function setup(
   let child = 'claude';
   const notifier = quietNotifier();
   const config = () => defaultConfig();
-  const readProcesses = vi.fn(async () => [
+  const readProcesses = vi.fn(async (): Promise<ProcessRow[]> => [
     { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
     { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'wrapper' },
     { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: child },
@@ -403,6 +404,123 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         expect(host.isAlive('term-A')).toBe(true);
         expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(program === 'agy');
       }
+    },
+  );
+
+  it.each([true, false])(
+    'archives after an agy process that ended since the scan only if it was a check (%s)',
+    async (agyCheck) => {
+      const { sessionService, reopen, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runAgyWrapper('A');
+      const { pid } = spawnSync(process.execPath, ['--version']);
+      const [shell, wrapper, agy] = await readProcesses();
+      readProcesses.mockResolvedValueOnce([shell!, wrapper!, { ...agy!, pid, agyCheck }]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValue([shell!, wrapper!]);
+      const archive = sessionService.archive('A', 'archive');
+      if (agyCheck) await archive;
+      else await expect(archive).rejects.toThrow(/Antigravity/);
+      expect(sessionService.get('A').state === 'archived').toBe(agyCheck);
+    },
+  );
+
+  it('does not take a foreground check that ends during the refresh for a client', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'wrapper');
+    vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValue(undefined).mockReturnValueOnce(true);
+    vi.spyOn(host, 'foreground').mockReturnValueOnce('/opt/tools/agy');
+    await sessionService.refreshAgents();
+    vi.mocked(geminiProcess.isGeminiCheck).mockRestore();
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(false);
+  });
+
+  it.each([
+    ['a client', '/opt/tools/agy', true],
+    ['the shell', 'sh', false],
+  ])(
+    'reads the foreground again when %s replaces a status check during the refresh',
+    async (_next, program, client) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'wrapper');
+      const args = vi
+        .spyOn(geminiProcess, 'isGeminiCheck')
+        .mockImplementation((group) => group === 20);
+      vi.spyOn(host, 'foregroundGroup').mockReturnValue(30).mockReturnValueOnce(20);
+      vi.spyOn(host, 'foreground').mockReturnValue(program).mockReturnValueOnce('/opt/tools/agy');
+      await sessionService.refreshAgents();
+      args.mockRestore();
+      expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(client);
+    },
+  );
+
+  it('does not take a check that replaces the shell and ends during the refresh for a client', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'wrapper');
+    const args = vi
+      .spyOn(geminiProcess, 'isGeminiCheck')
+      .mockImplementation((group) => (group === 20 ? undefined : false));
+    vi.spyOn(host, 'foregroundGroup')
+      .mockReturnValue(10)
+      .mockReturnValueOnce(10)
+      .mockReturnValueOnce(20);
+    vi.spyOn(host, 'foreground').mockReturnValue('sh').mockReturnValueOnce('/opt/tools/agy');
+    await sessionService.refreshAgents();
+    args.mockRestore();
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(false);
+  });
+
+  it.each([
+    [
+      'takes a foreground agy whose arguments stay unreadable for a client',
+      undefined,
+      undefined,
+      true,
+    ],
+    ['takes a check that becomes an unreadable agy for a client', true, undefined, true],
+    [
+      'reads the arguments of a foreground check that starts during the refresh again',
+      undefined,
+      true,
+      false,
+    ],
+  ])('%s', async (_name, first, later, client) => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'wrapper');
+    const args = vi
+      .spyOn(geminiProcess, 'isGeminiCheck')
+      .mockReturnValue(later)
+      .mockReturnValueOnce(first)
+      .mockReturnValueOnce(undefined);
+    vi.spyOn(host, 'foreground').mockReturnValue('/opt/tools/agy');
+    await sessionService.refreshAgents();
+    args.mockRestore();
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(client);
+  });
+
+  it.each([
+    ['a status check', true, 'a client', '/opt/tools/agy', true],
+    ['a status check', true, 'another program', '/opt/tools/agy-status', false],
+    ['an unreadable program', undefined, 'a client', '/opt/tools/agy', true],
+    ['an unreadable program', undefined, 'another program', '/opt/tools/agy-status', false],
+  ])(
+    'observes the foreground again when %s (%s) becomes %s in the same process',
+    async (_first, check, _next, program, client) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'wrapper');
+      const args = vi
+        .spyOn(geminiProcess, 'isGeminiCheck')
+        .mockReturnValue(false)
+        .mockReturnValueOnce(check);
+      vi.spyOn(host, 'foreground').mockReturnValue(program).mockReturnValueOnce('/opt/tools/agy');
+      await sessionService.refreshAgents();
+      args.mockRestore();
+      expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(client);
     },
   );
 

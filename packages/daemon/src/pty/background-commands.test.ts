@@ -1,8 +1,15 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as native from '@sessionhub/protocol/node';
 import * as windows from '@sessionhub/protocol/windows';
+import * as geminiProcess from '../agents/gemini-process.ts';
 import {
+  confirmAgy,
+  linuxProcess,
   readProcesses,
   antigravityProcesses,
   runsBackgroundCommands,
@@ -264,4 +271,90 @@ describe('readProcesses', () => {
       }
     },
   );
+});
+
+describe.runIf(process.platform === 'linux')('confirmAgy', () => {
+  /** Starts a script named agy that runs `next` after a line of input, and gives its process entry. */
+  async function startAgy(args: string[], next: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'agy-'));
+    const file = join(dir, 'agy');
+    writeFileSync(file, `#!/bin/sh\necho ready\nread line\n${next}\n`, { mode: 0o755 });
+    const child = spawn(file, args);
+    await once(child.stdout, 'data');
+    return {
+      child,
+      listed: linuxProcess(child.pid!)!,
+      async [Symbol.asyncDispose]() {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL');
+          await once(child, 'exit');
+        }
+        rmSync(dir, { recursive: true });
+      },
+    };
+  }
+
+  it('tells a status check from a client', async () => {
+    await using check = await startAgy(['server', 'status'], 'exit');
+    await using client = await startAgy(['--server'], 'exit');
+    expect(await confirmAgy(check.listed)).toMatchObject({ name: 'agy', agyCheck: true });
+    expect(await confirmAgy(client.listed)).toMatchObject({ name: 'agy', agyCheck: false });
+  });
+
+  it('gives the program that a process became after it was listed as agy', async () => {
+    await using agy = await startAgy(['server', 'status'], 'exec sleep 30');
+    agy.child.stdin.write('go\n');
+    await vi.waitFor(() => expect(linuxProcess(agy.child.pid!)?.name).toBe('sleep'));
+    const row = await confirmAgy(agy.listed);
+    expect(row).toMatchObject({ pid: agy.child.pid, name: 'sleep' });
+    expect(row).not.toHaveProperty('agyCheck');
+  });
+
+  it('gives nothing for a process that ended after it was listed', async () => {
+    await using agy = await startAgy(['server', 'status'], 'exit');
+    agy.child.stdin.write('go\n');
+    await once(agy.child, 'exit');
+    expect(await confirmAgy(agy.listed)).toBeUndefined();
+  });
+
+  it.each([
+    ['a client', 'a status check', ['--server'], false],
+    ['a status check', 'another program', ['server', 'status'], true],
+  ])('gives %s that %s became in the same process', async (_next, _first, command, agyCheck) => {
+    await using agy = await startAgy(command, 'exit');
+    const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValueOnce(!agyCheck);
+    try {
+      expect(await confirmAgy(agy.listed)).toMatchObject({ name: 'agy', agyCheck });
+    } finally {
+      args.mockRestore();
+    }
+  });
+
+  it('checks each agy of a scan before it waits for unreadable arguments', async () => {
+    await using first = await startAgy(['server', 'status'], 'exit');
+    await using second = await startAgy(['server', 'status'], 'exit');
+    const beforeWait = new Set<number>();
+    let waited = false;
+    const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockImplementation((pid) => {
+      if (!waited) beforeWait.add(pid);
+      setImmediate(() => (waited = true));
+      return undefined;
+    });
+    try {
+      await readProcesses(true);
+      for (const { child } of [first, second]) expect(beforeWait).toContain(child.pid);
+    } finally {
+      args.mockRestore();
+    }
+  });
+
+  it('counts a live agy with unreadable arguments as a client', async () => {
+    await using agy = await startAgy(['server', 'status'], 'exit');
+    const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValue(undefined);
+    try {
+      expect(await confirmAgy(agy.listed)).toMatchObject({ name: 'agy', agyCheck: false });
+    } finally {
+      args.mockRestore();
+    }
+  });
 });

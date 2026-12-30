@@ -90,6 +90,7 @@ import {
 } from '../notifier.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import {
+  AGY_READ_ATTEMPTS,
   readProcesses,
   linuxProcess,
   antigravityProcesses,
@@ -3624,10 +3625,13 @@ export class SessionService {
   private recordGeminiClients(sessionId: string, rows: ProcessRow[], processes: number[]) {
     const job = this.remainingPrograms.get(sessionId)?.job;
     const clients = new Map<number, string | undefined>();
-    const probes = new Set(processes.filter(isGeminiCheck));
+    const listed = new Map(rows.map((row) => [row.pid, row]));
+    const probes = new Set(
+      processes.filter((pid) => listed.get(pid)?.agyCheck ?? isGeminiCheck(pid)),
+    );
     let active = false;
     for (const pid of processes) {
-      const started = rows.find((row) => row.pid === pid)?.started;
+      const started = listed.get(pid)?.started;
       // A client or version probe can exit while Windows reads any of the command lines.
       if (job && (!started || !job.includes(pid, started))) continue;
       clients.set(pid, started);
@@ -3829,19 +3833,32 @@ export class SessionService {
     }
   }
 
-  private observeForeground(id: string) {
+  private observeForeground(id: string): { name: string | null; agy: boolean } {
+    // A status check can end between the two reads. Read its arguments before its name.
+    const group = this.host.foregroundGroup(id, true);
+    const check = !!group && isGeminiCheck(group);
     const name = this.host.foreground(id);
     const agy = isAgyExecutableName(basename(name ?? ''));
     if (!agy || this.gemini.has(id)) return { name, agy };
     const terminal = this.store.getTerminal(id);
     if (terminal) this.noteGeminiJob(terminal.sessionId);
-    const group = this.host.foregroundGroup(id, true);
-    if (
-      terminal &&
-      this.store.value(geminiKey(terminal.sessionId)) !== 'active' &&
-      (!group || !isGeminiCheck(group))
-    )
-      this.store.setValue(geminiKey(terminal.sessionId), 'active');
+    if (terminal && this.store.value(geminiKey(terminal.sessionId)) !== 'active') {
+      for (let attempt = 1; ; attempt++) {
+        const current = this.host.foregroundGroup(id, true);
+        const checks = !!current && isGeminiCheck(current);
+        // The name can belong to another program than the arguments.
+        if (current !== group || (check !== false && checks === false))
+          return this.observeForeground(id);
+        if (checks) break;
+        // The arguments are unreadable for a moment while a program starts or ends.
+        if (checks === false || attempt === AGY_READ_ATTEMPTS) {
+          if (!check || isAgyExecutableName(basename(this.host.foreground(id) ?? '')))
+            this.store.setValue(geminiKey(terminal.sessionId), 'active');
+          break;
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+      }
+    }
     return { name, agy };
   }
 

@@ -1,12 +1,15 @@
 import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { macProcessIds, macProcessInfo } from '@sessionhub/protocol/node';
 import {
   windowsProcesses,
   windowsProcessesWithStartTimes,
   type WindowsProcess,
 } from '@sessionhub/protocol/windows';
+import { isAgyExecutableName } from '@sessionhub/protocol';
+import { isGeminiCheck } from '../agents/gemini-process.ts';
 
 /**
  * One process: its id, its parent, its process group, the foreground group of its
@@ -24,6 +27,8 @@ export interface ProcessRow {
   stackStart?: string;
   /** The program name. On Windows the process groups are zero. */
   name?: string;
+  /** For a live agy that confirmAgy read: whether it only asks for information, as a status check does. */
+  agyCheck?: boolean;
 }
 
 /**
@@ -128,12 +133,49 @@ export async function readProcesses(
 ): Promise<ProcessRow[]> {
   if (process.platform === 'win32') return processesFromWindows(forInput, checkPinned);
   if (forInput && process.platform === 'darwin') {
-    return macProcessIds().flatMap((pid) => {
-      const info = macProcessInfo(pid);
-      return info ? [{ pid, ...info, pgid: info.pgid ?? 0, tpgid: info.tpgid ?? 0 }] : [];
-    });
+    const rows = macProcessIds().flatMap((pid) => macProcess(pid) ?? []);
+    return confirmAgyRows(rows);
   }
-  return process.platform === 'linux' ? processesFromProc() : processesFromPs();
+  if (process.platform !== 'linux') return processesFromPs();
+  const rows = processesFromProc();
+  return forInput ? confirmAgyRows(rows) : rows;
+}
+
+function macProcess(pid: number): ProcessRow | undefined {
+  const info = macProcessInfo(pid);
+  return info && { pid, ...info, pgid: info.pgid ?? 0, tpgid: info.tpgid ?? 0 };
+}
+
+export const AGY_READ_ATTEMPTS = 20;
+
+const isLiveAgy = (row: ProcessRow) => !row.zombie && isAgyExecutableName(row.name ?? '');
+
+async function confirmAgyRows(rows: ProcessRow[]): Promise<ProcessRow[]> {
+  const current = await Promise.all(rows.map((row) => (isLiveAgy(row) ? confirmAgy(row) : row)));
+  return current.filter((row) => row !== undefined);
+}
+
+/**
+ * The current entry of a process that was listed as a live agy, with `agyCheck` if it still is
+ * one, or undefined if the process ended. An agy whose arguments stay unreadable is no check.
+ * Only for Linux and macOS.
+ */
+export async function confirmAgy(listed: ProcessRow): Promise<ProcessRow | undefined> {
+  const read = process.platform === 'darwin' ? macProcess : linuxProcess;
+  for (let attempt = 1; ; attempt++) {
+    const check = isGeminiCheck(listed.pid);
+    // A child of agy keeps that name until it runs its own program. The entry must come after the
+    // arguments, so that the arguments of the new program do not count as those of agy.
+    const row = read(listed.pid);
+    if (!row || !isLiveAgy(row)) return row;
+    // The arguments are empty for a moment while a process starts its program. A process can also
+    // replace its program between the reads. A client that ends now still counts.
+    const again = isGeminiCheck(listed.pid);
+    const agyCheck = !!check && !!again;
+    if (agyCheck || (check === false && !again) || attempt === AGY_READ_ATTEMPTS)
+      return { ...row, agyCheck };
+    await sleep(1);
+  }
 }
 
 function processesFromWindows(
