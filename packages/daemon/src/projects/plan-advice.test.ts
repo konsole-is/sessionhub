@@ -257,6 +257,23 @@ describe('waits and recommendations of a plan', () => {
     expect(recommended()).toEqual([]);
   });
 
+  it('removes at the confirm a recommendation whose step the same call moves away', async () => {
+    publishPhases();
+    plan(recommend('Docs', 'Tour'));
+    const result = planBy(
+      'a',
+      move('Tour', 'Parser'),
+      { kind: 'unrecommend', stepId: ids.Tour },
+      { kind: 'rename', stepId: ids.Command, title: 'Export command' },
+    );
+    if (result.applied) throw new Error('expected a stop');
+    expect(await service.confirmChange(result.pending.id, 'Fine')).toEqual({
+      applied: true,
+      skipped: [],
+    });
+    expect(recommended()).toEqual([]);
+  });
+
   it('holds back a wait in a call whose other change stops for the owner', async () => {
     const result = planBy('a', wait('Tour', 'Docs'), {
       kind: 'rename',

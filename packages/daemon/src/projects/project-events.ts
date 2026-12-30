@@ -158,7 +158,7 @@ function applyBody(state: ProjectState, body: ProjectEventBody, by: string | nul
 }
 
 /** The state after the changes of one call. `by` is the session that asked, null for the owner. */
-export function applyPlan(
+function applyPlan(
   state: ProjectState,
   changes: AppliedPlanChange[],
   by: string | null = null,
