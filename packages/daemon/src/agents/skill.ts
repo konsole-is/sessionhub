@@ -40,8 +40,9 @@ reports in its Overview tab and reviews your changes in its Changes tab. Write f
 person who did not watch you work and who reads many sessions in one sitting.
 
 When read_status shows a project, follow the sessionhub-project skill too. Keep
-session tasks and artifacts local. Only share a file across project sessions with
-\`share_project_file\` when the owner explicitly requests it.
+session tasks and artifacts local. Share an agreed design specification or
+implementation plan of the whole project with \`share_project_file\` without being
+asked, and any other file only when the owner explicitly requests it.
 
 ## read_status and report_status
 
