@@ -1157,8 +1157,8 @@ describe('starting agents and typing to them', () => {
         });
         const { id, cwd, status } = await geminiWorktree();
         await status(0);
-        scan.mockResolvedValueOnce([cwd]);
-        await daemon.sessions.archive(id, 'archive');
+        await daemon.sessions.withFolderInUse(cwd, () => daemon.sessions.archive(id, 'archive'));
+        expect(daemon.sessions.isWorktreeReserved(cwd)).toBe(false);
         expect(existsSync(cwd)).toBe(true);
         writeFileSync(join(repo, '.git', 'info', 'exclude'), 'ignored\n');
         writeFileSync(join(cwd, 'ignored'), 'keep');
