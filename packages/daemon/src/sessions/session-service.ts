@@ -690,6 +690,8 @@ export class SessionService {
   private opening = 0;
   /** Reopening a session waits for its first launch, including worktree placement. */
   private readonly starts = new Map<string, Promise<void>>();
+  /** The `startId` of each session in `starts` whose request gave one. */
+  private readonly startIds = new Map<string, string>();
   private readonly startingSiblings = new Map<string, StartingSibling>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
@@ -804,6 +806,8 @@ export class SessionService {
       const repository = this.repositories.get(record.cwd);
       const session = publicSession(record);
       if (repository !== undefined) session.repository = repository;
+      const startId = this.startIds.get(record.id);
+      if (startId !== undefined) session.startId = startId;
       if (record.needsReopen && this.unconfirmedGemini(record)) session.geminiUnconfirmed = true;
       return session;
     });
@@ -1210,6 +1214,7 @@ export class SessionService {
     const starting = (async () => {
       let started!: () => void;
       this.starts.set(id, new Promise<void>((resolve) => (started = resolve)));
+      if (params.startId !== undefined) this.startIds.set(id, params.startId);
       try {
         return await launch(await placing);
       } finally {
@@ -1224,6 +1229,7 @@ export class SessionService {
           }
         } finally {
           this.starts.delete(id);
+          this.startIds.delete(id);
           started();
         }
       }

@@ -293,7 +293,7 @@ function StartLink({
   selected: boolean;
   onSelect: () => void;
   tabStop: boolean;
-  onFocus: () => void;
+  onFocus: (element: HTMLElement) => void;
 }) {
   const failed = start.error !== null;
   return (
@@ -301,9 +301,10 @@ function StartLink({
       type="button"
       className={[styles.session, inProject && styles.inProject].filter(Boolean).join(' ')}
       aria-current={selected ? 'true' : undefined}
+      data-start-key={start.key}
       tabIndex={tabStop ? 0 : -1}
       onClick={onSelect}
-      onFocus={onFocus}
+      onFocus={(event) => onFocus(event.currentTarget)}
     >
       <StateDot state={failed ? 'ended' : 'starting'} />
       <span className={styles.text}>
@@ -368,7 +369,7 @@ export function Sidebar({
   });
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
-  // The last row that had the focus. When the list draws its session again, in another
+  // The last row that had the focus. When the list draws its session or start again, in another
   // group or under another parent, the focus follows it, or goes to the heading or the fold
   // button of the folded group that holds the session, so the arrow keys still work.
   const lastFocused = useRef<{ id: string; row: HTMLElement } | null>(null);
@@ -378,7 +379,7 @@ export function Sidebar({
     lastFocused.current = null;
     if (document.activeElement && document.activeElement !== document.body) return;
     const moved = zone.current?.querySelector<HTMLElement>(
-      `[data-session-id="${CSS.escape(last.id)}"]`,
+      `[data-session-id="${CSS.escape(last.id)}"], [data-start-key="${CSS.escape(last.id)}"]`,
     );
     if (moved) moved.focus();
     else if (grouped.done.some((session) => session.id === last.id))
@@ -407,7 +408,6 @@ export function Sidebar({
   const reviewStarts = starts.filter((start) => start.review);
   const { reviews } = grouped;
   const shown = [
-    ...activeStarts.map((start) => start.key),
     ...grouped.projects.flatMap(({ project, active, stopped }) =>
       folds.projectFolded(project.id)
         ? []
@@ -419,6 +419,7 @@ export function Sidebar({
             ...(folds.stoppedFolded(project.id) ? [] : stopped).map(({ id }) => id),
           ],
     ),
+    ...activeStarts.map((start) => start.key),
     ...[
       ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
       ...(showDone ? grouped.done : []),
@@ -436,7 +437,10 @@ export function Sidebar({
       selected={start.key === selectedId}
       onSelect={() => onSelect(start.key)}
       tabStop={start.key === tabStopId}
-      onFocus={() => setFocusedId(start.key)}
+      onFocus={(element) => {
+        setFocusedId(start.key);
+        lastFocused.current = { id: start.key, row: element };
+      }}
     />
   );
   const row = (session: Session) => ({

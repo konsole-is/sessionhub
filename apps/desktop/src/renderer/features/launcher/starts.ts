@@ -112,7 +112,6 @@ export function useStarts(): Starts {
   // A ref, so that the retry of a click reads the current start, and a second click does nothing.
   const current = useRef(new Map<string, Start>());
   const running = useRef(new Set<string>());
-  const count = useRef(0);
 
   const write = useCallback((key: string, start: Start | null) => {
     if (start) current.current.set(key, start);
@@ -131,6 +130,7 @@ export function useStarts(): Starts {
         : request('sessions.create', {
             cwd: start.cwd,
             ...params,
+            startId: key,
             ...(start.agent ? { agent: start.agent } : {}),
             ...(start.projectId ? { projectId: start.projectId } : {}),
           });
@@ -166,8 +166,7 @@ export function useStarts(): Starts {
           write(existing.key, null);
         }
       }
-      count.current += 1;
-      const key = `${KEY_PREFIX}${count.current}`;
+      const key = `${KEY_PREFIX}${crypto.randomUUID()}`;
       write(key, {
         key,
         animation: Math.random() < 0.01 ? 'usb' : 'matrix',

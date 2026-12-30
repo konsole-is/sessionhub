@@ -105,6 +105,21 @@ describe('sessions in a project', () => {
     expect((await listed(outside.id)).projectId).toBeNull();
   });
 
+  it('names the start on its session in the list until the create request answers', async () => {
+    const project = daemon.projects.create({ name: 'Export' });
+    const seen: (string | undefined)[] = [];
+    daemon.notifier.on('changed', ({ topic }) => {
+      if (topic === 'sessions') seen.push(...daemon.sessions.list().map(({ startId }) => startId));
+    });
+    const session = await daemon.sessions.create({
+      cwd: repo,
+      projectId: project.id,
+      startId: 'start:a',
+    });
+    expect(seen[0]).toBe('start:a');
+    expect(await listed(session.id)).not.toHaveProperty('startId');
+  });
+
   it('refuses a session for a project that does not exist, and stores no session', async () => {
     await expect(
       client.request('sessions.create', { cwd: repo, projectId: 'nope' }),

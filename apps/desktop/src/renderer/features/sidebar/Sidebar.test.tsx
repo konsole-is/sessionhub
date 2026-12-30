@@ -207,6 +207,45 @@ describe('Sidebar projects', () => {
     expect(screen.queryByRole('button', { name: /Starting/ })).not.toBeInTheDocument();
   });
 
+  it('gives the first Tab stop to a start in a project, which comes before the Active starts', () => {
+    installBridge();
+    show([], vi.fn(), {
+      projects: [exportProject],
+      starts: [
+        { ...exportStart, key: 'start:2', name: 'website', projectId: undefined },
+        exportStart,
+      ],
+    });
+    expect(screen.getByRole('button', { name: /sessionhub.*Starting/ })).toHaveAttribute(
+      'tabindex',
+      '0',
+    );
+    expect(screen.getByRole('button', { name: /website.*Starting/ })).toHaveAttribute(
+      'tabindex',
+      '-1',
+    );
+  });
+
+  it('keeps the focus on a starting session when its project is deleted', () => {
+    installBridge();
+    const props = {
+      starts: [exportStart],
+      selectedId: null,
+      onSelect: vi.fn(),
+      onOpenProject: vi.fn(),
+      onOpenLauncher: vi.fn(),
+      onOpenRestart: vi.fn(),
+      onOpenSettings: vi.fn(),
+      width: 280,
+    };
+    const view = renderWithQueries(
+      <Sidebar grouped={groupSessions([], [exportProject])} {...props} />,
+    );
+    act(() => screen.getByRole('button', { name: /sessionhub.*Starting/ }).focus());
+    view.rerender(<Sidebar grouped={groupSessions([], [])} {...props} />);
+    expect(screen.getByRole('button', { name: /sessionhub.*Starting/ })).toHaveFocus();
+  });
+
   it('shows a starting session outside the projects when its project is gone', () => {
     installBridge();
     show([], vi.fn(), {

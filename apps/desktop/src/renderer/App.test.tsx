@@ -5901,6 +5901,29 @@ describe('App: starting a session', () => {
     expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeVisible();
   });
 
+  it('shows one row for a launch whose session is listed before the create answer', async () => {
+    let answer!: (made: Session) => void;
+    const { client, request } = startSetup(
+      () => new Promise<Session>((resolve) => (answer = resolve)),
+    );
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    // The other session names the folder in its second line, together with its state.
+    const rows = () => sidebar.getAllByText('widgets-api').map((name) => name.closest('button')!);
+    expect(rows()).toHaveLength(1);
+    const { startId } = callsOf(request, 'sessions.create')[0]![1] as { startId: string };
+    const made = session({ id: 's9', title: 'widgets-api', state: 'idle' });
+    act(() =>
+      client.setQueryData<Session[]>(keys.sessions, (list = []) => [...list, { ...made, startId }]),
+    );
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent('Starting');
+    await act(async () => answer(made));
+    await waitFor(() => expect(rows()[0]).toHaveTextContent('Idle'));
+    expect(rows()).toHaveLength(1);
+  });
+
   it('keeps focus on a pending launch when a second session opens', async () => {
     let first = true;
     const { refresh, client } = startSetup(async () => {
@@ -6169,6 +6192,7 @@ describe('App: starting a session', () => {
       .setup()
       .click(screen.getByRole('button', { name: 'Start in the main checkout' }));
     expect(request).toHaveBeenLastCalledWith('sessions.create', {
+      startId: expect.any(String),
       cwd: '/work/widgets-api',
       agent: defaultConfig().defaultAgent,
       inMainCheckout: true,
@@ -6185,6 +6209,7 @@ describe('App: starting a session', () => {
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch('{Shift>}{Enter}{/Shift}');
     expect(request).toHaveBeenCalledWith('sessions.create', {
+      startId: expect.any(String),
       cwd: '/work/widgets-api',
       agent: defaultConfig().defaultAgent,
       inMainCheckout: true,
@@ -6192,6 +6217,7 @@ describe('App: starting a session', () => {
     });
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Start anyway' }));
     expect(request).toHaveBeenLastCalledWith('sessions.create', {
+      startId: expect.any(String),
       cwd: '/work/widgets-api',
       agent: defaultConfig().defaultAgent,
       inMainCheckout: true,
