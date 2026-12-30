@@ -136,6 +136,29 @@ export const Failed: Story = {
   },
 };
 
+export const ServerVersion: Story = {
+  args: {
+    start: {
+      ...meta.args.start,
+      agent: 'gemini',
+      error:
+        'The Antigravity server runs version 1.6.4, but the installed agy is version 1.6.6. Restart the server to continue, or run "agy server restart" in a terminal.',
+      retry: { label: 'Restart server', params: { restartServer: 'idle' } },
+    },
+  },
+};
+
+export const ServerBusy: Story = {
+  args: {
+    start: {
+      ...meta.args.start,
+      agent: 'gemini',
+      error: 'Antigravity has active turns: 2. A server restart interrupts them.',
+      retry: { label: 'Restart anyway', params: { restartServer: 'force' } },
+    },
+  },
+};
+
 export const Review: Story = {
   args: {
     start: {

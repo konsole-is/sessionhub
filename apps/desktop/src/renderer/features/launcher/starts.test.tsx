@@ -156,6 +156,61 @@ describe('useStarts', () => {
     expect(result.current.list[0]?.sessionId).toBe('s1');
   });
 
+  it('restarts an outdated server, and asks again before it interrupts conversations', async () => {
+    const codes = ['gemini_server_version', 'gemini_server_busy', 'gemini_server_failed'];
+    const { request } = installBridge({
+      'sessions.create': () => {
+        const code = codes.shift();
+        if (code) throw Object.assign(new Error(code), { code });
+        return session();
+      },
+    });
+    const { result } = setup();
+    await act(async () => {
+      result.current.begin({ cwd: '/work', name: 'work', agent: 'gemini', inMainCheckout: true });
+    });
+    const { key } = result.current.list[0]!;
+    for (const [label, restartServer] of [
+      ['Restart server', 'idle'],
+      ['Restart anyway', 'force'],
+      ['Retry', 'idle'],
+    ]) {
+      expect(result.current.list[0]?.retry?.label).toBe(label);
+      await act(async () => result.current.retry(key));
+      expect(request).toHaveBeenLastCalledWith('sessions.create', {
+        startId: key,
+        cwd: '/work',
+        agent: 'gemini',
+        inMainCheckout: true,
+        warnIfWorktreeInUse: true,
+        restartServer,
+      });
+    }
+    expect(result.current.list[0]?.sessionId).toBe('s1');
+  });
+
+  it('sends the same start again after a launch that failed', async () => {
+    const create = vi
+      .fn<() => ReturnType<typeof session>>()
+      .mockImplementationOnce(() => {
+        throw Object.assign(new Error('cannot open a terminal'), { code: 'launch_failed' });
+      })
+      .mockReturnValueOnce(session());
+    const { request } = installBridge({ 'sessions.create': create });
+    const { result } = setup();
+    await act(async () => {
+      result.current.begin({ cwd: '/work', name: 'work', inMainCheckout: true, projectId: 'p1' });
+    });
+    expect(result.current.list[0]).toMatchObject({
+      error: 'cannot open a terminal',
+      retry: { label: 'Retry' },
+    });
+    await act(async () => result.current.retry(result.current.list[0]!.key));
+    const [first, second] = request.mock.calls.filter(([method]) => method === 'sessions.create');
+    expect(second).toEqual(first);
+    expect(result.current.list).toMatchObject([{ sessionId: 's1', error: null }]);
+  });
+
   it('chooses the USB animation for one percent of starts and keeps it through a retry', async () => {
     let attempts = 0;
     installBridge({

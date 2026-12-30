@@ -1175,7 +1175,8 @@ export class Daemon {
         return null;
       },
       'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),
-      'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),
+      'sessions.reopen': ({ sessionId, restartServer }) =>
+        this.sessions.reopen(sessionId, undefined, restartServer),
       'sessions.reopenAll': () => this.sessions.reopenAll(),
       'sessions.takeOver': ({ sessionId }) => this.sessions.takeOver(sessionId),
       'sessions.answer': ({ sessionId, allow }) => this.sessions.answerPermission(sessionId, allow),
