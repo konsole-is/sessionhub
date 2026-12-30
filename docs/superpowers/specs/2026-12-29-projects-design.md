@@ -214,7 +214,7 @@ Each tool works only in a project session. The project skill teaches how to use 
 
 State: Built for one person.
 
-A project shows as a row above its sessions. The sessions of the project show under it. Discussion sessions sit in their own group. Alt+J opens the list of projects. Avatars of members, "view only" sessions and the connection state come with phase 2.
+A project shows as a row above its sessions. The sessions of the project show under it. Discussion sessions sit in their own group. In the New session dialog, Alt+J opens the list of projects. On macOS the keys are Control+Option+J. Avatars of members, "view only" sessions and the connection state come with phase 2.
 
 ### The project page
 
