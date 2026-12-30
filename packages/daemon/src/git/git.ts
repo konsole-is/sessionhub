@@ -100,6 +100,13 @@ function spawnGit(
   return child;
 }
 
+/** Kills `child`, a git from `spawnGit`, when `signal` aborts before it ends. */
+function stopOnAbort(child: ChildProcess, signal: AbortSignal | undefined): void {
+  const stop = () => stopTree(child);
+  signal?.addEventListener('abort', stop, { once: true });
+  child.on('close', () => signal?.removeEventListener('abort', stop));
+}
+
 /**
  * Runs git and resolves with its output. Rejects when git fails, when its output is
  * longer than `maxBuffer` characters, or when the write of `input` fails, as it does
@@ -672,8 +679,11 @@ async function diffRevisions(
       body = [];
     } else body.push(line);
   };
+  const signal = gitSignal.getStore();
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('git diff was stopped'));
     const child = spawnGit(args, context.cwd ?? root, env);
+    stopOnAbort(child, signal);
     const decoder = new StringDecoder('utf8');
     let rest = '';
     // A line longer than one file's limit is dropped up to its end, so memory stays bounded.
@@ -704,7 +714,8 @@ async function diffRevisions(
       take(decoder.end());
       if (rest && !skipping) addLine(rest);
       finishFile();
-      if (code === 0) resolve({ text: parts.join(''), tooLarge });
+      if (signal?.aborted) reject(new Error('git diff was stopped'));
+      else if (code === 0) resolve({ text: parts.join(''), tooLarge });
       else reject(new Error(`git diff failed: ${stderr.trim()}`));
     });
   });
@@ -1374,9 +1385,7 @@ function gitBytes(
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(null);
     const child = spawnGit([...NO_REPO_COMMANDS, ...args], cwd, env);
-    const stop = () => stopTree(child);
-    signal?.addEventListener('abort', stop, { once: true });
-    child.on('close', () => signal?.removeEventListener('abort', stop));
+    stopOnAbort(child, signal);
     const chunks: Buffer[] = [];
     let length = 0;
     child.stdout!.on('data', (chunk: Buffer) => {
@@ -1386,11 +1395,11 @@ function gitBytes(
     });
     child.stderr!.resume();
     child.on('error', () => resolve(null));
-    child.on('close', (code) =>
-      resolve(
-        code !== null && code <= maxCode && length <= MAX_FILE_DIFF ? Buffer.concat(chunks) : null,
-      ),
-    );
+    child.on('close', (code) => {
+      // On Windows, a killed git exits with 1, which `maxCode` can allow.
+      const ended = code !== null && code <= maxCode && !signal?.aborted;
+      resolve(ended && length <= MAX_FILE_DIFF ? Buffer.concat(chunks) : null);
+    });
   });
 }
 

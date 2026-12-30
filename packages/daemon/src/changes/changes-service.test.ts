@@ -985,31 +985,42 @@ describe('loading a Changes list before opening a file', manyGitCommands, () => 
     expect((await view('summary')).changes[0]!.kind).toBe('landed');
   });
 
-  it('keeps no answer of a landed check that was stopped', async () => {
+  it.each([
+    ['a kill', false],
+    ['exit code 1, as on Windows', true],
+  ])('keeps no answer of a landed check that ended with %s', async (end, exits) => {
     const { dir, git } = repo();
-    writeFileSync(join(dir, 'base.txt'), 'one\n\n\n\n\ntwo\n');
+    // The daemon keeps the answer for the same contents, so each case has its own.
+    const text = (first: string, last: string) => `${first}\n\n${end}\n\n\n${last}\n`;
+    writeFileSync(join(dir, 'base.txt'), text('one', 'two'));
     git('commit', '-qam', 'lines');
     git('branch', 'feature');
-    writeFileSync(join(dir, 'base.txt'), 'ONE\n\n\n\n\nTWO\n');
+    writeFileSync(join(dir, 'base.txt'), text('ONE', 'TWO'));
     git('commit', '-qam', 'land both edits on main');
     git('switch', '-q', 'feature');
-    writeFileSync(join(dir, 'base.txt'), 'ONE\n\n\n\n\ntwo\n');
+    writeFileSync(join(dir, 'base.txt'), text('ONE', 'two'));
     const { changes, session } = service(dir);
     const kind = async () =>
       (await changes.view(session, 'details')).workspaces[0]!.changes[0]!.kind;
     const limit = new AbortController();
-    const spawn = processes.spawnTree;
-    const stopped = vi
+    const spawnTree = processes.spawnTree;
+    const spawned = vi
       .spyOn(processes, 'spawnTree')
       .mockImplementation((command, args, options) => {
-        const child = spawn(command, args, options);
-        if (args.includes('merge-file')) limit.abort();
-        return child;
+        if (!args.includes('merge-file')) return spawnTree(command, args, options);
+        // After this call returns, git.ts listens to the signal.
+        queueMicrotask(() => limit.abort());
+        return exits
+          ? spawnTree(process.execPath, ['-e', 'process.exit(1)'], options)
+          : spawnTree(command, args, options);
       });
+    const stopped = vi.spyOn(processes, 'stopTree');
+    if (exits) stopped.mockImplementation(() => {});
     try {
       await expect(withGitSignal(limit.signal, kind)).rejects.toThrow();
       expect(limit.signal.aborted).toBe(true);
     } finally {
+      spawned.mockRestore();
       stopped.mockRestore();
     }
     expect(await kind()).toBe('landed');
