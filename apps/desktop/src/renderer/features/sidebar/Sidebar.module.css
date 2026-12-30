@@ -377,6 +377,11 @@ button.section {
     var(--glow);
 }
 
+/* The dot of an unread alert stays at the right end of the row. */
+.project .text {
+  flex: 1;
+}
+
 .project .title {
   font-weight: 500;
 }

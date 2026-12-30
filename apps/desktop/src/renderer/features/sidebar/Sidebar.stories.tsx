@@ -271,6 +271,14 @@ export const StartingInProject: Story = {
   },
 };
 
+/** A decision, a stopped plan change or an answer in the project has an unread alert. */
+export const ProjectWithUnreadAlert: Story = {
+  args: {
+    ...ProjectWithRunningAndStoppedSessions.args,
+    alertedProjects: new Set([exportProject.id]),
+  },
+};
+
 /** A daemon of another version than the app: the notice offers the restart dialog. */
 export const OlderDaemon: Story = {
   parameters: {

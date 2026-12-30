@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig, type GitAlert } from '@sessionhub/protocol';
+import { defaultConfig, type GitAlert, type ProjectAlert } from '@sessionhub/protocol';
 import { AlertNavigation, presentAlert, type AlertDeps, type Look } from './alerts.ts';
 
 const alert: GitAlert = {
@@ -12,13 +12,13 @@ const alert: GitAlert = {
 
 function deps(
   patch: Partial<ReturnType<typeof defaultConfig>['reviews']['notifications']> = {},
-  look: Look = { focused: false, sessionId: null },
+  look: Partial<Look> = {},
 ) {
   const settings = { ...defaultConfig().reviews.notifications, ...patch };
   const clicks: Array<() => void> = [];
   const fake = {
     settings: async () => settings,
-    look: () => look,
+    look: () => ({ focused: false, sessionId: null, projectId: null, ...look }),
     notify: vi.fn(
       (_title: string, _body: string, onClick: () => void) => void clicks.push(onClick),
     ),
@@ -58,6 +58,28 @@ describe('presentAlert', () => {
     expect(await presentAlert(alert, deps({ notWhileLooking: false }, looking).fake)).toBe(true);
     expect(await presentAlert(alert, deps({}, { focused: false, sessionId: 'A' }).fake)).toBe(true);
     expect(await presentAlert(alert, deps({}, { focused: true, sessionId: 'B' }).fake)).toBe(true);
+  });
+
+  it('shows nothing about the project that the owner looks at, while that setting is on', async () => {
+    const waiting: ProjectAlert = {
+      projectId: 'P',
+      item: { kind: 'planChange', changeId: 'c1' },
+      title: 'Export: a plan change waits for you',
+      body: 'Move the parser.',
+    };
+    const looking = { focused: true, projectId: 'P' };
+    expect(await presentAlert(waiting, deps({}, looking).fake)).toBe(false);
+    expect(await presentAlert(waiting, deps({ notWhileLooking: false }, looking).fake)).toBe(true);
+    expect(await presentAlert(waiting, deps({}, { focused: false, projectId: 'P' }).fake)).toBe(
+      true,
+    );
+    expect(await presentAlert(waiting, deps({}, { focused: true, projectId: 'Q' }).fake)).toBe(
+      true,
+    );
+    // A window on a session shows no project.
+    expect(await presentAlert(waiting, deps({}, { focused: true, sessionId: 'A' }).fake)).toBe(
+      true,
+    );
   });
 
   it('shows nothing when the daemon sends no notification settings', async () => {

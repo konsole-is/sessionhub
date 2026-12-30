@@ -24,11 +24,13 @@ const show = (
     starts = [],
     onOpenProject = vi.fn(),
     offerReviewsTour = false,
+    alertedProjects,
   }: {
     projects?: Project[];
     starts?: Start[];
     onOpenProject?: () => void;
     offerReviewsTour?: boolean;
+    alertedProjects?: Set<string>;
   } = {},
 ) => {
   const onOpenLauncher = vi.fn();
@@ -43,6 +45,7 @@ const show = (
       onOpenRestart={vi.fn()}
       onOpenSettings={vi.fn()}
       offerReviewsTour={offerReviewsTour}
+      {...(alertedProjects && { alertedProjects })}
       width={280}
     />,
   );
@@ -254,6 +257,21 @@ describe('Sidebar projects', () => {
     });
     const row = screen.getByRole('button', { name: /sessionhub.*Starting/ });
     expect(screen.getByRole('group', { name: 'Session export' })).not.toContainElement(row);
+  });
+
+  it('marks only the project that has an unread alert', () => {
+    installBridge();
+    const other = { ...exportProject, id: 'p2', name: 'Restore' };
+    show(projectSessions, vi.fn(), {
+      projects: [exportProject, other],
+      alertedProjects: new Set(['p1']),
+    });
+    const dot = { name: 'Unread alert' };
+    const marked = screen.getByRole('group', { name: 'Session export' });
+    expect(within(marked).getByRole('img', dot)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('group', { name: 'Restore' })).queryByRole('img', dot),
+    ).not.toBeInTheDocument();
   });
 
   it('opens the project on a click on its name', async () => {

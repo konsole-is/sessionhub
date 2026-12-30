@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { Project, Session } from '@sessionhub/protocol';
+import type { Project, ProjectAlertItem, Session } from '@sessionhub/protocol';
 import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
 import { useConfig, useProjectsQuery, useSessions } from './api/queries.ts';
@@ -19,6 +19,7 @@ import {
   type StartRequest,
 } from './features/launcher/starts.ts';
 import { DeleteProjectDialog } from './features/projects/ProjectDialogs.tsx';
+import { showsItem, type ProjectPlace, type ProjectTarget } from './features/projects/place.ts';
 import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SettingsView, type SectionId } from './features/settings/SettingsView.tsx';
@@ -67,6 +68,7 @@ import { platform } from './platform.ts';
 import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
 import { playAlertSound } from './features/alerts/sounds.ts';
+import { useNotices } from './features/alerts/useNotices.ts';
 import type { GitTarget } from './features/git/target.ts';
 import { afterDialogs, dialogOrInboxOpen } from './components/Dialog.tsx';
 import type { TourPlace } from './features/tour/tour.ts';
@@ -203,6 +205,20 @@ export function App({
   const [reviewTarget, setReviewTarget] = useState<(ReviewTarget & { sessionId: string }) | null>(
     null,
   );
+  // What the project page opens for a clicked notification.
+  const [projectTarget, setProjectTarget] = useState<
+    (ProjectTarget & { projectId: string; noticeId: string }) | null
+  >(null);
+  const notices = useNotices();
+  const alertedProjects = useMemo(
+    () =>
+      new Set(
+        notices.flatMap(({ read, source }) =>
+          !read && source.kind === 'project' ? [source.projectId] : [],
+        ),
+      ),
+    [notices],
+  );
   // The shell placement of each session, so a session that opens again keeps its tabs.
   const [placements, setPlacements] = useState<Record<string, Placement>>({});
   const placeShellsOf = useCallback(
@@ -334,9 +350,12 @@ export function App({
   // The main process shows no notification about this session while the window has the focus.
   const shownId = view === 'session' && !selectedStart ? currentId : null;
   useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
+  const shownProjectId = view === 'project' ? projectId : null;
+  useEffect(() => bridge().alerts.setShownProject(shownProjectId), [shownProjectId]);
   // A clicked notification opens its entry once: the owner who leaves the Git tab or the
   // session and comes back sees the tab as they left it.
   if (gitTarget && (tab !== 'git' || shownId !== gitTarget.sessionId)) setGitTarget(null);
+  if (projectTarget && shownProjectId !== projectTarget.projectId) setProjectTarget(null);
   const touring = tourPlace !== undefined;
   const [shownPlace, setShownPlace] = useState<TourPlace>();
   // Until the sessions load, no session shows, and that drops a target in the Git tab.
@@ -369,7 +388,7 @@ export function App({
 
   useEffect(() => bridge().onShowSession(select), [select]);
   useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
-  const [missing, setMissing] = useState(false);
+  const [missing, setMissing] = useState<'session' | 'project' | null>(null);
   const [pendingNotice, setPendingNotice] = useState<{
     // Back returns to the page behind the dialog, so capture its position once the dialog closes.
     recordOrigin: (() => void) | null;
@@ -387,6 +406,7 @@ export function App({
     (source: NoticeSource, noticeId: string) => {
       setGitTarget(null);
       setReviewTarget(null);
+      setProjectTarget(null);
       setOpenedNotice(null);
       setPendingNotice({
         recordOrigin: dialogOrInboxOpen() ? null : captureOrigin(),
@@ -427,11 +447,30 @@ export function App({
       pendingNotice.fromTab !== tab)
   ) {
     setPendingNotice(null);
-  } else if (pendingNotice?.recordOrigin && !loadingSessions) {
+  } else if (
+    pendingNotice?.recordOrigin &&
+    pendingNotice.source.kind === 'project' &&
+    !projectsRead.isFetching
+  ) {
+    const { source, noticeId } = pendingNotice;
+    setPendingNotice(null);
+    const available = projects.some((project) => project.id === source.projectId);
+    setMissing(available ? null : 'project');
+    if (available) {
+      setProjectId(source.projectId);
+      setView('project');
+      setOpenedNotice(pendingNotice);
+      setProjectTarget({ projectId: source.projectId, item: source.item, noticeId });
+    }
+  } else if (
+    pendingNotice?.recordOrigin &&
+    pendingNotice.source.kind !== 'project' &&
+    !loadingSessions
+  ) {
     const { source, noticeId } = pendingNotice;
     setPendingNotice(null);
     const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
-    setMissing(!available);
+    setMissing(available ? null : 'session');
     if (!available) setGitTarget(null);
     else {
       if (reader.file) dismissFile();
@@ -474,6 +513,25 @@ export function App({
     }
   }
 
+  const readShownNotices = (place: ProjectPlace) => {
+    const clicked = projectTarget?.noticeId;
+    if (clicked) bridge().alerts.mark([clicked], true);
+    setProjectTarget(null);
+    let waiting = notices.flatMap(({ id, read, source }) =>
+      !read &&
+      id !== clicked &&
+      source.kind === 'project' &&
+      source.projectId === projectId &&
+      showsItem(place, source.item)
+        ? [{ id, item: source.item }]
+        : [],
+    );
+    return (holds: (item: ProjectAlertItem) => boolean) => {
+      const ids = waiting.filter(({ item }) => holds(item)).map(({ id }) => id);
+      waiting = waiting.filter(({ id }) => !ids.includes(id));
+      if (ids.length) bridge().alerts.mark(ids, true);
+    };
+  };
   useLayoutEffect(() => {
     openedNotice?.recordOrigin?.();
   }, [openedNotice]);
@@ -912,8 +970,8 @@ export function App({
           <TitleBar />
           {missing && (
             <div role="status" className={styles.connection}>
-              This session is unavailable.{' '}
-              <button className={styles.link} onClick={() => setMissing(false)}>
+              This {missing} is unavailable.{' '}
+              <button className={styles.link} onClick={() => setMissing(null)}>
                 Dismiss
               </button>
             </div>
@@ -951,6 +1009,7 @@ export function App({
               onDeleteProject={setDeleting}
               projectsSupported={projectsSupported}
               onOpenNotice={(notice) => openNotice(notice.source, notice.id)}
+              alertedProjects={alertedProjects}
               onOpenLauncher={setLauncher}
               onOpenRestart={() => setRestartOpen(true)}
               onOpenSettings={openSettings}
@@ -990,6 +1049,9 @@ export function App({
                 projectId={projectId}
                 sessions={sessions}
                 onOpenSession={select}
+                target={projectTarget}
+                onDropTarget={() => setProjectTarget(null)}
+                onShow={readShownNotices}
                 onDeleteProject={setDeleting}
                 onOpenGitItem={(sessionId, url) => {
                   select(sessionId);

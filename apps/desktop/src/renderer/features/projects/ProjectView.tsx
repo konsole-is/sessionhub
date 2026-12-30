@@ -1,9 +1,20 @@
-import { useLayoutEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from 'react';
 import { flushSync } from 'react-dom';
 import {
   emptyProjectDesign,
+  type ProjectAlertItem,
   type ProjectFile,
   type Project,
+  type ProjectView as ProjectData,
   type Session,
 } from '@sessionhub/protocol';
 import { useNavigationDetail } from '../../navigation.ts';
@@ -24,6 +35,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { ClampedMarkdown } from '../overview/ClampedMarkdown.tsx';
 import overview from '../overview/Overview.module.css';
 import { PendingChanges, PlanChangeAnswers } from './PendingChanges.tsx';
+import { type ProjectPlace, type ProjectTarget } from './place.ts';
 import { usePlanChange } from './planChange.ts';
 import { MoreMenu } from '../session/MoreMenu.tsx';
 import { ProjectPlan } from './ProjectPlan.tsx';
@@ -49,9 +61,40 @@ interface ProjectViewProps {
   onDeleteProject?: (project: Project) => void;
   onOpenSession: (sessionId: string) => void;
   onOpenGitItem?: (sessionId: string, url: string) => void;
+  /** The clicked alert whose item the page opens once it has loaded. */
+  target?: ProjectTarget | null;
+  /** Called when the owner goes elsewhere on the page before it opened `target`. */
+  onDropTarget?: () => void;
+  /**
+   * Called each time the page opens a place, and once it opened `target`. The page can show older
+   * data at that moment. It calls the result now and after each read while the place stays open,
+   * with whether the shown data holds an item.
+   */
+  onShow?: (place: ProjectPlace) => (holds: (item: ProjectAlertItem) => boolean) => void;
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Whether the loaded project holds `item`, also when the owner answered it already. */
+function holdsItem({ design, pending }: ProjectData, item: ProjectAlertItem): boolean {
+  if (item.kind === 'planChange') return pending.some((change) => change.id === item.changeId);
+  const decision = design?.decisions.find((d) => d.id === item.decisionId);
+  if (!decision) return false;
+  return item.kind === 'answer'
+    ? decision.comments.some((comment) => comment.id === item.commentId)
+    : [decision, ...decision.history].some((r) => r.revision === item.revision);
+}
+
+/** The element of the page that shows `item`, or null when the page no longer has it. */
+function elementOf(page: HTMLElement, item: ProjectAlertItem): HTMLElement | null {
+  const [name, id] =
+    item.kind === 'planChange'
+      ? ['change', item.changeId]
+      : item.kind === 'answer'
+        ? ['comment', item.commentId]
+        : ['decision', item.decisionId];
+  return page.querySelector(`[data-${name}-id="${CSS.escape(id)}"]`);
+}
 
 /**
  * The owner reviews a particular proposal revision even if the daemon publishes a newer one.
@@ -63,10 +106,13 @@ export function ProjectView({
   onOpenSession,
   onOpenGitItem,
   onDeleteProject,
+  target = null,
+  onDropTarget,
+  onShow,
 }: ProjectViewProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const { data: view, error } = useProject(projectId);
+  const { data: view, error, isFetching } = useProject(projectId);
   const flow = usePlanChange(projectId);
   const planRef = useRef<HTMLElement>(null);
   const page = useRef<HTMLElement>(null);
@@ -86,6 +132,10 @@ export function ProjectView({
   const [widths, setWidths] = useSavedSizes('sessionhub.projectWidths', 2, defaults);
   const [side, setSide] = useState<'artifacts' | 'activity' | null>(null);
   const primary = tab === 'Overview' ? 'repositories' : tab === 'Design' ? 'references' : 'impact';
+  const [opened, setOpened] = useState<ProjectTarget | null>(null);
+  const dropTarget = () => {
+    if (target && target !== opened) onDropTarget?.();
+  };
   const remember = useNavigationDetail(
     {
       kind: 'project',
@@ -98,6 +148,7 @@ export function ProjectView({
       repositories: repositoryChoices[0],
     },
     (saved) => {
+      dropTarget();
       setTab(saved.tab);
       setPhaseChoices(new Map(saved.phases));
       repositoryChoices[1](saved.repositories);
@@ -110,6 +161,7 @@ export function ProjectView({
   );
   const switchTab = (next: Tab) => {
     if (next === tab) return;
+    dropTarget();
     remember?.();
     setTab(next);
     setSide(null);
@@ -129,6 +181,62 @@ export function ProjectView({
       row?.scrollIntoView?.({ block: 'center' });
     }
   }, [tab, step]);
+  // An alert can arrive before the read that holds its item, so the page waits for that read.
+  const opening =
+    view && !error && target && target !== opened && (!isFetching || holdsItem(view, target.item))
+      ? target
+      : null;
+  if (view && opening) {
+    const { item } = opening;
+    setOpened(opening);
+    close();
+    setSide(null);
+    if (item.kind === 'planChange') setTab('Overview');
+    else {
+      const current = view.design?.decisions.find((d) => d.id === item.decisionId);
+      const revision = item.kind === 'decision' ? item.revision : current?.revision;
+      setReview(revision === undefined ? null : { id: item.decisionId, revision });
+      setTab('Decisions');
+    }
+  }
+  useLayoutEffect(() => {
+    if (!opened || !page.current) return;
+    const element =
+      elementOf(page.current, opened.item) ??
+      page.current.querySelector<HTMLElement>('[data-main-scroller]');
+    element?.focus({ preventScroll: true });
+    element?.scrollIntoView?.({ block: 'center' });
+  }, [opened]);
+  const shownRevision = tab === 'Decisions' ? review : null;
+  const onHeld = useRef<ReturnType<NonNullable<typeof onShow>> | null>(null);
+  const reportHeld = useEffectEvent(() => {
+    if (view && !error) onHeld.current?.((item) => holdsItem(view, item));
+  });
+  const showPlace = useEffectEvent(() => {
+    if (file || (target && target !== opened)) return;
+    const place: ProjectPlace | null =
+      tab === 'Overview'
+        ? { kind: 'overview' }
+        : shownRevision && {
+            kind: 'decision',
+            decisionId: shownRevision.id,
+            revision: shownRevision.revision,
+          };
+    if (!place) return;
+    onHeld.current = onShow?.(place) ?? null;
+    reportHeld();
+  });
+  const reading = file !== undefined;
+  // An alert that arrives while its place shows stays unread, because the owner can be away.
+  useEffect(() => {
+    // Back restores the tab after the first render, whose place the owner never sees.
+    const timer = setTimeout(() => showPlace());
+    return () => {
+      clearTimeout(timer);
+      onHeld.current = null;
+    };
+  }, [reading, tab, shownRevision?.id, shownRevision?.revision, opened]);
+  useEffect(() => reportHeld(), [view, error]);
   if (error) return <p className={styles.failed}>{error.message}</p>;
   if (!view) return null;
   const { project, steps, repositories, pending } = view;
@@ -143,7 +251,7 @@ export function ProjectView({
     design.sections[0];
   const decisions = design.decisions;
   const decision = decisions.find((d) => d.id === review?.id);
-  if (tab === 'Decisions' && !decision && decisions.length) {
+  if (tab === 'Decisions' && !opening && !decision && decisions.length) {
     const first =
       decisions.findLast((d) => d.status === 'pending') ??
       decisions.findLast((d) => d.status === 'accepted') ??
@@ -171,6 +279,7 @@ export function ProjectView({
     design,
     sessionName,
     openFile: (value) => {
+      dropTarget();
       if (!file) remember?.();
       openFile(value);
     },
@@ -179,12 +288,14 @@ export function ProjectView({
       return sessionId ? who + ' · ' + sessionName(sessionId) : who;
     },
     openSection: (id) => {
+      dropTarget();
       if (side || tab !== 'Design' || section !== id) remember?.();
       setSide(null);
       setSection(id);
       setTab('Design');
     },
     openDecision: ({ id, revision }) => {
+      dropTarget();
       if (side || tab !== 'Decisions' || review?.id !== id || review.revision !== revision)
         remember?.();
       setSide(null);
@@ -192,6 +303,7 @@ export function ProjectView({
       setTab('Decisions');
     },
     openStep: (id) => {
+      dropTarget();
       remember?.();
       setSide(null);
       keepPhaseOpen(id);
@@ -357,7 +469,10 @@ export function ProjectView({
                         context={context}
                         decision={decision}
                         revision={revision}
-                        onRevision={(n) => setReview({ id: decision.id, revision: n })}
+                        onRevision={(n) => {
+                          dropTarget();
+                          setReview({ id: decision.id, revision: n });
+                        }}
                       />
                     ) : decision ? (
                       <button onClick={() => context.openDecision(decision)}>

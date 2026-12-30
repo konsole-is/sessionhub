@@ -159,6 +159,7 @@ it('keeps the stored choices of the user, and uses only a few parts of the live 
   expect(new Set(live.calls)).toEqual(
     new Set([
       'alerts.setShownSession',
+      'alerts.setShownProject',
       'alerts.onPlaySound',
       'appWindow.onMaximized',
       'appWindow.onCloseNotice',

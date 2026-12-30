@@ -54,7 +54,7 @@ export function PendingChanges({
             ? sessions.find((session) => session.id === change.requestedBy)
             : undefined;
           return (
-            <li key={change.id} className={styles.change}>
+            <li key={change.id} className={styles.change} data-change-id={change.id} tabIndex={-1}>
               <ul className={styles.lines}>
                 {change.changes.map((one, index) => (
                   <li key={index}>{describeChange(one, steps, sessions)}</li>
