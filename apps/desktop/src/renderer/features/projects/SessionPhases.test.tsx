@@ -300,6 +300,15 @@ describe('SessionPhases', () => {
     expect(here.getByRole('img', { name: 'Needs you' })).toBeVisible();
   });
 
+  it('gives the full title of the session on the dot of its step, for a title that the line cuts off', async () => {
+    setup([drawButton]);
+    expect(await screen.findByRole('img', { name: /File format, .*Export CLI/ })).toHaveAttribute(
+      'title',
+      'Export CLI',
+    );
+    expect(screen.getByRole('img', { name: /Release notes/ })).not.toHaveAttribute('title');
+  });
+
   it('marks the session of a step as done when its agent said so', async () => {
     const done = { summary: 'Shipped.', delivered: [], leftOut: [], at: 1, clearedAt: null };
     setup([drawButton], {

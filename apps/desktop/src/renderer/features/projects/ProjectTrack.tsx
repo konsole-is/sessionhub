@@ -198,6 +198,9 @@ export function ProjectTrack({
                 role="img"
                 className={styles.dot}
                 data-state={step.state}
+                // The line below cuts off a long title, and names this step only while the
+                // pointer stays on the dot.
+                title={otherSession(stop)?.title}
               />
             );
           })}
