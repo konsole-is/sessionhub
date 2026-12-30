@@ -133,14 +133,19 @@ export class ProcessFamily {
     this.job?.close();
   }
 
-  /** Links clients whose Git Bash wrapper exited to their own terminal for input and stop checks. */
-  windowsTerminalRows(rows: ProcessRow[], launcher: number, interactive: number) {
+  /** Links detached Git Bash clients for input and Stop. Records IDs verified in other terminals. */
+  windowsTerminalRows(
+    rows: ProcessRow[],
+    launcher: number,
+    interactive: number,
+    otherTerminals?: Set<number>,
+  ) {
     const job = this.job;
     if (!job) return rows;
     const shell = rows.find((row) => row.pid === interactive);
     if (!shell?.started || !job.includes(interactive, shell.started)) return rows;
     const terminalOf = (pid: number) =>
-      windowsProcessEnvironment(pid)?.find((v) => v.startsWith('SESSIONHUB_TERMINAL='));
+      windowsProcessEnvironment(pid)?.find((v) => /^SESSIONHUB_TERMINAL=.+/.test(v));
     const marker = terminalOf(interactive);
     if (!marker) return rows;
     const byPid = new Map(rows.map((row) => [row.pid, row]));
@@ -158,7 +163,14 @@ export class ProcessFamily {
       if (!job.includes(row.pid, row.started)) continue;
       const terminal = terminalOf(row.pid);
       if (terminal === marker) roots.add(row);
-      else if (!terminal) {
+      else if (terminal) {
+        if (
+          otherTerminals &&
+          job.includes(row.pid, row.started) &&
+          job.includes(interactive, shell.started)
+        )
+          otherTerminals.add(row.pid);
+      } else {
         detached.push(...(children.get(row.pid) ?? []));
         children.delete(row.pid);
       }

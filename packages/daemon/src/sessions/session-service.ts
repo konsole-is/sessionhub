@@ -400,6 +400,33 @@ function standardInput(row: ProcessRow) {
   }
 }
 
+function restoreGeminiPath(
+  path: ProcessRow[],
+  wrappers: Set<number>,
+  byPid: Map<number, ProcessRow>,
+  shell: number,
+) {
+  // The job covers every terminal in the session. Only this client's shell can tie it to ours.
+  if (!path.some((row) => wrappers.has(row.pid))) return [];
+  const restored: ProcessRow[] = [];
+  for (const before of path) {
+    if (wrappers.has(before.pid)) {
+      restored.push(before);
+      continue;
+    }
+    const after = byPid.get(before.pid);
+    if (
+      !after?.started ||
+      before.ppid !== after.ppid ||
+      before.name !== after.name ||
+      (before.started && before.started !== after.started)
+    )
+      return [];
+    restored.push(after);
+  }
+  return antigravityProcesses(restored, shell, 'win32')?.includes(path[0]!.pid) ? restored : [];
+}
+
 function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
   const members = new Map<number, Recipient>();
@@ -3164,31 +3191,28 @@ export class SessionService {
     };
     const wrappers = unresolved(rows);
     // A launcher first seen after Windows pinned the process IDs has no creation time.
-    const unknownParents = new Set<number>();
-    const clients = antigravityProcesses(linked, pid, 'win32', unknownParents);
+    const incomplete = new Map<number, ProcessRow[]>();
+    const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
     // A fresh list can lose evidence of Gemini or reveal another recipient.
-    if (!unknownParents.size && (!wrappers.size || clients?.length)) return linked;
+    if (!incomplete.size && (!wrappers.size || clients?.length)) return linked;
     const snapshot = await this.readProcesses(true).catch(() => []);
-    const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
-    const stillUnknown = new Set<number>();
+    const otherTerminals = new Set<number>();
+    const fresh = family.windowsTerminalRows(snapshot, pid, interactive, otherTerminals);
+    const stillUnknown = new Map<number, ProcessRow[]>();
     const current = antigravityProcesses(fresh, pid, 'win32', stillUnknown);
     if (!current || stillUnknown.size) return [];
     if (current.length) return fresh;
     if (unresolved(snapshot).size || snapshot.some((row) => wrappers.has(row.pid))) return [];
     if (clients?.length) {
-      const shellExited = [...unknownParents].some((id) => wrappers.has(id));
+      const byPid = new Map(fresh.map((row) => [row.pid, row]));
       for (const id of clients) {
-        const client = linked.find((row) => row.pid === id)!;
-        const same = snapshot.some((row) => row.pid === id && row.started === client.started);
-        if (!client.started || !same) return [];
-        // An unmarked Gemini can outlive its shell. Its Windows job still identifies it.
-        if (shellExited && job.includes(id, client.started)) return linked;
+        const client = byPid.get(id);
+        const path = incomplete.get(id);
+        if (!client?.started || !path || path[0]!.started !== client.started) return [];
+        if (otherTerminals.has(id)) continue;
+        if (!job.includes(id, client.started)) return [];
+        return restoreGeminiPath(path, wrappers, byPid, pid);
       }
-      for (const id of unknownParents) {
-        if (!snapshot.some((row) => row.pid === id && row.started)) return [];
-      }
-      const children = (list: ProcessRow[]) => list.filter((row) => row.ppid === interactive);
-      return isDeepStrictEqual(children(linked), children(fresh)) ? fresh : [];
     }
     // A surviving helper must not inherit a message from a client that exited.
     const roots = new Set<number>();
@@ -3196,12 +3220,14 @@ export class SessionService {
       if (wrappers.has(row.pid)) continue;
       if (row.ppid === interactive || wrappers.has(row.ppid)) roots.add(row.pid);
     }
-    const recipients = (list: ProcessRow[]) =>
-      new Map(
-        list
+    const recipients = (list: ProcessRow[]) => {
+      const local = clients?.length ? list.filter((row) => !clients.includes(row.pid)) : list;
+      return new Map(
+        local
           .filter((row) => roots.has(row.pid))
-          .flatMap((row) => [...foregroundJob(list, row).members]),
+          .flatMap((row) => [...foregroundJob(local, row).members]),
       );
+    };
     const before = recipients(rows);
     if ([...before.values()].some((row) => !row.started)) return [];
     return isDeepStrictEqual(before, recipients(snapshot)) ? fresh : [];

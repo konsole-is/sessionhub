@@ -50,6 +50,14 @@ describe('antigravityProcesses', () => {
     const agy = { ...row(21, 10, 0), name: 'agy', started: '10' };
     expect(antigravityProcesses([shell, agy], 10, 'win32')).toEqual([21]);
   });
+
+  it('rejects a Windows agy older than a known ancestor across unreadable launchers', () => {
+    const shell = { ...row(10, 1, 0), started: '10' };
+    const client = { ...row(11, 10, 0), started: '134000000000000002' };
+    const agy = { ...row(21, 20, 0), name: 'agy', started: '134000000000000001' };
+    const rows = [shell, client, row(19, 11, 0), row(20, 19, 0), agy];
+    expect(antigravityProcesses(rows, 10, 'win32')).toEqual([]);
+  });
 });
 
 describe('runsBackgroundCommands', () => {

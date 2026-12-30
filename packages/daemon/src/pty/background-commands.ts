@@ -46,12 +46,12 @@ function runsShellBelowAgent(rows: ProcessRow[], shellPid: number): boolean {
   return false;
 }
 
-/** Live agy IDs or null for an unknown job. Records Windows parents with no start time. */
+/** Live agy IDs or null for an unknown job. Records incomplete Windows ancestry per client. */
 export function antigravityProcesses(
   rows: ProcessRow[],
   shellPid: number,
   platform: NodeJS.Platform = process.platform,
-  unknownParents?: Set<number>,
+  incomplete?: Map<number, ProcessRow[]>,
 ): number[] | null {
   const shell = rows.find((row) => row.pid === shellPid);
   if (!shell) return null;
@@ -63,17 +63,19 @@ export function antigravityProcesses(
   }
   const byPid = new Map(rows.map((row) => [row.pid, row]));
   const belowShell = (agent: ProcessRow) => {
-    const seen = new Set<number>();
+    const seen = new Set([agent.pid]);
     let child = agent;
+    let started = child.started;
     while (child.ppid && !seen.has(child.ppid)) {
       const parent = byPid.get(child.ppid);
       if (!parent) return false;
-      if (child.started && parent.started && BigInt(child.started) < BigInt(parent.started))
-        return false;
+      if (started && parent.started && BigInt(started) < BigInt(parent.started)) return false;
+      started = parent.started ?? started;
       seen.add(parent.pid);
       if (parent.pid === shellPid) {
-        if (unknownParents) {
-          for (const id of seen) if (!byPid.get(id)?.started) unknownParents.add(id);
+        if (incomplete) {
+          const path = [...seen].map((id) => byPid.get(id)!);
+          if (path.some((row) => !row.started)) incomplete.set(agent.pid, path);
         }
         return true;
       }
