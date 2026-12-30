@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { macProcessIds, macProcessInfo } from '@sessionhub/protocol/node';
-import { windowsProcesses, windowsProcessStart } from '@sessionhub/protocol/windows';
+import { windowsProcesses, windowsProcessesWithStartTimes } from '@sessionhub/protocol/windows';
 
 /**
  * One process: its id, its parent, its process group, the foreground group of its
@@ -123,10 +123,8 @@ export async function readProcesses(forInput = false): Promise<ProcessRow[]> {
 
 function processesFromWindows(forInput: boolean): ProcessRow[] {
   try {
-    return windowsProcesses().map((row) => {
-      const started = forInput && windowsProcessStart(row.pid);
-      return { ...row, pgid: 0, tpgid: 0, ...(started && { started }) };
-    });
+    const rows = forInput ? windowsProcessesWithStartTimes() : windowsProcesses();
+    return rows.map((row) => ({ ...row, pgid: 0, tpgid: 0 }));
   } catch {
     return [];
   }

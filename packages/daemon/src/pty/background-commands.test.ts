@@ -124,16 +124,36 @@ describe('readProcesses', () => {
 
   it('distinguishes Windows clients with a reused process id before typing', async () => {
     const platform = process.platform;
-    const list = vi.spyOn(windows, 'windowsProcesses');
-    const start = vi.spyOn(windows, 'windowsProcessStart');
+    const list = vi.spyOn(windows, 'windowsProcessesWithStartTimes');
     try {
       Object.defineProperty(process, 'platform', { value: 'win32' });
-      list.mockReturnValue([{ pid: 22, ppid: 20, name: 'agy' }]);
-      start.mockReturnValueOnce('100').mockReturnValueOnce('200');
+      const agy = { pid: 22, ppid: 20, name: 'agy' };
+      list.mockReturnValueOnce([{ ...agy, started: '100' }]);
+      list.mockReturnValueOnce([{ ...agy, started: '200' }]);
       const before = await readProcesses(true);
       const after = await readProcesses(true);
       expect(before[0]?.started).toBe('100');
       expect(after[0]?.started).toBe('200');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      list.mockRestore();
+    }
+  });
+
+  it('keeps a Windows agy when the launcher ID changes hands after the snapshot', async () => {
+    const platform = process.platform;
+    const processes = [
+      { pid: 10, ppid: 1, name: 'bash', started: '10' },
+      { pid: 20, ppid: 10, name: 'sh', started: '20' },
+      { pid: 21, ppid: 20, name: 'agy', started: '21' },
+    ];
+    const list = vi.spyOn(windows, 'windowsProcessesWithStartTimes').mockReturnValue(processes);
+    const start = vi
+      .spyOn(windows, 'windowsProcessStart')
+      .mockImplementation((pid) => (pid === 20 ? '30' : String(pid)));
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      expect(antigravityProcesses(await readProcesses(true), 10)).toEqual([21]);
     } finally {
       Object.defineProperty(process, 'platform', { value: platform });
       list.mockRestore();

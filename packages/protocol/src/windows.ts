@@ -415,8 +415,11 @@ export function windowsProcessEnvironment(pid: number): string[] | null {
   });
 }
 
-/** Lists processes with readable creation times, in units of 100 ns since 1601. */
-export function windowsProgramsAtStop() {
+/**
+ * All processes in one Windows snapshot, including those with no known creation time.
+ * Times are in units of 100 ns since 1601. Throws when Windows cannot list the processes.
+ */
+export function windowsProcessesWithStartTimes() {
   const { open, close, times } = (api ??= load());
   const handles = new Map<number, number>();
   try {
@@ -425,14 +428,21 @@ export function windowsProgramsAtStop() {
       const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
       if (handle) handles.set(pid, handle);
     }
-    return windowsProcesses().flatMap(({ pid, ppid }) => {
-      const handle = handles.get(pid);
+    return windowsProcesses().map((row) => {
+      const handle = handles.get(row.pid);
       const started = handle && startTime(times, handle);
-      return started ? [{ pid, ppid, started: String(started) }] : [];
+      return { ...row, started: started ? String(started) : undefined };
     });
   } finally {
     for (const handle of handles.values()) close(handle);
   }
+}
+
+/** Lists processes with readable creation times, in units of 100 ns since 1601. */
+export function windowsProgramsAtStop() {
+  return windowsProcessesWithStartTimes().flatMap(({ pid, ppid, started }) =>
+    started ? [{ pid, ppid, started }] : [],
+  );
 }
 
 /**
