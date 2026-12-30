@@ -27,6 +27,9 @@ class FakeTerminals extends EventEmitter {
   runsJob(id: string): boolean | null {
     return this.alive.has(id) ? true : null;
   }
+  foregroundGroup(): number | null {
+    return null;
+  }
   async refreshForeground(): Promise<void> {}
   foreground(id: string): string | null {
     return this.alive.has(id) ? 'claude' : null;
