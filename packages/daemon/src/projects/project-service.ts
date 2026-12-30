@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { applyDesignCommand } from './design-rules.ts';
-import { chooseSteps } from './start-steps.ts';
+import { chooseSteps, waitRefusal, waitsOutside } from './start-steps.ts';
 import { ProjectMirror } from './project-mirror.ts';
 import { answerAlert, decisionAlert, planChangeAlert, waitingItems } from './project-alerts.ts';
 import { ProjectUpdates } from './project-updates.ts';
@@ -328,7 +328,7 @@ export class ProjectService {
    * with `not_found` for an unknown project. The caller calls `take` or `cancel`.
    */
   reserveSteps(projectId: string, stepIds: string[], ignoreWaits: boolean): StepReservation {
-    const { steps, title, prompt } = chooseSteps(
+    const { steps, title, prompt, skipped } = chooseSteps(
       this.get(projectId),
       stepIds,
       ignoreWaits,
@@ -367,7 +367,11 @@ export class ProjectService {
           if (!now) return new RpcError(`"${title}" is no longer in the plan.`, 'unknown_step');
           if (!isFreeStep(now)) return new RpcError(`"${title}" is no longer free.`, 'step_taken');
         }
-        return null;
+        // The owner and the prompt know only the waits from before the start.
+        const added = waitsOutside(plan, ids).find(
+          ({ step, on }) => !skipped.some((one) => one.step.id === step.id && one.on.id === on.id),
+        );
+        return added ? waitRefusal(added) : null;
       },
       take: (sessionId) => {
         end();

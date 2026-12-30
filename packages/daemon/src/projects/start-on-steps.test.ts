@@ -68,7 +68,7 @@ describe('a session that starts on steps of a project', () => {
   const start = (stepIds: string[], more: Partial<CreateSessionParams> = {}) =>
     client.request('sessions.create', { cwd: folder, projectId, stepIds, ...more });
   const docsWaits = () =>
-    client.request('projects.changePlan', {
+    daemon.projects.changePlan({
       projectId,
       changes: [{ kind: 'wait', stepId: docs, on: parser, reason: 'Names the formats' }],
     });
@@ -118,7 +118,7 @@ describe('a session that starts on steps of a project', () => {
   });
 
   it('refuses a step that waits, and starts on it when the owner says so', async () => {
-    await docsWaits();
+    docsWaits();
     await expect(start([docs])).rejects.toMatchObject({ code: 'step_waits' });
     expect(view().starting).toBeUndefined();
     expect(await client.request('sessions.list', {})).toEqual([]);
@@ -143,6 +143,32 @@ describe('a session that starts on steps of a project', () => {
     expect(view().starting).toBeUndefined();
     expect(holders()).toEqual({ Parser: null });
     expect(await client.request('sessions.list', {})).toEqual([]);
+  });
+
+  it('starts on no step that began to wait during the start, unless the owner knew the wait', async () => {
+    const starting = daemon.sessions.create({ cwd: folder, projectId, stepIds: [docs] });
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'add', title: 'Tour', after: docs, sessionId: null }],
+    });
+    docsWaits();
+    await expect(starting).rejects.toMatchObject({
+      code: 'step_waits',
+      message: '"Docs" waits for "Parser".',
+    });
+    expect(view().starting).toBeUndefined();
+    expect(await client.request('sessions.list', {})).toEqual([]);
+
+    // The wait is in the plan now, so the owner can skip it, but not one that comes later.
+    const again = { cwd: folder, projectId, stepIds: [docs], ignoreWaits: true };
+    const [tour] = steps().filter((step) => step.title === 'Tour');
+    const second = daemon.sessions.create(again);
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'wait', stepId: docs, on: tour!.id, reason: 'Links to it' }],
+    });
+    await expect(second).rejects.toMatchObject({ message: '"Docs" waits for "Tour".' });
+    expect((await daemon.sessions.create(again)).projectId).toBe(projectId);
   });
 
   it('frees the steps when the agent cannot start, so that the next start takes them', async () => {
