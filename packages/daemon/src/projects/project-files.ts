@@ -30,6 +30,7 @@ import {
 } from '@sessionhub/protocol';
 import { promisify } from 'node:util';
 import { fileIdentity, pinDirectory, type PinnedDirectory } from './project-directory.ts';
+import { stepWaits } from './step-waits.ts';
 import { isBelow, leadsToOtherShare } from '../fs/folders.ts';
 
 const LIMIT = 16 * 1024 * 1024;
@@ -671,7 +672,7 @@ function relationships(links: DesignLinks): string[] {
   ];
 }
 
-function documents({ project, steps }: ProjectView, design: ProjectDesign) {
+function documents({ project, steps, recommended }: ProjectView, design: ProjectDesign) {
   const plan = [`# ${project.name} (${project.id}, updated ${project.updatedAt})`, project.summary];
   const remaining = new Map(steps.map((step) => [step.id, step]));
   const links = new Map(design.links.map((link) => [link.stepId, link]));
@@ -683,6 +684,10 @@ function documents({ project, steps }: ProjectView, design: ProjectDesign) {
     plan.push(
       [
         `- ${step.id} ${step.title} — ${step.state}, ${step.sessionId ?? 'unassigned'}`,
+        ...stepWaits(step, steps).map(
+          (wait) =>
+            `  - Waits for ${wait.stepId} ${wait.title} (${wait.open ? 'open' : 'done'}): ${wait.reason}`,
+        ),
         ...(linked ? [`  ${linked.reason}`, ...relationships(linked.links)] : []),
       ].join('\n'),
     );
@@ -698,6 +703,11 @@ function documents({ project, steps }: ProjectView, design: ProjectDesign) {
     for (const id of phase.stepIds) appendStep(id);
   }
   for (const id of remaining.keys()) appendStep(id);
+  if (recommended?.length)
+    plan.push(
+      '## Steps that one session takes together',
+      ...recommended.map((one) => `- ${one.stepIds.join(', ')}: ${one.reason}`),
+    );
   const shared = projectWideSectionIds(design.decisions);
   const sections = design.sections.map((s) =>
     [

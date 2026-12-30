@@ -1271,7 +1271,15 @@ export class SessionService {
         },
         mayStart,
         trust,
-      );
+      ).catch(async (error: unknown) => {
+        // The owner sees the failure where they started the session. The start of an agent has
+        // no such place, so its ended session stays in the list.
+        if (titleBy === 'agent') throw error;
+        await this.archiveFailedLaunch(record.id);
+        throw error instanceof RpcError
+          ? error
+          : new RpcError(error instanceof Error ? error.message : String(error), 'launch_failed');
+      });
       this.notifier.changed('sessions');
       if (!launched) return cancelled();
       return publicSession(this.get(record.id));
@@ -1790,6 +1798,18 @@ export class SessionService {
    */
   archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
     return this.trackStop(() => this.archiveNow(sessionId, running));
+  }
+
+  private async archiveFailedLaunch(sessionId: string): Promise<void> {
+    // A session that is not ended can have work that still runs in Antigravity.
+    if (this.startsClosed || this.get(sessionId).state !== 'ended') return;
+    try {
+      await this.archiveNow(sessionId, 'archive');
+    } catch (error) {
+      process.stderr.write(
+        `could not archive session ${sessionId} after its launch failed: ${String(error)}\n`,
+      );
+    }
   }
 
   private async archiveNow(

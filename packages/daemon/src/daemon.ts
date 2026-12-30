@@ -288,6 +288,10 @@ export class Daemon {
       stateDir: this.paths.stateDir,
       sessions: this.sessions,
       notify: (topic) => this.notifier.changed(topic),
+      alert: (alert) => {
+        if (this.config.reviews.notifications.enabled)
+          this.server.broadcast('project.alert', alert);
+      },
     });
     this.changeNotes = new ChangeNotes({
       store: this.store,
@@ -1381,6 +1385,7 @@ export class Daemon {
       'projects.file': (params) => this.projects.readFile(params),
       'projects.list': () => this.projects.list(),
       'projects.get': ({ projectId }) => this.projects.get(projectId),
+      'projects.waiting': ({ projectIds }) => this.projects.waiting(projectIds),
       'projects.create': (params) => this.projects.create(params),
       'projects.changePlan': (params) => this.projects.changePlan(params),
       'projects.confirmChange': ({ changeId, reason }) =>

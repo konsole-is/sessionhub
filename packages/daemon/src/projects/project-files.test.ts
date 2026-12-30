@@ -397,6 +397,32 @@ describe('ProjectFiles', () => {
     expect(read('references/sketch-v1')).toBe('abc');
   });
 
+  it('exports what a step waits for and the steps that go together', async () => {
+    const step = { state: 'next' as const, sessionId: null, links: [] };
+    const plan: ProjectView = {
+      ...view,
+      steps: [
+        { ...step, id: 'parser', title: 'Parser', state: 'done' },
+        { ...step, id: 'command', title: 'Command' },
+        {
+          ...step,
+          id: 'docs',
+          title: 'Docs',
+          waits: [
+            { on: 'parser', reason: 'Names the formats', by: null },
+            { on: 'command', reason: 'Shows the flags', by: null },
+          ],
+        },
+      ],
+      recommended: [{ stepIds: ['command', 'docs'], reason: 'One change', by: null }],
+    };
+    await files.sync('p', plan, emptyProjectDesign());
+    const text = readFileSync(join(current, 'plan.md'), 'utf8');
+    expect(text).toContain('Waits for parser Parser (done): Names the formats');
+    expect(text).toContain('Waits for command Command (open): Shows the flags');
+    expect(text).toContain('- command, docs: One change');
+  });
+
   it('repairs missing and altered exports without importing them into trusted reads', async () => {
     const file = await share();
     const design = { ...emptyProjectDesign(), files: [file] };

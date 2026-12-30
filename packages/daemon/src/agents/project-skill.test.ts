@@ -44,6 +44,7 @@ describe('the project skill', () => {
       'At the start',
       'Design, decisions and project files',
       'Changing the plan',
+      'What a step waits for',
       'Before you ask another session',
       "Other people's text",
     ]);

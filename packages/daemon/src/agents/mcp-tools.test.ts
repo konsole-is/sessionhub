@@ -2968,7 +2968,7 @@ describe('project tools', () => {
         changes: [{ kind: 'add', title: 'Import command', session_id: 'a' }],
         reason: 'Import comes next',
       }),
-    ).toBe('The plan changed.');
+    ).toBe(`The plan changed.\nAdded step ${projects.get(projectId).steps[1]!.id}: Import command`);
     expect(projects.get(projectId).steps.map((step) => [step.title, step.sessionId])).toEqual([
       ['Export command', 'b'],
       ['Import command', 'a'],
@@ -2986,7 +2986,7 @@ describe('project tools', () => {
         changes: ['A', 'B', 'C'].map((title) => ({ kind: 'add', title })),
         reason: 'Docs',
       }),
-    ).toBe('The plan changed.');
+    ).toMatch(/^The plan changed\.\nAdded step \S+: A\nAdded step \S+: B\nAdded step \S+: C$/);
     expect(projects.get(projectId).steps.map((step) => step.title)).toEqual([
       'Export command',
       'Import command',
@@ -2994,6 +2994,92 @@ describe('project tools', () => {
       'B',
       'C',
     ]);
+  });
+
+  it('records and removes one wait on a step of another session with one change each', async () => {
+    const { tools, projects, projectId, stepId } = projectSetup();
+    const answer = await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'add', title: 'Parser' }],
+      reason: 'The export needs it',
+    });
+    const parser = /Added step (\S+): Parser/.exec(answer)![1]!;
+    const waits = async () =>
+      JSON.parse(await tools.call(as('b'), 'read_project', {})).steps.find(
+        (step: { id: string }) => step.id === stepId,
+      ).waits_for;
+
+    expect(
+      await tools.call(as('a'), 'propose_plan_change', {
+        changes: [{ kind: 'wait', step_id: stepId, on: parser }],
+        reason: 'The command calls the parser',
+      }),
+    ).toBe('The plan changed.');
+    expect(await waits()).toEqual([
+      {
+        step_id: parser,
+        step: 'Parser',
+        open: true,
+        reason: 'The command calls the parser',
+        by: 'Plan (Ana)',
+      },
+    ]);
+    expect(JSON.parse(await tools.call(as('b'), 'read_step', { step_id: stepId }))).toMatchObject({
+      waits_for: [{ step_id: parser, title: 'Parser', open: true }],
+    });
+    expect(projects.get(projectId).pending).toEqual([]);
+
+    expect(
+      await tools.call(as('b'), 'propose_plan_change', {
+        changes: [{ kind: 'unwait', step_id: stepId, on: parser }],
+        reason: 'The command brings its own parser',
+      }),
+    ).toBe('The plan changed.');
+    expect(await waits()).toBeUndefined();
+  });
+
+  it('marks in read_project the free steps that wait for nothing', async () => {
+    const { tools, projects, projectId, stepId } = projectSetup();
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: ['Parser', 'Docs'].map((title) => ({ kind: 'add', title })),
+      reason: 'Export',
+    });
+    const [, parser, docs] = projects.get(projectId).steps.map((step) => step.id);
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'wait', step_id: docs, on: stepId }],
+      reason: 'The docs describe the command',
+    });
+    const { steps } = JSON.parse(await tools.call(as('a'), 'read_project', {}));
+    expect(
+      steps
+        .filter((step: { ready?: boolean }) => step.ready)
+        .map((step: { id: string }) => step.id),
+    ).toEqual([parser]);
+  });
+
+  it('shows the steps that one session takes together, with the reason of the change', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: ['Parser', 'Docs'].map((title) => ({ kind: 'add', title })),
+      reason: 'Export',
+    });
+    const step_ids = projects
+      .get(projectId)
+      .steps.slice(1)
+      .map((step) => step.id);
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'recommend', step_ids, reason: 'Both change the parser' }],
+      reason: 'Order the work',
+    });
+    const read = async () =>
+      JSON.parse(await tools.call(as('b'), 'read_project', {})).recommended as unknown;
+    expect(await read()).toEqual([
+      { step_ids, reason: 'Both change the parser', by: 'Plan (Ana)' },
+    ]);
+    await tools.call(as('b'), 'propose_plan_change', {
+      changes: [{ kind: 'unrecommend', step_id: step_ids[0] }],
+      reason: 'The parser grew',
+    });
+    expect(await read()).toBeUndefined();
   });
 
   it('separates a review from a plan change that needs approval', async () => {

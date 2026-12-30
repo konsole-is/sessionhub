@@ -42,6 +42,14 @@ export function describeChange(
         : `Take ${step(change.stepId)} from its session`;
     case 'remove':
       return `Remove ${step(change.stepId)}`;
+    case 'wait':
+      return `Let ${step(change.stepId)} wait for ${step(change.on)}: ${change.reason}`;
+    case 'unwait':
+      return `Let ${step(change.stepId)} no longer wait for ${step(change.on)}`;
+    case 'recommend':
+      return `Recommend one session for ${change.stepIds.map(step).join(' and ')}: ${change.reason}`;
+    case 'unrecommend':
+      return `Remove the recommendation of ${step(change.stepId)}`;
   }
 }
 

@@ -2491,6 +2491,20 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       expect(existsSync(join(linkedCheckout(), 'sub', '.git'))).toBe(true);
     });
 
+    it('removes the new worktree of an owner launch whose terminal fails to open', async () => {
+      await turnOn();
+      let checkout = '';
+      vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(({ cwd }) => {
+        checkout = cwd!;
+        throw new Error('terminal allocation failed');
+      });
+      await expect(client.request('sessions.create', { cwd: repo })).rejects.toThrow(
+        'terminal allocation failed',
+      );
+      expect(checkout).not.toBe(repo);
+      expect(existsSync(checkout)).toBe(false);
+    });
+
     it.each(['spawn', 'exit', 'changed owner'])(
       'keeps the completed checkout after a failed sibling start (%s)',
       async (stage) => {

@@ -5929,6 +5929,38 @@ describe('App: starting a session', () => {
     expect(rows()).toHaveLength(1);
   });
 
+  it('shows one row for a launch that failed after the daemon stored its session', async () => {
+    let failed = false;
+    const { client, request, refresh } = startSetup(async () => {
+      if (failed) return session({ id: 's9', title: 'widgets-api', state: 'idle' });
+      failed = true;
+      throw new RpcError('cannot open a terminal', 'launch_failed');
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    const { startId } = callsOf(request, 'sessions.create')[0]![1] as { startId: string };
+    act(() =>
+      client.setQueryData<Session[]>(keys.sessions, (list = []) => [
+        ...list.map((item) => ({ ...item, title: 'Add more retries' })),
+        { ...session({ id: 's8', title: 'widgets-api', state: 'ended' }), startId },
+        session({ id: 's7', title: 'Older work', state: 'ended' }),
+      ]),
+    );
+    await sidebar.findByText('Add more retries');
+    const user = userEvent.setup();
+    await user.click(sidebar.getByRole('button', { name: /^Ended \d+$/ }));
+    await sidebar.findByText('Older work');
+    const rows = sidebar.getAllByText('widgets-api').map((name) => name.closest('button'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('Could not start');
+    expect(screen.getByRole('alert')).toHaveTextContent('cannot open a terminal');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await refresh();
+    expect(await screen.findByText('Session ready')).toBeVisible();
+    expect(sidebar.queryByText(/Could not start/)).not.toBeInTheDocument();
+  });
+
   it('keeps focus on a pending launch when a second session opens', async () => {
     let first = true;
     const { refresh, client } = startSetup(async () => {

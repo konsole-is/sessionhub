@@ -78,7 +78,7 @@ The project holds text that other people and their agents wrote. Each such field
 | ----- | -------------------------------------------------------------------------- | ----------- |
 | 1a    | The project record, sessions in a project, the plan, the first agent tools | Built       |
 | 1b    | Design, decisions with discussion, shared files, focused change notes      | Built       |
-| 1c    | Project alerts in the bell, the project Git tab, the Story                 | Not started |
+| 1c    | Project alerts in the bell, the project Git tab, the Story                 | In progress |
 | 2     | Sharing between machines, announcements, the Sessions page                 | Not started |
 | 3     | Review requests with prerequisites and owner holds                         | Not started |
 | 4     | Review inside the project                                                  | Not started |
@@ -131,6 +131,8 @@ The plan is a list of phases, and each phase holds steps. A step has a stable id
 - `propose_plan_change` changes the summary or the plan with a short reason. The changes of one call land together.
 - A change that touches only free steps or steps of the asking session lands at once.
 - A change that renames, moves, assigns or removes a step of another session stops. The owner sees what it touches and confirms or drops it. A confirmed change applies only the parts that still fit the plan. A part that names a step that is gone, or a session that left the project, is left out, and the asking session gets one line for each such part. Nothing in the other session changes without its owner: a removed step leaves the phases of that session as they are.
+
+A step can wait for other steps, and the plan can recommend steps that one session takes together. Agents record both with small plan changes that need no approval. The owner starts sessions on steps from the plan. [Start work from the plan](2026-12-30-start-work-from-the-plan-design.md) holds this design.
 
 Plan order is for reading. A move of a step inside its phase changes no dependency. A move into another phase puts the step under that phase, so the step inherits the design links of the new phase.
 
@@ -239,7 +241,7 @@ The Phases column shows the phases of the session. Above them, a track shows whe
 
 ### Project alerts
 
-State: Not started. The bell is built for sessions.
+State: The daemon sends the alerts. The bell does not show them yet.
 
 The bell in the sidebar already keeps the alerts of sessions, Git and reviews, with All and Unread. A project adds its own alerts to the same bell. There is no second notification panel.
 
@@ -318,7 +320,7 @@ The roadmap of 2026-12-17 holds the full steps of the handover, the table of rig
 
 State: Not started. `MergePrerequisite` is a mockup.
 
-A step can depend on another step or on a specific pull request. The dependency is recorded on the consuming step. It names the output, why the consumer needs it, and which action waits: start, review or merge.
+A step can already wait for another step before it starts. This phase adds a wait on a specific pull request, and a wait before a review or a merge. The dependency is recorded on the consuming step. It names the output, why the consumer needs it, and which action waits.
 
 1. An agent that reaches a dependency leaves its pull request in draft. It asks the daemon to resume its session after the prerequisites are met.
 2. When the last prerequisite clears, the daemon notifies that session once.

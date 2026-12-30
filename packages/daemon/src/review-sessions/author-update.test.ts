@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { manyGitCommands } from '../../../../test/timeouts.ts';
+import { manyGitCommands, waitTimeout } from '../../../../test/timeouts.ts';
 import { followedReview } from '../../test/followed-review.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
@@ -479,7 +479,7 @@ describe('an update for the author', manyGitCommands, () => {
       .spyOn(world.env.host, 'addComment')
       .mockReturnValue(new Promise((resolve) => (arrive = resolve)));
     const posting = post();
-    await vi.waitFor(() => expect(adds).toHaveBeenCalled());
+    await vi.waitFor(() => expect(adds).toHaveBeenCalled(), waitTimeout);
     vi.spyOn(world.env.daemon.sessions, 'refreshAgents').mockResolvedValue(undefined as never);
     const asking = world.env.daemon.reviewSessions.askUpdate(sessionId());
     await new Promise((resolve) => setImmediate(resolve));
