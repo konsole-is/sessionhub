@@ -512,7 +512,7 @@ export class CiSender {
   private markSent(sessionId: string, sent: DueCiResult[]): void {
     const { store, notifier } = this.options;
     for (const { key, record, ref, result } of sent) {
-      store.setCiResultStatus(key, 'sent', record);
+      store.setCiResultStatus(key, 'sent', record, sessionId);
       this.ready.delete(key);
       const count = result.failed.length;
       store.addActivity(

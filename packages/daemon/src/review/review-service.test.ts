@@ -1199,7 +1199,7 @@ describe('ReviewService CI results', () => {
     expect(shownWaiting(context, 1).state).toBe('waiting');
     await poll(ciRead(failing));
     expect(shownWaiting(context, 1).state).toBe('waiting');
-    store.setCiResultStatus(KEY, 'sent');
+    store.setCiResultStatus(KEY, 'sent', undefined, 'own');
     expect(shownWaiting(context, 1).state).toBe('waiting');
 
     const { foundAt } = store.ciResult(KEY)!;
@@ -1210,6 +1210,29 @@ describe('ReviewService CI results', () => {
       state: 'waiting',
       attention: 'a review',
     });
+  });
+
+  it('asks the owner about a failed check that only an earlier session of the pull request was told of', async () => {
+    const context = ciSetup();
+    const { agents, store, poll } = context;
+    agents.add('own');
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    store.setCiResultStatus(KEY, 'sent', undefined, 'other');
+    expect(shownWaiting(context, 1)).toMatchObject({
+      state: 'needs_you',
+      attention: 'widgets #5: lint failed',
+    });
+  });
+
+  it('does not ask the owner about a failed check that an older version sent', async () => {
+    const context = ciSetup();
+    const { agents, store, poll } = context;
+    agents.add('own');
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    store.setCiResultStatus(KEY, 'sent');
+    expect(shownWaiting(context, 1).state).toBe('waiting');
   });
 
   it('asks the owner about a failed check from before CI results were turned on', async () => {

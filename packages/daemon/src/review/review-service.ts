@@ -1398,9 +1398,11 @@ export class ReviewService {
     const readAt = this.readThisRun.get(member.key)?.at ?? row.fetchedAt ?? 0;
     if (readAt <= since) return null;
     if (this.tellsCi(session.id, detail)) {
-      // Once told, the agent can wait again before it pushes a fix, such as for a local test run.
       const result = this.store.ciResult(member.key);
-      if (result?.commit !== detail.headRefOid || result.status !== 'dropped') return null;
+      if (result?.commit !== detail.headRefOid || result.status === 'due') return null;
+      // Once told, the agent can wait again before it pushes a fix, such as for a local test run.
+      const told = result.toldSessionId ?? session.id;
+      if (result.status === 'sent' && told === session.id) return null;
     }
     const what = failed.length === 1 ? failed[0]!.name : `${failed.length} checks`;
     return `${member.ref.repo} #${member.ref.number}: ${what} failed`;

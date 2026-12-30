@@ -198,6 +198,8 @@ export interface CiResultRecord {
   outcome: 'passed' | 'failed';
   /** "due" until the owning session gets it, then "sent", or "dropped" unsent. */
   status: 'due' | 'sent' | 'dropped';
+  /** The session that got a sent result. Null when an older sessionhub sent it. */
+  toldSessionId: string | null;
   foundAt: number;
   /** False while the last read did not find this result again, such as during a rerun. */
   confirmed: boolean;
@@ -593,6 +595,7 @@ function toCiResult(row: Row): CiResultRecord {
     commit: row.commit_oid as string,
     outcome: row.outcome as CiResultRecord['outcome'],
     status: row.status as CiResultRecord['status'],
+    toldSessionId: row.told_session_id as string | null,
     foundAt: row.found_at as number,
     confirmed: row.confirmed === 1,
   };
@@ -1590,7 +1593,7 @@ export class Store {
          VALUES (?, ?, ?, ?, ?, 1)
          ON CONFLICT (key) DO UPDATE SET commit_oid = excluded.commit_oid,
            outcome = excluded.outcome, status = excluded.status, found_at = excluded.found_at,
-           confirmed = 1`,
+           confirmed = 1, told_session_id = NULL`,
       )
       .run(key, commit, outcome, status, at);
     return true;
@@ -1634,20 +1637,23 @@ export class Store {
 
   /**
    * Sets the status of the CI result of the pull request `key`. With `of`, only while that
-   * result is still the one recorded, so that a newer result keeps its own status.
+   * result is still the one recorded, so that a newer result keeps its own status. With
+   * the status "sent", give `toldSessionId`, the session that got the result.
    */
   setCiResultStatus(
     key: string,
     status: 'sent' | 'dropped',
     of?: { commit: string; outcome: CiResultRecord['outcome'] },
+    toldSessionId: string | null = null,
   ): void {
+    const set = 'UPDATE ci_results SET status = ?, told_session_id = ? WHERE key = ?';
     if (!of) {
-      this.db.prepare('UPDATE ci_results SET status = ? WHERE key = ?').run(status, key);
+      this.db.prepare(set).run(status, toldSessionId, key);
       return;
     }
     this.db
-      .prepare('UPDATE ci_results SET status = ? WHERE key = ? AND commit_oid = ? AND outcome = ?')
-      .run(status, key, of.commit, of.outcome);
+      .prepare(`${set} AND commit_oid = ? AND outcome = ?`)
+      .run(status, toldSessionId, key, of.commit, of.outcome);
   }
 
   setCiResultConfirmed(key: string, confirmed: boolean): void {
