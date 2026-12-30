@@ -983,6 +983,7 @@ export function App({
                 key={projectId}
                 projectId={projectId}
                 sessions={sessions}
+                starts={starts}
                 onOpenSession={select}
                 onDeleteProject={setDeleting}
                 onOpenGitItem={(sessionId, url) => {

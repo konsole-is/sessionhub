@@ -31,6 +31,10 @@ A project groups the sessions that work toward one goal, also across repositorie
 
 The agents of a project read the plan and link their phases to its steps, so each step shows who works on it and how far it is. An agent can propose a change to the plan. If the change touches a step that another session holds, it waits until you confirm it with a reason or drop it. Click a project in the sidebar to see its summary, plan, repositories and the changes that wait for you.
 
+You can start work from the plan. Click the arrow of a phase to choose the steps that a new session takes. The steps that an agent recommended to do together are already selected. The arrow of a step starts only that step, and **Start next** starts the next step that is ready. The session holds only its own steps, so you can start another session on the rest of the phase. It works in the repository of the newest session of the project, unless you choose another one beside **Start**.
+
+Agents record in the plan which step has to wait for another one, and why. Such a step has no arrow until the other step is done. To start it anyway, point at the step and choose **Start anyway**.
+
 Work out the first design in any session in the project. When you agree on it, ask the agent to publish the plan and design and link each step to the requirements it needs. **Design** shows the current requirements across your sessions on this machine.
 
 To change a requirement, ask your agent to propose a decision. Open **Decisions** to review the design and plan changes together. Type a question below the changes and choose **Ask my agent**. The reply appears in the discussion. If you want different edits, ask the proposing session to revise the proposal before you accept it.

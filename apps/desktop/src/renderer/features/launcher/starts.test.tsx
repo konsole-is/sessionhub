@@ -117,6 +117,43 @@ describe('useStarts', () => {
     expect(result.current.list[0]?.sessionId).toBe('s1');
   });
 
+  it('keeps the steps and the skipped wait of a start through its retries', async () => {
+    const failures = [
+      ['step_waits', 'Start anyway'],
+      ['worktree_in_use', 'Start anyway'],
+      ['worktree_failed', 'Start in the main checkout'],
+    ] as const;
+    let calls = 0;
+    const { request } = installBridge({
+      'sessions.create': () => {
+        const failure = failures[calls++];
+        if (failure) throw Object.assign(new Error('no start'), { code: failure[0] });
+        return session();
+      },
+    });
+    const { result } = setup();
+    await act(async () => {
+      result.current.begin({ cwd: '/work', name: 'Docs', projectId: 'p1', stepIds: ['docs'] });
+    });
+    const steps = { cwd: '/work', projectId: 'p1', stepIds: ['docs'] };
+    expect(request).toHaveBeenLastCalledWith('sessions.create', {
+      ...steps,
+      warnIfWorktreeInUse: true,
+    });
+    const sent = [
+      { ...steps, ignoreWaits: true, warnIfWorktreeInUse: true },
+      { ...steps, ignoreWaits: true },
+      { ...steps, ignoreWaits: true, inMainCheckout: true },
+    ];
+    for (const [index, [, label]] of failures.entries()) {
+      const start = result.current.list[0]!;
+      expect(start.retry?.label).toBe(label);
+      await act(async () => result.current.retry(start.key));
+      expect(request).toHaveBeenLastCalledWith('sessions.create', sent[index]);
+    }
+    expect(result.current.list[0]?.sessionId).toBe('s1');
+  });
+
   it('chooses the USB animation for one percent of starts and keeps it through a retry', async () => {
     let attempts = 0;
     installBridge({

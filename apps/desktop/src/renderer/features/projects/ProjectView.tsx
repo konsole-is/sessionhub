@@ -26,7 +26,8 @@ import overview from '../overview/Overview.module.css';
 import { PendingChanges, PlanChangeAnswers } from './PendingChanges.tsx';
 import { usePlanChange } from './planChange.ts';
 import { MoreMenu } from '../session/MoreMenu.tsx';
-import { ProjectPlan } from './ProjectPlan.tsx';
+import type { Starts } from '../launcher/starts.ts';
+import { StartablePlan } from './PlanStart.tsx';
 import { pageZone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { focusFirstPart, useParts } from '../../keys/useParts.ts';
@@ -49,6 +50,8 @@ interface ProjectViewProps {
   onDeleteProject?: (project: Project) => void;
   onOpenSession: (sessionId: string) => void;
   onOpenGitItem?: (sessionId: string, url: string) => void;
+  /** Starts sessions from the plan. The page stays open while they start. */
+  starts?: Starts;
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -63,6 +66,7 @@ export function ProjectView({
   onOpenSession,
   onOpenGitItem,
   onDeleteProject,
+  starts,
 }: ProjectViewProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -307,11 +311,10 @@ export function ProjectView({
                         <Summary projectId={projectId} text={project.summary} reserve={planRef} />
                       </section>
                       <section ref={planRef} className={ui.plan} aria-label="Plan" data-part>
-                        <h2 className={overview.heading}>Plan</h2>
-                        <ProjectPlan
+                        <StartablePlan
+                          view={view}
+                          starts={starts}
                           git={git.links}
-                          steps={steps}
-                          phases={design.phases}
                           phaseChoices={[phaseChoices, setPhaseChoices]}
                           renderEmptyPhase={(phase) => (
                             <StepReferences

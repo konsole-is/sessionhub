@@ -10,11 +10,15 @@ export interface StartRequest {
   agent?: string;
   inMainCheckout?: boolean;
   projectId?: string;
+  /** The steps of `projectId` that the session takes. The daemon writes its first prompt. */
+  stepIds?: string[];
+  /** Starts on `stepIds` also when one of them waits for another step. */
+  ignoreWaits?: boolean;
   /** With `approveWithoutReview`, sessionhub can approve when the agent finds nothing. */
   review?: { slug: string; number: number; approveWithoutReview?: true };
 }
 
-type Params = { inMainCheckout?: true; warnIfWorktreeInUse?: true };
+type Params = { inMainCheckout?: true; warnIfWorktreeInUse?: true; ignoreWaits?: true };
 
 export interface Retry {
   label: string;
@@ -31,6 +35,7 @@ export interface Start {
   agent: string | undefined;
   /** The project that the session joins, if any. */
   projectId?: string | undefined;
+  stepIds?: string[] | undefined;
   review?: StartRequest['review'];
   /** The session the daemon returned, which can be an existing review. */
   sessionId: string | null;
@@ -71,14 +76,21 @@ const codeOf = (failure: unknown) =>
 
 function retryFor(failure: unknown, params: Params): Retry | null {
   const code = codeOf(failure);
+  const ignoreWaits = params.ignoreWaits ? { ignoreWaits: true as const } : {};
   if (code === 'gemini_server_failed') return { label: 'Retry', params };
   if (code === 'worktree_failed')
-    return { label: 'Start in the main checkout', params: { inMainCheckout: true } };
+    return {
+      label: 'Start in the main checkout',
+      params: { inMainCheckout: true, ...ignoreWaits },
+    };
   if (code === 'worktree_in_use')
     return {
       label: 'Start anyway',
-      params: params.inMainCheckout ? { inMainCheckout: true } : {},
+      params: { ...(params.inMainCheckout ? { inMainCheckout: true } : {}), ...ignoreWaits },
     };
+  // An agent recorded the wait after the page showed the step as ready.
+  if (code === 'step_waits')
+    return { label: 'Start anyway', params: { ...params, ignoreWaits: true } };
   return null;
 }
 
@@ -133,6 +145,7 @@ export function useStarts(): Starts {
             ...params,
             ...(start.agent ? { agent: start.agent } : {}),
             ...(start.projectId ? { projectId: start.projectId } : {}),
+            ...(start.stepIds ? { stepIds: start.stepIds } : {}),
           });
       void pending
         .then(
@@ -156,7 +169,16 @@ export function useStarts(): Starts {
   );
 
   const begin = useCallback(
-    ({ cwd, name, agent, inMainCheckout, projectId, review }: StartRequest) => {
+    ({
+      cwd,
+      name,
+      agent,
+      inMainCheckout,
+      projectId,
+      stepIds,
+      ignoreWaits,
+      review,
+    }: StartRequest) => {
       if (review) {
         const existing = [...current.current.values()].find((start) =>
           sameReview(start, review, cwd),
@@ -175,6 +197,7 @@ export function useStarts(): Starts {
         cwd,
         agent,
         projectId,
+        stepIds,
         review,
         sessionId: null,
         error: null,
@@ -182,7 +205,11 @@ export function useStarts(): Starts {
       });
       // Without inMainCheckout, the daemon starts a session in a main checkout in a new
       // session worktree when the repository's setting says so.
-      send(key, { ...(inMainCheckout ? { inMainCheckout: true } : {}), warnIfWorktreeInUse: true });
+      send(key, {
+        ...(inMainCheckout ? { inMainCheckout: true } : {}),
+        ...(ignoreWaits ? { ignoreWaits: true } : {}),
+        warnIfWorktreeInUse: true,
+      });
       return key;
     },
     [send, write],

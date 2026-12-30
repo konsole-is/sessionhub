@@ -1,12 +1,11 @@
 import { useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
-import { integrationConfigured, type InstallStatus } from '@sessionhub/protocol';
-import { request } from '../../api/bridge.ts';
 import { useConfig, useLauncher, useProjects } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { keyLabel, matchesKey } from '../../keys/shortcuts-map.ts';
 import { platform } from '../../platform.ts';
 import { SetupDialog } from './SetupDialog.tsx';
+import { checkSetup, type SetupQuestion } from './setupCheck.ts';
 import type { StartRequest } from './starts.ts';
 import pickerStyles from '../../components/Picker.module.css';
 import styles from './Launcher.module.css';
@@ -56,11 +55,7 @@ export function Launcher({ initialProjectId, onClose, onStart, modal = true }: L
   const started = useRef(false);
   const field = useRef<HTMLInputElement>(null);
   const [checking, setChecking] = useState(false);
-  const [setup, setSetup] = useState<{
-    start: StartRequest;
-    status?: InstallStatus;
-    error?: string;
-  }>();
+  const [setup, setSetup] = useState<SetupQuestion>();
   const start = async (entry: { path: string; name: string }, inMainCheckout = false) => {
     if (started.current || unavailable) return;
     started.current = true;
@@ -72,21 +67,10 @@ export function Launcher({ initialProjectId, onClose, onStart, modal = true }: L
       ...(inMainCheckout ? { inMainCheckout: true } : {}),
       ...(projectId ? { projectId } : {}),
     };
-    let rows: InstallStatus[];
-    try {
-      rows = await request('install.status', { profile: agent ?? '' });
-    } catch (error) {
-      setSetup({ start: selection, error: (error as Error).message });
-      return;
-    }
+    const question = await checkSetup(selection);
     if (!field.current) return;
-    // Older daemons ignore the profile and return unrelated Claude folders without an agent.
-    const status = rows[0];
-    if (rows.length === 1 && status?.agent && !integrationConfigured(status)) {
-      setSetup({ start: selection, status });
-    } else {
-      onStart(selection);
-    }
+    if (question) setSetup(question);
+    else onStart(selection);
   };
 
   if (setup) {
