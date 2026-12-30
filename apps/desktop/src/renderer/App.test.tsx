@@ -6499,6 +6499,30 @@ describe('App project alerts', () => {
     await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
   });
 
+  it('drops a clicked alert that still waits for its read when the owner goes elsewhere', async () => {
+    const notice = about('n1', { kind: 'decision', decisionId: '004', revision: 1 });
+    const next = Promise.withResolvers<ReturnType<typeof loaded>>();
+    let first = true;
+    const { alerts, client, user } = await start([notice], {
+      'projects.get': () => (first ? loaded() : next.promise),
+    });
+    await user.click(row());
+    await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    first = false;
+    act(() => invalidateTopic(client, 'projects'));
+    act(() => alerts.open(notice.source, 'n1'));
+    await settled();
+    await user.click(screen.getByRole('tab', { name: 'Design' }));
+    const view = loaded();
+    view.design!.decisions.push(projectDecision({ id: '004', proposal: titled('Sign the file') }));
+    await act(async () => next.resolve(view));
+    await settled();
+    expect(screen.getByRole('tab', { name: 'Design', selected: true })).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    await settled();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
   it('opens the decision of an alert when Decisions was empty until then', async () => {
     const notice = about('n1', decision);
     const next = Promise.withResolvers<ReturnType<typeof loaded>>();

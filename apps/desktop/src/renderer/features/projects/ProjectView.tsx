@@ -63,6 +63,8 @@ interface ProjectViewProps {
   onOpenGitItem?: (sessionId: string, url: string) => void;
   /** The clicked alert whose item the page opens once it has loaded. */
   target?: ProjectTarget | null;
+  /** Called when the owner goes elsewhere on the page before it opened `target`. */
+  onDropTarget?: () => void;
   /**
    * Called each time the page opens a place, and once it opened `target`. The page can show older
    * data at that moment. It calls the result now and after each read while the place stays open,
@@ -105,6 +107,7 @@ export function ProjectView({
   onOpenGitItem,
   onDeleteProject,
   target = null,
+  onDropTarget,
   onShow,
 }: ProjectViewProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -129,6 +132,10 @@ export function ProjectView({
   const [widths, setWidths] = useSavedSizes('sessionhub.projectWidths', 2, defaults);
   const [side, setSide] = useState<'artifacts' | 'activity' | null>(null);
   const primary = tab === 'Overview' ? 'repositories' : tab === 'Design' ? 'references' : 'impact';
+  const [opened, setOpened] = useState<ProjectTarget | null>(null);
+  const dropTarget = () => {
+    if (target && target !== opened) onDropTarget?.();
+  };
   const remember = useNavigationDetail(
     {
       kind: 'project',
@@ -141,6 +148,7 @@ export function ProjectView({
       repositories: repositoryChoices[0],
     },
     (saved) => {
+      dropTarget();
       setTab(saved.tab);
       setPhaseChoices(new Map(saved.phases));
       repositoryChoices[1](saved.repositories);
@@ -153,6 +161,7 @@ export function ProjectView({
   );
   const switchTab = (next: Tab) => {
     if (next === tab) return;
+    dropTarget();
     remember?.();
     setTab(next);
     setSide(null);
@@ -172,7 +181,6 @@ export function ProjectView({
       row?.scrollIntoView?.({ block: 'center' });
     }
   }, [tab, step]);
-  const [opened, setOpened] = useState<ProjectTarget | null>(null);
   // An alert can arrive before the read that holds its item, so the page waits for that read.
   const opening =
     view && !error && target && target !== opened && (!isFetching || holdsItem(view, target.item))
@@ -272,6 +280,7 @@ export function ProjectView({
     design,
     sessionName,
     openFile: (value) => {
+      dropTarget();
       if (!file) remember?.();
       openFile(value);
     },
@@ -280,12 +289,14 @@ export function ProjectView({
       return sessionId ? who + ' · ' + sessionName(sessionId) : who;
     },
     openSection: (id) => {
+      dropTarget();
       if (side || tab !== 'Design' || section !== id) remember?.();
       setSide(null);
       setSection(id);
       setTab('Design');
     },
     openDecision: ({ id, revision }) => {
+      dropTarget();
       if (side || tab !== 'Decisions' || review?.id !== id || review.revision !== revision)
         remember?.();
       setSide(null);
@@ -293,6 +304,7 @@ export function ProjectView({
       setTab('Decisions');
     },
     openStep: (id) => {
+      dropTarget();
       remember?.();
       setSide(null);
       keepPhaseOpen(id);
@@ -458,7 +470,10 @@ export function ProjectView({
                         context={context}
                         decision={decision}
                         revision={revision}
-                        onRevision={(n) => setReview({ id: decision.id, revision: n })}
+                        onRevision={(n) => {
+                          dropTarget();
+                          setReview({ id: decision.id, revision: n });
+                        }}
                       />
                     ) : decision ? (
                       <button onClick={() => context.openDecision(decision)}>

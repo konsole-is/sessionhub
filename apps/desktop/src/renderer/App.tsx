@@ -1049,6 +1049,7 @@ export function App({
                 sessions={sessions}
                 onOpenSession={select}
                 target={projectTarget}
+                onDropTarget={() => setProjectTarget(null)}
                 onShow={readShownNotices}
                 onDeleteProject={setDeleting}
                 onOpenGitItem={(sessionId, url) => {
