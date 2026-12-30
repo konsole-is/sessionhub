@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { defaultConfig } from '@sessionhub/protocol';
+import { defaultConfig, FEATURES } from '@sessionhub/protocol';
 import type { SpeechModelInfo } from '../../../shared/bridge.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -9,8 +9,9 @@ import { fakeSpeech } from '../../test/speech.ts';
 import { SettingsView } from './SettingsView.tsx';
 import { findTab, tabButton } from './settingsTestSetup.tsx';
 
-const setup = async (models: SpeechModelInfo[] = []) => {
+const setup = async (models: SpeechModelInfo[] = [], features: string[] = [...FEATURES]) => {
   const bridge = installBridge({ 'config.get': () => defaultConfig() });
+  window.sessionhub!.daemonInfo = async () => ({ app: '0.0.0', daemon: '0.0.0', features });
   const speech = fakeSpeech(models);
   window.sessionhub!.speech = speech.speech;
   renderWithQueries(<SettingsView onClose={() => {}} />);
@@ -27,8 +28,22 @@ describe('SpeechSection', () => {
     const { user, saveConfig } = await setup();
     const choice = screen.getByRole('radiogroup', { name: 'Speech model' });
     expect(within(choice).getByRole('radio', { name: /Moonshine base/ })).toBeChecked();
-    await user.click(within(choice).getByRole('radio', { name }));
+    await user.click(await within(choice).findByRole('radio', { name }));
     expect(saveConfig.mock.calls.at(-1)![0].speech).toEqual({ model });
+  });
+
+  it('asks for a restart instead of offering Parakeet Ultra when the daemon does not know it', async () => {
+    await setup([], []);
+    const choice = screen.getByRole('radiogroup', { name: 'Speech model' });
+    expect(await screen.findByText(/Restart the daemon to get Parakeet Ultra/)).toBeInTheDocument();
+    expect(within(choice).queryByRole('radio', { name: /Parakeet Ultra/ })).not.toBeInTheDocument();
+    expect(within(choice).getAllByRole('radio')).toHaveLength(2);
+  });
+
+  it('shows no restart hint when the daemon knows Parakeet Ultra', async () => {
+    await setup();
+    expect(await screen.findByRole('radio', { name: /Parakeet Ultra/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Restart the daemon/)).not.toBeInTheDocument();
   });
 
   it('lists each downloaded model with its size in MB', async () => {

@@ -2,7 +2,7 @@ import { useId } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SpeechModelId } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
-import { keys } from '../../api/queries.ts';
+import { keys, useFeature } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -33,6 +33,9 @@ export function SpeechSection({
   error?: string;
 }) {
   const shortcut = useShortcuts().label('pushToTalk');
+  // An older daemon refuses a configuration that names Parakeet Ultra.
+  const supportsUltra = useFeature('parakeet-ultra');
+  const showUltra = supportsUltra || model === 'parakeet-ultra';
   return (
     <SettingsGroup
       id="speech-model"
@@ -45,7 +48,11 @@ export function SpeechSection({
       <RadioSetting
         cards
         label="Speech model"
-        hint="It downloads the first time you speak."
+        hint={
+          showUltra
+            ? 'It downloads the first time you speak.'
+            : 'It downloads the first time you speak. Restart the daemon to get Parakeet Ultra.'
+        }
         value={model}
         options={[
           { value: 'moonshine-base', label: 'Moonshine base: small and fast, about 290 MB' },
@@ -53,10 +60,14 @@ export function SpeechSection({
             value: 'parakeet-tdt-0.6b',
             label: 'Parakeet TDT 0.6B: more accurate, more CPU, about 660 MB',
           },
-          {
-            value: 'parakeet-ultra',
-            label: 'Parakeet Ultra: the most accurate, more CPU, about 670 MB',
-          },
+          ...(showUltra
+            ? [
+                {
+                  value: 'parakeet-ultra' as const,
+                  label: 'Parakeet Ultra: the most accurate, more CPU, about 670 MB',
+                },
+              ]
+            : []),
         ]}
         error={error}
         onSave={onSave}
