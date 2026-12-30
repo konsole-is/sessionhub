@@ -317,6 +317,13 @@ export class GeminiAdapter {
     return found;
   }
 
+  /** Even a pending or duplicate claim can mean that a client resumed archived work. */
+  hasClaim(conversationId: string) {
+    return [...this.launches.values()].some(
+      (launch) => launch.claim?.conversationId === conversationId,
+    );
+  }
+
   /** Only a single live, visible client can claim a conversation. */
   find(conversationId: unknown) {
     if (typeof conversationId !== 'string' || !conversationId) return;

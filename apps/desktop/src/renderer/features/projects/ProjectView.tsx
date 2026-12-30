@@ -9,13 +9,18 @@ import {
 import { useNavigationDetail } from '../../navigation.ts';
 import { ProjectIndex } from './ProjectIndex.tsx';
 import { ProjectSidebar, ProjectRepos, useProjectItems } from './ProjectSidebar.tsx';
-import { RepositoryChoices, type RepositorySelection } from '../terminal/Repositories.tsx';
+import {
+  RepositoryChoices,
+  initialRepositories,
+  type RepositorySelection,
+} from '../terminal/Repositories.tsx';
 import { PaneResizer } from '../terminal/PaneResizer.tsx';
 import { moveHandle, useSavedSizes } from '../terminal/sizes.ts';
 import { useProject } from '../../api/queries.ts';
 import { AlphaBadge } from '../../components/AlphaBadge.tsx';
-import { Button } from '../../components/Button.tsx';
+import { Button, IconButton } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { ClampedMarkdown } from '../overview/ClampedMarkdown.tsx';
 import overview from '../overview/Overview.module.css';
 import { PendingChanges, PlanChangeAnswers } from './PendingChanges.tsx';
@@ -60,6 +65,7 @@ export function ProjectView({
   onDeleteProject,
 }: ProjectViewProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const { data: view, error } = useProject(projectId);
   const flow = usePlanChange(projectId);
   const planRef = useRef<HTMLElement>(null);
@@ -70,7 +76,7 @@ export function ProjectView({
   const [tab, setTab] = useState<Tab>('Overview');
   const [section, setSection] = useState<string | null>(null);
   const [phaseChoices, setPhaseChoices] = useState(new Map<string, boolean>());
-  const repositoryChoices = useState<RepositorySelection>({ filter: 'all', expanded: [] });
+  const repositoryChoices = useState<RepositorySelection>(initialRepositories);
   const [step, setStep] = useState<string | null>(null);
   const [review, setReview] = useState<{ id: string; revision: number } | null>(null);
   const { detail: file, show: openFile, close } = useDetailPage<ProjectFile>();
@@ -232,127 +238,140 @@ export function ProjectView({
             {count(view.sessionIds.length, 'session', 'sessions')}
           </span>
         </header>
-        <div ref={bar} className={styles.tabs} role="tablist" aria-label="Project views">
-          {tabs.map((name) => (
-            <button
-              type="button"
-              key={name}
-              id={tabId + name}
-              role="tab"
-              aria-selected={tab === name}
-              aria-controls={tabId + 'panel'}
-              onClick={() => switchTab(name)}
+        <div ref={layout} className={styles.grid}>
+          <div className={styles.main} style={{ flexGrow: minimized ? 1 : widths[0] }}>
+            <div className={styles.tabBar}>
+              <div ref={bar} className={styles.tabs} role="tablist" aria-label="Project views">
+                {tabs.map((name) => (
+                  <button
+                    type="button"
+                    key={name}
+                    id={tabId + name}
+                    role="tab"
+                    aria-selected={tab === name}
+                    aria-controls={tabId + 'panel'}
+                    onClick={() => switchTab(name)}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <IconButton
+                label={minimized ? 'Show project panel' : 'Minimize project panel'}
+                aria-expanded={!minimized}
+                onClick={() => setMinimized(!minimized)}
+              >
+                <Icon name={minimized ? 'panel' : 'panelOpen'} />
+              </IconButton>
+            </div>
+            <div
+              id={tabId + 'panel'}
+              className={ui.content}
+              role="tabpanel"
+              aria-labelledby={tabId + tab}
             >
-              {name}
-            </button>
-          ))}
-        </div>
-        <div
-          id={tabId + 'panel'}
-          className={ui.content}
-          role="tabpanel"
-          aria-labelledby={tabId + tab}
-        >
-          <div ref={layout} className={styles.grid}>
-            <div className={styles.reader} style={{ flexGrow: widths[0] }}>
-              <div className={styles.workspace}>
-                {tab !== 'Overview' && (
-                  <ProjectIndex
-                    key={tab}
-                    tab={tab}
-                    context={context}
-                    selected={tab === 'Design' ? current?.id : decision?.id}
-                  />
-                )}
-                <div hidden={tab !== 'Overview'} className={ui.panel}>
-                  <div
-                    className={overview.sessionMain}
-                    tabIndex={-1}
-                    data-main-scroller={tab === 'Overview' || undefined}
-                    data-part-column
-                  >
-                    {waiting.length > 0 && (
-                      <section data-part aria-label="Pending reviews" className={ui.pending}>
-                        <h2 className={overview.heading}>Waiting for review</h2>
-                        <DecisionList decisions={waiting} context={context} />
-                      </section>
-                    )}
-                    <PendingChanges
-                      pending={pending}
-                      steps={steps}
-                      sessions={sessions}
-                      busy={flow.answering.busy}
-                      error={flow.stop ? null : flow.answering.error}
-                      onConfirm={flow.review}
-                      onDrop={flow.drop}
-                      part
-                    />
-                    <section aria-label="Summary" data-part>
-                      <Summary projectId={projectId} text={project.summary} reserve={planRef} />
-                    </section>
-                    <section ref={planRef} className={ui.plan} aria-label="Plan" data-part>
-                      <h2 className={overview.heading}>Plan</h2>
-                      <ProjectPlan
-                        git={git.links}
-                        steps={steps}
-                        phases={design.phases}
-                        phaseChoices={[phaseChoices, setPhaseChoices]}
-                        renderEmptyPhase={(phase) => (
-                          <StepReferences
-                            context={context}
-                            links={phase.links}
-                            onNavigate={() => {}}
-                          />
-                        )}
-                        renderLinks={(step) => (
-                          <StepReferences
-                            context={context}
-                            links={linksForStep(step.id, design)}
-                            onNavigate={() => flushSync(() => keepPhaseOpen(step.id))}
-                          />
-                        )}
-                        sessions={members}
-                        onChange={flow.change}
-                        busy={flow.editing.busy}
-                        onOpenSession={onOpenSession}
-                      />
-                      <ErrorText error={flow.editing.error} />
-                    </section>
-                  </div>
-                </div>
-                {tab === 'Design' && (
-                  <div
-                    key={current?.id}
-                    className={overview.sessionMain + ' ' + ui.panel}
-                    data-main-scroller
-                    data-part-column
-                    tabIndex={-1}
-                  >
-                    {current ? (
-                      <DesignSectionView context={context} section={current} />
-                    ) : (
-                      <p className={overview.empty}>No design has been published yet.</p>
-                    )}
-                  </div>
-                )}
-                <div hidden={tab !== 'Decisions'} className={ui.panel}>
-                  {decision && revision ? (
-                    <Decisions
+              <div className={styles.reader}>
+                <div className={styles.workspace}>
+                  {tab !== 'Overview' && (
+                    <ProjectIndex
+                      key={tab}
+                      tab={tab}
                       context={context}
-                      decision={decision}
-                      revision={revision}
-                      onRevision={(n) => setReview({ id: decision.id, revision: n })}
+                      selected={tab === 'Design' ? current?.id : decision?.id}
                     />
-                  ) : decision ? (
-                    <button onClick={() => context.openDecision(decision)}>
-                      Revision unavailable. Open revision {decision.revision}
-                    </button>
-                  ) : (
-                    <p className={overview.empty}>No changes proposed yet.</p>
                   )}
+                  <div hidden={tab !== 'Overview'} className={ui.panel}>
+                    <div
+                      className={overview.sessionMain}
+                      tabIndex={-1}
+                      data-main-scroller={tab === 'Overview' || undefined}
+                      data-part-column
+                    >
+                      {waiting.length > 0 && (
+                        <section data-part aria-label="Pending reviews" className={ui.pending}>
+                          <h2 className={overview.heading}>Waiting for review</h2>
+                          <DecisionList decisions={waiting} context={context} />
+                        </section>
+                      )}
+                      <PendingChanges
+                        pending={pending}
+                        steps={steps}
+                        sessions={sessions}
+                        busy={flow.answering.busy}
+                        error={flow.stop ? null : flow.answering.error}
+                        onConfirm={flow.review}
+                        onDrop={flow.drop}
+                        part
+                      />
+                      <section aria-label="Summary" data-part>
+                        <Summary projectId={projectId} text={project.summary} reserve={planRef} />
+                      </section>
+                      <section ref={planRef} className={ui.plan} aria-label="Plan" data-part>
+                        <h2 className={overview.heading}>Plan</h2>
+                        <ProjectPlan
+                          git={git.links}
+                          steps={steps}
+                          phases={design.phases}
+                          phaseChoices={[phaseChoices, setPhaseChoices]}
+                          renderEmptyPhase={(phase) => (
+                            <StepReferences
+                              context={context}
+                              links={phase.links}
+                              onNavigate={() => {}}
+                            />
+                          )}
+                          renderLinks={(step) => (
+                            <StepReferences
+                              context={context}
+                              links={linksForStep(step.id, design)}
+                              onNavigate={() => flushSync(() => keepPhaseOpen(step.id))}
+                            />
+                          )}
+                          sessions={members}
+                          onChange={flow.change}
+                          busy={flow.editing.busy}
+                          onOpenSession={onOpenSession}
+                        />
+                        <ErrorText error={flow.editing.error} />
+                      </section>
+                    </div>
+                  </div>
+                  {tab === 'Design' && (
+                    <div
+                      key={current?.id}
+                      className={overview.sessionMain + ' ' + ui.panel}
+                      data-main-scroller
+                      data-part-column
+                      tabIndex={-1}
+                    >
+                      {current ? (
+                        <DesignSectionView context={context} section={current} />
+                      ) : (
+                        <p className={overview.empty}>No design has been published yet.</p>
+                      )}
+                    </div>
+                  )}
+                  <div hidden={tab !== 'Decisions'} className={ui.panel}>
+                    {decision && revision ? (
+                      <Decisions
+                        context={context}
+                        decision={decision}
+                        revision={revision}
+                        onRevision={(n) => setReview({ id: decision.id, revision: n })}
+                      />
+                    ) : decision ? (
+                      <button onClick={() => context.openDecision(decision)}>
+                        Revision unavailable. Open revision {decision.revision}
+                      </button>
+                    ) : (
+                      <p className={overview.empty}>No changes proposed yet.</p>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
+          </div>
+          {!minimized && (
             <PaneResizer
               orientation="vertical"
               label="Project content width"
@@ -365,42 +384,43 @@ export function ProjectView({
               }}
               onReset={() => setWidths(defaults)}
             />
-            <ProjectSidebar
-              width={widths[1]!}
-              context={context}
-              side={side ?? primary}
-              primary={primary}
-              onSide={(next) => {
-                if (next === (side ?? primary)) return;
-                remember?.();
-                setSide(next === 'activity' || next === 'artifacts' ? next : null);
-              }}
-            >
-              {tab === 'Overview' ? (
-                <RepositoryChoices.Provider value={repositoryChoices}>
-                  <ProjectRepos
-                    repositories={repositories}
-                    sessions={members}
-                    git={git}
-                    onOpenSession={onOpenSession}
-                  />
-                </RepositoryChoices.Provider>
-              ) : tab === 'Design' ? (
-                current && <DesignReferences context={context} section={current} steps={steps} />
-              ) : (
-                decision &&
-                revision && (
-                  <DecisionImpact
-                    key={decision.id}
-                    context={context}
-                    decision={decision}
-                    revision={revision}
-                    onOpenSession={onOpenSession}
-                  />
-                )
-              )}
-            </ProjectSidebar>
-          </div>
+          )}
+          <ProjectSidebar
+            minimized={minimized}
+            width={widths[1]!}
+            context={context}
+            side={side ?? primary}
+            primary={primary}
+            onSide={(next) => {
+              if (next === (side ?? primary)) return;
+              remember?.();
+              setSide(next === 'activity' || next === 'artifacts' ? next : null);
+            }}
+          >
+            {tab === 'Overview' ? (
+              <RepositoryChoices.Provider value={repositoryChoices}>
+                <ProjectRepos
+                  repositories={repositories}
+                  sessions={members}
+                  git={git}
+                  onOpenSession={onOpenSession}
+                />
+              </RepositoryChoices.Provider>
+            ) : tab === 'Design' ? (
+              current && <DesignReferences context={context} section={current} steps={steps} />
+            ) : (
+              decision &&
+              revision && (
+                <DecisionImpact
+                  key={decision.id}
+                  context={context}
+                  decision={decision}
+                  revision={revision}
+                  onOpenSession={onOpenSession}
+                />
+              )
+            )}
+          </ProjectSidebar>
         </div>
       </div>
       <PlanChangeAnswers flow={flow} steps={steps} sessions={sessions} />

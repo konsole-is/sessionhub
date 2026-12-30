@@ -40,6 +40,7 @@ import {
   unexcused,
 } from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
+import type { UpdateEntry } from '../review-sessions/author-update.ts';
 import type { AssessmentInput } from '../review-sessions/review-follower.ts';
 import type { ThemeProposals } from '../themes/theme-proposals.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
@@ -80,6 +81,8 @@ export interface McpToolsOptions {
     readId: string,
     body: string,
   ) => Promise<string>;
+  /** Runs `write_update`, and answers the agent. */
+  writeUpdate?: (sessionId: string, entries: UpdateEntry[]) => Promise<string>;
   /** Runs `assess_review`, and answers the agent. */
   assessReview?: (sessionId: string, input: AssessmentInput) => Promise<string>;
 }
@@ -211,6 +214,7 @@ export class McpTools {
   private readonly pullRequestStates: NonNullable<McpToolsOptions['pullRequestStates']>;
   private readonly storeProposals: McpToolsOptions['storeProposals'];
   private readonly updateDiscussed: McpToolsOptions['updateDiscussed'];
+  private readonly writeUpdate: McpToolsOptions['writeUpdate'];
   private readonly assessReview: McpToolsOptions['assessReview'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
@@ -231,6 +235,7 @@ export class McpTools {
     this.pullRequestStates = options.pullRequestStates ?? (async () => new Map());
     this.storeProposals = options.storeProposals;
     this.updateDiscussed = options.updateDiscussed;
+    this.writeUpdate = options.writeUpdate;
     this.assessReview = options.assessReview;
   }
 
@@ -680,6 +685,12 @@ export class McpTools {
         if (!this.updateDiscussed)
           throw new RpcError('This tool works only in a review session.', 'invalid');
         return this.updateDiscussed(session.id, comment_id, text_id, body);
+      }
+      case 'write_update': {
+        const { entries } = args as z.infer<typeof toolSchemas.write_update>;
+        if (!this.writeUpdate)
+          throw new RpcError('This tool works only in a review session.', 'invalid');
+        return this.writeUpdate(session.id, entries);
       }
       case 'assess_review':
         if (!this.assessReview)

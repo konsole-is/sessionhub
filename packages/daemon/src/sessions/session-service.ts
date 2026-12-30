@@ -40,7 +40,12 @@ import {
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { windowsProcessExit, type WindowsProcess } from '@sessionhub/protocol/windows';
-import { geminiIdle, geminiServerRunning, stopGemini } from '../agents/gemini-stop.ts';
+import {
+  watchArchivedGemini,
+  geminiIdle,
+  geminiServerRunning,
+  stopGemini,
+} from '../agents/gemini-stop.ts';
 import { supportsGeminiMessages } from '../agents/gemini-inbox.ts';
 import { GeminiQueue, type GeminiNews } from '../agents/gemini-queue.ts';
 import { GeminiAdapter } from '../agents/gemini-adapter.ts';
@@ -118,6 +123,7 @@ import { CodexInbox } from '../agents/codex-inbox.ts';
 import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
+  captureCheckoutForRemoval,
   captureFolder,
   captureLinkedCheckout,
   createSessionWorktree,
@@ -730,7 +736,7 @@ export class SessionService {
   private readonly creatingWorktrees = new Map<string, string>();
   private readonly registrations = new Map<string, WorktreeRegistration>();
   /**
-   * The session worktrees that an archive checks and removes now, by real path, each with
+   * The worktrees being checked for removal, by real path, each with
    * the end of that work. A new session in one of them waits for that end.
    */
   private readonly cleaning = new Map<string, Promise<void>>();
@@ -1565,6 +1571,51 @@ export class SessionService {
     );
   }
 
+  /** Recheck the connection after setup and call inUse just before removal. */
+  async checkGeminiUse(folder: string, mainCheckout?: string) {
+    const claims = () => {
+      const sessions = this.store.listSessions();
+      const archived = [];
+      for (const session of sessions) {
+        const marker = this.geminiConversation(session);
+        if (!marker || !sessionUsesFolder(session, folder)) continue;
+        const { id, cwd, agentSessionId: conversationId, transcriptPath } = session;
+        if (
+          session.state !== 'archived' ||
+          marker !== 'stopped' ||
+          session.agent !== 'gemini' ||
+          !conversationId ||
+          (transcriptPath && !this.gemini.ownsTranscript(session)) ||
+          this.gemini.hasClaim(conversationId) ||
+          sessions.some(
+            (other) =>
+              other.id !== id &&
+              other.agent === 'gemini' &&
+              other.agentSessionId === conversationId,
+          )
+        )
+          return null;
+        archived.push({ id, cwd, conversationId, transcriptPath });
+      }
+      return archived;
+    };
+    const before = claims();
+    const watch = before?.length
+      ? await watchArchivedGemini(before, this.env, mainCheckout)
+      : undefined;
+    return {
+      connected: watch?.connected,
+      inUse() {
+        return (
+          !before || (before.length > 0 && !watch?.idle()) || !isDeepStrictEqual(before, claims())
+        );
+      },
+      async [Symbol.asyncDispose]() {
+        await watch?.close();
+      },
+    };
+  }
+
   private detachGemini(id: string) {
     const session = this.get(id);
     if (session.needsReopen || session.state === 'archived' || session.state === 'ended') return;
@@ -1791,7 +1842,22 @@ export class SessionService {
       await this.unpinReview(id);
     }
     // A worktree can belong to several sessions. Wait for all stops before removing it.
-    for (const id of archived) await this.removeCreatedWorktree(id, archived, starting.get(id));
+    const owners = new Set(archived);
+    const sessions = this.store.listSessions();
+    const stopped = sessions.filter(
+      ({ id }) => owners.has(id) && !starting.has(id) && !this.store.value(pendingLaunchKey(id)),
+    );
+    for (const { id, state, createdWorktree } of sessions) {
+      if (owners.has(id) || state !== 'archived' || !createdWorktree) continue;
+      const folder = realPathOrSame(createdWorktree.path);
+      if (
+        stopped.some((session) => sessionUsesFolder(session, folder)) &&
+        sessions.some((other) => this.isGeminiSession(other) && sessionUsesFolder(other, folder)) &&
+        (await sessionMarkerFile(folder))?.read() === id
+      )
+        owners.add(id);
+    }
+    for (const id of owners) await this.removeCreatedWorktree(id, archived, starting.get(id));
   }
 
   /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
@@ -1932,14 +1998,37 @@ export class SessionService {
       await earlier;
       return this.removeCreatedWorktree(sessionId, archived, sibling);
     }
-    let finish!: () => void;
-    this.cleaning.set(folder, new Promise((resolve) => (finish = resolve)));
-    try {
-      await this.cleanWorktree(sessionId, created, folder, archived, !!sibling);
-    } finally {
-      this.cleaning.delete(folder);
-      finish();
-    }
+    using _cleanup = this.holdForCleanup(folder);
+    await this.cleanWorktree(sessionId, created, folder, archived, !!sibling);
+  }
+
+  isWorktreeReserved(folder: string) {
+    return (
+      [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
+        isWithin(folder, dir),
+      ) ||
+      [...this.startingSiblings.values()].some(({ worktrees }) =>
+        worktrees.some(({ path }) => isWithin(folder, path)),
+      )
+    );
+  }
+
+  /** Refuse a busy folder and make new opens wait until manual removal finishes. */
+  holdForRemoval(folder: string) {
+    if (this.cleanupHolding(folder) || this.isWorktreeReserved(folder))
+      throw new RpcError('The worktree is in use.', 'worktree_in_use');
+    return this.holdForCleanup(folder);
+  }
+
+  private holdForCleanup(folder: string): Disposable {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.cleaning.set(folder, promise);
+    return {
+      [Symbol.dispose]: () => {
+        this.cleaning.delete(folder);
+        resolve();
+      },
+    };
   }
 
   /**
@@ -1962,34 +2051,49 @@ export class SessionService {
     archived: string[],
     cancelled: boolean,
   ): Promise<void> {
-    const reserved = () =>
-      [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
-        isWithin(folder, dir),
-      );
+    const reserved = () => this.isWorktreeReserved(folder);
     // An editor can start and end its reservation while the process scan runs, and the
     // scan can miss the editor, so a reservation at either moment counts.
     const reservedBefore = reserved();
+    const checkout = captureCheckoutForRemoval(folder, created.branch);
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
     if (this.startsClosed) return;
-    const folders = await this.foldersAfterStop(folder);
+    await using gemini = await this.checkGeminiUse(folder, created.mainCheckout);
+    let folders = await this.foldersAfterStop(folder);
     if (this.startsClosed) return;
-    const sessionUses = this.store
-      .listSessions()
-      .some(
-        (other) =>
-          !archived.includes(other.id) &&
-          (other.state !== 'archived' || this.geminiConversation(other) !== null) &&
-          sessionUsesFolder(other, folder),
-      );
+    const otherSessionUses = () =>
+      this.store
+        .listSessions()
+        .some(
+          (other) =>
+            !archived.includes(other.id) &&
+            other.state !== 'archived' &&
+            sessionUsesFolder(other, folder),
+        );
+    const connected = !gemini.connected || (await gemini.connected());
+    let sessionUses = !connected || gemini.inUse() || otherSessionUses();
     const reservedUses = reservedBefore || reserved();
-    const processUses =
+    let processUses =
       (folders?.some((dir) => isWithin(folder, dir)) ?? false) ||
       (!sessionUses && !reservedUses && folders !== null && isHeldOpen(folder));
+    const refresh = async () => {
+      sessionUses = !!gemini.connected && !(await gemini.connected());
+      if (sessionUses) return false;
+      folders = await this.processFolders().catch(() => null);
+      processUses = folders?.some((dir) => isWithin(folder, dir)) ?? false;
+      return folders !== null && !processUses;
+    };
     const result = await removeUnusedWorktree(
       created,
       sessionUses || reservedUses || processUses || folders === null,
       cancelled,
+      () => {
+        if (!checkout.unchanged(gemini.connected ? sessionId : undefined)) return false;
+        sessionUses = gemini.inUse() || otherSessionUses();
+        return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
+      },
+      refresh,
     );
     if (this.startsClosed) return;
     const what = `worktree ${created.path} and its branch ${created.branch}`;

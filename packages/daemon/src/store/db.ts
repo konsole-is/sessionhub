@@ -462,6 +462,9 @@ const migrations: string[] = [
   `ALTER TABLE threads RENAME COLUMN pending_fix TO pending_comment;
   ALTER TABLE messages ADD COLUMN pending_answer TEXT;`,
   `ALTER TABLE messages ADD COLUMN request_id INTEGER;`,
+  // A changed main checkout once needed the owner. Now only the agent hears of it.
+  `UPDATE sessions SET state = 'idle', attention = NULL, attention_kind = NULL
+  WHERE state = 'needs_you' AND attention_kind = 'checkout';`,
 ];
 
 export type Database = DatabaseSync;

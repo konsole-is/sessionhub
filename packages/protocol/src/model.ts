@@ -27,12 +27,11 @@ export interface Session {
   attention: string | null;
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
-   * a code host event, 'question' for a question that the agent asked, 'checkout' for
-   * files that changed in the main checkout of a session in a linked worktree, and
-   * 'startup' for an agent that did not report in time after its start. Null whenever
-   * `attention` is null. An older daemon leaves it out.
+   * a code host event, 'question' for a question that the agent asked, and 'startup' for
+   * an agent that did not report in time after its start. Null whenever `attention` is
+   * null. An older daemon leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | 'question' | 'checkout' | 'startup' | null;
+  attentionKind?: 'permission' | 'review' | 'question' | 'startup' | null;
   /**
    * The short answers that the owner can pick with a button for a question of the agent.
    * Null when the attention has none. An older daemon leaves it out.
@@ -438,12 +437,12 @@ export interface CreatedWorktree {
   untrustedCode?: boolean;
 }
 
-/** What `worktrees.remove` did besides removing the folder and its local branch. */
+/** What `worktrees.remove` did besides removing the folder. */
 export interface WorktreeRemoval {
   /** The sessions whose folder was in the worktree, which now work in the main checkout. */
   movedSessions: Array<{ id: string; title: string }>;
   remoteDeleted: boolean;
-  /** Why the remote branch stayed, when sessionhub tried to delete it and could not. */
+  /** Why sessionhub kept a local or remote branch it tried to delete. */
   message: string | null;
 }
 
@@ -1319,6 +1318,8 @@ export interface ReviewView {
   approval?: ReviewApproval;
   /** Absent from an older daemon. */
   reminder?: ReviewReminder;
+  /** The comments that tell the author what is open. An older daemon leaves it out. */
+  update?: ReviewUpdate;
 }
 
 /**
@@ -1381,6 +1382,26 @@ export interface ReviewReminder {
   /** Whether the choice of Submit to remind the author starts turned on. */
   onSubmit: boolean;
   /** The ids in `ReviewHostData.sentReviews` of the reminders that sessionhub sent, oldest first. */
+  sent: string[];
+}
+
+/** The updates for the author about the open concerns, and the draft of the next one. */
+export interface ReviewUpdate {
+  draft: {
+    /** `asked` until the agent wrote it. */
+    state: 'asked' | 'ready';
+    /** When the owner asked for it. It names the draft. */
+    at: number;
+    /** Markdown. Empty in a draft that is ready when nothing is left for the author. */
+    body: string;
+    /** The line about what waits for the owner, which the update can end with, or null. */
+    decisions: string | null;
+    /** True when something happened since the owner asked for it. */
+    outdated: boolean;
+  } | null;
+  /** True when the author acted on some concerns since the last one, and not on others. */
+  suggested: boolean;
+  /** The ids in `ReviewHostData.comments` of the ones that went out. */
   sent: string[];
 }
 

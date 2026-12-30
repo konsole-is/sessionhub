@@ -2,6 +2,7 @@ import { existsSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CreatedWorktree } from '@sessionhub/protocol';
+import * as gitCommands from '../git/git.ts';
 import { deleteBranchAt, removeUnusedWorktree } from './remove-unused.ts';
 import { gitThatCannotListConfig, testRepo, withFilteredSubmodule } from './test-repo.ts';
 
@@ -166,6 +167,26 @@ describe('removeUnusedWorktree', () => {
     expect(git(sibling, 'rev-parse', '--verify', 'HEAD')).toBe(created.baseCommit);
   });
 
+  it('keeps the branch if the main checkout switches to it during the common directory lookup', async () => {
+    const { created, git, dir } = sessionWorktree();
+    const run = gitCommands.tryGit;
+    const lookup = vi
+      .spyOn(gitCommands, 'tryGit')
+      .mockImplementation(async (cwd, args, ...rest) => {
+        const result = await run(cwd, args, ...rest);
+        if (args.includes('--git-common-dir') && !existsSync(created.path))
+          git(dir, 'switch', '-q', created.branch);
+        return result;
+      });
+    try {
+      expect(await removeUnusedWorktree(created, false)).toBe('branch-kept');
+      expect(git(dir, 'branch', '--show-current')).toBe(created.branch);
+      expect(git(dir, 'rev-parse', '--verify', 'HEAD')).toBe(created.baseCommit);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   it('keeps one another live session uses', async () => {
     const { created, branchExists } = sessionWorktree();
     expect(await removeUnusedWorktree(created, true)).toBe('kept');
@@ -246,6 +267,27 @@ describe('deleteBranchAt', () => {
     const { dir, commit, branchAt } = repoWithBranch();
     expect(await deleteBranchAt(dir, 'session/3f9a2c1d', commit)).toBe(true);
     expect(branchAt()).toBe('');
+  });
+
+  it('keeps a branch when Git cannot refresh worktree claims', async () => {
+    const { dir, commit, branchAt } = repoWithBranch();
+    const run = gitCommands.tryGit;
+    let listed = false;
+    const lookup = vi
+      .spyOn(gitCommands, 'tryGit')
+      .mockImplementation(async (cwd, args, ...rest) => {
+        if (args[0] === 'worktree' && args[1] === 'list') {
+          if (listed) return null;
+          listed = true;
+        }
+        return run(cwd, args, ...rest);
+      });
+    try {
+      expect(await deleteBranchAt(dir, 'session/3f9a2c1d', commit)).toBe(false);
+      expect(branchAt()).toBe(commit);
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   it('leaves a branch that moved past the commit', async () => {

@@ -3,7 +3,7 @@ import type { GitView as GitViewData, HostItem } from '@sessionhub/protocol';
 import { session } from '../../stories/fixtures.ts';
 import { thread as chatThread } from '../../test/changes.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from '../../test/git.ts';
-import { GitView } from './GitView.tsx';
+import { GitBrowser, GitView } from './GitView.tsx';
 
 const from = (item: HostItem, id: string): HostItem => ({
   ...item,
@@ -57,6 +57,66 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const WithChildSessions: Story = {};
+
+const projectItems = [
+  from(
+    prItem(188, {
+      title: 'Release notes for 0.9',
+      repo: 'acme/site',
+      key: 'github:acme/site#188',
+      url: 'https://github.com/acme/site/pull/188',
+    }),
+    'c2',
+  ),
+  from(prItem(187, { title: 'Keep pinned sessions first', waiting: [waitingComment()] }), 'c1'),
+  from(prItem(185, { title: 'Review view' }), 's1'),
+  from(issueItem(178, { title: 'Sidebar order changes' }), 'c1'),
+];
+
+/** The items of a project, under the phases of its plan, earliest phase first. */
+export const ProjectByPhase: Story = {
+  render: () => (
+    <GitBrowser
+      sessionId=""
+      view={view(projectItems)}
+      error={null}
+      isFetching={false}
+      sessions={sessions}
+      phases={[
+        {
+          id: '1',
+          title: 'Agree on the order',
+          urls: [],
+          sessionIds: [],
+          steps: [
+            {
+              id: '1',
+              title: 'Decide where pinned sessions go',
+              position: 1,
+              urls: [projectItems[3]!.url],
+            },
+          ],
+        },
+        {
+          id: '2',
+          title: 'Build it',
+          urls: [],
+          sessionIds: ['s1', 'c1'],
+          steps: [
+            {
+              id: '2',
+              title: 'Keep pinned sessions first',
+              position: 2,
+              urls: [projectItems[1]!.url],
+            },
+            { id: '3', title: 'Show the order in the review view', position: 3, urls: [] },
+          ],
+        },
+        { id: '3', title: 'Ship it', urls: [], sessionIds: ['c2'] },
+      ]}
+    />
+  ),
+};
 
 export const OneSession: Story = {
   parameters: {

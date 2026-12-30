@@ -1550,6 +1550,8 @@ export async function uncommittedFilesOrFail(
   timeout = GIT_TIMEOUT,
 ): Promise<string[]> {
   const env = await withoutRepoFilters(root, timeout);
+  // A status refresh can rewrite a clean index while Worktrees checks it for changes.
+  env.GIT_OPTIONAL_LOCKS = '0';
   const output = await git(
     root,
     // Git reads the files of a submodule with the submodule's own filters.

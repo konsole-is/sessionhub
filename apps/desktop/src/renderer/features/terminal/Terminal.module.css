@@ -15,6 +15,15 @@
   min-height: 0;
 }
 
+/* The tab row of the session and the main column below it, beside the side panel. */
+.main {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* The speech overlay sits over the bottom of the agent terminal. */
 .column {
   position: relative;

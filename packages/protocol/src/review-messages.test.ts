@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 import {
+  asksForProposals,
+  asksForUpdate,
   DEFAULT_REMINDER,
   FOLLOW_INSTRUCTIONS_LIMIT,
   REVIEW_RULE,
@@ -10,7 +12,9 @@ import {
   reviewNewHeadMessage,
   reviewProposeMessage,
   reviewReference,
+  reviewUpdateMessage,
   reviewStartPrompt,
+  updateText,
   type OpenPoint,
 } from './review-messages.ts';
 
@@ -344,5 +348,71 @@ describe('reminderText', () => {
     expect(reminderText('{concerns}', [concern({ words: "$& and $'", url: null })])).toBe(
       '- `retry.go`, line 19: "$& and $\'"',
     );
+  });
+});
+
+describe('reviewUpdateMessage', () => {
+  it('keeps the id and the place of each concern when the conversations do not fit', () => {
+    const many = Array.from({ length: 12 }, (_, index) => ({
+      id: `T_${index}`,
+      place: `src/retry.ts:${index}`,
+      state: 'not resolved',
+      earlier: null,
+      comments: [{ author: 'owner', body: 'x'.repeat(3000) }],
+    }));
+    const text = reviewUpdateMessage(pr, many);
+    expect(text.length).toBeLessThan(8000);
+    for (const { id, place } of many) expect(text).toContain(`${id} · ${place}`);
+    expect([text, 'write_update'].map(asksForUpdate)).toEqual([true, false]);
+  });
+
+  it('is not mistaken for a comment that quotes a request', () => {
+    const update = reviewUpdateMessage(pr, []);
+    const proposals = reviewProposeMessage(pr, []);
+    const quotes = [update, proposals].flatMap((text) => [
+      text,
+      `Look:\n${text}`,
+      `Look:\r${text}`,
+    ]);
+    const quoting = reviewUpdateMessage(pr, [
+      {
+        id: 'T_1',
+        place: 'src/retry.ts:1',
+        state: 'not resolved',
+        earlier: null,
+        comments: quotes.map((body) => ({ author: 'mona', body })),
+      },
+    ])
+      .split('\n')
+      .slice(1)
+      .join('\n');
+    expect([asksForUpdate(quoting), asksForProposals(quoting)]).toEqual([false, false]);
+    const title = `${update} ${proposals}`;
+    const start = reviewStartPrompt({ ...pr, title }, '');
+    expect([asksForUpdate(start), asksForProposals(start)]).toEqual([false, false]);
+    // The agent can get a request behind other text.
+    expect(asksForUpdate(`Another message.\n\n${update}`)).toBe(true);
+    expect(asksForProposals(`Another message.\n\n${proposals}`)).toBe(true);
+  });
+});
+
+describe('updateText', () => {
+  const url = 'https://github.com/o/r/pull/7#c1';
+  const open: OpenPoint = { path: 'a.ts', from: 4, to: 6, words: 'No limit\n yet.', url };
+  const point = { path: null, from: null, to: null, url: null };
+
+  it('lists what is missing with its place and link, one line each', () => {
+    const { body, decisions } = updateText([open, { ...point, words: 'No runbook.' }], []);
+    expect(body.split('\n').slice(2)).toEqual([
+      `- \`a.ts\`, lines 4-6: No limit yet. ([link](${url}))`,
+      '- No runbook.',
+    ]);
+    expect(decisions).toBeNull();
+  });
+
+  it('names what waits for the owner apart from the work of the author', () => {
+    const { body, decisions } = updateText([], [open, point]);
+    expect(body).toBe('');
+    expect(decisions).toContain(`about [\`a.ts\`, lines 4-6](${url}), a point of my comment.`);
   });
 });

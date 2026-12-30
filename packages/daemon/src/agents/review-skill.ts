@@ -190,7 +190,9 @@ with \`>\` quote someone, so they give no point either. Give a comment without a
 empty list. Do not bring back a point that the owner said is no concern.
 
 For a concern from a comment, name the comments of the author that are about it in
-\`answers\`, and the commits in \`commits\`. The owner sees them below the concern.
+\`answers\`, and the commits in \`commits\`. The owner sees them below the concern. For a
+thread, name a comment in \`answers\` only when the author answered on the whole pull
+request, such as below an update of the owner.
 
 ### The outcome
 
@@ -212,6 +214,21 @@ new head and assess again. If it refuses because another message came, assess wh
 lists.
 
 After that, when the head changed, do what "New commits" says.
+
+## An update for the author
+
+The owner can ask for an update: one comment that tells the author what is left of the
+review. The message lists the concerns that wait for the author. Look at the newest commits
+and at what the author wrote first, so that the update does not ask for something that is
+done. Then call \`write_update\` once, with an entry for each concern:
+
+- \`missing\` tells the author in one or two sentences what is still missing, in the words of
+  the owner. Do not repeat the whole request, because the entry links to it.
+- Leave \`missing\` out when nothing is missing any more. The concern then stays out of the
+  update.
+
+sessionhub makes the comment from your entries, and the owner edits it and posts it, or not.
+Never post it yourself.
 
 ## Answers in chat
 

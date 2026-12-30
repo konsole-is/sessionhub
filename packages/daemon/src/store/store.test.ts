@@ -441,7 +441,7 @@ describe('Store', () => {
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-       PRAGMA user_version = ${version - 25};`);
+       PRAGMA user_version = ${version - 26};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -595,7 +595,7 @@ describe('openDatabase', () => {
       ALTER TABLE messages DROP COLUMN pending_answer;
       ALTER TABLE messages DROP COLUMN request_id;
       DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-      PRAGMA user_version = ${version - 7}`);
+      PRAGMA user_version = ${version - 8}`);
     store.db.close();
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('expired')).toMatchObject({
@@ -604,6 +604,29 @@ describe('openDatabase', () => {
       attentionKind: undefined,
       waitingSince: 2 * hour,
     });
+    expect(reopened.getSession('asking')).toMatchObject(question);
+    reopened.db.close();
+  });
+
+  it('clears a stored alert about the main checkout, and no other alert', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const store = new Store(openDatabase(file));
+    const { user_version: version } = store.db.prepare('PRAGMA user_version').get() as {
+      user_version: number;
+    };
+    store.insertSession(sessionRecord({ id: 'warned' }));
+    store.updateSession('warned', {
+      state: 'needs_you',
+      attention: 'Changed files in the main checkout of widgets',
+      attentionKind: 'checkout' as never,
+    });
+    store.insertSession(sessionRecord({ id: 'asking' }));
+    const question = { state: 'needs_you', attention: 'Push?', attentionKind: 'question' } as const;
+    store.updateSession('asking', question);
+    store.db.exec(`PRAGMA user_version = ${version - 1}`);
+    store.db.close();
+    const reopened = new Store(openDatabase(file));
+    expect(reopened.getSession('warned')).toMatchObject({ state: 'idle', attention: null });
     expect(reopened.getSession('asking')).toMatchObject(question);
     reopened.db.close();
   });
@@ -922,7 +945,7 @@ describe('Store projects', () => {
        ALTER TABLE reviews DROP COLUMN ended_at;
        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-       PRAGMA user_version = ${version - 26}`);
+       PRAGMA user_version = ${version - 27}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

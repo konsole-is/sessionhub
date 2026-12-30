@@ -211,6 +211,7 @@ export function ProjectSessionPage({
             {
               label: 'Repositories',
               filters: ['Pull requests', 'Issues'],
+              initialFilter: items.some((item) => item.kind === 'pr') ? 'Pull requests' : 'All',
               content: (filter) => (
                 <RepositoryRows
                   repositories={repositories.filter((repo) =>

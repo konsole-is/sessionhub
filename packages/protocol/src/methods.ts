@@ -281,8 +281,8 @@ export interface Methods {
   /** Runs the editor command with the worktree's folder as `{file}` and `{dir}`. */
   'worktrees.openInEditor': { params: { sessionId: string; path: string }; result: null };
   /**
-   * Removes a worktree that is safe to remove, and its local branch, and its remote branch
-   * when its pull request merged. Refuses any other worktree.
+   * Removes only a safe worktree. Tries to delete its local branch and, for a merged
+   * pull request, the remote branch. A branch that moved stays.
    */
   'worktrees.remove': { params: { sessionId: string; path: string }; result: WorktreeRemoval };
   /** Older daemons ignore pagedActivity and return entries without an activitySummary. */
@@ -612,6 +612,24 @@ export interface Methods {
    * agent does not run.
    */
   'reviews.propose': { params: { sessionId: string }; result: boolean };
+  /**
+   * Asks the review session for an update: a comment that tells the author what is open. It comes
+   * as the `draft` of `ReviewView.update`, in place of an earlier one. False when its agent does
+   * not run. Fails with the code `invalid` when no concern is open.
+   */
+  'reviews.askUpdate': { params: { sessionId: string }; result: boolean };
+  /**
+   * Posts `body` as an update on the pull request at once, and removes the draft. `draft` is the
+   * `at` of the draft that the owner saw: with another one, it posts nothing and fails with the
+   * code `outdated`. `decisions` adds the line of the draft about what waits for the owner. Only
+   * with that line can `body` be empty.
+   */
+  'reviews.postUpdate': {
+    params: { sessionId: string; draft: number; body: string; decisions: boolean };
+    result: null;
+  };
+  /** Removes the draft of an update, and posts nothing. */
+  'reviews.discardUpdate': { params: { sessionId: string }; result: null };
   /**
    * Keeps `body` as the overall comment of the review, or removes the overall comment when `body`
    * is blank. `proposal` is the `at` of the proposed overall comment that the owner changed: that

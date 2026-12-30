@@ -186,6 +186,19 @@ The agent assesses all concerns first, because they can all be settled. If some 
 - The page shows the reminder with its time. It sends no notification, because the owner has nothing to do.
 - "Your concerns" has the choice "Remind the author of open concerns", in the row "Early request". It is on for a review that the owner sends with Submit, where the choice also shows. It is off for a review from the browser or from before this change.
 
+### An update when some concerns are left
+
+The author can address some concerns and miss the others, and then believe that the work is done. The owner can tell them with an update: one comment on the pull request that lists what is open (owner, 2026-12-29, issue #597).
+
+Three ways were considered. The agent can write the whole comment, but then it can skip an open concern or name a settled one, and nothing finds that. sessionhub can write it alone with the words of the owner, as in a reminder, but that does not say what is still missing after a partial fix. The chosen way takes the best of both: the agent says for each concern what is missing, and sessionhub makes the list with the places and the links.
+
+- "Write an update" stands above the list of concerns while one is open. It stands out when the author acted on some concerns and did nothing about others. There is no timer, because that presses the author without a decision of the owner.
+- The draft opens in the Reviews tab. The owner edits, posts or discards it. The agent never posts it.
+- A concern that waits for the owner is not work of the author. The update names it in a line of its own, and a checkbox leaves that line out.
+- When a commit or an answer arrives, the draft says that it can be out of date and offers a new one.
+- A posted update repeats points that exist, so it makes no concern and changes none. An answer of the author to it is matched to the concerns that it is about.
+- The tab shows when the last update went out.
+
 ### What the agent answers
 
 A new tool takes the head commit, the base branch and the merge base that sessionhub named in its message, one decision for each open thread, one outcome for the pull request, and a reason in plain words. The outcomes are:

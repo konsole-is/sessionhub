@@ -135,7 +135,6 @@ describe('ciDelivery', () => {
     expect(ciDelivery(session('waiting'), 'idle')).toBe('send');
     expect(ciDelivery(session('needs_you', 'review'), 'idle')).toBe('send');
     expect(ciDelivery(session('needs_you', 'question'), 'idle')).toBe('send');
-    expect(ciDelivery(session('needs_you', 'checkout'), 'idle')).toBe('send');
     expect(ciDelivery(session('working'), 'now')).toBe('send');
   });
 

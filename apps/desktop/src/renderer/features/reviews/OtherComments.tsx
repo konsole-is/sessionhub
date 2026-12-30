@@ -69,13 +69,14 @@ function OtherRow({
   const { author, body } = item.kind === 'review' ? item.review : item.comment;
   const at = item.kind === 'review' ? item.review.submittedAt : item.comment.createdAt;
   const edited = item.kind === 'comment' && item.comment.editedAt !== null;
+  const isUpdate = view.update?.sent.includes(id);
   const meta = `${author.login} · ${when(at)}${edited ? ' · edited' : ''}`;
   return (
     <ReviewRow
       {...row}
       label={`${review ? 'Review' : 'Comment'} by ${author.login}`}
       icon={review ? 'pullRequest' : 'comment'}
-      kind={review ? 'Review' : 'Comment'}
+      kind={review ? 'Review' : isUpdate ? 'Update' : 'Comment'}
       clamped
       text={body}
       meta={meta}
@@ -97,7 +98,9 @@ function OtherRow({
         <Markdown breaks text={body} />
       </section>
       <AboutConcerns commentId={id} onOpen={onOpenConcern} />
-      {!review && author.login === view.host?.viewer && <CommentMarks commentId={id} />}
+      {!review && !isUpdate && author.login === view.host?.viewer && (
+        <CommentMarks commentId={id} />
+      )}
       <Answer
         about={{ kind: review ? 'hostReview' : 'hostComment', id }}
         target={{ kind: 'comment', commentId: id }}

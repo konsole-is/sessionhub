@@ -111,6 +111,7 @@ type Primary = 'repositories' | 'impact' | 'references';
 export type ProjectSide = Primary | 'artifacts' | 'activity';
 export function ProjectSidebar({
   width,
+  minimized,
   primary,
   context,
   side,
@@ -118,6 +119,7 @@ export function ProjectSidebar({
   children,
 }: {
   width: number;
+  minimized?: boolean;
   primary: Primary;
   context: ProjectContext;
   side: ProjectSide;
@@ -128,6 +130,7 @@ export function ProjectSidebar({
   return (
     <SidePanel<ProjectSide>
       style={{ flexGrow: width }}
+      {...(minimized ? { minimized } : {})}
       sides={[primary, 'artifacts', 'activity']}
       side={side}
       counts={{ artifacts: count }}

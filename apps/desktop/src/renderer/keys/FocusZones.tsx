@@ -59,12 +59,12 @@ function focusFirst(element: HTMLElement): boolean {
 }
 
 /**
- * Focuses the first focusable control of an element, in the order of the page. False when it
- * has none.
+ * Focuses the first focusable control of an element, in the order of the page, outside `skip`.
+ * False when it has none.
  */
-export function focusFirstInOrder(element: HTMLElement | null): boolean {
+export function focusFirstInOrder(element: HTMLElement | null, skip?: Element): boolean {
   const target = [...(element?.querySelectorAll<HTMLElement>(focusable) ?? [])].find(
-    (item) => !item.closest('[hidden]'),
+    (item) => !item.closest('[hidden]') && !skip?.contains(item),
   );
   target?.focus();
   return !!target;

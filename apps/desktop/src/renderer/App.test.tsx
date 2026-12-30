@@ -3431,8 +3431,52 @@ describe('App alerts', () => {
   });
 });
 
+/** Chooses the All chip of the Repositories panel, for a test of the groups: the panel opens on the pull requests. */
+const showAllRepositories = async () =>
+  userEvent.click(
+    within(await screen.findByRole('region', { name: 'Repositories' })).getByRole('button', {
+      name: 'All',
+    }),
+  );
+
 describe('session repositories', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('opens on the pull requests when one exists', async () => {
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => ({ items: [prItem(7), issueItem(8)], hosts: [], threads: [] }),
+    });
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    expect(await panel.findByRole('link', { name: /PR #7/ })).toBeVisible();
+    expect(panel.getByRole('button', { name: 'Pull requests', pressed: true })).toBeVisible();
+    expect(panel.queryByRole('link', { name: /Issue #8/ })).toBeNull();
+  });
+
+  it('shows all while no pull request exists', async () => {
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => ({ items: [issueItem(8)], hosts: [], threads: [] }),
+    });
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    expect(await panel.findByRole('link', { name: /Issue #8/ })).toBeVisible();
+    expect(panel.getByRole('button', { name: 'All', pressed: true })).toBeVisible();
+    expect(panel.getByRole('button', { name: 'Pull requests', pressed: false })).toBeVisible();
+  });
+
+  it('keeps the chip that the owner clicks when no pull request exists', async () => {
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => ({ items: [issueItem(8)], hosts: [], threads: [] }),
+    });
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    await panel.findByRole('link', { name: /Issue #8/ });
+    await userEvent.click(panel.getByRole('button', { name: 'Pull requests' }));
+    expect(panel.getByRole('button', { name: 'Pull requests', pressed: true })).toBeVisible();
+    expect(panel.queryByRole('link', { name: /Issue #8/ })).toBeNull();
+    expect(panel.getByText('Nothing here for this filter.')).toBeVisible();
+  });
+
   it('keeps focus when the overview arrives after Git', async () => {
     const pending = Promise.withResolvers<Overview>();
     setup([session()], {
@@ -3670,6 +3714,7 @@ describe('session repositories', () => {
         threads: [],
       }),
     });
+    await showAllRepositories();
     const group = await screen.findByRole('button', { name: /2 PRs/ });
     await userEvent.click(group);
     act(() =>
@@ -3702,6 +3747,7 @@ describe('session repositories', () => {
       'overview.get': () => overviewOf({ artifacts: [] }),
       'git.get': () => git,
     });
+    await showAllRepositories();
     const group = await screen.findByRole('button', { name: /2 PRs/ });
     act(() => group.focus());
     act(() =>
@@ -3727,6 +3773,7 @@ describe('session repositories', () => {
         threads: [],
       }),
     });
+    await showAllRepositories();
     const group = await screen.findByRole('button', { name: /2 PRs/ });
     act(() => group.focus());
     act(() =>
@@ -3853,6 +3900,7 @@ describe('session repositories', () => {
       'overview.get': () => overviewOf({ artifacts: [] }),
       'git.get': () => git,
     });
+    await showAllRepositories();
     const row = await screen.findByRole('link', { name: /PR #7/ });
     act(() => row.focus());
     act(() =>
@@ -4006,10 +4054,12 @@ describe('session repositories', () => {
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
     await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
     expect(screen.queryByRole('tab', { name: /Artifacts/ })).toBeNull();
-    expect(screen.getByText('acme/docs')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Pull requests' }));
-    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    // The panel opens on the pull requests, so All is the choice that a lost filter would undo.
     expect(screen.queryByText('acme/docs')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'All' }));
+    expect(screen.getByText('acme/docs')).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    expect(screen.getByText('acme/docs')).toBeVisible();
     await user.click(screen.getByRole('link', { name: /PR #7/ }));
     expect(await screen.findByRole('heading', { name: /#7/ })).toBeVisible();
     expect(screen.getByLabelText('2 things wait for you')).toBeVisible();
@@ -4019,7 +4069,8 @@ describe('session repositories', () => {
       ),
     ).toBeVisible();
     await user.click(screen.getByRole('tab', { name: 'Overview' }));
-    expect(screen.getByRole('button', { name: 'Pull requests', pressed: true })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'All', pressed: true })).toBeVisible();
+    expect(screen.getByText('acme/docs')).toBeVisible();
   });
 
   it('expands shared repositories and keeps unknown sources reachable', async () => {
@@ -4038,6 +4089,7 @@ describe('session repositories', () => {
       }),
     });
     await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
+    await showAllRepositories();
     const expand = screen.getByRole('button', { name: /2 PRs/ });
     await user.click(expand);
     await user.keyboard('{ArrowDown}');
@@ -4077,6 +4129,7 @@ describe('session repositories', () => {
       'git.get': () => ({ items, hosts: [], threads: [] }),
     });
     await userEvent.click(await screen.findByRole('tab', { name: 'Repositories' }));
+    await showAllRepositories();
     const row = screen.getByRole('link', { name: /PR #1/ });
     act(() => row.focus());
     act(() =>
@@ -6681,6 +6734,8 @@ describe('App Back', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    // The list opens on the pull requests: the issue of the other repository needs All.
+    await user.click(await screen.findByRole('radio', { name: 'All' }));
     await user.click(
       within(await screen.findByRole('group', { name: 'Group by' })).getByRole('button', {
         name: 'Repository',

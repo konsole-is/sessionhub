@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,6 +19,8 @@ import { WorktreeService } from './worktree-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { waitFor } from '../../test/review-daemon.ts';
+
+vi.mock(import('node:fs'), async (original) => ({ ...(await original()) }));
 
 const PR_URL = 'https://github.com/acme/widgets/pull/12';
 
@@ -34,7 +44,7 @@ function status(patch: Partial<PullRequestStatus>): PullRequestStatus {
  */
 function setup(
   options: {
-    isGemini?: (session: ReturnType<typeof sessionRecord>) => boolean;
+    checkGeminiUse?: (folder: string) => Promise<() => boolean>;
     graphql?: (query: string) => Promise<unknown>;
     folders?: (worktree: string) => string[];
   } = {},
@@ -58,7 +68,18 @@ function setup(
     config: () => config,
     hosts: new HostRegistry([new GithubHost(graphql)]),
     env: process.env,
-    isGemini: options.isGemini ?? (() => false),
+    sessions: {
+      checkGeminiUse: async (folder) => {
+        const inUse = await options.checkGeminiUse?.(folder);
+        return {
+          connected: undefined,
+          inUse: () => inUse?.() ?? false,
+          [Symbol.asyncDispose]: async () => {},
+        };
+      },
+      isWorktreeReserved: () => false,
+      holdForRemoval: () => ({ [Symbol.dispose]() {} }),
+    },
     pollPullRequests,
     dropDone,
     processFolders: async () => options.folders?.(worktree) ?? [],
@@ -251,6 +272,13 @@ describe('WorktreeService.list', () => {
     expect((await service.list(session()))[0]).toMatchObject({ state: 'safe' });
   });
 
+  it('lists a clean worktree as safe even with stale index timestamps', async () => {
+    const { worktree, pushCommit, trackPr, service, session } = setup();
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    utimesSync(join(worktree, 'base.txt'), 1, 1);
+    expect(await service.list(session())).toMatchObject([{ state: 'safe' }]);
+  });
+
   it('counts a merged pull request whose head is the worktree HEAD, though no remote has it', async () => {
     const { worktree, git, trackPr, service, session } = setup();
     writeFileSync(join(worktree, 'a.txt'), 'a\n');
@@ -382,18 +410,87 @@ describe('WorktreeService.list', () => {
 });
 
 describe('WorktreeService.remove', () => {
+  it('keeps the worktree in use when the process scan fails', async () => {
+    const { worktree, service, session, trackPr, pushCommit } = setup({
+      folders: () => {
+        throw new Error('cannot read processes');
+      },
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    expect(await service.list(session())).toMatchObject([{ state: 'in_use' }]);
+    await expect(service.remove(session(), worktree)).rejects.toThrow(/process/);
+    expect(existsSync(worktree)).toBe(true);
+  });
+
+  it.each([1, 2])(
+    'keeps a worktree if its pull request reopens during Gemini check %i',
+    async (when) => {
+      let checks = 0;
+      const { worktree, service, session, trackPr, pushCommit } = setup({
+        checkGeminiUse: async () => {
+          if (++checks === when) trackPr({ state: 'open', headRefOid: head });
+          return () => false;
+        },
+      });
+      const head = pushCommit();
+      trackPr({ state: 'closed', headRefOid: head });
+      await expect(service.remove(session(), worktree)).rejects.toThrow(/changed/);
+      expect(existsSync(worktree)).toBe(true);
+    },
+  );
+
+  it('keeps a commit made during the final Gemini check', async () => {
+    let checks = 0;
+    const { worktree, service, session, trackPr, pushCommit, git } = setup({
+      checkGeminiUse: async (folder) => {
+        if (++checks === 2) git(folder, 'commit', '--allow-empty', '-m', 'local work');
+        return () => false;
+      },
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    await expect(service.remove(session(), worktree)).rejects.toThrow(/changed/);
+    expect(git(worktree, 'log', '-1', '--format=%s')).toBe('local work');
+  });
+
+  it('keeps a commit if its last remote branch disappears during the final Gemini check', async () => {
+    let checks = 0;
+    const { worktree, service, session, trackPr, pushCommit, git } = setup({
+      checkGeminiUse: async (folder) => {
+        if (++checks === 2) git(folder, 'update-ref', '-d', 'refs/remotes/origin/feat/a');
+        return () => false;
+      },
+    });
+    const head = pushCommit();
+    trackPr({ state: 'merged', headRefOid: git(worktree, 'rev-parse', 'main') });
+    await expect(service.remove(session(), worktree)).rejects.toThrow(/on no remote/);
+    expect(git(worktree, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('keeps a worktree when a process enters during the final Gemini check', async () => {
+    let checks = 0;
+    const { worktree, service, session, trackPr, pushCommit } = setup({
+      checkGeminiUse: async () => {
+        checks++;
+        return () => false;
+      },
+      folders: (folder) => (checks === 2 ? [folder] : []),
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    await expect(service.remove(session(), worktree)).rejects.toThrow(/program uses it/);
+    expect(existsSync(worktree)).toBe(true);
+  });
+
   it('rechecks Gemini sessions that claim a folder during the final pull request lookup', async () => {
-    const { worktree, dir, store, service, session, trackPr, pushCommit } = setup({
-      isGemini: (session) => session.id === 'other',
+    let claimed: string | undefined;
+    const { worktree, service, session, trackPr, pushCommit } = setup({
+      checkGeminiUse: async (folder) => () => folder === claimed,
     });
     const head = pushCommit();
     trackPr({ state: 'merged', headRefOid: head });
-    store.insertSession(sessionRecord({ id: 'other', cwd: dir, needsReopen: true }));
     const git = gitCommands.git;
     let lookups = 0;
     const lookup = vi.spyOn(gitCommands, 'git').mockImplementation((cwd, args, ...rest) => {
-      if (args[0] === 'merge-base' && ++lookups === 2)
-        store.updateSession('other', { workspaces: [worktree] });
+      if (args[0] === 'merge-base' && ++lookups === 2) claimed = worktree;
       return git(cwd, args, ...rest);
     });
     try {
@@ -433,6 +530,7 @@ describe('WorktreeService.remove', () => {
     });
     head = pushCommit();
     trackPr({ state: 'merged', headRefOid: head });
+    git(dir, 'config', 'branch.feat/a.pushRemote', 'fork');
     expect(await service.remove(session(), worktree)).toEqual({
       movedSessions: [],
       remoteDeleted: true,
@@ -440,9 +538,259 @@ describe('WorktreeService.remove', () => {
     });
     expect(existsSync(worktree)).toBe(false);
     expect(git(dir, 'branch', '--list', 'feat/a')).toBe('');
+    expect(git(dir, 'config', '--local', '--list')).not.toContain('branch.feat/a.');
     expect(queries[0]).toContain('qualifiedName: "refs/heads/feat/a"');
     expect(queries[1]).toContain('deleteRef(input: { refId: "REF1" })');
   });
+
+  it('keeps both branches if the local branch moves as Git removes the folder', async () => {
+    const { dir, git, worktree, pushCommit, trackPr, service, session, graphql } = setup();
+    const head = pushCommit();
+    trackPr({ state: 'merged', headRefOid: head });
+    const next = git(dir, 'commit-tree', 'feat/a^{tree}', '-p', head, '-m', 'local work');
+    const run = gitCommands.git;
+    const removal = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      const output = await run(cwd, args, ...rest);
+      if (args[0] === 'worktree' && args[1] === 'remove')
+        git(dir, 'update-ref', 'refs/heads/feat/a', next, head);
+      return output;
+    });
+    try {
+      expect(await service.remove(session(), worktree)).toMatchObject({
+        remoteDeleted: false,
+        message: 'Git kept the local branch feat/a.',
+      });
+      expect(git(dir, 'rev-parse', 'feat/a')).toBe(next);
+      expect(graphql).not.toHaveBeenCalled();
+    } finally {
+      removal.mockRestore();
+    }
+  });
+
+  it('keeps both branches if a new worktree checks out the branch during the common directory lookup', async () => {
+    const { dir, git, home, worktree, pushCommit, trackPr, service, session, graphql } = setup();
+    const head = pushCommit();
+    trackPr({ state: 'merged', headRefOid: head });
+    const other = join(home, 'other');
+    const run = gitCommands.tryGit;
+    const lookup = vi
+      .spyOn(gitCommands, 'tryGit')
+      .mockImplementation(async (cwd, args, ...rest) => {
+        const result = await run(cwd, args, ...rest);
+        if (args.includes('--git-common-dir') && !existsSync(worktree))
+          git(dir, 'worktree', 'add', '-q', other, 'feat/a');
+        return result;
+      });
+    try {
+      expect(await service.remove(session(), worktree)).toMatchObject({
+        remoteDeleted: false,
+        message: 'Git kept the local branch feat/a.',
+      });
+      expect(git(other, 'rev-parse', '--verify', 'HEAD')).toBe(head);
+      expect(graphql).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it.each(['rebase', 'rebase with a scratch branch', 'bisect'])(
+    'keeps both branches during a %s in another worktree',
+    async (operation) => {
+      const { dir, git, home, worktree, pushCommit, trackPr, service, session, graphql } = setup();
+      pushCommit();
+      const head = pushCommit();
+      trackPr({ state: 'merged', headRefOid: head });
+      const other = join(home, 'other');
+      git(dir, 'worktree', 'add', '-q', '--force', other, 'feat/a');
+      if (operation === 'bisect') git(other, 'bisect', 'start', 'HEAD', 'HEAD~2');
+      else expect(() => git(other, 'rebase', '-x', 'false', 'HEAD~1')).toThrow();
+      expect(git(other, 'branch', '--show-current')).toBe('');
+      if (operation === 'rebase with a scratch branch')
+        git(other, 'checkout', '-q', '-b', 'scratch');
+      expect(await service.remove(session(), worktree)).toMatchObject({
+        remoteDeleted: false,
+        message: 'Git kept the local branch feat/a.',
+      });
+      expect(git(dir, 'rev-parse', 'feat/a')).toBe(head);
+      expect(graphql).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['a merged branch', 'an archived review'])(
+    'keeps a hidden untracked draft saved during the final Gemini check of %s',
+    async (source) => {
+      let checks = 0;
+      const { git, worktree, pushCommit, trackPr, store, service, session } = setup({
+        checkGeminiUse: async (folder) => {
+          if (++checks === 2) writeFileSync(join(folder, 'draft'), 'keep');
+          return () => false;
+        },
+      });
+      git(worktree, 'config', 'status.showUntrackedFiles', 'no');
+      if (source === 'an archived review') {
+        store.insertReview(reviewRecord({ sessionId: 's', number: 171 }));
+        store.updateSession('s', { state: 'archived' });
+      } else trackPr({ state: 'merged', headRefOid: pushCommit() });
+      await expect(service.remove(session(), worktree)).rejects.toThrow(/uncommitted file/);
+      expect(existsSync(join(worktree, 'draft'))).toBe(true);
+    },
+  );
+
+  it('keeps a worktree if Git cannot read its files after the final Gemini check', async () => {
+    const { worktree, pushCommit, trackPr, service, session } = setup();
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    const status = vi
+      .spyOn(gitCommands, 'uncommittedFilesOrFail')
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('status failed'));
+    try {
+      await expect(service.remove(session(), worktree)).rejects.toThrow(/could not check/);
+      expect(existsSync(worktree)).toBe(true);
+    } finally {
+      status.mockRestore();
+    }
+  });
+
+  describe.each(['listing', 'removal'])('%s', (action) => {
+    it('protects a deletion staged only in the index during the final process scan', async () => {
+      let scans = 0;
+      const { git, worktree, pushCommit, trackPr, service, session, graphql } = setup({
+        folders: (path) => {
+          if (++scans === (action === 'listing' ? 2 : 3))
+            git(path, 'rm', '--cached', '--', 'base.txt');
+          return [];
+        },
+      });
+      const head = pushCommit();
+      trackPr({ state: 'merged', headRefOid: head });
+      if (action === 'listing')
+        expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
+      else await expect(service.remove(session(), worktree)).rejects.toThrow();
+      expect(git(worktree, 'diff', '--cached', '--name-status')).toBe('D\tbase.txt');
+      expect(readFileSync(join(worktree, 'base.txt'), 'utf8')).toBe('base\n');
+      expect(git(worktree, 'rev-parse', 'feat/a')).toBe(head);
+      expect(graphql).not.toHaveBeenCalled();
+    });
+
+    it('protects a tracked file edited in place during the final process scan', async () => {
+      let scans = 0;
+      const { git, worktree, pushCommit, trackPr, service, session, graphql } = setup({
+        folders: (path) => {
+          if (++scans === (action === 'listing' ? 2 : 3))
+            writeFileSync(join(path, 'base.txt'), 'draft\n');
+          return [];
+        },
+      });
+      const head = pushCommit();
+      trackPr({ state: 'merged', headRefOid: head });
+      if (action === 'listing')
+        expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
+      else await expect(service.remove(session(), worktree)).rejects.toThrow();
+      expect(readFileSync(join(worktree, 'base.txt'), 'utf8')).toBe('draft\n');
+      expect(git(worktree, 'rev-parse', 'feat/a')).toBe(head);
+      expect(graphql).not.toHaveBeenCalled();
+    });
+
+    it.each(['a branch switch', 'an unpushed detached commit', 'a new commit on the branch'])(
+      'keeps the worktree after %s during the final process scan',
+      async (change) => {
+        let scans = 0;
+        const { git, worktree, pushCommit, trackPr, service, session, graphql } = setup({
+          folders: (path) => {
+            if (++scans === (action === 'listing' ? 2 : 3)) {
+              if (change === 'a branch switch') git(path, 'switch', '-q', '-c', 'other');
+              else if (change === 'an unpushed detached commit')
+                git(path, 'switch', '-q', '--detach', local);
+              else git(path, 'update-ref', 'refs/heads/feat/a', local);
+            }
+            return [];
+          },
+        });
+        const head = pushCommit();
+        trackPr({ state: 'merged', headRefOid: head });
+        const local = git(worktree, 'commit-tree', 'HEAD^{tree}', '-p', head, '-m', 'local work');
+        if (action === 'listing')
+          expect(await service.list(session())).toMatchObject([{ state: 'in_use' }]);
+        else await expect(service.remove(session(), worktree)).rejects.toThrow(/changed/);
+        expect(git(worktree, 'rev-parse', 'feat/a')).toBe(
+          change === 'a new commit on the branch' ? local : head,
+        );
+        if (change === 'a branch switch')
+          expect(git(worktree, 'branch', '--show-current')).toBe('other');
+        else expect(git(worktree, 'rev-parse', 'HEAD')).toBe(local);
+        expect(graphql).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  it('withholds removal when the worktree index disappears during the final scan', async () => {
+    let scans = 0;
+    const { dir, pushCommit, trackPr, service, session } = setup({
+      folders: () => {
+        if (++scans === 2) rmSync(join(dir, '.git', 'worktrees', 'feat-a', 'index'));
+        return [];
+      },
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
+  });
+
+  it('withholds removal when Git cannot list the tracked files', async () => {
+    const { pushCommit, trackPr, service, session } = setup();
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    const run = gitCommands.git;
+    const git = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      if (args[0] === 'ls-files') throw new Error('cannot read the index');
+      return run(cwd, args, ...rest);
+    });
+    try {
+      expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
+    } finally {
+      git.mockRestore();
+    }
+  });
+
+  it('withholds removal when a tracked file cannot be checked after the scan', async () => {
+    let scans = 0;
+    const { worktree, pushCommit, trackPr, service, session } = setup({
+      folders: () => {
+        scans++;
+        return [];
+      },
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    const fs = await import('node:fs');
+    const { lstatSync } = fs;
+    const stat = vi.spyOn(fs, 'lstatSync').mockImplementation(((path, options) => {
+      if (scans === 2 && path === join(worktree, 'base.txt')) throw new Error('inaccessible');
+      return lstatSync(path, options);
+    }) as typeof lstatSync);
+    try {
+      expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
+    } finally {
+      stat.mockRestore();
+    }
+  });
+
+  it.each(['claude', 'codex'] as const)(
+    'does not offer removal for a merged %s worktree containing an ignored repository',
+    async (agent) => {
+      const { git, worktree, pushCommit, trackPr, store, service, session } = setup();
+      store.updateSession('s', { agent });
+      writeFileSync(join(worktree, '.gitignore'), 'ignored/\n');
+      trackPr({ state: 'merged', headRefOid: pushCommit() });
+      expect(await service.list(session())).toMatchObject([{ state: 'safe' }]);
+      const nested = join(worktree, 'ignored', 'nested');
+      git(worktree, 'init', '-q', nested);
+      writeFileSync(join(nested, 'draft'), 'keep');
+      expect(git(worktree, 'status', '--porcelain')).toBe('');
+      await expect(service.remove(session(), worktree)).rejects.toThrow(/another checkout/);
+      expect(await service.list(session())).toMatchObject([
+        { state: 'in_use', reason: expect.stringContaining('another checkout') },
+      ]);
+      expect(existsSync(join(nested, 'draft'))).toBe(true);
+    },
+  );
 
   it('keeps the remote branch when it has commits that the pull request does not', async () => {
     const queries: string[] = [];

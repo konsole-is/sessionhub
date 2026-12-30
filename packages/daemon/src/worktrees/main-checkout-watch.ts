@@ -57,9 +57,12 @@ function joinWarnings(first: string | null, second: string | null): string | nul
   return [first, second].filter(Boolean).join('\n\n') || null;
 }
 
-/** The attention of a session whose main checkout changed. */
-function attentionFor(main: string): string {
-  return `Changed files in the main checkout of ${basename(main)}`;
+/** The activity entry of a session whose main checkout changed. */
+function activityText(main: string, headMoved: boolean, filesChanged: boolean): string {
+  const name = basename(main);
+  if (!headMoved) return `Changed files in the main checkout of ${name}`;
+  const moved = `The main checkout of ${name} moved to another commit`;
+  return filesChanged ? `${moved} and has changed files` : moved;
 }
 
 function warningText(
@@ -129,10 +132,8 @@ export class MainCheckoutWatch {
   private readonly snapshots = new Map<string, MainCheckoutState>();
   /** The sessions that see has looked at. */
   private readonly seen = new Set<string>();
-  /** The warning of a check that finished after its caller stopped waiting. */
+  /** The warnings that no check returned in time or that did not reach the agent. */
   private readonly late = new Map<string, string>();
-  /** The attention of a warning, until the end of the turn. */
-  private readonly unshown = new Map<string, string>();
   /** The running check of each session. Checks of one session run one after the other. */
   private readonly running = new Map<string, Promise<string | null>>();
 
@@ -149,9 +150,8 @@ export class MainCheckoutWatch {
    * change warns once. Returns null on the first check of a session, for a session
    * marked outside, and for a session whose folder is not in a linked worktree.
    *
-   * A warning marks the session as needing the owner, with the attention kind
-   * 'checkout', unless the session already waits for the owner for another reason, such
-   * as a permission prompt. Never rejects.
+   * A warning is for the agent only: the owner gets an activity entry and no alert.
+   * Never rejects.
    *
    * After `limitMs` ms, the check answers null and goes on. Its warning then comes with
    * a later check of the session.
@@ -178,6 +178,13 @@ export class MainCheckoutWatch {
     }
   }
 
+  /** Takes back a warning that did not reach the agent. The next check returns it. */
+  takeBack(sessionId: string, warning: string): void {
+    const session = this.store.getSession(sessionId);
+    if (!session || session.state === 'archived') return;
+    this.late.set(sessionId, joinWarnings(warning, this.late.get(sessionId) ?? null)!);
+  }
+
   private nextRun(session: SessionRecord): Run {
     const run: Run = { promise: Promise.resolve(null), waiting: 0, delivered: false };
     this.next.set(session.id, run);
@@ -192,21 +199,6 @@ export class MainCheckoutWatch {
       return warning;
     });
     return run;
-  }
-
-  /**
-   * Marks the session again as needing the owner for the warning of the turn, when the
-   * session has no attention. Call it at the end of each turn that the agent does not go on
-   * with, since the next tool of the agent clears the attention. A warning counts for one
-   * end of a turn, also when another attention hides it there.
-   */
-  turnEnded(sessionId: string): void {
-    const attention = this.unshown.get(sessionId);
-    this.unshown.delete(sessionId);
-    const session = this.store.getSession(sessionId);
-    if (!attention || !session || session.state === 'ended' || session.state === 'archived') return;
-    if (session.attention !== null) return;
-    this.setAttention(sessionId, attention);
   }
 
   /**
@@ -228,7 +220,7 @@ export class MainCheckoutWatch {
    * check of an archived session then keeps nothing.
    */
   forget(sessionId: string): void {
-    for (const map of [this.next, this.snapshots, this.late, this.unshown]) map.delete(sessionId);
+    for (const map of [this.next, this.snapshots, this.late]) map.delete(sessionId);
     this.seen.delete(sessionId);
   }
 
@@ -276,27 +268,14 @@ export class MainCheckoutWatch {
       : [];
     const headMoved = last && last.head !== now.head ? { from: last.head, to: now.head } : null;
     if (!headMoved && files.length === 0) return null;
-    this.mark(session.id, attentionFor(repo.main));
+    this.record(session.id, activityText(repo.main, headMoved !== null, files.length > 0));
     return warningText(repo.main, repo.worktree, headMoved, files);
   }
 
-  private mark(sessionId: string, attention: string): void {
+  private record(sessionId: string, text: string): void {
     const session = this.store.getSession(sessionId);
     if (!session || session.state === 'ended' || session.state === 'archived') return;
-    this.store.addActivity(sessionId, attention, 'attention');
-    this.unshown.set(sessionId, attention);
-    // An answer to a permission prompt needs its attention kind.
-    if (session.attention !== null && session.attentionKind !== 'checkout') return;
-    this.setAttention(sessionId, attention);
-  }
-
-  private setAttention(sessionId: string, attention: string): void {
-    this.store.updateSession(sessionId, {
-      state: 'needs_you',
-      attention,
-      attentionKind: 'checkout',
-    });
-    this.notifier.changed('sessions');
+    this.store.addActivity(sessionId, text);
     overviewChanged(this.notifier, this.store, sessionId);
   }
 }
