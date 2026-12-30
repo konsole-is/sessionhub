@@ -644,6 +644,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['manual shell key followed by a paste', ['\r']],
     ['manual shell key buffered with a paste', []],
     ['manual shell key with a replaced shell', []],
+    ['detached wrapper exits during recheck', []],
+    ['detached wrapper exits during recheck after paste', ['Feedback']],
+    ['detached wrapper exits with an unmarked child', []],
+    ['detached wrapper exits with only Codex left', ['Feedback', '\r']],
+    ['detached wrapper exits on retry', []],
+    ['detached wrapper exits and Codex is replaced', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -673,6 +679,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 21 && scenario === 'detached wrapper exits with an unmarked child') return [];
           if (pid === 21 && scenario.startsWith('detached replacement'))
             return ['SESSIONHUB_TERMINAL=b'];
           if (pid === 21 && scenario.includes('codex below')) {
@@ -772,6 +779,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           add: () => false,
           membership,
           includes: (pid, started) => {
+            if (pid === 20 && scenario.startsWith('detached wrapper exits'))
+              return !environment.mock.calls.some(([id]) => id === pid);
             if (pid === node.pid && scenario === 'stale Bash snapshot during the child check')
               liveBashStart = '30';
             if (pid === 21 && scenario.includes('wrapped Codex')) {
@@ -791,6 +800,24 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         let initial = true;
         let heldDuringRetry = false;
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario.startsWith('detached wrapper exits')) {
+            const sibling = row(30, 11, 'node');
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, sibling];
+            const client = row(21, 20, 'codex');
+            if (scenario.endsWith('on retry')) {
+              const parent = { ...row(19, 1, 'sh'), started: undefined };
+              const rows = [...shells, sibling, ...(initial ? [parent] : []), node, client];
+              initial = false;
+              return rows;
+            }
+            if (!initial && scenario.endsWith('is replaced')) client.started = '31';
+            const rows = [...shells, ...(initial ? [node] : []), client];
+            initial = false;
+            if (!scenario.endsWith('only Codex left') && !scenario.endsWith('is replaced'))
+              rows.push(sibling);
+            return rows;
+          }
           if (scenario === 'buffered paste with no child') return shells;
           if (scenario === 'buffered paste with only an older child') return [...shells, unrelated];
           if (scenario.startsWith('manual shell key')) {
@@ -1091,6 +1118,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           expect(held.size).toBe(0);
         }
         if (
+          scenario.startsWith('detached wrapper exits') ||
           scenario.startsWith('new launcher') ||
           scenario.startsWith('unverified agy ID') ||
           scenario.startsWith('stale launcher with an unmarked') ||

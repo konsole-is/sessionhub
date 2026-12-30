@@ -149,8 +149,13 @@ export class ProcessFamily {
     return marker === other;
   }
 
-  /** Links clients whose Git Bash wrapper exited to their own terminal for input and stop checks. */
-  windowsTerminalRows(rows: ProcessRow[], launcher: number, interactive: number) {
+  /** Links detached clients to their terminal. Retry before input if a recheck fails. */
+  windowsTerminalRows(
+    rows: ProcessRow[],
+    launcher: number,
+    interactive: number,
+    failedRechecks: Set<number>,
+  ) {
     const job = this.job;
     if (!job) return rows;
     const shell = rows.find((row) => row.pid === interactive);
@@ -174,6 +179,7 @@ export class ProcessFamily {
       if (terminal === marker) {
         if (job.includes(row.pid, row.started) && job.includes(interactive, shell.started))
           roots.add(row);
+        else failedRechecks.add(row.pid);
       } else if (!terminal) {
         detached.push(...(children.get(row.pid) ?? []));
         children.delete(row.pid);

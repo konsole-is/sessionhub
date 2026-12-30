@@ -3309,7 +3309,10 @@ export class SessionService {
         }
         return true;
       });
-      const linked = shell ? family.windowsTerminalRows(local, pid, interactive) : local;
+      const failedRechecks = new Set<number>();
+      const linked = shell
+        ? family.windowsTerminalRows(local, pid, interactive, failedRechecks)
+        : local;
       // Processes first seen after Windows pinned the process IDs have no creation time.
       const incomplete = new Map<number, ProcessRow>();
       const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
@@ -3318,7 +3321,7 @@ export class SessionService {
         outside.add(id);
         incomplete.delete(id);
       }
-      return { linked, clients, incomplete, outside, shell };
+      return { linked, clients, incomplete, outside, shell, failedRechecks };
     };
     // Git Bash can exit between the process snapshot and the creation time lookup.
     const unresolved = (list: ProcessRow[], outside: Set<number>) => {
@@ -3340,8 +3343,9 @@ export class SessionService {
       }
       return parents;
     };
-    const { linked, clients, incomplete, outside } = scan(rows);
+    const { linked, clients, incomplete, outside, failedRechecks } = scan(rows);
     const wrappers = unresolved(rows, outside);
+    for (const id of failedRechecks) wrappers.add(id);
     // A fresh list can lose evidence of Gemini or reveal another recipient.
     if (clients && !incomplete.size && (!wrappers.size || clients.length)) return linked;
     const pinnedOutside = new Set<number>();
@@ -3358,7 +3362,11 @@ export class SessionService {
       return [];
     }
     if (retry.clients.length) return fresh;
-    if (unresolved(snapshot, retry.outside).size || snapshot.some((row) => wrappers.has(row.pid)))
+    if (
+      retry.failedRechecks.size ||
+      unresolved(snapshot, retry.outside).size ||
+      snapshot.some((row) => wrappers.has(row.pid))
+    )
       return [];
     if (clients?.some((id) => !incomplete.has(id))) return [];
     if (incomplete.size) {
@@ -3378,8 +3386,12 @@ export class SessionService {
     }
     // A surviving helper must not inherit a message from a client that exited.
     const roots = new Set<number>();
+    const attachedPids = new Set(
+      fresh.filter((row) => row.ppid === interactive).map((row) => row.pid),
+    );
     for (const row of [...linked, ...fresh]) {
       if (wrappers.has(row.pid)) continue;
+      if (failedRechecks.has(row.ppid) && !attachedPids.has(row.pid)) return [];
       if (row.ppid === interactive || wrappers.has(row.ppid)) roots.add(row.pid);
     }
     const recipients = (list: ProcessRow[], raw = false) => {
