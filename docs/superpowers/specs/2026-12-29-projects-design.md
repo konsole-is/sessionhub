@@ -78,7 +78,7 @@ The project holds text that other people and their agents wrote. Each such field
 | ----- | -------------------------------------------------------------------------- | ----------- |
 | 1a    | The project record, sessions in a project, the plan, the first agent tools | Built       |
 | 1b    | Design, decisions with discussion, shared files, focused change notes      | Built       |
-| 1c    | Project alerts in the bell, the project Git tab, the Story                 | Not started |
+| 1c    | Project alerts in the bell, the project Git tab, the Story                 | In progress |
 | 2     | Sharing between machines, announcements, the Sessions page                 | Not started |
 | 3     | Review requests with prerequisites and owner holds                         | Not started |
 | 4     | Review inside the project                                                  | Not started |
@@ -238,7 +238,7 @@ The Phases column shows the phases of the session. Above them, a track shows whe
 
 ### Project alerts
 
-State: Not started. The bell is built for sessions.
+State: The daemon sends the alerts. The bell does not show them yet.
 
 The bell in the sidebar already keeps the alerts of sessions, Git and reviews, with All and Unread. A project adds its own alerts to the same bell. There is no second notification panel.
 
