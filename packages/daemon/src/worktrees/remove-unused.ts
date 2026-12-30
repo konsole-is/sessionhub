@@ -1,6 +1,7 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { CreatedWorktree } from '@sessionhub/protocol';
 import { tryGit, withoutRepoFilters } from '../git/git.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
@@ -60,9 +61,9 @@ export async function deleteBranchAt(
   env?: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   // `update-ref -d` also deletes a branch that another worktree has checked out.
-  const worktrees = await worktreeList(cwd, env);
-  if (!worktrees || worktrees.some((tree) => tree.branch === `refs/heads/${branch}`)) return false;
   const ref = `refs/heads/${branch}`;
+  const worktrees = await worktreeList(cwd, env);
+  if (!worktrees?.length || worktrees.some((tree) => tree.branch === ref)) return false;
   // A rebase or bisect reserves the original branch even if HEAD switches to another.
   const common = await tryGit(
     cwd,
@@ -92,6 +93,7 @@ export async function deleteBranchAt(
       if (lines.includes(ref) || (name === 'BISECT_START' && lines.includes(branch))) return false;
     }
   }
+  if (!isDeepStrictEqual(worktrees, await worktreeList(cwd, env))) return false;
   // `git branch -d` would compare with HEAD of the main checkout, which a base from a fresh
   // fetch is often ahead of. Deleting with the expected old value needs no such check.
   return (await tryGit(cwd, ['update-ref', '--no-deref', '-d', ref, commit])) !== null;

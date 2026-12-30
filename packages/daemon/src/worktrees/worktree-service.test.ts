@@ -567,6 +567,32 @@ describe('WorktreeService.remove', () => {
     }
   });
 
+  it('keeps both branches if a new worktree checks out the branch during the common directory lookup', async () => {
+    const { dir, git, home, worktree, pushCommit, trackPr, service, session, graphql } = setup();
+    const head = pushCommit();
+    trackPr({ state: 'merged', headRefOid: head });
+    const other = join(home, 'other');
+    const run = gitCommands.tryGit;
+    const lookup = vi
+      .spyOn(gitCommands, 'tryGit')
+      .mockImplementation(async (cwd, args, ...rest) => {
+        const result = await run(cwd, args, ...rest);
+        if (args.includes('--git-common-dir') && !existsSync(worktree))
+          git(dir, 'worktree', 'add', '-q', other, 'feat/a');
+        return result;
+      });
+    try {
+      expect(await service.remove(session(), worktree)).toMatchObject({
+        remoteDeleted: false,
+        message: 'Git kept the local branch feat/a.',
+      });
+      expect(git(other, 'rev-parse', '--verify', 'HEAD')).toBe(head);
+      expect(graphql).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   it.each(['rebase', 'rebase with a scratch branch', 'bisect'])(
     'keeps both branches during a %s in another worktree',
     async (operation) => {
