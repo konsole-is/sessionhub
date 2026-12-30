@@ -471,6 +471,7 @@ describe('starting agents and typing to them', () => {
                 const { command } = JSON.parse(process.argv[1]).statusLine;
                 fs.writeFileSync(file + ".command", command);
                 const send = input => require("node:child_process").execSync(command, { input });
+                send(JSON.stringify({ conversation_id: "", session_id: "", agent_state: "authenticating" }));
                 send(JSON.stringify({ conversation_id: "", agent_state: "initializing" }));
                 send(input);
               ' "$5" "$3" ;;
@@ -660,15 +661,23 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(path)).toBe(true);
       });
 
-      it.each(['manual', 'automatic'])(
-        'keeps an archived Gemini worktree if work resumes during the %s process scan',
-        async (mode) => {
+      it.each([
+        ['manual', 'work resumes', { task_count: 1 }],
+        ['automatic', 'work resumes', { task_count: 1 }],
+        [
+          'manual',
+          'authentication restarts',
+          { conversation_id: '', session_id: '', agent_state: 'authenticating' },
+        ],
+      ] as const)(
+        'keeps an archived Gemini worktree during the %s process scan if %s',
+        async (mode, _, update) => {
           const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
           onTestFinished(() => {
             scan.mockRestore();
           });
-          const resume = async () => {
-            conversation({ task_count: 1 });
+          const report = async () => {
+            conversation(update);
             const command = readFileSync(join(home, 'conversation.command'), 'utf8');
             const result = spawnSync(command, {
               shell: true,
@@ -681,13 +690,13 @@ describe('starting agents and typing to them', () => {
           if (mode === 'manual') {
             const { path, remove } = await archivedWorktree();
             conversation();
-            scan.mockResolvedValueOnce([]).mockImplementationOnce(resume);
+            scan.mockResolvedValueOnce([]).mockImplementationOnce(report);
             await expect(remove()).rejects.toThrow(/Antigravity/);
             expect(existsSync(path)).toBe(true);
           } else {
             const { id, cwd, status } = await geminiWorktree();
             await status(0);
-            scan.mockImplementationOnce(resume);
+            scan.mockImplementationOnce(report);
             await daemon.sessions.archive(id, 'archive');
             expect(existsSync(cwd)).toBe(true);
           }
@@ -697,6 +706,8 @@ describe('starting agents and typing to them', () => {
 
       it.each([
         ['a fork', { conversation_id: 'fork' }],
+        ['a known conversation still authenticating', { agent_state: 'authenticating' }],
+        ['a workspace waiting for trust', { agent_state: 'initializing' }],
         ['a conflicting session ID', { session_id: 'other' }],
         ['a different transcript', { transcript_path: '/another.jsonl' }],
         ['a pending approval', { tool_confirmation_pending: true }],

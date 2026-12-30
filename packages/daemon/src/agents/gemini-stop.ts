@@ -51,6 +51,12 @@ const idleStatus = z.object({
   subagents: z.array(z.object({ status: z.literal('completed') })).optional(),
 });
 
+const startupStatus = idleStatus.extend({
+  conversation_id: z.literal(''),
+  session_id: z.literal('').optional(),
+  agent_state: z.enum(['authenticating', 'initializing']),
+});
+
 function idleReports(file: string, { conversationId, transcriptPath }: ArchivedConversation) {
   const data = readRegularFile(file, 256 * 1024);
   if (!data) return;
@@ -61,8 +67,7 @@ function idleReports(file: string, { conversationId, transcriptPath }: ArchivedC
   for (const raw of text.slice(0, -1).split('\0')) {
     if (!/^start\r?\n/.test(raw)) return false;
     const report = JSON.parse(raw.slice(raw.indexOf('\n') + 1));
-    if (!confirmed && report.conversation_id === '' && report.agent_state === 'initializing')
-      continue;
+    if (!confirmed && startupStatus.safeParse(report).success) continue;
     const status = idleStatus.parse(report);
     if (
       status.conversation_id !== conversationId ||
