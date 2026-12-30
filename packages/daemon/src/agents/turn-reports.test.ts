@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { git } from '../git/git.ts';
-import { END_TURN_CHOICES, TurnReports } from './turn-reports.ts';
+import { END_TURN_CHOICES, TurnReports, type SharedDocument } from './turn-reports.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-turn-'));
@@ -517,5 +518,128 @@ describe('TurnReports', () => {
   it('is null for a session whose turn it did not see start', async () => {
     const { dir } = repo();
     expect(await setup(dir).end('s1', false)).toBeNull();
+  });
+});
+
+describe('the project part of a reminder', () => {
+  const question = 'change a rule, a dependency or a step';
+  const url = 'https://github.com/acme/app/pull/7';
+
+  /** A turn tracker for s1, whose explanations cover each file that the tests write. */
+  function inProject(dir: string, documents: SharedDocument[] | null = []) {
+    return new TurnReports({
+      roots: async () => [dir],
+      covered: () => new Set(['restore.go', 'design.md']),
+      linkedTests: () => new Set(),
+      sharedDocuments: () => documents,
+    });
+  }
+
+  async function ask(turns: TurnReports) {
+    await turns.start('s1', Date.now());
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Manual or Rolling?' });
+    await turns.end('s1', false);
+    await turns.start('s1', Date.now());
+  }
+
+  /** Ends a turn that reported everything else. */
+  function end(turns: TurnReports) {
+    turns.noteCall('s1', 'report_status', {});
+    turns.noteCall('s1', 'explain_changes', {});
+    return endSaid(turns);
+  }
+
+  const change = (dir: string, text = 'package app\n\nfunc restore() {}\n') =>
+    writeFileSync(join(dir, 'restore.go'), text);
+
+  it('asks once after the owner answered and a turn changed files', async () => {
+    const { dir } = repo();
+    const turns = inProject(dir);
+    await ask(turns);
+    change(dir);
+    const reminder = await end(turns);
+    expect(reminder).toContain(`Does the answer of the owner ${question}`);
+    expect(reminder).toContain('If nothing changed, say so');
+    await turns.start('s1', Date.now());
+    change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+    expect(await end(turns)).toBeNull();
+  });
+
+  it('keeps the answer until a turn changes files', async () => {
+    const { dir } = repo();
+    const turns = inProject(dir);
+    await ask(turns);
+    expect(await end(turns)).toBeNull();
+    await turns.start('s1', Date.now());
+    change(dir);
+    expect(await end(turns)).toContain(question);
+  });
+
+  it('asks after the turn opened a pull request', async () => {
+    const { dir } = repo();
+    const turns = inProject(dir);
+    await turns.start('s1', Date.now());
+    turns.notePullRequest('s1', url);
+    expect(await end(turns)).toContain(`Does the pull request of this turn ${question}`);
+  });
+
+  it('asks one question when both happened in a turn', async () => {
+    const { dir } = repo();
+    const turns = inProject(dir);
+    await ask(turns);
+    change(dir);
+    turns.notePullRequest('s1', url);
+    const reminder = (await end(turns))!;
+    expect(reminder).toContain('the answer of the owner or the pull request of this turn');
+    expect(reminder.split(question)).toHaveLength(2);
+  });
+
+  it.each(['propose_decision', 'propose_plan_change', 'share_project_file'])(
+    'stays silent when the agent called %s',
+    async (tool) => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      await ask(turns);
+      change(dir);
+      turns.notePullRequest('s1', url);
+      turns.noteCall('s1', tool, {});
+      expect(await end(turns)).toBeNull();
+    },
+  );
+
+  it('stays silent for a session without a published design', async () => {
+    const { dir } = repo();
+    const turns = inProject(dir, null);
+    await ask(turns);
+    change(dir);
+    turns.notePullRequest('s1', url);
+    expect(await end(turns)).toBeNull();
+  });
+
+  describe('for a shared document', () => {
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    const shared = { id: 'f1', name: 'design.md', version: 2, digest: digest('# Rolling\n') };
+
+    it.each([
+      ['another version', '# Manual\n', 'file_id "f1" and expected_version 2'],
+      ['the shared version', '# Rolling\n', null],
+    ])('compares the changed file with it: %s', async (_case, text, expected) => {
+      const { dir } = repo();
+      const turns = inProject(dir, [shared]);
+      await turns.start('s1', Date.now());
+      writeFileSync(join(dir, 'design.md'), text);
+      const reminder = await end(turns);
+      if (expected) expect(reminder).toContain(expected);
+      else expect(reminder).toBeNull();
+    });
+
+    it('ignores a deleted file and a file that no document is named after', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir, [{ ...shared, name: 'restore.go' }]);
+      await turns.start('s1', Date.now());
+      rmSync(join(dir, 'restore.go'));
+      writeFileSync(join(dir, 'design.md'), '# Manual\n');
+      expect(await end(turns)).toBeNull();
+    });
   });
 });

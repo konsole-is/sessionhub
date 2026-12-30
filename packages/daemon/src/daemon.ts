@@ -431,6 +431,7 @@ export class Daemon {
       linkedTests: (sessionId, root) =>
         new Set(this.store.testLinksOf(sessionId, root).map((link) => link.testPath)),
       readsOnly: (sessionId) => isReviewSession(this.store, sessionId),
+      sharedDocuments: (sessionId) => this.projects.sharedDocuments(sessionId),
     });
     this.checkoutWatch = new MainCheckoutWatch({
       store: this.store,
