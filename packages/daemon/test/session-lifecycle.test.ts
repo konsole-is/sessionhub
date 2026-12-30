@@ -1771,6 +1771,17 @@ describe('the life of a session', () => {
     expect(shown.map((session) => session.id)).toEqual([id]);
   });
 
+  it('releases the process handles of an owner launch whose terminal fails to open', async () => {
+    const close = vi.spyOn(sessionPrograms.ProcessFamily.prototype, 'close');
+    vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(() => {
+      throw new Error('terminal allocation failed');
+    });
+    await expect(client.request('sessions.create', { cwd: repo })).rejects.toThrow(
+      'terminal allocation failed',
+    );
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('reports the launch failure also when the failed session cannot be archived', async () => {
     vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(() => {
       throw new Error('terminal allocation failed');

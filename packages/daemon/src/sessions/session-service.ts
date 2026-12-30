@@ -1804,7 +1804,7 @@ export class SessionService {
     // A session that is not ended can have work that still runs in Antigravity.
     if (this.startsClosed || this.get(sessionId).state !== 'ended') return;
     try {
-      await this.archiveNow(sessionId, 'failedStart');
+      await this.archiveNow(sessionId, 'archive');
     } catch (error) {
       process.stderr.write(
         `could not archive session ${sessionId} after its launch failed: ${String(error)}\n`,
