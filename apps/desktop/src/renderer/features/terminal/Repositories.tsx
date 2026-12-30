@@ -337,6 +337,7 @@ export function Repositories({
 
   function renderPast(group: RepositoryGroup) {
     const { repo, past } = group;
+    if (query) return past.map(renderItem);
     const first = latest(group);
     const shown = Math.min(selection.past[repo] ?? first, past.length);
     const left = past.length - shown;

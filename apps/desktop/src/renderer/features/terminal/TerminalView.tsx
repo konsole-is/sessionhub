@@ -418,7 +418,8 @@ export function TerminalView({
   const repositories = useState<RepositorySelection>(initialRepositories);
   const choices = useState<Map<string, boolean>>(new Map());
   const selectRepository = (next: RepositorySelection) => {
-    if (next.filter !== repositories[0].filter && !artifactFocus) setArtifactId(null);
+    const { filter, query } = repositories[0];
+    if ((next.filter !== filter || next.query !== query) && !artifactFocus) setArtifactId(null);
     repositories[1](next);
   };
   const remember = useNavigationDetail(

@@ -153,7 +153,8 @@ describe('ProjectView', () => {
     expect(panel().getByRole('link', { name: /#70/ })).toBeVisible();
   });
 
-  it('keeps same-name project checkouts visible when one has a pull request', async () => {
+  it('names only the same-name project checkout whose session has no pull request', async () => {
+    const repository = { name: 'widgets', path: '/work/acme/widgets', worktree: null };
     show({
       'projects.get': () =>
         heldPlan({
@@ -162,7 +163,7 @@ describe('ProjectView', () => {
             { name: 'widgets', path: '/work/other/widgets' },
           ],
         }),
-      'sessions.list': () => sessions,
+      'sessions.list': () => sessions.map((s) => (s.id === 's1' ? { ...s, repository } : s)),
       'git.get': ({ sessionId }) => ({
         items: sessionId === 's1' ? [prItem(71)] : [],
         hosts: [],
@@ -176,6 +177,7 @@ describe('ProjectView', () => {
       'true',
     );
     expect(panel.getByText('/work/other/widgets')).toBeVisible();
+    expect(panel.queryByText('/work/acme/widgets')).toBeNull();
   });
 
   it('offers only the sessions of the project in the assign menu', async () => {

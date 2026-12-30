@@ -24,7 +24,7 @@ export function isOpenItem(item: RepositoryItem): boolean {
 
 /**
  * The items by repository. Repositories with open work come first, and then the names decide.
- * In a repository the highest number is first, so a new status never moves a row.
+ * Open items start with the highest number, finished items with the latest update.
  */
 export function groupRepositories(rows: RepositoryItem[]): RepositoryGroup[] {
   const groups = [...Map.groupBy(rows, (row) => row.repo)].map(([repo, items]) => {
@@ -37,7 +37,9 @@ export function groupRepositories(rows: RepositoryItem[]): RepositoryGroup[] {
       name: lastPart(path),
       base: bases.size === 1 ? [...bases][0]! : null,
       open: sorted.filter(isOpenItem),
-      past: sorted.filter((item) => !isOpenItem(item)),
+      past: sorted
+        .filter((item) => !isOpenItem(item))
+        .toSorted((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
     };
   });
   const names = Map.groupBy(groups, (group) => group.name.toLowerCase());
@@ -82,9 +84,9 @@ export interface QuietRepository {
 }
 
 /**
- * The checkouts of a project that hold no pull request or issue. A checkout knows no address
- * on the code host, so the names are compared. If two checkouts share a name, a session that
- * works in the checkout must own one of the items.
+ * The checkouts of a project that surely hold no pull request or issue. A checkout knows no
+ * address on the code host. So one with an item of its own name, or with a session that owns
+ * an item, is left out, unless that item belongs to another checkout of the same name.
  */
 export function quietRepositories(
   checkouts: ProjectRepository[],
@@ -94,12 +96,12 @@ export function quietRepositories(
   const byName = Map.groupBy(checkouts, (checkout) => checkout.name.toLowerCase());
   const folders = new Map(sessions.map((s) => [s.id, s.repository?.path ?? s.cwd]));
   return checkouts.flatMap(({ name, path }) => {
-    const shared = byName.get(name.toLowerCase())!.length > 1;
-    const busy = rows.some(
-      (row) =>
-        lastPart(row.name).toLowerCase() === name.toLowerCase() &&
-        (!shared || folders.get(row.source) === path),
-    );
-    return busy ? [] : [{ label: shared ? path : name, path }];
+    const namesakes = byName.get(name.toLowerCase())!;
+    const busy = rows.some((row) => {
+      const folder = folders.get(row.source);
+      if (namesakes.some((checkout) => checkout.path === folder)) return folder === path;
+      return lastPart(row.name).toLowerCase() === name.toLowerCase();
+    });
+    return busy ? [] : [{ label: namesakes.length > 1 ? path : name, path }];
   });
 }

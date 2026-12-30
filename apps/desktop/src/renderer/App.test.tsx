@@ -4904,6 +4904,29 @@ describe('App phase links', () => {
     expect(screen.getByRole('button', { name: 'Issues', pressed: true })).toBeVisible();
   });
 
+  it('restores the search after visiting Repositories from a phase PR', async () => {
+    const others = [1, 2, 3, 4, 5].map((n) =>
+      prItem(n, { repo: 'acme/r' + n, url: `https://github.com/acme/r${n}/pull/${n}` }),
+    );
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
+      'git.get': () => ({
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' }), ...others],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await overviewLink(pr.title));
+    await user.type(await screen.findByRole('searchbox', { name: /Find a repository/ }), 'r3');
+    await user.click(screen.getByRole('link', { name: /PR #3/ }));
+    await screen.findByRole('heading', { name: /#3/ });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(screen.getByRole('link', { name: /PR #3/ })).toHaveFocus());
+    expect(screen.getByRole('searchbox', { name: /Find a repository/ })).toHaveValue('r3');
+  });
+
   it('returns to the previous inline issue link in the same repository panel', async () => {
     const artifacts = [1, 2].map((id) => ({
       ...pr,

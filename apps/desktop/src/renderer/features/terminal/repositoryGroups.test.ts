@@ -25,6 +25,7 @@ const item = (
   repo: 'github.com/' + name,
   name,
   base: 'main',
+  updatedAt: null,
   artifacts: [],
   gitUrl: null,
   ...patch,
@@ -53,6 +54,18 @@ describe('groupRepositories', () => {
     const [group] = groupRepositories(states.map((state, i) => item('acme/web', i + 1, state)));
     expect(group!.open.map((row) => row.number)).toEqual([3, 2, 1]);
     expect(group!.past.map((row) => row.number)).toEqual([7, 6, 5, 4]);
+  });
+
+  it('starts the finished items with the latest update, and the open ones with the highest number', () => {
+    const [group] = groupRepositories([
+      item('acme/web', 1, 'merged', { updatedAt: 9 }),
+      item('acme/web', 2, 'merged', { updatedAt: 5 }),
+      item('acme/web', 3, 'closed'),
+      item('acme/web', 4, 'open', { updatedAt: 9 }),
+      item('acme/web', 5, 'open', { updatedAt: 5 }),
+    ]);
+    expect(group!.past.map((row) => row.number)).toEqual([1, 2, 3]);
+    expect(group!.open.map((row) => row.number)).toEqual([5, 4]);
   });
 
   it('shows the owner when two repositories share a name', () => {
@@ -118,5 +131,16 @@ describe('quietRepositories', () => {
     expect(quietRepositories([web, other], [item('acme/web', 1, 'open')], [owner])).toEqual([
       { label: other.path, path: other.path },
     ]);
+  });
+
+  it('leaves out a checkout with another folder name when its session owns an item', () => {
+    const clone = { name: 'frontend', path: '/work/frontend' };
+    const owner = session({ repository: { ...clone, worktree: null } });
+    expect(quietRepositories([clone], [item('acme/web', 1, 'open')], [owner])).toEqual([]);
+  });
+
+  it('leaves out a checkout with an item of its name that a session elsewhere owns', () => {
+    const owner = session({ repository: { name: 'docs', path: '/work/docs', worktree: null } });
+    expect(quietRepositories([web], [item('acme/web', 1, 'open')], [owner])).toEqual([]);
   });
 });

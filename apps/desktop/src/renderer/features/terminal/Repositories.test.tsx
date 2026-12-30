@@ -112,6 +112,21 @@ describe('Repositories', () => {
     expect(screen.getByText('Nothing matches the search.')).toBeVisible();
   });
 
+  it('shows each merged item that the search finds, and hides them again after it', async () => {
+    const user = show({
+      items: [
+        ...numbers(5).map((i) => open('acme/r' + i, i)),
+        ...numbers(12).map((i) => merged('acme/r1', 100 + i, 'Old export')),
+      ],
+    });
+    const search = screen.getByRole('searchbox');
+    await user.type(search, 'r1');
+    expect(links()).toHaveLength(13);
+    await user.clear(search);
+    expect(links()).toHaveLength(5);
+    expect(screen.getByRole('button', { name: '12 merged' })).toBeVisible();
+  });
+
   it('names the repositories of a project that have no item', () => {
     show({
       items: [open('acme/web', 1)],
