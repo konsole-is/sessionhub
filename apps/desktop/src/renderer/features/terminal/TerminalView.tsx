@@ -236,6 +236,7 @@ export interface SideActions {
  * of the shells and the side that the owner chose, so they stay when the session view
  * closes. onPlacement and onSide get each new one. A new prompt can select Activity in Terminal.
  * A lone end-of-turn question cannot select Activity while Artifacts shows a review marked as current.
+ * When a request for artifacts is all that is left to look at, Activity gives way to their tab.
  */
 export function TerminalView({
   session,
@@ -376,6 +377,14 @@ export function TerminalView({
   const firstRequested = artifactRequest?.artifactIds[0];
   const requestedSide =
     firstRequested !== undefined && gitIds.has(firstRequested) ? 'repositories' : 'artifacts';
+  const requestedIds = artifactRequest?.artifactIds ?? [];
+  // One tab can show the whole request, and no prompt waits beside it.
+  const onlyArtifacts =
+    requestedIds.length > 0 &&
+    requests.length === 0 &&
+    !prompts?.size &&
+    (requestedIds.every((id) => gitIds.has(id)) ||
+      requestedIds.every((id) => artifacts.some((a) => a.id === id)));
   const sides = sidesOf({
     repositories: gitArtifacts.length > 0 || Boolean(!session.review && gitItems?.length),
     phases: hasPhases,
@@ -521,6 +530,11 @@ export function TerminalView({
       });
     const removed = prompts && previous && [...previous.keys()].some((id) => !prompts.has(id));
     if (!artifact && !added && !removed) return;
+    if (sideShown === 'activity' && onlyArtifacts) {
+      if (zones?.zoneOf(document.activeElement)?.kind === 'sideBody')
+        pendingFocus.current = requestedSide;
+      return choose(requestedSide);
+    }
     const inColumn = layout.current
       ?.querySelector('[data-session-side]')
       ?.contains(document.activeElement);
@@ -541,10 +555,12 @@ export function TerminalView({
     reading,
     marked,
     requestedSide,
+    onlyArtifacts,
     reviewQuestion,
     gitReady,
     prompts,
     overviewPanel,
+    zones,
   ]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
@@ -822,7 +838,10 @@ export function TerminalView({
             key="panel"
             hasQuestions={requests.length > 0}
             agentRequest={
-              !overviewPanel && overview.data && (requests.length > 0 || artifactRequest) ? (
+              !overviewPanel &&
+              overview.data &&
+              !onlyArtifacts &&
+              (requests.length > 0 || artifactRequest) ? (
                 <AgentRequest
                   overview={overview.data}
                   requests={requests}

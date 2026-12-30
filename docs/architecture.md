@@ -98,6 +98,8 @@ Hooks ignore Claude artifact links in tool inputs and outputs. To add a Claude a
 
 To track an existing issue or pull request, the agent calls `add_artifact` with its full URL, title and kind (`issue` or `pr`). In regular sessions these items appear in the Repositories side panel and the Git tab. The Git tab also shows issues a tracked pull request mentions or closes.
 
+While the side panel shows Activity, a request of `show_artifacts` that one tab can show opens that tab, unless a question or a permission prompt waits too. Activity lists the request only beside such a prompt, or when its items are in both Artifacts and Repositories.
+
 ### Starting another session
 
 Choose the session that needs the result. For your own task use `spawn_session`. For another part of your parent's task, start no session. Tell your parent about the work, and the parent decides if it starts another child. If the parent ended or is archived, `read_status` shows no parent. A message also fails when the agent of a listed parent does not run. In both cases, tell the owner in your own session instead.

@@ -4832,6 +4832,42 @@ describe('App phase links', () => {
     expect(await screen.findByText('Please check.')).toBeVisible();
   });
 
+  it('replaces Activity with the artifacts when a request arrives while the owner reads a file', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    let overview = { ...withLinks([{ kind: 'artifact', artifactId: file.id }]), artifacts: [file] };
+    const { client } = setup([session()], {
+      'overview.get': () => overview,
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
+      'files.read': () => ({ content: '# Design notes' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('tab', { name: /Activity/ }));
+    await user.click(await overviewLink('Design'));
+    await screen.findByRole('heading', { name: 'Design notes' });
+    overview = {
+      ...overview,
+      artifactRequest: {
+        id: 1,
+        sessionId: 's1',
+        artifactIds: [file.id],
+        note: 'Please check.',
+        at: 1,
+      },
+    };
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    await user.click(screen.getByRole('button', { name: /Close file/ }));
+    const panel = await screen.findByRole('region', { name: 'Artifacts' });
+    expect(within(panel).getByText('Please check.')).toBeVisible();
+  });
+
   it('restores the filtered issue after visiting Repositories from a phase PR', async () => {
     setup([session()], {
       'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
