@@ -138,6 +138,7 @@ export function sameNews(a: PullRequestNews, b: PullRequestNews): boolean {
 }
 
 const newsVersionKey = (key: string) => 'pr-news-version:' + key;
+const approvalVersionsKey = (key: string) => 'pr-approval-versions:' + key;
 
 const reviewOf = (detail: PullRequestDetail): ToldReview => ({
   approvalIds: detail.approvalIds ?? [],
@@ -340,8 +341,11 @@ export class ReviewService {
       const { members, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
         this.hosts.parseItemUrl(url),
       );
-      for (const key of rows.keys())
-        if (!keep.has(key)) this.store.setValue(newsVersionKey(key), null);
+      for (const key of rows.keys()) {
+        if (keep.has(key)) continue;
+        this.store.setValue(newsVersionKey(key), null);
+        this.store.setValue(approvalVersionsKey(key), null);
+      }
       this.store.keepHostItems(keep);
       for (const id of this.uncertain.keys()) {
         if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
@@ -820,6 +824,10 @@ export class ReviewService {
     return ended;
   }
 
+  private approvalVersions(key: string) {
+    return new Map<string, string>(JSON.parse(this.store.value(approvalVersionsKey(key)) ?? '[]'));
+  }
+
   /**
    * Keeps what the owning session knows of a pull request in step with the read `detail`.
    * On the first read, only a merge or closure can be news.
@@ -849,6 +857,17 @@ export class ReviewService {
       (before && hasCompleteApproval(before) && !hasCompleteApproval(detail))
     )
       this.store.setValue(newsVersionKey(member.key), randomUUID());
+    const previousIds = before?.approvalIds ?? [];
+    if (!isDeepStrictEqual(previousIds, now.approvalIds)) {
+      const versions = this.approvalVersions(member.key);
+      for (const id of versions.keys()) if (!now.approvalIds.includes(id)) versions.delete(id);
+      for (const id of now.approvalIds)
+        if (!previousIds.includes(id)) versions.set(id, randomUUID());
+      this.store.setValue(
+        approvalVersionsKey(member.key),
+        versions.size ? JSON.stringify([...versions]) : null,
+      );
+    }
     this.store.setToldReview(member.key, {
       approvalIds: told.approvalIds.filter((id) => now.approvalIds.includes(id)),
       approved: told.approved && now.approved,
@@ -891,6 +910,9 @@ export class ReviewService {
         .filter((id) => !known.approvalIds.includes(id))
         .sort();
       if (!newApprovalIds.length && (known.approved || !told.approved)) continue;
+      const versions = this.approvalVersions(key);
+      const newVersions = newApprovalIds.map((id) => versions.get(id)).filter(Boolean);
+      if (newVersions.length) entry.version = JSON.stringify([entry.version, ...newVersions]);
       news.push({
         ...entry,
         event: hasCompleteApproval(detail) ? 'approved' : 'partly approved',
@@ -928,6 +950,7 @@ export class ReviewService {
 
   markTold({ key, told }: PullRequestNews): void {
     this.store.setToldReview(key, told);
+    this.store.setValue(approvalVersionsKey(key), null);
     if (!told) this.store.setValue(newsVersionKey(key), null);
   }
 

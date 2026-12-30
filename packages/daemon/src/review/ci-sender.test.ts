@@ -823,6 +823,55 @@ describe('CiSender', () => {
     expect(first.activity()).toContain('Told the agent: #5 was approved');
   });
 
+  it.each(['APPROVED', 'REVIEW_REQUIRED', null] as const)(
+    'sends a fresh Gemini notice when an untold approval returns under the same decision (%s)',
+    async (decision) => {
+      const known = approvedRead(1, decision);
+      const both = approvedRead(2, decision);
+      const { reviews, sender, queue, resumed, first, id, receipt } = await restartWithNews(
+        both,
+        false,
+        approvedRead(0),
+        known,
+      );
+      first.code.answer = (ref) => (ref.number === 5 ? known : approvedRead(0));
+      await reviews.poll(true);
+      expect(reviews.pullRequestNews()).toEqual([]);
+      first.code.answer = (ref) => (ref.number === 5 ? both : approvedRead(0));
+      await reviews.poll(true);
+      receipt();
+      queue.wake('A');
+      await queue.settle();
+      await sender.run();
+      await queue.settle();
+      expect(resumed).toHaveBeenCalledOnce();
+      expect(resumed.mock.calls[0]![0].id).not.toBe(id);
+      expect(resumed.mock.calls[0]![0].text).toContain(
+        decision === 'REVIEW_REQUIRED' ? '#5 got an approval' : '#5 was approved',
+      );
+      expect(reviews.pullRequestNews()).toEqual([]);
+    },
+  );
+
+  it('keeps the Gemini receipt if a different approval comes and goes before reconnect', async () => {
+    const { reviews, sender, queue, resumed, first, receipt } = await restartWithNews(
+      approvedRead(1),
+      false,
+    );
+    first.code.answer = (ref) => (ref.number === 5 ? approvedRead(2) : approvedRead(0));
+    await reviews.poll(true);
+    first.code.answer = (ref) => (ref.number === 5 ? approvedRead(1) : approvedRead(0));
+    await reviews.poll(true);
+    receipt();
+    queue.wake('A');
+    await queue.settle();
+    await sender.run();
+    await queue.settle();
+    expect(resumed).not.toHaveBeenCalled();
+    expect(reviews.pullRequestNews()).toEqual([]);
+    expect(first.activity()).toContain('Told the agent: #5 was approved');
+  });
+
   it('uses the Gemini receipt for only one of two simultaneous merges', async () => {
     const merged = ciRead([], 'abc', 'MERGED');
     const { sender, reviews, queue, resumed, id, first } = await restartWithNews(
