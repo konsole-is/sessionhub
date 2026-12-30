@@ -179,7 +179,8 @@ State: Built. The platform review in #382 is open.
 
 A shared file is background material, such as the first sketch after a brainstorm. It never becomes a requirement because a step links to it.
 
-- The owner shares a file from the app, or asks an agent to call `share_project_file`. An ordinary `add_artifact` stays in the session.
+- The agent that writes a design specification or an implementation plan for the whole project shares it with `share_project_file` once the owner agrees on it. The agent does not wait for a request. After a change, it shares the document again as a new version.
+- Any other file is shared only when the owner shares it from the app or asks an agent to share it. An ordinary `add_artifact` stays in the session.
 - An agent can share a regular file from its session folder or a declared workspace. The limit is 16 MiB for each snapshot. The daemon refuses unsafe paths, links and special files.
 - The daemon keeps its own snapshot and tests its digest. If the source changes or goes away, the shared copy survives. It also survives the deletion of the sharing session.
 - Each file has a stable id and versions. A link names one version and keeps opening those bytes.
@@ -201,7 +202,7 @@ State: Built, except where the table says otherwise.
 | `clarify_design`, `propose_correction`           | Notes and corrections                                      | Built       |
 | `propose_decision`, `revise_decision`            | A new rule and its later revisions                         | Built       |
 | `comment_on_decision`                            | An answer in a discussion                                  | Built       |
-| `share_project_file`                             | A file snapshot, only on explicit request                  | Built       |
+| `share_project_file`                             | A file snapshot: planning documents, others on request     | Built       |
 | `read_story`                                     | Search what happened, with the reason of each change       | Not started |
 | `announce`                                       | Post an announcement, with phase 2                         | Not started |
 | `request_review`                                 | Ask for review after the agent tested its work             | Not started |
