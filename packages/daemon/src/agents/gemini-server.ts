@@ -110,8 +110,10 @@ async function ensureLocalServer(
     timeout * 3,
   ).catch(errorMessage);
   status = await agy('server', 'status');
-  if (!isRunning(status) || versionOf(status) !== installed)
+  if (!isRunning(status) || versionOf(status) !== installed) {
+    if (restart === 'idle' && isRunning(status)) requireNoActiveTurns(status);
     throw new Error(diagnostic || 'The server did not restart with the installed version.');
+  }
   requireLocalServer(status);
 }
 
