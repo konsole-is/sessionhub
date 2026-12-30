@@ -41,6 +41,10 @@ class FakeHost extends EventEmitter {
     return this.pid();
   }
 
+  windowsShell() {
+    return { pid: 11, started: '11' };
+  }
+
   group = 20;
   foregroundGroup(_id?: string, _fresh?: boolean): number | null {
     return this.group;
@@ -605,6 +609,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['unverified agy ID reused after paste', ['Feedback']],
     ['unverified agy ID reused by another Gemini client', []],
     ['orphan without a pinned identity', []],
+    ['reused Bash during Stop', []],
+    ['reused Bash on retry during Stop', []],
+    ['reused Bash before paste', []],
+    ['reused Bash after paste', ['Feedback']],
+    ['pre-shell client below an unreadable helper', ['Feedback', '\r']],
+    ['mixed Gemini clients during Stop', []],
+    ['mixed Gemini clients before paste', []],
+    ['mixed Gemini clients after paste', ['Feedback']],
+    ['only unverified Gemini clients during Stop', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -628,6 +641,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 11 && scenario.startsWith('reused Bash')) return ['SESSIONHUB_TERMINAL=b'];
           if (pid === 21 && scenario.startsWith('stale launcher'))
             return scenario.endsWith('elsewhere') ? ['SESSIONHUB_TERMINAL=b'] : [];
           if (scenario.startsWith('detached clients')) {
@@ -718,6 +732,37 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         type CheckPinned = (row: windows.WindowsProcess) => void;
         let initial = true;
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario.startsWith('reused Bash')) {
+            const replacement = { ...shells[1]!, started: '30' };
+            const agent = row(21, scenario.includes('on retry') ? 18 : 11, 'agy');
+            if (scenario.includes('on retry') && initial) {
+              initial = false;
+              return [...shells, { ...agent, started: undefined }];
+            }
+            if (scenario.endsWith('paste')) {
+              const original = scenario.endsWith('after paste') && !host.written.length;
+              return [shells[0]!, original ? shells[1]! : replacement, row(31, 11, 'node')];
+            }
+            return [shells[0]!, replacement, agent];
+          }
+          if (scenario === 'pre-shell client below an unreadable helper')
+            return [
+              ...shells,
+              node,
+              { ...row(18, 10, 'git'), started: undefined },
+              { ...row(21, 18, 'agy'), started: '10' },
+            ];
+          if (scenario.includes('Gemini clients')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const started = !initial && scenario.startsWith('mixed') ? '21' : undefined;
+            initial = false;
+            return [
+              ...shells,
+              node,
+              { ...row(21, 20, 'agy'), started },
+              { ...row(22, 20, 'agy'), started: undefined },
+            ];
+          }
           if (scenario.startsWith('stale launcher')) {
             if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
             const started = scenario.endsWith('older than Bash') ? '10' : '21';
@@ -908,10 +953,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         });
         Object.defineProperty(process, 'platform', { value: 'win32' });
         if (scenario.endsWith('during Stop')) {
+          const confirmed = scenario === 'mixed Gemini clients during Stop';
           expect(await sessionService['detectWrappedGemini'](['A'])).toBe(
-            scenario.includes('outside the job'),
+            confirmed || scenario.includes('outside the job'),
           );
-          expect(store.value('gemini-conversation:A')).toBeNull();
+          expect(store.value('gemini-conversation:A')).toBe(confirmed ? 'active' : null);
+          expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
           return;
         }
         if (scenario === 'buffered paste with an unreadable foreground member') {
@@ -942,9 +989,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           scenario === 'reused shell with an unmarked survivor'
         )
           expect(store.value('gemini-conversation:A')).toBeNull();
-        else if (scenario.endsWith('agy') || scenario.endsWith('Gemini'))
+        else if (
+          scenario.endsWith('agy') ||
+          scenario.endsWith('Gemini') ||
+          scenario.startsWith('mixed Gemini')
+        )
           expect(store.value('gemini-conversation:A')).toBe('active');
         else if (
+          scenario.startsWith('reused Bash') ||
+          scenario.startsWith('pre-shell') ||
           scenario === 'agy older than the shell' ||
           scenario.startsWith('stale launcher') ||
           scenario.startsWith('unverified agy ID') ||

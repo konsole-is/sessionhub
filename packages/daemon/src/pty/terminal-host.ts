@@ -45,7 +45,7 @@ interface Running {
   started: string | undefined;
   scrollback: Scrollback;
   stateFile: string | null;
-  windowsShell?: number;
+  windowsShell?: { pid: number; started: string };
   exited: Promise<void>;
   /** Only on Windows, until the terminal closes or its shell exits. */
   programs: WindowsTerminalPrograms | null;
@@ -209,8 +209,9 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
         try {
           if (
             allowShellStartup(stateFile, mark, (pid) => {
-              if (!family.attachWindowsShell(pid, `SESSIONHUB_TERMINAL=${mark}`)) return false;
-              entry.windowsShell = pid;
+              const shell = family.attachWindowsShell(pid, `SESSIONHUB_TERMINAL=${mark}`);
+              if (!shell) return false;
+              entry.windowsShell = shell;
               return true;
             })
           )
@@ -392,7 +393,11 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 
   /** Git Bash runs commands under a second shell below its launcher. */
   interactivePid(id: string): number | null {
-    return this.running.get(id)?.windowsShell ?? this.pid(id);
+    return this.windowsShell(id)?.pid ?? this.pid(id);
+  }
+
+  windowsShell(id: string) {
+    return this.running.get(id)?.windowsShell;
   }
 
   /** The Unix terminal root recorded at launch, if available. */

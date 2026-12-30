@@ -248,7 +248,10 @@ it('tracks both Git Bash processes at launch without attaching another terminal'
   const family = new ProcessFamily();
   const add = vi.fn(() => true);
   family.job = { ...emptyJob(), add };
-  expect(family.attachWindowsShell(107, 'SESSIONHUB_TERMINAL=t')).toBe(true);
+  expect(family.attachWindowsShell(107, 'SESSIONHUB_TERMINAL=t')).toEqual({
+    pid: 107,
+    started: '11',
+  });
   expect(add.mock.calls).toEqual([
     [101, '10'],
     [107, '11'],
@@ -260,7 +263,10 @@ it('skips an unreadable Bash environment but keeps that shell blocked', () => {
   const family = new ProcessFamily();
   const add = vi.fn(() => true);
   family.job = { ...emptyJob(), add };
-  expect(family.attachWindowsShell(101, 'SESSIONHUB_TERMINAL=t')).toBe(true);
+  expect(family.attachWindowsShell(101, 'SESSIONHUB_TERMINAL=t')).toEqual({
+    pid: 101,
+    started: '10',
+  });
   expect(add).toHaveBeenCalledExactlyOnceWith(101, '10');
   expect(family.attachWindowsShell(106, 'SESSIONHUB_TERMINAL=t')).toBe(false);
   expect(add).not.toHaveBeenCalledWith(106, '12');

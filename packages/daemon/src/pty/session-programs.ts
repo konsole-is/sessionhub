@@ -181,16 +181,16 @@ export class ProcessFamily {
     return rows.map((row) => (roots.has(row) ? { ...row, ppid: interactive } : row));
   }
 
-  /** True when the Bash reading the startup file has joined this session's job. */
-  attachWindowsShell(pid: number, variable: string): boolean {
+  /** Identity of the Bash reading the startup file, or false until it joins the job. */
+  attachWindowsShell(pid: number, variable: string): Shell | false {
     if (!this.job) return false;
-    let attached = false;
+    let attached: Shell | false = false;
     // Git's bin/bash.exe launches usr/bin/bash.exe. Adding only the launcher is too late.
     for (const row of windowsProcesses()) {
       if (row.pid !== pid && !/^bash$/i.test(row.name)) continue;
       const started = windowsProcessStart(row.pid);
       if (!started || !windowsProcessEnvironment(row.pid)?.includes(variable)) continue;
-      if (this.job.add(row.pid, started) && row.pid === pid) attached = true;
+      if (this.job.add(row.pid, started) && row.pid === pid) attached = { pid, started };
     }
     return attached;
   }
