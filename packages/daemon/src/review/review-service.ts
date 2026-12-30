@@ -144,6 +144,9 @@ const reviewOf = (detail: PullRequestDetail): ToldReview => ({
   approved: detail.reviewDecision === 'approved',
 });
 
+const hasCompleteApproval = ({ reviewDecision, approvalIds }: PullRequestDetail) =>
+  reviewDecision === 'approved' || (reviewDecision === null && !!approvalIds?.length);
+
 /** A CI result that waits to be sent to the session that owns its pull request. */
 export interface DueCiResult {
   sessionId: string;
@@ -840,7 +843,11 @@ export class ReviewService {
     if (isFinal(detail)) return;
     const now = reviewOf(detail);
     // A closure or approval can return with the same commit and review IDs before Gemini reconnects.
-    if (before?.state === 'closed' || (before?.reviewDecision === 'approved' && !now.approved))
+    if (
+      before?.state === 'closed' ||
+      (before?.reviewDecision === 'approved' && !now.approved) ||
+      (before && hasCompleteApproval(before) && !hasCompleteApproval(detail))
+    )
       this.store.setValue(newsVersionKey(member.key), randomUUID());
     this.store.setToldReview(member.key, {
       approvalIds: told.approvalIds.filter((id) => now.approvalIds.includes(id)),
@@ -884,10 +891,9 @@ export class ReviewService {
         .filter((id) => !known.approvalIds.includes(id))
         .sort();
       if (!newApprovalIds.length && (known.approved || !told.approved)) continue;
-      const complete = told.approved || detail.reviewDecision === null;
       news.push({
         ...entry,
-        event: complete ? 'approved' : 'partly approved',
+        event: hasCompleteApproval(detail) ? 'approved' : 'partly approved',
         newApprovalIds,
         told,
       });

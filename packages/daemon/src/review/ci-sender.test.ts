@@ -732,24 +732,36 @@ describe('CiSender', () => {
     expect(reviews.pullRequestNews()).toEqual([]);
   });
 
-  it('sends a new Gemini notice when approval returns with the same review IDs', async () => {
-    const approved = approvedRead(1, 'APPROVED');
-    const { sender, reviews, queue, resumed, first, id } = await restartWithNews(approved, true);
-    first.code.answer = (ref) =>
-      ref.number === 5 ? approvedRead(1, 'CHANGES_REQUESTED') : approvedRead(0);
-    await reviews.poll(true);
-    expect(reviews.pullRequestNews()[0]?.event).toBe('partly approved');
-    first.code.answer = (ref) => (ref.number === 5 ? approved : approvedRead(0));
-    await reviews.poll(true);
-    queue.wake('A');
-    await queue.settle();
-    await sender.run();
-    await queue.settle();
-    expect(resumed).toHaveBeenCalledOnce();
-    expect(resumed.mock.calls[0]![0].id).not.toBe(id);
-    expect(resumed.mock.calls[0]![0].text).toContain('#5 was approved');
-    expect(reviews.pullRequestNews()).toEqual([]);
-  });
+  it.each([
+    ['APPROVED', 'CHANGES_REQUESTED', 1],
+    [null, 'REVIEW_REQUIRED', 1],
+    [null, 'CHANGES_REQUESTED', 1],
+    [null, null, 0],
+  ] as const)(
+    'sends a new Gemini notice when approval returns with the same review IDs (%s via %s, approvals left %i)',
+    async (decision, blocked, remaining) => {
+      const approved = approvedRead(1, decision);
+      const { sender, reviews, queue, resumed, first, id, receipt } = await restartWithNews(
+        approved,
+        false,
+      );
+      first.code.answer = (ref) =>
+        ref.number === 5 ? approvedRead(remaining, blocked) : approvedRead(0);
+      await reviews.poll(true);
+      expect(reviews.pullRequestNews()[0]?.event).toBe(remaining ? 'partly approved' : undefined);
+      first.code.answer = (ref) => (ref.number === 5 ? approved : approvedRead(0));
+      await reviews.poll(true);
+      receipt();
+      queue.wake('A');
+      await queue.settle();
+      await sender.run();
+      await queue.settle();
+      expect(resumed).toHaveBeenCalledOnce();
+      expect(resumed.mock.calls[0]![0].id).not.toBe(id);
+      expect(resumed.mock.calls[0]![0].text).toContain('#5 was approved');
+      expect(reviews.pullRequestNews()).toEqual([]);
+    },
+  );
 
   it('keeps one Gemini notice when an overlapping reply and poll see the same change', async () => {
     const { reviews, sender, queue, resumed, first } = await restartWithNews(
