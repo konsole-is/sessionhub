@@ -114,9 +114,7 @@ export async function proposeComments(
     `Recorded ${rows.length} proposals.`,
     ...(goesOut ? ['They go out after you call assess_review.'] : []),
     ...(!goesOut && isAutoreview(review.following)
-      ? [
-          'They wait for the owner, because no message about the pull request waits for your assessment.',
-        ]
+      ? ['They wait for the owner, and do not go out with your review.']
       : []),
     ...(overall && kept ? ['Recorded the overall comment and verdict.'] : []),
     ...(overall && !kept

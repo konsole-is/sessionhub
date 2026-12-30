@@ -4,7 +4,7 @@ import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { followedReview } from '../../test/followed-review.ts';
 import { reviewDaemon } from '../../test/review-daemon.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
-import { NOT_FOLLOWED } from './following.ts';
+import { afterReview, NOT_FOLLOWED } from './following.ts';
 
 const LABEL = '[Fake Autoreview]\n\n';
 
@@ -311,6 +311,51 @@ describe('autoreview', manyGitCommands, () => {
       await settle();
       expect(stopped).toBe(true);
       expect(submitted()).toEqual([]);
+    });
+
+    it('sends nothing when its comments change while the host prepares the review', async () => {
+      await propose('Why?');
+      await propose('Name the limit.');
+      const { host } = world.env;
+      const read = host.pullRequestForReview.bind(host);
+      let changed = false;
+      host.pullRequestForReview = async (...params) => {
+        if (!changed) {
+          changed = true;
+          const [first] = world.env.daemon.store.reviewComments(world.session.id);
+          world.env.daemon.store.deleteReviewComment(first!.id);
+        }
+        return read(...params);
+      };
+      await assess(wait);
+      await settle();
+      const texts = submitted().map(({ threads }) => threads.map(({ body }) => body));
+      expect(changed).toBe(true);
+      expect(texts.flat()).not.toContain(`${LABEL}Why?`);
+      await settle();
+      expect(submitted()).toMatchObject([{ threads: [{ body: `${LABEL}Name the limit.` }] }]);
+    });
+
+    it('leaves out a comment whose lines left the diff, and sends the others', async () => {
+      await propose('Why?');
+      await propose('Name the limit.');
+      const { store } = world.env.daemon;
+      const [first] = store.reviewComments(world.session.id);
+      store.updateReviewComment(first!.id, { outdated: true });
+      await assess(wait);
+      await settle();
+      expect(submitted()).toMatchObject([{ threads: [{ body: `${LABEL}Name the limit.` }] }]);
+    });
+
+    it('owes the agent no message after a review of the owner when its comments went out', async () => {
+      await propose();
+      await assess(wait);
+      await settle();
+      await assess(wait);
+      const { following } = record();
+      expect(afterReview(following, { reviewedCode: '', reviewedBaseRef: null }).owedSince).toBe(
+        null,
+      );
     });
 
     it('goes on to follow the pull request after the owner took over', async () => {

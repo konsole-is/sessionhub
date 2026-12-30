@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { RpcError, type HostReview, type ReviewEvent } from '@sessionhub/protocol';
 import {
   MAY_HAVE_PUBLISHED_TEXT,
@@ -124,14 +125,16 @@ export abstract class AutomaticReviewer {
     const beforeWrite = async () => {
       // The host refuses no review because of the base branch, so this is the last thing to read.
       const now = await host.pullRequestForReview(slug, number);
+      const due = this.dueNow(sessionId);
       if (
         now?.state !== review.state ||
         now.headRefOid !== head ||
         now.baseRefName !== baseRefName ||
         now.baseRefOid !== baseTip ||
         outgoing.allowedBy?.(now) === false ||
-        // The owner can start to type during that read.
-        !this.dueNow(sessionId)
+        // The owner can start to type, or to discuss a comment, during that read.
+        due?.body !== body ||
+        !isDeepStrictEqual(due.threads ?? [], threads)
       )
         throw new Error(CHANGED);
       // Stored first, so that a daemon that stops here finds out later if the review went out.

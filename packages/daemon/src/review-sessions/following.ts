@@ -309,10 +309,8 @@ export const NOT_FOLLOWED: Following = {
   notified: [],
 };
 
-/** Whether the agent proposed comments for a review that did not go out. */
-const hasOpenRound = ({ round, rounds }: Following) =>
-  (round.comments.length > 0 || round.overall) &&
-  !rounds.some(({ assessedAt }) => assessedAt === round.assessedAt);
+/** Whether the agent proposed comments that did not go out. */
+const hasOpenRound = ({ round }: Following) => round.comments.length > 0 || round.overall;
 
 /**
  * `following` after a new review of the owner that covers `covered`. The agent did not know that

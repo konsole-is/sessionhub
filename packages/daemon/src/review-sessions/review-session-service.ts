@@ -618,16 +618,30 @@ export class ReviewSessionService {
   /** Marks as submitted what went out in the reviews of the agent that the host has. */
   closeRounds(sessionId: string): void {
     const { following, proposedReview } = this.reviewOf(sessionId);
+    const { round } = following;
+    const sent = following.rounds.filter(({ reviewId }) => reviewId !== null);
     let changed = false;
-    for (const { reviewId, comments, overallAt } of following.rounds) {
-      if (reviewId === null) continue;
+    for (const { reviewId, comments } of sent)
       for (const id of comments) {
         if (this.store.reviewComment(id)?.state !== 'proposed') continue;
         this.store.updateReviewComment(id, { state: 'submitted', hostReviewId: reviewId });
         changed = true;
       }
-      if (proposedReview === null || proposedReview.at !== overallAt) continue;
-      this.store.updateReview(sessionId, { proposedReview: null });
+    const ids = new Set(sent.flatMap(({ comments }) => comments));
+    const comments = round.comments.filter((id) => !ids.has(id));
+    const overall = sent.some(({ overallAt }) => overallAt === proposedReview?.at)
+      ? null
+      : proposedReview;
+    const isOverallOpen = round.overall && overall !== null;
+    if (
+      overall !== proposedReview ||
+      comments.length !== round.comments.length ||
+      isOverallOpen !== round.overall
+    ) {
+      this.store.updateReview(sessionId, {
+        proposedReview: overall,
+        following: { ...following, round: { ...round, comments, overall: isOverallOpen } },
+      });
       changed = true;
     }
     if (changed) this.notifier.changed('reviews', sessionId);
