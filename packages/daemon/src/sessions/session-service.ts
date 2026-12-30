@@ -3330,13 +3330,6 @@ export class SessionService {
         const interactive = launch.stateFile ? this.host.interactivePid(terminal.id) : null;
         const bash = sessionJob && rows.find((row) => row.pid === interactive);
         const throughUnreadableHelper = sessionJob && new Set<number>();
-        const unverified = (row: Recipient) => {
-          if (!throughUnreadableHelper) return row.invocation === null;
-          if (!row.started) return true;
-          return (
-            throughUnreadableHelper.has(row.pid) && family?.sameWindowsTerminal(bash, row) !== true
-          );
-        };
         if (launch.stateFile) {
           const shellStart = bash?.started;
           // Windows keeps the original parent ID after exit. Git Bash can reuse that ID.
@@ -3352,25 +3345,9 @@ export class SessionService {
                 ...foregroundJob(rows, child, throughUnreadableHelper).members,
               ]),
             );
-            if ([...check.recipients.values()].some(unverified)) check.blocked = null;
           }
-          if (children.length === 1 && readShellJob(launch.stateFile) === 'agent') {
-            const child = children[0]!;
-            if (sessionJob && (!child.started || !sessionJob.includes(child.pid, child.started))) {
-              check.blocked = null;
-              continue;
-            }
-            job = child;
-          }
-          if (
-            sessionJob &&
-            (!bash?.started ||
-              bash.started !== this.host.windowsShell(terminal.id)?.started ||
-              !sessionJob.includes(bash.pid, bash.started))
-          ) {
-            check.blocked = null;
-            continue;
-          }
+          if (children.length === 1 && readShellJob(launch.stateFile) === 'agent')
+            job = children[0];
         } else {
           job = rows.find((row) => row.pid === shell.tpgid && !row.zombie);
           if (!job && launch.firstKeys)
@@ -3380,18 +3357,32 @@ export class SessionService {
                 .map((row) => [row.pid, row]),
             );
         }
-        if (!job) {
+        const current = job && foregroundJob(rows, job, throughUnreadableHelper);
+        const members = current?.members ?? check.recipients;
+        const unverified = (row: Recipient) => {
+          if (!sessionJob) return row.invocation === null;
+          if (!row.started) return true;
+          if (throughUnreadableHelper?.has(row.pid))
+            return family?.sameWindowsTerminal(bash, row) !== true;
+          return !sessionJob.includes(row.pid, row.started);
+        };
+        if (
+          (members && [...members.values()].some(unverified)) ||
+          (sessionJob &&
+            (!bash?.started ||
+              bash.started !== this.host.windowsShell(terminal.id)?.started ||
+              !sessionJob.includes(bash.pid, bash.started)))
+        ) {
+          check.blocked = null;
+          continue;
+        }
+        if (!job || !current) {
           if (forPrompt || launch.message || (launch.firstKeys && !check.recipients))
             check.blocked = null;
           continue;
         }
         const agent = this.get(terminal.sessionId).agent;
         const agents = [agent, 'claude', 'codex'];
-        const current = foregroundJob(rows, job, throughUnreadableHelper);
-        if (Array.from(current.members.values()).some(unverified)) {
-          check.blocked = null;
-          continue;
-        }
         const message = launch.message;
         if (message) {
           if (message.recipient && replacedClient(message.recipient, current))

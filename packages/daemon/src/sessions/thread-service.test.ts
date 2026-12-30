@@ -629,6 +629,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['stale Bash snapshot after paste', ['Feedback']],
     ['stale Bash snapshot during the child check', []],
     ['buffered paste with a stale Bash snapshot', []],
+    ['wrapped Codex stays live', ['Feedback', '\r']],
+    ['wrapped Codex replaced before paste', []],
+    ['wrapped Codex replaced after paste', ['Feedback']],
+    ['wrapped Codex with a replaced intermediate process', []],
+    ['wrapped Codex check outlives Bash', []],
+    ['buffered paste with wrapped Codex replaced', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -750,6 +756,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           includes: (pid, started) => {
             if (pid === node.pid && scenario === 'stale Bash snapshot during the child check')
               liveBashStart = '30';
+            if (pid === 21 && scenario.includes('wrapped Codex')) {
+              if (scenario.endsWith('outlives Bash')) liveBashStart = '30';
+              const replaced =
+                scenario.includes('replaced') &&
+                (!scenario.endsWith('after paste') || host.written.length > 0);
+              return started === (replaced ? '30' : '21');
+            }
             if (pid === 11) return started === liveBashStart;
             return membership(pid) === true;
           },
@@ -759,6 +772,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         type CheckPinned = (row: windows.WindowsProcess) => void;
         let initial = true;
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario.includes('wrapped Codex')) {
+            const clients = scenario.endsWith('intermediate process')
+              ? [row(21, 20, 'node'), row(22, 21, 'codex')]
+              : [row(21, 20, 'codex')];
+            if (scenario.startsWith('buffered')) clients.push(row(23, 11, 'node'));
+            return [...shells, { ...node, ppid: 11 }, ...clients];
+          }
           if (scenario.includes('stale Bash snapshot')) {
             if (
               !scenario.endsWith('child check') &&
