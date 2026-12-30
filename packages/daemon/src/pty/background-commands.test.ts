@@ -37,6 +37,19 @@ describe('antigravityProcesses', () => {
     expect(antigravityProcesses([shell, wrapper, agy], 10, 'win32')).toEqual([21]);
     expect(antigravityProcesses([shell, { ...wrapper, ppid: 21 }, agy], 10, 'win32')).toEqual([]);
   });
+
+  it('ignores a Windows launcher that predates the shell even when agy started later', () => {
+    const shell = { ...row(10, 1, 0), started: '134000000000000001' };
+    const wrapper = { ...row(20, 10, 0), started: '134000000000000000' };
+    const agy = { ...row(21, 20, 0), name: 'agy', started: '134000000000000002' };
+    expect(antigravityProcesses([shell, wrapper, agy], 10, 'win32')).toEqual([]);
+  });
+
+  it('keeps a Windows agy that started at the same time as the shell', () => {
+    const shell = { ...row(10, 1, 0), started: '10' };
+    const agy = { ...row(21, 10, 0), name: 'agy', started: '10' };
+    expect(antigravityProcesses([shell, agy], 10, 'win32')).toEqual([21]);
+  });
 });
 
 describe('runsBackgroundCommands', () => {

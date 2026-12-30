@@ -60,13 +60,18 @@ export function antigravityProcesses(
     if (!rows.some((row) => row.pgid === shell.tpgid && !row.zombie)) return null;
     return agents.filter((row) => row.pgid === shell.tpgid).map((row) => row.pid);
   }
-  const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
-  const belowShell = ({ ppid }: ProcessRow) => {
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const belowShell = (agent: ProcessRow) => {
     const seen = new Set<number>();
-    while (ppid && !seen.has(ppid)) {
-      if (ppid === shellPid) return true;
-      seen.add(ppid);
-      ppid = parents.get(ppid) ?? 0;
+    let child = agent;
+    while (child.ppid && !seen.has(child.ppid)) {
+      const parent = byPid.get(child.ppid);
+      if (!parent) return false;
+      if (child.started && parent.started && BigInt(child.started) < BigInt(parent.started))
+        return false;
+      if (parent.pid === shellPid) return true;
+      seen.add(parent.pid);
+      child = parent;
     }
     return false;
   };

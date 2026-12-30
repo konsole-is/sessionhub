@@ -542,6 +542,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['two wrapped clients', []],
     ['parent PID reused', ['Feedback', '\r']],
     ['interactive shell PID reused', ['Feedback', '\r']],
+    ['agy older than the shell', ['Feedback', '\r']],
     ['only a process older than the shell', []],
     ['second process started with the shell', []],
     ['second process with unknown start time', []],
@@ -646,6 +647,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           if (scenario === 'parent PID reused')
             return [...shells, { ...row(19, 1, 'other'), started: '30' }, node];
           if (scenario === 'interactive shell PID reused') return [...shells, unrelated, node];
+          if (scenario === 'agy older than the shell')
+            return [...shells, { ...unrelated, name: 'agy' }, node];
           if (scenario === 'only a process older than the shell') return [...shells, unrelated];
           if (scenario === 'second process started with the shell')
             return [...shells, { ...unrelated, started: '11' }, node];
@@ -670,6 +673,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
         if (scenario.endsWith('agy')) expect(store.value('gemini-conversation:A')).toBe('active');
+        if (scenario === 'agy older than the shell')
+          expect(store.value('gemini-conversation:A')).toBeNull();
       } finally {
         Object.defineProperty(process, 'platform', { value: platform });
         environment.mockRestore();
