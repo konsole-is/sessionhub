@@ -141,12 +141,19 @@ export class ProcessFamily {
     this.job?.close();
   }
 
-  /** Call before listing processes. The filter keeps the full list unless it verifies every active job member. */
-  windowsInputFilter(launcher: number) {
+  /** Start before listing processes. Recheck the counts before writing, even with the full list. */
+  windowsInputScan(launcher: number) {
     const job = this.job;
-    const before = job?.counts();
-    if (!job || !before?.active) return;
-    return (rows: ProcessRow[]) => {
+    if (!job) return;
+    const before = job.counts();
+    const unchanged = () => {
+      if (!before?.active || job !== this.job) return false;
+      // A replacement can keep the active count unchanged, but increases the lifetime total.
+      const after = job.counts();
+      return after?.active === before.active && after.total === before.total;
+    };
+    const filter = (rows: ProcessRow[]) => {
+      if (!before?.active) return rows;
       const children = Map.groupBy(rows, (row) => row.ppid);
       const branches = (roots: number[]) => {
         const tree = new Set(roots);
@@ -168,13 +175,11 @@ export class ProcessFamily {
           if (verified.size === before.active) break;
         }
       }
-      if (verified.size !== before.active) return rows;
-      // A replacement can keep the active count unchanged, but increases the lifetime total.
-      const after = job.counts();
-      if (after?.active !== before.active || after.total !== before.total) return rows;
+      if (verified.size !== before.active || !unchanged()) return rows;
       const keep = branches([launcher, ...verified]);
       return rows.filter((row) => keep.has(row.pid));
     };
+    return { filter, unchanged };
   }
 
   /** The Windows job covers all terminals. Null if either terminal cannot be verified. */

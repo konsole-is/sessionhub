@@ -393,6 +393,7 @@ function pinWindowsClients(handles: DisposableStack) {
 
 interface JobCheck {
   blocked: boolean | null;
+  jobUnchanged?: () => boolean;
   group?: number;
   clients?: Map<number, string | undefined>;
   recipients?: Map<number, ProcessRow>;
@@ -702,7 +703,11 @@ export class SessionService {
       clientChanged?: boolean;
       message?: { recipient?: ForegroundJob; changed?: boolean };
       checkedKeys?: boolean;
-      firstKeys?: { keys: string[]; initial?: Omit<JobCheck, 'blocked'>; changed: boolean };
+      firstKeys?: {
+        keys: string[];
+        initial?: Omit<JobCheck, 'blocked' | 'jobUnchanged'>;
+        changed: boolean;
+      };
     }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -2992,7 +2997,8 @@ export class SessionService {
                     (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                     !this.agentRunning(session.id) ||
                     this.host.foregroundGroup(terminalId, true) !== (scanned.group ?? group) ||
-                    this.observeForeground(terminalId).name !== foreground
+                    this.observeForeground(terminalId).name !== foreground ||
+                    scanned.jobUnchanged?.() === false
                   )
                     return;
                   launch.group ??= scanned.group ?? group;
@@ -3563,8 +3569,8 @@ export class SessionService {
       const terminal = this.store.getTerminal(id);
       const pid = this.host.pid(id);
       if (!terminal || !pid || this.closing.has(terminal.sessionId)) return [];
-      const filter = this.remainingPrograms.get(terminal.sessionId)?.windowsInputFilter(pid);
-      return [{ terminal, pid, filter }];
+      const windows = this.remainingPrograms.get(terminal.sessionId)?.windowsInputScan(pid);
+      return [{ terminal, pid, windows }];
     });
     const result = new Map<string, JobCheck>();
     if (!jobs.length) return result;
@@ -3572,9 +3578,15 @@ export class SessionService {
       using handles = new DisposableStack();
       const { pin, pinned } = pinWindowsClients(handles);
       const snapshot = await this.readProcesses(true, pin);
-      for (const { terminal, pid, filter } of jobs) {
-        const rows = await this.terminalRows(terminal, pid, filter?.(snapshot) ?? snapshot, pinned);
+      for (const { terminal, pid, windows } of jobs) {
+        const rows = await this.terminalRows(
+          terminal,
+          pid,
+          windows?.filter(snapshot) ?? snapshot,
+          pinned,
+        );
         const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
+        if (windows) check.jobUnchanged = windows.unchanged;
         result.set(terminal.id, check);
         const launch = this.launches.get(terminal.id);
         if (check.blocked === null || !launch) continue;
@@ -3709,11 +3721,12 @@ export class SessionService {
         else if (forPrompt) check.blocked = true;
       }
       for (const [id, check] of result) {
+        const { blocked, jobUnchanged, ...identity } = check;
+        if (blocked !== null && jobUnchanged?.() === false) check.blocked = null;
         const pending = this.launches.get(id)?.firstKeys;
         if (!pending) continue;
-        const { blocked, ...identity } = check;
         pending.initial ??= identity;
-        if (blocked === null || !isDeepStrictEqual(pending.initial, identity))
+        if (check.blocked === null || !isDeepStrictEqual(pending.initial, identity))
           pending.changed = true;
       }
       return result;
@@ -3773,6 +3786,7 @@ export class SessionService {
     const observed = launch && this.geminiObservations.get(launch);
     const message = ready && { name: this.observeForeground(id).name, changed: false };
     let scannedGroup: number | undefined;
+    let jobUnchanged: JobCheck['jobUnchanged'];
     const changed = () => {
       if (this.launches.get(id) !== launch) return true;
       if (native) return !this.gemini.has(id);
@@ -3782,6 +3796,7 @@ export class SessionService {
       if (scannedGroup !== undefined && this.host.foregroundGroup(id, true) !== scannedGroup)
         return true;
       if (launch && this.geminiObservations.get(launch) !== observed) return true;
+      if (jobUnchanged?.() === false) return true;
       if (message) return message.changed;
       return launch?.clientChanged || this.store.value(geminiKey(sessionId)) === 'active';
     };
@@ -3801,6 +3816,7 @@ export class SessionService {
       if (recipients && !isDeepStrictEqual(recipients, job.recipients)) return false;
       recipients ??= job.recipients;
       scannedGroup = job.group;
+      jobUnchanged = job.jobUnchanged;
       return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
     };
     const canWrite = checkJob ? checkRecipient : () => this.stillRuns(sessionId, id);

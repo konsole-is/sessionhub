@@ -1087,7 +1087,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         sessionService['family']('A').job = {
           add: () => false,
           counts: () => {
-            if (!jobScan) return null;
+            // The ancestry cases show only part of a stable job, so the scan needs every row.
+            if (!jobScan) return { total: 10, active: 10 };
             const active = scenario.endsWith('second local client')
               ? 5
               : detachedJob || scenario.startsWith('incomplete')
@@ -1831,6 +1832,105 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       }
     },
   );
+
+  it.each([
+    ['client joins during the paste scan', []],
+    ['client joins during the Enter scan', ['Feedback']],
+    ['member replaced during the Enter scan', ['Feedback']],
+    ['client joins during the marker read', ['Feedback']],
+    ['client joins in beforeSubmit', ['Feedback']],
+    ['initial count unavailable before Enter', ['Feedback']],
+    ['final count unavailable before Enter', ['Feedback']],
+    ['member exits during the saved prompt Enter scan', ['Feedback']],
+    ['client joins during buffered replay', []],
+    ['helper starts before the Enter scan', ['Feedback', '\r']],
+  ] as const)('checks Windows job counts through the write (%s)', async (scenario, keys) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'node');
+    const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+    const stateFile = join(dir, 'terminal.state');
+    let counts: { total: number; active: number } | null = { total: 3, active: 3 };
+    const joined = { total: 4, active: 4 };
+    const platform = process.platform;
+    const command = vi.spyOn(windows, 'windowsProcessCommand').mockReturnValue(null);
+    const environment = vi.spyOn(windows, 'windowsProcessEnvironment').mockImplementation(() => {
+      if (host.written.length && scenario === 'client joins during the marker read')
+        counts = joined;
+      return ['SESSIONHUB_TERMINAL=a'];
+    });
+    try {
+      writeFileSync(stateFile, 'agent');
+      Object.assign(sessionService.launchOf('A')!, { stateFile });
+      vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+      vi.spyOn(host, 'interactivePid').mockReturnValue(11);
+      sessionService['family']('A').job = {
+        add: () => false,
+        counts: () => {
+          if (host.written.length && readProcesses.mock.calls.length === 1) {
+            if (scenario === 'initial count unavailable before Enter') return null;
+            if (scenario === 'helper starts before the Enter scan') counts = joined;
+          }
+          return counts;
+        },
+        membership: () => true,
+        includes: () => true,
+        remain: () => true,
+        close: vi.fn(),
+      };
+      readProcesses.mockImplementation(async () => {
+        const row = (pid: number, ppid: number, name: string) => ({
+          pid,
+          ppid,
+          name,
+          started: String(pid),
+          pgid: 0,
+          tpgid: 0,
+        });
+        const rows = [row(10, 1, 'bash'), row(11, 10, 'bash'), row(20, 11, 'node')];
+        if (!host.written.length) {
+          if (scenario === 'client joins during the paste scan') counts = joined;
+          if (
+            scenario === 'client joins during buffered replay' &&
+            readProcesses.mock.calls.length === 2
+          )
+            counts = joined;
+        } else {
+          if (scenario === 'client joins during the Enter scan') counts = joined;
+          if (scenario === 'member replaced during the Enter scan')
+            counts = { total: 4, active: 3 };
+          if (scenario === 'final count unavailable before Enter') counts = null;
+          if (scenario === 'member exits during the saved prompt Enter scan')
+            counts = { total: 3, active: 2 };
+          if (scenario === 'helper starts before the Enter scan') rows.push(row(21, 20, 'rg'));
+        }
+        return rows;
+      });
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      if (scenario === 'client joins during buffered replay') {
+        sessionService.ownerTypes('term-A', 'Feedback\r');
+        await sessionService['waitForGeminiScans']('A');
+        expect(readProcesses).toHaveBeenCalledTimes(2);
+        expect(host.written).toEqual([]);
+        return;
+      }
+      const delivered = scenario.includes('saved prompt')
+        ? await sessionService.sendPrompt('A', 'Feedback', true)
+        : await sessionService.deliverToAgent('A', 'Feedback', {
+            label: { from: 'sessionhub', purpose: 'test' },
+            beforeSubmit: () => {
+              if (scenario === 'client joins in beforeSubmit') counts = joined;
+            },
+          });
+      expect(host.written.map(([, data]) => data)).toEqual(keys);
+      expect(delivered).toBe(keys.length === 2);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      command.mockRestore();
+      environment.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('does not send Enter when Git Bash starts another job after the draft', async () => {
     const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
