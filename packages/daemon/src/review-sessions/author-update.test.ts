@@ -78,6 +78,24 @@ describe('an update for the author', manyGitCommands, () => {
     expect(posted()).toEqual([]);
   });
 
+  it('says what each of many points is about, in the request and in a refusal', async () => {
+    const lines = Array.from({ length: 40 }, (_, index) => `Point ${index}:\n${'x'.repeat(200)}`);
+    await poll(threads, onHost(comment('IC_1', 'owner', lines.join('\n\n'))));
+    const waits = { decision: 'waiting' as const, note: 'Not yet.' };
+    const points = lines.map((text) => ({ text, quote: text, ...decide('', waits) }));
+    await assess({ concerns: [decide('T_2', waits)], comments: [{ id: 'IC_1', points }] });
+    await ask();
+    const request = String(message.mock.calls[0]![1]).split('\n');
+    const shown = request.filter((line) => line.startsWith('point-'));
+    expect(shown.length).toBeGreaterThan(20);
+    for (const line of shown) expect(line).toMatch(/Point \d+: x+…/);
+    // The request says that the refusal names the ones without a line.
+    expect(request.join('\n')).toMatch(/and \d+ more concerns/);
+    const refusal = await write().then(String, String);
+    for (const [index, { id }] of (await view()).points!.entries())
+      expect(refusal).toMatch(new RegExp(`${id} [^)]*Point ${index}: x+…`));
+  });
+
   it('refuses an entry about no concern, a concern without an entry, and a draft that nobody asked for', async () => {
     await expect(write({ id: 'T_2', missing: 'A test.' })).rejects.toThrow(/did not ask/);
     await ask();

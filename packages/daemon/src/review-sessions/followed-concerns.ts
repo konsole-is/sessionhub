@@ -26,6 +26,13 @@ export const placeOf = ({ path, line, originalLine }: HostReviewThread) => {
   return at === null ? path : `${path}:${at}`;
 };
 
+/** The comment of a point and its first words, which no read of the host gives for its id. */
+function placeOfPoint({ commentId, text }: Point): string {
+  const words = text.replace(/\s+/g, ' ').trim();
+  const start = words.length > 60 ? `${words.slice(0, 60)}…` : words;
+  return `from the comment ${commentId} of the owner: "${start}"`;
+}
+
 /** Each thread that the owner started, and each point of their comments. */
 export const allConcerns = (review: ReviewRecord): OpenConcern[] => [
   ...concernThreads(review).map((thread) => ({
@@ -36,11 +43,15 @@ export const allConcerns = (review: ReviewRecord): OpenConcern[] => [
   })),
   ...openPoints(review).map((point) => ({
     id: point.id,
-    place: `from the comment ${point.commentId} of the owner`,
+    place: placeOfPoint(point),
     state: stateOfPoint(review),
     point,
   })),
 ];
+
+/** The ids and the places of `concerns`, for a refusal. */
+export const namesOf = (concerns: OpenConcern[]): string =>
+  concerns.map(({ id, place }) => `${id} (${place})`).join(', ');
 
 /** The concern for the message: its first comment, and what came after it. */
 export function followed(

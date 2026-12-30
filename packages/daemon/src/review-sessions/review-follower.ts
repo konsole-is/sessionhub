@@ -44,7 +44,7 @@ import {
   type Heard,
   type ThreadState,
 } from './following.ts';
-import { allConcerns, followed, placeOf, type OpenConcern } from './followed-concerns.ts';
+import { allConcerns, followed, namesOf, placeOf, type OpenConcern } from './followed-concerns.ts';
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
 import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
@@ -316,7 +316,7 @@ export class ReviewFollower {
       );
       if (missing.length > 0)
         throw new RpcError(
-          `Give a decision for each open concern. These have none: ${missing.map(({ id, place }) => `${id} (${place})`).join(', ')}.`,
+          `Give a decision for each open concern. These have none: ${namesOf(missing)}.`,
           'invalid',
         );
       const decided = current.filter(({ id }) => decisions.has(id));

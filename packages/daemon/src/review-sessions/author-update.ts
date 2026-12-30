@@ -11,6 +11,7 @@ import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import type { Moment } from './approval.ts';
 import { concernsOf, concernThreads } from './concerns.ts';
+import { allConcerns, namesOf } from './followed-concerns.ts';
 import type { Following, SentUpdate, UpdateDraft } from './following.ts';
 import { openPoints } from './points.ts';
 import { untouched } from './reminder.ts';
@@ -73,10 +74,10 @@ export function draftOf(
   const unknown = [...given.keys()].filter((id) => !known.has(id));
   if (unknown.length > 0)
     throw new RpcError(`The owner has no concern ${unknown.join(', ')}.`, 'invalid');
-  const left = author.filter(({ id }) => !given.has(id));
-  if (left.length > 0)
+  const left = new Set(author.flatMap(({ id }) => (given.has(id) ? [] : id)));
+  if (left.size > 0)
     throw new RpcError(
-      `Give an entry for each concern that waits for the author. These have none: ${left.map(({ id }) => id).join(', ')}.`,
+      `Give an entry for each concern that waits for the author. These have none: ${namesOf(allConcerns(review).filter(({ id }) => left.has(id)))}.`,
       'invalid',
     );
   const open = author.flatMap(({ id }): OpenPoint[] => {
