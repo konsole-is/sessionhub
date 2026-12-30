@@ -24,7 +24,7 @@ export interface NewComment {
 }
 
 /** When the pull request merged or closed, or null while it is open. */
-const endOf = ({ endedAt, hostData }: ReviewRecord): number | null =>
+export const endOf = ({ endedAt, hostData }: ReviewRecord): number | null =>
   // `endedAt` is when sessionhub noticed, and a comment can come between the two.
   endedAt === null ? null : (hostData.closedAt ?? endedAt);
 

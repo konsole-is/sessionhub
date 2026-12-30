@@ -62,7 +62,7 @@ import {
   type ReviewRecord,
   type Store,
 } from '../store/store.ts';
-import { newComments } from './new-comments.ts';
+import { endOf, newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
 import { afterSubmit, approvalWait, permissionOf, type Moment } from './approval.ts';
 import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
@@ -794,13 +794,14 @@ export class ReviewSessionService {
 
   /** Whether what the agent of the review session waits for is over. */
   private isOver({ id, state, attention, attentionKind, waitingSince }: Session): boolean {
-    const endedAt = this.store.review(id)?.endedAt ?? null;
+    const review = this.store.review(id);
+    const end = review && endOf(review);
     if (state === 'waiting')
-      return this.turnOf(id) === 'approved' || (endedAt !== null && (waitingSince ?? 0) <= endedAt);
-    if (state !== 'needs_you' || attentionKind !== 'question' || endedAt === null) return false;
+      return this.turnOf(id) === 'approved' || (end !== null && (waitingSince ?? 0) <= end);
+    if (state !== 'needs_you' || attentionKind !== 'question' || end === null) return false;
     // The owner can go on with the agent after the end, and it can ask again.
     const { attentionAt } = this.store.activitySummary(id, attention);
-    return attentionAt !== null && attentionAt <= endedAt;
+    return attentionAt !== null && attentionAt <= end;
   }
 
   /**

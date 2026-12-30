@@ -1,11 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { followedReview } from '../../test/followed-review.ts';
 
 describe('what a review shows once nothing is left for the owner', manyGitCommands, () => {
   const world = followedReview();
-  const { asked, assess, comment, decide, ownReview, ownReviews, poll, record, thread, view } =
-    world;
+  const { asked, assess, comment, decide, ownReview, ownReviews, poll, thread, view } = world;
 
   const isoAfter = (last: { createdAt: string }, ms = 500) =>
     new Date(Date.parse(last.createdAt) + ms).toISOString();
@@ -56,6 +55,26 @@ describe('what a review shows once nothing is left for the owner', manyGitComman
     expect(after.concerns![0]!.group).not.toBe('settled');
   });
 
+  it('opens an approved concern again when its answer on the whole pull request is edited', async () => {
+    const [q, answer] = [asked(), comment('answer', world.author, 'I would rather not.')];
+    const wide = (node: typeof answer) => ({ comments: { totalCount: 1, nodes: [node] } });
+    const handOver = () =>
+      assess({
+        concerns: [decide('T_1', { decision: 'ask_owner', answers: ['answer'] })],
+        outcome: 'ask_owner',
+      });
+    await poll([thread('T_1', [q])], wide(answer));
+    await handOver();
+    const approval = approvedOnGitHub(isoAfter(answer));
+    const { concerns } = await poll([thread('T_1', [q])], { ...wide(answer), ...approval });
+    expect(concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
+    const edited = { ...answer, body: 'No, sorry.', lastEditedAt: isoAfter(answer, 900) };
+    const after = await poll([thread('T_1', [q])], { ...wide(edited), ...approval });
+    expect(after.concerns![0]!.group).not.toBe('settled');
+    await handOver();
+    expect((await view()).concerns).toMatchObject([{ group: 'needs_you' }]);
+  });
+
   describe('a concern from a comment on the whole pull request', () => {
     const talk = (...nodes: Array<ReturnType<typeof comment>>) => ({
       comments: { totalCount: nodes.length, nodes },
@@ -90,6 +109,18 @@ describe('what a review shows once nothing is left for the owner', manyGitComman
       const edited = { ...mine, lastEditedAt: isoAfter(answer, 900) };
       const after = await poll([], { ...talk(edited, answer), ...approval });
       expect(after.concerns![0]!.group).not.toBe('settled');
+    });
+
+    it('is open again when the owner takes an answer out of it after the approval', async () => {
+      const { mine, answer, id } = await answeredPoint();
+      const at = isoAfter(answer);
+      await poll([], { ...talk(mine, answer), ...approvedOnGitHub(at) });
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(at) + 1);
+      const change = { sessionId: world.session.id, id, action: 'unmatch', commentId: 'answer' };
+      await world.env.client
+        .request('reviews.editPoint', change as never)
+        .finally(() => now.mockRestore());
+      expect((await view()).concerns![0]!.group).not.toBe('settled');
     });
 
     it('is no longer new once the owner answered it in the chat', async () => {
@@ -192,19 +223,24 @@ describe('what a review shows once nothing is left for the owner', manyGitComman
   it('drops a question and a wait of the agent from before the merge, and keeps a later one', async () => {
     const q = asked();
     await poll([thread('T_1', [q])]);
-    const before = Date.now() - 1000;
-    ask('Approve it?', before);
+    // sessionhub notices the merge after the later question.
+    const at = Date.now() - 1000;
+    const wait = (since: number) =>
+      store().updateSession(world.session.id, {
+        state: 'waiting',
+        attention: 'the author',
+        waitingSince: since,
+      });
+    ask('Approve it?', at - 500);
     expect(await shown()).toMatchObject({ state: 'needs_you', attention: 'Approve it?' });
-    await poll([thread('T_1', [q])], merged(isoAfter(q)));
+    await poll([thread('T_1', [q])], merged(new Date(at).toISOString()));
     const done = { state: 'idle', attention: null, ended: 'merged' };
     expect(await shown()).toEqual(done);
-    store().updateSession(world.session.id, {
-      state: 'waiting',
-      attention: 'the author',
-      waitingSince: before,
-    });
+    wait(at - 500);
     expect(await shown()).toEqual(done);
-    ask('File a follow-up?', record().endedAt! + 1);
+    wait(at + 500);
+    expect(await shown()).toMatchObject({ state: 'waiting', attention: 'the author' });
+    ask('File a follow-up?', at + 500);
     expect(await shown()).toMatchObject({ state: 'needs_you', attention: 'File a follow-up?' });
   });
 

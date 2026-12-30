@@ -589,6 +589,23 @@ export const approvedAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>)
 const allBefore = (comments: HostComment[], at: number) =>
   comments.every((each) => Math.max(shownAt(each), each.editedAt ?? 0) < at);
 
+/** `allBefore` for the comments and reviews `ids` on the whole pull request. */
+function allWideBefore(
+  ids: string[],
+  { hostData: { comments, reviews, sentReviews } }: Pick<ReviewRecord, 'hostData'>,
+  at: number,
+): boolean {
+  return (
+    allBefore(
+      comments.filter(({ id }) => ids.includes(id)),
+      at,
+    ) &&
+    [...reviews, ...sentReviews].every(
+      ({ id, submittedAt }) => !ids.includes(id) || submittedAt < at,
+    )
+  );
+}
+
 /**
  * Whether the owner approved the pull request with `thread` as it is now. What they wrote in the
  * approving review itself is a new request, so it does not count.
@@ -605,29 +622,20 @@ export function isApprovedThread(
     allBefore(
       published(thread).filter(({ author }) => !author.bot),
       approval.submittedAt,
-    )
+    ) &&
+    allWideBefore(matchedAnswers(review, thread), review, approval.submittedAt)
   );
 }
 
-/** `isApprovedThread` for a point: its comment, and the comments that belong to it. */
+/** `isApprovedThread` for a point, which the owner can also change in sessionhub. */
 export function isApprovedPoint(
-  { commentId, since }: Point,
+  { commentId, since, changedAt }: Point,
   review: Pick<ReviewRecord, 'hostData' | 'following'>,
 ): boolean {
   const at = approvedAt(review);
-  if (at === null) return false;
-  const ids = new Set([
-    commentId,
-    ...since.flatMap((match) => (match.kind === 'comment' ? match.id : [])),
-  ]);
-  const { comments, reviews, sentReviews } = review.hostData;
-  return (
-    allBefore(
-      comments.filter(({ id }) => ids.has(id)),
-      at,
-    ) &&
-    [...reviews, ...sentReviews].every(({ id, submittedAt }) => !ids.has(id) || submittedAt < at)
-  );
+  if (at === null || (changedAt ?? 0) >= at) return false;
+  const matched = since.flatMap((match) => (match.kind === 'comment' ? match.id : []));
+  return allWideBefore([commentId, ...matched], review, at);
 }
 
 /** Whether an assessment that is due since `following.owedSince` can still arrive in time. */
