@@ -1,6 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { PROJECT_CHANGED_NOTE, type Project, type Session } from '@sessionhub/protocol';
+import {
+  PROJECT_CHANGED_NOTE,
+  type Project,
+  type ProjectAlert,
+  type Session,
+} from '@sessionhub/protocol';
 import {
   agentScript,
   gitRepo,
@@ -138,5 +143,43 @@ describe('the plan of a project, with script agents', () => {
     });
     expect(answer).toContain('Parser');
     expect((await view()).steps.map((step) => step.sessionId)).toEqual([session.id, session.id]);
+  });
+
+  it('alerts the apps about a change that stopped, until the owner drops it', async () => {
+    const alerts: ProjectAlert[] = [];
+    daemon.client.on('project.alert', (alert) => alerts.push(alert));
+    const waiting = async () =>
+      (await daemon.client.request('projects.waiting', { projectIds: [project.id] }))[0]!.waiting;
+    const stepId = await takeParserStep();
+    const change = {
+      changes: [{ kind: 'remove', step_id: stepId }],
+      reason: 'The docs cover the parser.',
+    };
+
+    await agentB.call('propose_plan_change', change);
+    await waitFor(() => alerts.length > 0, 'the stopped change sent no alert');
+    const changeId = (await view()).pending[0]!.id;
+    const item = { kind: 'planChange', changeId };
+    expect(alerts).toEqual([
+      {
+        projectId: project.id,
+        item,
+        title: 'Export: a plan change waits for you',
+        body: 'The docs cover the parser.',
+      },
+    ]);
+    expect(await waiting()).toEqual([item]);
+
+    await daemon.client.request('projects.dropChange', { changeId });
+    expect(await waiting()).toEqual([]);
+
+    const config = await daemon.client.request('config.get', {});
+    const { notifications } = config.reviews;
+    const reviews = { ...config.reviews, notifications: { ...notifications, enabled: false } };
+    await daemon.client.request('config.set', { config: { ...config, reviews } });
+    await agentB.call('propose_plan_change', change);
+    // An alert would arrive on this connection before the answer to this request.
+    expect(await waiting()).toHaveLength(1);
+    expect(alerts).toHaveLength(1);
   });
 });
