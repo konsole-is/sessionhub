@@ -154,9 +154,13 @@ export class ProcessFamily {
     rows: ProcessRow[],
     launcher: number,
     interactive: number,
-    failedRechecks: Set<number>,
-    incomplete: Map<number, ProcessRow>,
+    checks: {
+      failedRechecks: Set<number>;
+      incomplete: Map<number, ProcessRow>;
+      foreground: (rows: ProcessRow[]) => ReadonlyMap<number, ProcessRow>;
+    },
   ) {
+    const { failedRechecks, incomplete } = checks;
     const job = this.job;
     if (!job) return rows;
     const shell = rows.find((row) => row.pid === interactive);
@@ -166,14 +170,14 @@ export class ProcessFamily {
     const children = Map.groupBy(rows, (row) => row.ppid);
     const isClient = (row: ProcessRow) => /^(claude|codex)$/i.test(row.name ?? '');
     const detached = rows.filter((row) => {
-      // A client with no creation time may predate the process that now has its parent's ID.
-      if (!row.started && isClient(row)) return true;
       const parent = byPid.get(row.ppid);
-      return (
-        !parent || (parent.started && row.started && BigInt(parent.started) > BigInt(row.started))
-      );
+      if (!parent) return true;
+      // Either missing time can hide a client that predates the process now using its parent's ID.
+      if (!parent.started || !row.started) return isClient(row);
+      return BigInt(parent.started) > BigInt(row.started);
     });
     const roots = new Set<ProcessRow>();
+    const localClients = new Set<ProcessRow>();
     const pending = detached.map((row) => ({ row, unverifiedParent: false }));
     while (pending.length) {
       const { row, unverifiedParent } = pending.pop()!;
@@ -199,8 +203,15 @@ export class ProcessFamily {
           failedRechecks.add(row.pid);
           continue;
         }
-        if (terminal && marker) {
-          if (terminal === marker) roots.add(row);
+        if (!marker) {
+          incomplete.set(row.pid, row);
+          continue;
+        }
+        if (terminal) {
+          if (terminal === marker) {
+            if (isClient(row)) localClients.add(row);
+            else roots.add(row);
+          }
           continue;
         }
       }
@@ -212,7 +223,12 @@ export class ProcessFamily {
       }
       children.delete(row.pid);
     }
-    return rows.map((row) => (roots.has(row) ? { ...row, ppid: interactive } : row));
+    const linked = rows.map((row) => (roots.has(row) ? { ...row, ppid: interactive } : row));
+    if (!localClients.size) return linked;
+    const visible = checks.foreground(linked);
+    return linked.map((row) =>
+      localClients.has(row) && !visible.has(row.pid) ? { ...row, ppid: interactive } : row,
+    );
   }
 
   /** Identity of the Bash reading the startup file, or false until it joins the job. */

@@ -3313,6 +3313,8 @@ export class SessionService {
     const identity = this.host.windowsShell(terminal.id);
     const interactive = identity?.pid ?? pid;
     const job = family.job;
+    const foreground = (list: ProcessRow[]) =>
+      foregroundMembers(list, shellChildren(list, interactive, identity?.started));
     const scan = (list: ProcessRow[], outside = new Set<number>()) => {
       const shell =
         identity &&
@@ -3337,7 +3339,11 @@ export class SessionService {
       });
       const failedRechecks = new Set<number>();
       const linked = shell
-        ? family.windowsTerminalRows(local, pid, interactive, failedRechecks, incomplete)
+        ? family.windowsTerminalRows(local, pid, interactive, {
+            failedRechecks,
+            incomplete,
+            foreground,
+          })
         : local;
       // Processes first seen after Windows pinned the process IDs have no creation time.
       const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
@@ -3402,10 +3408,8 @@ export class SessionService {
     const sameForeground = (ids: number[]) => {
       if (wrappers.size || retry.failedRechecks.size || unresolved(snapshot, retry.outside).size)
         return false;
-      const members = (list: ProcessRow[]) =>
-        foregroundMembers(list, shellChildren(list, interactive, identity?.started));
-      const before = members(linked);
-      const after = members(fresh);
+      const before = foreground(linked);
+      const after = foreground(fresh);
       if (before.size !== after.size) return false;
       // A replacement parent would be younger than the surviving Gemini client.
       const parents = new Set(fresh.filter((row) => ids.includes(row.pid)).map((row) => row.ppid));

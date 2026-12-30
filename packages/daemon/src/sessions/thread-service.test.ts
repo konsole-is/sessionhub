@@ -761,6 +761,26 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['parent reused outside the job with a replaced sole local client on retry', []],
     ['parent reused outside the job with a second local client on retry', []],
     ['parent reused outside the job with a confirmed nonmember on retry', ['Feedback', '\r']],
+    ['missing Bash marker with detached Node', []],
+    ['missing Bash marker with detached Node after paste', ['Feedback']],
+    ['missing Bash marker with detached Codex', []],
+    ['missing Bash marker with detached Claude after paste', ['Feedback']],
+    ['childless detached Claude with no marker', []],
+    ['childless detached Codex with no marker after paste', ['Feedback']],
+    ['childless detached Claude with a foreign marker on retry', ['Feedback', '\r']],
+    ['undated parent in another tree with local Codex', []],
+    ['undated parent in another tree with local Claude after paste', ['Feedback']],
+    ['undated parent in another tree with sole local Codex', ['Feedback', '\r']],
+    ['undated parent in another tree with unmarked Codex', []],
+    ['undated parent in another tree with unknown client membership', []],
+    ['undated parent in another tree with foreign Codex', ['Feedback', '\r']],
+    ['undated parent in another tree with Codex outside the job', ['Feedback', '\r']],
+    ['undated parent in another tree with a foreign marker on retry', ['Feedback', '\r']],
+    ['undated parent in another tree with no client time', []],
+    ['missing Bash marker with unmarked Node', []],
+    ['missing Bash marker with unmarked Node after paste', ['Feedback']],
+    ['missing Bash marker with foreign Node on retry', ['Feedback', '\r']],
+    ['missing Bash marker with sole local Node on retry', ['Feedback', '\r']],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -787,6 +807,9 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const unreadableChild = scenario.startsWith('detached Node without time with unreadable ');
       const lostMarker = scenario.startsWith('detached wrapper exits without a marker');
       const reusedParent = scenario.startsWith('parent reused outside the job');
+      const missingBashMarker = scenario.startsWith('missing Bash marker');
+      const childless = scenario.startsWith('childless detached');
+      const undatedParent = scenario.startsWith('undated parent in another tree');
       let liveBashStart = '11';
       const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
         if (pid === 22 && scenario.includes('first of two clients exits')) {
@@ -819,6 +842,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (missingBashMarker) {
+            if (
+              pid === 11 &&
+              (!scenario.endsWith('on retry') || readProcesses.mock.calls.length === 1)
+            )
+              return null;
+            if (pid === 21 && scenario.includes('unmarked Node')) return null;
+            if (pid === 21 && scenario.includes('foreign Node')) return ['SESSIONHUB_TERMINAL=b'];
+          }
+          if (pid === 21 && (childless || undatedParent)) {
+            if (scenario.endsWith('foreign marker on retry'))
+              return readProcesses.mock.calls.length > 1 ? ['SESSIONHUB_TERMINAL=b'] : null;
+            if (childless) return null;
+          }
           if (pid === 11 && scenario.endsWith('no Bash marker')) return null;
           if (pid === 21 && reusedParent) {
             if (scenario.endsWith('local client on retry') && readProcesses.mock.calls.length > 1)
@@ -928,6 +965,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const membership = (pid: number) => {
+          if (pid === 18 && undatedParent) return false;
           if (reusedParent && pid === 20) return false;
           if (pid === 21 && scenario.endsWith('confirmed nonmember on retry'))
             return readProcesses.mock.calls.length > 1 ? false : null;
@@ -1010,6 +1048,25 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return [client];
         };
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (missingBashMarker || childless || undatedParent) {
+            const sibling = row(30, 11, 'node');
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, sibling];
+            const name = scenario.includes('Node')
+              ? 'node'
+              : scenario.includes('Claude')
+                ? 'claude'
+                : 'codex';
+            const client = row(21, 20, name);
+            return [
+              ...shells,
+              ...(scenario.includes('sole local') ? [] : [sibling]),
+              ...(undatedParent
+                ? [row(18, 1, 'other'), { ...node, ppid: 18, started: undefined }]
+                : []),
+              scenario.endsWith('no client time') ? { ...client, started: undefined } : client,
+            ];
+          }
           if (reusedParent) {
             const sibling = row(30, 11, 'node');
             if (scenario.endsWith('after paste') && !host.written.length)
@@ -1498,9 +1555,19 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
-        if (reusedParent && scenario.endsWith('on retry') && delivered)
+        if (
+          (reusedParent || childless || undatedParent || missingBashMarker) &&
+          scenario.endsWith('on retry') &&
+          delivered
+        )
           expect(readProcesses).toHaveBeenCalledTimes(3);
         if (
+          missingBashMarker ||
+          childless ||
+          (undatedParent &&
+            (scenario.includes('unmarked') ||
+              scenario.endsWith('membership') ||
+              scenario.endsWith('no client time'))) ||
           scenario.startsWith('wrapper ID reuse') ||
           (reusedParent &&
             !scenario.endsWith('foreign client') &&
