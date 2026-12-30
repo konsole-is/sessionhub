@@ -136,6 +136,23 @@ describe('Repositories', () => {
     expect(screen.getByText('docs')).toHaveAttribute('title', '/work/docs');
   });
 
+  it('finds a repository that has no item', async () => {
+    const user = show({
+      checkouts: ['web', 'docs', 'infra', 'api', 'site'].map((name) => ({
+        name,
+        path: '/work/' + name,
+      })),
+    });
+    const search = screen.getByRole('searchbox');
+    await user.type(search, 'docs');
+    const line = screen.getByText(/No pull requests or issues yet in/);
+    expect(line).toHaveTextContent(/in docs$/);
+    expect(screen.queryByText('Nothing matches the search.')).toBeNull();
+    await user.type(search, 'x');
+    expect(line).not.toBeInTheDocument();
+    expect(screen.getByText('Nothing matches the search.')).toBeVisible();
+  });
+
   it('lists pull requests and issues of a repository together under All', async () => {
     const user = show({ items: [prItem(7), issueItem(8)] });
     await user.click(

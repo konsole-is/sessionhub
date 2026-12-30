@@ -54,6 +54,15 @@ export function groupRepositories(rows: RepositoryItem[]): RepositoryGroup[] {
     );
 }
 
+/** True when each word of `query` is in `text`, in any case. */
+export function hasWords(text: string, query: string): boolean {
+  const lower = text.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => lower.includes(word));
+}
+
 /** True when each word of `query` is in the title, number, repository or session of the item. */
 export function matchesQuery(
   item: RepositoryItem,
@@ -62,12 +71,8 @@ export function matchesQuery(
 ): boolean {
   const text = [item.title, item.number && '#' + item.number, item.name, session]
     .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => text.includes(word));
+    .join(' ');
+  return hasWords(text, query);
 }
 
 /** The count of merged and closed items. `mixed` is the word for a list that holds both. */

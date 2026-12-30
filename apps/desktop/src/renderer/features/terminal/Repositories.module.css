@@ -26,6 +26,8 @@
   min-height: 6em;
   margin-inline: calc(-1 * var(--space-2));
   overflow: auto;
+  /* The sticky line of a repository covers this much of a row that scrolls to the top. */
+  scroll-padding-top: 34px;
   color: var(--text-soft);
 }
 .results > p {

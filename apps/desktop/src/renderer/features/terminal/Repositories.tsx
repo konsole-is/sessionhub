@@ -15,6 +15,7 @@ import {
 } from './repositoryItems.ts';
 import {
   groupRepositories,
+  hasWords,
   isOpenItem,
   matchesQuery,
   pastCount,
@@ -370,6 +371,7 @@ export function Repositories({
   const groups = groupRepositories(rows.filter(matches));
   const working = groups.some((group) => group.open.length);
   const quiet = quietRepositories(checkouts, rows, sessions ?? []);
+  const quietShown = query ? quiet.filter(({ path }) => hasWords(path, query)) : quiet;
   const repositories = new Set(rows.map((row) => row.repo)).size + quiet.length;
   return (
     <div ref={panel} className={styles.panel}>
@@ -442,10 +444,10 @@ export function Repositories({
             </section>
           );
         })}
-        {!groups.length && (query || !quiet.length) && (
+        {!groups.length && !quietShown.length && (
           <p>{query ? 'Nothing matches the search.' : 'Nothing here for this filter.'}</p>
         )}
-        {quiet.length > 0 && !query && <Quiet repositories={quiet} />}
+        {quietShown.length > 0 && <Quiet repositories={quietShown} />}
       </div>
     </div>
   );
