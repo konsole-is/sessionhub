@@ -41,6 +41,10 @@ class FakeHost extends EventEmitter {
     return this.pid();
   }
 
+  windowsShell() {
+    return { pid: 11, started: '11' };
+  }
+
   group = 20;
   foregroundGroup(_id?: string, _fresh?: boolean): number | null {
     return this.group;
@@ -537,10 +541,316 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['exiting parent in other terminal', []],
     ['exiting parent scan fails', []],
     ['unreadable parent', []],
-    ['exiting agy', []],
+    ['missing agy time stays unreadable', []],
     ['other terminal shell', []],
     ['two wrapped clients', []],
     ['parent PID reused', ['Feedback', '\r']],
+    ['interactive shell PID reused', ['Feedback', '\r']],
+    ['agy older than the shell', ['Feedback', '\r']],
+    ['only a process older than the shell', []],
+    ['second process started with the shell', []],
+    ['second process with unknown start time', []],
+    ['older process and an unreadable client', []],
+    ['older process and a client outside the job', []],
+    ['sleep older than the client', ['Feedback', '\r']],
+    ['older descendant exits after paste', ['Feedback', '\r']],
+    ['sleep started with the client', []],
+    ['sleep with unknown start time', []],
+    ['new launcher has a reused ID', ['Feedback', '\r']],
+    ['new launcher belongs to Gemini', []],
+    ['new launcher stays unreadable', []],
+    ['new launcher scan fails', []],
+    ['new launcher loses its child', []],
+    ['new launcher with a replaced client', []],
+    ['new launcher stays unreadable after paste', ['Feedback']],
+    ['new launcher exits before verification', []],
+    ['new launcher hides a replacement under the wrapper', []],
+    ['new launcher with an unmarked survivor', []],
+    ['new launcher with an unmarked survivor after paste', ['Feedback']],
+    ['missing agy time resolves to Gemini', []],
+    ['shell exit with a newer ancestor', []],
+    ['shell exit with a newer terminal', []],
+    ['shell exit with a replaced ancestor', []],
+    ['shell exit in a different client path', []],
+    ['new launcher with a different attached client', []],
+    ['new launcher with a marked wrapper and client elsewhere', ['Feedback', '\r']],
+    ['new launcher with a marked wrapper and unmarked survivor', []],
+    ['new launcher with a marked wrapper and replaced survivor', []],
+    ['reused shell with an unmarked survivor', []],
+    ['detached client time resolves to Gemini', []],
+    ['detached client time stays unreadable', []],
+    ['detached client time resolves elsewhere', ['Feedback', '\r']],
+    ['detached client time resolves without a marker', []],
+    ['detached client time unreadable after paste', ['Feedback']],
+    ['wrapped client time appears after paste', []],
+    ['wrapped client time stays unreadable', []],
+    ['wrapped client time disappears after paste', ['Feedback']],
+    ['buffered paste with an unreadable foreground member', []],
+    ['detached clients swap terminals with unchanged rows', []],
+    ['detached clients stay in the same terminals', ['Feedback', '\r']],
+    ['unreadable non-shell parent resolves to Gemini', []],
+    ['unreadable non-shell parent stays unreadable', []],
+    ['unreadable non-shell parent elsewhere', ['Feedback', '\r']],
+    ['unreadable non-shell parent after paste', ['Feedback']],
+    ['orphan outside the job', ['Feedback', '\r']],
+    ['orphan outside the job on retry', ['Feedback', '\r']],
+    ['orphan outside the job with recovered time', ['Feedback', '\r']],
+    ['orphan with unknown membership', []],
+    ['orphan outside the job during Stop', []],
+    ['orphan with unknown membership during Stop', []],
+    ['stale launcher with an unmarked client', []],
+    ['stale launcher with an unmarked client after paste', ['Feedback']],
+    ['stale launcher with a client older than Bash', ['Feedback', '\r']],
+    ['stale launcher with a client elsewhere', ['Feedback', '\r']],
+    ['older codex below an unreadable helper', []],
+    ['older codex below two unreadable helpers', []],
+    ['same-age codex below an unreadable helper', ['Feedback', '\r']],
+    ['unverified agy ID reused before paste', []],
+    ['unverified agy ID reused after paste', ['Feedback']],
+    ['unverified agy ID reused by another Gemini client', []],
+    ['orphan without a pinned identity', []],
+    ['reused Bash during Stop', []],
+    ['reused Bash on retry during Stop', []],
+    ['reused Bash before paste', []],
+    ['reused Bash after paste', ['Feedback']],
+    ['pre-shell client below an unreadable helper', ['Feedback', '\r']],
+    ['mixed Gemini clients during Stop', []],
+    ['mixed Gemini clients before paste', []],
+    ['mixed Gemini clients after paste', ['Feedback']],
+    ['only unverified Gemini clients during Stop', []],
+    ['local codex below an unreadable helper', ['Feedback', '\r']],
+    ['foreign codex below an unreadable helper', []],
+    ['unmarked codex below an unreadable helper', []],
+    ['foreign codex below two helpers', []],
+    ['foreign codex below an unreadable helper after paste', ['Feedback']],
+    ['replaced codex below an unreadable helper', []],
+    ['buffered paste with foreign codex below an unreadable helper', []],
+    ['stale Bash snapshot before paste', []],
+    ['stale Bash snapshot after paste', ['Feedback']],
+    ['stale Bash snapshot during the child check', []],
+    ['buffered paste with a stale Bash snapshot', []],
+    ['wrapped Codex stays live', ['Feedback', '\r']],
+    ['wrapped Codex replaced before paste', []],
+    ['wrapped Codex replaced after paste', ['Feedback']],
+    ['wrapped Codex with a replaced intermediate process', []],
+    ['wrapped Codex check outlives Bash', []],
+    ['buffered paste with wrapped Codex replaced', []],
+    ['detached replacement in another job', []],
+    ['detached replacement with foreign marker', []],
+    ['detached replacement after paste', ['Feedback']],
+    ['detached replacement after a failed pin', []],
+    ['buffered paste with no child', []],
+    ['buffered paste with only an older child', []],
+    ['manual shell key followed by a paste', ['\r']],
+    ['manual shell key buffered with a paste', []],
+    ['manual shell key with a replaced shell', []],
+    ['detached wrapper exits during recheck', []],
+    ['detached wrapper exits during recheck after paste', ['Feedback']],
+    ['detached wrapper exits with an unmarked child', []],
+    ['detached wrapper exits with only Codex left', ['Feedback', '\r']],
+    ['detached wrapper exits on retry', []],
+    ['detached wrapper exits and Codex is replaced', []],
+    ['Gemini replay with live Bash', ['Feedback\r']],
+    ['Gemini replay after Bash exit', []],
+    ['Gemini replay of Enter after Bash exit', []],
+    ['Gemini replay after client exit', []],
+    ['unverified probe during Stop', []],
+    ['unverified probe on retry during Stop', []],
+    ['unverified probe before paste', []],
+    ['unverified probe after paste', ['Feedback']],
+    ['probe exits while reading arguments during Stop', []],
+    ['unreadable non-shell parent during Stop', []],
+    ['unreadable non-shell parent without marker during Stop', []],
+    ['unreadable non-shell parent with probe during Stop', []],
+    ['unreadable non-shell parent with stale Bash during Stop', []],
+    ['wrapper lost before lookup at paste', []],
+    ['wrapper lost before lookup after paste', ['Feedback']],
+    ['wrapper lost before lookup with only Codex left', ['Feedback', '\r']],
+    ['wrapper lost before lookup with unmarked Codex', []],
+    ['wrapper lost before lookup with foreign Codex', ['Feedback', '\r']],
+    ['wrapper lost before lookup with Codex outside the job', ['Feedback', '\r']],
+    ['wrapper lost before lookup beneath another lost wrapper', []],
+    ['wrapper lost before lookup with older Codex', ['Feedback', '\r']],
+    ['Gemini replay loses membership on second snapshot', []],
+    ['Gemini replay of Enter loses membership on second snapshot', []],
+    ['Gemini replay on retry with a new PID', []],
+    ['Gemini replay of Enter on retry with a reused PID', []],
+    ['Gemini replay on retry with an extra client', []],
+    ['Gemini replay on retry with only one survivor', []],
+    ['Gemini replay on retry without a pinned identity', []],
+    ['Gemini replay on retry with a pinned identity', ['Feedback\r']],
+    ['Gemini replay on retry with the same client', ['Feedback\r']],
+    ['Gemini replacement on retry during Stop', []],
+    ['Codex exits during profile check', []],
+    ['Codex exits during profile check after paste', ['Feedback']],
+    ['Bash exits during profile check', []],
+    ['buffered paste when Codex exits during profile check', []],
+    ['wrapper lost before lookup with missing child time', []],
+    ['wrapper lost before lookup with missing child time after paste', ['Feedback']],
+    ['wrapper lost before lookup with unknown child membership', []],
+    ['wrapper lost before lookup with unknown child membership after paste', ['Feedback']],
+    ['Gemini replay with stable Codex', ['Feedback\r']],
+    ['Gemini replay with replaced Codex', []],
+    ['Gemini replay of Enter with replaced Bash child', []],
+    ['Gemini replay with Codex exiting after the snapshot', []],
+    ['Gemini replay with Bash exiting during the Codex check', []],
+    ['Gemini replay with unreadable Codex', []],
+    ['Gemini replay with a lost wrapper', []],
+    ['Gemini replay with an unresolved shell', []],
+    ['Gemini replay on retry with replaced Codex', []],
+    ['Gemini replay on retry with stable Codex', ['Feedback\r']],
+    ['Gemini replay on retry with a lost wrapper', []],
+    ['Gemini replay on retry with another Bash child', []],
+    ['Gemini replay on retry with an unresolved shell', []],
+    ['Gemini replay without a Bash child', []],
+    ['Gemini replay outside the foreground Codex job', []],
+    ['detached Node without time before paste', []],
+    ['detached Node without time after paste', ['Feedback']],
+    ['detached Node without time with only Codex left', ['Feedback', '\r']],
+    ['detached Node without time with foreign Codex', ['Feedback', '\r']],
+    ['detached Node without time with Codex outside the job', ['Feedback', '\r']],
+    ['detached Node without time with an unreadable helper', []],
+    ['detached Node with a replaced foreign marker before paste', []],
+    ['detached Node with a replaced foreign marker after paste', ['Feedback']],
+    ['detached Node with a replaced foreign marker with only Codex left', ['Feedback', '\r']],
+    ['detached Node with a stable foreign marker', ['Feedback', '\r']],
+    ['Gemini replay with two live clients', ['Feedback\r']],
+    ['Gemini replay when the first of two clients exits', []],
+    ['Gemini replay of Enter when the first of two clients exits', []],
+    ['first of two clients exits during Stop', []],
+    ['detached Node without time with unknown child membership', []],
+    ['detached Node without time with missing child time', []],
+    ['detached Node without time with missing child time after paste', ['Feedback']],
+    ['detached Node without time with missing child time and no marker', []],
+    ['wrapper ID reuse before paste', ['Feedback', '\r']],
+    ['wrapper ID reuse after paste', ['Feedback', '\r']],
+    ['wrapper ID reuse with a foreign child', ['Feedback', '\r']],
+    ['wrapper ID reuse outside the job', ['Feedback', '\r']],
+    ['wrapper ID reuse with unknown original time', []],
+    ['wrapper ID reuse with unknown replacement time', []],
+    ['wrapper ID reuse with unchanged time', []],
+    ['wrapper ID reuse with a replaced client', []],
+    ['wrapper ID reuse with unmarked Codex', []],
+    ['wrapper ID reuse in the same terminal', []],
+    ['buffered paste with wrapper ID reuse in the same terminal', []],
+    ['wrapper ID reuse with unknown replacement membership', []],
+    ['wrapper ID reuse with unmarked replacement', []],
+    ['wrapper ID reuse with unmarked replacement after paste', ['Feedback']],
+    ['detached Node without time with unreadable Codex', []],
+    ['detached Node without time with unreadable Codex after paste', ['Feedback']],
+    ['detached Node without time with unreadable Claude', []],
+    ['detached Node without time with unreadable system child', ['Feedback', '\r']],
+    ['detached wrapper exits without a marker before paste', []],
+    ['detached wrapper exits without a marker after paste', ['Feedback']],
+    ['parent reused outside the job with no client time', []],
+    ['parent reused outside the job with no client time after paste', ['Feedback']],
+    ['parent reused outside the job with unmarked Codex', []],
+    ['parent reused outside the job with unmarked Codex after paste', ['Feedback']],
+    ['parent reused outside the job with unknown client membership', []],
+    ['parent reused outside the job with a foreign marker on retry', ['Feedback', '\r']],
+    ['parent reused outside the job with a foreign client', ['Feedback', '\r']],
+    ['parent reused outside the job with a client older than Bash', ['Feedback', '\r']],
+    ['detached wrapper exits with an older bystander', ['Feedback', '\r']],
+    ['detached wrapper exits with an older bystander after paste', ['Feedback', '\r']],
+    ['detached wrapper exits with an older bystander that vanishes', ['Feedback', '\r']],
+    ['detached wrapper exits with a same-age bystander', []],
+    ['detached wrapper exits with an undated bystander', []],
+    ['detached wrapper exits with a bystander and no wrapper time', []],
+    ['parent reused outside the job with no Bash marker', []],
+    ['parent reused outside the job with a sole local client on retry', ['Feedback', '\r']],
+    ['parent reused outside the job with a replaced sole local client on retry', []],
+    ['parent reused outside the job with a second local client on retry', []],
+    ['parent reused outside the job with a confirmed nonmember on retry', ['Feedback', '\r']],
+    ['missing Bash marker with detached Node', []],
+    ['missing Bash marker with detached Node after paste', ['Feedback']],
+    ['missing Bash marker with detached Codex', []],
+    ['missing Bash marker with detached Claude after paste', ['Feedback']],
+    ['childless detached Claude with no marker', []],
+    ['childless detached Codex with no marker after paste', ['Feedback']],
+    ['childless detached Claude with a foreign marker on retry', ['Feedback', '\r']],
+    ['undated parent in another tree with local Codex', []],
+    ['undated parent in another tree with local Claude after paste', ['Feedback']],
+    ['undated parent in another tree with sole local Codex', ['Feedback', '\r']],
+    ['undated parent in another tree with unmarked Codex', []],
+    ['undated parent in another tree with unknown client membership', []],
+    ['undated parent in another tree with foreign Codex', ['Feedback', '\r']],
+    ['undated parent in another tree with Codex outside the job', ['Feedback', '\r']],
+    ['undated parent in another tree with a foreign marker on retry', ['Feedback', '\r']],
+    ['undated parent in another tree with no client time', []],
+    ['missing Bash marker with unmarked Node', []],
+    ['missing Bash marker with unmarked Node after paste', ['Feedback']],
+    ['missing Bash marker with foreign Node on retry', ['Feedback', '\r']],
+    ['missing Bash marker with sole local Node on retry', ['Feedback', '\r']],
+    ['undated ancestor above a live wrapper with local Codex', []],
+    ['undated ancestor above a live wrapper with local Claude after paste', ['Feedback']],
+    ['undated ancestor above a live wrapper with sole local Codex', ['Feedback', '\r']],
+    ['undated ancestor above a live wrapper with unmarked Codex', []],
+    ['undated ancestor above a live wrapper with unknown client membership', []],
+    ['undated ancestor above a live wrapper with foreign Codex', ['Feedback', '\r']],
+    ['undated ancestor above a live wrapper with Codex outside the job', ['Feedback', '\r']],
+    ['undated ancestor above a live wrapper with a foreign marker on retry', ['Feedback', '\r']],
+    ['undated Bash launcher above a live wrapper with local Codex', []],
+    ['cyclic parent IDs above a live wrapper with local Codex', []],
+    ['undated ancestor above a live wrapper and two launchers with local Codex', []],
+    [
+      'undated ancestor above a live wrapper and two launchers with local Claude after paste',
+      ['Feedback'],
+    ],
+    ['Gemini replay when agy exits during the Codex marker read', []],
+    ['Gemini replay of Enter when agy exits during the Codex marker read', []],
+    ['Gemini replay with a stable Codex marker read', ['Feedback\r']],
+    ['undated detached Codex outside the job', ['Feedback', '\r']],
+    ['undated detached Claude outside the job', ['Feedback', '\r']],
+    ['undated detached Codex outside the job after a failed pin', []],
+    ['undated detached Claude outside the job without a pin', []],
+    ['attached foreign Gemini with an unreadable helper', ['Feedback', '\r']],
+    ['attached foreign Gemini with a dated helper on retry', ['Feedback', '\r']],
+    ['attached foreign Gemini during Stop', []],
+    ['attached foreign Gemini with a dated helper on retry during Stop', []],
+    ['new launcher stays unreadable with a verified foreign client', ['Feedback', '\r']],
+    [
+      'new launcher stays unreadable with a verified foreign client after paste',
+      ['Feedback', '\r'],
+    ],
+    ['childless detached Codex with no marker during Stop', []],
+    ['childless detached Claude with no marker during Stop', []],
+    ['childless detached Claude with a failed first scan during Stop', []],
+    ['childless detached Codex with a failed retry during Stop', []],
+    ['childless detached Claude with unknown Gemini only on the first scan during Stop', []],
+    ['childless detached Claude with unknown Gemini on retry during Stop', []],
+    ['childless detached Codex with live Gemini on retry during Stop', []],
+    ['complete Windows job with an unrelated new Codex', ['Feedback', '\r']],
+    ['complete Windows job with an unrelated new Codex after paste', ['Feedback', '\r']],
+    ['complete Windows job with an unrelated new shell and child', ['Feedback', '\r']],
+    ['complete Windows job with an unrelated new agy client', ['Feedback', '\r']],
+    ['complete Windows job with an unverified Bash child', []],
+    ['incomplete Windows job with a detached client', []],
+    ['changed Windows job with a new member', []],
+    ['changed Windows job with an exit', []],
+    ['changed Windows job with a failed second count', []],
+    ['changed Windows job with an unreadable member', []],
+    ['wrapped Codex with a second client after paste', ['Feedback']],
+    ['wrapped Codex with a second client after a saved prompt', ['Feedback']],
+    ['wrapped Codex with a new helper after paste', ['Feedback', '\r']],
+    [
+      'new launcher stays unreadable with a verified foreign client and new Codex after paste',
+      ['Feedback'],
+    ],
+    ['attached foreign Gemini with unmarked Claude during Stop', []],
+    ['attached foreign Gemini with unmarked Claude and a reused ID during Stop', []],
+    ['attached foreign Gemini with unmarked Claude before paste', []],
+    ['detached Windows job with an unrelated new Codex', ['Feedback', '\r']],
+    ['detached Windows job with an unrelated new shell and child after paste', ['Feedback', '\r']],
+    ['detached Windows job with an unreadable former parent', ['Feedback', '\r']],
+    ['detached Windows job with an unmarked client', []],
+    ['detached Windows job with an unverified descendant', []],
+    ['detached Windows job with a second local client', []],
+    ['detached Windows job with an unreadable member', []],
+    ['detached Windows job with a new member', []],
+    ['childless detached Node with no marker', []],
+    ['childless detached Node with no marker after paste', ['Feedback']],
+    ['childless detached Node with no marker before manual Enter', []],
+    ['childless detached Node with a foreign marker on retry', ['Feedback', '\r']],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -561,12 +871,154 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       runWrapper('A', 'node');
       const dir = mkdtempSync(join(tmpdir(), 'shell-'));
       const platform = process.platform;
+      const held = new Set<number>();
+      let exited = false;
+      let wrapperReused = false;
+      const unreadableChild = scenario.startsWith('detached Node without time with unreadable ');
+      const lostMarker = scenario.startsWith('detached wrapper exits without a marker');
+      const reusedParent = scenario.startsWith('parent reused outside the job');
+      const missingBashMarker = scenario.startsWith('missing Bash marker');
+      const childless = scenario.startsWith('childless detached');
+      const liveWrapper = scenario.startsWith('undated ancestor above a live wrapper');
+      const undatedParent = liveWrapper || scenario.startsWith('undated parent in another tree');
+      const undatedClient = scenario.startsWith('undated detached');
+      const foreignGemini = scenario.startsWith('attached foreign Gemini');
+      let readingMarkers = false;
+      let liveBashStart = '11';
+      const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
+        if (pid === 22 && scenario.includes('first of two clients exits')) {
+          if (scenario.endsWith('during Stop') || readProcesses.mock.calls.length > 1)
+            exited = true;
+          return 'agy --version';
+        }
+        if (pid === 21) {
+          if (scenario.endsWith('Codex marker read') && readProcesses.mock.calls.length > 1)
+            readingMarkers = true;
+          if (
+            scenario.startsWith('buffered paste when Codex exits') &&
+            readProcesses.mock.calls.length === 1
+          )
+            return 'codex --version';
+          if (
+            scenario.startsWith('probe exits') ||
+            scenario.includes('Codex exits during profile check') ||
+            (scenario === 'Gemini replay after client exit' && readProcesses.mock.calls.length > 1)
+          )
+            exited = true;
+          if (scenario === 'Bash exits during profile check') liveBashStart = '30';
+          if (scenario.includes('with probe')) return 'agy --version';
+        }
+        return null;
+      });
+      const pin = vi.spyOn(windows, 'windowsProcessExit').mockImplementation((pid) => {
+        if (scenario.endsWith('failed pin')) throw new Error('Access denied');
+        held.add(pid);
+        return { wait: () => false, [Symbol.dispose]: () => void held.delete(pid) };
+      });
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (readingMarkers && pid === 22 && scenario.includes('agy exits')) exited = true;
+          if (foreignGemini && pid === 21)
+            return readProcesses.mock.calls.length > 1 ? ['SESSIONHUB_TERMINAL=b'] : null;
+          if (pid === 22 && scenario.includes('unmarked Claude')) return null;
+          if (missingBashMarker) {
+            if (
+              pid === 11 &&
+              (!scenario.endsWith('on retry') || readProcesses.mock.calls.length === 1)
+            )
+              return null;
+            if (pid === 21 && scenario.includes('unmarked Node')) return null;
+            if (pid === 21 && scenario.includes('foreign Node')) return ['SESSIONHUB_TERMINAL=b'];
+          }
+          if (pid === 21 && (childless || undatedParent)) {
+            if (scenario.endsWith('foreign marker on retry'))
+              return readProcesses.mock.calls.length > 1 ? ['SESSIONHUB_TERMINAL=b'] : null;
+            if (childless) return null;
+          }
+          if (pid === 11 && scenario.endsWith('no Bash marker')) return null;
+          if (pid === 21 && reusedParent) {
+            if (scenario.endsWith('local client on retry') && readProcesses.mock.calls.length > 1)
+              return ['SESSIONHUB_TERMINAL=a'];
+            if (
+              scenario.endsWith('foreign client') ||
+              (scenario.endsWith('foreign marker on retry') && readProcesses.mock.calls.length > 1)
+            )
+              return ['SESSIONHUB_TERMINAL=b'];
+            return scenario.endsWith('after paste') ? null : [];
+          }
+          if (pid === 21 && unreadableChild) return null;
+          if (pid === 20 && lostMarker) return scenario.endsWith('after paste') ? [] : null;
+          if (pid === 20 && wrapperReused && scenario.includes('unmarked replacement')) return [];
+          if (
+            pid === 20 &&
+            scenario.includes('wrapper ID reuse') &&
+            !scenario.endsWith('same terminal')
+          )
+            return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 23 && scenario.startsWith('detached Node')) return null;
+          if (pid === 21 && scenario.endsWith('missing child time and no marker'))
+            return ['PATH=C:\\tools'];
+          if (
+            pid === 20 &&
+            scenario.includes('foreign marker') &&
+            scenario.startsWith('detached Node')
+          )
+            return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 21 && scenario.endsWith('with unmarked Codex')) return [];
+          if (pid === 21 && scenario.endsWith('with foreign Codex'))
+            return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 21 && scenario.includes('without marker during Stop')) return [];
+          if (pid === 21 && scenario === 'detached wrapper exits with an unmarked child') return [];
+          if (pid === 21 && scenario.startsWith('detached replacement'))
+            return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 21 && scenario.includes('codex below')) {
+            if (scenario.startsWith('unmarked')) return [];
+            if (
+              scenario.includes('foreign') &&
+              (!scenario.endsWith('after paste') || host.written.length)
+            )
+              return ['SESSIONHUB_TERMINAL=b'];
+          }
+          if (pid === 11 && scenario.startsWith('reused Bash')) return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 21 && scenario.startsWith('stale launcher'))
+            return scenario.endsWith('elsewhere') ? ['SESSIONHUB_TERMINAL=b'] : [];
+          if (scenario.startsWith('detached clients')) {
+            if (pid === 23) return ['SESSIONHUB_TERMINAL=b'];
+            if (pid === 20 || pid === 21) {
+              const swapped = scenario.includes('swap') && readProcesses.mock.calls.length > 1;
+              return [
+                pid === (swapped ? 21 : 20) ? 'SESSIONHUB_TERMINAL=a' : 'SESSIONHUB_TERMINAL=b',
+              ];
+            }
+          }
+          if (pid === 21 && scenario === 'unreadable non-shell parent elsewhere')
+            return ['SESSIONHUB_TERMINAL=b'];
           if (pid === 19 && scenario === 'other terminal shell') return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 20 && scenario === 'detached Windows job with an unmarked client') return [];
           if (scenario === 'missing marker' || pid === 19) return [];
           if (pid === 20 && scenario === 'exiting parent with unmarked agy') return [];
+          if (pid === 23 && scenario === 'new launcher exits before verification') return [];
+          if (pid === 21 && scenario === 'shell exit in a different client path')
+            return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 23 && scenario.includes('marked wrapper')) return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 21 && scenario === 'reused shell with an unmarked survivor') return [];
+          if (pid === 21 && scenario === 'detached client time resolves elsewhere')
+            return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 21 && scenario === 'detached client time resolves without a marker')
+            return [];
+          if (pid === 9 && scenario.startsWith('new launcher'))
+            return scenario.includes('unmarked survivor') ||
+              (scenario.includes('stays unreadable') && !scenario.includes('verified foreign'))
+              ? []
+              : ['SESSIONHUB_TERMINAL=b'];
+          if (
+            scenario === 'new launcher with a different attached client' &&
+            readProcesses.mock.calls.length > 1 &&
+            [20, 24, 22].includes(pid)
+          )
+            return null;
+          if (scenario.startsWith('shell exit') && (pid === 17 || pid === 20)) return [];
           return [
             pid === 20 && scenario.endsWith('other terminal')
               ? 'SESSIONHUB_TERMINAL=b'
@@ -589,21 +1041,599 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         });
         const shells = [row(10, 1, 'bash'), row(11, 10, 'bash')];
         const clientIsAgy =
-          scenario.endsWith('agy') &&
-          scenario !== 'exiting agy' &&
-          scenario !== 'exiting parent followed by agy';
+          scenario.endsWith('agy') && scenario !== 'exiting parent followed by agy';
         const node = row(20, 19, clientIsAgy ? 'agy' : 'node');
         const other = row(21, 19, 'node');
+        const unrelated = row(9, 11, 'other');
+        const olderChild = { ...unrelated, ppid: node.pid, started: '19' };
+        const differentJob =
+          scenario === 'different job' || scenario === 'older process and a client outside the job';
+        const jobScan = scenario.includes('Windows job with');
+        const detachedJob = scenario.startsWith('detached Windows job');
+        const membership = (pid: number) => {
+          if (jobScan && pid === 10 && scenario.endsWith('unreadable member')) return null;
+          if (jobScan && (pid === 18 || pid === 21)) return scenario.startsWith('incomplete');
+          if (pid === 21 && undatedClient) return false;
+          if (pid === 18 && undatedParent) return false;
+          if (reusedParent && pid === 20) return false;
+          if (pid === 21 && scenario.endsWith('confirmed nonmember on retry'))
+            return readProcesses.mock.calls.length > 1 ? false : null;
+          if (pid === 21 && scenario.endsWith('unknown client membership')) return null;
+          if (pid === 20 && wrapperReused) {
+            if (scenario.endsWith('unknown replacement membership')) return null;
+            if (scenario.endsWith('outside the job')) return false;
+          }
+          if (scenario.startsWith('wrapper lost before lookup') && (pid === 20 || pid === 18))
+            return null;
+          if (pid === 21 && scenario.includes('unknown child membership')) return null;
+          if (pid === 21 && scenario.endsWith('Codex outside the job')) return false;
+          if (pid === 24 && scenario.endsWith('a lost wrapper')) return null;
+          if (pid === 21 && (exited || scenario.startsWith('unverified probe'))) return null;
+          if (pid === 21 && scenario === 'detached replacement in another job') return false;
+          if (pid === 21 && scenario.startsWith('replaced codex'))
+            return !environment.mock.calls.some(([id]) => id === pid);
+          if (pid === 21 && scenario.startsWith('unverified agy ID')) return false;
+          if (pid === 21 && scenario.startsWith('orphan')) {
+            if (scenario.includes('unknown membership')) return null;
+            if (
+              readProcesses.mock.calls.length === 1 &&
+              (scenario.endsWith('retry') || scenario.endsWith('recovered time'))
+            )
+              return null;
+            return false;
+          }
+          if (pid === 18 && scenario.startsWith('unreadable non-shell parent')) return false;
+          return (
+            (pid !== unrelated.pid || scenario.startsWith('new launcher')) &&
+            (pid !== node.pid || !differentJob)
+          );
+        };
         sessionService['family']('A').job = {
           add: () => false,
-          includes: (pid) => pid !== 20 || scenario !== 'different job',
+          counts: () => {
+            // The ancestry cases show only part of a stable job, so the scan needs every row.
+            if (!jobScan) return { total: 10, active: 10 };
+            const active = scenario.endsWith('second local client')
+              ? 5
+              : detachedJob || scenario.startsWith('incomplete')
+                ? 4
+                : 3;
+            if (readProcesses.mock.calls.length) {
+              if (scenario.endsWith('failed second count')) return null;
+              if (scenario.endsWith('new member')) return { total: 8, active };
+              if (scenario.endsWith('an exit')) return { total: 7, active: 2 };
+            }
+            return { total: 7, active };
+          },
+          membership,
+          includes: (pid, started) => {
+            if (pid === 20 && scenario.includes('wrapper ID reuse') && started === '20')
+              return false;
+            if (pid === 22 && readProcesses.mock.calls.length > 1) {
+              if (scenario.endsWith('Codex exiting after the snapshot')) return false;
+              if (scenario.endsWith('during the Codex check')) liveBashStart = '30';
+            }
+            if (
+              pid === 20 &&
+              (scenario.startsWith('detached wrapper exits') ||
+                scenario.includes('replaced foreign marker'))
+            )
+              return !environment.mock.calls.some(([id]) => id === pid);
+            if (pid === node.pid && scenario === 'stale Bash snapshot during the child check')
+              liveBashStart = '30';
+            if (pid === 21 && scenario.includes('wrapped Codex')) {
+              if (scenario.endsWith('outlives Bash')) liveBashStart = '30';
+              const replaced =
+                scenario.includes('replaced') &&
+                (!scenario.endsWith('after paste') || host.written.length > 0);
+              return started === (replaced ? '30' : '21');
+            }
+            if (pid === 11) return started === liveBashStart;
+            return membership(pid) === true;
+          },
           remain: () => true,
           close: vi.fn(),
         };
+        type CheckPinned = (row: windows.WindowsProcess) => void;
         let initial = true;
-        readProcesses.mockImplementation(async () => {
-          if (scenario === 'exiting agy') {
-            return [...shells, { ...row(19, 11, 'agy'), started: undefined }, node];
+        let heldDuringRetry = false;
+        const alongsideGemini = () => {
+          if (initial && scenario.includes('on retry') && !scenario.endsWith('Codex')) return [];
+          if (scenario.endsWith('a lost wrapper') || scenario.endsWith('an unresolved shell')) {
+            const wrapper = scenario.endsWith('a lost wrapper')
+              ? row(24, 1, 'node')
+              : { ...row(24, 1, 'sh'), started: undefined };
+            return [wrapper, row(25, 24, 'codex')];
+          }
+          const sibling = scenario.endsWith('Bash child');
+          const client = row(22, sibling ? 11 : 20, 'codex');
+          if (scenario.endsWith('unreadable Codex')) return [{ ...client, started: undefined }];
+          if (!initial && (sibling || scenario.endsWith('replaced Codex'))) client.started = '31';
+          return [client];
+        };
+        readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (jobScan) {
+            const own = detachedJob
+              ? [...shells, row(19, 17, 'sh'), node]
+              : [...shells, { ...node, ppid: 11 }];
+            if (scenario.endsWith('after paste') && !host.written.length) return own;
+            if (scenario.endsWith('unreadable former parent'))
+              return [...own, { ...row(17, 1, 'bash'), started: undefined }];
+            if (scenario.endsWith('second local client')) return [...own, row(22, 1, 'codex')];
+            if (scenario.endsWith('unverified descendant'))
+              return [...own, { ...row(21, 20, 'codex'), started: undefined }];
+            const parent = scenario.endsWith('Bash child') ? 11 : 18;
+            const extra = scenario.includes('shell and child')
+              ? [row(18, 1, 'sh'), row(21, 18, 'git')]
+              : [row(21, parent, scenario.endsWith('agy client') ? 'agy' : 'codex')];
+            if (!initial) return [...own, ...extra];
+            initial = false;
+            return [...own, ...extra.map((item) => ({ ...item, started: undefined }))];
+          }
+          if (scenario.endsWith('Codex marker read'))
+            return [
+              ...shells,
+              { ...node, ppid: 11 },
+              { ...row(23, 20, 'git'), started: undefined },
+              row(22, 23, 'codex'),
+              row(21, 20, 'agy'),
+            ];
+          if (undatedClient) {
+            const client = row(21, 18, scenario.includes('Claude') ? 'Claude' : 'codex');
+            if (!initial) {
+              if (readProcesses.mock.calls.length === 2) heldDuringRetry = held.has(21);
+              return [...shells, node, client];
+            }
+            initial = false;
+            if (!scenario.endsWith('without a pin')) pinned?.(client);
+            return [...shells, node, { ...client, started: undefined }];
+          }
+          if (foreignGemini) {
+            const started = !initial && scenario.includes('dated helper') ? '20' : undefined;
+            const agy = row(21, 19, 'agy');
+            if (!initial && scenario.includes('reused ID')) agy.started = '32';
+            initial = false;
+            return [
+              ...shells,
+              row(20, 11, 'codex'),
+              { ...row(19, 20, 'git'), started },
+              agy,
+              ...(scenario.includes('unmarked Claude') ? [row(22, 18, 'claude')] : []),
+            ];
+          }
+          if (
+            scenario.startsWith('undated Bash launcher') ||
+            scenario.startsWith('cyclic parent IDs')
+          ) {
+            const cycle = scenario.startsWith('cyclic');
+            const branch = cycle
+              ? [...shells, { ...row(19, 20, 'node'), started: '20' }, node]
+              : [{ ...shells[0]!, started: undefined }, shells[1]!, { ...node, ppid: 10 }];
+            return [...branch, row(21, 20, 'codex'), row(30, 11, 'node')];
+          }
+          if (missingBashMarker || childless || undatedParent) {
+            const sibling = row(30, 11, 'node');
+            const retry = readProcesses.mock.calls.length > 1;
+            if (!retry && scenario.includes('failed first scan during Stop')) return [];
+            if (retry && scenario.includes('failed retry during Stop'))
+              throw new Error('Scan failed');
+            const gemini = [];
+            if (scenario.includes('unknown Gemini') && retry === scenario.includes('on retry'))
+              gemini.push({ ...row(22, 18, 'agy'), started: undefined });
+            if (retry && scenario.includes('live Gemini on retry'))
+              gemini.push(row(31, sibling.pid, 'agy'));
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, sibling];
+            const name = scenario.includes('Node')
+              ? 'node'
+              : scenario.includes('Claude')
+                ? 'claude'
+                : 'codex';
+            const client = row(21, 20, name);
+            const branch = liveWrapper
+              ? [{ ...row(19, 18, 'node'), started: undefined }, node]
+              : [{ ...node, ppid: 18, started: undefined }];
+            if (scenario.includes('two launchers')) {
+              branch.push(row(24, 20, 'cmd'), row(25, 24, 'node'));
+              client.ppid = 25;
+              client.started = '26';
+            }
+            return [
+              ...shells,
+              ...(scenario.includes('sole local') || scenario.endsWith('manual Enter')
+                ? []
+                : [sibling]),
+              ...gemini,
+              ...(undatedParent ? [row(18, 1, 'other'), ...branch] : []),
+              scenario.endsWith('no client time') ? { ...client, started: undefined } : client,
+            ];
+          }
+          if (reusedParent) {
+            const sibling = row(30, 11, 'node');
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, sibling];
+            let started = scenario.includes('no client time')
+              ? undefined
+              : scenario.endsWith('older than Bash')
+                ? '9'
+                : '21';
+            if (scenario.includes('replaced sole') && !initial) started = '23';
+            initial = false;
+            return [
+              ...shells,
+              ...(scenario.includes('sole local') ? [] : [sibling]),
+              { ...node, started: '25' },
+              { ...row(21, 20, 'codex'), started },
+            ];
+          }
+          if (scenario.includes('bystander')) {
+            const client = row(21, 20, 'codex');
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, client];
+            const wrapper = scenario.endsWith('no wrapper time')
+              ? { ...node, started: undefined }
+              : node;
+            const started = scenario.includes('undated')
+              ? undefined
+              : scenario.includes('same-age')
+                ? node.started
+                : olderChild.started;
+            const bystander = { ...olderChild, started };
+            const rows = [...shells, client, ...(initial ? [wrapper] : [])];
+            if (initial || !scenario.endsWith('vanishes')) rows.push(bystander);
+            initial = false;
+            return rows;
+          }
+          if (scenario.includes('wrapper ID reuse')) {
+            const client = row(21, 20, 'codex');
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, client];
+            if (initial) {
+              initial = false;
+              const started = scenario.endsWith('unknown original time') ? undefined : '20';
+              return [...shells, { ...node, started }, client];
+            }
+            const started = scenario.endsWith('unknown replacement time')
+              ? undefined
+              : scenario.endsWith('unchanged time')
+                ? '20'
+                : '30';
+            const replacement = { ...node, started };
+            wrapperReused = true;
+            if (scenario.endsWith('replaced client')) client.started = '25';
+            const children = scenario.endsWith('foreign child') ? [row(31, 20, 'other')] : [];
+            return [...shells, replacement, client, ...children];
+          }
+          if (
+            scenario.includes('first of two clients exits') ||
+            scenario.endsWith('two live clients')
+          )
+            return [...shells, { ...node, ppid: 11 }, row(21, 20, 'agy'), row(22, 20, 'agy')];
+          if (scenario === 'Gemini replay without a Bash child')
+            return [...shells, row(21, 10, 'agy')];
+          if (scenario === 'Gemini replay outside the foreground Codex job')
+            return [...shells, row(21, 10, 'agy'), row(22, 11, 'codex')];
+          if (
+            scenario.startsWith('Gemini replay') &&
+            /Codex|Bash child|lost wrapper|unresolved shell/.test(scenario)
+          ) {
+            const started = initial && scenario.includes('on retry') ? undefined : '20';
+            const rows = [
+              ...shells,
+              { ...node, ppid: 11, started },
+              row(21, 20, 'agy'),
+              ...alongsideGemini(),
+            ];
+            initial = false;
+            return rows;
+          }
+          if (scenario.includes('during profile check')) {
+            const wrapper = { ...node, ppid: 11 };
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, wrapper];
+            return [...shells, wrapper, row(21, 20, 'codex')];
+          }
+          if (scenario.startsWith('Gemini') && scenario.includes('on retry')) {
+            const wrapper = { ...node, ppid: 11, started: initial ? undefined : '20' };
+            const client = row(!initial && scenario.endsWith('new PID') ? 22 : 21, 20, 'agy');
+            if (!initial && (scenario.endsWith('reused PID') || scenario.endsWith('during Stop')))
+              client.started = '31';
+            const extra =
+              (initial && scenario.endsWith('only one survivor')) ||
+              (!initial && scenario.endsWith('an extra client'));
+            const missing = initial && scenario.endsWith('pinned identity');
+            if (missing && scenario.endsWith('with a pinned identity')) pinned?.(client);
+            initial = false;
+            return [
+              ...shells,
+              wrapper,
+              missing ? { ...client, started: undefined } : client,
+              ...(extra ? [row(23, 20, 'agy')] : []),
+            ];
+          }
+          if (
+            scenario.startsWith('Gemini replay') ||
+            scenario.startsWith('unverified probe') ||
+            scenario.startsWith('probe exits')
+          ) {
+            const wrapper = { ...node, ppid: 11 };
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, wrapper];
+            if (!initial && scenario.endsWith('after Bash exit')) liveBashStart = '30';
+            if (!initial && scenario.endsWith('loses membership on second snapshot')) {
+              if (exited && scenario.includes('of Enter')) return [...shells, wrapper];
+              exited = true;
+            }
+            const client = row(21, 20, 'agy');
+            const missing = initial && scenario.includes('on retry during Stop');
+            initial = false;
+            return [...shells, wrapper, missing ? { ...client, started: undefined } : client];
+          }
+          if (
+            scenario.startsWith('detached wrapper exits') ||
+            scenario.startsWith('detached Node') ||
+            scenario.startsWith('wrapper lost before lookup')
+          ) {
+            const sibling = row(30, 11, 'node');
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, sibling];
+            const client = row(21, 20, 'codex');
+            if (unreadableChild) {
+              if (scenario.endsWith('Claude')) client.name = 'Claude';
+              if (scenario.endsWith('system child')) client.name = 'svchost';
+            }
+            if (scenario.endsWith('an unreadable helper') && scenario.startsWith('detached Node')) {
+              return [
+                ...shells,
+                sibling,
+                { ...node, started: undefined },
+                { ...row(23, 20, 'git'), started: undefined },
+                row(25, 23, 'codex'),
+              ];
+            }
+            if (scenario.endsWith('with older Codex')) client.started = '19';
+            if (scenario.endsWith('another lost wrapper')) {
+              const parents = initial ? [row(18, 1, 'sh'), { ...node, ppid: 18 }] : [];
+              initial = false;
+              return [...shells, sibling, ...parents, client];
+            }
+            if (scenario.endsWith('on retry')) {
+              const parent = { ...row(19, 1, 'sh'), started: undefined };
+              const rows = [...shells, sibling, ...(initial ? [parent] : []), node, client];
+              initial = false;
+              return rows;
+            }
+            if (!initial && scenario.endsWith('is replaced')) client.started = '31';
+            const missing =
+              scenario.includes('missing child time') || unreadableChild || lostMarker;
+            const wrapper = scenario.startsWith('detached Node without time')
+              ? { ...node, started: undefined }
+              : node;
+            const rows = [
+              ...shells,
+              ...(initial || scenario.endsWith('stable foreign marker') ? [wrapper] : []),
+              missing ? { ...client, started: undefined } : client,
+            ];
+            initial = false;
+            if (
+              !scenario.endsWith('only Codex left') &&
+              !scenario.endsWith('is replaced') &&
+              !scenario.endsWith('with older Codex')
+            )
+              rows.push(sibling);
+            return rows;
+          }
+          if (scenario === 'buffered paste with no child') return shells;
+          if (scenario === 'buffered paste with only an older child') return [...shells, unrelated];
+          if (scenario.startsWith('manual shell key')) {
+            if (scenario.endsWith('replaced shell')) liveBashStart = '30';
+            return shells;
+          }
+          if (scenario.startsWith('detached replacement')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const client = { ...row(21, 18, 'agy'), started: initial ? undefined : '30' };
+            if (initial && scenario.endsWith('failed pin')) pinned?.(client);
+            initial = false;
+            return [...shells, node, client];
+          }
+          if (scenario.includes('wrapped Codex')) {
+            const clients = scenario.endsWith('intermediate process')
+              ? [row(21, 20, 'node'), row(22, 21, 'codex')]
+              : [row(21, 20, 'codex')];
+            if (host.written.length && scenario.includes('with a second client'))
+              clients.push(row(22, 20, 'codex'));
+            if (host.written.length && scenario.includes('with a new helper'))
+              clients.push(row(22, 20, 'rg'));
+            if (scenario.startsWith('buffered')) clients.push(row(23, 11, 'node'));
+            return [...shells, { ...node, ppid: 11 }, ...clients];
+          }
+          if (scenario.includes('stale Bash snapshot')) {
+            if (
+              !scenario.endsWith('child check') &&
+              (!scenario.endsWith('after paste') || host.written.length)
+            )
+              liveBashStart = '30';
+            return [...shells, { ...node, ppid: 11 }];
+          }
+          if (scenario.startsWith('reused Bash')) {
+            const replacement = { ...shells[1]!, started: '30' };
+            const agent = row(21, scenario.includes('on retry') ? 18 : 11, 'agy');
+            if (scenario.includes('on retry') && initial) {
+              initial = false;
+              return [...shells, { ...agent, started: undefined }];
+            }
+            if (scenario.endsWith('paste')) {
+              const original = scenario.endsWith('after paste') && !host.written.length;
+              return [shells[0]!, original ? shells[1]! : replacement, row(31, 11, 'node')];
+            }
+            return [shells[0]!, replacement, agent];
+          }
+          if (scenario === 'pre-shell client below an unreadable helper')
+            return [
+              ...shells,
+              node,
+              { ...row(18, 10, 'git'), started: undefined },
+              { ...row(21, 18, 'agy'), started: '10' },
+            ];
+          if (scenario.includes('Gemini clients')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const started = !initial && scenario.startsWith('mixed') ? '21' : undefined;
+            initial = false;
+            return [
+              ...shells,
+              node,
+              { ...row(21, 20, 'agy'), started },
+              { ...row(22, 20, 'agy'), started: undefined },
+            ];
+          }
+          if (scenario.startsWith('stale launcher')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const started = scenario.endsWith('older than Bash') ? '10' : '21';
+            return [...shells, node, row(22, 20, 'launcher'), { ...row(21, 22, 'agy'), started }];
+          }
+          if (scenario.includes('codex below')) {
+            const git = { ...row(22, 20, 'git'), started: undefined };
+            const helpers = scenario.includes('two')
+              ? [
+                  git,
+                  {
+                    ...row(23, 22, 'rg'),
+                    started: scenario.includes('two unreadable') ? undefined : '21',
+                  },
+                ]
+              : [git];
+            const started = scenario.startsWith('older')
+              ? '19'
+              : scenario.startsWith('same-age')
+                ? '20'
+                : '21';
+            return [
+              ...shells,
+              node,
+              ...(scenario.startsWith('buffered') ? [row(24, 11, 'node')] : []),
+              ...helpers,
+              { ...row(21, helpers.at(-1)!.pid, 'codex'), started },
+            ];
+          }
+          if (scenario.startsWith('unverified agy ID')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const agy = row(21, 20, 'agy');
+            if (!initial)
+              return [
+                ...shells,
+                node,
+                scenario.endsWith('Gemini client') ? agy : row(21, 1, 'other'),
+              ];
+            initial = false;
+            return [...shells, node, { ...agy, started: undefined }];
+          }
+          if (scenario.startsWith('detached clients')) {
+            const client = { ...row(23, 18, 'agy'), started: initial ? undefined : '23' };
+            if (initial) pinned?.(client);
+            initial = false;
+            return [...shells, node, other, client];
+          }
+          if (scenario.startsWith('unreadable non-shell parent')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            if (scenario.includes('with stale Bash') && !initial) liveBashStart = '30';
+            const started = !initial && scenario.endsWith('Gemini') ? '30' : undefined;
+            initial = false;
+            return [...shells, node, { ...row(18, 1, 'other'), started }, row(21, 18, 'agy')];
+          }
+          if (scenario.startsWith('orphan')) {
+            const started = !initial && scenario.endsWith('recovered time') ? '21' : undefined;
+            const agy = { ...row(21, 18, 'agy'), started };
+            if (!started && scenario !== 'orphan without a pinned identity') pinned?.(agy);
+            initial = false;
+            return [...shells, node, agy];
+          }
+          if (scenario.startsWith('wrapped client time')) {
+            const readable =
+              scenario === 'wrapped client time appears after paste'
+                ? host.written.length > 0
+                : scenario === 'wrapped client time disappears after paste' && !host.written.length;
+            return [
+              ...shells,
+              node,
+              { ...row(21, 20, 'codex'), started: readable ? '21' : undefined },
+            ];
+          }
+          if (scenario === 'buffered paste with an unreadable foreground member')
+            return [...shells, node, other, { ...row(22, 20, 'codex'), started: undefined }];
+          if (scenario.startsWith('detached client time')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            if (readProcesses.mock.calls.length === 2) heldDuringRetry = held.has(21);
+            const started = !initial && scenario.includes('resolves') ? '21' : undefined;
+            const client = { ...row(21, 18, 'agy'), started };
+            if (!started) pinned?.(client);
+            initial = false;
+            return [...shells, node, client];
+          }
+          if (scenario === 'reused shell with an unmarked survivor') {
+            const rows = [...shells, node, row(21, 18, 'agy')];
+            if (!initial) return rows;
+            initial = false;
+            return [...rows, { ...row(18, 11, 'sh'), started: undefined }];
+          }
+          if (scenario.startsWith('missing agy time')) {
+            const started = initial || scenario.endsWith('unreadable') ? undefined : '20';
+            initial = false;
+            return [...shells, { ...row(19, 11, 'agy'), started }, node];
+          }
+          if (scenario.startsWith('shell exit')) {
+            const sh = { ...row(18, 11, 'sh'), started: undefined };
+            if (scenario === 'shell exit in a different client path') {
+              const parent = { ...row(19, 11, 'launcher'), started: initial ? undefined : '30' };
+              const rows = [...shells, parent, row(20, 19, 'agy'), row(21, 18, 'agy')];
+              if (initial) rows.push(sh);
+              initial = false;
+              return rows;
+            }
+            const newer = scenario === 'shell exit with a newer terminal';
+            const agent = { ...row(20, 19, 'agy'), started: newer ? '9' : '20' };
+            const replaced = scenario === 'shell exit with a replaced ancestor';
+            const parent = {
+              ...row(19, 17, 'launcher'),
+              started: initial ? undefined : replaced ? '19' : '30',
+            };
+            const wrapper = {
+              ...row(17, 18, 'node'),
+              started: !initial && replaced ? '18' : '17',
+            };
+            const rows = [...shells, wrapper, parent, agent];
+            if (initial) rows.push(sh);
+            initial = false;
+            return rows;
+          }
+          if (scenario.startsWith('new launcher')) {
+            const replaceChild = !initial && scenario.includes('under the wrapper');
+            const client = { ...row(replaceChild ? 25 : 24, 20, 'codex'), started: '20' };
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return scenario.includes('new Codex') ? [...shells, node] : [...shells, node, client];
+            if (!initial && scenario === 'new launcher scan fails') throw new Error('Scan failed');
+            if (!initial && scenario === 'new launcher loses its child') return [...shells, node];
+            const exited = scenario === 'new launcher exits before verification';
+            if (!initial && exited) return [...shells, node, row(23, 22, 'agy')];
+            const gemini = exited || scenario === 'new launcher belongs to Gemini';
+            const replaced = !initial && scenario === 'new launcher with a replaced client';
+            const known = !initial && !scenario.includes('stays unreadable');
+            const attachOther =
+              !initial && scenario === 'new launcher with a different attached client';
+            initial = false;
+            const launcher = {
+              ...row(22, client.pid, 'launcher'),
+              started: known ? '22' : undefined,
+            };
+            const agy = gemini ? row(23, 22, 'agy') : { ...row(9, 22, 'agy'), started: '21' };
+            const wrapper = replaced ? { ...node, started: '21' } : node;
+            if (scenario.includes('marked wrapper')) {
+              const parent = { ...row(23, 22, 'node'), started: '21' };
+              const started = known && scenario.includes('replaced survivor') ? '25' : '21';
+              return [...shells, wrapper, client, launcher, parent, { ...agy, ppid: 23, started }];
+            }
+            const rows = [...shells, wrapper, client, launcher, agy];
+            if (attachOther) rows.push(other);
+            return rows;
           }
           if (scenario.startsWith('exiting parent') || scenario === 'unreadable parent') {
             const live = [...shells, row(19, 18, 'sh'), node];
@@ -636,28 +1666,321 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             return [...shells, row(19, 18, 'sh'), node, other];
           if (scenario === 'parent PID reused')
             return [...shells, { ...row(19, 1, 'other'), started: '30' }, node];
+          if (scenario === 'interactive shell PID reused') return [...shells, unrelated, node];
+          if (scenario === 'agy older than the shell')
+            return [...shells, { ...unrelated, name: 'agy' }, node];
+          if (scenario === 'only a process older than the shell') return [...shells, unrelated];
+          if (scenario === 'second process started with the shell')
+            return [...shells, { ...unrelated, started: '11' }, node];
+          if (scenario === 'second process with unknown start time')
+            return [...shells, { ...unrelated, started: undefined }, node];
+          if (scenario === 'older process and an unreadable client')
+            return [...shells, unrelated, { ...node, ppid: 11, started: undefined }];
+          if (scenario === 'older process and a client outside the job')
+            return [...shells, unrelated, { ...node, ppid: 11 }];
+          if (scenario === 'sleep older than the client')
+            return [...shells, node, { ...olderChild, name: 'sleep' }];
+          if (scenario === 'older descendant exits after paste' && !host.written.length)
+            return [...shells, node, olderChild];
+          if (scenario === 'sleep started with the client')
+            return [...shells, node, { ...row(21, 20, 'sleep'), started: node.started }];
+          if (scenario === 'sleep with unknown start time')
+            return [...shells, node, { ...row(21, 20, 'sleep'), started: undefined }];
           if (scenario === 'reused PID' && host.written.length)
             return [...shells, { ...node, started: '99' }];
           if (scenario === 'replacement' && host.written.length) return [...shells, other];
           return scenario === 'two clients' ? [...shells, node, other] : [...shells, node];
         });
         Object.defineProperty(process, 'platform', { value: 'win32' });
-        const delivered =
-          scenario === 'saved prompt'
-            ? await sessionService.sendPrompt('A', 'Feedback', true)
-            : await sessionService.deliverToAgent('A', 'Feedback', {
-                label: { from: 'sessionhub', purpose: 'test' },
-              });
+        if (scenario.startsWith('Gemini replay')) {
+          sessionService.ownerTypes('term-A', scenario.includes('of Enter') ? '\r' : 'Feedback\r');
+          await sessionService['waitForGeminiScans']('A');
+          expect(host.written.map(([, data]) => data)).toEqual(keys);
+          if (scenario.includes('first of two clients exits') || scenario.includes('agy exits'))
+            expect(exited).toBe(true);
+          if (
+            scenario.endsWith('loses membership on second snapshot') ||
+            scenario.includes('on retry')
+          )
+            expect(readProcesses.mock.calls.length).toBeGreaterThan(2);
+          return;
+        }
+        if (scenario.endsWith('during Stop')) {
+          const confirmed =
+            scenario.includes('live Gemini on retry') ||
+            scenario === 'Gemini replacement on retry during Stop' ||
+            scenario === 'mixed Gemini clients during Stop' ||
+            scenario === 'unreadable non-shell parent during Stop';
+          expect(await sessionService['detectWrappedGemini'](['A'])).toBe(
+            confirmed ||
+              (foreignGemini && !scenario.includes('reused ID')) ||
+              scenario.includes('outside the job') ||
+              (childless && scenario.endsWith('no marker during Stop')),
+          );
+          expect(store.value('gemini-conversation:A')).toBe(confirmed ? 'active' : null);
+          if (scenario.includes('first of two clients exits')) expect(exited).toBe(true);
+          else if (!scenario.startsWith('probe exits'))
+            expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
+          return;
+        }
+        if (scenario.startsWith('manual shell key') || scenario.endsWith('manual Enter')) {
+          sessionService.ownerTypes('term-A', '\r');
+          if (scenario.includes('followed')) await sessionService['waitForGeminiScans']('A');
+          if (scenario.endsWith('paste')) sessionService.ownerTypes('term-A', 'Feedback\r');
+          await sessionService['waitForGeminiScans']('A');
+          expect(host.written.map(([, data]) => data)).toEqual(keys);
+          if (childless) expect(readProcesses.mock.calls.length).toBeGreaterThan(2);
+          return;
+        }
+        if (scenario.startsWith('buffered paste')) {
+          sessionService.ownerTypes('term-A', 'Feedback\r');
+          await sessionService['waitForGeminiScans']('A');
+          expect(host.written).toEqual([]);
+          if (scenario.includes('during profile check')) expect(exited).toBe(true);
+          return;
+        }
+        const delivered = scenario.endsWith('saved prompt')
+          ? await sessionService.sendPrompt('A', 'Feedback', true)
+          : await sessionService.deliverToAgent('A', 'Feedback', {
+              label: { from: 'sessionhub', purpose: 'test' },
+            });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
-        if (scenario.endsWith('agy')) expect(store.value('gemini-conversation:A')).toBe('active');
+        if (foreignGemini || jobScan) expect(store.value('gemini-conversation:A')).toBeNull();
+        if (
+          (reusedParent || childless || undatedParent || missingBashMarker) &&
+          scenario.endsWith('on retry') &&
+          delivered
+        )
+          expect(readProcesses).toHaveBeenCalledTimes(3);
+        if (
+          missingBashMarker ||
+          childless ||
+          (undatedParent &&
+            (scenario.includes('unmarked') ||
+              scenario.endsWith('membership') ||
+              scenario.endsWith('no client time'))) ||
+          scenario.startsWith('wrapper ID reuse') ||
+          (reusedParent &&
+            !scenario.endsWith('foreign client') &&
+            !scenario.endsWith('older than Bash'))
+        )
+          expect(readProcesses.mock.calls.length).toBeGreaterThan(
+            scenario.endsWith('after paste') ? 2 : 1,
+          );
+        if (scenario.includes('during profile check')) expect(command).toHaveBeenCalledWith(21);
+        if (
+          scenario.startsWith('wrapper lost before lookup') ||
+          scenario.startsWith('detached Node')
+        ) {
+          const independent =
+            scenario.endsWith('system child') ||
+            scenario.endsWith('stable foreign marker') ||
+            scenario.endsWith('with foreign Codex') ||
+            scenario.endsWith('outside the job') ||
+            scenario.endsWith('with older Codex');
+          if (independent) expect(readProcesses).toHaveBeenCalledTimes(2);
+          else
+            expect(readProcesses.mock.calls.length).toBeGreaterThan(
+              scenario.endsWith('after paste') ? 2 : 1,
+            );
+        }
+        if (
+          scenario === 'detached client time resolves elsewhere' ||
+          (undatedClient && delivered)
+        ) {
+          expect(pin).toHaveBeenCalledWith(21);
+          expect(heldDuringRetry).toBe(true);
+          expect(held.size).toBe(0);
+        }
+        if (
+          scenario.startsWith('detached wrapper exits') ||
+          scenario.startsWith('unverified probe') ||
+          scenario.startsWith('new launcher') ||
+          scenario.startsWith('unverified agy ID') ||
+          scenario.startsWith('stale launcher with an unmarked') ||
+          scenario === 'unreadable non-shell parent resolves to Gemini' ||
+          scenario.startsWith('missing agy time') ||
+          scenario.startsWith('detached client time')
+        )
+          expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
+        if (
+          scenario === 'exiting parent with unmarked agy' ||
+          scenario === 'reused shell with an unmarked survivor'
+        )
+          expect(store.value('gemini-conversation:A')).toBeNull();
+        else if (
+          scenario.endsWith('agy') ||
+          scenario.endsWith('Gemini') ||
+          scenario.startsWith('mixed Gemini')
+        )
+          expect(store.value('gemini-conversation:A')).toBe('active');
+        else if (
+          scenario.startsWith('reused Bash') ||
+          scenario.startsWith('unverified probe') ||
+          scenario.startsWith('pre-shell') ||
+          scenario === 'agy older than the shell' ||
+          scenario.startsWith('stale launcher') ||
+          scenario.startsWith('unverified agy ID') ||
+          scenario.startsWith('orphan') ||
+          scenario.startsWith('unreadable non-shell parent') ||
+          scenario.startsWith('new launcher') ||
+          scenario.startsWith('shell exit') ||
+          scenario.startsWith('detached client time') ||
+          scenario.startsWith('missing agy time')
+        )
+          expect(store.value('gemini-conversation:A')).toBeNull();
       } finally {
         Object.defineProperty(process, 'platform', { value: platform });
+        command.mockRestore();
+        pin.mockRestore();
         environment.mockRestore();
         rmSync(dir, { recursive: true, force: true });
       }
     },
   );
+
+  it.each([
+    ['client joins during the paste scan', []],
+    ['client joins during the Enter scan', ['Feedback']],
+    ['member replaced during the Enter scan', ['Feedback']],
+    ['client joins during the marker read', ['Feedback']],
+    ['client joins in beforeSubmit', ['Feedback']],
+    ['initial count unavailable before Enter', ['Feedback']],
+    ['final count unavailable before Enter', ['Feedback']],
+    ['member exits during the saved prompt Enter scan', ['Feedback']],
+    ['client joins during buffered replay', []],
+    ['helper starts before the Enter scan', ['Feedback', '\r']],
+    ['transient child in a rejected scan', ['Feedback', '\r']],
+    ['transient replacement in a rejected scan', ['Feedback', '\r']],
+    ['client joins while staging a comment', ['Feedback']],
+  ] as const)('checks Windows job counts through the write (%s)', async (scenario, keys) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store, threads } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    runWrapper('A', 'node');
+    const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+    const stateFile = join(dir, 'terminal.state');
+    let counts: { total: number; active: number } | null = { total: 3, active: 3 };
+    const joined = { total: 4, active: 4 };
+    const platform = process.platform;
+    const command = vi.spyOn(windows, 'windowsProcessCommand').mockReturnValue(null);
+    const environment = vi.spyOn(windows, 'windowsProcessEnvironment').mockImplementation(() => {
+      if (host.written.length && scenario === 'client joins during the marker read')
+        counts = joined;
+      return ['SESSIONHUB_TERMINAL=a'];
+    });
+    try {
+      writeFileSync(stateFile, 'agent');
+      Object.assign(sessionService.launchOf('A')!, { stateFile });
+      vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+      vi.spyOn(host, 'interactivePid').mockReturnValue(11);
+      sessionService['family']('A').job = {
+        add: () => false,
+        counts: () => {
+          if (host.written.length && readProcesses.mock.calls.length === 1) {
+            if (scenario === 'initial count unavailable before Enter') return null;
+            if (scenario === 'helper starts before the Enter scan') counts = joined;
+          }
+          return counts;
+        },
+        membership: () => true,
+        includes: () => true,
+        remain: () => true,
+        close: vi.fn(),
+      };
+      readProcesses.mockImplementation(async () => {
+        const row = (pid: number, ppid: number, name: string) => ({
+          pid,
+          ppid,
+          name,
+          started: String(pid),
+          pgid: 0,
+          tpgid: 0,
+        });
+        const rows = [row(10, 1, 'bash'), row(11, 10, 'bash'), row(20, 11, 'node')];
+        if (scenario.startsWith('transient') && readProcesses.mock.calls.length === 2) {
+          if (scenario.includes('replacement')) rows.pop();
+          rows.push(row(21, scenario.includes('replacement') ? 11 : 20, 'codex'));
+          counts = { total: 5, active: 3 };
+        }
+        if (!host.written.length) {
+          if (scenario === 'client joins during the paste scan') counts = joined;
+          if (
+            scenario === 'client joins during buffered replay' &&
+            readProcesses.mock.calls.length === 2
+          )
+            counts = joined;
+        } else {
+          if (scenario === 'client joins during the Enter scan') counts = joined;
+          if (scenario === 'member replaced during the Enter scan')
+            counts = { total: 4, active: 3 };
+          if (scenario === 'final count unavailable before Enter') counts = null;
+          if (scenario === 'member exits during the saved prompt Enter scan')
+            counts = { total: 3, active: 2 };
+          if (scenario === 'helper starts before the Enter scan') rows.push(row(21, 20, 'rg'));
+        }
+        return rows;
+      });
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      if (scenario.startsWith('transient')) {
+        await sessionService.refreshAutoFixTargets(['A']);
+        counts = joined;
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(sessionService.canAutoFix('A')).toBe(false);
+        expect(await sessionService.sendPrompt('A', 'Feedback', true)).toBe(true);
+        expect(host.written.map(([, data]) => data)).toEqual(keys);
+        return;
+      }
+      if (scenario === 'client joins while staging a comment') {
+        const save = store.setPendingComment.bind(store);
+        const staged = vi
+          .spyOn(store, 'setPendingComment')
+          .mockImplementationOnce((id, pending) => {
+            save(id, pending);
+            counts = joined;
+          });
+        const request = threads.create({
+          sessionId: 'A',
+          root: '/r',
+          path: 'a.go',
+          fromLine: 1,
+          toLine: 1,
+          body: 'Feedback',
+        });
+        await expect(request).rejects.toThrow('The agent could not receive this comment.');
+        expect(staged).toHaveBeenCalledWith(expect.any(Number), null);
+        expect(store.threadsOf('A')).toEqual([]);
+        expect(host.written).toEqual([['term-A', expect.stringContaining('Feedback')]]);
+        expect(sessionService.takesMessage('A', 'feedback')).toBe(false);
+        return;
+      }
+      if (scenario === 'client joins during buffered replay') {
+        sessionService.ownerTypes('term-A', 'Feedback\r');
+        await sessionService['waitForGeminiScans']('A');
+        expect(readProcesses).toHaveBeenCalledTimes(2);
+        expect(host.written).toEqual([]);
+        return;
+      }
+      const delivered = scenario.includes('saved prompt')
+        ? await sessionService.sendPrompt('A', 'Feedback', true)
+        : await sessionService.deliverToAgent('A', 'Feedback', {
+            label: { from: 'sessionhub', purpose: 'test' },
+            beforeSubmit: () => {
+              if (scenario === 'client joins in beforeSubmit') counts = joined;
+            },
+          });
+      expect(host.written.map(([, data]) => data)).toEqual(keys);
+      expect(delivered).toBe(keys.length === 2);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      command.mockRestore();
+      environment.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('does not send Enter when Git Bash starts another job after the draft', async () => {
     const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
@@ -2879,6 +4202,28 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       expect(host.written.map(([, data]) => data)).toEqual(['draft', '\r']);
     },
   );
+
+  it('keeps a staged comment when the terminal throws after writing Enter', async () => {
+    const { threads, reopen, store, host } = setup([{ id: 'A' }], []);
+    reopen('A');
+    const write = host.write.bind(host);
+    vi.spyOn(host, 'write').mockImplementation((id, data) => {
+      write(id, data);
+      if (data === '\r') throw new Error('lost acknowledgment');
+    });
+    const request = threads.create({
+      sessionId: 'A',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+      body: 'Feedback',
+    });
+    await expect(request).rejects.toThrow('Could not confirm delivery');
+    expect(host.written.at(-1)).toEqual(['term-A', '\r']);
+    const [thread] = store.threadsOf('A');
+    expect(store.pendingComment(thread!.id)).toMatchObject({ local: 'Feedback' });
+  });
 
   it('keeps the private reply reference when inbox delivery is uncertain', async () => {
     const { threads, copyOf, reopen, store, sessionService, host } = withItem([{ id: 'A' }], ['A']);
