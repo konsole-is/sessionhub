@@ -96,7 +96,7 @@ Two issues about the built part are open. Each one is done at the point where it
 
 State: Built for one machine. Members and devices are not started.
 
-The daemon stores each project in its SQLite database as an ordered log of events (`project_events`). One rule function tests each request before the daemon appends its events. The other project tables are built from the log: the plan steps, the design with its sections, decisions and files, the discussions, the pending changes, the repositories and the sessions of the project.
+The daemon stores each project in its SQLite database as an ordered log of events (`project_events`). One rule function tests each request before the daemon appends its events. The other project tables are built from the log: the plan steps, the design with its sections, decisions and files, the discussions, the repositories and the sessions of the project. One table is not built from the log: a plan change that waits for the owner. The daemon stores it apart, and it stays when the daemon builds the other tables again.
 
 The event kinds today are: project made, session joined, session left, repository added, plan changed, step reported, design changed, discussion changed and file shared.
 
@@ -111,7 +111,7 @@ State: Built.
 A session joins a project in three ways:
 
 - The New session dialog has a Project field. A new session starts in the active project.
-- A child session that `spawn_session` starts joins the project of its parent. A sibling with `placement: "root"` starts outside the project.
+- A child session that `spawn_session` starts joins the project of its parent. A session that `spawn_independent_session` starts is outside the project.
 - An existing session joins through "Add to project".
 
 A project starts empty, or from an existing session. In the second case the phases of that session become steps that it holds.
@@ -169,7 +169,7 @@ When the owner accepts a decision, the daemon finds the sessions that hold affec
 
 > Decision 017 affects step 07. Call `read_change({change_id: "42"})` before continuing.
 
-`read_change` returns the accepted decision and the exact edits that matter to that session, and nothing else. A proposal or a rejection sends no note.
+`read_change` returns only that change for that session: the id of the decision, the exact edits that matter to the session, and the ids of later changes that supersede it. For the whole decision, the agent calls `read_decision`. A proposal or a rejection sends no note.
 
 The note goes out once, through the first channel that takes it: the hook after a tool call, the next sessionhub tool result, or the terminal after the turn ends. It never arrives while a question or a permission prompt is open. A session gets at most one note per minute.
 
@@ -274,11 +274,11 @@ A click on a pull request under a step of the Overview opens it in this tab.
 
 State: Not started. The Activity panel of the project page is built.
 
-The Story grows out of the Activity panel in the side panel of the project page. That panel lists shared files, design revisions, proposals, comments and outcomes today. It has no plan, session or Git events, no filter and no search.
+The Story grows out of the Activity panel in the side panel of the project page. That panel lists shared files, design revisions, proposals, comments and outcomes today. It shows no plan, session or Git events, and it has no filter and no search.
 
 The work has two parts, in this order:
 
-1. **Events.** The log records what the Story needs and does not hold today. A plan change keeps its reason. A session that joins, leaves, stops or finishes is an event. A pull request or an issue that a project session opens, merges or closes is an event.
+1. **Events.** The log already holds a plan change with its reason, a session that joins and a session that leaves. The Story reads these. The log gets the events that it does not hold today: a session that stops or finishes, and a pull request or an issue that a project session opens, merges or closes.
 2. **Reading.** The Activity panel shows every event, newest first, in groups by day. It gets the filter chips and the pages of the Activity panel of a session. The kinds are Project, Plan, Decision, Git and Session.
 
 `read_story` lets an agent search the events by words, kind, repository, time span or subject. So the owner asks their own agent "why did we drop the zip export?", and the agent answers from the events and cites them.
@@ -287,7 +287,7 @@ The Story gets a mockup at the start of its work, after the list of events is fi
 
 ### Views that wait for sharing
 
-State: Not started. Their first mockups are removed.
+State: Not started. The first mockups of the announcements and of the Sessions page are removed. The walkthrough in Storybook still shows a read-only session of another person.
 
 One person does not need these views, so they move to phase 2:
 
@@ -354,7 +354,7 @@ The owner made these decisions on 2026-12-30. The sections above follow them.
 - **No second notification panel.** sessionhub already has a bell. A project adds its alerts to it.
 - **The Git tab groups by phase.** The earliest phase is at the top, and the steps of the plan show under each phase.
 - **Announcements and the Sessions page wait.** They move to sharing between machines.
-- **The Story needs events first.** The log gets its own plan, session and Git events before the Story is built. Its mockup comes at that point.
+- **The Story needs events first.** The log gets the session and Git events that it does not hold today before the Story is built. Its mockup comes at that point.
 - **Project pages follow session pages.** The side panel starts in the row of the page tabs, and the lists open on the pull requests.
 - **The open issues come at their time.** #382 and #442 are done at the point where each one matters. #611, a project update that Gemini received twice, closed with #615.
 - **A new implementation plan.** It is written from this design. The plan of phase 1a is history.
