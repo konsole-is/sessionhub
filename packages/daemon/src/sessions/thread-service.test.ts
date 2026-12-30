@@ -492,18 +492,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
   });
 
   it.each([
-    ['a client', '/opt/tools/agy', true],
-    ['another program', '/opt/tools/agy-status', false],
+    ['a status check', true, 'a client', '/opt/tools/agy', true],
+    ['a status check', true, 'another program', '/opt/tools/agy-status', false],
+    ['an unreadable program', undefined, 'a client', '/opt/tools/agy', true],
+    ['an unreadable program', undefined, 'another program', '/opt/tools/agy-status', false],
   ])(
-    'observes the foreground again when a status check becomes %s in the same process',
-    async (_next, program, client) => {
+    'observes the foreground again when %s (%s) becomes %s in the same process',
+    async (_first, check, _next, program, client) => {
       const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
       reopen('A');
       runWrapper('A', 'wrapper');
       const args = vi
         .spyOn(geminiProcess, 'isGeminiCheck')
         .mockReturnValue(false)
-        .mockReturnValueOnce(true);
+        .mockReturnValueOnce(check);
       vi.spyOn(host, 'foreground').mockReturnValue(program).mockReturnValueOnce('/opt/tools/agy');
       await sessionService.refreshAgents();
       args.mockRestore();

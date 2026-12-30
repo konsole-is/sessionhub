@@ -3789,7 +3789,8 @@ export class SessionService {
         const current = this.host.foregroundGroup(id, true);
         const checks = !!current && isGeminiCheck(current);
         // The name can belong to another program than the arguments.
-        if (current !== group || (check && checks === false)) return this.observeForeground(id);
+        if (current !== group || (check !== false && checks === false))
+          return this.observeForeground(id);
         if (checks) break;
         // The arguments are unreadable for a moment while a program starts or ends.
         if (checks === false || attempt === AGY_READ_ATTEMPTS) {
