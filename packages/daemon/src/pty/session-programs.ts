@@ -177,27 +177,34 @@ export class ProcessFamily {
       if (row.pid === launcher || row.pid === interactive) continue;
       const member = row.started ? job.membership(row.pid, row.started) : null;
       if (member === false) continue;
-      // The system list includes inaccessible branches. A readable environment warrants a retry.
+      // The system list includes inaccessible services as well as agents.
       if (
         unverifiedParent &&
-        (row.started || byPid.get(row.ppid)?.started || windowsProcessEnvironment(row.pid))
+        (row.started ||
+          byPid.get(row.ppid)?.started ||
+          /^(claude|codex|agy)$/i.test(row.name ?? '') ||
+          windowsProcessEnvironment(row.pid))
       ) {
         if (member === null || this.sameWindowsTerminal(shell, row) !== false)
           failedRechecks.add(row.ppid);
         continue;
       }
-      const terminal = member && terminalMarker(row.pid);
-      if (row.started && terminal) {
-        if (!job.includes(row.pid, row.started) || !job.includes(interactive, shell.started))
+      if (member && row.started) {
+        const terminal = terminalMarker(row.pid);
+        if (!job.includes(row.pid, row.started) || !job.includes(interactive, shell.started)) {
           failedRechecks.add(row.pid);
-        else if (terminal === marker) roots.add(row);
-      } else {
-        for (const child of children.get(row.pid) ?? []) {
-          if (row.started && child.started && BigInt(child.started) < BigInt(row.started)) continue;
-          pending.push({ row: child, unverifiedParent: member === null });
+          continue;
         }
-        children.delete(row.pid);
+        if (terminal) {
+          if (terminal === marker) roots.add(row);
+          continue;
+        }
       }
+      for (const child of children.get(row.pid) ?? []) {
+        if (row.started && child.started && BigInt(child.started) < BigInt(row.started)) continue;
+        pending.push({ row: child, unverifiedParent: member === null });
+      }
+      children.delete(row.pid);
     }
     return rows.map((row) => (roots.has(row) ? { ...row, ppid: interactive } : row));
   }

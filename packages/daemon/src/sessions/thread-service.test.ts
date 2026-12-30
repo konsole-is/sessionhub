@@ -736,6 +736,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['wrapper ID reuse with unknown replacement membership', []],
     ['wrapper ID reuse with unmarked replacement', []],
     ['wrapper ID reuse with unmarked replacement after paste', ['Feedback']],
+    ['detached Node without time with unreadable Codex', []],
+    ['detached Node without time with unreadable Codex after paste', ['Feedback']],
+    ['detached Node without time with unreadable Claude', []],
+    ['detached Node without time with unreadable system child', ['Feedback', '\r']],
+    ['detached wrapper exits without a marker before paste', []],
+    ['detached wrapper exits without a marker after paste', ['Feedback']],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -759,6 +765,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const held = new Set<number>();
       let exited = false;
       let wrapperReused = false;
+      const unreadableChild = scenario.startsWith('detached Node without time with unreadable ');
+      const lostMarker = scenario.startsWith('detached wrapper exits without a marker');
       let liveBashStart = '11';
       const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
         if (pid === 22 && scenario.includes('first of two clients exits')) {
@@ -791,6 +799,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 21 && unreadableChild) return null;
+          if (pid === 20 && lostMarker) return scenario.endsWith('after paste') ? [] : null;
           if (pid === 20 && wrapperReused && scenario.includes('unmarked replacement')) return [];
           if (
             pid === 20 &&
@@ -1059,6 +1069,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             if (scenario.endsWith('after paste') && !host.written.length)
               return [...shells, sibling];
             const client = row(21, 20, 'codex');
+            if (unreadableChild) {
+              if (scenario.endsWith('Claude')) client.name = 'Claude';
+              if (scenario.endsWith('system child')) client.name = 'svchost';
+            }
             if (scenario.endsWith('an unreadable helper') && scenario.startsWith('detached Node')) {
               return [
                 ...shells,
@@ -1081,7 +1095,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               return rows;
             }
             if (!initial && scenario.endsWith('is replaced')) client.started = '31';
-            const missing = scenario.includes('missing child time');
+            const missing =
+              scenario.includes('missing child time') || unreadableChild || lostMarker;
             const wrapper = scenario.startsWith('detached Node without time')
               ? { ...node, started: undefined }
               : node;
@@ -1422,6 +1437,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           scenario.startsWith('detached Node')
         ) {
           const independent =
+            scenario.endsWith('system child') ||
             scenario.endsWith('stable foreign marker') ||
             scenario.endsWith('with foreign Codex') ||
             scenario.endsWith('outside the job') ||
