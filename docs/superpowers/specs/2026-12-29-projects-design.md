@@ -130,9 +130,9 @@ The plan is a list of phases, and each phase holds steps. A step has a stable id
 - A link to a free step takes that step. A link to a step of another session is refused.
 - `propose_plan_change` changes the summary or the plan with a short reason. The changes of one call land together.
 - A change that touches only free steps or steps of the asking session lands at once.
-- A change that renames, moves, assigns or removes a step of another session stops. The owner sees what it touches and confirms or drops it. Nothing in the other session changes without its owner: a removed step leaves the phases of that session as they are.
+- A change that renames, moves, assigns or removes a step of another session stops. The owner sees what it touches and confirms or drops it. A confirmed change applies only the parts that still fit the plan. A part that names a step that is gone, or a session that left the project, is left out, and the asking session gets one line for each such part. Nothing in the other session changes without its owner: a removed step leaves the phases of that session as they are.
 
-Plan order is for reading. A move of a step changes no dependency.
+Plan order is for reading. A move of a step inside its phase changes no dependency. A move into another phase puts the step under that phase, so the step inherits the design links of the new phase.
 
 ## Design and decisions
 
