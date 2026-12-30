@@ -1977,6 +1977,31 @@ describe('TerminalView side column', () => {
       await waitFor(() => expect(screen.getByRole('link', { name: plan.title })).toHaveFocus());
     });
 
+    it('moves the focus to the newest request after a dialog closes', async () => {
+      const notes = artifact({ id: 10, title: 'Retry notes' });
+      const { client } = setupArtifacts(twoPhases, [], [plan, notes]);
+      const requests = (id: number, artifactId: number, note: string) =>
+        act(() =>
+          client.setQueryData(keys.overview('s1'), {
+            ...withPhases(twoPhases, [plan, notes])['overview.get'](),
+            artifactRequest: { ...asks(id), artifactIds: [artifactId], note },
+          }),
+        );
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(screen.getByRole('button', { name: 'My messages' }));
+      const dialog = render(
+        <Dialog label="New session" onClose={vi.fn()}>
+          <input aria-label="Folder" />
+        </Dialog>,
+      );
+      requests(1, plan.id, 'Read the plan.');
+      await screen.findByText('Read the plan.');
+      requests(2, notes.id, 'Read the notes.');
+      await screen.findByText('Read the notes.');
+      dialog.unmount();
+      await waitFor(() => expect(screen.getByRole('link', { name: notes.title })).toHaveFocus());
+    });
+
     it('moves the focus to a requested issue that the filter hid', async () => {
       const pull = artifact({
         id: 9,

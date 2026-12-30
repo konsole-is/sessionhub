@@ -509,15 +509,19 @@ export function TerminalView({
   // React sends no blur for a control that it removes, so this stays true when an answered
   // prompt takes its focused button away. It also stays true while a dialog borrows the focus.
   const sideBodyFocused = useRef(false);
-  const [focusAfterDialogs, setFocusAfterDialogs] = useState<number | null>(null);
+  const [focusAfterDialogs, setFocusAfterDialogs] = useState(false);
   useEffect(() => {
-    if (focusAfterDialogs === null || minimized || !visible) return;
+    if (!focusAfterDialogs || minimized || !visible) return;
     return afterDialogs(() => {
-      setFocusAfterDialogs(null);
-      if (document.activeElement === document.body)
-        setArtifactFocus({ id: focusAfterDialogs, nonce: Date.now() });
+      setFocusAfterDialogs(false);
+      if (
+        firstRequested !== undefined &&
+        sideShown === requestedSide &&
+        document.activeElement === document.body
+      )
+        setArtifactFocus({ id: firstRequested, nonce: Date.now() });
     });
-  }, [focusAfterDialogs, minimized, visible]);
+  }, [focusAfterDialogs, minimized, visible, firstRequested, requestedSide, sideShown]);
   useEffect(() => {
     const target = pendingFocus.current;
     pendingFocus.current = null;
@@ -548,7 +552,7 @@ export function TerminalView({
         zones?.zoneOf(focused)?.kind === 'sideBody' ||
         (sideBodyFocused.current && (focused === document.body || dialogOrInboxOpen()))
       )
-        setFocusAfterDialogs(firstRequested ?? null);
+        setFocusAfterDialogs(true);
       return choose(requestedSide);
     }
     const inColumn = layout.current
@@ -571,7 +575,6 @@ export function TerminalView({
     reading,
     marked,
     requestedSide,
-    firstRequested,
     onlyArtifacts,
     reviewQuestion,
     gitReady,
