@@ -96,7 +96,7 @@ Two issues about the built part are open. Each one is done at the point where it
 
 State: Built for one machine. Members and devices are not started.
 
-The daemon stores each project in its SQLite database as an ordered log of events (`project_events`). One rule function tests each request before the daemon appends its events. The other project tables are built from the log: the plan steps, the design with its sections, decisions and files, the discussions, the repositories and the sessions of the project. One table is not built from the log: a plan change that waits for the owner. The daemon stores it apart, and it stays when the daemon builds the other tables again.
+The daemon stores each project in its SQLite database as an ordered log of events (`project_events`). One rule function tests each request before the daemon appends its events. The other project tables are built from the log: the plan steps, the design with its sections, decisions and files, the discussions, the repositories and the sessions of the project. Three tables are not built from the log, and they stay when the daemon builds the other tables again: the plan changes that wait for the owner, the notes to sessions with their delivery and receipt state, and the discussion session of each decision.
 
 The event kinds today are: project made, session joined, session left, repository added, plan changed, step reported, design changed, discussion changed and file shared.
 
