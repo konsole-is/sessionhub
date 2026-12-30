@@ -52,7 +52,7 @@ expect(stepOf('Docs').dependenciesDeclared).toBeUndefined();
 
 - [x] Run `pnpm exec vitest run plan-advice.test.ts mcp-tools.test.ts`. Confirm that the declaration is missing.
 - [x] Add `declare` to the protocol and agent schemas with the complete ID list and a nullable project repository path. Reject stale sets and unknown paths in `project-rules.ts`. A declaration cannot remove waits. Apply it in `project-events.ts`, persist it through `store/db.ts` and `store/store.ts`, and invalidate it on dependency changes. Preserve existing manual readiness. Support pending changes, the project mirror, agent guidance and the desktop change description.
-- [ ] Repeat the tests with coverage. Confirm that replay preserves explicit independence, missing paths stay blocked, and no existing manual start changes. Commit the step changes and review the diff before opening the PR.
+- [x] Repeat the tests with coverage. Confirm that replay preserves explicit independence, missing paths stay blocked, and no existing manual start changes. Commit the step changes and review the diff before opening the PR.
 
 ### Start and resume sessions (#666)
 

@@ -39,14 +39,16 @@ The first two changes each supply the next change with a tested protocol. The pl
 
 ## Local review
 
-The first review of #663 started at 9d408873. It found that a request could omit its step ID.
+Rounds so far: 2
+
+The first review of #663 started at 9d408873. A request without a step ID raised an internal error. The second pass verified that the daemon rejects the request and leaves the plan intact. The implementation and tests are in c5c6dd27.
 
 No declined findings.
 
 ## Pending snapshot
 
 - [x] File #658 and link #663, #666 and #667.
-- [ ] Implement #663, exercise declaration and replay, run verification and review locally.
+- [x] Implement #663, exercise declaration and replay, run verification and review locally.
 - [ ] Open the PR for #663. Follow Sessionhub for checks and comments.
 - [ ] Repeat for #666, then #667. Verify the complete flow with scripted agents.
 
