@@ -37,6 +37,7 @@ import {
   resolveBase,
   showFile,
   untrackedFiles,
+  withGitSignal,
   withoutRepoFilters,
 } from './git.ts';
 import * as processes from '../processes/stop-tree.ts';
@@ -1326,6 +1327,41 @@ describe('a repository whose configuration names programs', () => {
 });
 
 describe('diffText', () => {
+  it('stops a running diff when the signal aborts, and starts none after that', async () => {
+    const { dir, git } = repo();
+    const head = git('rev-parse', 'HEAD');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    const limit = new AbortController();
+    const stopped = vi.spyOn(processes, 'stopTree');
+    let killed = false;
+    let diffs = 0;
+    const spawnTree = processes.spawnTree;
+    const spawned = vi
+      .spyOn(processes, 'spawnTree')
+      .mockImplementation((command, args, options) => {
+        const child = spawnTree(command, args, options);
+        if (args.includes('diff')) {
+          diffs++;
+          queueMicrotask(() => {
+            limit.abort();
+            killed = stopped.mock.calls.some(([stoppedChild]) => stoppedChild === child);
+          });
+        }
+        return child;
+      });
+    try {
+      const diff = () => withGitSignal(limit.signal, () => diffText(dir, head));
+      await expect(diff()).rejects.toThrow('was stopped');
+      expect(killed).toBe(true);
+      await expect(diff()).rejects.toThrow('was stopped');
+      expect(diffs).toBe(1);
+    } finally {
+      spawned.mockRestore();
+      stopped.mockRestore();
+    }
+    expect((await diffText(dir, head)).text).toContain('+changed');
+  });
+
   it('fetches no missing object of a partial clone, which would run its ssh command', async () => {
     const remote = repo();
     remote.git('config', 'uploadpack.allowFilter', 'true');

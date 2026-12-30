@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { git } from '../git/git.ts';
 import { END_TURN_CHOICES, TurnReports } from './turn-reports.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
@@ -482,6 +483,27 @@ describe('TurnReports', () => {
       writeFileSync(join(dir, 'backup.sh'), 'echo backup\n');
       const reminder = await turns.end('s1', false);
       expect(reminder).toContain('backup.sh');
+    });
+
+    it('stops the git calls of the earlier work when its time is up', async () => {
+      const { dir } = repo();
+      let later: Promise<string> | undefined;
+      const turns = new TurnReports({
+        roots: async () => [dir],
+        covered: () => new Set(),
+        linkedTests: () => new Set(),
+        earlierWork: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          later = git(dir, ['rev-parse', 'HEAD']);
+          later.catch(() => {});
+          return new Map();
+        },
+        earlierWorkMs: 20,
+      });
+      await turns.start('s1', Date.now());
+      await turns.end('s1', false);
+      await vi.waitFor(() => expect(later).toBeDefined());
+      await expect(later).rejects.toThrow('was stopped');
     });
 
     it('does not name earlier files when the agent stops again after a reminder', async () => {

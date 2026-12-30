@@ -26,6 +26,7 @@ import {
   filesAt,
   filesOnRef,
   MAX_FILE_DIFF,
+  throwIfGitStopped,
   tryGit,
   untrackedFiles,
   withoutRepoFilters,
@@ -449,6 +450,7 @@ export class FileSummaries {
           : new Set<string>();
       for (const batch of batches(pending)) {
         const { patches, imports, moved } = await inspectBatch(root, base, files, batch, coverage);
+        throwIfGitStopped();
         for (const file of batch) {
           const row = rows.get(file.path)!;
           const patch = patches.get(file.path) ?? file;

@@ -14,6 +14,7 @@ import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { leadsToOtherShare, realPathOrNull } from '../fs/folders.ts';
+import { withGitSignal } from '../git/git.ts';
 import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
@@ -982,6 +983,52 @@ describe('loading a Changes list before opening a file', manyGitCommands, () => 
     expect((await view('summary')).detailsPending).toBe(true);
     expect((await view('details')).changes[0]!.kind).toBe('landed');
     expect((await view('summary')).changes[0]!.kind).toBe('landed');
+  });
+
+  it.each([
+    ['a kill', false],
+    ['exit code 1, as on Windows', true],
+  ])('keeps no answer of a landed check that ended with %s', async (end, exits) => {
+    const { dir, git } = repo();
+    // The daemon keeps the answer for the same contents, so each case has its own.
+    const text = (first: string, last: string) => `${first}\n\n${end}\n\n\n${last}\n`;
+    writeFileSync(join(dir, 'base.txt'), text('one', 'two'));
+    git('commit', '-qam', 'lines');
+    git('branch', 'feature');
+    writeFileSync(join(dir, 'base.txt'), text('ONE', 'TWO'));
+    git('commit', '-qam', 'land both edits on main');
+    git('switch', '-q', 'feature');
+    writeFileSync(join(dir, 'base.txt'), text('ONE', 'two'));
+    const { changes, session } = service(dir);
+    const kind = async () =>
+      (await changes.view(session, 'details')).workspaces[0]!.changes[0]!.kind;
+    const limit = new AbortController();
+    const stopped = vi.spyOn(processes, 'stopTree');
+    if (exits) stopped.mockImplementation(() => {});
+    let killed = false;
+    const spawnTree = processes.spawnTree;
+    const spawned = vi
+      .spyOn(processes, 'spawnTree')
+      .mockImplementation((command, args, options) => {
+        if (!args.includes('merge-file')) return spawnTree(command, args, options);
+        const child = exits
+          ? spawnTree(process.execPath, ['-e', 'process.exit(1)'], options)
+          : spawnTree(command, args, options);
+        // After this call returns, git.ts listens to the signal.
+        queueMicrotask(() => {
+          limit.abort();
+          killed = stopped.mock.calls.some(([stoppedChild]) => stoppedChild === child);
+        });
+        return child;
+      });
+    try {
+      await expect(withGitSignal(limit.signal, kind)).rejects.toThrow();
+      expect(killed).toBe(true);
+    } finally {
+      spawned.mockRestore();
+      stopped.mockRestore();
+    }
+    expect(await kind()).toBe('landed');
   });
 
   it('identifies symlinks whose patch stays the same when the preview content changes', async () => {
