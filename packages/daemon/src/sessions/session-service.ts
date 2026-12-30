@@ -3754,26 +3754,22 @@ export class SessionService {
     }
   }
 
-  private foregroundIsGeminiCheck(id: string) {
-    const group = this.host.foregroundGroup(id, true);
-    return !!group && isGeminiCheck(group);
-  }
-
-  private observeForeground(id: string) {
+  private observeForeground(id: string): { name: string | null; agy: boolean } {
     // A status check can end between the two reads. Read its arguments before its name.
-    const check = this.foregroundIsGeminiCheck(id);
+    const group = this.host.foregroundGroup(id, true);
+    const check = !!group && isGeminiCheck(group);
     const name = this.host.foreground(id);
     const agy = isAgyExecutableName(basename(name ?? ''));
     if (!agy || this.gemini.has(id)) return { name, agy };
     const terminal = this.store.getTerminal(id);
     if (terminal) this.noteGeminiJob(terminal.sessionId);
-    if (
-      terminal &&
-      this.store.value(geminiKey(terminal.sessionId)) !== 'active' &&
-      !check &&
-      !this.foregroundIsGeminiCheck(id)
-    )
-      this.store.setValue(geminiKey(terminal.sessionId), 'active');
+    if (terminal && this.store.value(geminiKey(terminal.sessionId)) !== 'active') {
+      const current = this.host.foregroundGroup(id, true);
+      // The name can belong to a client that replaced the check.
+      if (check && current !== group) return this.observeForeground(id);
+      if (!check && (!current || !isGeminiCheck(current)))
+        this.store.setValue(geminiKey(terminal.sessionId), 'active');
+    }
     return { name, agy };
   }
 
