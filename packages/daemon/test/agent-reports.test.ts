@@ -9,6 +9,7 @@ import { HostRegistry } from '../src/hosts/registry.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
+import { manyGitCommands, waitTimeout } from '../../../test/timeouts.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
@@ -30,7 +31,10 @@ import {
   useDaemon,
 } from './daemon-suite.ts';
 
-describe('hooks and reports of agents', () => {
+/** No test runs this long, so a slow Git cannot make the daemon answer without the warning. */
+const waitForGit = { reminderTimeoutMs: 600_000 };
+
+describe('hooks and reports of agents', manyGitCommands, () => {
   useDaemon();
 
   it('alerts the desktop when a turn ends with a question even without a code host', async () => {
@@ -1760,6 +1764,7 @@ describe('hooks and reports of agents', () => {
   it.each(['MCP', 'Stop'])(
     'separates a review from a main checkout warning delivered through %s',
     async (delivery) => {
+      await restartDaemon(undefined, waitForGit);
       const { id: sessionId } = await client.request('sessions.create', { cwd: linkedWorktree() });
       const env = { sessionEnv: sessionId };
       const caller = { ...env, parentPid: 0 };
@@ -1786,7 +1791,12 @@ describe('hooks and reports of agents', () => {
     },
   );
 
+  /** Waits for the first snapshot of the main checkout, so that a later change warns. */
+  const checkoutSnapshot = (sessionId: string) =>
+    daemon['checkoutWatch'].check(daemon.store.getSession(sessionId)!);
+
   it('warns once in the MCP reply of a worktree session that changed the main checkout', async () => {
+    await restartDaemon(undefined, waitForGit);
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
     const caller = { sessionEnv: session.id, parentPid: 0 };
     const call = () =>
@@ -1796,10 +1806,7 @@ describe('hooks and reports of agents', () => {
     const warned = await call();
     expect(warned).toContain('backup.sh');
     expect(warned).toContain('restore the main checkout');
-    expect(daemon.store.getSession(session.id)).toMatchObject({
-      attention: 'Changed files in the main checkout of repo',
-      attentionKind: 'checkout',
-    });
+    expect(daemon.store.getSession(session.id)!.attention).toBeNull();
     expect(await call()).not.toContain('backup.sh');
   });
 
@@ -1817,7 +1824,7 @@ describe('hooks and reports of agents', () => {
     const caller = { sessionEnv: session.id, parentPid: 0 };
     const call = () =>
       client.request('mcp.call', { caller, tool: 'read_status', args: {} }).then((r) => r.text);
-    await call();
+    await checkoutSnapshot(session.id);
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     hold = new Promise((done) => (release = done));
     const started = Date.now();
@@ -1825,14 +1832,17 @@ describe('hooks and reports of agents', () => {
     expect(Date.now() - started).toBeLessThan(4000);
     hold = null;
     release();
-    expect(await call()).toContain('backup.sh');
+    await vi.waitFor(async () => expect(await call()).toContain('backup.sh'), {
+      timeout: waitTimeout,
+    });
   });
 
   it('adds the main checkout warning to the Stop reminder of a worktree session', async () => {
+    await restartDaemon(undefined, waitForGit);
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
     const env = { sessionEnv: session.id };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await snapshotTime();
+    await checkoutSnapshot(session.id);
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
     const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
@@ -1841,60 +1851,62 @@ describe('hooks and reports of agents', () => {
     expect(output.reason).toContain('backup.sh');
   });
 
-  it('keeps the main checkout attention through a Stop that the report reminder blocks', async () => {
-    const worktree = linkedWorktree();
-    const session = await client.request('sessions.create', { cwd: worktree });
-    const env = { sessionEnv: session.id };
-    const caller = { sessionEnv: session.id, parentPid: 0 };
-    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await snapshotTime();
-    writeFileSync(join(worktree, 'fix.txt'), 'fix\n');
-    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
-    const { text } = await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
-    expect(text).toContain('backup.sh');
-    await client.request('hooks.event', hookEvent('PostToolUse', { tool_name: 'Bash' }, env));
-    const blocked = await client.request('hooks.event', hookEvent('Stop', {}, env));
-    expect(JSON.parse(blocked!.stdout)).toMatchObject({ decision: 'block' });
-    // The agent reports its work, and its turn ends.
-    await client.request('hooks.event', hookEvent('PostToolUse', { tool_name: 'Bash' }, env));
-    expect(
-      await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env)),
-    ).toBeNull();
-    expect(daemon.store.getSession(session.id)).toMatchObject({
-      state: 'needs_you',
-      attention: 'Changed files in the main checkout of repo',
-      attentionKind: 'checkout',
+  it('gives the main checkout warning of an interrupted Stop to the next tool call', async () => {
+    let hold: Promise<void> | null = null;
+    const release = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    await restartDaemon(() => {}, {
+      ...waitForGit,
+      readMainCheckout: async (main) => {
+        const state = await readMainCheckout(main);
+        if (hold) reading.resolve();
+        await hold;
+        return state;
+      },
     });
-  });
-
-  it('keeps the main checkout attention through an idle notification', async () => {
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
     const env = { sessionEnv: session.id };
-    const caller = { sessionEnv: session.id, parentPid: 0 };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await snapshotTime();
+    await checkoutSnapshot(session.id);
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
-    await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
-    await client.request('hooks.event', hookEvent('PostToolUse', { tool_name: 'Bash' }, env));
+    hold = release.promise;
+    const stop = client.request('hooks.event', hookEvent('Stop', {}, env));
+    await reading.promise;
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Wait' }, env));
+    hold = null;
+    release.resolve();
+    expect(await stop).toBeNull();
+    const call = () =>
+      client
+        .request('mcp.call', { caller: { ...env, parentPid: 0 }, tool: 'read_status', args: {} })
+        .then(({ text }) => text);
+    expect(await call()).toContain('backup.sh');
+    expect(await call()).not.toContain('backup.sh');
+  });
+
+  it('ends the turn as idle after the agent got the main checkout warning', async () => {
+    await restartDaemon(undefined, waitForGit);
+    const session = await client.request('sessions.create', { cwd: linkedWorktree() });
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await checkoutSnapshot(session.id);
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    const blocked = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    expect(blocked!.stdout).toContain('backup.sh');
     await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
-    await client.request(
-      'hooks.event',
-      hookEvent('Notification', { notification_type: 'idle_prompt', message: 'Waiting' }, env),
-    );
-    expect(daemon.store.getSession(session.id)).toMatchObject({
-      state: 'needs_you',
-      attentionKind: 'checkout',
-    });
+    expect(daemon.store.getSession(session.id)).toMatchObject({ state: 'idle', attention: null });
   });
 
   it('answers the first hook of a session after the first snapshot of its main checkout', async () => {
     let hold: Promise<void> | null = null;
     let release = () => {};
+    let state = await readMainCheckout(repo);
     await restartDaemon(() => {}, {
-      readMainCheckout: async (main) => {
-        const state = await readMainCheckout(main);
+      ...waitForGit,
+      readMainCheckout: async () => {
+        const read = state;
         await hold;
-        return state;
+        return read;
       },
     });
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
@@ -1911,6 +1923,7 @@ describe('hooks and reports of agents', () => {
     release();
     await first;
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    state = await readMainCheckout(repo);
     const caller = { sessionEnv: session.id, parentPid: 0 };
     const { text } = await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
     expect(text).toContain('backup.sh');

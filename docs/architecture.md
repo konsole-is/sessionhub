@@ -181,7 +181,7 @@ The override is not stored. The CI sender, auto-fix and the restart check read t
 
 ## Desktop notifications
 
-With notifications enabled, the daemon sends a `session.alert` to connected apps when a session needs input, even with auto-fix on. This includes direct questions, permission requests, agents that do not report after their start, and warnings about changes in the main checkout. Permission alerts leave command arguments out of popups and bell history. Open the session to see the details. The daemon skips prompts already waiting when it starts or when you turn notifications on.
+With notifications enabled, the daemon sends a `session.alert` to connected apps when a session needs input, even with auto-fix on. This includes direct questions, permission requests and agents that do not report after their start. Permission alerts leave command arguments out of popups and bell history. Open the session to see the details. The daemon skips prompts already waiting when it starts or when you turn notifications on.
 
 The daemon decides which review feedback notifies the owner, and sends each such alert once to the connected apps as a `git.alert` event. With auto-fix off, each new entry that waits for the owner alerts. With auto-fix on, only a question that a session asked with `ask_owner` does. Several new entries of one item make one alert. What waits when notifications are turned on alerts nothing, and an alert that no app hears is not sent again, so no notification shows for feedback that came while the app was closed. The entries still wait.
 
@@ -222,7 +222,7 @@ If shutdown or a crash interrupts a sibling after the daemon stores the session 
 
 For a successful launch the session record keeps `createdWorktree`: the path, the branch, the base commit and ref, and the real path of the main checkout. The agent starts after `MainCheckoutWatch.see` took the first snapshot of the main checkout, or after 1.2 s, and only while the session is not archived and the daemon is not stopping.
 
-`MainCheckoutWatch` (`main-checkout-watch.ts`) compares the HEAD and the uncommitted files of the main checkout of each session in a linked worktree with its last snapshot, at each sessionhub tool call and each `Stop`, and adds a warning when they changed.
+`MainCheckoutWatch` (`main-checkout-watch.ts`) compares the HEAD and the uncommitted files of the main checkout of each session in a linked worktree with its last snapshot, at each sessionhub tool call and each `Stop`, and adds a warning when they changed. The warning goes to the agent. The owner gets a line in the activity of the session and no alert.
 
 A detached Antigravity client can leave work running on the shared server. Reconnect uses the saved conversation ID. Stop can attach a second client to interrupt that conversation alone. Before Archive releases a managed checkout, the daemon checks that the original conversation is idle, with zero tasks and no pending approval. New input or a pending status update invalidates an earlier idle report. If the server is unavailable or the daemon cannot verify the conversation, it keeps the checkout and asks the owner to reconnect.
 

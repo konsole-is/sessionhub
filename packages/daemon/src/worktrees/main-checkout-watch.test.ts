@@ -330,90 +330,34 @@ describe('MainCheckoutWatch', () => {
     expect(await check()).toContain('link');
   });
 
-  it('marks the session as needing the owner, with the attention kind checkout', async () => {
-    const { dir, check, session, store } = setup();
+  it.each([
+    { state: 'working', attention: null },
+    { state: 'idle', attention: null },
+    { state: 'needs_you', attention: 'Wants to run make', attentionKind: 'permission' },
+  ] as const)('leaves the state $state of the session as it is when it warns', async (look) => {
+    const { dir, git, store, check, session } = setup();
     await check();
-    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
-    await check();
-    expect(session()).toMatchObject({
-      state: 'needs_you',
-      attention: 'Changed files in the main checkout of widgets',
-      attentionKind: 'checkout',
-    });
-    expect(store.activityOf(['s']).map((entry) => entry.text)).toContain(
-      'Changed files in the main checkout of widgets',
-    );
-  });
-
-  it('marks the session again at the end of a turn that cleared the attention of its warning', async () => {
-    const { dir, watch, check, session, store } = setup();
-    await check();
-    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
-    await check();
-    // The next tool of the agent and the end of its turn clear the attention.
-    store.updateSession('s', { state: 'idle', attention: null });
-    watch.turnEnded('s');
-    expect(session()).toMatchObject({ state: 'needs_you', attentionKind: 'checkout' });
-    // The owner goes on: the same warning does not mark the session a third time.
-    store.updateSession('s', { state: 'idle', attention: null });
-    watch.turnEnded('s');
-    expect(session().state).toBe('idle');
-  });
-
-  it('does not mark the session again at a check that finds it idle', async () => {
-    const { dir, check, session, store } = setup();
-    await check();
-    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
-    await check();
-    store.updateSession('s', { state: 'idle', attention: null });
-    await check();
-    expect(session()).toMatchObject({ state: 'idle', attention: null });
-  });
-
-  it('keeps a permission prompt, and marks the session when the turn ends after the answer', async () => {
-    const { dir, watch, check, session, store } = setup();
-    await check();
-    store.updateSession('s', {
-      state: 'needs_you',
-      attention: 'Wants to run make',
-      attentionKind: 'permission',
-    });
+    store.updateSession('s', look);
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'Merge the work');
     writeFileSync(join(dir, 'notes.txt'), 'notes\n');
     expect(await check()).toContain('notes.txt');
-    expect(session()).toMatchObject({
-      attention: 'Wants to run make',
-      attentionKind: 'permission',
-    });
-    // The owner answers, the agent goes on, and its turn ends.
-    store.updateSession('s', { state: 'working', attention: null });
-    store.updateSession('s', { state: 'idle', attention: null });
-    watch.turnEnded('s');
-    expect(session()).toMatchObject({
-      state: 'needs_you',
-      attention: 'Changed files in the main checkout of widgets',
-      attentionKind: 'checkout',
-    });
+    expect(session()).toMatchObject(look);
   });
 
   it.each([
-    { wait: 'outside work', state: 'waiting', attention: 'CI on #120', attentionKind: null },
-    { wait: 'an answer', state: 'needs_you', attention: 'Merge now?', attentionKind: 'question' },
-  ] as const)(
-    'does not mark a later turn for a warning of a turn that ended with a wait for $wait',
-    async ({ state, attention, attentionKind }) => {
-      const { dir, watch, check, session, store } = setup();
-      await check();
-      writeFileSync(join(dir, 'notes.txt'), 'notes\n');
-      expect(await check()).toContain('notes.txt');
-      store.updateSession('s', { state, attention, attentionKind });
-      watch.turnEnded('s');
-      expect(session()).toMatchObject({ state, attention });
-      // The next turn changes nothing in the main checkout and ends with no attention.
-      store.updateSession('s', { state: 'working', attention: null });
-      expect(await check()).toBeNull();
-      store.updateSession('s', { state: 'idle', attention: null });
-      watch.turnEnded('s');
-      expect(session()).toMatchObject({ state: 'idle', attention: null });
+    { moved: false, files: true, text: 'Changed files in the main checkout of widgets' },
+    { moved: true, files: false, text: 'The main checkout of widgets moved to another commit' },
+    {
+      moved: true,
+      files: true,
+      text: 'The main checkout of widgets moved to another commit and has changed files',
     },
-  );
+  ])('adds the plain activity entry "$text"', async ({ moved, files, text }) => {
+    const { dir, git, store, check } = setup();
+    await check();
+    if (moved) git(dir, 'commit', '-q', '--allow-empty', '-m', 'Merge the work');
+    if (files) writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    await check();
+    expect(store.activityOf(['s'])).toMatchObject([{ text, tone: 'info' }]);
+  });
 });
