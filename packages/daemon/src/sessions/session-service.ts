@@ -3431,12 +3431,26 @@ export class SessionService {
       return [];
     }
     if (retry.clients.length) return fresh;
-    if (
-      retry.failedRechecks.size ||
-      unresolved(snapshot, retry.outside).size ||
-      snapshot.some((row) => wrappers.has(row.pid))
-    )
-      return [];
+    if (retry.failedRechecks.size || unresolved(snapshot, retry.outside).size) return [];
+    const attachedPids = new Set(
+      fresh.filter((row) => row.ppid === interactive).map((row) => row.pid),
+    );
+    const absentWrappers = new Set(wrappers);
+    for (const wrapper of rows) {
+      if (!wrappers.has(wrapper.pid)) continue;
+      const current = byPid.get(wrapper.pid);
+      if (!current) continue;
+      if (!wrapper.started || !current.started || current.started === wrapper.started) return [];
+      if (!attachedPids.has(current.pid)) {
+        const member = job.membership(current.pid, current.started);
+        if (
+          member === null ||
+          (member && family.sameWindowsTerminal(retry.shell, current) !== false)
+        )
+          return [];
+      }
+      absentWrappers.delete(wrapper.pid);
+    }
     if (clients?.some((id) => !incomplete.has(id))) return [];
     if (incomplete.size) {
       for (const [id, before] of incomplete) {
@@ -3451,13 +3465,16 @@ export class SessionService {
     }
     // A surviving helper must not inherit a message from a client that exited.
     const roots = new Set<number>();
-    const attachedPids = new Set(
-      fresh.filter((row) => row.ppid === interactive).map((row) => row.pid),
-    );
-    for (const row of [...linked, ...fresh]) {
-      if (wrappers.has(row.pid)) continue;
-      if (failedRechecks.has(row.ppid) && !attachedPids.has(row.pid)) return [];
-      if (row.ppid === interactive || wrappers.has(row.ppid)) roots.add(row.pid);
+    for (const [list, parents] of [
+      [linked, wrappers],
+      [fresh, absentWrappers],
+    ] as const) {
+      for (const row of list) {
+        if (parents.has(row.pid)) continue;
+        const fromWrapper = parents.has(row.ppid);
+        if (fromWrapper && failedRechecks.has(row.ppid) && !attachedPids.has(row.pid)) return [];
+        if (row.ppid === interactive || fromWrapper) roots.add(row.pid);
+      }
     }
     const recipients = (list: ProcessRow[], raw = false) => {
       const local = incomplete.size ? list.filter((row) => !incomplete.has(row.pid)) : list;

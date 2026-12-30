@@ -722,6 +722,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['detached Node without time with missing child time', []],
     ['detached Node without time with missing child time after paste', ['Feedback']],
     ['detached Node without time with missing child time and no marker', []],
+    ['wrapper ID reuse before paste', ['Feedback', '\r']],
+    ['wrapper ID reuse after paste', ['Feedback', '\r']],
+    ['wrapper ID reuse with a foreign child', ['Feedback', '\r']],
+    ['wrapper ID reuse outside the job', ['Feedback', '\r']],
+    ['wrapper ID reuse with unknown original time', []],
+    ['wrapper ID reuse with unknown replacement time', []],
+    ['wrapper ID reuse with unchanged time', []],
+    ['wrapper ID reuse with a replaced client', []],
+    ['wrapper ID reuse with unmarked Codex', []],
+    ['wrapper ID reuse in the same terminal', []],
+    ['buffered paste with wrapper ID reuse in the same terminal', []],
+    ['wrapper ID reuse with unknown replacement membership', []],
+    ['wrapper ID reuse with unmarked replacement', []],
+    ['wrapper ID reuse with unmarked replacement after paste', ['Feedback']],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -744,6 +758,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const platform = process.platform;
       const held = new Set<number>();
       let exited = false;
+      let wrapperReused = false;
       let liveBashStart = '11';
       const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
         if (pid === 22 && scenario.includes('first of two clients exits')) {
@@ -776,6 +791,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 20 && wrapperReused && scenario.includes('unmarked replacement')) return [];
+          if (
+            pid === 20 &&
+            scenario.includes('wrapper ID reuse') &&
+            !scenario.endsWith('same terminal')
+          )
+            return ['SESSIONHUB_TERMINAL=b'];
           if (pid === 23 && scenario.startsWith('detached Node')) return null;
           if (pid === 21 && scenario.endsWith('missing child time and no marker'))
             return ['PATH=C:\\tools'];
@@ -865,6 +887,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const membership = (pid: number) => {
+          if (pid === 20 && wrapperReused) {
+            if (scenario.endsWith('unknown replacement membership')) return null;
+            if (scenario.endsWith('outside the job')) return false;
+          }
           if (scenario.startsWith('wrapper lost before lookup') && (pid === 20 || pid === 18))
             return null;
           if (pid === 21 && scenario.includes('unknown child membership')) return null;
@@ -894,6 +920,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           add: () => false,
           membership,
           includes: (pid, started) => {
+            if (pid === 20 && scenario.includes('wrapper ID reuse') && started === '20')
+              return false;
             if (pid === 22 && readProcesses.mock.calls.length > 1) {
               if (scenario.endsWith('Codex exiting after the snapshot')) return false;
               if (scenario.endsWith('during the Codex check')) liveBashStart = '30';
@@ -937,6 +965,26 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return [client];
         };
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario.includes('wrapper ID reuse')) {
+            const client = row(21, 20, 'codex');
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, client];
+            if (initial) {
+              initial = false;
+              const started = scenario.endsWith('unknown original time') ? undefined : '20';
+              return [...shells, { ...node, started }, client];
+            }
+            const started = scenario.endsWith('unknown replacement time')
+              ? undefined
+              : scenario.endsWith('unchanged time')
+                ? '20'
+                : '30';
+            const replacement = { ...node, started };
+            wrapperReused = true;
+            if (scenario.endsWith('replaced client')) client.started = '25';
+            const children = scenario.endsWith('foreign child') ? [row(31, 20, 'other')] : [];
+            return [...shells, replacement, client, ...children];
+          }
           if (
             scenario.includes('first of two clients exits') ||
             scenario.endsWith('two live clients')
@@ -1364,6 +1412,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
+        if (scenario.startsWith('wrapper ID reuse'))
+          expect(readProcesses.mock.calls.length).toBeGreaterThan(
+            scenario.endsWith('after paste') ? 2 : 1,
+          );
         if (scenario.includes('during profile check')) expect(command).toHaveBeenCalledWith(21);
         if (
           scenario.startsWith('wrapper lost before lookup') ||
