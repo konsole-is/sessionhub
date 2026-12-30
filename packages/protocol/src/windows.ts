@@ -230,17 +230,23 @@ export function windowsSessionJob() {
       close(handle);
     }
   }
+  function counts() {
+    // JobObjectBasicAccountingInformation includes processes missing from the snapshot.
+    const accounting = Buffer.alloc(48);
+    if (closed || !jobInfo(job, 1, accounting, accounting.length, null)) return null;
+    return { total: accounting.readUInt32LE(36), active: accounting.readUInt32LE(40) };
+  }
   return {
     add: (pid: number, started: string) => member(pid, started, true) === true,
     includes: (pid: number, started: string) => member(pid, started, false) === true,
     /** Null on failure or exit. Without a start time, the caller must keep the PID pinned. */
     membership: (pid: number, started: string | undefined) => member(pid, started, false),
+    /** The lifetime and current process counts, or null if Windows cannot report them. */
+    counts,
     remain() {
-      // JobObjectBasicAccountingInformation includes processes missing from the snapshot.
-      const accounting = Buffer.alloc(48);
-      if (closed || !jobInfo(job, 1, accounting, accounting.length, null))
-        throw new Error('Could not check the session job.');
-      return accounting.readUInt32LE(40) !== 0;
+      const current = counts();
+      if (!current) throw new Error('Could not check the session job.');
+      return current.active !== 0;
     },
     close() {
       if (!closed) close(job);

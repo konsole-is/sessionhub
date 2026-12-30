@@ -141,6 +141,29 @@ export class ProcessFamily {
     this.job?.close();
   }
 
+  /** Call before listing processes. The filter keeps the full list if the job may have detached clients. */
+  windowsInputFilter(launcher: number) {
+    const job = this.job;
+    const before = job?.counts();
+    if (!job || !before?.active) return;
+    return (rows: ProcessRow[]) => {
+      const children = Map.groupBy(rows, (row) => row.ppid);
+      const tree = new Set([launcher]);
+      for (const pid of tree) {
+        for (const child of children.get(pid) ?? []) tree.add(child.pid);
+      }
+      const attached = rows.filter((row) => tree.has(row.pid));
+      const verified = new Set<number>();
+      for (const { pid, started } of attached) {
+        if (started && job.includes(pid, started)) verified.add(pid);
+      }
+      if (verified.size !== before.active) return rows;
+      // A replacement can keep the active count unchanged, but increases the lifetime total.
+      const after = job.counts();
+      return after?.active === before.active && after.total === before.total ? attached : rows;
+    };
+  }
+
   /** The Windows job covers all terminals. Null if either terminal cannot be verified. */
   sameWindowsTerminal(shell: ProcessRow | undefined, client: ProcessRow) {
     const job = this.job;

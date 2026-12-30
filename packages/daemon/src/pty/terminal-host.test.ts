@@ -60,6 +60,7 @@ describe('TerminalHost', () => {
       add: () => true,
       includes: () => true,
       membership: () => true,
+      counts: () => null,
       remain: () => true,
       close: vi.fn(),
     };

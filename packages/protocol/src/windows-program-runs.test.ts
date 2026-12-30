@@ -180,6 +180,35 @@ it('allows a Windows snapshot membership check only while the matching handle is
   expect(open).toBe(false);
 });
 
+it('reads Windows job totals and live counts together and distinguishes an unavailable count', async () => {
+  let active = 3;
+  const { windowsSessionJob } = await mockWindows({
+    CreateJobObjectW: () => 99,
+    QueryInformationJobObject: (job: number, kind: number, data: Buffer, size: number) => {
+      expect([job, kind, size]).toEqual([99, 1, 48]);
+      if (active < 0) return 0;
+      data.writeUInt32LE(7, 36);
+      data.writeUInt32LE(active, 40);
+      return 1;
+    },
+    CloseHandle: vi.fn(),
+  });
+  const job = windowsSessionJob();
+  try {
+    expect(job.counts()).toEqual({ total: 7, active: 3 });
+    expect(job.remain()).toBe(true);
+    active = 0;
+    expect(job.remain()).toBe(false);
+    active = -1;
+    expect(job.counts()).toBeNull();
+    expect(() => job.remain()).toThrow('Could not check the session job');
+  } finally {
+    job.close();
+  }
+  active = 1;
+  expect(job.counts()).toBeNull();
+});
+
 it.each([
   { exit: 'has exit code 0 before its exit is signaled', code: 0, signaled: false, runs: false },
   { exit: 'has exit code 259 and no signal', code: 259, signaled: false, runs: true },

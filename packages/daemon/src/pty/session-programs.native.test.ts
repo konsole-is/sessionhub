@@ -55,6 +55,7 @@ it.runIf(process.platform === 'win32')(
       expect(job.remain()).toBe(false);
       expect(job.add(pid, started)).toBe(true);
       expect(job.includes(pid, started)).toBe(true);
+      expect(job.counts()).toEqual({ total: 1, active: 1 });
       expect(job.includes(pid, stale)).toBe(false);
       expect(job.remain()).toBe(true);
       using exit = windowsProcessExit(pid);
@@ -65,6 +66,7 @@ it.runIf(process.platform === 'win32')(
       expect(windowsProcessStart(pid)).toBe(started);
       expect(job.includes(pid, started)).toBe(false);
       await expect.poll(() => job.remain()).toBe(false);
+      expect(job.counts()).toEqual({ total: 1, active: 0 });
     } finally {
       child.kill();
       job.close();

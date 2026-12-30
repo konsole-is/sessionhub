@@ -819,6 +819,16 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['childless detached Claude with unknown Gemini only on the first scan during Stop', []],
     ['childless detached Claude with unknown Gemini on retry during Stop', []],
     ['childless detached Codex with live Gemini on retry during Stop', []],
+    ['complete Windows job with an unrelated new Codex', ['Feedback', '\r']],
+    ['complete Windows job with an unrelated new Codex after paste', ['Feedback', '\r']],
+    ['complete Windows job with an unrelated new shell and child', ['Feedback', '\r']],
+    ['complete Windows job with an unrelated new agy client', ['Feedback', '\r']],
+    ['complete Windows job with an unverified Bash child', []],
+    ['incomplete Windows job with a detached client', []],
+    ['changed Windows job with a new member', []],
+    ['changed Windows job with an exit', []],
+    ['changed Windows job with a failed second count', []],
+    ['changed Windows job with an unreadable member', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -1014,7 +1024,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const olderChild = { ...unrelated, ppid: node.pid, started: '19' };
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
+        const jobScan = scenario.includes('Windows job with');
         const membership = (pid: number) => {
+          if (jobScan && pid === 10 && scenario.endsWith('unreadable member')) return null;
+          if (jobScan && (pid === 18 || pid === 21)) return scenario.startsWith('incomplete');
           if (pid === 21 && undatedClient) return false;
           if (pid === 18 && undatedParent) return false;
           if (reusedParent && pid === 20) return false;
@@ -1052,6 +1065,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         };
         sessionService['family']('A').job = {
           add: () => false,
+          counts: () => {
+            if (!jobScan) return null;
+            if (readProcesses.mock.calls.length) {
+              if (scenario.endsWith('failed second count')) return null;
+              if (scenario.endsWith('new member')) return { total: 8, active: 3 };
+              if (scenario.endsWith('an exit')) return { total: 7, active: 2 };
+            }
+            return { total: 7, active: scenario.startsWith('incomplete') ? 4 : 3 };
+          },
           membership,
           includes: (pid, started) => {
             if (pid === 20 && scenario.includes('wrapper ID reuse') && started === '20')
@@ -1099,6 +1121,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return [client];
         };
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (jobScan) {
+            const own = [...shells, { ...node, ppid: 11 }];
+            if (scenario.endsWith('after paste') && !host.written.length) return own;
+            const parent = scenario.endsWith('Bash child') ? 11 : 18;
+            const extra = scenario.endsWith('shell and child')
+              ? [row(18, 1, 'sh'), row(21, 18, 'git')]
+              : [row(21, parent, scenario.endsWith('agy client') ? 'agy' : 'codex')];
+            if (!initial) return [...own, ...extra];
+            initial = false;
+            return [...own, ...extra.map((item) => ({ ...item, started: undefined }))];
+          }
           if (scenario.endsWith('Codex marker read'))
             return [
               ...shells,
@@ -1665,7 +1698,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
-        if (foreignGemini) expect(store.value('gemini-conversation:A')).toBeNull();
+        if (foreignGemini || jobScan) expect(store.value('gemini-conversation:A')).toBeNull();
         if (
           (reusedParent || childless || undatedParent || missingBashMarker) &&
           scenario.endsWith('on retry') &&

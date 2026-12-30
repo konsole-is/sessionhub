@@ -235,6 +235,7 @@ function emptyJob() {
     add: () => false,
     includes: () => false,
     membership: () => null,
+    counts: () => null,
     remain: () => false,
     close: vi.fn(),
   };

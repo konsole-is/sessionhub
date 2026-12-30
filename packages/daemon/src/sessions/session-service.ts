@@ -3552,7 +3552,9 @@ export class SessionService {
     const jobs = ids.flatMap((id) => {
       const terminal = this.store.getTerminal(id);
       const pid = this.host.pid(id);
-      return terminal && pid && !this.closing.has(terminal.sessionId) ? [{ terminal, pid }] : [];
+      if (!terminal || !pid || this.closing.has(terminal.sessionId)) return [];
+      const filter = this.remainingPrograms.get(terminal.sessionId)?.windowsInputFilter(pid);
+      return [{ terminal, pid, filter }];
     });
     const result = new Map<string, JobCheck>();
     if (!jobs.length) return result;
@@ -3560,8 +3562,8 @@ export class SessionService {
       using handles = new DisposableStack();
       const { pin, pinned } = pinWindowsClients(handles);
       const snapshot = await this.readProcesses(true, pin);
-      for (const { terminal, pid } of jobs) {
-        const rows = await this.terminalRows(terminal, pid, snapshot, pinned);
+      for (const { terminal, pid, filter } of jobs) {
+        const rows = await this.terminalRows(terminal, pid, filter?.(snapshot) ?? snapshot, pinned);
         const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
         result.set(terminal.id, check);
         const launch = this.launches.get(terminal.id);
