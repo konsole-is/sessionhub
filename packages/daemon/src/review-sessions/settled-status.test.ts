@@ -66,11 +66,13 @@ describe('what a review shows once nothing is left for the owner', manyGitComman
     await poll([thread('T_1', [q])], wide(answer));
     await handOver();
     const approval = approvedOnGitHub(isoAfter(answer));
-    const { concerns } = await poll([thread('T_1', [q])], { ...wide(answer), ...approval });
-    expect(concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
+    const approved = await poll([thread('T_1', [q])], { ...wide(answer), ...approval });
+    expect(approved.concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
+    expect(approved.newComments).toEqual([]);
     const edited = { ...answer, body: 'No, sorry.', lastEditedAt: isoAfter(answer, 900) };
     const after = await poll([thread('T_1', [q])], { ...wide(edited), ...approval });
     expect(after.concerns![0]!.group).not.toBe('settled');
+    expect(after.newComments).toEqual(['answer']);
     await handOver();
     expect((await view()).concerns).toMatchObject([{ group: 'needs_you' }]);
   });

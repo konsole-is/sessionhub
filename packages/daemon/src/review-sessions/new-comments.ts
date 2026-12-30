@@ -68,7 +68,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
     const { login, bot } = comment.author;
     if (login === viewer || bot || seen.has(comment.id)) return;
     const at = shownAt(comment);
-    if (at < review.newSince || at <= over) return;
+    if (at < review.newSince || Math.max(at, comment.editedAt ?? 0) <= over) return;
     found.push({
       id: comment.id,
       author: login,
