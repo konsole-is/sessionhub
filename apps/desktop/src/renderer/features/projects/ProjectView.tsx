@@ -63,8 +63,12 @@ interface ProjectViewProps {
   onOpenGitItem?: (sessionId: string, url: string) => void;
   /** The clicked alert whose item the page opens once it has loaded. */
   target?: ProjectTarget | null;
-  /** Called each time the page opens a place, and once it opened `target`. */
-  onShow?: (place: ProjectPlace) => void;
+  /**
+   * Called each time the page opens a place, and once it opened `target`. The page can show older
+   * data at that moment. It calls the result now and after each read while the place stays open,
+   * with whether the shown data holds an item.
+   */
+  onShow?: (place: ProjectPlace) => (holds: (item: ProjectAlertItem) => boolean) => void;
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -199,23 +203,35 @@ export function ProjectView({
   }, [opened]);
   const shownRevision = tab === 'Decisions' ? review : null;
   const loaded = view !== undefined && !error;
+  const onHeld = useRef<ReturnType<NonNullable<typeof onShow>> | null>(null);
+  const reportHeld = useEffectEvent(() => {
+    if (view && !error) onHeld.current?.((item) => holdsItem(view, item));
+  });
   const showPlace = useEffectEvent(() => {
     if (!loaded || file || (target && target !== opened)) return;
-    if (tab === 'Overview') onShow?.({ kind: 'overview' });
-    else if (shownRevision)
-      onShow?.({
-        kind: 'decision',
-        decisionId: shownRevision.id,
-        revision: shownRevision.revision,
-      });
+    const place: ProjectPlace | null =
+      tab === 'Overview'
+        ? { kind: 'overview' }
+        : shownRevision && {
+            kind: 'decision',
+            decisionId: shownRevision.id,
+            revision: shownRevision.revision,
+          };
+    if (!place) return;
+    onHeld.current = onShow?.(place) ?? null;
+    reportHeld();
   });
   const reading = file !== undefined;
   // An alert that arrives while its place shows stays unread, because the owner can be away.
   useEffect(() => {
     // Back restores the tab after the first render, whose place the owner never sees.
     const timer = setTimeout(() => showPlace());
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      onHeld.current = null;
+    };
   }, [loaded, reading, tab, shownRevision?.id, shownRevision?.revision, opened]);
+  useEffect(() => reportHeld(), [view]);
   if (error) return <p className={styles.failed}>{error.message}</p>;
   if (!view) return null;
   const { project, steps, repositories, pending } = view;

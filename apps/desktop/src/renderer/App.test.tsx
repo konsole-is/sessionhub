@@ -6565,6 +6565,60 @@ describe('App project alerts', () => {
     await waitFor(() => expect(alerts.mark.mock.calls.slice(1)).toEqual([[['decision'], true]]));
   });
 
+  /** Opens the project again on the data of its first read, while the next read runs. */
+  const reopened = async (notices: Notice[]) => {
+    const next = Promise.withResolvers<ReturnType<typeof loaded>>();
+    let first = true;
+    const app = await start([], { 'projects.get': () => (first ? loaded() : next.promise) });
+    await app.user.click(row());
+    await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    await app.user.click(screen.getByRole('button', { name: /Export API/ }));
+    await screen.findByRole('heading', { name: 'Export API' });
+    first = false;
+    act(() => void app.client.invalidateQueries({ queryKey: keys.project('p1') }));
+    app.show(notices);
+    await app.user.click(row());
+    await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    await settled();
+    return { ...app, next };
+  };
+  const newChange: ProjectAlertItem = { kind: 'planChange', changeId: 'c2' };
+
+  it('reads the alert of a new plan change only once the page shows that change', async () => {
+    const { alerts, next, show } = await reopened([about('old', change), about('new', newChange)]);
+    expect(alerts.mark.mock.calls).toEqual([[['old'], true]]);
+    show([about('new', newChange), about('later', { kind: 'planChange', changeId: 'c3' })]);
+    const view = loaded();
+    for (const id of ['c2', 'c3']) view.pending.push(pendingChange({ id, requestedBy: 's1' }));
+    await act(async () => next.resolve(view));
+    await settled();
+    expect(alerts.mark.mock.calls.slice(1)).toEqual([[['new'], true]]);
+  });
+
+  it('leaves the alert of a new plan change unread when the read of that change fails', async () => {
+    const { alerts, next } = await reopened([about('new', newChange)]);
+    await act(async () => next.reject(new Error('Cannot load the project')));
+    await screen.findByText('Cannot load the project');
+    await settled();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
+  it('reads the alert of an answer only once the discussion shows that answer', async () => {
+    const reply: ProjectAlertItem = { kind: 'answer', decisionId: '002', commentId: '8' };
+    const { alerts, next, user } = await reopened([about('new', reply)]);
+    await user.click(screen.getByRole('button', { name: /Decision 002/ }));
+    await screen.findByRole('heading', { name: 'Name the default' });
+    await settled();
+    expect(alerts.mark).not.toHaveBeenCalled();
+    const view = loaded();
+    view.design!.decisions[1]!.comments = [
+      { id: '8', memberId: 'owner', sessionId: 's1', at: 4, text: 'It is short.', revision: 1 },
+    ];
+    await act(async () => next.resolve(view));
+    await screen.findByText('It is short.');
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['new'], true]]));
+  });
+
   it('leaves an alert unread that arrives while its place shows', async () => {
     const { alerts, show, user } = await start();
     await user.click(row());

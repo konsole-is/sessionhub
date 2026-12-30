@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { Project, Session } from '@sessionhub/protocol';
+import type { Project, ProjectAlertItem, Session } from '@sessionhub/protocol';
 import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
 import { useConfig, useProjectsQuery, useSessions } from './api/queries.ts';
@@ -513,17 +513,23 @@ export function App({
   }
 
   const readShownNotices = (place: ProjectPlace) => {
-    const ids = new Set(projectTarget ? [projectTarget.noticeId] : []);
-    for (const { id, read, source } of notices)
-      if (
-        !read &&
-        source.kind === 'project' &&
-        source.projectId === projectId &&
-        showsItem(place, source.item)
-      )
-        ids.add(id);
-    if (ids.size) bridge().alerts.mark([...ids], true);
+    const clicked = projectTarget?.noticeId;
+    if (clicked) bridge().alerts.mark([clicked], true);
     setProjectTarget(null);
+    let waiting = notices.flatMap(({ id, read, source }) =>
+      !read &&
+      id !== clicked &&
+      source.kind === 'project' &&
+      source.projectId === projectId &&
+      showsItem(place, source.item)
+        ? [{ id, item: source.item }]
+        : [],
+    );
+    return (holds: (item: ProjectAlertItem) => boolean) => {
+      const ids = waiting.filter(({ item }) => holds(item)).map(({ id }) => id);
+      waiting = waiting.filter(({ id }) => !ids.includes(id));
+      if (ids.length) bridge().alerts.mark(ids, true);
+    };
   };
   useLayoutEffect(() => {
     openedNotice?.recordOrigin?.();
