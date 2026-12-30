@@ -149,7 +149,7 @@ export class ProcessFamily {
     return marker === other;
   }
 
-  /** Links detached clients to their terminal. Retry before input if a recheck fails. */
+  /** Links detached clients to their terminal. Retry before input if a wrapper may have exited. */
   windowsTerminalRows(
     rows: ProcessRow[],
     launcher: number,
@@ -171,17 +171,26 @@ export class ProcessFamily {
       );
     });
     const roots = new Set<ProcessRow>();
-    while (detached.length) {
-      const row = detached.pop()!;
+    const pending = detached.map((row) => ({ row, unverifiedParent: false }));
+    while (pending.length) {
+      const { row, unverifiedParent } = pending.pop()!;
       if (row.pid === launcher || row.pid === interactive || !row.started) continue;
-      if (!job.includes(row.pid, row.started)) continue;
-      const terminal = terminalMarker(row.pid);
+      const member = job.membership(row.pid, row.started);
+      if (member === false) continue;
+      if (unverifiedParent && member) {
+        if (this.sameWindowsTerminal(shell, row) !== false) failedRechecks.add(row.ppid);
+        continue;
+      }
+      const terminal = member && terminalMarker(row.pid);
       if (terminal === marker) {
         if (job.includes(row.pid, row.started) && job.includes(interactive, shell.started))
           roots.add(row);
         else failedRechecks.add(row.pid);
       } else if (!terminal) {
-        detached.push(...(children.get(row.pid) ?? []));
+        for (const child of children.get(row.pid) ?? []) {
+          if (child.started && BigInt(child.started) < BigInt(row.started)) continue;
+          pending.push({ row: child, unverifiedParent: member === null });
+        }
         children.delete(row.pid);
       }
     }
