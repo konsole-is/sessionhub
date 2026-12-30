@@ -113,7 +113,8 @@ export function progressAtOf(before: AssessedConcern | null, now: AssessedConcer
   if (!before) return found.at;
   const { decision, own, fix, fixSubject, resolved } = before.found;
   const { progressAt = before.found.at } = before.found;
-  if (decision === 'settled' && own === found.own) return progressAt;
+  const staysSettled = decision === 'settled' && found.decision === 'settled';
+  if (staysSettled && own === found.own) return progressAt;
   const known = new Set(doneIn(before));
   const isNew =
     (found.decision === 'settled' && decision !== 'settled') ||

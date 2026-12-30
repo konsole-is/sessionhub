@@ -859,6 +859,35 @@ describe('an update for the author', manyGitCommands, () => {
     },
   );
 
+  it.each([
+    ['a new reply', 'ask_owner', true],
+    ['a new fix', 'ask_owner', true],
+    ['a new reply', 'settled', false],
+  ] as const)(
+    'after %s to a settled concern that is then %s, stands out: %s',
+    async (what, decision, expected) => {
+      const question = comment('q3', 'owner', 'Name it.');
+      const reply = comment('r3', world.author, 'Named it otherwise.');
+      const hello = comment('IC_a', world.author, 'I look at it.');
+      const show = (headRefOid = record().head, ...replies: (typeof reply)[]) =>
+        poll([...threads, thread('T_3', [question, ...replies])], { ...onHost(hello), headRefOid });
+      const waits = decide('T_2', { decision: 'waiting', note: 'Not yet.' });
+      await poll([...threads, thread('T_3', [question])]);
+      await show();
+      await assess({ concerns: [decide('T_1'), waits, decide('T_3')] });
+      await ask();
+      await write({ id: 'T_2', missing: 'A test.' });
+      await post();
+      expect((await view()).update).toMatchObject({ suggested: false });
+      if (what === 'a new reply') await show(undefined, reply);
+      else await show(world.push({ 'other.txt': 'more\n' }));
+      const fix = what === 'a new fix' ? { fix: { path: 'changed.txt', line: 2 } } : {};
+      const again = decide('T_3', { decision, note: 'It differs.', ...fix });
+      await assess({ concerns: [decide('T_1'), waits, again] });
+      expect((await view()).update).toMatchObject({ suggested: expected });
+    },
+  );
+
   it('does not stand out when the author answered the rest on the pull request', async () => {
     await poll(threads, onHost(comment('IC_a', world.author, 'The test follows tomorrow.')));
     const waits = { decision: 'waiting' as const, note: 'It follows.', answers: ['IC_a'] };
