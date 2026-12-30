@@ -31,6 +31,19 @@ export function cliCommand(): CliCommand {
   return { command: process.execPath, args: [bin] };
 }
 
+/**
+ * Limits the space for new objects in Node.js. With the default limit, the daemon holds about 45 MB
+ * more after steady terminal output. The launcher of a packaged app passes the same flag.
+ */
+const NODE_FLAGS = ['--max-semi-space-size=8'];
+
+/** The arguments that make `cli` run the daemon. */
+export function daemonArgs(cli: CliCommand): string[] {
+  // Without arguments, the command is the launcher of a packaged app and not Node.js.
+  const flags = cli.args.length > 0 ? NODE_FLAGS : [];
+  return [...flags, ...cli.args, 'daemon', 'run'];
+}
+
 /** A daemon that `spawnDaemon` started. `failure` is set when its command could not run. */
 export interface DaemonStart {
   failure: string | null;
@@ -43,7 +56,7 @@ export function spawnDaemon(paths: Paths = resolvePaths()): DaemonStart {
   const log = openSync(paths.log, 'a');
   const cli = cliCommand();
   try {
-    const child = spawn(cli.command, [...cli.args, 'daemon', 'run'], {
+    const child = spawn(cli.command, daemonArgs(cli), {
       cwd: homedir(),
       env: { ...daemonEnv(), ...cli.env },
       detached: true,

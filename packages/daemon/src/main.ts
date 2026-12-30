@@ -1,5 +1,6 @@
 import { cliCommandFromEnv, resolvePaths } from '@sessionhub/protocol/node';
 import { Daemon } from './daemon.ts';
+import { returnFreedMemory } from './processes/free-memory.ts';
 import { isSocketAlive } from './server/socket-server.ts';
 
 // One failed request must not end every session of the owner.
@@ -45,6 +46,7 @@ process.on('SIGHUP', shutdown);
 
 try {
   await daemon.start();
+  returnFreedMemory();
   process.stderr.write(`sessionhubd listening on ${paths.socket}\n`);
 } catch (error) {
   process.stderr.write(`sessionhubd could not start: ${(error as Error).message}\n`);
