@@ -1185,8 +1185,6 @@ export class ReviewSessionService {
           const since = withMatches(point.since, [{ kind: 'comment', id: comment.id }], answered);
           this.store.updateReview(sessionId, {
             hostData: answered.hostData,
-            // The reply is about the point, not about the other comments.
-            seenComments: [...this.reviewOf(sessionId).seenComments, comment.id],
             ...this.pointMarked(answered, { ...point, since }, group),
           });
         } else {
