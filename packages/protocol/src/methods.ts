@@ -498,9 +498,15 @@ export interface Methods {
    * Starts a review session for the pull request `number` of the main checkout `repo`, or
    * returns the live one. Fails with the code `not_cloned` when `repo` is not a main checkout.
    * With `approveWithoutReview`, sessionhub can approve a new review when the agent finds nothing.
+   * With `autoreview`, the agent runs a new review, except on the owner's own pull request.
    */
   'reviews.start': {
-    params: { repo: string; number: number; approveWithoutReview?: boolean };
+    params: {
+      repo: string;
+      number: number;
+      approveWithoutReview?: boolean;
+      autoreview?: boolean;
+    };
     result: Session;
   };
   /** Fails with the code `invalid` for a session that is not a review session. */
@@ -704,7 +710,10 @@ export interface Methods {
    * proposed one, and the private discussions about them. A rejection can no longer be undone.
    */
   'reviews.discard': { params: { sessionId: string }; result: null };
-  /** Changes what sessionhub can do on the code host on its own in the review. */
+  /**
+   * Changes what sessionhub can do on the code host on its own in the review. Fails with the code
+   * `invalid` for `autoreview` on the owner's own pull request.
+   */
   'reviews.setPermission': {
     params: { sessionId: string; permission: ReviewPermission };
     result: null;

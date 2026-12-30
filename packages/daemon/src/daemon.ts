@@ -74,6 +74,7 @@ import { ReviewApprover } from './review-sessions/review-approver.ts';
 import { ReviewFollower } from './review-sessions/review-follower.ts';
 import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewReminder } from './review-sessions/review-reminder.ts';
+import { RoundSender } from './review-sessions/round-sender.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
@@ -181,6 +182,7 @@ export class Daemon {
   readonly reviewPoller: ReviewPoller;
   readonly reviewApprover: ReviewApprover;
   readonly reviewReminder: ReviewReminder;
+  readonly roundSender: RoundSender;
   readonly projects: ProjectService;
   private readonly changeNotes: ChangeNotes;
   readonly worktrees: WorktreeService;
@@ -500,6 +502,7 @@ export class Daemon {
       refresh: (sessionId) => this.reviewPoller.refresh(sessionId),
       announce: (sessionId) => this.reviewFollower.announce(sessionId),
     };
+    this.roundSender = new RoundSender(automatic);
     this.reviewApprover = new ReviewApprover(automatic);
     this.reviewReminder = new ReviewReminder(automatic, () => this.config.reviews.follow.reminder);
     this.reviewPoller = new ReviewPoller({
@@ -509,7 +512,7 @@ export class Daemon {
       hosts,
       reviews: this.reviewSessions,
       follower: this.reviewFollower,
-      senders: [this.reviewApprover, this.reviewReminder],
+      senders: [this.roundSender, this.reviewApprover, this.reviewReminder],
       config,
     });
     this.server = new SocketServer(this.handlers());
@@ -526,6 +529,7 @@ export class Daemon {
         this.sessions.geminiMessages.wake(event.sessionId);
       if (event.topic === 'reviews' && event.sessionId) {
         this.reviewSessions.reviewChanged(event.sessionId);
+        void this.roundSender.run(event.sessionId);
         void this.reviewApprover.run(event.sessionId);
         void this.reviewReminder.run(event.sessionId);
       }
@@ -663,6 +667,7 @@ export class Daemon {
         this.reviews.stop();
         const polling = Promise.all([
           this.reviewPoller.stop(),
+          this.roundSender.stop(),
           this.reviewApprover.stop(),
           this.reviewReminder.stop(),
         ]);

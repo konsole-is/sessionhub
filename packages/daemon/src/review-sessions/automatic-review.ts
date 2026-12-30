@@ -1,5 +1,9 @@
 import { RpcError, type HostReview, type ReviewEvent } from '@sessionhub/protocol';
-import { MAY_HAVE_PUBLISHED_TEXT, type PullRequestForReview } from '../hosts/code-host.ts';
+import {
+  MAY_HAVE_PUBLISHED_TEXT,
+  type PullRequestForReview,
+  type SubmitReviewInput,
+} from '../hosts/code-host.ts';
 import type { Notifier } from '../notifier.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import type { AutomaticReview, Following } from './following.ts';
@@ -24,6 +28,8 @@ export interface Outgoing {
   event: ReviewEvent;
   state: HostReview['state'];
   body: string;
+  /** Its comments on lines. */
+  threads?: SubmitReviewInput['threads'];
   /** Whether the pull request, as the host shows it last, still allows the review. */
   allowedBy?: (now: PullRequestForReview) => boolean;
   /** Adds the review before it goes out, as `kept`. */
@@ -107,7 +113,7 @@ export abstract class AutomaticReviewer {
     if (!outgoing) return;
     const review = store.review(sessionId)!;
     const { slug, number, head, baseRefName, hostData } = review;
-    const { event, state, body } = outgoing;
+    const { event, state, body, threads = [] } = outgoing;
     const host = reviews.hostOf(review);
     const update = (change: (following: Following) => Partial<Following>) => {
       const current = store.review(sessionId)!.following;
@@ -119,7 +125,7 @@ export abstract class AutomaticReviewer {
       // The host refuses no review because of the base branch, so this is the last thing to read.
       const now = await host.pullRequestForReview(slug, number);
       if (
-        now?.state !== 'open' ||
+        now?.state !== review.state ||
         now.headRefOid !== head ||
         now.baseRefName !== baseRefName ||
         now.baseRefOid !== baseTip ||
@@ -139,7 +145,7 @@ export abstract class AutomaticReviewer {
         commit: head,
         event,
         body,
-        threads: [],
+        threads,
         replies: [],
         beforeWrite,
       });
@@ -156,6 +162,7 @@ export abstract class AutomaticReviewer {
               body,
               submittedAt: Date.now(),
               commitOid: head,
+              commentCount: threads.length,
             },
           ],
           reviewRequest: null,

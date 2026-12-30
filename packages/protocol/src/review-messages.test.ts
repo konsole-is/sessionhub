@@ -3,6 +3,8 @@ import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 import {
   asksForProposals,
   asksForUpdate,
+  autoreviewLabel,
+  DEFAULT_AUTOREVIEW_INSTRUCTIONS,
   DEFAULT_REMINDER,
   FOLLOW_INSTRUCTIONS_LIMIT,
   REVIEW_RULE,
@@ -15,6 +17,8 @@ import {
   reviewUpdateMessage,
   reviewStartPrompt,
   updateText,
+  withAutoreviewLabel,
+  type FollowUp,
   type OpenPoint,
 } from './review-messages.ts';
 
@@ -105,6 +109,13 @@ describe('review messages', () => {
   it('start prompt names no instructions while they are blank', () => {
     expect(reviewStartPrompt(pr, ' \n ')).toBe(reviewStartPrompt(pr, ''));
     expect(reviewStartPrompt(pr, '')).not.toContain("The owner's instructions");
+  });
+
+  it('start prompt tells the agent that it runs the review with autoreview', () => {
+    const prompt = reviewStartPrompt(pr, '', true);
+    expect(prompt).toContain('You run this review for the owner');
+    expect(prompt).not.toContain('only when the owner asks');
+    expect(reviewStartPrompt(pr, '')).not.toContain('You run this review');
   });
 
   it('propose message lists only the unresolved host threads, by the first line of their first comment', () => {
@@ -287,6 +298,77 @@ describe('reviewFollowMessage', () => {
 
   it('says that the owner has no open concern', () => {
     expect(reviewFollowMessage(follow({ concerns: [] }), '')).toContain('no open concern');
+  });
+});
+
+describe('withAutoreviewLabel', () => {
+  it('puts the name of the agent on a line of its own before the text', () => {
+    expect(withAutoreviewLabel('claude', 'Why?')).toBe('[Claude Autoreview]\n\nWhy?');
+    expect(withAutoreviewLabel('codex', 'Why?')).toBe('[Codex Autoreview]\n\nWhy?');
+  });
+
+  it('does not repeat a label that the agent wrote', () => {
+    const text = withAutoreviewLabel('claude', 'Why?');
+    expect(withAutoreviewLabel('claude', text)).toBe(text);
+    expect(withAutoreviewLabel('claude', '[Claude Autoreview] Why?')).toBe(text);
+  });
+});
+
+describe('reviewFollowMessage with autoreview', () => {
+  const follow = (autoreview: Partial<NonNullable<FollowUp['autoreview']>> = {}): FollowUp => ({
+    message: 3,
+    pullRequest: pr,
+    events: ['mona pushed.'],
+    head: 'a'.repeat(40),
+    base: 'b'.repeat(40),
+    newHead: false,
+    sameChanges: false,
+    reviewed: false,
+    approved: null,
+    concerns: [],
+    toRead: [],
+    comments: [],
+    autoreview: { label: autoreviewLabel('claude'), started: false, unsent: [], ...autoreview },
+  });
+
+  it('asks for the comments before the assessment, and for no new review of the owner', () => {
+    const text = reviewFollowMessage(follow(), DEFAULT_AUTOREVIEW_INSTRUCTIONS);
+    expect(text).toContain('You run this review for the owner:');
+    expect(text.indexOf('propose_review_comments')).toBeLessThan(text.indexOf('assess_review'));
+    expect(text).toContain('Do not use review_again');
+    expect(text).toContain('[Claude Autoreview]');
+    expect(text).toContain(`Give it message 3, head ${'a'.repeat(40)}`);
+    expect(text).not.toContain('use ask_owner, and say what you found');
+    expect(text.endsWith(DEFAULT_AUTOREVIEW_INSTRUCTIONS)).toBe(true);
+  });
+
+  it('asks for the whole pull request only before the first review', () => {
+    const whole = 'Go through all of its changes';
+    expect(reviewFollowMessage(follow(), '')).toContain(whole);
+    expect(reviewFollowMessage(follow({ started: true }), '')).not.toContain(whole);
+  });
+
+  it('lists the comments that did not go out, and fits with many of them', () => {
+    const unsent = [
+      { place: 'src/upload.ts:12', body: 'Name the limit.\nIt is not clear.' },
+      { place: null, body: 'Please add a test.' },
+    ];
+    const text = reviewFollowMessage(follow({ unsent }), '');
+    expect(text).toContain('src/upload.ts:12: Name the limit.\n  It is not clear.');
+    expect(text).toContain('overall comment: Please add a test.');
+    expect(text).toContain('Propose again');
+    const many = Array.from({ length: 200 }, () => ({ place: 'a.ts:1', body: 'x'.repeat(500) }));
+    const long = reviewFollowMessage(follow({ unsent: many }), 'Be strict.');
+    expect(long.length).toBeLessThanOrEqual(8000);
+    expect(long).toMatch(/and \d+ more comments/);
+    expect(long.endsWith('Be strict.')).toBe(true);
+  });
+
+  it('fits with the longest instructions', () => {
+    const own = `${'y'.repeat(FOLLOW_INSTRUCTIONS_LIMIT - 1)}.`;
+    const text = reviewFollowMessage(follow(), own);
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text.endsWith(own)).toBe(true);
   });
 });
 

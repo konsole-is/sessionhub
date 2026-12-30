@@ -4,7 +4,7 @@ import type { ReviewRecord } from '../store/store.ts';
 import {
   authorComments,
   commentKey,
-  withoutReminders,
+  reviewsOfOwner,
   type Following,
   type Point,
   type ThreadState,
@@ -25,15 +25,18 @@ export function ownerComments(
   review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
 ): OwnerComment[] {
   const { viewer, comments } = review.hostData;
-  const { updates } = review.following;
+  const { updates, approvals } = review.following;
+  const approved = new Set(approvals.map(({ reviewId }) => reviewId));
   if (viewer === null || viewer === review.author) return [];
   const found = [
-    ...withoutReminders(review).map(({ id, body, submittedAt }) => ({
-      id,
-      kind: 'review' as const,
-      body,
-      at: submittedAt,
-    })),
+    ...reviewsOfOwner(review)
+      .filter(({ id }) => !approved.has(id))
+      .map(({ id, body, submittedAt }) => ({
+        id,
+        kind: 'review' as const,
+        body,
+        at: submittedAt,
+      })),
     ...comments
       .filter(({ id, author }) => author.login === viewer && !(id in updates))
       .map(({ id, body, createdAt }) => ({ id, kind: 'comment' as const, body, at: createdAt })),

@@ -10,11 +10,13 @@ import type {
   ResultOf,
   ReviewApproval,
   ReviewComment,
+  ReviewPermission,
   ReviewPullRequest,
   ReviewTurn,
   Session,
   SuggestionRequest,
   Thread,
+  ThreadAbout,
   Workspace,
   HostReviewThread,
 } from '@sessionhub/protocol';
@@ -90,7 +92,9 @@ import {
 } from './concerns.ts';
 import {
   afterReview,
+  isAutoreview,
   isFollowed,
+  NO_ROUND,
   NOT_FOLLOWED,
   stateOfThread,
   type Following,
@@ -107,6 +111,7 @@ import {
   withPoint,
 } from './points.ts';
 import type { ProposalRow } from './proposals.ts';
+import { takesProposals, type UnsentRound } from './rounds.ts';
 import { reviewEvents } from './review-events.ts';
 import {
   diffLinesRefusal,
@@ -281,6 +286,7 @@ export class ReviewSessionService {
     repo,
     number,
     approveWithoutReview = false,
+    autoreview = false,
   }: ParamsOf<'reviews.start'>): Promise<ResultOf<'reviews.start'>> {
     const mainCheckout = await this.mainCheckoutOf(repo);
     const repoRef = await this.repoOf(mainCheckout);
@@ -289,7 +295,8 @@ export class ReviewSessionService {
     const key = `${repoRef.slug}#${number}`;
     const running = this.starting.get(key);
     if (running) return running;
-    const start = this.startNow(mainCheckout, repoRef, number, approveWithoutReview);
+    const permission = autoreview ? 'autoreview' : approveWithoutReview ? 'without_review' : null;
+    const start = this.startNow(mainCheckout, repoRef, number, permission);
     this.starting.set(key, start);
     try {
       return await start;
@@ -302,7 +309,7 @@ export class ReviewSessionService {
     mainCheckout: string,
     repo: RepoRef,
     number: number,
-    approveWithoutReview: boolean,
+    chosen: ReviewPermission | null,
   ): Promise<Session> {
     const host = this.hosts.get(repo);
     if (!host) throw new RpcError(`sessionhub cannot reach ${repo.host}`, 'unavailable');
@@ -336,10 +343,15 @@ export class ReviewSessionService {
       state: found.state,
       isOwn: found.viewerIsAuthor,
     };
+    const permission = pr.isOwn && chosen === 'autoreview' ? null : chosen;
     const session = await this.sessions.create(
       {
         cwd: mainCheckout,
-        prompt: reviewStartPrompt(pr, this.settings().startInstructions),
+        prompt: reviewStartPrompt(
+          pr,
+          this.settings().startInstructions,
+          permission === 'autoreview',
+        ),
         // A session title must hold no control character.
         title: `#${number} ${found.title}`.replace(/\p{Cc}/gu, ' '),
       },
@@ -377,10 +389,7 @@ export class ReviewSessionService {
               notifiedComments: [],
               endedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : null,
               concernMarks: {},
-              following: {
-                ...NOT_FOLLOWED,
-                permission: approveWithoutReview ? 'without_review' : null,
-              },
+              following: { ...NOT_FOLLOWED, permission },
               createdAt: Date.now(),
             });
           } catch (error) {
@@ -533,13 +542,95 @@ export class ReviewSessionService {
     permission,
   }: ParamsOf<'reviews.setPermission'>): Promise<ResultOf<'reviews.setPermission'>> {
     return this.inTurn(sessionId, async () => {
-      if (!['ask', 'after_review', 'without_review'].includes(permission))
+      if (!['ask', 'after_review', 'without_review', 'autoreview'].includes(permission))
         throw new RpcError(`unknown permission ${String(permission)}`, 'invalid');
-      const { following } = this.reviewOf(sessionId);
-      this.store.updateReview(sessionId, { following: { ...following, permission } });
+      const review = this.reviewOf(sessionId);
+      const { following } = review;
+      if (permission === 'autoreview' && review.isOwn)
+        throw new RpcError('sessionhub cannot review your own pull request for you', 'invalid');
+      const patch =
+        permission === 'autoreview' && !isAutoreview(following)
+          ? this.handedOver(review)
+          : permission === 'autoreview'
+            ? {}
+            : { round: NO_ROUND };
+      this.store.updateReview(sessionId, { following: { ...following, ...patch, permission } });
       this.notifier.changed('reviews', sessionId);
       return null;
     });
+  }
+
+  /** What changes in `Following` when the agent takes over the review `review`. */
+  private handedOver({ sessionId, following, overall }: ReviewRecord): Partial<Following> {
+    const comments = this.store
+      .reviewComments(sessionId)
+      .filter(
+        ({ state, origin, replyTo }) => state === 'proposed' && origin === 'agent' && !replyTo,
+      )
+      .map(({ id }) => id);
+    return {
+      // The next message gives them back to the agent, which proposes again what still holds.
+      round: { comments, overall: !overall?.body, assessedAt: null },
+      // The agent hears of the pull request as in a first message, also when nothing happened.
+      heard: null,
+      owedSince: Date.now(),
+      askedAt: null,
+      // An answer to the message before this one is about another task.
+      message: following.message + 1,
+    };
+  }
+
+  /** What the agent of `review` proposed for its next review, without what the owner took. */
+  unsentRound({ sessionId, following, proposedReview, overall }: ReviewRecord): UnsentRound {
+    const { round, rounds, editedSuggestions } = following;
+    if (!isAutoreview(following)) return { comments: [], overall: null };
+    const ids = new Set(round.comments);
+    const taken = new Set([...editedSuggestions, ...rounds.flatMap(({ comments }) => comments)]);
+    const isDiscussed = (about: ThreadAbout) =>
+      this.store.discussionAbout(sessionId, about) !== null;
+    const comments = this.store
+      .reviewComments(sessionId)
+      .filter(
+        ({ id, state }) =>
+          state === 'proposed' &&
+          ids.has(id) &&
+          !taken.has(id) &&
+          !isDiscussed({ kind: 'comment', id }),
+      );
+    const isOpen =
+      round.overall &&
+      proposedReview !== null &&
+      !overall?.body &&
+      !rounds.some(({ overallAt }) => overallAt === proposedReview.at) &&
+      !isDiscussed({ kind: 'overall' });
+    return { comments, overall: isOpen ? proposedReview : null };
+  }
+
+  /** Takes the comments of `unsent` out of the review, because the agent proposes them again. */
+  dropRound(sessionId: string, unsent: UnsentRound): void {
+    for (const { id } of unsent.comments)
+      if (this.store.reviewComment(id)?.state === 'proposed') this.store.deleteReviewComment(id);
+    const { proposedReview } = this.reviewOf(sessionId);
+    if (unsent.overall && proposedReview?.at === unsent.overall.at)
+      this.store.updateReview(sessionId, { proposedReview: null });
+  }
+
+  /** Marks as submitted what went out in the reviews of the agent that the host has. */
+  closeRounds(sessionId: string): void {
+    const { following, proposedReview } = this.reviewOf(sessionId);
+    let changed = false;
+    for (const { reviewId, comments, overallAt } of following.rounds) {
+      if (reviewId === null) continue;
+      for (const id of comments) {
+        if (this.store.reviewComment(id)?.state !== 'proposed') continue;
+        this.store.updateReviewComment(id, { state: 'submitted', hostReviewId: reviewId });
+        changed = true;
+      }
+      if (proposedReview === null || proposedReview.at !== overallAt) continue;
+      this.store.updateReview(sessionId, { proposedReview: null });
+      changed = true;
+    }
+    if (changed) this.notifier.changed('reviews', sessionId);
   }
 
   /** Changes whether the author gets reminders, as `reviews.setReminder` says. */
@@ -698,13 +789,18 @@ export class ReviewSessionService {
     overviewChanged(this.notifier, this.store, sessionId);
   }
 
+  /** How many suggestions the owner must decide on. The next review of the agent has none. */
   private waitingSuggestions(sessionId: string, review: ReviewRecord): number {
+    const round = this.unsentRound(review);
+    const own = new Set(round.comments.map(({ id }) => id));
     const comments = this.store
       .reviewComments(sessionId)
-      .filter((comment) => comment.state === 'proposed' && !comment.outdated).length;
+      .filter(
+        ({ id, state, outdated }) => state === 'proposed' && !outdated && !own.has(id),
+      ).length;
     const overall = review.overall?.body
       ? review.overall.proposed
-      : this.proposedNow(review) !== null;
+      : this.proposedNow(review) !== null && round.overall === null;
     return comments + (overall ? 1 : 0);
   }
 
@@ -1576,6 +1672,7 @@ export class ReviewSessionService {
         if (params.body !== undefined) {
           checkReplaces(params.replaces, comment.body);
           Object.assign(patch, { body: checkedBody(params.body), previous: null });
+          if (params.proposed) this.keepSuggestion(review, comment.id);
         }
         if (params.toLine !== undefined || params.fromLine !== undefined) {
           if (comment.replyTo !== null)
@@ -1604,6 +1701,12 @@ export class ReviewSessionService {
     const updated = this.store.reviewComment(comment.id)!;
     this.notifier.changed('reviews', params.sessionId);
     return publicComment(updated);
+  }
+
+  /** Keeps the suggestion `id` with a text of the owner out of the reviews of the agent. */
+  private keepSuggestion({ sessionId, following }: ReviewRecord, id: number): void {
+    const editedSuggestions = [...new Set([...following.editedSuggestions, id])];
+    this.store.updateReview(sessionId, { following: { ...following, editedSuggestions } });
   }
 
   /**
@@ -2012,10 +2115,22 @@ export class ReviewSessionService {
     overall: ProposedReview | null = null,
   ): Promise<boolean> {
     return this.inTurn(sessionId, async () => {
-      for (const row of rows) this.store.insertReviewComment(sessionId, row);
-      const review = this.reviewOf(sessionId);
-      const kept = overall !== null && overall.head === review.head && overall.base === review.base;
+      const ids = rows.map((row) => this.store.insertReviewComment(sessionId, row).id);
+      const before = this.reviewOf(sessionId);
+      const kept = overall !== null && overall.head === before.head && overall.base === before.base;
       if (kept) this.store.updateReview(sessionId, { proposedReview: overall });
+      if (takesProposals(before)) {
+        const { following } = before;
+        const { round } = following;
+        const comments = [...round.comments, ...ids];
+        this.store.updateReview(sessionId, {
+          following: {
+            ...following,
+            round: { ...round, comments, overall: round.overall || kept },
+          },
+        });
+      }
+      const review = this.reviewOf(sessionId);
       const found = rows.length + (kept ? 1 : 0);
       if (review.suggestions && found > 0)
         this.store.updateReview(sessionId, {

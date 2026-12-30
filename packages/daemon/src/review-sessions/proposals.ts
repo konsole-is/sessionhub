@@ -2,7 +2,9 @@ import { RpcError, type ProposedReview, type ReviewEvent } from '@sessionhub/pro
 import { mergeBase, tryGit } from '../git/git.ts';
 import type { Notifier } from '../notifier.ts';
 import type { ReviewCommentRecord, SessionRecord, Store } from '../store/store.ts';
+import { isAutoreview } from './following.ts';
 import { diffLinesRefusal, pinnedDiff, pinnedHeads } from './pinned-diff.ts';
+import { takesProposals } from './rounds.ts';
 
 /** A comment that the review session proposes, as propose_review_comments takes it. */
 export interface ProposedComment {
@@ -63,6 +65,7 @@ export async function proposeComments(
     );
   // The merge base of an earlier head can be older than the pinned one.
   const base = (await mergeBase(review.mainCheckout, review.base, commit)) ?? review.base;
+  const goesOut = takesProposals(review);
   const files = await pinnedDiff(review.mainCheckout, base, commit);
   const refused: string[] = [];
   const rows: ProposalRow[] = [];
@@ -109,6 +112,12 @@ export async function proposeComments(
   }
   return [
     `Recorded ${rows.length} proposals.`,
+    ...(goesOut ? ['They go out after you call assess_review.'] : []),
+    ...(!goesOut && isAutoreview(review.following)
+      ? [
+          'They wait for the owner, because no message about the pull request waits for your assessment.',
+        ]
+      : []),
     ...(overall && kept ? ['Recorded the overall comment and verdict.'] : []),
     ...(overall && !kept
       ? [

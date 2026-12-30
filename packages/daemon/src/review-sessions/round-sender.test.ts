@@ -1,0 +1,447 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReviewPermission } from '@sessionhub/protocol';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
+import { followedReview } from '../../test/followed-review.ts';
+import { reviewDaemon } from '../../test/review-daemon.ts';
+import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
+import { NOT_FOLLOWED } from './following.ts';
+
+const LABEL = '[Fake Autoreview]\n\n';
+
+describe('autoreview', manyGitCommands, () => {
+  const world = followedReview();
+  const { answer, assess, comment, ownReviews, poll, push, record, sends, thread, view } = world;
+
+  const allow = (permission: ReviewPermission) =>
+    world.env.client.request('reviews.setPermission', { sessionId: world.session.id, permission });
+  /** Resolves when nothing that sessionhub does on its own runs. */
+  const settle = async () => {
+    await world.env.daemon.roundSender.run(world.session.id);
+    await world.env.daemon.reviewApprover.run(world.session.id);
+  };
+  const submitted = () => world.env.host.submitted;
+  /** The review comments of the session with the state and the text of each. */
+  const comments = async () => (await view()).comments.map(({ state, body }) => ({ state, body }));
+  const propose = (body = 'Why?', overall?: string) =>
+    world.env.daemon.reviewSessions.storeProposals(
+      world.session.id,
+      [
+        {
+          sessionId: world.session.id,
+          path: 'changed.txt',
+          fromLine: null,
+          toLine: 2,
+          replyTo: null,
+          body,
+          origin: 'agent',
+          state: 'proposed',
+          outdated: false,
+          writtenAt: record().head,
+        },
+      ],
+      overall === undefined
+        ? null
+        : {
+            body: overall,
+            event: 'request_changes',
+            at: Date.now(),
+            head: record().head,
+            base: record().base,
+          },
+    );
+  /** Makes the review one that nobody reviewed yet, as after a start with autoreview. */
+  const start = async () => {
+    const { store } = world.env.daemon;
+    store.updateReview(world.session.id, {
+      reviewedHead: null,
+      reviewedBase: null,
+      coveredReview: null,
+      following: { ...NOT_FOLLOWED, permission: 'autoreview' },
+    });
+    await poll([], { reviews: { nodes: sentReviews() } });
+  };
+  /** The reviews on the host without the first one of `ownReviews`, with their comments. */
+  const sentReviews = () =>
+    ownReviews()
+      .slice(1)
+      .map((review, index) => {
+        const { body, threads, replies } = submitted()[index]!;
+        return { ...review, body, comments: { totalCount: threads.length + replies.length } };
+      });
+  const pollSent = (threads: Parameters<typeof poll>[0] = [], patch = {}) =>
+    poll(threads, { reviews: { nodes: sentReviews() }, ...patch });
+  const wait = { outcome: 'wait' as const, reason: 'The author must answer.' };
+  const approve = { outcome: 'approve' as const, reason: 'Nothing is wrong.' };
+
+  describe('of a new pull request', () => {
+    beforeEach(start);
+
+    it('asks the agent to review all of it', () => {
+      expect(sends().at(-1)).toContain('You run this review for the owner:');
+      expect(sends().at(-1)).toContain('Go through all of its changes');
+    });
+
+    it('sends what the agent proposed as one review with labels, after the assessment', async () => {
+      await propose('Why?', 'Please add a test.');
+      await settle();
+      expect(submitted()).toEqual([]);
+      await assess(wait);
+      await settle();
+      expect(submitted()).toEqual([
+        {
+          slug: 'acme/widgets',
+          number: 1,
+          commit: world.env.repo.head,
+          event: 'comment',
+          body: `${LABEL}Please add a test.`,
+          threads: [{ path: 'changed.txt', line: 2, startLine: null, body: `${LABEL}Why?` }],
+          replies: [],
+        },
+      ]);
+      expect((await view()).proposedReview).toBeNull();
+      expect(await comments()).toEqual([{ state: 'submitted', body: 'Why?' }]);
+      await pollSent();
+      await settle();
+      expect(submitted()).toHaveLength(1);
+    });
+
+    it('sends the overall comment alone', async () => {
+      await world.env.daemon.reviewSessions.storeProposals(world.session.id, [], {
+        body: 'Please add a test.',
+        event: 'comment',
+        at: Date.now(),
+        head: record().head,
+        base: record().base,
+      });
+      await assess(wait);
+      await settle();
+      expect(submitted()).toMatchObject([{ body: `${LABEL}Please add a test.`, threads: [] }]);
+    });
+
+    it('sends nothing when the agent proposed nothing', async () => {
+      await assess(wait);
+      await settle();
+      expect(submitted()).toEqual([]);
+    });
+
+    it('approves with a label when the agent finds nothing', async () => {
+      await assess(approve);
+      await settle();
+      expect(submitted()).toMatchObject([
+        { event: 'approve', body: `${LABEL}Approved. I found nothing that must change.` },
+      ]);
+      const before = sends().length;
+      await pollSent();
+      expect((await view()).approval!.waitsOn).toBe('approved');
+      expect(sends()).toHaveLength(before);
+    });
+
+    it('refuses an approval of what the agent wants to change, and a new review of the owner', async () => {
+      await propose();
+      await expect(assess(approve)).rejects.toMatchObject({ code: 'invalid' });
+      await expect(assess({ outcome: 'review_again', reason: 'Look.' })).rejects.toMatchObject({
+        code: 'invalid',
+      });
+      await assess(wait);
+    });
+
+    it('does not count as a review of the owner', async () => {
+      await propose('Why?', 'Please add a test.');
+      await assess(wait);
+      await settle();
+      const before = sends().length;
+      const { reviewedHead, changedSinceReview, unreadComments } = await pollSent();
+      expect(reviewedHead).toBeNull();
+      expect(changedSinceReview).toBeNull();
+      expect(unreadComments).toEqual([]);
+      expect(sends()).toHaveLength(before);
+    });
+
+    it('goes on after a push, and names the open comment', async () => {
+      await propose();
+      await assess(wait);
+      await settle();
+      const why = [thread('T_1', [comment('C_1', 'owner', `${LABEL}Why?`)])];
+      await pollSent(why);
+      world.setFollowing({ headAt: 0 });
+      const head = push({ 'added.txt': 'new\nmore\n' });
+      await pollSent(why, { headRefOid: head });
+      world.setFollowing({ headAt: 0 });
+      await pollSent(why, { headRefOid: head });
+      expect(sends().at(-1)).toContain('T_1 · changed.txt:2');
+      expect(sends().at(-1)).not.toContain('Go through all of its changes');
+    });
+
+    it('approves when every discussion is settled', async () => {
+      await propose();
+      await assess(wait);
+      await settle();
+      const why = (resolvedBy: string | null = null) =>
+        thread(
+          'T_1',
+          [comment('C_1', 'owner', `${LABEL}Why?`), comment('C_2', 'mona', 'Fixed.')],
+          resolvedBy,
+        );
+      const threads = [why()];
+      const { host } = world.env;
+      const resolve = host.setResolved.bind(host);
+      host.setResolved = async (...params) => {
+        threads[0] = why('owner');
+        await resolve(...params);
+      };
+      await pollSent(threads);
+      await assess({ ...approve, concerns: [world.decide('T_1')] });
+      await settle();
+      expect(world.env.host.writes).toContain('resolve T_1');
+      expect(submitted().at(-1)).toMatchObject({
+        event: 'approve',
+        body: `${LABEL}Approved. Every discussion is settled.`,
+      });
+    });
+
+    it('drops the comments of an earlier commit, and gives them to the agent again', async () => {
+      await propose('Name the limit.');
+      const head = push({ 'added.txt': 'new\nmore\n' });
+      answer([], { headRefOid: head, reviews: { nodes: [] } });
+      await assess(wait);
+      await settle();
+      expect(submitted()).toEqual([]);
+      expect(record().head).toBe(head);
+      world.setFollowing({ headAt: 0 });
+      await pollSent([], { headRefOid: head });
+      expect(sends().at(-1)).toContain('changed.txt:2: Name the limit.');
+      expect(await comments()).toEqual([]);
+      await assess(wait);
+      await settle();
+      expect(submitted()).toEqual([]);
+    });
+
+    it('leaves a comment that the owner wrote to the owner', async () => {
+      await world.env.client.request('reviews.addDraft', {
+        sessionId: world.session.id,
+        path: 'changed.txt',
+        fromLine: null,
+        toLine: 2,
+        body: 'Mine.',
+        origin: 'you',
+        head: record().head,
+      });
+      await propose();
+      await assess(wait);
+      await settle();
+      expect(submitted()[0]!.threads.map(({ body }) => body)).toEqual([`${LABEL}Why?`]);
+      expect(await comments()).toContainEqual({ state: 'draft', body: 'Mine.' });
+    });
+
+    it('leaves a suggestion with a text of the owner to the owner', async () => {
+      await propose();
+      const [proposal] = (await view()).comments;
+      await world.env.client.request('reviews.updateComment', {
+        sessionId: world.session.id,
+        id: proposal!.id,
+        action: 'edit',
+        body: 'Why not?',
+        replaces: 'Why?',
+        proposed: true,
+      });
+      await assess(wait);
+      await settle();
+      expect(submitted()).toEqual([]);
+      expect(await comments()).toEqual([{ state: 'proposed', body: 'Why not?' }]);
+    });
+
+    it('leaves the suggestions that the owner asked for to the owner, and waits for them', async () => {
+      world.env.daemon.store.updateReview(world.session.id, {
+        suggestions: { state: 'asked', at: Date.now(), found: 0 },
+      });
+      await propose();
+      await assess(approve);
+      await settle();
+      expect(submitted()).toEqual([]);
+      expect((await view()).approval).toMatchObject({ waitsOn: 'unfinished' });
+    });
+
+    it('comments on a draft, and does not approve it', async () => {
+      const { reviewable } = world.env.host;
+      reviewable.set('acme/widgets#1', { ...reviewable.get('acme/widgets#1')!, state: 'draft' });
+      await poll([], { isDraft: true, reviews: { nodes: [] } });
+      await propose();
+      await assess(wait);
+      await settle();
+      expect(submitted()).toMatchObject([{ event: 'comment' }]);
+      await pollSent([], { isDraft: true });
+      await assess(approve);
+      await settle();
+      expect(submitted()).toHaveLength(1);
+      expect((await view()).approval).toMatchObject({ waitsOn: 'draft' });
+    });
+
+    it('leaves a comment that the agent proposed outside a review to the owner', async () => {
+      await assess(wait);
+      await propose();
+      await settle();
+      expect(submitted()).toEqual([]);
+      expect(await comments()).toEqual([{ state: 'proposed', body: 'Why?' }]);
+    });
+
+    it('sends no comment after the owner took over, and leaves them as suggestions', async () => {
+      await propose();
+      await allow('ask');
+      await assess(wait).catch(() => {});
+      await settle();
+      expect(submitted()).toEqual([]);
+      expect(await comments()).toEqual([{ state: 'proposed', body: 'Why?' }]);
+    });
+
+    it('stops while the host prepares the review when the owner takes over', async () => {
+      await propose();
+      const { host } = world.env;
+      const read = host.pullRequestForReview.bind(host);
+      let stopped = false;
+      host.pullRequestForReview = async (...params) => {
+        if (!stopped) {
+          stopped = true;
+          const { store } = world.env.daemon;
+          const { following } = record();
+          store.updateReview(world.session.id, { following: { ...following, permission: 'ask' } });
+        }
+        return read(...params);
+      };
+      await assess(wait);
+      await settle();
+      expect(stopped).toBe(true);
+      expect(submitted()).toEqual([]);
+    });
+
+    it('goes on to follow the pull request after the owner took over', async () => {
+      await propose();
+      await assess(wait);
+      await settle();
+      await allow('ask');
+      const before = sends().length;
+      await pollSent([
+        thread('T_1', [comment('C_1', 'owner', `${LABEL}Why?`), comment('C_2', 'mona')]),
+      ]);
+      expect(sends()).toHaveLength(before + 1);
+      expect(sends().at(-1)).not.toContain('You run this review');
+    });
+
+    it('tries a refused review three times', async () => {
+      world.env.host.submitFail = new Error('422 no');
+      vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      await propose();
+      await assess(wait);
+      const send = vi.spyOn(world.env.host, 'submitReview');
+      for (let round = 0; round < 5; round += 1) await settle();
+      expect(record().following.roundRefused).toMatchObject({ tries: 3, error: '422 no' });
+      expect(send.mock.calls.length).toBeLessThanOrEqual(3);
+      expect(await comments()).toEqual([{ state: 'proposed', body: 'Why?' }]);
+    });
+
+    it('finds a review whose answer got lost, and sends no second one', async () => {
+      const { host } = world.env;
+      const send = host.submitReview.bind(host);
+      vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      host.submitReview = async (input) => {
+        await send(input);
+        throw new Error(MAY_HAVE_PUBLISHED_TEXT);
+      };
+      await propose('Why?', 'Please add a test.');
+      await assess(wait);
+      await settle();
+      expect(record().following.rounds).toMatchObject([{ reviewId: null }]);
+      await pollSent();
+      await settle();
+      expect(record().following.rounds).toMatchObject([{ reviewId: 'PRR_1' }]);
+      expect(await comments()).toEqual([{ state: 'submitted', body: 'Why?' }]);
+      expect((await view()).proposedReview).toBeNull();
+      expect(submitted()).toHaveLength(1);
+    });
+
+    it('sends the review again when the host never got it', async () => {
+      const { host } = world.env;
+      const send = host.submitReview.bind(host);
+      vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      host.submitReview = async ({ beforeWrite }) => {
+        await beforeWrite?.();
+        host.submitReview = send;
+        throw new Error(MAY_HAVE_PUBLISHED_TEXT);
+      };
+      await propose();
+      await assess(wait);
+      await settle();
+      expect(submitted()).toEqual([]);
+      await pollSent();
+      await settle();
+      expect(submitted()).toHaveLength(1);
+      expect(record().following.rounds).toMatchObject([{ reviewId: 'PRR_1' }]);
+    });
+  });
+
+  describe('that the owner hands over during a review', () => {
+    beforeEach(async () => {
+      await poll([]);
+      await assess(wait);
+    });
+
+    it('tells the agent at once, and gives it the suggestions that wait', async () => {
+      await propose('Name the limit.');
+      await allow('autoreview');
+      await poll([]);
+      expect(sends().at(-1)).toContain('You run this review for the owner:');
+      expect(sends().at(-1)).toContain('changed.txt:2: Name the limit.');
+      expect(await comments()).toEqual([]);
+    });
+
+    it('sends no suggestion that the agent did not propose again', async () => {
+      await propose();
+      await allow('autoreview');
+      await settle();
+      expect(submitted()).toEqual([]);
+    });
+
+    it('takes no answer to a message from before', async () => {
+      const { message } = record().following;
+      await allow('autoreview');
+      await expect(assess({ ...wait, message })).rejects.toMatchObject({ code: 'outdated' });
+    });
+
+    it('leaves a suggestion that the owner discusses to the owner', async () => {
+      await propose('Name the limit.');
+      const [proposal] = (await view()).comments;
+      vi.spyOn(world.env.daemon.store, 'discussionAbout').mockImplementation(
+        (_, about) =>
+          (about.kind === 'comment' && about.id === proposal!.id ? { id: 1 } : null) as never,
+      );
+      await allow('autoreview');
+      await poll([]);
+      expect(sends().at(-1)).not.toContain('Name the limit.');
+      expect(await comments()).toEqual([{ state: 'proposed', body: 'Name the limit.' }]);
+    });
+  });
+
+  it.each([
+    [false, 'autoreview'],
+    [true, null],
+  ])('starts with a review, but not of an own pull request (%s)', async (isOwn, permission) => {
+    const env = await reviewDaemon();
+    try {
+      const { reviewable } = env.host;
+      const known = reviewable.get('acme/widgets#1')!;
+      reviewable.set('acme/widgets#1', { ...known, viewerIsAuthor: isOwn });
+      const { id } = await env.client.request('reviews.start', {
+        repo: env.repo.dir,
+        number: 1,
+        autoreview: true,
+      });
+      expect(env.daemon.store.review(id)!.following.permission).toBe(permission);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it('is refused on the own pull request of the owner', async () => {
+    world.env.daemon.store.updateReview(world.session.id, { isOwn: true });
+    await expect(allow('autoreview')).rejects.toMatchObject({ code: 'invalid' });
+  });
+});
