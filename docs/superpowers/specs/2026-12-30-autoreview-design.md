@@ -113,15 +113,15 @@ This policy is a text in Settings, "Your instructions for autoreview", with a de
 
 For each concern, the agent does one of these:
 
-| The author | The agent |
-| --- | --- |
-| Fixed it | Settles it, and sessionhub resolves the thread. No reply is necessary. |
-| Fixed a part | Replies with what is missing. |
-| Asked something | Answers from the code. |
-| Disagrees, with a good reason | Accepts it with a short reply, and settles it. |
-| Disagrees, and the agent still sees a real problem | Replies one time with its reason. |
-| Still refuses after that reply | Gives the concern to the owner, see below. |
-| Resolved the thread without a fix | Replies with what is missing, and sessionhub reopens the thread. |
+| The author                                         | The agent                                                              |
+| -------------------------------------------------- | ---------------------------------------------------------------------- |
+| Fixed it                                           | Settles it, and sessionhub resolves the thread. No reply is necessary. |
+| Fixed a part                                       | Replies with what is missing.                                          |
+| Asked something                                    | Answers from the code.                                                 |
+| Disagrees, with a good reason                      | Accepts it with a short reply, and settles it.                         |
+| Disagrees, and the agent still sees a real problem | Replies one time with its reason.                                      |
+| Still refuses after that reply                     | Gives the concern to the owner, see below.                             |
+| Resolved the thread without a fix                  | Replies with what is missing, and sessionhub reopens the thread.       |
 
 A push alone gets no reply, because the author can still be working. sessionhub sends a reply in a concern only after the author answered, resolved the thread, requested a review or finished, as "When the author is still working" of the earlier design defines it. It sends at most three replies for each concern. After that, the concern goes to the owner. This stops two agents that answer each other. When the owner answers such a concern, the count starts again.
 

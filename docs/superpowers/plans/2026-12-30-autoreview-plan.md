@@ -47,10 +47,12 @@ The PRs are sequential, so no contract is necessary between parallel workers.
 ### Task 1: Level, label and policy in the protocol
 
 **Files:**
+
 - Modify: `packages/protocol/src/model.ts` (`ReviewPermission`), `methods.ts` (`reviews.start`), `config.ts` (`followSchema`), `version.ts`, `review-messages.ts`
 - Test: `packages/protocol/src/review-messages.test.ts`
 
 **Interfaces — Produces:**
+
 - `type ReviewPermission = 'ask' | 'after_review' | 'without_review' | 'autoreview'`
 - `reviews.start` params: `autoreview?: boolean`
 - `reviews.follow.autoreview: boolean` (default `false`) and `reviews.follow.autoreviewInstructions: string` (default `DEFAULT_AUTOREVIEW_INSTRUCTIONS`, same limit as `instructions`)
@@ -65,6 +67,7 @@ The PRs are sequential, so no contract is necessary between parallel workers.
 ### Task 2: A review that autoreview sent is no review of the owner
 
 **Files:**
+
 - Modify: `following.ts`, `approval.ts`, `points.ts`, `review-events.ts`, `review-poller.ts`, `review-session-service.ts`
 - Create: `rounds.ts`, `rounds.test.ts`
 
@@ -100,6 +103,7 @@ export const roundsAfter: (rounds: Round[], listed: HostReview[]) => Round[];
 ### Task 3: The sender of rounds
 
 **Files:**
+
 - Create: `round-sender.ts`, `round-sender.test.ts`
 - Modify: `automatic-review.ts` (`Outgoing.threads`, `Outgoing.replies`, default `[]`), `review-follower.ts`, `review-session-service.ts` (`start`, `setPermission`, `storeProposals`, `momentOf`), `daemon.ts`
 
@@ -122,6 +126,7 @@ export const roundsAfter: (rounds: Round[], listed: HostReview[]) => Round[];
 ### Task 4: A lost answer, the skill and the docs
 
 **Files:**
+
 - Modify: `review-poller.ts`, `packages/daemon/src/agents/review-skill.ts`, `tool-schemas.ts`, `docs/architecture.md`
 
 - [ ] Test: the host takes the round and its answer gets lost (`MAY_HAVE_PUBLISHED_TEXT`). The next poll stores the id, and no second review goes out.

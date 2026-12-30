@@ -2,7 +2,7 @@
 feature: autoreview
 spec: docs/superpowers/specs/2026-12-30-autoreview-design.md
 plan: docs/superpowers/plans/2026-12-30-autoreview-plan.md
-tracking_issue: "#654"
+tracking_issue: '#654'
 sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: main
@@ -19,11 +19,11 @@ Sequential: #655, then #656, then #657.
 
 ## PRs / worktrees
 
-| Issue | Branch | PR (→ base) | Status |
-| --- | --- | --- | --- |
-| #655 | feat/autoreview | → main | in-progress |
-| #656 | feat/autoreview-follow | → main | not-started |
-| #657 | feat/autoreview-app | → main | not-started |
+| Issue | Branch                 | PR (→ base) | Status      |
+| ----- | ---------------------- | ----------- | ----------- |
+| #655  | feat/autoreview        | → main      | in-progress |
+| #656  | feat/autoreview-follow | → main      | not-started |
+| #657  | feat/autoreview-app    | → main      | not-started |
 
 ## Bubble-up log
 
