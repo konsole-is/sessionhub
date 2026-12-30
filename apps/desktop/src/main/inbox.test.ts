@@ -476,3 +476,58 @@ it('keeps the tab that a session notice opens', () => {
     { source: { kind: 'session', sessionId: 's', tab: 'changes' } },
   ]);
 });
+
+describe('a notice that waits for the owner', () => {
+  const inboxWith = (...alerts: Array<Parameters<Inbox['receive']>[0]>) => {
+    const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    const inbox = new Inbox(join(folder, 'notifications.json'), () => {});
+    for (const each of alerts) inbox.receive(each);
+    return inbox;
+  };
+  const question = { sessionId: 's', title: 'Search needs you', body: 'Which branch?' };
+
+  it('is read once its session no longer needs the owner, also when it is gone', async () => {
+    const prompt = true as const;
+    const inbox = inboxWith(
+      { ...question, prompt },
+      { ...question, sessionId: 'asks', prompt },
+      { ...question, sessionId: 'gone', prompt },
+      question,
+    );
+    await inbox.syncPrompts(async () => {
+      inbox.receive({ ...question, body: 'During the read?', prompt });
+      return [
+        { id: 's', state: 'working' },
+        { id: 'asks', state: 'needs_you' },
+      ];
+    });
+    expect(inbox.list()).toMatchObject([
+      { source: { sessionId: 's' }, read: false },
+      { source: { sessionId: 's' }, read: false },
+      { source: { sessionId: 'gone' }, read: true },
+      { source: { sessionId: 'asks' }, read: false },
+      { source: { sessionId: 's' }, read: true },
+    ]);
+  });
+
+  it('reads no sessions while no prompt is unread', async () => {
+    const read = vi.fn();
+    await inboxWith(question).syncPrompts(read);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('is read once the pull request needs something else, or nothing', async () => {
+    const advice = { ...question, tab: 'reviews' as const, advice: 'approve' as const };
+    const inbox = inboxWith(advice);
+    const sync = (now?: 'approve' | null) =>
+      inbox.syncReviews(async () => [
+        { sessionId: 's', ids: [], ...(now === undefined ? {} : { advice: now }) },
+      ]);
+    await sync('approve');
+    await sync();
+    expect(inbox.list()).toMatchObject([{ read: false }]);
+    await sync(null);
+    expect(inbox.list()).toMatchObject([{ read: true }]);
+  });
+});

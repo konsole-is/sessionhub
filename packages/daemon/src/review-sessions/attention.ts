@@ -240,6 +240,7 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
       title: `${label}: ${ADVICE_TEXT[outcome]}`,
       body: firstLine(reason),
       tab: outcome === 'review_again' || outcome === 'finish_review' ? 'changes' : 'reviews',
+      advice: outcome,
     };
   }
   const [first] = concerns;

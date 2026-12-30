@@ -57,6 +57,7 @@ describe('hooks and reports of agents', manyGitCommands, () => {
           sessionId: session.id,
           title: expect.stringContaining(waiting!.title),
           body: 'Which branch?',
+          prompt: true,
         },
       ]),
     );

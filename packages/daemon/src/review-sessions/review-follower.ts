@@ -75,6 +75,8 @@ export interface AssessmentInput {
   reason: string;
   author_asks: boolean;
   author_done: boolean;
+  /** The ids of the concerns and of the comments that the owner answered in the chat. */
+  owner_answered?: string[];
 }
 
 export interface ReviewFollowerDeps {
@@ -306,6 +308,14 @@ export class ReviewFollower {
           `The owner has no concern ${unknown.join(', ')}. The open ones are: ${open.map(({ id }) => id).join(', ') || 'none'}.`,
           'invalid',
         );
+      const answeredIds = new Set(input.owner_answered);
+      const comments = new Set(heard.comments.map(keyedComment));
+      const unanswerable = [...answeredIds].filter((id) => !all.has(id) && !comments.has(id));
+      if (unanswerable.length > 0)
+        throw new RpcError(
+          `The last message has no concern or comment ${unanswerable.join(', ')}. Name only those in owner_answered.`,
+          'invalid',
+        );
       const toldState = ({ id, thread }: OpenConcern): ThreadState =>
         thread ? (heard.threads[id] ?? NO_ANSWER) : { replies: heard.comments, resolved: false };
       // The agent did not know what the owner did with a concern after the message.
@@ -418,7 +428,21 @@ export class ReviewFollower {
       }
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
       const assessed = new Set(covered.map(keyedComment));
+      const seen = new Set([
+        // The app can report comments as seen while this assessment runs.
+        ...store.review(sessionId)!.seenComments,
+        ...[...answeredIds].flatMap((id) => {
+          const replies = heard.threads[id]?.replies ?? [];
+          const since = next.points.find((point) => point.id === id)?.since ?? [];
+          return [
+            ...(comments.has(id) ? [id] : []),
+            ...[...replies, ...(concerns[id]?.answers ?? [])].map(keyedComment),
+            ...since.flatMap((match) => (match.kind === 'comment' ? match.id : [])),
+          ];
+        }),
+      ]);
       store.updateReview(sessionId, {
+        seenComments: [...seen],
         following: next,
         notifiedHead: head,
         // An edit after the assessment is news for the owner again.

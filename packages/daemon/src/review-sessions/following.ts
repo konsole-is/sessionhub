@@ -1,5 +1,7 @@
 import type {
   ConcernFix,
+  HostComment,
+  HostReview,
   HostReviewThread,
   PointMatch,
   ReviewOutcome,
@@ -9,7 +11,6 @@ import type {
 import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import type { ConcernMark } from './concerns.ts';
-import { shownAt } from './new-comments.ts';
 
 const MINUTE = 60_000;
 
@@ -294,6 +295,10 @@ export const afterReview = (
 export const isOvertaken = (heard: Heard | null, { coveredReview }: ReviewRecord) =>
   heard !== null && coveredReview !== null && heard.review !== coveredReview;
 
+/** When others could first see `comment`. */
+export const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>) =>
+  comment.publishedAt ?? comment.createdAt;
+
 export const published = (thread: HostReviewThread) =>
   thread.comments.filter(({ pending }) => !pending);
 
@@ -563,6 +568,68 @@ export function approvalCounts({
   return !headNeedsApproval || last.commitOid === head;
 }
 
+/** The review that `approvedAt` is about, or null. */
+function ownApproval({
+  hostData: { sentReviews },
+  following: { approvals },
+}: Pick<ReviewRecord, 'hostData' | 'following'>): HostReview | null {
+  const automatic = new Set(approvals.map(({ reviewId }) => reviewId));
+  const last = sentReviews.findLast(({ id, state }) => state !== 'commented' && !automatic.has(id));
+  return last?.state === 'approved' ? last : null;
+}
+
+/**
+ * When the owner last approved the pull request, or null when a dismissal or a later request for
+ * changes ended that. An approval that sessionhub sent is none: the owner did not look then.
+ */
+export const approvedAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>): number | null =>
+  ownApproval(review)?.submittedAt ?? null;
+
+/** Whether people wrote or edited all of `comments` before the time `at`. */
+const allBefore = (comments: HostComment[], at: number) =>
+  comments.every((each) => Math.max(shownAt(each), each.editedAt ?? 0) < at);
+
+/**
+ * Whether the owner approved the pull request with `thread` as it is now. What they wrote in the
+ * approving review itself is a new request, so it does not count.
+ */
+export function isApprovedThread(
+  thread: HostReviewThread,
+  review: Pick<ReviewRecord, 'hostData' | 'following'>,
+): boolean {
+  const approval = ownApproval(review);
+  return (
+    approval !== null &&
+    // The host can date the comments of a review before its submission.
+    thread.reviewId !== approval.id &&
+    allBefore(
+      published(thread).filter(({ author }) => !author.bot),
+      approval.submittedAt,
+    )
+  );
+}
+
+/** `isApprovedThread` for a point: its comment, and the comments that belong to it. */
+export function isApprovedPoint(
+  { commentId, since }: Point,
+  review: Pick<ReviewRecord, 'hostData' | 'following'>,
+): boolean {
+  const at = approvedAt(review);
+  if (at === null) return false;
+  const ids = new Set([
+    commentId,
+    ...since.flatMap((match) => (match.kind === 'comment' ? match.id : [])),
+  ]);
+  const { comments, reviews, sentReviews } = review.hostData;
+  return (
+    allBefore(
+      comments.filter(({ id }) => ids.has(id)),
+      at,
+    ) &&
+    [...reviews, ...sentReviews].every(({ id, submittedAt }) => !ids.has(id) || submittedAt < at)
+  );
+}
+
 /** Whether an assessment that is due since `following.owedSince` can still arrive in time. */
 export const awaitsAgent = ({ owedSince, askedAt }: Following, now: number) =>
   owedSince !== null && now - (askedAt ?? owedSince) < ASSESS_MS;
@@ -666,6 +733,7 @@ export function authorDone(
       (thread.resolved && !asksMore) ||
       (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
       settled(thread.id, (found) => isAbout(found, thread, review)) ||
+      isApprovedThread(thread, review) ||
       isAnswered(thread, viewer) ||
       matchedAnswers(review, thread).length > 0
     );
@@ -686,6 +754,7 @@ export function authorDone(
       return (
         (mark?.group === 'settled' && holdsForPoint(mark, point, review)) ||
         settled(point.id, (found) => isAboutPoint(found, point, review)) ||
+        isApprovedPoint(point, review) ||
         after.some((match) => match.kind === 'comment' && byAuthor.has(match.id))
       );
     })

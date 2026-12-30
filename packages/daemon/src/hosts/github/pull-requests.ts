@@ -86,7 +86,7 @@ const threadFields = `id isResolved resolvedBy { login } isOutdated path line st
 const ruleFields = 'requiredApprovingReviewCount requireLastPushApproval';
 
 const fields = `
-  id title state isDraft reviewDecision baseRefName headRefName headRefOid baseRefOid mergeCommit { oid }
+  id title state isDraft reviewDecision baseRefName headRefName headRefOid baseRefOid closedAt mergeCommit { oid }
   body updatedAt mergeable ${userFields}
   baseRef { branchProtectionRule { ${ruleFields} }
     rules(first: 20) { nodes { parameters { ... on PullRequestParameters { ${ruleFields} } } } } }
@@ -253,6 +253,8 @@ export interface PullRequestNode {
   baseRefName: string;
   headRefName: string;
   headRefOid?: string;
+  /** Set for a merged pull request too. */
+  closedAt?: string | null;
   mergeCommit?: { oid: string } | null;
   baseRefOid?: string;
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
@@ -537,6 +539,9 @@ export function toSnapshot(
       headRefOid: node.headRefOid ?? null,
       baseRefOid: node.baseRefOid ?? null,
       updatedAt: node.updatedAt ? Date.parse(node.updatedAt) : 0,
+      ...(node.closedAt === undefined
+        ? {}
+        : { closedAt: node.closedAt ? Date.parse(node.closedAt) : null }),
       body: node.body ?? '',
       reviewDecision,
       approvals: approvals.length,

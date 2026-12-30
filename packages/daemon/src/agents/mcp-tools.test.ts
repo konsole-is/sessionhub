@@ -2746,6 +2746,7 @@ describe('assess_review', () => {
       ...input,
       author_asks: false,
       author_done: false,
+      owner_answered: [],
       concerns: [{ ...found, author_asks: false, answers: [], commits: [] }],
       comments: [
         {

@@ -299,6 +299,7 @@ export class ReviewPoller {
         sentReviews: listed,
         reviewRequest: detail.viewerReviewRequest ?? null,
         readyAt: detail.readyAt ?? null,
+        closedAt: detail.closedAt ?? null,
         // Without an answer about the last push, a missing review can be the one of the owner.
         headNeedsApproval:
           detail.reviewDecision === 'review_required' && detail.lastPushApproval !== false,

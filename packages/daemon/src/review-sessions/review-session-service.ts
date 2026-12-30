@@ -770,12 +770,13 @@ export class ReviewSessionService {
   newComments(sessionIds: string[]): ResultOf<'reviews.newComments'> {
     return sessionIds.map((sessionId) => {
       const review = this.store.review(sessionId);
-      if (!review) return { sessionId, ids: [], concerns: [] };
+      if (!review) return { sessionId, ids: [], concerns: [], advice: null };
       const concerns = concernsOf(review, { agentRuns: this.sessions.agentRunning(sessionId) });
       return {
         sessionId,
         ids: newComments(review).map(({ id }) => id),
         concerns: concerns.filter(({ group }) => group === 'needs_you').map(({ id }) => id),
+        advice: adviceOf(review, this.momentOf(sessionId))?.outcome ?? null,
       };
     });
   }
@@ -791,18 +792,40 @@ export class ReviewSessionService {
     return null;
   }
 
+  /** Whether what the agent of the review session waits for is over. */
+  private isOver({ id, state, attention, attentionKind, waitingSince }: Session): boolean {
+    const endedAt = this.store.review(id)?.endedAt ?? null;
+    if (state === 'waiting')
+      return this.turnOf(id) === 'approved' || (endedAt !== null && (waitingSince ?? 0) <= endedAt);
+    if (state !== 'needs_you' || attentionKind !== 'question' || endedAt === null) return false;
+    // The owner can go on with the agent after the end, and it can ask again.
+    const { attentionAt } = this.store.activitySummary(id, attention);
+    return attentionAt !== null && attentionAt <= endedAt;
+  }
+
   /**
    * The sessions as the apps show them: a review session that waits or is idle needs the owner
-   * while suggestions wait for a decision, or a new comment that notifies is not seen. The
-   * stored state does not change.
+   * while suggestions wait for a decision, or a new comment that notifies is not seen. What the
+   * agent waited for ends with the pull request, and its wait also with an approval. The stored
+   * state does not change.
    */
   asShown<T extends Session>(sessions: T[]): T[] {
     const withTurn = (session: T): T => {
       const turn = this.turnOf(session.id);
       return turn ? { ...session, review: { ...session.review!, turn } } : session;
     };
-    return sessions.map((session) => {
-      if (!session.review || session.needsReopen) return session;
+    return sessions.map((stored) => {
+      if (!stored.review || stored.needsReopen) return stored;
+      const session = this.isOver(stored)
+        ? {
+            ...stored,
+            state: 'idle' as const,
+            attention: null,
+            attentionKind: null,
+            attentionOptions: null,
+            waitingSince: null,
+          }
+        : stored;
       if (session.state !== 'waiting' && session.state !== 'idle') return withTurn(session);
       const attention = this.waitingFor(session.id);
       if (attention === null) return withTurn(session);
@@ -1161,6 +1184,8 @@ export class ReviewSessionService {
           const since = withMatches(point.since, [{ kind: 'comment', id: comment.id }], answered);
           this.store.updateReview(sessionId, {
             hostData: answered.hostData,
+            // The reply is about the point, not about the other comments.
+            seenComments: [...this.reviewOf(sessionId).seenComments, comment.id],
             ...this.pointMarked(answered, { ...point, since }, group),
           });
         } else {
@@ -1181,9 +1206,12 @@ export class ReviewSessionService {
           );
           this.store.updateReview(sessionId, {
             hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
-            ...(answered
-              ? { seenComments: [...this.reviewOf(sessionId).seenComments, answered.id] }
-              : {}),
+            // The owner can post it without a look at the other comments.
+            seenComments: [
+              ...this.reviewOf(sessionId).seenComments,
+              ...(answered ? [answered.id] : []),
+              comment.id,
+            ],
           });
         }
       } finally {

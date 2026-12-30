@@ -215,6 +215,20 @@ lists.
 
 After that, when the head changed, do what "New commits" says.
 
+### An answer of the owner in the chat
+
+The app does not see what the owner tells you in the chat. When they answer there what a
+concern or the pull request waited for, call \`assess_review\` again before you end the turn.
+Otherwise the review still shows "Needs you".
+
+- Use the \`message\` number, \`head\`, \`base_branch\` and \`base\` of the last message. If you do
+  not have them any more, the refusal names them.
+- Give each open concern a \`decision\` again. One that the owner accepts or drops is
+  \`settled\`. One where they want more from the author is \`waiting\`.
+- Name in \`owner_answered\` what they answered: the ids of the concerns, and of the comments
+  on the whole pull request.
+- Choose the \`outcome\` again. It is no longer \`ask_owner\` when no decision is left.
+
 ## An update for the author
 
 The owner can ask for an update: one comment that tells the author what is left of the

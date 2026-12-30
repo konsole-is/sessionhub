@@ -6,6 +6,7 @@ import type {
 } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
+import { approvedAt, shownAt } from './following.ts';
 
 /** A comment of someone else on the pull request that the owner did not see yet. */
 export interface NewComment {
@@ -22,9 +23,10 @@ export interface NewComment {
   notifies: boolean;
 }
 
-/** When others could first see `comment`. */
-export const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>) =>
-  comment.publishedAt ?? comment.createdAt;
+/** When the pull request merged or closed, or null while it is open. */
+const endOf = ({ endedAt, hostData }: ReviewRecord): number | null =>
+  // `endedAt` is when sessionhub noticed, and a comment can come between the two.
+  endedAt === null ? null : (hostData.closedAt ?? endedAt);
 
 /** The entry of the Reviews tab that shows `thread`. */
 export function entryOfThread(
@@ -39,13 +41,23 @@ export function entryOfThread(
 /**
  * The comments of `review` that are new to the owner, oldest first. None is from a bot or from
  * before `newSince`. An answer that the owner wrote on the host clears what came before it in
- * its thread. A reply from sessionhub is in `seenComments`, with what the owner could see then.
+ * its thread, or on the whole pull request. A reply from sessionhub is in `seenComments`, with
+ * what the owner could see then. An approval of the owner and the end of the pull request clear
+ * everything before them.
  */
 export function newComments(review: ReviewRecord): NewComment[] {
   const { viewer, comments, reviews } = review.hostData;
   // Without the login, the comments of the owner look like those of someone else.
   if (viewer === null) return [];
   const seen = new Set(review.seenComments);
+  const { updates } = review.following;
+  const over = Math.max(approvedAt(review) ?? 0, endOf(review) ?? 0);
+  const ownAt = Math.max(
+    0,
+    ...comments
+      .filter(({ id, author }) => author.login === viewer && !seen.has(id) && !(id in updates))
+      .map(shownAt),
+  );
   const found: NewComment[] = [];
   const add = (
     comment: Pick<HostComment, 'id' | 'author' | 'body' | 'createdAt' | 'publishedAt'> &
@@ -56,7 +68,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
     const { login, bot } = comment.author;
     if (login === viewer || bot || seen.has(comment.id)) return;
     const at = shownAt(comment);
-    if (at < review.newSince) return;
+    if (at < review.newSince || at <= over) return;
     found.push({
       id: comment.id,
       author: login,
@@ -67,9 +79,11 @@ export function newComments(review: ReviewRecord): NewComment[] {
       notifies: toOwner || login === review.author,
     });
   };
-  for (const comment of comments) add(comment, { entry: { kind: 'others' }, did: 'commented' });
+  for (const comment of comments)
+    if (shownAt(comment) > ownAt) add(comment, { entry: { kind: 'others' }, did: 'commented' });
   for (const sent of reviews)
-    add({ ...sent, createdAt: sent.submittedAt }, { entry: { kind: 'others' }, did: 'reviewed' });
+    if (sent.submittedAt > ownAt)
+      add({ ...sent, createdAt: sent.submittedAt }, { entry: { kind: 'others' }, did: 'reviewed' });
   for (const thread of review.hostThreads) {
     const entry = entryOfThread(thread, review);
     const owners = thread.comments[0]?.author.login === viewer;

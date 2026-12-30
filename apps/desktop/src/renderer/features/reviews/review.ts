@@ -48,6 +48,10 @@ export const undecided = (view: ReviewView): DraftEntry[] => [
     .map(({ id }) => id),
 ];
 
+/** How many suggestions wait for the owner: none once nobody can send a review any more. */
+export const waitingSuggestions = (view: ReviewView) =>
+  isEnded(view) ? 0 : undecided(view).length;
+
 /** The next suggestion to decide after `current`, from the top again after the last one. */
 export function nextToDecide(view: ReviewView, current: DraftEntry | null): DraftEntry | undefined {
   const order: DraftEntry[] = ['overall', ...commentsInOrder(view).map(({ id }) => id)];
@@ -127,10 +131,13 @@ function inFileOrder<T extends { thread: HostReviewThread }>(view: ReviewView, i
 /** The groups of the concerns, in the order of the list. */
 export const groups: ConcernGroup[] = ['needs_you', 'waiting', 'settled'];
 
+export const isEnded = ({ pullRequest: { state } }: ReviewView) =>
+  state === 'merged' || state === 'closed';
+
 export const groupName = (view: ReviewView, group: ConcernGroup) =>
   ({
     needs_you: 'Needs you',
-    waiting: `Waiting for ${view.pullRequest.author}`,
+    waiting: isEnded(view) ? 'Not settled' : `Waiting for ${view.pullRequest.author}`,
     settled: 'Settled',
   })[group];
 
@@ -379,7 +386,7 @@ export const waitingInConcerns = (view: ReviewView) => ({
 export function waitingIn(view: ReviewView) {
   return countOf({
     concerns: waitingInConcerns(view).concerns,
-    suggestions: undecided(view).length,
+    suggestions: waitingSuggestions(view),
     // A comment about a point is also in the list of everyone else.
     comments: new Set([...newInOtherConcerns(view), ...newFromOthers(view)]).size,
   });
