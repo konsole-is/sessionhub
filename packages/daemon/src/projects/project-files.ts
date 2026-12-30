@@ -684,6 +684,12 @@ function documents({ project, steps, recommended }: ProjectView, design: Project
     plan.push(
       [
         `- ${step.id} ${step.title} — ${step.state}, ${step.sessionId ?? 'unassigned'}`,
+        step.dependenciesDeclared
+          ? step.waits?.length
+            ? '  - Dependencies declared'
+            : '  - No prerequisites'
+          : '  - Dependencies not declared',
+        ...(step.repository ? [`  - Repository ${step.repository}`] : []),
         ...stepWaits(step, steps).map(
           (wait) =>
             `  - Waits for ${wait.stepId} ${wait.title} (${wait.open ? 'open' : 'done'}): ${wait.reason}`,

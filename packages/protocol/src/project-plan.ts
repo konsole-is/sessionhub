@@ -1,4 +1,4 @@
-import type { PlanAdvice, PlanChange, ProjectStep, StepWait } from './model.ts';
+import type { PlanAdvice, PlanChange, ProjectRepository, ProjectStep, StepWait } from './model.ts';
 
 const ADVICE: ReadonlySet<string> = new Set<PlanAdvice['kind']>([
   'wait',
@@ -26,4 +26,27 @@ export function isFreeStep(step: ProjectStep): boolean {
 /** A session can start on the step now: it is free, and none of its waits is open. */
 export function isReadyStep(step: ProjectStep, steps: ProjectStep[]): boolean {
   return isFreeStep(step) && openWaits(step, steps).length === 0;
+}
+
+/**
+ * The step is free and all declared prerequisites are present and done.
+ * The caller must also resolve the repository and exclude starts already in progress.
+ */
+export function isReadyForAutopilot(step: ProjectStep, steps: ProjectStep[]): boolean {
+  return (
+    step.dependenciesDeclared === true &&
+    isFreeStep(step) &&
+    (step.waits ?? []).every((wait) =>
+      steps.some((other) => other.id === wait.on && other.state === 'done'),
+    )
+  );
+}
+
+/** Only an unassigned destination can default to the sole repository. A stale path blocks a start. */
+export function autopilotRepository(
+  step: ProjectStep,
+  repositories: ProjectRepository[],
+): ProjectRepository | undefined {
+  if (step.repository === undefined) return repositories.length === 1 ? repositories[0] : undefined;
+  return repositories.find((repository) => repository.path === step.repository);
 }

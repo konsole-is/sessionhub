@@ -42,6 +42,15 @@ export function describeChange(
         : `Take ${step(change.stepId)} from its session`;
     case 'remove':
       return `Remove ${step(change.stepId)}`;
+    case 'declare': {
+      const waits = change.waitsFor.length
+        ? `waits for ${change.waitsFor.map(step).join(' and ')}`
+        : 'has no prerequisites';
+      const destination = change.repository
+        ? `Use ${change.repository}.`
+        : 'Leave no repository selected.';
+      return `Confirm that ${step(change.stepId)} ${waits}. ${destination}`;
+    }
     case 'wait':
       return `Let ${step(change.stepId)} wait for ${step(change.on)}: ${change.reason}`;
     case 'unwait':

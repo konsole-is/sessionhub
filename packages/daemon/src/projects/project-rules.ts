@@ -7,6 +7,7 @@ import {
   type PlanChangeTouch,
   type PlanEdit,
   type ProjectDesign,
+  type StepDeclaration,
 } from '@sessionhub/protocol';
 import { reconcileDesignPlan } from './design-plan.ts';
 import type { ProjectState } from './project-events.ts';
@@ -68,24 +69,25 @@ function decidePlan(state: ProjectState, changes: PlanChange[], actor: Actor): D
   const stopped = new Set<string>();
   for (const change of changes) {
     if (change.kind === 'summary') continue;
-    if (isPlanAdvice(change)) {
+    if (isPlanAdvice(change) || change.kind === 'declare') {
       const named = change.kind === 'recommend' ? change.stepIds : [change.stepId];
-      const gone = [...named, ...('on' in change ? [change.on] : [])].find(
-        (id) => !holders.has(id),
-      );
-      if (gone !== undefined) return unknownStep(gone);
+      for (const id of [...named, ...('on' in change ? [change.on] : [])]) {
+        if (typeof id !== 'string' || !id) return refuse('invalid', 'Provide a step ID.');
+        if (!holders.has(id)) return unknownStep(id);
+      }
       const refusal = advice.take(change);
       if (refusal !== null) return refuse('invalid', refusal);
-      continue;
+      if (change.kind !== 'declare') continue;
+    } else {
+      const after = change.kind === 'add' || change.kind === 'move' ? change.after : null;
+      if (after !== null && !holders.has(after)) return unknownStep(after);
+      const sessionId = change.kind === 'add' || change.kind === 'assign' ? change.sessionId : null;
+      if (sessionId !== null && !state.sessionIds.includes(sessionId))
+        return refuse('not_in_project', `Session ${sessionId} is not in the project.`);
+      advice.edit(change);
+      if (change.kind === 'add') continue;
+      if (!holders.has(change.stepId)) return unknownStep(change.stepId);
     }
-    const after = change.kind === 'add' || change.kind === 'move' ? change.after : null;
-    if (after !== null && !holders.has(after)) return unknownStep(after);
-    const sessionId = change.kind === 'add' || change.kind === 'assign' ? change.sessionId : null;
-    if (sessionId !== null && !state.sessionIds.includes(sessionId))
-      return refuse('not_in_project', `Session ${sessionId} is not in the project.`);
-    advice.edit(change);
-    if (change.kind === 'add') continue;
-    if (!holders.has(change.stepId)) return unknownStep(change.stepId);
     const holder = holders.get(change.stepId) ?? null;
     if (holder !== null && holder !== actor.sessionId && !confirmed(actor, change.stepId, holder))
       stopped.add(change.stepId);
@@ -97,7 +99,7 @@ function decidePlan(state: ProjectState, changes: PlanChange[], actor: Actor): D
   return stopped.size > 0 ? { kind: 'stop', stepIds: [...stopped] } : { kind: 'allow' };
 }
 
-/** Tests the waits and recommendations of one request, each against the changes before it. */
+/** Tests waits, declarations and recommendations against the preceding changes in the request. */
 class AdviceRules {
   private readonly state: ProjectState;
   private readonly waits: Map<string, Set<string>>;
@@ -114,8 +116,25 @@ class AdviceRules {
   }
 
   /** Why the change is refused, or null. The plan must hold each step that the change names. */
-  take(change: PlanAdvice): string | null {
+  take(change: PlanAdvice | StepDeclaration): string | null {
     switch (change.kind) {
+      case 'declare': {
+        const { waitsFor, repository } = change;
+        const waits = this.waitsOf(change.stepId);
+        if (
+          !Array.isArray(waitsFor) ||
+          waitsFor.length !== waits.size ||
+          new Set(waitsFor).size !== waits.size ||
+          !waitsFor.every((id) => waits.has(id))
+        )
+          return 'Read the plan again. Include each step that this step waits for exactly once.';
+        if (
+          repository !== null &&
+          !this.state.repositories.some((repo) => repo.path === repository)
+        )
+          return 'Choose a repository path from the project or use null to clear the choice.';
+        return null;
+      }
       case 'wait': {
         const circle = this.path(change.on, change.stepId);
         if (circle) {
@@ -156,7 +175,10 @@ class AdviceRules {
 
   /** Takes over an edit of the request: it can move a step to another phase, or remove it. */
   edit(change: PlanEdit): void {
-    if (change.kind === 'remove') this.waits.delete(change.stepId);
+    if (change.kind === 'remove') {
+      this.waits.delete(change.stepId);
+      for (const waits of this.waits.values()) waits.delete(change.stepId);
+    }
     // No change of the request can name an added step, so its id does not matter here.
     const applied = change.kind === 'add' ? { ...change, id: '' } : change;
     if (this.design) this.design = reconcileDesignPlan(this.design, this.state.steps, [applied]);

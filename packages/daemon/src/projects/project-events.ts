@@ -12,6 +12,7 @@ import type {
   ProjectFile,
   ProjectRepository,
   ProjectStep,
+  StepDeclaration,
   StepRecommendation,
   StepWait,
 } from '@sessionhub/protocol';
@@ -39,7 +40,7 @@ export type AppliedPlanEdit =
   Exclude<PlanEdit, { kind: 'add' }> | (Extract<PlanEdit, { kind: 'add' }> & { id: string });
 
 /** A plan change as the log holds it. */
-export type AppliedPlanChange = AppliedPlanEdit | PlanAdvice;
+export type AppliedPlanChange = AppliedPlanEdit | PlanAdvice | StepDeclaration;
 
 export interface ProjectEvent {
   projectId: string;
@@ -219,6 +220,12 @@ export function applyChange(
   if (!step) return state;
   const others = state.steps.filter((candidate) => candidate !== step);
   switch (change.kind) {
+    case 'declare': {
+      const { repository: _, ...rest } = step;
+      const declared: ProjectStep = { ...rest, dependenciesDeclared: true };
+      if (change.repository !== null) declared.repository = change.repository;
+      return { ...state, steps: replace(state.steps, declared) };
+    }
     case 'rename':
       return { ...state, steps: replace(state.steps, { ...step, title: change.title }) };
     case 'assign':
@@ -269,7 +276,9 @@ export function applyChange(
   }
 }
 
-function withWaits({ waits: _, ...step }: ProjectStep, waits: StepWait[]): ProjectStep {
+function withWaits({ waits: before, ...step }: ProjectStep, waits: StepWait[]): ProjectStep {
+  // Each edit adds or removes one wait, or replaces the reason on an existing pair.
+  if ((before?.length ?? 0) !== waits.length) delete step.dependenciesDeclared;
   return waits.length > 0 ? { ...step, waits } : step;
 }
 

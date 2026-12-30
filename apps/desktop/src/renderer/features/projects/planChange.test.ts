@@ -35,4 +35,14 @@ describe('describeChange', () => {
       'Remove a step that is gone',
     );
   });
+
+  it('shows the owner the prerequisites and destination they approve', () => {
+    const change = { kind: 'declare', stepId: 'b' } as const;
+    expect(
+      describeChange({ ...change, waitsFor: ['a'], repository: '/src/api' }, steps, sessions),
+    ).toMatch(/Export command.*Agree on the format.*\/src\/api/);
+    expect(describeChange({ ...change, waitsFor: [], repository: null }, steps, sessions)).toMatch(
+      /Export command.*no prerequisites.*no repository/,
+    );
+  });
 });

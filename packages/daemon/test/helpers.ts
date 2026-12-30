@@ -9,7 +9,7 @@ import { slashed } from '../../../test/platform.ts';
 import { Notifier } from '../src/notifier.ts';
 import { NOT_FOLLOWED } from '../src/review-sessions/following.ts';
 import { stripAnsi } from '../src/pty/scrollback.ts';
-import { openDatabase } from '../src/store/db.ts';
+import { openDatabase, type Database } from '../src/store/db.ts';
 import { NO_HOST_DATA, Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
 
 /** Whether a process with this id runs. */
@@ -67,6 +67,13 @@ export function testDaemonPaths(home: string): Paths {
 
 export function memoryStore(): Store {
   return new Store(openDatabase(':memory:'));
+}
+
+/** Restores the project tables from the last schema without step declarations. */
+export function toVersion48(db: Database): void {
+  db.exec(`ALTER TABLE project_steps DROP COLUMN dependencies_declared;
+    ALTER TABLE project_steps DROP COLUMN repository;
+    PRAGMA user_version = 48;`);
 }
 
 export function sessionRecord(patch: Partial<SessionRecord> = {}): SessionRecord {

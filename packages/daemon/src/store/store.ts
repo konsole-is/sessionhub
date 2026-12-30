@@ -2629,6 +2629,8 @@ export class Store {
       sessionId: row.session_id as string | null,
       links: json<PhaseLink[]>(row.links, []),
       ...(row.waits ? { waits: json<StepWait[]>(row.waits, []) } : {}),
+      ...(row.dependencies_declared === 1 ? { dependenciesDeclared: true as const } : {}),
+      ...(row.repository !== null ? { repository: row.repository as string } : {}),
     }));
   }
 
@@ -2699,8 +2701,9 @@ export class Store {
       );
     this.db.prepare('DELETE FROM project_steps WHERE project_id = ?').run(project.id);
     const insertStep = this.db.prepare(
-      `INSERT INTO project_steps (id, project_id, position, title, state, session_id, links, waits)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO project_steps (id, project_id, position, title, state, session_id, links, waits,
+         dependencies_declared, repository)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     state.steps.forEach((step, position) =>
       insertStep.run(
@@ -2712,6 +2715,8 @@ export class Store {
         step.sessionId,
         JSON.stringify(step.links),
         step.waits?.length ? JSON.stringify(step.waits) : null,
+        step.dependenciesDeclared ? 1 : 0,
+        step.repository ?? null,
       ),
     );
     const kept = new Set(state.sessionIds);
