@@ -1,6 +1,6 @@
 import { useNavigationDetail } from '../../navigation.ts';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { HostItem } from '@sessionhub/protocol';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { GitView as GitViewData, HostItem, Session } from '@sessionhub/protocol';
 import { useGit, useSessions } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
@@ -17,11 +17,13 @@ import {
   hostProblem,
   itemState,
   itemTabs,
+  phaseGroups,
   sessionGroups,
   sourceSession,
   stateLabels,
   step,
   type GitFilter,
+  type GitPhase,
   type ItemTab,
 } from './git.ts';
 import { CountBadge } from './CountBadge.tsx';
@@ -33,17 +35,7 @@ const LIST_WIDTH: WidthBounds = { min: 260, max: 560, default: 320 };
 /** Remembers the width of the item list for the next time the view opens. */
 const LIST_WIDTH_KEY = 'sessionhub.gitListWidth';
 
-/**
- * The pull requests and issues of a session and its child sessions: a list with filters on
- * the left and the selected item on the right. Grouping changes the order of the rows
- * without changing the open item.
- */
-export function GitView({
-  sessionId,
-  onOpenInChanges,
-  onShowSession,
-  target = null,
-}: {
+interface GitViewProps {
   sessionId: string;
   /** Opens the session that an item comes from. */
   onShowSession?: (sessionId: string) => void;
@@ -51,12 +43,54 @@ export function GitView({
   target?: GitTarget | null;
   /** Shows a review thread on code in the Changes tab. */
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
-}) {
-  const { data: view, error, isFetching } = useGit(sessionId);
+}
+
+/** The pull requests and issues of a session and its child sessions. */
+export function GitView(props: GitViewProps) {
+  const { data: view, error, isFetching } = useGit(props.sessionId);
   const { data: sessions } = useSessions();
-  const [filter, setFilter] = useState<GitFilter>('all');
+  return (
+    <GitBrowser
+      {...props}
+      view={view}
+      error={error?.message ?? null}
+      isFetching={isFetching}
+      sessions={sessions ?? []}
+    />
+  );
+}
+
+/**
+ * A list of pull requests and issues with filters on the left and the selected item on the
+ * right. Grouping changes the order of the rows without changing the open item. With
+ * `phases`, the items are those of a project, and no session is "This session".
+ */
+export function GitBrowser({
+  sessionId,
+  view,
+  error,
+  isFetching,
+  sessions,
+  phases,
+  stateDetails,
+  onOpenInChanges,
+  onShowSession,
+  target = null,
+}: GitViewProps & {
+  view: GitViewData | undefined;
+  error: string | null;
+  isFetching: boolean;
+  sessions: Array<Pick<Session, 'id' | 'title'> & Partial<Pick<Session, 'state' | 'agent'>>>;
+  /** The phases of the project plan, earliest first. They add the grouping by phase. */
+  phases?: GitPhase[];
+  /** What to show under the state of an item, in place of its usual details. */
+  stateDetails?: (item: HostItem) => ReactNode;
+}) {
+  // Null until the owner chooses: the list then opens on the pull requests, when it has any.
+  const [chosenFilter, setFilter] = useState<GitFilter | null>(null);
   const [repoFilter, setRepoFilter] = useState<string | null>(null);
   const [repoFirst, setRepoFirst] = useState(false);
+  const [phaseFirst, setPhaseFirst] = useState(true);
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
   const [selection, setSelection] = useState<{ key: string | null; target?: GitTarget } | null>(
     null,
@@ -77,12 +111,18 @@ export function GitView({
     conversationFilter: ConversationFilter;
   } | null>(null);
   const [targeted, setTargeted] = useState<number | null>(null);
+  // The item that a target opened. An issue among pull requests needs All to show its row.
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const items = view?.items ?? [];
+  const revealsIssue = items.some((item) => item.key === revealedKey && item.kind !== 'pr');
+  const filter =
+    chosenFilter ?? (items.some((item) => item.kind === 'pr') && !revealsIssue ? 'pr' : 'all');
   // A target by URL waits for the items, which give its key.
   const targetKey = target?.key ?? items.find((item) => item.url === target?.url)?.key;
   if (target && targetKey && target.nonce !== targeted) {
     setTargeted(target.nonce);
-    setFilter('all');
+    setFilter(null);
+    setRevealedKey(targetKey);
     setSessionFilter(null);
     setRepoFilter(null);
     setSelection({ key: targetKey, target });
@@ -102,8 +142,8 @@ export function GitView({
   const layout = useRef<HTMLDivElement>(null);
   useParts(layout);
 
-  const titles = new Map((sessions ?? []).map((session) => [session.id, session.title]));
-  const states = new Map((sessions ?? []).map((session) => [session.id, session.state]));
+  const titles = new Map(sessions.map((session) => [session.id, session.title]));
+  const states = new Map(sessions.map((session) => [session.id, session.state]));
   const sources = sessionGroups(items, sessionId, titles);
   const names = repositoryNames(items);
   const multipleRepos = names.size > 1;
@@ -143,16 +183,35 @@ export function GitView({
     }));
   const owners = (rows: HostItem[]) =>
     sessionGroups(rows, sessionId, titles).map((group) => ({ ...group, id: group.sessionId }));
-  const showOuter = repoFirst ? showRepos : showSessions;
-  const showInner = repoFirst ? showSessions : showRepos;
-  const outer = repoFirst ? repositories : owners;
+  const byPhase = !!phases?.length && phaseFirst;
+  const stages = (rows: HostItem[]) => phaseGroups(rows, phases ?? [], sessionId);
+  const sessionsInside = byPhase || repoFirst;
+  const showOuter = byPhase || (repoFirst ? showRepos : showSessions);
+  const showInner = byPhase || (repoFirst ? showSessions : showRepos);
   const inner = repoFirst ? owners : repositories;
-  const groups = outer(repoScope.filter(byRepo)).map((group) => ({
-    ...group,
-    sections: inner(group.items),
-  }));
+  type Section = { id: string; title: string; items: HostItem[]; step?: number };
+  const scoped = repoScope.filter(byRepo);
+  // Under a phase come its steps, and then the sessions of the items that no step links to.
+  const groups = byPhase
+    ? stages(scoped).map((group) => ({
+        ...group,
+        sections: [
+          ...group.steps.map((step): Section => ({
+            id: 'step:' + step.id,
+            title: step.title,
+            items: step.items,
+            step: step.position,
+          })),
+          ...owners(group.rest),
+        ] as Section[],
+      }))
+    : (repoFirst ? repositories : owners)(scoped).map((group) => ({
+        ...group,
+        position: undefined,
+        sections: inner(group.items) as Section[],
+      }));
   function heading(
-    group: { id: string; title: string; items: HostItem[] },
+    group: { id: string; title: string; items: HostItem[]; position?: number; step?: number },
     session: boolean,
     nested: boolean,
   ) {
@@ -161,11 +220,19 @@ export function GitView({
     return (
       <div className={nested ? styles.subhead : styles.groupHead}>
         {state && <StateDot state={state} />}
+        {group.position && <span className={styles.phaseTag}>Phase {group.position}</span>}
+        {group.step && (
+          <span className={styles.stepNumber} title={'Step ' + group.step + ' of the plan'}>
+            {String(group.step).padStart(2, '0')}
+          </span>
+        )}
         <Heading className={styles.groupTitle} title={group.title}>
           {group.title}
         </Heading>
         <span className={styles.groupCount} aria-hidden="true">
-          {group.items.length}
+          {group.position
+            ? group.items.length + (group.items.length === 1 ? ' item' : ' items')
+            : group.items.length}
         </span>
       </div>
     );
@@ -195,6 +262,7 @@ export function GitView({
       sessionFilter,
       repoFilter,
       repoFirst,
+      phaseFirst,
       tab: visibleTab,
       conversationFilter,
     },
@@ -215,11 +283,12 @@ export function GitView({
       setSessionFilter(saved.sessionFilter);
       setRepoFilter(saved.repoFilter);
       setRepoFirst(saved.repoFirst);
+      setPhaseFirst(saved.phaseFirst ?? true);
     },
   );
   useLayoutEffect(() => {
     rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [selected?.key, repoFirst, repo, chosenSession, filter]);
+  }, [selected?.key, repoFirst, byPhase, repo, chosenSession, filter]);
   const chooseFilters = (next: GitFilter, repository: string | null, owner: string | null) => {
     setFilter(next);
     setRepoFilter(repository);
@@ -308,18 +377,40 @@ export function GitView({
             </button>
           ))}
         </div>
-        {showRepos && showSessions && (
+        {(phases?.length ? showRepos || showSessions : showRepos && showSessions) && (
           <div role="group" data-part aria-label="Group by" className={styles.grouping}>
             Group by
-            <button aria-pressed={!repoFirst} onClick={() => setRepoFirst(false)}>
-              Session
-            </button>
-            <button aria-pressed={repoFirst} onClick={() => setRepoFirst(true)}>
-              Repository
-            </button>
+            {!!phases?.length && (
+              <button aria-pressed={byPhase} onClick={() => setPhaseFirst(true)}>
+                Phase
+              </button>
+            )}
+            {showSessions && (
+              <button
+                aria-pressed={!byPhase && !repoFirst}
+                onClick={() => {
+                  setPhaseFirst(false);
+                  setRepoFirst(false);
+                }}
+              >
+                Session
+              </button>
+            )}
+            {showRepos && (
+              <button
+                aria-pressed={!byPhase && repoFirst}
+                onClick={() => {
+                  setPhaseFirst(false);
+                  setRepoFirst(true);
+                }}
+              >
+                Repository
+              </button>
+            )}
           </div>
         )}
-        <div className={styles.menus}>
+        <div role="group" aria-label="Filter by" className={styles.menus}>
+          {(multipleRepos || multipleSessions) && <span>Filter by</span>}
           {multipleRepos && (
             <FilterMenu
               label="Repository"
@@ -357,21 +448,23 @@ export function GitView({
           </div>
         )}
         {problem && <p className={styles.problem}>{problem}</p>}
-        <ErrorText error={error?.message ?? null} />
+        <ErrorText error={error} />
         {shown.length === 0 ? (
           <p className={styles.empty}>
             {items.length === 0
-              ? 'The pull requests and issues of the session appear here.'
+              ? phases
+                ? 'The pull requests and issues of the project sessions appear here.'
+                : 'The pull requests and issues of the session appear here.'
               : 'Nothing here for this filter.'}
           </p>
         ) : (
           <div ref={rows} data-list-scroller className={styles.groups} data-part data-part-start>
             {groups.map((group) => (
               <section key={group.id} aria-label={showOuter ? group.title : undefined}>
-                {showOuter && heading(group, !repoFirst, false)}
+                {showOuter && heading(group, !byPhase && !repoFirst, false)}
                 {group.sections.map((section) => (
                   <section key={section.id} aria-label={showInner ? section.title : undefined}>
-                    {showInner && heading(section, repoFirst, showOuter)}
+                    {showInner && heading(section, !section.step && sessionsInside, showOuter)}
                     <ul className={styles.rows}>
                       {section.items.map((item) => {
                         const index = indexOf.get(item.key)!;
@@ -379,6 +472,9 @@ export function GitView({
                           <li key={item.key}>
                             <ItemRow
                               item={item}
+                              repository={
+                                byPhase && multipleRepos ? item.repo.split('/').at(-1) : undefined
+                              }
                               current={item.key === selected?.key}
                               focusable={index === focusIndex}
                               onSelect={() => {
@@ -421,11 +517,12 @@ export function GitView({
             items={items}
             agent={
               selected.sessionIds.length === 1
-                ? sessions?.find((session) => session.id === selected.sessionIds[0])?.agent
+                ? sessions.find((session) => session.id === selected.sessionIds[0])?.agent
                 : undefined
             }
-            sessionId={sessionId}
+            sessionId={phases ? sourceSession(selected, sessionId) : sessionId}
             source={sourceOf(selected)}
+            {...(stateDetails ? { stateDetails: stateDetails(selected) } : {})}
             {...(onShowSession && titles.has(sourceSession(selected, sessionId))
               ? { onShowSession }
               : {})}
@@ -460,12 +557,15 @@ export function GitView({
 
 function ItemRow({
   item,
+  repository,
   current,
   focusable,
   onSelect,
   onKeyDown,
 }: {
   item: HostItem;
+  /** The name of the repository, for a list that mixes repositories under one heading. */
+  repository?: string | undefined;
   current: boolean;
   focusable: boolean;
   onSelect: () => void;
@@ -486,7 +586,9 @@ function ItemRow({
       <span className={styles.state} data-state={state} title={stateLabels[state]}>
         {item.kind === 'pr' ? 'PR' : 'Issue'}
       </span>
-      <span className={styles.number}>#{item.number}</span>
+      <span className={styles.number}>
+        {repository}#{item.number}
+      </span>
       <span className={styles.title}>{item.title || item.url}</span>
       {waiting > 0 && <CountBadge kind="waiting" count={waiting} />}
       {fixed > 0 && <CountBadge kind="fixed" count={fixed} />}

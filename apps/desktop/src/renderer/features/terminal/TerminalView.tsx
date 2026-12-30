@@ -39,7 +39,11 @@ import { looksSame, type JumpResult } from './history-jump.ts';
 import { PaneResizer } from './PaneResizer.tsx';
 import { useNavigationDetail } from '../../navigation.ts';
 import { nextSide, shownSide, sidesOf, type Side, type SideChoice } from './side.ts';
-import { RepositoryChoices, type RepositorySelection } from './Repositories.tsx';
+import {
+  RepositoryChoices,
+  initialRepositories,
+  type RepositorySelection,
+} from './Repositories.tsx';
 import { SideColumn, SidePreview } from './SideColumn.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
 import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
@@ -247,6 +251,7 @@ export function TerminalView({
   onOpenFile,
   visible = true,
   minimized = false,
+  tabBarSlot,
   onMinimized,
   overviewPanel,
   onShowSession,
@@ -276,6 +281,8 @@ export function TerminalView({
   /** False while another tab of the session hides the view. */
   visible?: boolean;
   minimized?: boolean;
+  /** Receives the element above the main column, where the session view puts its tab row. */
+  tabBarSlot?: (slot: HTMLElement | null) => void;
   onMinimized?: (value: boolean) => void;
   onShowSession?: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
@@ -397,7 +404,7 @@ export function TerminalView({
   );
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
   const [artifactId, setArtifactId] = useState<number | null>(null);
-  const repositories = useState<RepositorySelection>({ filter: 'all', expanded: [] });
+  const repositories = useState<RepositorySelection>(initialRepositories);
   const choices = useState<Map<string, boolean>>(new Map());
   const selectRepository = (next: RepositorySelection) => {
     if (next.filter !== repositories[0].filter && !artifactFocus) setArtifactId(null);
@@ -675,130 +682,128 @@ export function TerminalView({
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
   const workspace = (
     <div ref={layout} className={styles.layout} data-tour="session-terminal">
-      <section
-        hidden={!!overviewPanel}
-        className={styles.column}
-        style={mainWidth}
-        aria-label="Agent terminal"
-      >
-        {outside || (
-          <>
-            <header ref={agentBar}>
-              <div className={styles.bar}>
-                <AgentIcon agent={session.agent} command={command} />
-                <span>{session.agent}</span>
-                {agent && !session.hooksSeen && usesCodex && (
-                  <span role="status">No hook events yet. Check /hooks.</span>
+      <div className={styles.main} style={mainWidth}>
+        <div ref={tabBarSlot} />
+        <section hidden={!!overviewPanel} className={styles.column} aria-label="Agent terminal">
+          {outside || (
+            <>
+              <header ref={agentBar}>
+                <div className={styles.bar}>
+                  <AgentIcon agent={session.agent} command={command} />
+                  <span>{session.agent}</span>
+                  {agent && !session.hooksSeen && usesCodex && (
+                    <span role="status">No hook events yet. Check /hooks.</span>
+                  )}
+                  <span className={styles.cwd}>{session.cwd}</span>
+                  <span className={styles.tools}>
+                    {agent && onPrompts && (
+                      <PromptButton
+                        open={promptsOpen}
+                        onToggle={() => onPrompts(!promptsOpen, true)}
+                      />
+                    )}
+                    <SpeechControls sessionId={session.id} microphone={!!agent} />
+                  </span>
+                </div>
+                {agent && (listFailure || missingConversation) && (
+                  <div className={styles.retry}>{listFailure || missingConversation}</div>
                 )}
-                <span className={styles.cwd}>{session.cwd}</span>
-                <span className={styles.tools}>
-                  {agent && onPrompts && (
-                    <PromptButton
-                      open={promptsOpen}
-                      onToggle={() => onPrompts(!promptsOpen, true)}
+                {agent && !listFailure && (retry || reconnect) && (
+                  <div className={styles.retry}>
+                    <div>
+                      {reconnect && <span>Disconnected from Antigravity.</span>}
+                      <ErrorText
+                        error={
+                          action.error ?? (reconnect ? null : 'Antigravity exited with an error.')
+                        }
+                      />
+                      <span id={retryWarning}>
+                        {retryLabel} replaces this shell and may stop its background or suspended
+                        jobs.
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      aria-describedby={retryWarning}
+                      disabled={action.busy}
+                      onClick={() =>
+                        void action.run(() => request('sessions.reopen', { sessionId: session.id }))
+                      }
+                    >
+                      {retryLabel}
+                    </Button>
+                  </div>
+                )}
+              </header>
+              {agent ? (
+                <div className={styles.agentArea}>
+                  <TerminalPane
+                    key={agent.id}
+                    ref={agentPane}
+                    terminalId={agent.id}
+                    alignBottom={usesClaude ? 'claude' : usesCodex ? 'codex' : undefined}
+                    zone={{ kind: 'agent' }}
+                    autoFocus={autoFocusAgent}
+                    {...settings}
+                  />
+                  {history && (jumped?.state === 'found' || jumped?.state === 'stopped') && (
+                    <div className={styles.latest}>
+                      <Button variant="primary" onClick={toLatest}>
+                        Back to the latest
+                      </Button>
+                    </div>
+                  )}
+                  {promptsOpen && onPrompts && (
+                    <PromptBar
+                      sessionId={session.id}
+                      prompts={config?.prompts ?? []}
+                      onClose={(refocus) => onPrompts(false, refocus)}
+                      onOpenSettings={() => onOpenPromptSettings?.()}
                     />
                   )}
-                  <SpeechControls sessionId={session.id} microphone={!!agent} />
-                </span>
-              </div>
-              {agent && (listFailure || missingConversation) && (
-                <div className={styles.retry}>{listFailure || missingConversation}</div>
-              )}
-              {agent && !listFailure && (retry || reconnect) && (
-                <div className={styles.retry}>
-                  <div>
-                    {reconnect && <span>Disconnected from Antigravity.</span>}
-                    <ErrorText
-                      error={
-                        action.error ?? (reconnect ? null : 'Antigravity exited with an error.')
-                      }
-                    />
-                    <span id={retryWarning}>
-                      {retryLabel} replaces this shell and may stop its background or suspended
-                      jobs.
-                    </span>
-                  </div>
+                </div>
+              ) : missingConversation || (reconnect && (!listed || listError)) ? (
+                <div ref={notice} className={styles.notice}>
+                  {missingConversation || listFailure || <p role="status">Loading terminals…</p>}
+                </div>
+              ) : (
+                <div ref={notice} className={styles.notice}>
+                  <p>
+                    {reconnect
+                      ? 'Disconnected from Antigravity.'
+                      : session.needsReopen
+                        ? 'The computer restarted since this session last ran.'
+                        : 'The agent is not running.'}
+                  </p>
                   <Button
-                    size="sm"
-                    aria-describedby={retryWarning}
-                    disabled={action.busy}
+                    variant="primary"
+                    aria-disabled={action.busy}
                     onClick={() =>
                       void action.run(() => request('sessions.reopen', { sessionId: session.id }))
                     }
                   >
-                    {retryLabel}
+                    {reconnect ? 'Reconnect' : 'Reopen'}
                   </Button>
+                  <ErrorText error={action.error} />
                 </div>
               )}
-            </header>
-            {agent ? (
-              <div className={styles.agentArea}>
-                <TerminalPane
-                  key={agent.id}
-                  ref={agentPane}
-                  terminalId={agent.id}
-                  alignBottom={usesClaude ? 'claude' : usesCodex ? 'codex' : undefined}
-                  zone={{ kind: 'agent' }}
-                  autoFocus={autoFocusAgent}
-                  {...settings}
-                />
-                {history && (jumped?.state === 'found' || jumped?.state === 'stopped') && (
-                  <div className={styles.latest}>
-                    <Button variant="primary" onClick={toLatest}>
-                      Back to the latest
-                    </Button>
-                  </div>
-                )}
-                {promptsOpen && onPrompts && (
-                  <PromptBar
-                    sessionId={session.id}
-                    prompts={config?.prompts ?? []}
-                    onClose={(refocus) => onPrompts(false, refocus)}
-                    onOpenSettings={() => onOpenPromptSettings?.()}
-                  />
-                )}
-              </div>
-            ) : missingConversation || (reconnect && (!listed || listError)) ? (
-              <div ref={notice} className={styles.notice}>
-                {missingConversation || listFailure || <p role="status">Loading terminals…</p>}
-              </div>
-            ) : (
-              <div ref={notice} className={styles.notice}>
-                <p>
-                  {reconnect
-                    ? 'Disconnected from Antigravity.'
-                    : session.needsReopen
-                      ? 'The computer restarted since this session last ran.'
-                      : 'The agent is not running.'}
-                </p>
-                <Button
-                  variant="primary"
-                  aria-disabled={action.busy}
-                  onClick={() =>
-                    void action.run(() => request('sessions.reopen', { sessionId: session.id }))
-                  }
-                >
-                  {reconnect ? 'Reconnect' : 'Reopen'}
-                </Button>
-                <ErrorText error={action.error} />
-              </div>
-            )}
-          </>
+            </>
+          )}
+        </section>
+        {overviewPanel && (
+          <div data-section="overview" className={styles.column}>
+            <Overview
+              requests={requests}
+              sessionId={session.id}
+              onResult={overviewPanel.onResult}
+              onShowSession={overviewPanel.onShowSession}
+              onShowArtifact={showArtifact}
+              {...(onOpenGit ? { onOpenGit } : {})}
+              {...(onOpenFile ? { onOpenFile } : {})}
+            />
+          </div>
         )}
-      </section>
-      {overviewPanel && (
-        <div data-section="overview" className={styles.column} style={mainWidth}>
-          <Overview
-            requests={requests}
-            sessionId={session.id}
-            onResult={overviewPanel.onResult}
-            onShowSession={overviewPanel.onShowSession}
-            onShowArtifact={showArtifact}
-            {...(onOpenGit ? { onOpenGit } : {})}
-            {...(onOpenFile ? { onOpenFile } : {})}
-          />
-        </div>
-      )}
+      </div>
       {sideShown && (
         <>
           {!minimized && (

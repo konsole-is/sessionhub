@@ -20,12 +20,11 @@ import { Icon } from '../../components/Icon.tsx';
 import overview from '../overview/Overview.module.css';
 import { RepositoryRows } from './ProjectRepositories.tsx';
 import { ProjectColumns, type ProjectTab } from './ProjectColumns.tsx';
-import { ProjectNotifications } from './ProjectNotifications.tsx';
 import { DesignMarkdown } from './DesignMarkdown.tsx';
 import { itemState } from '../git/git.ts';
 import type { MergeRequirement } from './MergePrerequisite.tsx';
 import { ProjectSessionPage } from './ProjectSessionPage.tsx';
-import { ProjectGitPage } from './ProjectGitPage.tsx';
+import { ProjectGitPage, gitPhases } from './ProjectGitPage.tsx';
 import { ProjectFilePage, useDetailPage, useFilePage } from './ProjectFilePage.tsx';
 import { cacheClusterExamples } from './designExamples.ts';
 import {
@@ -773,7 +772,6 @@ function Impact({
   initial = 'Proposed',
   start = 'Decisions',
   conversation = 'empty',
-  inbox = false,
   previewPlan = false,
   simulateStep = false,
   initialPanel,
@@ -781,7 +779,6 @@ function Impact({
   initial?: Result;
   start?: Tab;
   conversation?: 'empty' | 'new' | 'follow-up' | 'review';
-  inbox?: boolean;
   previewPlan?: boolean;
   simulateStep?: boolean;
   initialPanel?: 'Activity' | 'Artifacts';
@@ -1054,6 +1051,7 @@ function Impact({
             initial={git.detail}
             requirement={requirement}
             sessions={sessions}
+            phases={gitPhases(phases, (stepId) => 'session-' + stepId)}
             onClose={git.close}
             onSession={openSession}
           />
@@ -1095,40 +1093,30 @@ function Impact({
               >
                 Start over
               </Button>
-              <ProjectNotifications
-                key={run}
-                thread={thread}
-                initiallyOpen={inbox && run === 0}
-                visit={(target) => {
-                  if (typeof target === 'object' || target === 'previous') {
-                    open(target);
-                    return;
-                  }
-                  jump(target);
-                }}
-              />
             </div>
           </div>
           <header className={ui.between}>
             <h1>{project.name}</h1>
           </header>
-          <nav className={ui.tabs}>
-            {tabs.map((name) => (
-              <button
-                key={name}
-                onClick={() => go(name)}
-                aria-current={name === tab ? 'page' : undefined}
-              >
-                {name}
-                {name === 'Decisions' && result === 'Proposed' && <b>1</b>}
-              </button>
-            ))}
-            <button onClick={() => git.show(gitItems[0]!)}>Git</button>
-          </nav>
           {[...trail.map((entry) => entry.tab), tab].map((screen) => (
             <ProjectColumns
               key={screen + run}
               hidden={screen !== tab}
+              nav={
+                <nav className={ui.tabs}>
+                  {tabs.map((name) => (
+                    <button
+                      key={name}
+                      onClick={() => go(name)}
+                      aria-current={name === tab ? 'page' : undefined}
+                    >
+                      {name}
+                      {name === 'Decisions' && result === 'Proposed' && <b>1</b>}
+                    </button>
+                  ))}
+                  <button onClick={() => git.show(gitItems[0]!)}>Git</button>
+                </nav>
+              }
               initialTab={screen === 'Overview' && run === 0 ? initialPanel : undefined}
               tabs={contextTabs({
                 tab: screen,
@@ -1347,19 +1335,7 @@ export const ReadSharedFile: Story = {
 export const ReviewChanges: Story = { args: { initial: 'Proposed' } };
 export const DiscussBeforeApproval: Story = { args: { conversation: 'follow-up' } };
 export const ReviewInThread: Story = { args: { conversation: 'review' } };
-export const Notifications: Story = { args: { conversation: 'follow-up', inbox: true } };
 export const StartDiscussion: Story = { args: { conversation: 'new' } };
 export const PlanContext: Story = { args: { previewPlan: true, conversation: 'follow-up' } };
 export const UpdatedDesign: Story = { args: { initial: 'Accepted', start: 'Design' } };
-export const SharedSession: Story = {
-  args: { initial: 'Accepted', start: 'Overview' },
-  play: async ({ canvasElement }) => {
-    const panel = await within(canvasElement).findByRole('complementary', {
-      name: 'Project context',
-    });
-    await userEvent.click(
-      await within(panel).findByRole('button', { name: /Write the API guide/ }),
-    );
-  },
-};
 export const UpdatedPlan: Story = { args: { initial: 'Accepted', start: 'Overview' } };

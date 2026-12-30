@@ -62,7 +62,61 @@ const rowOf = (name: RegExp) =>
     name,
   });
 
+/** Chooses the All filter, for a test of the whole list: the list opens on the pull requests. */
+const showAll = async () => userEvent.click(await screen.findByRole('radio', { name: 'All' }));
+
 describe('GitView', () => {
+  it('opens on the pull requests when the list has one', async () => {
+    show(view([issueItem(7), prItem(5), prItem(9, { title: 'Fix import' })]));
+    await screen.findByRole('button', { name: /#5/ });
+    expect(numbers(list())).toEqual(['#5', '#9']);
+    expect(screen.getByRole('radio', { name: 'Pull requests' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('opens on All when the list has only issues', async () => {
+    show(view([issueItem(7), issueItem(8)]));
+    await screen.findByRole('button', { name: /#7/ });
+    expect(numbers(list())).toEqual(['#7', '#8']);
+    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'Pull requests' })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+  });
+
+  it('keeps the filter that the owner chose when the last pull request leaves the list', async () => {
+    let items = [prItem(5), issueItem(7)];
+    installBridge({ 'git.get': () => view(items) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await userEvent.click(await screen.findByRole('radio', { name: 'Pull requests' }));
+    items = [issueItem(7)];
+    await act(() => client.invalidateQueries({ queryKey: keys.git('s1') }));
+    expect(await screen.findByText('Nothing here for this filter.')).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Pull requests' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+  });
+
+  it('stays on the pull requests when a target opens one of them', async () => {
+    installBridge({ 'git.get': () => view([issueItem(7), prItem(5), prItem(9)]) });
+    renderWithQueries(<GitView sessionId="s1" target={{ key: prItem(9).key, nonce: 1 }} />);
+    await screen.findByRole('button', { name: /#9/ });
+    expect(numbers(list())).toEqual(['#5', '#9']);
+  });
+
+  it('shows all when a target opens an issue, so that its row is in the list', async () => {
+    installBridge({ 'git.get': () => view([issueItem(7), prItem(5)]) });
+    renderWithQueries(<GitView sessionId="s1" target={{ key: issueItem(7).key, nonce: 1 }} />);
+    await screen.findByRole('button', { name: /#7/ });
+    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true');
+    expect(numbers(list())).toContain('#5');
+  });
+
   it('lists the items with their number, title and red count, and opens the first', async () => {
     show(view([prItem(5, { waiting: [waitingComment()] }), issueItem(7)]));
     expect(await screen.findByRole('button', { name: /#5\s*Add widget export/ })).toHaveAttribute(
@@ -104,6 +158,7 @@ describe('GitView', () => {
         prItem(9, { title: 'Fix import' }),
       ]),
     );
+    await showAll();
     (await screen.findByRole('button', { name: /#5/ })).focus();
     await user.keyboard('{ArrowDown}');
     expect(rowOf(/#7/)).toHaveFocus();
@@ -156,6 +211,7 @@ describe('GitView', () => {
   it('groups the items by session, with the session of the tab first', async () => {
     showTree([from(prItem(9), 'c2'), from(prItem(8), 'c1'), prItem(5), from(issueItem(7), 'c2')]);
     await screen.findByRole('heading', { name: 'Write the notes' });
+    await showAll();
     expect(
       within(list())
         .getAllByRole('heading', { level: 3 })
@@ -179,6 +235,7 @@ describe('GitView', () => {
   it('moves with Up and Down through the rows of every group, in the order on the screen', async () => {
     const user = userEvent.setup();
     showTree([from(prItem(9), 'c2'), prItem(5), from(issueItem(7), 'c2')]);
+    await showAll();
     (await screen.findByRole('button', { name: /#5/ })).focus();
     await user.keyboard('{ArrowDown}');
     expect(rowOf(/#9/)).toHaveFocus();
@@ -191,6 +248,7 @@ describe('GitView', () => {
   it('narrows the list to one session with the Session menu, together with the filter', async () => {
     const user = userEvent.setup();
     showTree([from(prItem(9), 'c2'), from(prItem(8), 'c1'), prItem(5), from(issueItem(7), 'c2')]);
+    await showAll();
     await user.click(await screen.findByRole('button', { name: /^Session/ }));
     expect(screen.getAllByRole('menuitemradio').map((entry) => entry.textContent)).toEqual([
       '✓All sessions4',
@@ -226,6 +284,7 @@ describe('GitView', () => {
   it('uses the same repository for different capitalizations of the same slug', async () => {
     showTree([prItem(1, { repo: 'Acme/Widgets' }), issueItem(2)]);
     await screen.findByRole('button', { name: /#1/ });
+    await showAll();
     expect(screen.queryByRole('button', { name: 'Repository' })).toBeNull();
     expect(numbers(list())).toEqual(['#1', '#2']);
   });
@@ -255,6 +314,7 @@ describe('GitView', () => {
       from(prItem(2, { repo: 'other/widgets' }), 'c1'),
       from(issueItem(3), 'c1'),
     ]);
+    await showAll();
     await user.click(await screen.findByRole('button', { name: /#1/ }));
     await user.click(
       within(screen.getByRole('group', { name: 'Group by' })).getByRole('button', {
@@ -276,6 +336,7 @@ describe('GitView', () => {
     const items = [prItem(1), from(prItem(2), 'c1')];
     installBridge({ 'git.get': () => view(items) });
     const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await showAll();
     const row = await screen.findByRole('button', { name: /#1/ });
     row.focus();
     act(() =>
@@ -498,6 +559,7 @@ describe('GitView with the keyboard', () => {
   it('goes from the filters to the selected row with Shift Down', async () => {
     show(view([prItem(5), issueItem(7)]));
     const user = userEvent.setup();
+    await showAll();
     await user.click(await screen.findByRole('button', { name: /#7\s*Export widgets/ }));
     act(() => screen.getByRole('radio', { name: 'All' }).focus());
     expect(move('down')).toBe(true);

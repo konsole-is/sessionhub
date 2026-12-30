@@ -53,6 +53,14 @@ const stopped: PlanChangeResult = {
   pending: pendingChange({ id: 'c1', touches: [touch()] }),
 };
 
+/** Chooses the All chip of the Repositories panel, which opens on the pull requests. */
+const showAllRepositories = async () =>
+  userEvent.click(
+    within(await screen.findByRole('region', { name: 'Repositories' })).getByRole('button', {
+      name: 'All',
+    }),
+  );
+
 describe('ProjectView', () => {
   it('shows the name, the summary, the plan and the repositories of the project', async () => {
     show({ 'projects.get': () => heldPlan() });
@@ -95,6 +103,17 @@ describe('ProjectView', () => {
     expect(onOpenSession).toHaveBeenCalledWith(id);
   });
 
+  it('hides the side panel and its resize handle on Minimize, and shows them again', async () => {
+    const { user } = show({ 'projects.get': () => heldPlan() });
+    await user.click(await screen.findByRole('button', { name: 'Minimize project panel' }));
+    expect(screen.queryByRole('tablist', { name: 'Side column' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('separator', { name: 'Project content width' })).toBeNull();
+    expect(screen.getByRole('tablist', { name: 'Project views' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show project panel' }));
+    expect(screen.getByRole('tablist', { name: 'Side column' })).toBeVisible();
+    expect(screen.getByRole('separator', { name: 'Project content width' })).toBeVisible();
+  });
+
   it('marks the project page as alpha', async () => {
     show({ 'projects.get': () => heldPlan() });
     const view = await screen.findByRole('region', { name: 'Session export' });
@@ -126,6 +145,7 @@ describe('ProjectView', () => {
     const user = userEvent.setup();
     const panel = () => within(screen.getByRole('region', { name: 'Repositories' }));
     const filter = () => panel().getByRole('button', { name: 'Pull requests' });
+    await showAllRepositories();
     await user.click(await screen.findByRole('button', { name: /1 PR · 1 issue/ }));
     await user.click(filter());
     await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
@@ -166,6 +186,7 @@ describe('ProjectView', () => {
       <ProjectView projectId="p1" sessions={members} onOpenSession={onOpenSession} />,
     );
     const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    await showAllRepositories();
     expect(await panel.findByRole('link', { name: /#71/ })).toBeVisible();
     expect(panel.getByText('acme/widgets')).toBeVisible();
     expect(panel.getByText(path)).toBeVisible();
@@ -224,6 +245,10 @@ describe('ProjectView', () => {
     });
     const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
     expect(await panel.findByRole('link', { name: /#71/ })).toBeVisible();
+    expect(panel.getByRole('button', { name: 'Pull requests' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(panel.getByText('/work/other/widgets')).toBeVisible();
   });
 

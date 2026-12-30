@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { IssueDetail, SessionState } from '@sessionhub/protocol';
+import type { HostItem, IssueDetail, SessionState } from '@sessionhub/protocol';
 import {
   issueDetail,
   issueItem,
@@ -14,6 +14,7 @@ import {
   hostProblem,
   itemState,
   itemTabs,
+  phaseGroups,
   sessionGroups,
   signalingItems,
   sourceSession,
@@ -292,5 +293,102 @@ describe('step', () => {
     expect(step(key, 0, 3, 'ArrowUp', 'ArrowDown')).toBe(1);
     for (const modifier of ['shiftKey', 'altKey', 'ctrlKey', 'metaKey'])
       expect(step({ ...key, [modifier]: true }, 0, 3, 'ArrowUp', 'ArrowDown')).toBeNull();
+  });
+});
+
+describe('phaseGroups', () => {
+  const from = (number: number, id: string) =>
+    prItem(number, { ownerSessionId: id, sessionIds: [id] });
+  const phase = (title: string, urls: string[], sessionIds: string[] = []) => ({
+    id: title,
+    title,
+    urls,
+    sessionIds,
+  });
+  const shape = (items: HostItem[], phases: ReturnType<typeof phase>[]) =>
+    phaseGroups(items, phases, '').map((group) => [
+      group.title,
+      group.items.map((item) => item.number),
+    ]);
+
+  it('orders the groups by the plan, not by the items', () => {
+    const [late, early] = [from(9, 'a'), from(5, 'b')];
+    expect(shape([late, early], [phase('Agree', [early.url]), phase('Build', [late.url])])).toEqual(
+      [
+        ['Agree', [5]],
+        ['Build', [9]],
+      ],
+    );
+  });
+
+  it('puts an item under the first phase with a step that links to it', () => {
+    const item = from(5, 'a');
+    expect(
+      shape([item], [phase('Agree', []), phase('Build', [item.url]), phase('Ship', [item.url])]),
+    ).toEqual([['Build', [5]]]);
+  });
+
+  it('puts an item without a link under the first phase in which its session holds a step', () => {
+    expect(shape([from(5, 'a')], [phase('Agree', [], ['b']), phase('Build', [], ['a'])])).toEqual([
+      ['Build', [5]],
+    ]);
+  });
+
+  it('prefers the link of a step over the session of the item', () => {
+    const item = from(5, 'a');
+    expect(shape([item], [phase('Agree', [], ['a']), phase('Build', [item.url])])).toEqual([
+      ['Build', [5]],
+    ]);
+  });
+
+  it('puts the items of no phase last, under "No phase"', () => {
+    const linked = from(5, 'a');
+    expect(shape([from(9, 'c'), linked], [phase('Agree', [linked.url])])).toEqual([
+      ['Agree', [5]],
+      ['No phase', [9]],
+    ]);
+  });
+
+  it('has no group for a phase without items', () => {
+    expect(shape([], [phase('Agree', [])])).toEqual([]);
+  });
+
+  it('puts the items of a phase under its steps, in the order of the plan', () => {
+    const [second, first, loose] = [from(9, 'a'), from(5, 'a'), from(7, 'a')];
+    const build = {
+      ...phase('Build', [], ['a']),
+      steps: [
+        { id: 's3', title: 'Define the fields', position: 3, urls: [first.url] },
+        { id: 's4', title: 'Write the guide', position: 4, urls: [] },
+        { id: 's5', title: 'Reconcile', position: 5, urls: [second.url, first.url] },
+      ],
+    };
+    const [group] = phaseGroups([second, first, loose], [build], '');
+    expect(
+      group!.steps.map((step) => [step.position, step.title, step.items.map((i) => i.number)]),
+    ).toEqual([
+      [3, 'Define the fields', [5]],
+      [5, 'Reconcile', [9]],
+    ]);
+    expect(group!.rest.map((item) => item.number)).toEqual([7]);
+  });
+
+  it('puts an item under the phase of the step that links to it', () => {
+    const item = from(5, 'a');
+    const build = {
+      ...phase('Build', []),
+      steps: [{ id: 's1', title: 'Reconcile', position: 1, urls: [item.url] }],
+    };
+    expect(shape([item], [phase('Agree', [], ['a']), build])).toEqual([['Build', [5]]]);
+  });
+
+  it('numbers a phase by its place in the plan, also after a phase without items', () => {
+    const item = from(5, 'a');
+    const groups = phaseGroups(
+      [item, from(9, 'c')],
+      [phase('Agree', []), phase('Build', [item.url])],
+      '',
+    );
+    expect(groups.map((group) => group.position)).toEqual([2, undefined]);
   });
 });

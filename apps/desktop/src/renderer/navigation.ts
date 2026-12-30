@@ -61,6 +61,8 @@ type Detail =
       sessionFilter: string | null;
       repoFilter: string | null;
       repoFirst: boolean;
+      /** Missing in a place that was saved before the grouping by phase. */
+      phaseFirst?: boolean;
     }
   | {
       kind: 'review';
