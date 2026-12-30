@@ -185,7 +185,7 @@ describe('first design', () => {
 });
 
 describe('review', () => {
-  it('requires review again when a step now depends on another edited section', () => {
+  it('leaves out an edited section that the step no longer depends on', () => {
     const { design, proposal, controllerId } = pending();
     const changed = applyDesignCommand(
       view,
@@ -208,9 +208,8 @@ describe('review', () => {
       { ...accept, decisionId: '002' },
       owner,
     ).design;
-    expect(() => applyDesignCommand(view, current, accept, owner)).toThrow(
-      expect.objectContaining({ code: 'stale' }),
-    );
+    const { alerts } = applyDesignCommand(view, current, accept, owner);
+    expect(alerts.guide?.sections.map((edit) => edit.after.title)).toEqual(['Controller']);
   });
 
   it('requires an amendment when the proposal keeps part of the old decision', () => {
@@ -237,19 +236,64 @@ describe('review', () => {
     expect(draft.design.decisions[1]?.affected).toEqual(['guide']);
   });
 
-  it('asks for a fresh section review if directly linked and inherited steps swap owners', () => {
+  it('tells the sessions that hold the steps at the time of the approval', () => {
     const { design } = pending();
     const swapped = structuredClone(view);
     swapped.steps[0]!.sessionId = 'guide';
     swapped.steps[1]!.sessionId = 'controller';
-    expect(() => applyDesignCommand(swapped, design, accept, owner)).toThrow(
-      expect.objectContaining({ code: 'stale' }),
+    const { alerts, design: approved } = applyDesignCommand(swapped, design, accept, owner);
+    expect(alerts.guide?.stepIds).toEqual(['1']);
+    expect(alerts.controller?.stepIds).toEqual(['2']);
+    expect(approved.decisions[0]?.affected.toSorted()).toEqual(['controller', 'guide']);
+  });
+
+  it.each<[string, (current: ProjectView) => void, string[]]>([
+    [
+      'a session joined',
+      (current) => current.sessionIds.push('new'),
+      ['controller', 'guide', 'new', 'planning', 'upgrade'],
+    ],
+    [
+      'a session left',
+      (current) => current.sessionIds.splice(current.sessionIds.indexOf('planning'), 1),
+      ['controller', 'guide', 'upgrade'],
+    ],
+    [
+      'a session took a step',
+      (current) => {
+        current.steps[2]!.sessionId = 'planning';
+      },
+      ['controller', 'guide', 'planning', 'upgrade'],
+    ],
+  ])('accepts a project-wide edit after %s', (_event, change, told) => {
+    const { proposal } = published();
+    const { design } = pending({ sections: [{ ...proposal.sections[0]!, global: true }] });
+    const current = structuredClone(view);
+    change(current);
+    const { alerts } = applyDesignCommand(current, design, accept, owner);
+    expect(Object.keys(alerts).sort()).toEqual(told);
+  });
+
+  it('names a changed section by its title when it refuses an approval', () => {
+    const { design, apiId } = pending();
+    const { design: clarified } = applyDesignCommand(
+      view,
+      design,
+      { kind: 'clarify', sectionId: apiId, baseRevision: 1, reason: 'Example', notes: 'Sample' },
+      author,
     );
-    const unrelated = structuredClone(view);
-    unrelated.steps[2]!.sessionId = 'planning';
-    expect(applyDesignCommand(unrelated, design, accept, owner).alerts.guide?.stepIds).toEqual([
-      '2',
-    ]);
+    expect(() => applyDesignCommand(view, clarified, accept, owner)).toThrow(
+      'The section "API" changed in the meantime.',
+    );
+  });
+
+  it('names a changed step by its title when it refuses an approval', () => {
+    const { design } = pending({ plan: [{ kind: 'rename', stepId: '2', title: 'Manual guide' }] });
+    const current = structuredClone(view);
+    current.steps[1]!.sessionId = 'upgrade';
+    expect(() => applyDesignCommand(current, design, accept, owner)).toThrow(
+      'The step "Guide" changed in the meantime.',
+    );
   });
 
   it('keeps approval and new relationships off a superseded revision', () => {
@@ -511,7 +555,7 @@ describe('review', () => {
       owner,
     ).design;
     expect(() => applyDesignCommand(view, fixed, { ...accept, decisionId: '002' }, owner)).toThrow(
-      /Linked decisions/,
+      /A linked decision changed/,
     );
     const fresh = applyDesignCommand(view, fixed, link, author);
     expect(fresh.design.decisions.at(-1)?.decisionTargets?.['001']).toEqual(['001', '003']);
@@ -1276,7 +1320,7 @@ describe('reviewing plan dependencies', () => {
     expect(reader.step('2').decisions.map((d) => d.id)).not.toContain('004');
     expect(() =>
       applyDesignCommand(view, updated, { ...accept, decisionId: '003' }, owner),
-    ).toThrow(/Linked decisions/);
+    ).toThrow(/A linked decision changed/);
   });
 
   it('keeps unrelated amendments out of a section-specific decision link', () => {

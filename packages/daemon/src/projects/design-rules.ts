@@ -46,8 +46,12 @@ interface Transition {
   alerts: Record<string, FocusedChange>;
 }
 
-function stale(target: string): never {
-  throw new RpcError(`${target} changed. Review a fresh diff before continuing.`, 'stale');
+/** Refuses an edit that starts from old content. `what` names the content by its title. */
+function stale(what: string): never {
+  throw new RpcError(
+    `${what} in the meantime. This edit needs a new revision from the current text.`,
+    'stale',
+  );
 }
 
 function editSection(
@@ -59,7 +63,8 @@ function editSection(
   scopeChanged = false,
 ): DesignSection {
   const { sectionId, baseRevision, title, body, notes, global } = edit;
-  if ((current?.revision ?? 0) !== baseRevision) stale(`Section ${sectionId}`);
+  if ((current?.revision ?? 0) !== baseRevision)
+    stale(`The section "${current?.title ?? title}" changed`);
   const history = current?.history.slice() ?? [];
   if (current) {
     if (
@@ -97,7 +102,7 @@ function checkPrior(design: ProjectDesign, proposal: ReviewProposal, correction:
   if (!prior || prior.kind !== 'decision' || prior.status !== 'accepted')
     invalid(`No accepted decision ${id}.`);
   if (design.decisions.some((d) => d.status === 'accepted' && d.proposal.replaces === id))
-    stale(`Decision ${id}`);
+    stale(`Decision ${id} was replaced`);
   if (
     proposal.replaces &&
     prior.after.sections.some(
@@ -123,7 +128,7 @@ function checkPrior(design: ProjectDesign, proposal: ReviewProposal, correction:
       invalid('Changing the scope of a rule requires a new decision.');
     const latest = design.decisions.find((d) => d.id === section.decisionId);
     if ((latest?.kind === 'correction' ? latest.proposal.amends : latest?.id) !== id)
-      stale(`Rule for section ${sectionId}`);
+      stale(`The rule of the section "${section.title}" changed`);
   }
 }
 
@@ -384,10 +389,13 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
     'validate',
   );
   for (const [id, targets] of Object.entries(decisionTargets))
-    if (!isDeepStrictEqual(targets, decision.decisionTargets?.[id])) stale('Linked decisions');
+    if (!isDeepStrictEqual(targets, decision.decisionTargets?.[id]))
+      stale('A linked decision changed');
   for (const [id, revision] of Object.entries(currentRevisions))
-    if (decision.dependencyRevisions?.[id] !== revision) stale(`Section ${id}`);
-  if (proposal.phases && !isDeepStrictEqual(before.phases, design.phases)) stale('Plan phases');
+    if (decision.dependencyRevisions?.[id] !== revision)
+      stale(`The section "${design.sections.find((section) => section.id === id)?.title}" changed`);
+  if (proposal.phases && !isDeepStrictEqual(before.phases, design.phases))
+    stale('The phases of the plan changed');
   const touched = editedStepIds(proposal);
   if (proposal.phases) {
     const phases = [...before.phases, ...proposal.phases];
@@ -401,7 +409,7 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
   }
   for (const change of proposal.plan) {
     if (change.kind === 'summary') {
-      if (before.summary !== view.project.summary) stale('Project summary');
+      if (before.summary !== view.project.summary) stale('The summary of the project changed');
       continue;
     }
     if (
@@ -409,7 +417,7 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
       change.sessionId &&
       !view.sessionIds.includes(change.sessionId)
     )
-      stale(`Session ${change.sessionId}`);
+      stale('A session that gets a step left the project');
     if (change.kind === 'move' || change.kind === 'add' || change.kind === 'remove') {
       if (
         !isDeepStrictEqual(
@@ -417,10 +425,11 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
           view.steps.map((step) => step.id),
         )
       )
-        stale('Plan order');
+        stale('The order of the plan changed');
       if (change.kind !== 'remove') {
         if (change.after !== null) touched.add(change.after);
-        else if (!isDeepStrictEqual(before.phases[0], design.phases[0])) stale('First phase');
+        else if (!isDeepStrictEqual(before.phases[0], design.phases[0]))
+          stale('The first phase of the plan changed');
       }
     }
   }
@@ -428,7 +437,7 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
     if (!touched.has(step.id)) continue;
     const current = view.steps.find((s) => s.id === step.id);
     if (current?.title !== step.title || current.sessionId !== step.sessionId)
-      stale(`Step ${step.id}`);
+      stale(`The step "${step.title}" changed`);
     const dependency = (item: { links: ProjectDesign['links'] }) =>
       item.links.find((l) => l.stepId === step.id);
     const phase = (item: { phases: ProjectDesign['phases'] }) =>
@@ -437,7 +446,7 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
       !isDeepStrictEqual(dependency(before), dependency(design)) ||
       !isDeepStrictEqual(phase(before), phase(design))
     )
-      stale(`Dependencies of step ${step.id}`);
+      stale(`The links of the step "${step.title}" changed`);
   }
 }
 
@@ -455,7 +464,7 @@ function addComment(
   if (replyTo) {
     if (!question?.askAgent || question.revision !== revision || question.agentStatus !== 'pending')
       invalid('No unanswered question for this revision.');
-  } else if (decision.revision !== revision) stale(`Decision ${decision.id}`);
+  } else if (decision.revision !== revision) stale(`Decision ${decision.id} changed`);
   const target =
     revision === decision.revision
       ? decision
@@ -542,7 +551,7 @@ export function applyDesignCommand(
     'revision' in command &&
     (prior!.status !== 'pending' || command.revision !== prior!.revision)
   )
-    stale(`Decision ${prior!.id}`);
+    stale(`Decision ${prior!.id} changed`);
 
   if (command.kind === 'propose' || command.kind === 'correct' || command.kind === 'revise') {
     const previous = command.kind === 'revise' ? prior : undefined;
@@ -639,25 +648,6 @@ export function applyDesignCommand(
     },
     decision.id,
   );
-  const reviewed = focusedChanges(
-    decision.affected,
-    design.decisions,
-    decision,
-    changeId,
-    decision.id,
-  );
-  for (const id of new Set([...decision.affected, ...Object.keys(result.alerts)])) {
-    const expected = reviewed[id];
-    const actual = result.alerts[id];
-    if (
-      !expected ||
-      !actual ||
-      !isDeepStrictEqual(new Set(expected.stepIds), new Set(actual.stepIds)) ||
-      !isDeepStrictEqual(new Set(expected.links), new Set(actual.links)) ||
-      !isDeepStrictEqual(expected.sections, actual.sections)
-    )
-      stale(`Affected steps for session ${id}`);
-  }
   return save(
     { ...decision, affected: Object.keys(result.alerts) },
     {

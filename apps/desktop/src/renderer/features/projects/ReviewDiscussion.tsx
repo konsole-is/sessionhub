@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   commentTargets,
+  RpcError,
   type DecisionRevision,
   type ParamsOf,
   type ProjectDecision,
@@ -17,6 +18,10 @@ import styles from './ProjectReview.module.css';
 import { DesignMarkdown } from './DesignMarkdown.tsx';
 
 type Draft = { text: string; editId: string };
+
+/** Names only ids, because a title can be the text of another agent. */
+const revisionRequest = (decisionId: string, revision: number) =>
+  `I could not accept decision ${decisionId}, revision ${revision}, because the project changed after you proposed it. Call read_decision for ${decisionId} and read_design for the sections that it edits. Then send the same proposal from the current text with revise_decision. If the change no longer fits, tell me why.`;
 
 export function Discussion({
   context,
@@ -35,6 +40,8 @@ export function Discussion({
   const input = useRef<HTMLTextAreaElement>(null);
   const client = useQueryClient();
   const action = useAction();
+  const [outdated, setOutdated] = useState(false);
+  const [asked, setAsked] = useState(false);
   const { projectId } = context;
   const decisionId = decision.id;
   const draftKey = ['project-discussion-draft', projectId, decisionId, shown];
@@ -49,15 +56,34 @@ export function Discussion({
   const text = draft.text.trim() ? draft.text : '';
   const current = decision.revision === shown;
   function send(command: ParamsOf<'projects.review'>['command']) {
+    setOutdated(false);
+    setAsked(false);
     void action.run(async () => {
       try {
         await request('projects.review', { projectId, command });
         if (command.kind !== 'retry') setDraft({ text: '', editId: '' });
+      } catch (failure) {
+        setOutdated(
+          command.kind === 'accept' && failure instanceof RpcError && failure.code === 'stale',
+        );
+        throw failure;
       } finally {
         await client.invalidateQueries({ queryKey: keys.project(projectId) });
       }
     });
   }
+  const proposer = decision.sessionId;
+  const askForRevision = (sessionId: string) =>
+    void action.run(async () => {
+      const sent = await request('sessions.sendPrompt', {
+        sessionId,
+        text: revisionRequest(decisionId, shown),
+        submit: true,
+      });
+      setOutdated(false);
+      if (sent) setAsked(true);
+      else context.openSession(sessionId);
+    });
   const outcome = (kind: 'accept' | 'reject') =>
     send({ kind, decisionId, revision: shown, ...(text && { text, ...reference }) });
   return (
@@ -175,6 +201,12 @@ export function Discussion({
           )}
         </div>
         <ErrorText error={action.error} />
+        {outdated && proposer && current && decision.status === 'pending' && (
+          <Button size="sm" disabled={action.busy} onClick={() => askForRevision(proposer)}>
+            Ask for a new revision
+          </Button>
+        )}
+        {asked && <p role="status">Asked {context.sessionName(proposer!)} for a new revision.</p>}
       </form>
     </>
   );

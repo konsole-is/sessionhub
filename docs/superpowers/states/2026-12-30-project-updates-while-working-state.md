@@ -2,9 +2,9 @@
 feature: project-updates-while-working
 spec: docs/superpowers/specs/2026-12-30-project-updates-while-working-design.md
 plan: docs/superpowers/plans/2026-12-30-project-updates-while-working-plan.md
-tracking_issue:
+tracking_issue: 659
 sub_pr_target: main
-sub_pr_approval: ask
+sub_pr_approval: autonomous
 status: in-progress
 ---
 
@@ -14,14 +14,14 @@ status: in-progress
 
 | Issue | Plan step | Branch                                | Worktree               | PR  | Status |
 | ----- | --------- | ------------------------------------- | ---------------------- | --- | ------ |
-|       | 1         | fix/accept-decision-after-plan-change | ../sessionhub-76c3390a |     | doing  |
-|       | 2         | feat/waiting-decision-tags            |                        |     | next   |
-|       | 3         | feat/project-update-reminder          |                        |     | next   |
-|       | 4         | feat/early-proposal-note              |                        |     | next   |
-|       | 5         | feat/project-review-at-done           |                        |     | next   |
+| #660  | 1         | fix/accept-decision-after-plan-change | ../sessionhub-76c3390a |     | doing  |
+| #661  | 2         | feat/waiting-decision-tags            |                        |     | next   |
+| #662  | 3         | feat/project-update-reminder          |                        |     | next   |
+| #664  | 4         | feat/early-proposal-note              |                        |     | next   |
+| #665  | 5         | feat/project-review-at-done           |                        |     | next   |
 
 ## Pending snapshot
 
-1. The owner agreed to the design on 2026-12-30. The issues are not filed yet.
+1. The owner agreed to the design on 2026-12-30.
 2. The owner accepted decisions 002 and 001 with a workaround, so nothing in the project waits for the fix.
-3. No grant for merges was given for this work. Ask before the first merge.
+3. On 2026-12-30 the owner gave the grant for this work: file issues and PRs without asking, review locally before a PR opens, request Copilot reviews until one is clean before a merge, and merge only with green checks on the latest commit. Ask only when an answer changes the agreed design in a large way.
