@@ -317,6 +317,16 @@ describe.runIf(process.platform === 'linux')('confirmAgy', () => {
     expect(await confirmAgy(agy.listed)).toBeUndefined();
   });
 
+  it('gives a client that a status check became in the same process', async () => {
+    await using client = await startAgy(['--server'], 'exit');
+    const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValueOnce(true);
+    try {
+      expect(await confirmAgy(client.listed)).toMatchObject({ name: 'agy', agyCheck: false });
+    } finally {
+      args.mockRestore();
+    }
+  });
+
   it('counts a live agy with unreadable arguments as a client', async () => {
     await using agy = await startAgy(['server', 'status'], 'exit');
     const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValue(undefined);

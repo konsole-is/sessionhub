@@ -3787,13 +3787,13 @@ export class SessionService {
     if (terminal && this.store.value(geminiKey(terminal.sessionId)) !== 'active') {
       for (let attempt = 1; ; attempt++) {
         const current = this.host.foregroundGroup(id, true);
-        // The name can belong to another job than the arguments.
-        if (current !== group) return this.observeForeground(id);
-        const checks = check || (!!current && isGeminiCheck(current));
+        const checks = !!current && isGeminiCheck(current);
+        // The name can belong to another program than the arguments.
+        if (current !== group || (check && checks === false)) return this.observeForeground(id);
         if (checks) break;
         // The arguments are unreadable for a moment while a program starts or ends.
         if (checks === false || attempt === AGY_READ_ATTEMPTS) {
-          this.store.setValue(geminiKey(terminal.sessionId), 'active');
+          if (!check) this.store.setValue(geminiKey(terminal.sessionId), 'active');
           break;
         }
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);

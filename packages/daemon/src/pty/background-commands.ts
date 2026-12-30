@@ -172,9 +172,11 @@ export async function confirmAgy(listed: ProcessRow): Promise<ProcessRow | undef
     // arguments, so that the arguments of the new program do not count as those of agy.
     const row = read(listed.pid);
     if (!row || !isLiveAgy(row)) return row;
-    // The arguments are empty for a moment while a process starts its program.
-    if (check !== undefined || attempt === AGY_READ_ATTEMPTS)
-      return { ...row, agyCheck: check ?? false };
+    // The arguments are empty for a moment while a process starts its program. A check can also
+    // start a client in its own process.
+    const agyCheck = check && isGeminiCheck(listed.pid);
+    if (check === false || agyCheck || attempt === AGY_READ_ATTEMPTS)
+      return { ...row, agyCheck: !!agyCheck };
     await sleep(1);
   }
 }
