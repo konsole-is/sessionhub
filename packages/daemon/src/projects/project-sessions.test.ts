@@ -108,8 +108,11 @@ describe('sessions in a project', () => {
   it('names the start on its session in the list until the create request answers', async () => {
     const project = daemon.projects.create({ name: 'Export' });
     const seen: (string | undefined)[] = [];
-    daemon.notifier.on('changed', ({ topic }) => {
+    const changed = daemon.notifier.changed.bind(daemon.notifier);
+    // The event itself comes later, and a fast launch can answer before it.
+    vi.spyOn(daemon.notifier, 'changed').mockImplementation((topic, ...rest) => {
       if (topic === 'sessions') seen.push(...daemon.sessions.list().map(({ startId }) => startId));
+      changed(topic, ...rest);
     });
     const session = await daemon.sessions.create({
       cwd: repo,
