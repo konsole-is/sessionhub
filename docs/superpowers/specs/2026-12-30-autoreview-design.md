@@ -64,7 +64,15 @@ The name of the agent is the one of the session. The second choice includes the 
 - In the Reviews tab, "When settled" gets a fourth level, "Run the whole review". The owner can choose it, or another level, at any time.
 - On the owner's own pull request, the choice has no effect. An app that talks to an older daemon does not show it.
 
-When the owner chooses another level, autoreview stops at once. Nothing more goes out, and comments that did not go out stay as suggestions for the owner. The agent still follows the comments that went out, as if the owner sent them, and asks the owner as today. With "After my review", an approval then waits for a review by the owner.
+The owner can turn autoreview off at any time after the start (owner, 2026-12-30). While it is on, the Reviews tab shows one line at the top, on each of its pages and also before the first comment goes out:
+
+```
+Claude runs this review.                                [Take over]
+```
+
+"Take over" sets "When settled" to "Ask me first". It needs no confirmation, because the owner can turn autoreview on again in the same place.
+
+When the owner takes over or chooses another level, autoreview stops at once. Nothing more goes out, also not from a round that the agent works on at that moment. Only a review that is already on its way to the code host still arrives. Comments that went out and an approval stay. Comments that did not go out stay as suggestions for the owner. The agent still follows the comments that went out, as if the owner sent them, and asks the owner as today. With "After my review", an approval then waits for a review by the owner.
 
 When the owner hands over a review that already runs, the agent gets a message at once. It lists the suggestions that the owner did not decide on, and the agent proposes again the ones that it still stands behind. The others go away. A suggestion that the owner edited or discussed stays with the owner. Rejected ones stay rejected.
 
