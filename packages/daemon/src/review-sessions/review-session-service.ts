@@ -80,7 +80,14 @@ import {
   withUpdate,
   type UpdateEntry,
 } from './author-update.ts';
-import { concernsOf, isConcern, markOf, markOfPoint, type ConcernMark } from './concerns.ts';
+import {
+  concernsOf,
+  isConcern,
+  markOf,
+  markOfPoint,
+  withReopened,
+  type ConcernMark,
+} from './concerns.ts';
 import {
   afterReview,
   isFollowed,
@@ -1308,9 +1315,10 @@ export class ReviewSessionService {
   /** Stores the decision of the owner about `thread`, whose comments they saw. */
   private decided(review: ReviewRecord, thread: HostReviewThread, settled: boolean): void {
     const { sessionId, hostThreads } = review;
-    const { seenComments } = this.reviewOf(sessionId);
+    const { seenComments, following } = this.reviewOf(sessionId);
     this.store.updateReview(sessionId, {
       hostThreads: hostThreads.map((each) => (each.id === thread.id ? thread : each)),
+      following: { ...following, concerns: withReopened(following.concerns, [thread]) },
       seenComments: [...new Set([...seenComments, ...thread.comments.map(({ id }) => id)])],
       ...this.marked(review, thread, settled ? 'settled' : 'waiting'),
     });
@@ -1371,7 +1379,10 @@ export class ReviewSessionService {
         hostThreads: now,
         following: {
           ...following,
-          concerns: { ...concerns, [threadId]: { ...concerns[threadId]!, resolved: true } },
+          concerns: {
+            ...concerns,
+            [threadId]: { ...concerns[threadId]!, resolved: true, closed: true },
+          },
           heard: heard && { ...heard, threads: { ...heard.threads, [threadId]: state } },
         },
       });

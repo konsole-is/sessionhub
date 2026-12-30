@@ -82,6 +82,8 @@ export interface ConcernAssessment extends ThreadState {
   answers?: string[];
   /** Someone answered or resolved it then. That comment can be gone now. */
   answered?: boolean;
+  /** sessionhub resolved the thread for the agent, and nobody reopened it since. */
+  closed?: true;
   /** The key of what the owner wrote in it, as the agent knew it. */
   own: string | null;
   /** `Following.code` then. */

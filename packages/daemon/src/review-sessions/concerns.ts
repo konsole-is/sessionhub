@@ -29,6 +29,7 @@ import {
   saysReady,
   stateOfThread,
   type ConcernAssessment,
+  type Following,
   type Heard,
   type Point,
   type ThreadState,
@@ -165,6 +166,19 @@ export function marksAfterRead(
   return marks;
 }
 
+/** The assessments `concerns` after a read of `threads`: `closed` ends when a thread is open. */
+export function withReopened(
+  concerns: Following['concerns'],
+  threads: HostReviewThread[],
+): Following['concerns'] {
+  const reopened = threads.filter(({ id, resolved }) => !resolved && concerns[id]?.closed);
+  const entries = reopened.map(({ id }) => {
+    const { closed: _, ...found } = concerns[id]!;
+    return [id, found] as const;
+  });
+  return entries.length > 0 ? { ...concerns, ...Object.fromEntries(entries) } : concerns;
+}
+
 /** The threads of `review` that the owner started, in the order of the host. */
 export const concernThreads = ({
   hostData: { viewer },
@@ -201,10 +215,12 @@ interface Subject {
 
 function threadSubject(thread: HostReviewThread, review: ReviewRecord): Subject {
   const viewer = review.hostData.viewer ?? '';
+  const byViewer = thread.resolved && thread.resolvedBy === viewer;
+  const byAgent = byViewer && review.following.concerns[thread.id]?.closed === true;
   return {
     concern: { id: thread.id, kind: 'thread' },
     state: stateOfThread(thread, viewer),
-    closed: thread.resolved && thread.resolvedBy === viewer,
+    closed: byViewer && !byAgent,
     own: ownKey(thread, viewer),
     answered: published(thread).at(-1)?.author.login === viewer,
     isUnchanged: (found) => isSameThread(found, thread, review),
@@ -215,7 +231,8 @@ function threadSubject(thread: HostReviewThread, review: ReviewRecord): Subject 
       (found.resolved && thread.resolvedBy !== viewer && !mark?.resolved) ||
       newAnswers(thread, viewer).some(({ id }) => knew(found, id)),
     askedMoreAt: (mark) => askedMoreAt(thread, mark, viewer),
-    plain: (mark) => plainGroup(thread, viewer, mark),
+    // The host names the owner for it, and the owner decided nothing.
+    plain: (mark) => plainGroup(byAgent ? { ...thread, resolved: false } : thread, viewer, mark),
   };
 }
 

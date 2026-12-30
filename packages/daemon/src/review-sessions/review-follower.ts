@@ -366,6 +366,7 @@ export class ReviewFollower {
           ...(fixSubject === undefined ? {} : { fixSubject }),
           ...(suggested_reply ? { suggestedReply: suggested_reply } : {}),
           ...(answers.length > 0 ? { answers } : {}),
+          ...(following.concerns[concern.id]?.closed ? { closed: true as const } : {}),
           // The agent did not see what anyone wrote after the message.
           ...toldState(concern),
           own: heard.own[concern.id] ?? null,

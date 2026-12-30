@@ -12,7 +12,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
-import { marksAfterRead } from './concerns.ts';
+import { marksAfterRead, withReopened } from './concerns.ts';
 import { withFoundUpdates } from './author-update.ts';
 import { afterReview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
@@ -316,6 +316,9 @@ export class ReviewPoller {
       ) {
         patch.hostThreads = threads;
         patch.concernMarks = marksAfterRead(current, threads);
+        const following = this.followingOf(review.sessionId);
+        const concerns = withReopened(following.concerns, threads);
+        if (concerns !== following.concerns) patch.following = { ...following, concerns };
       }
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
@@ -343,7 +346,7 @@ export class ReviewPoller {
       if (isNew && baseMoved) reviewedBase = reviewed;
       if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
       if (isNew) {
-        const following = this.followingOf(review.sessionId);
+        const following = patch.following ?? this.followingOf(review.sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
         const reviewedBaseRef = sameBranch ? current.baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
@@ -477,10 +480,11 @@ export class ReviewPoller {
           : withStoredWrites(hostThreads, current, (threadId) =>
               this.reviews.resolvedSince(sessionId, threadId, start.writes),
             );
+      const concerns = withReopened(following.concerns, threads);
       this.store.updateReview(sessionId, {
         head,
         base,
-        following,
+        following: { ...following, concerns },
         hostThreads: threads,
         concernMarks: marksAfterRead(current, threads),
         ...(baseTip ? { baseRefName } : {}),
