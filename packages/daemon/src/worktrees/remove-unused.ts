@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { CreatedWorktree } from '@sessionhub/protocol';
@@ -42,8 +42,8 @@ export async function removeUnusedWorktree(
   // refreshing the holders, including nested repositories unknown to Git.
   if (refresh) {
     if (!(await refresh()) || !(await isUnused(created, env))) return 'kept';
-    if ((await holdsWorktree(created.path, env)) !== false) return 'kept';
-    if (!(await refresh())) return 'kept';
+    const unchanged = await captureWorktreeDirectories(created.path, env);
+    if (!unchanged || !(await refresh()) || !unchanged()) return 'kept';
   }
   if (mayRemove && !mayRemove()) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
@@ -97,6 +97,32 @@ export async function deleteBranchAt(
   return (await tryGit(cwd, ['update-ref', '--no-deref', '-d', ref, commit])) !== null;
 }
 
+function directoryStamp(path: string) {
+  const info = lstatSync(path, { bigint: true });
+  if (!info.isDirectory()) throw new Error('Worktree directory was replaced');
+  return [info.dev, info.ino, info.nlink, info.size, info.mtimeNs, info.ctimeNs].join('/');
+}
+
+/**
+ * Returns null for a nested checkout or a failed scan. Call the returned check
+ * after the last process scan to catch new checkouts in existing subfolders.
+ */
+export async function captureWorktreeDirectories(path: string, env?: NodeJS.ProcessEnv) {
+  const directories = new Map<string, string>();
+  const nested = await holdsWorktree(path, env, (dir) => directories.set(dir, directoryStamp(dir)));
+  if (nested !== false) return null;
+  return () => {
+    try {
+      for (const [dir, stamp] of directories) {
+        if (directoryStamp(dir) !== stamp) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
+
 /**
  * Whether the folder contains another checkout, or null when Git or the directory
  * scan fails. Ignored checkouts do not show in the outer repository's status.
@@ -104,6 +130,7 @@ export async function deleteBranchAt(
 export async function holdsWorktree(
   path: string,
   env?: NodeJS.ProcessEnv,
+  visit?: (dir: string) => void,
 ): Promise<boolean | null> {
   const worktrees = await worktreeList(path, env);
   if (worktrees === null) return null;
@@ -117,6 +144,7 @@ export async function holdsWorktree(
   try {
     while (pending.length) {
       const dir = pending.pop()!;
+      visit?.(dir);
       for (const entry of await readdir(dir, { withFileTypes: true })) {
         if (entry.name.toLowerCase() === '.git') {
           if (dir !== root || !entry.isFile()) return true;

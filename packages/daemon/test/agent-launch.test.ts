@@ -894,7 +894,7 @@ describe('starting agents and typing to them', () => {
         writeFileSync(join(nested, 'draft'), 'keep');
       };
 
-      it.each(['before listing', 'during removal', 'in another repository'])(
+      it.each(['before listing', 'on the first scan', 'during removal', 'in another repository'])(
         'protects an ignored nested checkout in an archived Gemini worktree created %s',
         async (when) => {
           const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
@@ -907,13 +907,12 @@ describe('starting agents and typing to them', () => {
             await addNestedCheckout(path);
             expect(await list()).toMatchObject([{ state: 'in_use' }]);
           } else {
-            scan
-              .mockResolvedValueOnce([])
-              .mockResolvedValueOnce([])
-              .mockImplementationOnce(async () => {
-                await addNestedCheckout(path, when === 'in another repository');
-                return [];
-              });
+            scan.mockResolvedValueOnce([]);
+            if (when !== 'on the first scan') scan.mockResolvedValueOnce([]);
+            scan.mockImplementationOnce(async () => {
+              await addNestedCheckout(path, when === 'in another repository');
+              return [];
+            });
           }
           await expect(remove()).rejects.toThrow(/checkout/);
           expect(readFileSync(join(path, 'ignored', 'nested', 'draft'), 'utf8')).toBe('keep');
@@ -1245,7 +1244,68 @@ describe('starting agents and typing to them', () => {
             expect(existsSync(join(path, '.git'))).toBe(true);
           },
         );
+
+        it.each(['linked checkout', 'independent repository'])(
+          'protects an archived Gemini worktree when an ignored %s appears during the final process scan',
+          async (nested) => {
+            let path: string | undefined;
+            let scans = 0;
+            const lastScan = mode === 'manual' ? 4 : 3;
+            const scan = vi.spyOn(folderUse, 'processFolders').mockImplementation(async () => {
+              if (path && ++scans === lastScan)
+                await addNestedCheckout(path, nested === 'independent repository');
+              return [];
+            });
+            onTestFinished(() => {
+              scan.mockRestore();
+            });
+            const prepare = (folder: string) => {
+              mkdirSync(join(folder, 'ignored', 'nested'), { recursive: true });
+              mkdirSync(join(repo, '.git', 'info'), { recursive: true });
+              writeFileSync(join(repo, '.git', 'info', 'exclude'), 'ignored/\n');
+              path = folder;
+            };
+            if (mode === 'automatic') {
+              const tree = await geminiWorktree();
+              await tree.status(0);
+              prepare(tree.cwd);
+              await daemon.sessions.archive(tree.id, 'archive');
+            } else {
+              const tree = await archivedWorktree();
+              conversation();
+              prepare(tree.path);
+              if (mode === 'listing')
+                expect(await tree.list()).toMatchObject([{ state: 'in_use' }]);
+              else await expect(tree.remove()).rejects.toThrow(/checkout/);
+            }
+            expect(scans).toBe(lastScan);
+            expect(readFileSync(join(path!, 'ignored', 'nested', 'draft'), 'utf8')).toBe('keep');
+          },
+        );
       });
+
+      it.each(['missing', 'replaced by a file'])(
+        'keeps an archived Gemini worktree off the safe list when its directory is %s during the final scan',
+        async (change) => {
+          const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+          onTestFinished(() => {
+            scan.mockRestore();
+          });
+          const { path, list } = await archivedWorktree();
+          conversation();
+          const moved = join(home, 'moved');
+          scan
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([])
+            .mockImplementationOnce(async () => {
+              await git(repo, ['worktree', 'move', path, moved]);
+              if (change === 'replaced by a file') writeFileSync(path, 'keep');
+              return [];
+            });
+          expect(await list()).toMatchObject([{ state: 'in_use' }]);
+          expect(existsSync(join(moved, '.git'))).toBe(true);
+        },
+      );
 
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
         const { id, cwd, status } = await geminiWorktree();

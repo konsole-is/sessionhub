@@ -20,7 +20,7 @@ import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
 import { isHeldOpen, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
-import { deleteBranchAt, holdsWorktree } from './remove-unused.ts';
+import { captureWorktreeDirectories, deleteBranchAt, holdsWorktree } from './remove-unused.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface WorktreeServiceOptions {
@@ -126,13 +126,14 @@ export class WorktreeService {
     await using gemini = await this.sessions.checkGeminiUse(worktree.path, main);
     const folders = await this.processFolders();
     if (gemini.connected) {
-      for (let pass = 0; pass < 2; pass++) {
-        if (pass) folders.push(...(await this.processFolders()));
-        if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
-        if ((await holdsWorktree(worktree.path)) !== false)
-          throw new RpcError(NESTED_CHECKOUT, 'invalid');
-      }
+      if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
+      if ((await holdsWorktree(worktree.path)) !== false)
+        throw new RpcError(NESTED_CHECKOUT, 'invalid');
+      folders.push(...(await this.processFolders()));
+      if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
     }
+    const unchanged = await captureWorktreeDirectories(worktree.path);
+    if (!unchanged) throw new RpcError(NESTED_CHECKOUT, 'invalid');
     const unsaved = await this.unsavedWork(entry, pr);
     if (unsaved)
       throw new RpcError(`${described.name} is not safe to remove: ${unsaved}`, 'invalid');
@@ -141,6 +142,7 @@ export class WorktreeService {
     );
     const reason = await this.checkFolderUse(worktree.path, gemini.connected);
     if (reason) throw new RpcError(`${described.name} is not safe to remove: ${reason}`, 'invalid');
+    if (!unchanged()) throw new RpcError(NESTED_CHECKOUT, 'invalid');
     if (gemini.inUse())
       throw new RpcError(`${described.name} is not safe to remove: ${GEMINI_IN_USE}`, 'invalid');
     if (
@@ -331,9 +333,9 @@ export class WorktreeService {
       return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
       return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
+    const unchanged = gemini.connected ? await captureWorktreeDirectories(worktree.path) : null;
     if (gemini.connected) {
-      if ((await holdsWorktree(worktree.path)) !== false)
-        return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
+      if (!unchanged) return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
       if (listing) {
         const reason = await this.checkFolderUse(worktree.path);
         if (reason) return { ...base, state: 'in_use', reason };
@@ -353,6 +355,7 @@ export class WorktreeService {
         const reason = await this.checkFolderUse(worktree.path, gemini.connected);
         if (reason) return { ...base, state: 'in_use', reason };
       }
+      if (!unchanged?.()) return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
       if (
         !isDeepStrictEqual(worktree, current) ||
         !isDeepStrictEqual(tracked, this.trackedPullRequest(entry))
