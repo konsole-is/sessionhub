@@ -14,6 +14,7 @@ import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { leadsToOtherShare, realPathOrNull } from '../fs/folders.ts';
+import { withGitSignal } from '../git/git.ts';
 import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
@@ -982,6 +983,36 @@ describe('loading a Changes list before opening a file', manyGitCommands, () => 
     expect((await view('summary')).detailsPending).toBe(true);
     expect((await view('details')).changes[0]!.kind).toBe('landed');
     expect((await view('summary')).changes[0]!.kind).toBe('landed');
+  });
+
+  it('keeps no answer of a landed check that was stopped', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'base.txt'), 'one\n\n\n\n\ntwo\n');
+    git('commit', '-qam', 'lines');
+    git('branch', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'ONE\n\n\n\n\nTWO\n');
+    git('commit', '-qam', 'land both edits on main');
+    git('switch', '-q', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'ONE\n\n\n\n\ntwo\n');
+    const { changes, session } = service(dir);
+    const kind = async () =>
+      (await changes.view(session, 'details')).workspaces[0]!.changes[0]!.kind;
+    const limit = new AbortController();
+    const spawn = processes.spawnTree;
+    const stopped = vi
+      .spyOn(processes, 'spawnTree')
+      .mockImplementation((command, args, options) => {
+        const child = spawn(command, args, options);
+        if (args.includes('merge-file')) limit.abort();
+        return child;
+      });
+    try {
+      await expect(withGitSignal(limit.signal, kind)).rejects.toThrow();
+      expect(limit.signal.aborted).toBe(true);
+    } finally {
+      stopped.mockRestore();
+    }
+    expect(await kind()).toBe('landed');
   });
 
   it('identifies symlinks whose patch stays the same when the preview content changes', async () => {

@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { filesCommittedSince, headCommit, uncommittedFiles } from '../git/git.ts';
+import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
 import { END_TURN_CHOICES } from './skill.ts';
 
 /** Tools of Claude Code that write the file that their `file_path` or `notebook_path` names. */
@@ -50,7 +50,7 @@ export interface TurnReportsOptions {
    * Without it, a reminder names only the files of the turn.
    */
   earlierWork?: (sessionId: string) => Promise<Map<string, string[]>>;
-  /** How long the end of a turn waits for earlierWork before it goes on without it. */
+  /** How long the end of a turn waits for earlierWork. After that, its git calls stop. */
   earlierWorkMs?: number | undefined;
   /**
    * True for a session that reads and does not change files, such as a review session. Its
@@ -174,12 +174,21 @@ export class TurnReports {
     const read = this.options.earlierWork;
     if (!read) return new Map();
     const none = new Map<string, string[]>();
-    return Promise.race([
-      read(sessionId).catch(() => none),
-      new Promise<Map<string, string[]>>((done) =>
-        setTimeout(done, this.options.earlierWorkMs ?? EARLIER_WORK_MS, none).unref(),
-      ),
-    ]);
+    const limit = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<Map<string, string[]>>((done) => {
+      timer = setTimeout(() => {
+        limit.abort();
+        done(none);
+      }, this.options.earlierWorkMs ?? EARLIER_WORK_MS).unref();
+    });
+    try {
+      return await Promise.race([withGitSignal(limit.signal, () => read(sessionId)), late]);
+    } catch {
+      return none;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   notePullRequest(sessionId: string, url: string): void {

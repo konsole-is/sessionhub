@@ -63,6 +63,14 @@ export function withGitSignal<T>(signal: AbortSignal, work: () => Promise<T>): P
 }
 
 /**
+ * Throws when the signal of `withGitSignal` aborted. Call it before you keep an answer that came
+ * from git: some functions give an empty answer, and no error, for a git call that was stopped.
+ */
+export function throwIfGitStopped(): void {
+  gitSignal.getStore()?.throwIfAborted();
+}
+
+/**
  * Starts git. After `timeout` ms, git is killed with every helper that it started, such as
  * git-remote-https. A helper that outlives git is killed too, but not on Windows.
  */
@@ -582,7 +590,10 @@ let attrSource: Promise<boolean> | null = null;
 
 /** True when the git on the PATH takes `--attr-source`. */
 function gitTakesAttrSource(): Promise<boolean> {
-  attrSource ??= tryGit(tmpdir(), ['--version']).then((output) => takesAttrSource(output ?? ''));
+  // The answer stays for the life of the daemon, so the signal of one caller must not stop the call.
+  attrSource ??= gitSignal.exit(() =>
+    tryGit(tmpdir(), ['--version']).then((output) => takesAttrSource(output ?? '')),
+  );
   return attrSource;
 }
 
@@ -1350,8 +1361,8 @@ async function compareHeld(
 const MERGE_CONFLICTS = 127;
 
 /**
- * The output of git as bytes. Null when git fails, exits with a code above `maxCode`, or
- * writes more than MAX_FILE_DIFF bytes.
+ * The output of git as bytes. Null when git fails, exits with a code above `maxCode`,
+ * writes more than MAX_FILE_DIFF bytes, or is stopped by the signal of `withGitSignal`.
  */
 function gitBytes(
   cwd: string,
@@ -1359,8 +1370,13 @@ function gitBytes(
   env: NodeJS.ProcessEnv = gitEnv(),
   maxCode = 0,
 ): Promise<Buffer | null> {
+  const signal = gitSignal.getStore();
   return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(null);
     const child = spawnGit([...NO_REPO_COMMANDS, ...args], cwd, env);
+    const stop = () => stopTree(child);
+    signal?.addEventListener('abort', stop, { once: true });
+    child.on('close', () => signal?.removeEventListener('abort', stop));
     const chunks: Buffer[] = [];
     let length = 0;
     child.stdout!.on('data', (chunk: Buffer) => {
