@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events';
 import { MessageChannel } from 'node:worker_threads';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import type { SpeechModelId } from '@sessionhub/protocol';
 import { SpeechService, type ToSpeech } from '../main/speech/speech-service.ts';
 import { channels, type Bridge, type SpeechEvent } from '../shared/bridge.ts';
-import { loadRecognizer } from '../speech/sherpa.ts';
+import { loadPunctuation, loadRecognizer } from '../speech/sherpa.ts';
 
 const electron = vi.hoisted(() => ({ expose: vi.fn(), invoke: vi.fn() }));
 vi.mock('electron', async () => {
@@ -18,11 +18,15 @@ vi.mock('electron', async () => {
     }),
   };
 });
-vi.mock('../speech/sherpa.ts', () => ({ loadRecognizer: vi.fn(), loadPunctuation: () => null }));
+vi.mock('../speech/sherpa.ts', () => ({
+  loadRecognizer: vi.fn(),
+  loadPunctuation: vi.fn(() => null),
+}));
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();
+  vi.mocked(loadPunctuation).mockReset().mockReturnValue(null);
 });
 
 async function setup() {
@@ -78,9 +82,9 @@ async function setup() {
   vi.mocked(loadRecognizer).mockReturnValueOnce(loading.promise);
   const events: SpeechEvent[] = [];
   speech.onEvent((event) => events.push(event));
-  async function press() {
+  async function press(model: SpeechModelId = 'moonshine-base') {
     const started = vi.fn();
-    void speech.start('moonshine-base').then(started, () => {});
+    void speech.start(model).then(started, () => {});
     await settle();
     expect(started).toHaveBeenCalledOnce();
   }
@@ -140,4 +144,18 @@ it('reports a failed load after release and discards the queued recording', asyn
   loading.reject(new Error('bad model'));
   await settle();
   expect(events).toEqual([{ type: 'error', reason: 'engine', message: 'bad model' }]);
+});
+
+it.each([
+  ['moonshine-base', 'I want to add a button.'],
+  ['parakeet-tdt-0.6b', 'I want to. Add a button.'],
+] as const)('gives the punctuation of a %s dictation as "%s"', async (model, text) => {
+  const { speech, loading, press, events, service } = await setup();
+  onTestFinished(() => service.dispose());
+  vi.mocked(loadPunctuation).mockReturnValueOnce((words) => `${words}.`);
+  await press(model);
+  speech.pushAudio(new Float32Array([1]));
+  await speech.stop();
+  loading.resolve({ decode: async () => 'I want to. Add a button.' });
+  await vi.waitFor(() => expect(events).toEqual([{ type: 'final', text }]));
 });

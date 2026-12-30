@@ -39,8 +39,11 @@ function oneAtATime(recognizer: Recognizer): Recognizer {
   };
 }
 
-/** The punctuation model, or null when it cannot load: dictation then works without it. */
-function tryPunctuation(dir: string): AddPunct | null {
+/** The punctuation model for a speech model, or null when it needs none or it cannot load. */
+function tryPunctuation(dir: string, model: SpeechModelId): AddPunct | null {
+  // Parakeet punctuates from the audio. The punctuation model sees only the words, and splits and
+  // joins sentences that Parakeet had right.
+  if (model === 'parakeet-tdt-0.6b') return null;
   try {
     return loadPunctuation(dir);
   } catch {
@@ -62,7 +65,7 @@ async function load(dir: string, model: SpeechModelId, punctuation: string): Pro
   engine = null;
   try {
     const recognizer = oneAtATime(await loadRecognizer(dir, model));
-    engine = { recognizer, addPunct: tryPunctuation(punctuation) };
+    engine = { recognizer, addPunct: tryPunctuation(punctuation, model) };
     tell({ type: 'loaded' });
   } catch (error) {
     tell({ type: 'error', message: (error as Error).message });
