@@ -847,6 +847,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['detached Windows job with a second local client', []],
     ['detached Windows job with an unreadable member', []],
     ['detached Windows job with a new member', []],
+    ['childless detached Node with no marker', []],
+    ['childless detached Node with no marker after paste', ['Feedback']],
+    ['childless detached Node with no marker before manual Enter', []],
+    ['childless detached Node with a foreign marker on retry', ['Feedback', '\r']],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -1236,7 +1240,9 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             }
             return [
               ...shells,
-              ...(scenario.includes('sole local') ? [] : [sibling]),
+              ...(scenario.includes('sole local') || scenario.endsWith('manual Enter')
+                ? []
+                : [sibling]),
               ...gemini,
               ...(undatedParent ? [row(18, 1, 'other'), ...branch] : []),
               scenario.endsWith('no client time') ? { ...client, started: undefined } : client,
@@ -1717,12 +1723,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
           return;
         }
-        if (scenario.startsWith('manual shell key')) {
+        if (scenario.startsWith('manual shell key') || scenario.endsWith('manual Enter')) {
           sessionService.ownerTypes('term-A', '\r');
           if (scenario.includes('followed')) await sessionService['waitForGeminiScans']('A');
           if (scenario.endsWith('paste')) sessionService.ownerTypes('term-A', 'Feedback\r');
           await sessionService['waitForGeminiScans']('A');
           expect(host.written.map(([, data]) => data)).toEqual(keys);
+          if (childless) expect(readProcesses.mock.calls.length).toBeGreaterThan(2);
           return;
         }
         if (scenario.startsWith('buffered paste')) {
@@ -1844,8 +1851,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['member exits during the saved prompt Enter scan', ['Feedback']],
     ['client joins during buffered replay', []],
     ['helper starts before the Enter scan', ['Feedback', '\r']],
+    ['transient child in a rejected scan', ['Feedback', '\r']],
+    ['transient replacement in a rejected scan', ['Feedback', '\r']],
+    ['client joins while staging a comment', ['Feedback']],
   ] as const)('checks Windows job counts through the write (%s)', async (scenario, keys) => {
-    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    const { sessionService, reopen, host, runWrapper, readProcesses, store, threads } = setup(
+      [{ id: 'A' }],
+      [],
+    );
     reopen('A');
     runWrapper('A', 'node');
     const dir = mkdtempSync(join(tmpdir(), 'shell-'));
@@ -1888,6 +1901,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           tpgid: 0,
         });
         const rows = [row(10, 1, 'bash'), row(11, 10, 'bash'), row(20, 11, 'node')];
+        if (scenario.startsWith('transient') && readProcesses.mock.calls.length === 2) {
+          if (scenario.includes('replacement')) rows.pop();
+          rows.push(row(21, scenario.includes('replacement') ? 11 : 20, 'codex'));
+          counts = { total: 5, active: 3 };
+        }
         if (!host.written.length) {
           if (scenario === 'client joins during the paste scan') counts = joined;
           if (
@@ -1907,6 +1925,38 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         return rows;
       });
       Object.defineProperty(process, 'platform', { value: 'win32' });
+      if (scenario.startsWith('transient')) {
+        await sessionService.refreshAutoFixTargets(['A']);
+        counts = joined;
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(sessionService.canAutoFix('A')).toBe(false);
+        expect(await sessionService.sendPrompt('A', 'Feedback', true)).toBe(true);
+        expect(host.written.map(([, data]) => data)).toEqual(keys);
+        return;
+      }
+      if (scenario === 'client joins while staging a comment') {
+        const save = store.setPendingComment.bind(store);
+        const staged = vi
+          .spyOn(store, 'setPendingComment')
+          .mockImplementationOnce((id, pending) => {
+            save(id, pending);
+            counts = joined;
+          });
+        const request = threads.create({
+          sessionId: 'A',
+          root: '/r',
+          path: 'a.go',
+          fromLine: 1,
+          toLine: 1,
+          body: 'Feedback',
+        });
+        await expect(request).rejects.toThrow('The agent could not receive this comment.');
+        expect(staged).toHaveBeenCalledWith(expect.any(Number), null);
+        expect(store.threadsOf('A')).toEqual([]);
+        expect(host.written).toEqual([['term-A', expect.stringContaining('Feedback')]]);
+        expect(sessionService.takesMessage('A', 'feedback')).toBe(false);
+        return;
+      }
       if (scenario === 'client joins during buffered replay') {
         sessionService.ownerTypes('term-A', 'Feedback\r');
         await sessionService['waitForGeminiScans']('A');
@@ -4152,6 +4202,28 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       expect(host.written.map(([, data]) => data)).toEqual(['draft', '\r']);
     },
   );
+
+  it('keeps a staged comment when the terminal throws after writing Enter', async () => {
+    const { threads, reopen, store, host } = setup([{ id: 'A' }], []);
+    reopen('A');
+    const write = host.write.bind(host);
+    vi.spyOn(host, 'write').mockImplementation((id, data) => {
+      write(id, data);
+      if (data === '\r') throw new Error('lost acknowledgment');
+    });
+    const request = threads.create({
+      sessionId: 'A',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+      body: 'Feedback',
+    });
+    await expect(request).rejects.toThrow('Could not confirm delivery');
+    expect(host.written.at(-1)).toEqual(['term-A', '\r']);
+    const [thread] = store.threadsOf('A');
+    expect(store.pendingComment(thread!.id)).toMatchObject({ local: 'Feedback' });
+  });
 
   it('keeps the private reply reference when inbox delivery is uncertain', async () => {
     const { threads, copyOf, reopen, store, sessionService, host } = withItem([{ id: 'A' }], ['A']);

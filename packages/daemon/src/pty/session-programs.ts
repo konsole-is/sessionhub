@@ -269,7 +269,8 @@ export class ProcessFamily {
           continue;
         }
       }
-      if (isCodexOrClaude(row) && (!row.started || BigInt(row.started) >= BigInt(shell.started)))
+      const reader = isCodexOrClaude(row) || (member && /^node(?:js)?$/i.test(row.name ?? ''));
+      if (reader && (!row.started || BigInt(row.started) >= BigInt(shell.started)))
         incomplete.set(row.pid, row);
       for (const child of children.get(row.pid) ?? []) {
         if (row.started && child.started && BigInt(child.started) < BigInt(row.started)) continue;

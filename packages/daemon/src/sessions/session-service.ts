@@ -599,6 +599,7 @@ export interface SendOptions {
   canSubmit?: () => boolean;
   /** Stages private Gemini replies at enqueue and other requests just before submission. */
   beforeSubmit?: () => void;
+  /** Rolls back staging when the inbox refuses a send or the terminal withholds Enter. */
   onInboxRejected?: () => void;
   /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */
   onSubmitted?: () => void;
@@ -3300,6 +3301,7 @@ export class SessionService {
         },
         () => !signal?.aborted && (canSubmit?.() ?? true),
         beforeSubmit,
+        onInboxRejected,
         onSubmitted,
         signal,
       );
@@ -3577,6 +3579,7 @@ export class SessionService {
     const scan = this.trackStop(async () => {
       using handles = new DisposableStack();
       const { pin, pinned } = pinWindowsClients(handles);
+      const recordJobs = new Map<string, () => void>();
       const snapshot = await this.readProcesses(true, pin);
       for (const { terminal, pid, windows } of jobs) {
         const rows = await this.terminalRows(
@@ -3704,25 +3707,28 @@ export class SessionService {
           check.blocked = null;
           continue;
         }
-        const message = launch.message;
-        if (message) {
-          if (message.recipient && replacedClient(message.recipient, current))
-            message.changed = true;
-          message.recipient = current;
-        }
-        if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
         if (sessionJob || launch.firstKeys) check.recipients = current.members;
-        if (loneShell || setup || starting || (other ?? forPrompt)) {
-          check.blocked = true;
-          continue;
-        }
-        if (!launch.stateFile) launch.group ??= shell.tpgid;
-        if (!launch.clientChanged) launch.job = current;
-        else if (forPrompt) check.blocked = true;
+        if (loneShell || setup || starting || (other ?? forPrompt)) check.blocked = true;
+        const message = launch.message;
+        recordJobs.set(terminal.id, () => {
+          if (message) {
+            if (message.recipient && replacedClient(message.recipient, current))
+              message.changed = true;
+            message.recipient = current;
+          }
+          if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
+          if (check.blocked) return;
+          if (!launch.stateFile) launch.group ??= shell.tpgid;
+          if (!launch.clientChanged) launch.job = current;
+          else if (forPrompt) check.blocked = true;
+        });
       }
       for (const [id, check] of result) {
         const { blocked, jobUnchanged, ...identity } = check;
-        if (blocked !== null && jobUnchanged?.() === false) check.blocked = null;
+        if (blocked !== null) {
+          if (jobUnchanged?.() === false) check.blocked = null;
+          else recordJobs.get(id)?.();
+        }
         const pending = this.launches.get(id)?.firstKeys;
         if (!pending) continue;
         pending.initial ??= identity;
@@ -3773,6 +3779,7 @@ export class SessionService {
     ready?: () => boolean,
     canSubmit?: () => boolean,
     beforeSubmit?: () => void,
+    onRejected?: () => void,
     onSubmitted?: () => void,
     signal?: AbortSignal,
   ): Promise<boolean> | null {
@@ -3851,6 +3858,7 @@ export class SessionService {
         const submitNow = !canSubmit || canSubmit();
         if (submitNow) beforeSubmit?.();
         if (message && changed()) {
+          if (submitNow && beforeSubmit) onRejected?.();
           if (this.launches.has(id)) this.drafts.typed(id, input);
           return false;
         }
