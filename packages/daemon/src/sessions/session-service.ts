@@ -3794,7 +3794,8 @@ export class SessionService {
         if (checks) break;
         // The arguments are unreadable for a moment while a program starts or ends.
         if (checks === false || attempt === AGY_READ_ATTEMPTS) {
-          if (!check) this.store.setValue(geminiKey(terminal.sessionId), 'active');
+          if (!check || isAgyExecutableName(basename(this.host.foreground(id) ?? '')))
+            this.store.setValue(geminiKey(terminal.sessionId), 'active');
           break;
         }
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);

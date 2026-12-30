@@ -317,26 +317,32 @@ describe.runIf(process.platform === 'linux')('confirmAgy', () => {
     expect(await confirmAgy(agy.listed)).toBeUndefined();
   });
 
-  it('gives a client that a status check became in the same process', async () => {
-    await using client = await startAgy(['--server'], 'exit');
-    const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValueOnce(true);
+  it.each([
+    ['a client', 'a status check', ['--server'], false],
+    ['a status check', 'another program', ['server', 'status'], true],
+  ])('gives %s that %s became in the same process', async (_next, _first, command, agyCheck) => {
+    await using agy = await startAgy(command, 'exit');
+    const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValueOnce(!agyCheck);
     try {
-      expect(await confirmAgy(client.listed)).toMatchObject({ name: 'agy', agyCheck: false });
+      expect(await confirmAgy(agy.listed)).toMatchObject({ name: 'agy', agyCheck });
     } finally {
       args.mockRestore();
     }
   });
 
-  it('checks each agy of a scan before it reads unreadable arguments again', async () => {
+  it('checks each agy of a scan before it waits for unreadable arguments', async () => {
     await using first = await startAgy(['server', 'status'], 'exit');
     await using second = await startAgy(['server', 'status'], 'exit');
-    const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValue(undefined);
+    const beforeWait = new Set<number>();
+    let waited = false;
+    const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockImplementation((pid) => {
+      if (!waited) beforeWait.add(pid);
+      setImmediate(() => (waited = true));
+      return undefined;
+    });
     try {
       await readProcesses(true);
-      const read = args.mock.calls.map(([pid]) => pid);
-      const pids = [first.child.pid!, second.child.pid!];
-      const again = Math.min(...pids.map((pid) => read.indexOf(pid, read.indexOf(pid) + 1)));
-      for (const pid of pids) expect(read.slice(0, again)).toContain(pid);
+      for (const { child } of [first, second]) expect(beforeWait).toContain(child.pid);
     } finally {
       args.mockRestore();
     }

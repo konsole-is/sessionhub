@@ -474,16 +474,27 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
   });
 
   it.each([
-    ['takes a foreground agy whose arguments stay unreadable for a client', undefined, true],
-    ['reads the arguments of a foreground check that starts during the refresh again', true, false],
-  ])('%s', async (_name, later, client) => {
+    [
+      'takes a foreground agy whose arguments stay unreadable for a client',
+      undefined,
+      undefined,
+      true,
+    ],
+    ['takes a check that becomes an unreadable agy for a client', true, undefined, true],
+    [
+      'reads the arguments of a foreground check that starts during the refresh again',
+      undefined,
+      true,
+      false,
+    ],
+  ])('%s', async (_name, first, later, client) => {
     const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
     reopen('A');
     runWrapper('A', 'wrapper');
     const args = vi
       .spyOn(geminiProcess, 'isGeminiCheck')
       .mockReturnValue(later)
-      .mockReturnValueOnce(undefined)
+      .mockReturnValueOnce(first)
       .mockReturnValueOnce(undefined);
     vi.spyOn(host, 'foreground').mockReturnValue('/opt/tools/agy');
     await sessionService.refreshAgents();
