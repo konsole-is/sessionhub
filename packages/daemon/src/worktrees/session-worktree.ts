@@ -509,7 +509,7 @@ async function initializeIndex(
     await checkCheckout();
     if (!sameStage()) throw new Error('The temporary index folder changed');
     writeFileSync(lock, registrationReason(made.sessionId), { flag: 'wx' });
-    const stamp = indexStamp(gitDir, 'index.lock');
+    const stamp = gitFileStamp(gitDir, 'index.lock');
     const ownsLock = () => ownsIndexLock(gitDir, made.sessionId, stamp);
     try {
       if (!stamp) throw new Error('The checkout lost its index lock');
@@ -662,7 +662,7 @@ export async function rollBackSessionWorktree(
       return false;
     if (canRollBack && !(await canRollBack(made.path))) return false;
     if (!unchanged() || (await holdsWorktree(made.path, env ?? undefined)) !== false) return false;
-    index = indexStamp(gitDir);
+    index = gitFileStamp(gitDir, 'index');
     if (index !== null) {
       if (!env || !made.sessionId || owner !== made.sessionId || !onlyGitFile(made.path))
         return false;
@@ -705,20 +705,20 @@ function ownsIndexLock(
     !!stamp &&
     readRegularFile(join(gitDir, 'index.lock'), SHORT_FILE_BYTES)?.bytes.toString() ===
       registrationReason(sessionId) &&
-    indexStamp(gitDir, 'index.lock') === stamp
+    gitFileStamp(gitDir, 'index.lock') === stamp
   );
 }
 
-function indexStamp(gitDir: string, name = 'index'): string | null {
-  const index = lstatSync(join(gitDir, name), { bigint: true, throwIfNoEntry: false });
-  if (!index) return null;
-  if (!index.isFile()) throw new Error('Invalid worktree index');
-  return `${index.dev}:${index.ino}:${index.size}:${index.mtimeNs}:${index.ctimeNs}`;
+function gitFileStamp(gitDir: string, name: string): string | null {
+  const file = lstatSync(join(gitDir, name), { bigint: true, throwIfNoEntry: false });
+  if (!file) return null;
+  if (!file.isFile()) throw new Error(`Invalid Git file: ${name}`);
+  return `${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
 }
 
 function removeUnpopulatedCheckout(path: string, gitDir: string, index: string | null): void {
   try {
-    if (!onlyGitFile(path) || indexStamp(gitDir) !== index) return;
+    if (!onlyGitFile(path) || gitFileStamp(gitDir, 'index') !== index) return;
     if (['index.lock', 'locked'].some((name) => occupied(join(gitDir, name)))) return;
     const sameFolder = captureFolder(path);
     const link = join(path, '.git');
@@ -765,6 +765,7 @@ export function captureLinkedCheckout(path: string) {
   const sameGitDir = original && captureFolder(original.gitDir);
   return {
     gitDir: original?.gitDir,
+    reftable: original?.reftable,
     unchanged: () => {
       if (!original || !sameFolder() || !sameGitDir?.()) return false;
       const now = checkoutIdentity(path);
@@ -787,6 +788,33 @@ export function siblingCheckoutIdentity(cwd: string, roots: string[]) {
     checkouts.push({ root, worktree, privateDir, ...checkout, owner });
   }
   return { folder, checkouts };
+}
+
+/** After the last process scan, call unchanged with the required marker owner, if any. */
+export function captureCheckoutForRemoval(path: string, branch: string | null) {
+  const checkout = captureLinkedCheckout(path);
+  const { gitDir } = checkout;
+  const owner = () => gitDir && readMarker(join(gitDir, MARKER_FILE));
+  const originalOwner = owner();
+  // A commit on the current branch leaves the worktree's symbolic HEAD unchanged.
+  const branchStamp = () => {
+    if (!gitDir || !branch) return null;
+    const common = dirname(dirname(gitDir));
+    try {
+      return checkout.reftable
+        ? gitFileStamp(common, 'reftable/tables.list')
+        : (gitFileStamp(common, `refs/heads/${branch}`) ?? gitFileStamp(common, 'packed-refs'));
+    } catch {
+      return null;
+    }
+  };
+  const ref = branchStamp();
+  return {
+    unchanged: (requiredOwner?: string) =>
+      checkout.unchanged() &&
+      (!branch || (ref !== null && ref === branchStamp())) &&
+      (!requiredOwner || (originalOwner === requiredOwner && owner() === requiredOwner)),
+  };
 }
 
 /** The check fails for a missing or replaced folder, even when Git reuses its name. */
@@ -820,7 +848,7 @@ function checkoutIdentity(path: string) {
     // Reftable leaves HEAD as a placeholder. Its private table list changes on a switch.
     const tables = readRegularFile(join(gitDir, 'reftable', 'tables.list'), SHORT_FILE_BYTES);
     if (!tables || tables.truncated || !tables.bytes.length) return null;
-    return { gitDir, head: tables.bytes.toString('utf8') };
+    return { gitDir, head: tables.bytes.toString('utf8'), reftable: true };
   } catch {
     return null;
   }

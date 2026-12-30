@@ -21,6 +21,7 @@ import { pickPullRequest } from './detect-pull-requests.ts';
 import { isHeldOpen, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
 import { captureWorktreeDirectories, deleteBranchAt, holdsWorktree } from './remove-unused.ts';
+import { captureCheckoutForRemoval } from './session-worktree.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface WorktreeServiceOptions {
@@ -117,6 +118,7 @@ export class WorktreeService {
   async remove(session: SessionRecord, path: string): Promise<WorktreeRemoval> {
     const entry = await this.find(session, path);
     using _cleanup = this.sessions.holdForRemoval(entry.worktree.path);
+    const checkout = captureCheckoutForRemoval(entry.worktree.path, entry.worktree.branch);
     const tracked = this.trackedPullRequest(entry);
     const described = await this.describe(entry, await this.processFolders().catch(() => null));
     if (described.state !== 'safe')
@@ -146,6 +148,7 @@ export class WorktreeService {
     if (gemini.inUse())
       throw new RpcError(`${described.name} is not safe to remove: ${GEMINI_IN_USE}`, 'invalid');
     if (
+      !checkout.unchanged() ||
       !isDeepStrictEqual(worktree, current) ||
       !isDeepStrictEqual(tracked, this.trackedPullRequest(entry))
     )
@@ -298,6 +301,7 @@ export class WorktreeService {
     listing = false,
   ): Promise<Worktree> {
     const { worktree, main, sessionId } = entry;
+    const checkout = captureCheckoutForRemoval(worktree.path, worktree.branch);
     const tracked = this.trackedPullRequest(entry);
     const review = this.reviewOf(entry);
     const pr = review ? null : await this.matchedPullRequest(entry);
@@ -361,6 +365,7 @@ export class WorktreeService {
       }
       if (!unchanged()) return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
       if (
+        !checkout.unchanged() ||
         !isDeepStrictEqual(worktree, current) ||
         !isDeepStrictEqual(tracked, this.trackedPullRequest(entry))
       )

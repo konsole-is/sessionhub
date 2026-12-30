@@ -608,6 +608,39 @@ describe('WorktreeService.remove', () => {
     }
   });
 
+  describe.each(['listing', 'removal'])('%s', (action) => {
+    it.each(['a branch switch', 'an unpushed detached commit', 'a new commit on the branch'])(
+      'keeps the worktree after %s during the final process scan',
+      async (change) => {
+        let scans = 0;
+        const { git, worktree, pushCommit, trackPr, service, session, graphql } = setup({
+          folders: (path) => {
+            if (++scans === (action === 'listing' ? 2 : 3)) {
+              if (change === 'a branch switch') git(path, 'switch', '-q', '-c', 'other');
+              else if (change === 'an unpushed detached commit')
+                git(path, 'switch', '-q', '--detach', local);
+              else git(path, 'update-ref', 'refs/heads/feat/a', local);
+            }
+            return [];
+          },
+        });
+        const head = pushCommit();
+        trackPr({ state: 'merged', headRefOid: head });
+        const local = git(worktree, 'commit-tree', 'HEAD^{tree}', '-p', head, '-m', 'local work');
+        if (action === 'listing')
+          expect(await service.list(session())).toMatchObject([{ state: 'in_use' }]);
+        else await expect(service.remove(session(), worktree)).rejects.toThrow(/changed/);
+        expect(git(worktree, 'rev-parse', 'feat/a')).toBe(
+          change === 'a new commit on the branch' ? local : head,
+        );
+        if (change === 'a branch switch')
+          expect(git(worktree, 'branch', '--show-current')).toBe('other');
+        else expect(git(worktree, 'rev-parse', 'HEAD')).toBe(local);
+        expect(graphql).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   it.each(['claude', 'codex'] as const)(
     'does not offer removal for a merged %s worktree containing an ignored repository',
     async (agent) => {
