@@ -6,7 +6,7 @@ import {
   type PlanEdit,
 } from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
-import { applyEvent, applyPlan, type ProjectEvent, type ProjectState } from './project-events.ts';
+import { applyEvent, type ProjectEvent, type ProjectState } from './project-events.ts';
 import { decide } from './project-rules.ts';
 
 /**
@@ -51,21 +51,14 @@ export function stillApplying(
     state.steps.find((step) => step.id === stepId)?.title ?? titles.get(stepId) ?? stepId;
   const kept: PlanChange[] = [];
   const skipped: string[] = [];
-  // What the kept changes leave behind, such as the waits and the phases.
-  let after = state;
-  const keep = (change: PlanChange) => {
-    kept.push(change);
-    // An added step has no id yet, and no change of the call can name it.
-    if (change.kind !== 'add') after = applyPlan(after, [change]);
-  };
   for (const change of changes) {
     if (change.kind === 'summary') {
-      keep(change);
+      kept.push(change);
       continue;
     }
     if (isPlanAdvice(change)) {
       const reason = whyAdviceSkipped(change);
-      if (reason === null) keep(change);
+      if (reason === null) kept.push(change);
       else {
         const first = change.kind === 'recommend' ? change.stepIds[0]! : change.stepId;
         skipped.push(`${ADVICE_VERBS[change.kind]} step "${titleOf(first)}": ${reason}`);
@@ -74,7 +67,7 @@ export function stillApplying(
     }
     const reason = whySkipped(change);
     if (reason === null) {
-      keep(change);
+      kept.push(change);
       if (change.kind === 'remove') present.delete(change.stepId);
     } else {
       const title = change.kind === 'add' ? change.title : titleOf(change.stepId);
@@ -89,9 +82,9 @@ export function stillApplying(
     if ('on' in change && !present.has(change.on))
       return `step "${titleOf(change.on)}" is no longer in the plan.`;
     const decision = decide(
-      after,
-      { kind: 'changePlan', changes: [change], reason: null, touches: [] },
-      { memberId: after.project.ownerId, sessionId: null, confirmed: [] },
+      state,
+      { kind: 'changePlan', changes: [...kept, change], reason: null, touches: [] },
+      { memberId: state.project.ownerId, sessionId: null, confirmed: [] },
     );
     return decision.kind === 'refuse' ? decision.message : null;
   }
