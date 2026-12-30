@@ -105,6 +105,33 @@ describe('sessions in a project', () => {
     expect((await listed(outside.id)).projectId).toBeNull();
   });
 
+  /** Starts a session, and gives the `startId` of each listed session at each change of the list. */
+  async function startWith(startId: string) {
+    const project = daemon.projects.create({ name: 'Export' });
+    const seen: unknown[] = [];
+    const changed = daemon.notifier.changed.bind(daemon.notifier);
+    // The event itself comes later, and a fast launch can answer before it.
+    vi.spyOn(daemon.notifier, 'changed').mockImplementation((topic, ...rest) => {
+      if (topic === 'sessions') seen.push(...daemon.sessions.list().map(({ startId }) => startId));
+      changed(topic, ...rest);
+    });
+    const session = await daemon.sessions.create({ cwd: repo, projectId: project.id, startId });
+    return { session, seen };
+  }
+
+  it('names the start on its session in the list until the create request answers', async () => {
+    const { session, seen } = await startWith('start:a');
+    expect(seen[0]).toBe('start:a');
+    expect(await listed(session.id)).not.toHaveProperty('startId');
+  });
+
+  it('starts a session whose start id is not a string, and leaves the id out of the list', async () => {
+    const { session, seen } = await startWith(5 as unknown as string);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((startId) => startId === undefined)).toBe(true);
+    expect((await listed(session.id)).id).toBe(session.id);
+  });
+
   it('refuses a session for a project that does not exist, and stores no session', async () => {
     await expect(
       client.request('sessions.create', { cwd: repo, projectId: 'nope' }),

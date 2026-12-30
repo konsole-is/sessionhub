@@ -249,6 +249,28 @@ export const ProjectWithRunningAndStoppedSessions: Story = {
   },
 };
 
+/** A session that starts in a project shows in the group of that project, not under Active. */
+export const StartingInProject: Story = {
+  name: 'Starting in a project',
+  args: {
+    grouped: groupSessions(projectSessions, [exportProject]),
+    selectedId: 'start-1',
+    starts: [
+      {
+        key: 'start-1',
+        animation: 'matrix',
+        name: 'website',
+        cwd: '/work/website',
+        agent: 'claude',
+        projectId: exportProject.id,
+        sessionId: null,
+        error: null,
+        retry: null,
+      },
+    ],
+  },
+};
+
 /** A daemon of another version than the app: the notice offers the restart dialog. */
 export const OlderDaemon: Story = {
   parameters: {

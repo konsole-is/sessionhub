@@ -109,6 +109,7 @@ describe('useStarts', () => {
     expect(start.retry?.label).toBe('Retry');
     await act(async () => result.current.retry(start.key));
     expect(request).toHaveBeenLastCalledWith('sessions.create', {
+      startId: expect.any(String),
       cwd: '/work',
       agent: 'gemini',
       inMainCheckout: true,
@@ -167,12 +168,14 @@ describe('useStarts', () => {
       });
     });
     expect(request).toHaveBeenCalledWith('sessions.create', {
+      startId: expect.any(String),
       cwd: '/work/widgets-api',
       warnIfWorktreeInUse: true,
       projectId: 'p1',
     });
     await act(async () => result.current.retry(key));
     expect(request).toHaveBeenLastCalledWith('sessions.create', {
+      startId: expect.any(String),
       cwd: '/work/widgets-api',
       projectId: 'p1',
     });

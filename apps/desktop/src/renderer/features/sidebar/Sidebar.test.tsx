@@ -5,6 +5,7 @@ import type { Project, Session } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import type { Start } from '../launcher/starts.ts';
 import { groupSessions } from './grouping.ts';
 import { Sidebar } from './Sidebar.tsx';
 
@@ -20,14 +21,21 @@ const show = (
   onSelect = vi.fn(),
   {
     projects = [],
+    starts = [],
     onOpenProject = vi.fn(),
     offerReviewsTour = false,
-  }: { projects?: Project[]; onOpenProject?: () => void; offerReviewsTour?: boolean } = {},
+  }: {
+    projects?: Project[];
+    starts?: Start[];
+    onOpenProject?: () => void;
+    offerReviewsTour?: boolean;
+  } = {},
 ) => {
   const onOpenLauncher = vi.fn();
   const view = renderWithQueries(
     <Sidebar
       grouped={groupSessions(sessions, projects)}
+      starts={starts}
       selectedId={null}
       onSelect={onSelect}
       onOpenProject={onOpenProject}
@@ -136,6 +144,18 @@ const projectSessions = [
   }),
 ];
 
+const exportStart: Start = {
+  key: 'start:1',
+  animation: 'matrix',
+  name: 'sessionhub',
+  cwd: '/work/sessionhub',
+  agent: 'claude',
+  projectId: 'p1',
+  sessionId: null,
+  error: null,
+  retry: null,
+};
+
 describe('Sidebar projects', () => {
   afterEach(() => localStorage.clear());
 
@@ -148,6 +168,92 @@ describe('Sidebar projects', () => {
     expect(row).not.toHaveTextContent('sessionhub-3f2a');
     expect(within(group).queryByText('Plain work')).not.toBeInTheDocument();
     expect(screen.getAllByText('Export API')).toHaveLength(1);
+  });
+
+  it('shows a starting session only in its project, after the active sessions', async () => {
+    installBridge();
+    const { onSelect } = show(projectSessions, vi.fn(), {
+      projects: [exportProject],
+      starts: [exportStart],
+    });
+    const group = screen.getByRole('group', { name: 'Session export' });
+    const row = screen.getByRole('button', { name: /sessionhub.*Starting/ });
+    expect(group).toContainElement(row);
+    const active = within(group).getByRole('button', { name: /Export API/ });
+    expect(active.compareDocumentPosition(row)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await userEvent.setup().click(row);
+    expect(onSelect).toHaveBeenCalledWith('start:1');
+  });
+
+  it('counts a starting session in the line of its project, but not a failed start', () => {
+    installBridge();
+    const projects = [exportProject];
+    const pending = show([], vi.fn(), { projects, starts: [exportStart] });
+    expect(screen.getByRole('button', { name: /^Session export/ })).toHaveTextContent('1 session');
+    pending.unmount();
+    show([], vi.fn(), { projects, starts: [{ ...exportStart, error: 'No such folder' }] });
+    expect(screen.getByRole('button', { name: /^Session export/ })).toHaveTextContent(
+      'No sessions',
+    );
+    expect(
+      within(screen.getByRole('group', { name: 'Session export' })).getByText('Could not start'),
+    ).toBeVisible();
+  });
+
+  it('hides a starting session while its project is folded', () => {
+    localStorage.setItem('sidebar.project.p1', 'folded');
+    installBridge();
+    show([], vi.fn(), { projects: [exportProject], starts: [exportStart] });
+    expect(screen.queryByRole('button', { name: /Starting/ })).not.toBeInTheDocument();
+  });
+
+  it('gives the first Tab stop to a start in a project, which comes before the Active starts', () => {
+    installBridge();
+    show([], vi.fn(), {
+      projects: [exportProject],
+      starts: [
+        { ...exportStart, key: 'start:2', name: 'website', projectId: undefined },
+        exportStart,
+      ],
+    });
+    expect(screen.getByRole('button', { name: /sessionhub.*Starting/ })).toHaveAttribute(
+      'tabindex',
+      '0',
+    );
+    expect(screen.getByRole('button', { name: /website.*Starting/ })).toHaveAttribute(
+      'tabindex',
+      '-1',
+    );
+  });
+
+  it('keeps the focus on a starting session when its project is deleted', () => {
+    installBridge();
+    const props = {
+      starts: [exportStart],
+      selectedId: null,
+      onSelect: vi.fn(),
+      onOpenProject: vi.fn(),
+      onOpenLauncher: vi.fn(),
+      onOpenRestart: vi.fn(),
+      onOpenSettings: vi.fn(),
+      width: 280,
+    };
+    const view = renderWithQueries(
+      <Sidebar grouped={groupSessions([], [exportProject])} {...props} />,
+    );
+    act(() => screen.getByRole('button', { name: /sessionhub.*Starting/ }).focus());
+    view.rerender(<Sidebar grouped={groupSessions([], [])} {...props} />);
+    expect(screen.getByRole('button', { name: /sessionhub.*Starting/ })).toHaveFocus();
+  });
+
+  it('shows a starting session outside the projects when its project is gone', () => {
+    installBridge();
+    show([], vi.fn(), {
+      projects: [exportProject],
+      starts: [{ ...exportStart, projectId: 'deleted' }],
+    });
+    const row = screen.getByRole('button', { name: /sessionhub.*Starting/ });
+    expect(screen.getByRole('group', { name: 'Session export' })).not.toContainElement(row);
   });
 
   it('opens the project on a click on its name', async () => {

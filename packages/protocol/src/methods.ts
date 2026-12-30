@@ -136,6 +136,8 @@ export interface CreateSessionParams {
   warnIfWorktreeInUse?: boolean;
   /** The project that the new session joins. */
   projectId?: string;
+  /** An id that the caller chooses for this request, which `Session.startId` gives back. */
+  startId?: string;
 }
 
 export interface CreateThreadParams {

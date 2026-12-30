@@ -66,6 +66,11 @@ export interface Session {
   review?: SessionReview | null;
   /** The project that the session is part of, null outside a project. An older daemon leaves it out. */
   projectId?: string | null;
+  /**
+   * The `startId` of the `sessions.create` request that made the session, only until that
+   * request answers. The list can hold the session before the answer names its id.
+   */
+  startId?: string;
   createdAt: number;
   updatedAt: number;
   endedAt: number | null;
