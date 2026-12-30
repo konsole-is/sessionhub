@@ -355,6 +355,23 @@ describe('worktrees of archived sessions', () => {
       expect(listed.map((worktree) => worktree.path)).toEqual([realpathSync(sibling)]);
     });
 
+    it('keeps a tracked file edited in place during the final process scan', async () => {
+      const created = sessionWorktree('edited0a');
+      const file = join(created.path, 'restore.go');
+      let scans = 0;
+      await restartDaemon(undefined, {
+        processFolders: async () => {
+          if (++scans === 3) writeFileSync(file, 'local edit\n');
+          return [];
+        },
+      });
+      const session = await daemon.sessions.create({ cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      await daemon.sessions.archive(session.id, 'archive');
+      expect(readFileSync(file, 'utf8')).toBe('local edit\n');
+      expect(branchExists(created.branch)).toBe(true);
+    });
+
     it.each(['switches', 'advances'])(
       'keeps an unused worktree if its branch %s during the final process scan',
       async (change) => {

@@ -1,4 +1,5 @@
-import { basename } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Config, PullRequestStatus, Worktree, WorktreeRemoval } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
@@ -351,6 +352,7 @@ export class WorktreeService {
       if (!(await gemini.connected()) || gemini.inUse())
         return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     }
+    const filesUnchanged = listing && candidate ? await captureTrackedFiles(worktree.path) : null;
     const unsaved = await this.unsavedWork(entry, pr);
     if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
     if (worktree.locked)
@@ -373,6 +375,12 @@ export class WorktreeService {
           ...base,
           state: 'in_use',
           reason: 'The worktree or its pull request changed during the check.',
+        };
+      if (filesUnchanged && !filesUnchanged())
+        return {
+          ...base,
+          state: 'unsaved',
+          reason: 'Tracked files changed or could not be verified during the check.',
         };
       if (gemini.inUse()) return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     }
@@ -563,6 +571,28 @@ export class WorktreeService {
       };
     }
   }
+}
+
+// In-place edits leave directory timestamps unchanged. Only removal gets a final check from Git.
+async function captureTrackedFiles(root: string) {
+  const output = await git(root, ['ls-files', '--cached', '-z']).catch(() => null);
+  if (output === null) return () => false;
+  const stamp = (path: string) => {
+    try {
+      const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      return (
+        file && [file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join('/')
+      );
+    } catch {
+      return null;
+    }
+  };
+  const paths = output
+    .split('\0')
+    .filter(Boolean)
+    .map((file) => join(root, file));
+  const before = paths.map(stamp);
+  return () => paths.every((path, i) => before[i] !== null && stamp(path) === before[i]);
 }
 
 /** The code host repository of each remote of the repository, by name. */

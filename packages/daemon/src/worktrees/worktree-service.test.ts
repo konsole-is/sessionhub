@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,8 @@ import { WorktreeService } from './worktree-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { waitFor } from '../../test/review-daemon.ts';
+
+vi.mock(import('node:fs'), async (original) => ({ ...(await original()) }));
 
 const PR_URL = 'https://github.com/acme/widgets/pull/12';
 
@@ -609,6 +611,25 @@ describe('WorktreeService.remove', () => {
   });
 
   describe.each(['listing', 'removal'])('%s', (action) => {
+    it('protects a tracked file edited in place during the final process scan', async () => {
+      let scans = 0;
+      const { git, worktree, pushCommit, trackPr, service, session, graphql } = setup({
+        folders: (path) => {
+          if (++scans === (action === 'listing' ? 2 : 3))
+            writeFileSync(join(path, 'base.txt'), 'draft\n');
+          return [];
+        },
+      });
+      const head = pushCommit();
+      trackPr({ state: 'merged', headRefOid: head });
+      if (action === 'listing')
+        expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
+      else await expect(service.remove(session(), worktree)).rejects.toThrow();
+      expect(readFileSync(join(worktree, 'base.txt'), 'utf8')).toBe('draft\n');
+      expect(git(worktree, 'rev-parse', 'feat/a')).toBe(head);
+      expect(graphql).not.toHaveBeenCalled();
+    });
+
     it.each(['a branch switch', 'an unpushed detached commit', 'a new commit on the branch'])(
       'keeps the worktree after %s during the final process scan',
       async (change) => {
@@ -639,6 +660,43 @@ describe('WorktreeService.remove', () => {
         expect(graphql).not.toHaveBeenCalled();
       },
     );
+  });
+
+  it('withholds removal when Git cannot list the tracked files', async () => {
+    const { pushCommit, trackPr, service, session } = setup();
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    const run = gitCommands.git;
+    const git = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      if (args[0] === 'ls-files') throw new Error('cannot read the index');
+      return run(cwd, args, ...rest);
+    });
+    try {
+      expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
+    } finally {
+      git.mockRestore();
+    }
+  });
+
+  it('withholds removal when a tracked file cannot be checked after the scan', async () => {
+    let scans = 0;
+    const { worktree, pushCommit, trackPr, service, session } = setup({
+      folders: () => {
+        scans++;
+        return [];
+      },
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    const fs = await import('node:fs');
+    const { lstatSync } = fs;
+    const stat = vi.spyOn(fs, 'lstatSync').mockImplementation(((path, options) => {
+      if (scans === 2 && path === join(worktree, 'base.txt')) throw new Error('inaccessible');
+      return lstatSync(path, options);
+    }) as typeof lstatSync);
+    try {
+      expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
+    } finally {
+      stat.mockRestore();
+    }
   });
 
   it.each(['claude', 'codex'] as const)(
