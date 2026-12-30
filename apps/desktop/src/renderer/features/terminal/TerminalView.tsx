@@ -18,7 +18,7 @@ import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.
 import { useAction } from '../../api/useAction.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button, IconButton } from '../../components/Button.tsx';
-import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
+import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
@@ -507,8 +507,17 @@ export function TerminalView({
 
   const layout = useRef<HTMLDivElement>(null);
   // React sends no blur for a control that it removes, so this stays true when an answered
-  // prompt takes its focused button away.
+  // prompt takes its focused button away. It also stays true while a dialog borrows the focus.
   const sideBodyFocused = useRef(false);
+  const [focusAfterDialogs, setFocusAfterDialogs] = useState<number | null>(null);
+  useEffect(() => {
+    if (focusAfterDialogs === null || minimized || !visible) return;
+    return afterDialogs(() => {
+      setFocusAfterDialogs(null);
+      if (document.activeElement === document.body)
+        setArtifactFocus({ id: focusAfterDialogs, nonce: Date.now() });
+    });
+  }, [focusAfterDialogs, minimized, visible]);
   useEffect(() => {
     const target = pendingFocus.current;
     pendingFocus.current = null;
@@ -537,9 +546,9 @@ export function TerminalView({
       const focused = document.activeElement;
       if (
         zones?.zoneOf(focused)?.kind === 'sideBody' ||
-        (sideBodyFocused.current && focused === document.body)
+        (sideBodyFocused.current && (focused === document.body || dialogOrInboxOpen()))
       )
-        pendingFocus.current = requestedSide;
+        setFocusAfterDialogs(firstRequested ?? null);
       return choose(requestedSide);
     }
     const inColumn = layout.current
@@ -562,6 +571,7 @@ export function TerminalView({
     reading,
     marked,
     requestedSide,
+    firstRequested,
     onlyArtifacts,
     reviewQuestion,
     gitReady,
@@ -712,7 +722,7 @@ export function TerminalView({
         sideBodyFocused.current = zones?.zoneOf(event.target)?.kind === 'sideBody';
       }}
       onBlur={() => {
-        sideBodyFocused.current = false;
+        if (!dialogOrInboxOpen()) sideBodyFocused.current = false;
       }}
     >
       <div className={styles.main} style={mainWidth}>

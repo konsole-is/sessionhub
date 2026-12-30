@@ -1961,6 +1961,42 @@ describe('TerminalView side column', () => {
       await waitFor(() => expect(screen.getByRole('link', { name: plan.title })).toHaveFocus());
     });
 
+    it('moves the focus to the artifact only after an open dialog closes', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(screen.getByRole('button', { name: 'My messages' }));
+      const dialog = render(
+        <Dialog label="New session" onClose={vi.fn()}>
+          <input aria-label="Folder" />
+        </Dialog>,
+      );
+      arrives(client, asks(1));
+      expect(await screen.findByText('Read option 2.')).toBeVisible();
+      expect(screen.getByLabelText('Folder')).toHaveFocus();
+      dialog.unmount();
+      await waitFor(() => expect(screen.getByRole('link', { name: plan.title })).toHaveFocus());
+    });
+
+    it('moves the focus to a requested issue that the filter hid', async () => {
+      const pull = artifact({
+        id: 9,
+        kind: 'pr',
+        title: 'Retry imports',
+        url: 'https://github.com/acme/widgets/pull/9',
+      });
+      const both = [pull, mixed[1]!];
+      const { client } = setupArtifacts(twoPhases, [], both);
+      await userEvent.click(await sideTab(/Activity/));
+      await userEvent.click(screen.getByRole('button', { name: 'My messages' }));
+      act(() =>
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases, both)['overview.get'](),
+          artifactRequest: { ...asks(1), artifactIds: [8] },
+        }),
+      );
+      await waitFor(() => expect(screen.getByRole('link', { name: /Issue #8/ })).toHaveFocus());
+    });
+
     it('does not repeat a request for only artifacts in Activity', async () => {
       const { client } = setupArtifacts(twoPhases);
       await phasesRegion();
