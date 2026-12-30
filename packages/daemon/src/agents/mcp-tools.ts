@@ -877,6 +877,8 @@ export class McpTools {
             ? { ready: true }
             : {}),
           ...(step.waits ? { waits_for: stepWaits(step, view.steps).map(waitText) } : {}),
+          dependencies_declared: step.dependenciesDeclared,
+          repository: step.repository,
           links: step.links.flatMap((link) => phaseLinkText(link, artifacts) ?? []),
         })),
         ...(view.recommended?.length
@@ -1292,6 +1294,13 @@ function agentPlanChange(change: ToolPlanChange, reason: string): AgentPlanChang
       return { kind: 'assign', stepId: change.step_id, sessionId: change.session_id };
     case 'remove':
       return { kind: 'remove', stepId: change.step_id };
+    case 'declare':
+      return {
+        kind: 'declare',
+        stepId: change.step_id,
+        waitsFor: change.waits_for,
+        repository: change.repository,
+      };
     case 'wait':
       return {
         kind: 'wait',
@@ -1336,6 +1345,13 @@ function pendingText(
           return { kind: 'assign', step_id: change.stepId, session_id: change.sessionId };
         case 'remove':
           return { kind: 'remove', step_id: change.stepId };
+        case 'declare':
+          return {
+            kind: 'declare',
+            step_id: change.stepId,
+            waits_for: change.waitsFor,
+            repository: change.repository,
+          };
         case 'wait':
           return {
             kind: 'wait',

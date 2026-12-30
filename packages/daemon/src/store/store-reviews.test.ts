@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { HostReview, HostReviewThread } from '@sessionhub/protocol';
-import { memoryStore, reviewRecord as baseRecord, sessionRecord } from '../../test/helpers.ts';
+import {
+  memoryStore,
+  reviewRecord as baseRecord,
+  sessionRecord,
+  toVersion47,
+} from '../../test/helpers.ts';
 import { NOT_FOLLOWED } from '../review-sessions/following.ts';
 import { openDatabase } from './db.ts';
 import { Store, type ReviewRecord } from './store.ts';
@@ -50,6 +55,7 @@ describe('the reviews of the store', () => {
     old.insertReview(review);
     old.openDiscussion('pr', 'T1', 42, 'A');
     const id = old.createThread({ sessionId: 'A', root: '/r', path: 'a', fromLine: 1, toLine: 1 });
+    toVersion47(old.db);
     const version = Number(old.db.prepare('PRAGMA user_version').get()!.user_version);
     old.db.exec(`ALTER TABLE threads DROP COLUMN pending_comment;
       ALTER TABLE messages DROP COLUMN pending_answer;
@@ -89,6 +95,7 @@ describe('the reviews of the store', () => {
       });
       const fix = { key: 'pr', ref: 'T1', askedAt: 123, body: 'Fix it.' };
       old.setPendingComment(id, fix);
+      toVersion47(old.db);
       old.db
         .exec(`ALTER TABLE reviews DROP COLUMN following; ALTER TABLE project_steps DROP COLUMN waits; ALTER TABLE projects DROP COLUMN recommended;
         PRAGMA user_version = ${version};`);
@@ -118,6 +125,7 @@ describe('the reviews of the store', () => {
     old.insertSession(sessionRecord({ id: 'A' }));
     const id = old.createThread({ sessionId: 'A', root: '/r', path: 'a', fromLine: 1, toLine: 1 });
     const fix = { key: 'pr', ref: 'T1', askedAt: 123, body: 'Fix it.' };
+    toVersion47(old.db);
     const version = Number(old.db.prepare('PRAGMA user_version').get()!.user_version);
     old.db.exec(`ALTER TABLE threads RENAME COLUMN pending_comment TO pending_fix;
       ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
@@ -366,6 +374,7 @@ describe('the migration of the heads of private threads', () => {
         },
       });
       // Back to the version before the column, and before the columns of the next migrations.
+      toVersion47(store.db);
       const { user_version: version } = store.db.prepare('PRAGMA user_version').get() as {
         user_version: number;
       };
@@ -405,6 +414,7 @@ it('takes the newest listed review of the reviewed commit, else the newest one, 
   try {
     const file = join(folder, 'db.sqlite');
     const old = new Store(openDatabase(file));
+    toVersion47(old.db);
     const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
       user_version: number;
     };
@@ -465,6 +475,7 @@ it('sets the end of a merged review once in an upgrade, and keeps it across a re
       old.insertSession(sessionRecord({ id }));
       old.insertReview(reviewRecord({ sessionId: id, state }));
     }
+    toVersion47(old.db);
     const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
       user_version: number;
     };
@@ -495,6 +506,7 @@ it('keeps only pending questions as open discussions across an upgrade and resta
   try {
     const file = join(folder, 'db.sqlite');
     const old = new Store(openDatabase(file));
+    toVersion47(old.db);
     const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
       user_version: number;
     };

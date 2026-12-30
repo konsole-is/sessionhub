@@ -29,10 +29,10 @@
 
 These changes are sequential. Each consumer uses the preceding merged protocol. No placeholder exports or shared branches are required.
 
-| Producer | Consumer | Contract |
-| --- | --- | --- |
-| #663 | #666, #667 | `ProjectStep.dependenciesDeclared?: true`, `ProjectStep.repository?: string`, `autopilotRepository(step: ProjectStep, repositories: ProjectRepository[]): ProjectRepository \| undefined`. Match the main checkout path exactly. |
-| #666 | #667 | `projects.setAutopilot({ projectId, enabled, limit, prompt })` returns the updated `ProjectView`. A null prompt inherits Settings. A string replaces it. The daemon advertises `project-autopilot`. |
+| Producer | Consumer   | Contract                                                                                                                                                                                                                         |
+| -------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #663     | #666, #667 | `ProjectStep.dependenciesDeclared?: true`, `ProjectStep.repository?: string`, `autopilotRepository(step: ProjectStep, repositories: ProjectRepository[]): ProjectRepository \| undefined`. Match the main checkout path exactly. |
+| #666     | #667       | `projects.setAutopilot({ projectId, enabled, limit, prompt })` returns the updated `ProjectView`. A null prompt inherits Settings. A string replaces it. The daemon advertises `project-autopilot`.                              |
 
 ## Conventions
 
@@ -40,18 +40,18 @@ Keep plan types in `packages/protocol/src/model.ts` and selectors in `project-pl
 
 ### Record prerequisites and destinations (#663)
 
-- [ ] In `packages/daemon/src/projects/plan-advice.test.ts`, exercise the public project service with old steps, explicit empty and populated declarations, stale and duplicate IDs, changed and removed waits, repository selection and log replay. In `packages/daemon/src/agents/mcp-tools.test.ts`, round-trip the tool through both project reads.
+- [x] In `packages/daemon/src/projects/plan-advice.test.ts`, exercise the public project service with old steps, explicit empty and populated declarations, stale and duplicate IDs, changed and removed waits, repository selection and log replay. In `packages/daemon/src/agents/mcp-tools.test.ts`, round-trip the tool through both project reads.
 
 ```ts
-expect(stepOf('Docs').dependenciesDeclared).toBeUndefined()
-plan({ kind: 'declare', stepId: ids.Docs, waitsFor: [], repository: null })
-expect(stepOf('Docs').dependenciesDeclared).toBe(true)
-plan(wait('Docs', 'Parser'))
-expect(stepOf('Docs').dependenciesDeclared).toBeUndefined()
+expect(stepOf('Docs').dependenciesDeclared).toBeUndefined();
+plan({ kind: 'declare', stepId: ids.Docs, waitsFor: [], repository: null });
+expect(stepOf('Docs').dependenciesDeclared).toBe(true);
+plan(wait('Docs', 'Parser'));
+expect(stepOf('Docs').dependenciesDeclared).toBeUndefined();
 ```
 
-- [ ] Run `pnpm exec vitest run plan-advice.test.ts mcp-tools.test.ts`. Confirm that the declaration is missing.
-- [ ] Add `declare` to the protocol and agent schemas with the complete ID list and a nullable project repository path. Reject stale sets and unknown paths in `project-rules.ts`. A declaration cannot remove waits. Apply it in `project-events.ts`, persist it through `store/db.ts` and `store/store.ts`, and invalidate it on dependency changes. Preserve existing manual readiness. Support pending changes, the project mirror, agent guidance and the desktop change description.
+- [x] Run `pnpm exec vitest run plan-advice.test.ts mcp-tools.test.ts`. Confirm that the declaration is missing.
+- [x] Add `declare` to the protocol and agent schemas with the complete ID list and a nullable project repository path. Reject stale sets and unknown paths in `project-rules.ts`. A declaration cannot remove waits. Apply it in `project-events.ts`, persist it through `store/db.ts` and `store/store.ts`, and invalidate it on dependency changes. Preserve existing manual readiness. Support pending changes, the project mirror, agent guidance and the desktop change description.
 - [ ] Repeat the tests with coverage. Confirm that replay preserves explicit independence, missing paths stay blocked, and no existing manual start changes. Commit the step changes and review the diff before opening the PR.
 
 ### Start and resume sessions (#666)
@@ -59,9 +59,9 @@ expect(stepOf('Docs').dependenciesDeclared).toBeUndefined()
 - [ ] Add `packages/daemon/src/projects/autopilot.test.ts` and integration coverage beside `start-on-steps.test.ts`. Cover opt-in, partial groups, order, capacity, prompt snapshots, concurrent requests, stale state at launch, repeated notifications, failed placement and explicit retry.
 
 ```ts
-expect(eligible.map(group => group.stepIds)).toEqual([[parser], [docs, examples]])
-expect(holders().Parser).toBe(originalSession)
-expect(holders().Blocked).toBeNull()
+expect(eligible.map((group) => group.stepIds)).toEqual([[parser], [docs, examples]]);
+expect(holders().Parser).toBe(originalSession);
+expect(holders().Blocked).toBeNull();
 ```
 
 - [ ] Run `pnpm exec vitest run autopilot.test.ts start-on-steps.test.ts` and see the missing request or scheduler.
@@ -75,8 +75,8 @@ expect(holders().Blocked).toBeNull()
 - [ ] Add renderer tests in `apps/desktop/src/renderer/features/projects/Autopilot.test.tsx` and the settings tests. Assert the visible state and saved requests for pause, resume, limits, dependency confirmation, missing repositories, launch errors, blank overrides, inheritance and older daemons.
 
 ```ts
-expect(screen.getByRole('button', { name: 'Pause autopilot' })).toBeEnabled()
-expect(screen.getByRole('textbox', { name: 'Project prompt' })).toHaveValue('')
+expect(screen.getByRole('button', { name: 'Pause autopilot' })).toBeEnabled();
+expect(screen.getByRole('textbox', { name: 'Project prompt' })).toHaveValue('');
 ```
 
 - [ ] Run `pnpm exec vitest run Autopilot.test.tsx SettingsView.test.tsx`. Confirm the controls are absent.

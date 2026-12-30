@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  autopilotRepository,
+  isReadyForAutopilot,
   isReadyStep,
   openWaits,
   type PlanChange,
@@ -72,6 +74,174 @@ describe('waits and recommendations of a plan', () => {
     service.get(projectId).steps.find((step) => step.id === ids[title])!;
   const waitsOf = (title: keyof typeof ids): StepWait[] => stepOf(title).waits ?? [];
   const recommended = () => service.get(projectId).recommended!.map((one) => one.stepIds);
+
+  const declaration = (
+    step: keyof typeof ids,
+    waitsFor: string[],
+    repository: string | null = null,
+  ) => ({ kind: 'declare', stepId: ids[step], waitsFor, repository }) as const;
+  const addRepository = (path: string, replaces?: string) =>
+    service.request(
+      projectId,
+      { kind: 'addRepository', name: 'export', path, replaces },
+      { sessionId: null, confirmed: [] },
+    );
+  const ready = (step: keyof typeof ids) =>
+    isReadyForAutopilot(stepOf(step), service.get(projectId).steps);
+  const destination = () =>
+    autopilotRepository(stepOf('Docs'), service.get(projectId).repositories)?.path;
+
+  it('keeps undeclared steps available for manual starts and replays explicit independence', () => {
+    expect(stepOf('Docs').dependenciesDeclared).toBeUndefined();
+    expect(isReadyStep(stepOf('Docs'), service.get(projectId).steps)).toBe(true);
+    expect(ready('Docs')).toBe(false);
+    planBy('a', declaration('Docs', []));
+    service.rebuild(projectId);
+    expect(stepOf('Docs').dependenciesDeclared).toBe(true);
+    expect(ready('Docs')).toBe(true);
+    expect(ready('Parser')).toBe(false);
+  });
+
+  it('requires all declared waits to be done, even across phases', () => {
+    publishPhases();
+    planBy('b', declaration('Command', []));
+    expect(ready('Command')).toBe(false);
+    plan(wait('Tour', 'Command'), declaration('Tour', [ids.Command]));
+    expect(ready('Tour')).toBe(false);
+    expect(isReadyForAutopilot(stepOf('Tour'), [stepOf('Tour')])).toBe(false);
+    service.request(
+      projectId,
+      { kind: 'reportStep', stepId: ids.Command, state: 'done', links: [] },
+      { sessionId: 'b', confirmed: [] },
+    );
+    expect(ready('Tour')).toBe(true);
+    expect(() => plan(declaration('Tour', []))).toThrow(/wait/i);
+  });
+
+  it('accepts the complete set in any order and keeps reasons and recommendations on replay', () => {
+    addRepository('/a/export');
+    planBy('a', wait('Tour', 'Docs'), wait('Tour', 'Parser'), recommend('Docs', 'Tour'));
+    const waits = waitsOf('Tour');
+    plan(declaration('Tour', [ids.Parser, ids.Docs], '/a/export'));
+    service.rebuild(projectId);
+    expect(stepOf('Tour')).toMatchObject({
+      dependenciesDeclared: true,
+      repository: '/a/export',
+      waits,
+    });
+    expect(recommended()).toEqual([[ids.Docs, ids.Tour]]);
+  });
+
+  it('refuses incomplete, extra, duplicate or stale waits without changing the plan', () => {
+    plan(wait('Docs', 'Parser'), wait('Docs', 'Tour'));
+    const view = service.get(projectId);
+    for (const waitsFor of [
+      [ids.Parser],
+      [ids.Parser, ids.Tour, ids.Command],
+      [ids.Parser, ids.Parser],
+      [ids.Parser, ids.Command],
+      [ids.Parser, 'gone'],
+    ]) {
+      expect(() =>
+        plan({ kind: 'summary', text: 'Changed' }, declaration('Docs', waitsFor)),
+      ).toThrow(/wait|step/i);
+      expect(service.get(projectId)).toEqual(view);
+    }
+  });
+
+  it('rejects a malformed declaration at the project request boundary', () => {
+    const change = declaration('Docs', []);
+    for (const fields of [
+      { stepId: undefined },
+      { waitsFor: null },
+      { waitsFor: '' },
+      { repository: undefined },
+    ]) {
+      expect(() => plan({ ...change, ...fields } as unknown as PlanChange)).toThrow(
+        expect.objectContaining({ code: 'invalid' }),
+      );
+    }
+    expect(stepOf('Docs').dependenciesDeclared).toBeUndefined();
+  });
+
+  it('invalidates a declaration only when a wait changes the set', () => {
+    addRepository('/a/export');
+    plan(declaration('Docs', [], '/a/export'), wait('Docs', 'Parser'));
+    expect(stepOf('Docs').dependenciesDeclared).toBeUndefined();
+    expect(stepOf('Docs').repository).toBe('/a/export');
+    plan(declaration('Docs', [ids.Parser], '/a/export'), wait('Docs', 'Parser', 'New reason'));
+    expect(stepOf('Docs').dependenciesDeclared).toBe(true);
+    plan(unwait('Docs', 'Parser'));
+    service.rebuild(projectId);
+    expect(stepOf('Docs').dependenciesDeclared).toBeUndefined();
+    expect(ready('Docs')).toBe(false);
+  });
+
+  it('invalidates dependents when a prerequisite is removed and accepts the new set', () => {
+    plan(wait('Docs', 'Parser'), declaration('Docs', [ids.Parser]));
+    plan(wait('Tour', 'Parser'), declaration('Tour', [ids.Parser]));
+    plan({ kind: 'remove', stepId: ids.Parser }, declaration('Tour', []));
+    expect(stepOf('Docs').dependenciesDeclared).toBeUndefined();
+    expect(ready('Tour')).toBe(true);
+  });
+
+  it('requires an exact path with several repositories and never substitutes a stale path', () => {
+    plan(declaration('Docs', []));
+    expect(destination()).toBeUndefined();
+    addRepository('/a/export');
+    expect(destination()).toBe('/a/export');
+    addRepository('/b/export');
+    plan(declaration('Docs', []));
+    expect(destination()).toBeUndefined();
+    expect(() => plan(declaration('Docs', [], 'export'))).toThrow(/repository/i);
+    plan(declaration('Docs', [], '/a/export'));
+    expect(destination()).toBe('/a/export');
+    addRepository('/b/export', '/a/export');
+    expect(destination()).toBeUndefined();
+    plan(declaration('Docs', []));
+    expect(stepOf('Docs').repository).toBeUndefined();
+    expect(destination()).toBe('/b/export');
+  });
+
+  it('requires the owner to approve a new destination for another session', async () => {
+    addRepository('/a/export');
+    addRepository('/b/export');
+    planBy('b', declaration('Command', [], '/a/export'));
+    const result = planBy('a', declaration('Command', [], '/b/export'));
+    if (result.applied) throw new Error('expected a stop');
+    expect(result.pending.touches.map((touch) => touch.stepId)).toEqual([ids.Command]);
+    expect(stepOf('Command').repository).toBe('/a/export');
+    await service.confirmChange(result.pending.id, 'Use the other repository');
+    expect(stepOf('Command').repository).toBe('/b/export');
+  });
+
+  it('skips a pending declaration when the step gained a wait before approval', async () => {
+    const result = planBy('a', declaration('Command', []));
+    if (result.applied) throw new Error('expected a stop');
+    planBy('b', wait('Command', 'Parser'));
+    expect(await service.confirmChange(result.pending.id, 'Approved')).toEqual({
+      applied: true,
+      skipped: [expect.stringMatching(/Command.*wait/i)],
+    });
+    expect(waitsOf('Command')).toMatchObject([{ on: ids.Parser }]);
+    expect(stepOf('Command').dependenciesDeclared).toBeUndefined();
+  });
+
+  it('skips a stale repository at approval and still applies the rest of the change', async () => {
+    addRepository('/a/export');
+    const result = planBy('a', declaration('Command', [], '/a/export'), {
+      kind: 'summary',
+      text: 'New export',
+    });
+    if (result.applied) throw new Error('expected a stop');
+    addRepository('/b/export', '/a/export');
+    expect(await service.confirmChange(result.pending.id, 'Approved')).toEqual({
+      applied: true,
+      skipped: [expect.stringMatching(/Command.*repository/i)],
+    });
+    expect(service.get(projectId).project.summary).toBe('New export');
+    expect(stepOf('Command').dependenciesDeclared).toBeUndefined();
+  });
 
   it('lands a wait on a step of another session at once, with the session that recorded it', () => {
     expect(planBy('a', wait('Command', 'Parser', 'The command calls the parser'))).toEqual({

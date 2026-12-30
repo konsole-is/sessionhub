@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
 import type { PendingPlanChange, PlanChangeTouch } from '@sessionhub/protocol';
-import { addMessageId, memoryStore, sessionRecord } from '../../test/helpers.ts';
+import { addMessageId, memoryStore, sessionRecord, toVersion47 } from '../../test/helpers.ts';
 import { openDatabase, type Database } from './db.ts';
 import type { ProjectEvent, ProjectState } from '../projects/project-events.ts';
 import { ACTIVITY_KEPT, Store } from './store.ts';
@@ -429,6 +429,7 @@ describe('Store', () => {
       'Reopened',
     ];
     texts.forEach((text, at) => old.addActivity('a', text, 'info', at));
+    toVersion47(old.db);
     const version = (old.db.prepare('PRAGMA user_version').get() as { user_version: number })
       .user_version;
     old.db.exec(
@@ -578,6 +579,7 @@ describe('openDatabase', () => {
   it('lets a session whose wait ran out in an older version wait again', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const store = new Store(openDatabase(file));
+    toVersion47(store.db);
     const { user_version: version } = store.db.prepare('PRAGMA user_version').get() as {
       user_version: number;
     };
@@ -613,6 +615,7 @@ describe('openDatabase', () => {
   it('clears a stored alert about the main checkout, and no other alert', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const store = new Store(openDatabase(file));
+    toVersion47(store.db);
     const { user_version: version } = store.db.prepare('PRAGMA user_version').get() as {
       user_version: number;
     };
@@ -935,9 +938,25 @@ describe('Store projects', () => {
     expect(store.pendingChanges('p2')).toHaveLength(1);
   });
 
+  it('keeps older steps and their waits without treating them as declared', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    const steps = [
+      state.steps[0]!,
+      { ...state.steps[1]!, waits: [{ on: 'x', by: null, reason: 'Reads the parser' }] },
+    ];
+    old.saveProjectState({ ...state, steps }, () => 1);
+    toVersion47(old.db);
+    old.db.close();
+    const store = new Store(openDatabase(file));
+    expect(store.projectSteps('p1')).toEqual(steps);
+    store.db.close();
+  });
+
   it('opens a database from before the project tables and adds them', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const fresh = new Store(openDatabase(file));
+    toVersion47(fresh.db);
     const version = (fresh.db.prepare('PRAGMA user_version').get() as { user_version: number })
       .user_version;
     fresh.insertSession(sessionRecord({ id: 'a' }));

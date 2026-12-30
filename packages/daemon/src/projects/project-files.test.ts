@@ -397,6 +397,21 @@ describe('ProjectFiles', () => {
     expect(read('references/sketch-v1')).toBe('abc');
   });
 
+  it('distinguishes confirmed independence from missing dependencies in the plan', async () => {
+    const step = { state: 'next' as const, sessionId: null, links: [] };
+    const plan: ProjectView = {
+      ...view,
+      steps: [
+        { ...step, id: 'a', title: 'Parser', dependenciesDeclared: true, repository: '/src/api' },
+        { ...step, id: 'b', title: 'Docs' },
+      ],
+    };
+    await files.sync('p', plan, emptyProjectDesign());
+    const text = readFileSync(join(current, 'plan.md'), 'utf8');
+    expect(text).toMatch(/Parser[^]*No prerequisites[^]*\/src\/api/);
+    expect(text).toMatch(/Docs[^]*Dependencies not declared/);
+  });
+
   it('exports what a step waits for and the steps that go together', async () => {
     const step = { state: 'next' as const, sessionId: null, links: [] };
     const plan: ProjectView = {
@@ -408,6 +423,7 @@ describe('ProjectFiles', () => {
           ...step,
           id: 'docs',
           title: 'Docs',
+          dependenciesDeclared: true,
           waits: [
             { on: 'parser', reason: 'Names the formats', by: null },
             { on: 'command', reason: 'Shows the flags', by: null },
@@ -418,6 +434,7 @@ describe('ProjectFiles', () => {
     };
     await files.sync('p', plan, emptyProjectDesign());
     const text = readFileSync(join(current, 'plan.md'), 'utf8');
+    expect(text).toContain('Dependencies declared');
     expect(text).toContain('Waits for parser Parser (done): Names the formats');
     expect(text).toContain('Waits for command Command (open): Shows the flags');
     expect(text).toContain('- command, docs: One change');

@@ -3037,6 +3037,50 @@ describe('project tools', () => {
     expect(await waits()).toBeUndefined();
   });
 
+  it('shows a pending declaration and reads the confirmed dependencies and repository', async () => {
+    const { tools, projects, projectId, stepId } = projectSetup();
+    const repository = '/work/export';
+    projects.request(projectId, { kind: 'addRepository', name: 'export', path: repository }, app);
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'add', title: 'Parser' }],
+      reason: 'Provide the data',
+    });
+    const parser = projects.get(projectId).steps[1]!.id;
+    const declaration = { kind: 'declare', step_id: stepId, waits_for: [parser], repository };
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'wait', step_id: stepId, on: parser }, declaration],
+      reason: 'The command uses the parser',
+    });
+    const read = async () => JSON.parse(await tools.call(as('b'), 'read_project', {}));
+    const [pending] = (await read()).pending;
+    expect(pending.changes[1]).toEqual(declaration);
+    await projects.confirmChange(pending.id, 'Approved');
+    const declared = { dependencies_declared: true, repository };
+    expect((await read()).steps[0]).toMatchObject({
+      ...declared,
+      waits_for: [{ step_id: parser }],
+    });
+    expect(JSON.parse(await tools.call(as('b'), 'read_step', { step_id: stepId }))).toMatchObject({
+      step: declared,
+      waits_for: [{ step_id: parser }],
+    });
+  });
+
+  it('requires both the full wait list and a nullable destination for a declaration', async () => {
+    const { tools, stepId } = projectSetup();
+    const declare = (fields: object) =>
+      tools.call(as('b'), 'propose_plan_change', {
+        changes: [{ kind: 'declare', step_id: stepId, ...fields }],
+        reason: 'No prerequisites',
+      });
+    await expect(declare({ waits_for: [] })).rejects.toMatchObject({ code: 'invalid' });
+    await expect(declare({ repository: null })).rejects.toMatchObject({ code: 'invalid' });
+    await declare({ waits_for: [], repository: null });
+    const { steps } = JSON.parse(await tools.call(as('a'), 'read_project', {}));
+    expect(steps[0].dependencies_declared).toBe(true);
+    expect(steps[0].repository).toBeUndefined();
+  });
+
   it('marks in read_project the free steps that wait for nothing', async () => {
     const { tools, projects, projectId, stepId } = projectSetup();
     await tools.call(as('a'), 'propose_plan_change', {

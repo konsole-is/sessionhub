@@ -468,6 +468,8 @@ const migrations: string[] = [
   // What each step waits for, and the steps that go together, as JSON. Built from project_events.
   `ALTER TABLE project_steps ADD COLUMN waits TEXT;
   ALTER TABLE projects ADD COLUMN recommended TEXT;`,
+  `ALTER TABLE project_steps ADD COLUMN dependencies_declared INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE project_steps ADD COLUMN repository TEXT;`,
 ];
 
 export type Database = DatabaseSync;

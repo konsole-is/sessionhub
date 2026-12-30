@@ -21,11 +21,11 @@ status: foundational-wave
 
 ## PRs and worktrees
 
-| Issue | Branch | Worktree | Pull request | Status |
-| --- | --- | --- | --- | --- |
-| #663 | feat/project-autopilot--declare-dependencies | ../sessionhub-502f2063 | main | in-progress |
-| #666 | feat/project-autopilot--schedule-sessions | After #663 | main | not-started |
-| #667 | feat/project-autopilot--owner-controls | After #666 | main | not-started |
+| Issue | Branch                                       | Worktree               | Pull request | Status      |
+| ----- | -------------------------------------------- | ---------------------- | ------------ | ----------- |
+| #663  | feat/project-autopilot--declare-dependencies | ../sessionhub-502f2063 | main         | in-progress |
+| #666  | feat/project-autopilot--schedule-sessions    | After #663             | main         | not-started |
+| #667  | feat/project-autopilot--owner-controls       | After #666             | main         | not-started |
 
 ## Contracts
 
@@ -35,11 +35,11 @@ The first two changes each supply the next change with a tested protocol. The pl
 
 - Decision 002 approved the scheduling model. The owner selected an explicit repository per step for projects with several repositories. Decision 003 records this amendment.
 - The owner authorized autonomous issue and PR work. Review locally before opening. Request Copilot again after addressing comments. Merge only with a clean review and all checks green on the latest commit.
-- PR #652 touches manual start controls. Reconcile the project page when working on #667. Its renderer changes do not block #663 or #666.
+- PR #652 added manual start controls on the project page. Keep them available when adding autopilot in #667.
 
 ## Local review
 
-Rounds so far: 0
+The first review of #663 started at 9d408873. It found that a request could omit its step ID.
 
 No declined findings.
 

@@ -206,6 +206,10 @@ export interface ProjectStep {
   links: PhaseLink[];
   /** What the step waits for. Left out for a step without a wait, and by an older daemon. */
   waits?: StepWait[];
+  /** The plan author confirmed the current set of waits, even if it is empty. */
+  dependenciesDeclared?: true;
+  /** The main checkout path for this step. It can outlive the repository in the project. */
+  repository?: string;
 }
 
 /** A step of the plan that waits for another one. It is open until the other step is done. */
@@ -253,8 +257,18 @@ export type PlanAdvice =
   /** Removes the recommendation that holds the step. */
   | { kind: 'unrecommend'; stepId: string };
 
+/** Confirms the waits and chooses where the step runs. Another session's step needs approval. */
+export interface StepDeclaration {
+  kind: 'declare';
+  stepId: string;
+  /** Every prerequisite ID once, including steps that are done. An empty list confirms none. */
+  waitsFor: string[];
+  /** The exact main checkout path of a project repository, or null to clear the choice. */
+  repository: string | null;
+}
+
 /** One change to the plan of a project. */
-export type PlanChange = PlanEdit | PlanAdvice;
+export type PlanChange = PlanEdit | PlanAdvice | StepDeclaration;
 
 /** A step held by another session than the asking one, which a change touches. */
 export interface PlanChangeTouch {
