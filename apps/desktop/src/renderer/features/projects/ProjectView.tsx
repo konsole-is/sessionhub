@@ -19,7 +19,13 @@ import {
 } from '@sessionhub/protocol';
 import { useNavigationDetail } from '../../navigation.ts';
 import { ProjectIndex } from './ProjectIndex.tsx';
-import { ProjectSidebar, ProjectRepos, useProjectItems } from './ProjectSidebar.tsx';
+import {
+  ProjectSidebar,
+  ProjectRepos,
+  useProjectItems,
+  type ProjectSide,
+} from './ProjectSidebar.tsx';
+import { PlanPanel } from './PlanPanel.tsx';
 import {
   RepositoryChoices,
   initialRepositories,
@@ -134,8 +140,8 @@ export function ProjectView({
   const layout = useRef<HTMLDivElement>(null);
   const defaults = [0.7, 0.3];
   const [widths, setWidths] = useSavedSizes('sessionhub.projectWidths', 2, defaults);
-  const [side, setSide] = useState<'artifacts' | 'activity' | null>(null);
   const primary = tab === 'Overview' ? 'repositories' : tab === 'Design' ? 'references' : 'impact';
+  const [side, setSide] = useState<Exclude<ProjectSide, typeof primary> | null>(null);
   const [opened, setOpened] = useState<ProjectTarget | null>(null);
   const dropTarget = () => {
     if (target && target !== opened) onDropTarget?.();
@@ -163,12 +169,17 @@ export function ProjectView({
       else close();
     },
   );
+  // The plan stays beside the page while the owner moves between Design and Decisions.
+  const keepsSide = side === null || side === 'plan';
+  const showTab = (next: Tab) => {
+    setTab(next);
+    setSide(side === 'plan' && next !== 'Overview' ? 'plan' : null);
+  };
   const switchTab = (next: Tab) => {
     if (next === tab) return;
     dropTarget();
     remember?.();
-    setTab(next);
-    setSide(null);
+    showTab(next);
   };
   const bar = useRef<HTMLDivElement>(null);
   useArrowList(bar, {
@@ -293,26 +304,23 @@ export function ProjectView({
     },
     openSection: (id) => {
       dropTarget();
-      if (side || tab !== 'Design' || section !== id) remember?.();
-      setSide(null);
+      if (!keepsSide || tab !== 'Design' || section !== id) remember?.();
       setSection(id);
-      setTab('Design');
+      showTab('Design');
     },
     openDecision: ({ id, revision }) => {
       dropTarget();
-      if (side || tab !== 'Decisions' || review?.id !== id || review.revision !== revision)
+      if (!keepsSide || tab !== 'Decisions' || review?.id !== id || review.revision !== revision)
         remember?.();
-      setSide(null);
       setReview({ id, revision });
-      setTab('Decisions');
+      showTab('Decisions');
     },
     openStep: (id) => {
       dropTarget();
       remember?.();
-      setSide(null);
       keepPhaseOpen(id);
       setStep(id);
-      setTab('Overview');
+      showTab('Overview');
     },
   };
   const waiting = design.decisions.filter((d) => d.status === 'pending');
@@ -512,8 +520,18 @@ export function ProjectView({
             onSide={(next) => {
               if (next === (side ?? primary)) return;
               remember?.();
-              setSide(next === 'activity' || next === 'artifacts' ? next : null);
+              setSide(next === 'plan' || next === 'activity' || next === 'artifacts' ? next : null);
             }}
+            {...(tab !== 'Overview' && {
+              plan: (
+                <PlanPanel
+                  steps={steps}
+                  phases={design.phases}
+                  links={git.links}
+                  phaseChoices={[phaseChoices, setPhaseChoices]}
+                />
+              ),
+            })}
           >
             {tab === 'Overview' ? (
               <RepositoryChoices.Provider value={repositoryChoices}>

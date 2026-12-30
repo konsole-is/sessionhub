@@ -231,6 +231,8 @@ The page has the layout of a session page. The page tabs stand above the main co
 - **Design** shows each section with its current text, the steps that link to it and the decisions behind its revision.
 - **Decisions** shows the changes that wait for the owner and the numbered record, with the review diff and the discussion on one page.
 
+On Design and Decisions, the side panel also has a Plan tab. It shows the phases and steps in the list that the Phases tab of a session uses. It stays open when the owner moves between the two pages. The owner changes the plan only on the Overview, which shows it in its main column and has no Plan tab.
+
 Links under a step open the section or the decision. Back and Shift+Backspace retrace each link and restore the scroll position, the open rows and the focus. A shared file opens on its own reading page with its name, version, sharer and "Close file".
 
 ### A project session

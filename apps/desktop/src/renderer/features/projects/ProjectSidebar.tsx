@@ -80,7 +80,7 @@ export function ProjectRepos({
 }
 
 type Primary = 'repositories' | 'impact' | 'references';
-export type ProjectSide = Primary | 'artifacts' | 'activity';
+export type ProjectSide = Primary | 'plan' | 'artifacts' | 'activity';
 export function ProjectSidebar({
   width,
   minimized,
@@ -88,6 +88,7 @@ export function ProjectSidebar({
   context,
   side,
   onSide,
+  plan,
   children,
 }: {
   width: number;
@@ -96,6 +97,8 @@ export function ProjectSidebar({
   context: ProjectContext;
   side: ProjectSide;
   onSide: (side: ProjectSide) => void;
+  /** Left out where the page itself shows the plan. */
+  plan?: ReactNode;
   children: ReactNode;
 }) {
   const count = new Set(context.design.files.map((f) => f.id)).size;
@@ -103,7 +106,7 @@ export function ProjectSidebar({
     <SidePanel<ProjectSide>
       style={{ flexGrow: width }}
       {...(minimized ? { minimized } : {})}
-      sides={[primary, 'artifacts', 'activity']}
+      sides={[primary, ...(plan ? (['plan'] as const) : []), 'artifacts', 'activity']}
       side={side}
       counts={{ artifacts: count }}
       onSide={onSide}
@@ -112,6 +115,8 @@ export function ProjectSidebar({
         <ProjectArtifacts context={context} />
       ) : side === 'activity' ? (
         <Activity context={context} />
+      ) : side === 'plan' ? (
+        plan
       ) : (
         children
       )}
