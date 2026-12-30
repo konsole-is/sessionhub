@@ -17,8 +17,8 @@ status: in-progress
 | #660  | 1         | fix/accept-decision-after-plan-change |                        | #673 | merged |
 | #661  | 2         | feat/waiting-decision-tags            |                        | #676 | merged |
 | #662  | 3         | feat/project-update-reminder          |                        | #680 | merged |
-| #664  | 4         | feat/early-proposal-note              | ../sessionhub-76c3390a |      | doing  |
-| #665  | 5         | feat/project-review-at-done           |                        |      | next   |
+| #664  | 4         | feat/early-proposal-note              |                        | #686 | merged |
+| #665  | 5         | feat/project-review-at-done           | ../sessionhub-76c3390a |      | doing  |
 
 ## Pending snapshot
 

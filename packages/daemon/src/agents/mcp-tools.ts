@@ -36,6 +36,8 @@ import { hearsOfMerges } from '../review/takes-input.ts';
 import { proposeComments, type ProposalRow } from '../review-sessions/proposals.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { linkPhases } from '../projects/step-links.ts';
+import { reviewProject } from '../projects/project-review.ts';
+import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
 import { stepWaits, type StepWaitRow } from '../projects/step-waits.ts';
 import { inCallOrder, type AgentPlanChange } from './plan-change-order.ts';
 import { keepPhaseHistory } from './phase-history.ts';
@@ -302,6 +304,8 @@ export class McpTools {
       );
     if (args.left_out && !done)
       throw new RpcError('only waiting_for "done" takes left_out', 'invalid');
+    if (args.project_review && !done)
+      throw new RpcError('only waiting_for "done" takes project_review', 'invalid');
     const call = (this.endTurns.get(session.id) ?? 0) + 1;
     this.endTurns.set(session.id, call);
     if (args.waiting_for !== 'answer') this.clearArtifactFollowUp(session.id);
@@ -407,13 +411,25 @@ export class McpTools {
     }
   }
 
+  /** The shared documents of the project that the session changed and did not share. */
+  private async unsharedDocuments(sessionId: string, roots: string[]): Promise<SharedDocument[]> {
+    const documents = this.projects.sharedDocuments(sessionId);
+    if (!documents || documents.length === 0) return [];
+    const paths = roots.flatMap((root) =>
+      this.store
+        .explanationsOf(sessionId, root)
+        .flatMap((change) => change.files.map((file) => join(root, file.path))),
+    );
+    return (await changedDocuments(paths, documents)).flatMap((change) => change.documents);
+  }
+
   /**
-   * The open work of the session for end_turn "done", and the session record whose folders
-   * it read.
+   * The open work of the session for end_turn "done", the shared documents that it did not
+   * share again, and the session record whose folders it read.
    */
   private async blockersOf(
     session: SessionRecord,
-  ): Promise<{ blockers: DoneBlocker[]; current: SessionRecord }> {
+  ): Promise<{ blockers: DoneBlocker[]; documents: SharedDocument[]; current: SessionRecord }> {
     // ownRoots adds the worktrees that the session made to its folders: the check reads the
     // folders of the record that it returns.
     const own = await this.changes.ownRoots(session);
@@ -427,7 +443,12 @@ export class McpTools {
     });
     const missing = [current.cwd, ...current.workspaces].filter((dir) => !existsSync(dir));
     const states = this.currentStates(session.id);
+    const documents = await this.unsharedDocuments(
+      session.id,
+      own.roots.map((ref) => ref.root),
+    );
     return {
+      documents,
       blockers: await findDoneBlockers(this.store, this.changes, current, roots, missing, states),
       current,
     };
@@ -462,8 +483,9 @@ export class McpTools {
     const folders = (record: SessionRecord | null) =>
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const leftOut = args.left_out ?? [];
-    const check = this.blockersOf(session).then(({ blockers, current }) => ({
+    const check = this.blockersOf(session).then(({ blockers, documents, current }) => ({
       blockers,
+      documents,
       checked: folders(current),
     }));
     let timer: NodeJS.Timeout | undefined;
@@ -473,7 +495,7 @@ export class McpTools {
     });
     // The check can fail after the call gave up on it.
     check.catch(() => {});
-    const { blockers, checked } = await Promise.race([check, late]).finally(() =>
+    const { blockers, documents, checked } = await Promise.race([check, late]).finally(() =>
       clearTimeout(timer),
     );
     const refersTo = (item: (typeof leftOut)[number]) =>
@@ -491,7 +513,17 @@ export class McpTools {
         'invalid',
       );
     const open = unexcused(blockers, leftOut.flatMap(refersTo));
-    if (open.length > 0)
+    const projectId = this.projects.projectOf(session.id);
+    const { missing, answers } =
+      projectId === null
+        ? { missing: [], answers: [] }
+        : reviewProject(
+            this.projects.get(projectId),
+            session.id,
+            documents,
+            args.project_review ?? [],
+          );
+    if (open.length > 0 || missing.length > 0)
       throw new RpcError(
         [
           'The work is not done:',
@@ -500,6 +532,7 @@ export class McpTools {
               ? `- ${blocker.why} ${blocker.requiredAction}`
               : `- ${blocker.why} Finish it, or list it under left_out with refers_to "${blocker.key}".`,
           ),
+          ...missing,
         ].join('\n'),
         'invalid',
       );
@@ -517,6 +550,7 @@ export class McpTools {
         reason: entry.reason,
         ...(entry.refers_to === undefined ? {} : { refersTo: refersTo(entry) }),
       })),
+      ...(answers.length > 0 ? { projectReview: answers } : {}),
       summary: args.summary ?? '',
       at: Date.now(),
       clearedAt: null,

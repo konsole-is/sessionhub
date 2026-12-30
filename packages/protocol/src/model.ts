@@ -91,10 +91,21 @@ export interface LeftOutItem {
   refersTo?: string[];
 }
 
+/** What a session said about one part of its project when its work was done. */
+export interface ProjectReviewAnswer {
+  item: string;
+  answer: 'unchanged' | 'updated';
+  note: string;
+  /** The decision that records the update. */
+  decisionId?: string;
+}
+
 /** The report of a session whose agent said with end_turn that the work is done. */
 export interface DoneReport {
   delivered: DoneItem[];
   leftOut: LeftOutItem[];
+  /** Only from a session that held steps of a project with a published design. */
+  projectReview?: ProjectReviewAnswer[];
   summary: string;
   /** When the agent said it, as milliseconds since the epoch. */
   at: number;

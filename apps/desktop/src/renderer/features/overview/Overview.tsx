@@ -16,7 +16,7 @@ import { Briefing } from './Briefing.tsx';
 import { Diagram } from './Diagram.tsx';
 import { ClampedMarkdown } from './ClampedMarkdown.tsx';
 import { SessionPendingChanges } from '../projects/PendingChanges.tsx';
-import { DoneCard } from './DoneCard.tsx';
+import { DoneCard, type OpenProject } from './DoneCard.tsx';
 import { phaseLinkContext, Phases } from './Phases.tsx';
 import styles from './Overview.module.css';
 
@@ -29,6 +29,7 @@ interface OverviewProps {
   onOpenGit?: OpenGit;
   /** Opens a file in the Changes tab at a line. */
   onOpenFile?: (path: string, line?: number) => void;
+  onOpenProject?: OpenProject | undefined;
 }
 
 function reportedAt(at: number, now: number): string {
@@ -99,6 +100,7 @@ export function Overview({
   onShowArtifact,
   onOpenGit,
   onOpenFile,
+  onOpenProject,
 }: OverviewProps) {
   const { data: overview, error, isFetching, isPending, isSuccess } = useOverview(sessionId);
   const prompt = useRef<HTMLElement>(null);
@@ -155,7 +157,7 @@ export function Overview({
         />
       )}
       <Waiting session={session} now={now} />
-      <DoneCard session={session} links={links} />
+      <DoneCard session={session} links={links} onOpenProject={onOpenProject} />
       <section aria-label="Summary">
         <h2 className={styles.heading}>
           Summary {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}

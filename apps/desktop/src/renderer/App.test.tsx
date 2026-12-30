@@ -6534,6 +6534,32 @@ describe('App project alerts', () => {
     await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
   });
 
+  it('opens the decision that a Done report names', async () => {
+    const owner = session({
+      id: 's1',
+      title: 'Export API',
+      projectId: 'p1',
+      state: 'idle',
+      done: {
+        delivered: [],
+        leftOut: [],
+        projectReview: [
+          { item: 'Section "API"', answer: 'updated', note: 'Default', decisionId: '002' },
+        ],
+        summary: 'Complete',
+        at: 1,
+        clearedAt: null,
+      },
+    });
+    const { user } = await start([], {
+      'sessions.list': () => [owner],
+      'overview.get': () => overviewOf({ session: owner }),
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('button', { name: 'Decision 002 waits for you' }));
+    expect(await screen.findByRole('heading', { name: 'Name the default' })).toHaveFocus();
+  });
+
   it('opens the discussion at the answer of an alert', async () => {
     const notice = about('n1', answer);
     const { alerts } = await start([notice]);

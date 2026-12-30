@@ -339,6 +339,7 @@ If the work stays local, use \`waiting_for: "nothing"\` for Idle.
 For work that the refusal gives a key for,
 finish the work or list it under \`left_out\` with \`refers_to\` set to the text of the refusal.
 The session shows "Done" with your report until a new prompt starts the next turn.
+In a project, the refusal can also name items to account for in \`project_review\`.
 
 A pull request must merge even if you list it under \`left_out\`.
 ${MERGE_RULE}

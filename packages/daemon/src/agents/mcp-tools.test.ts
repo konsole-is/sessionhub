@@ -3533,6 +3533,107 @@ describe('project design across sessions', () => {
     expect(tools.canPairWithQuestion('api')).toBe(false);
   });
 
+  const finished = {
+    waiting_for: 'done',
+    delivered: [{ item: 'Guide', delivered: 'The guide' }],
+    summary: 'The guide is written.',
+  };
+
+  it('names the open work and the project items of done in one refusal', async () => {
+    const { call, store } = projectSetup();
+    await call('api', 'publish_project', first);
+    store.setStatus('docs', 'Working.', [{ title: 'Review', state: 'doing' }], null);
+    const message = (await call('docs', 'end_turn', finished).catch(
+      (error: Error) => error.message,
+    )) as string;
+    expect(message).toContain('refers_to "Review"');
+    expect(message).toContain('item "undescribed"');
+    expect(message).not.toContain('CacheCluster API');
+    expect(store.getSession('docs')!.done).toBeNull();
+  });
+
+  it('takes done with a proposal that still waits, and keeps its id in the report', async () => {
+    const { call, store, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    const section = projects.get(id).design!.sections[0]!;
+    const { decision_id: decisionId } = JSON.parse(
+      await call('docs', 'propose_decision', {
+        title: 'Update policy',
+        reason: 'Avoid restarts',
+        alternatives: 'Rolling',
+        consequences: 'Opt in',
+        sections: [
+          { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+        ],
+      }),
+    );
+    await call('docs', 'end_turn', {
+      ...finished,
+      project_review: [
+        {
+          item: `section ${section.id}`,
+          answer: 'updated',
+          note: 'Manual is the default now',
+          decision_id: decisionId,
+        },
+        { item: 'undescribed', answer: 'unchanged', note: 'Nothing new' },
+      ],
+    });
+    expect(projects.get(id).design!.decisions[0]!.status).toBe('pending');
+    expect(store.getSession('docs')!.done!.projectReview).toEqual([
+      {
+        item: 'Section "CacheCluster API"',
+        answer: 'updated',
+        note: 'Manual is the default now',
+        decisionId,
+      },
+      { item: 'Behavior that no section describes', answer: 'unchanged', note: 'Nothing new' },
+    ]);
+  });
+
+  it('takes done without project_review from a session that holds no step', async () => {
+    const { call, store } = projectSetup();
+    await call('api', 'publish_project', first);
+    await call('api', 'end_turn', finished);
+    expect(store.getSession('api')!.done).not.toHaveProperty('projectReview');
+  });
+
+  it('takes project_review only with done', async () => {
+    const { call } = projectSetup();
+    await expect(
+      call('api', 'end_turn', { waiting_for: 'nothing', project_review: [] }),
+    ).rejects.toThrow('project_review');
+  });
+
+  it('asks at done for a shared document that the session changed and did not share', async () => {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), 'project-done-')));
+    const cwd = join(state, 'repo');
+    mkdirSync(cwd);
+    execFileSync('git', ['init', '-q'], { cwd });
+    const { call, projects, id, store } = projectSetup(state, cwd);
+    try {
+      await call('api', 'publish_project', first);
+      const path = join(cwd, 'design.md');
+      writeFileSync(path, 'Old');
+      await call('api', 'share_project_file', { path });
+      const file = projects.get(id).design!.files[0]!;
+      writeFileSync(path, 'New');
+      store.replaceExplanations('docs', cwd, [
+        { title: 'Design', summary: '', files: [{ path: 'design.md' }] },
+      ]);
+      const refusal = async () =>
+        (await call('docs', 'end_turn', finished).catch((error: Error) => error.message)) as string;
+      expect(await refusal()).toContain(`item "file ${file.id}"`);
+      await projects.share({ projectId: id, path, fileId: file.id, expectedVersion: 1 }, 'docs');
+      expect(await refusal()).not.toContain('item "file');
+    } finally {
+      await projects.stop();
+      await projects.deleteProject(id);
+      store.db.close();
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
   it('distinguishes notes and earlier discussion from current requirements in search', async () => {
     const { call, id, projects } = projectSetup();
     await call('api', 'publish_project', first);
