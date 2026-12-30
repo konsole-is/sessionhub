@@ -866,8 +866,10 @@ export class Daemon {
       if (!gemini) return null;
       const { session } = gemini;
       if (event.event !== 'Stop') {
-        if (gemini.turn?.prompt?.at === event.at)
+        if (gemini.turn?.prompt?.at === event.at) {
+          this.reviewSessions.promptStarted(session.id, gemini.turn.prompt.text);
           this.threads.promptStarted(session.id, gemini.turn.prompt.text);
+        }
         await this.seeMainCheckout(session, arrivedAt);
         if (!gemini.takeInstructions()) return null;
         return injectGeminiInstructions(

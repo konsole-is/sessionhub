@@ -5,7 +5,7 @@ import { delimiter, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { RpcClient } from '@sessionhub/protocol';
+import { reviewProposeMessage, reviewUpdateMessage, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon } from '@sessionhub/protocol/node';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
@@ -15,7 +15,7 @@ import { RateLimitError } from '../hosts/code-host.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
-import { fakeAgentCommand, isAlive, testDaemonPaths } from '../../test/helpers.ts';
+import { fakeAgentCommand, isAlive, reviewRecord, testDaemonPaths } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import * as geminiInbox from './gemini-inbox.ts';
@@ -5718,6 +5718,32 @@ it('returns a review discussion to the owner on cancellation until Gemini starts
   expect(stopped()).toBe(true);
   await hook('a', 'PreInvocation', { lastUserInput: text });
   expect(stopped()).toBe(false);
+});
+
+it('opens a request in a review again when it waited behind a working Gemini turn', async () => {
+  const a = await start();
+  await a.status('a');
+  const record = reviewRecord({ sessionId: a.id });
+  daemon.store.insertReview({
+    ...record,
+    suggestions: { at: 1, found: 0, state: 'asked' },
+    following: {
+      ...record.following,
+      update: { state: 'asked', at: 1, body: '', decisions: null, basis: '' },
+    },
+  });
+  const isAsked = () => {
+    const { suggestions, following } = daemon.store.review(a.id)!;
+    return [suggestions, following.update].map((request) => request?.state === 'asked');
+  };
+  await invoke('a');
+  await stop('a', { terminationReason: 'USER_CANCELED' });
+  expect(isAsked()).toEqual([false, false]);
+  await hook('a', 'PreInvocation', { lastUserInput: reviewUpdateMessage(record, []) });
+  expect(isAsked()).toEqual([false, true]);
+  await stop('a', { terminationReason: 'USER_CANCELED' });
+  await hook('a', 'PreInvocation', { lastUserInput: reviewProposeMessage(record, []) });
+  expect(isAsked()).toEqual([true, false]);
 });
 
 it('recovers a private Gemini answer on the same transcript without a Stop hook', async () => {

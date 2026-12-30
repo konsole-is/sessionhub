@@ -554,7 +554,12 @@ function openConcerns(review: ReviewRecord): OpenConcern[] {
 
 /** The last update that the owner posted, for the message. */
 function lastUpdate({ hostData, following }: ReviewRecord): { update?: string } {
-  const update = hostData.comments.findLast(({ id }) => id in following.updates);
+  // A retry that finds the comment of an older update adds it after the newer ones.
+  const sentAt = ({ id }: { id: string }) => following.updates[id] ?? 0;
+  const update = hostData.comments
+    .filter(({ id }) => id in following.updates)
+    .sort((a, b) => sentAt(a) - sentAt(b))
+    .at(-1);
   return update ? { update: update.body } : {};
 }
 

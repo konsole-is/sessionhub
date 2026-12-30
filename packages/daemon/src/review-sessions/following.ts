@@ -216,7 +216,7 @@ export interface Following {
   update: UpdateDraft | null;
   /** The updates on their way to the host, and the ones for which its answer got lost. */
   sentUpdates: SentUpdate[];
-  /** When sessionhub sent each update, by the id of its comment, oldest first. */
+  /** When sessionhub sent each update, by the id of its comment. */
   updates: Record<string, number>;
   /** Null until the agent heard of the pull request after the first review. */
   heard: Heard | null;

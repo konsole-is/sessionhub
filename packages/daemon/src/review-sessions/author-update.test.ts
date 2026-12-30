@@ -510,6 +510,29 @@ describe('an update for the author', manyGitCommands, () => {
     expect(concerns!.find(({ id }) => id === 'T_2')).toMatchObject({ group: 'needs_you' });
   });
 
+  it('reaches the agent with the newest update, also after a retry found an older one', async () => {
+    vi.spyOn(world.env.host, 'addComment')
+      .mockRejectedValueOnce(new Error(MAY_HAVE_PUBLISHED_TEXT))
+      .mockResolvedValueOnce('IC_10');
+    vi.spyOn(world.env.host, 'findOwnComment').mockResolvedValue('IC_9');
+    const draft = async (missing: string) => {
+      await ask();
+      await write({ id: 'T_2', missing });
+    };
+    await draft('An older text.');
+    await expect(post()).rejects.toThrow();
+    // The two updates need different times.
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await draft('A newer text.');
+    await post();
+    await draft('An older text.');
+    await post();
+    expect(posted().map(({ id }) => id)).toEqual(['IC_10', 'IC_9']);
+    await poll(threads, onHost(comment('IC_a', world.author, 'No.')));
+    expect(sends().at(-1)).toContain('A newer text.');
+    expect(sends().at(-1)).not.toContain('An older text.');
+  });
+
   it('counts such an answer only until the owner replies in the thread', async () => {
     const answer = comment('IC_a', world.author, 'The queue is gone, so no test.');
     const again = comment('q3', 'owner', 'Then test the list.');

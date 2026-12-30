@@ -1402,7 +1402,7 @@ export interface ReviewUpdate {
   } | null;
   /** True when the author acted on some concerns since the last one, and not on others. */
   suggested: boolean;
-  /** The ids in `ReviewHostData.comments` of the ones that went out, oldest first. */
+  /** The ids in `ReviewHostData.comments` of the ones that went out. */
   sent: string[];
 }
 
