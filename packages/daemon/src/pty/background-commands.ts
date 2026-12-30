@@ -151,12 +151,8 @@ export const AGY_READ_ATTEMPTS = 20;
 const isLiveAgy = (row: ProcessRow) => !row.zombie && isAgyExecutableName(row.name ?? '');
 
 async function confirmAgyRows(rows: ProcessRow[]): Promise<ProcessRow[]> {
-  const confirmed: ProcessRow[] = [];
-  for (const row of rows) {
-    const current = isLiveAgy(row) ? await confirmAgy(row) : row;
-    if (current) confirmed.push(current);
-  }
-  return confirmed;
+  const current = await Promise.all(rows.map((row) => (isLiveAgy(row) ? confirmAgy(row) : row)));
+  return current.filter((row) => row !== undefined);
 }
 
 /**

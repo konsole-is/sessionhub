@@ -327,6 +327,21 @@ describe.runIf(process.platform === 'linux')('confirmAgy', () => {
     }
   });
 
+  it('checks each agy of a scan before it reads unreadable arguments again', async () => {
+    await using first = await startAgy(['server', 'status'], 'exit');
+    await using second = await startAgy(['server', 'status'], 'exit');
+    const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValue(undefined);
+    try {
+      await readProcesses(true);
+      const read = args.mock.calls.map(([pid]) => pid);
+      const pids = [first.child.pid!, second.child.pid!];
+      const again = Math.min(...pids.map((pid) => read.indexOf(pid, read.indexOf(pid) + 1)));
+      for (const pid of pids) expect(read.slice(0, again)).toContain(pid);
+    } finally {
+      args.mockRestore();
+    }
+  });
+
   it('counts a live agy with unreadable arguments as a client', async () => {
     await using agy = await startAgy(['server', 'status'], 'exit');
     const args = vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValue(undefined);
