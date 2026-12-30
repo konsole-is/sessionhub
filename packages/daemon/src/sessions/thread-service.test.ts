@@ -541,6 +541,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['other terminal shell', []],
     ['two wrapped clients', []],
     ['parent PID reused', ['Feedback', '\r']],
+    ['interactive shell PID reused', ['Feedback', '\r']],
+    ['only a process older than the shell', []],
+    ['second process started with the shell', []],
+    ['second process with unknown start time', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -594,9 +598,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           scenario !== 'exiting parent followed by agy';
         const node = row(20, 19, clientIsAgy ? 'agy' : 'node');
         const other = row(21, 19, 'node');
+        const unrelated = row(9, 11, 'other');
         sessionService['family']('A').job = {
           add: () => false,
-          includes: (pid) => pid !== 20 || scenario !== 'different job',
+          includes: (pid) => pid !== unrelated.pid && (pid !== 20 || scenario !== 'different job'),
           remain: () => true,
           close: vi.fn(),
         };
@@ -636,6 +641,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             return [...shells, row(19, 18, 'sh'), node, other];
           if (scenario === 'parent PID reused')
             return [...shells, { ...row(19, 1, 'other'), started: '30' }, node];
+          if (scenario === 'interactive shell PID reused') return [...shells, unrelated, node];
+          if (scenario === 'only a process older than the shell') return [...shells, unrelated];
+          if (scenario === 'second process started with the shell')
+            return [...shells, { ...unrelated, started: '11' }, node];
+          if (scenario === 'second process with unknown start time')
+            return [...shells, { ...unrelated, started: undefined }, node];
           if (scenario === 'reused PID' && host.written.length)
             return [...shells, { ...node, started: '99' }];
           if (scenario === 'replacement' && host.written.length) return [...shells, other];

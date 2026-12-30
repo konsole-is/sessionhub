@@ -3231,7 +3231,14 @@ export class SessionService {
         if (launch.stateFile) {
           // Git Bash keeps one marker across all the commands on a line.
           const interactive = this.host.interactivePid(terminal.id);
-          const children = rows.filter((row) => row.ppid === interactive && !row.zombie);
+          const shellStart = rows.find((row) => row.pid === interactive)?.started;
+          // Windows keeps the original parent ID after exit. Git Bash can reuse that ID.
+          const children = rows.filter(
+            (row) =>
+              row.ppid === interactive &&
+              !row.zombie &&
+              (!shellStart || !row.started || BigInt(row.started) >= BigInt(shellStart)),
+          );
           if (launch.firstKeys && interactive && children.length !== 1)
             check.recipients = new Map(
               children.flatMap((child) => [...foregroundJob(rows, child).members]),
