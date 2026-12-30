@@ -4,6 +4,7 @@ import {
   type PlanChange,
   type PlanChangeTouch,
   type PlanEdit,
+  type StepDeclaration,
 } from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
 import { applyEvent, type ProjectEvent, type ProjectState } from './project-events.ts';
@@ -37,7 +38,7 @@ export function touchesOf(store: Store, state: ProjectState, stepIds: string[]):
 /**
  * The changes of a pending change that still apply to the plan, in order, and one plain line
  * for each change that no longer does: it names a step that is gone, or a session that left
- * the project, or the rules refuse its wait or recommendation by now. `titles` gives the
+ * the project, or the rules now refuse its wait, declaration or recommendation. `titles` gives the
  * title of a step that the plan no longer holds.
  */
 export function stillApplying(
@@ -56,7 +57,7 @@ export function stillApplying(
       kept.push(change);
       continue;
     }
-    if (isPlanAdvice(change)) {
+    if (isPlanAdvice(change) || change.kind === 'declare') {
       const reason = whyAdviceSkipped(change);
       if (reason === null) kept.push(change);
       else {
@@ -76,7 +77,7 @@ export function stillApplying(
   }
   return { changes: kept, skipped };
 
-  function whyAdviceSkipped(change: PlanAdvice): string | null {
+  function whyAdviceSkipped(change: PlanAdvice | StepDeclaration): string | null {
     const named = change.kind === 'recommend' ? change.stepIds : [change.stepId];
     if (named.some((id) => !present.has(id))) return 'the step is no longer in the plan.';
     if ('on' in change && !present.has(change.on))
@@ -123,7 +124,8 @@ const VERBS: Record<StepChange['kind'], string> = {
   remove: 'Remove',
 };
 
-const ADVICE_VERBS: Record<PlanAdvice['kind'], string> = {
+const ADVICE_VERBS: Record<PlanAdvice['kind'] | 'declare', string> = {
+  declare: 'Declare the dependencies of',
   wait: 'Record a wait of',
   unwait: 'Remove a wait of',
   recommend: 'Recommend',

@@ -122,8 +122,8 @@ one call: they land together.
 - An add without an after step goes to the end of the plan, in the order that you give.
   A move with after null puts the step first.
 - A change that touches only free steps or your own steps lands at once.
-- A change that renames, moves, assigns or removes a step of another session stops. It
-  waits for the owner, and the answer names each step that it touches.
+- For a step of another session, \`rename\`, \`move\`, \`assign\`, \`remove\` and \`declare\`
+  wait for the owner. The answer names each step that the change touches.
 
 If a change stops, it waits for the owner. Do not send it again. End the turn with
 \`end_turn\`, \`waiting_for: "answer"\`, and ask the owner to confirm or drop the
@@ -146,6 +146,13 @@ start button for the step.
 - A wait ends when the other step is done. Do not remove it for that.
 - When you write or change a plan, record the waits that you know. If you find a new one
   while you work, record it then. If your own step has to wait, also tell the owner.
+- Once you know all the prerequisites of a step, confirm them with
+  \`{"kind": "declare", "step_id": "...", "waits_for": ["..."], "repository": null}\`.
+  List every prerequisite ID once, even if the step is done. Use \`[]\` for none.
+  A declaration keeps the waits and their reasons. If the set changes, declare it again.
+- For a project with several repositories, copy the exact repository path from
+  \`read_project\` into \`repository\`. A null value clears the choice. Autopilot can use
+  an unspecified destination only when the project has one repository.
 - If two or more free steps of a phase belong in one session, such as two that change the
   same files, record it with
   \`{"kind": "recommend", "step_ids": ["...", "..."]}\` and the reason. The owner then starts
