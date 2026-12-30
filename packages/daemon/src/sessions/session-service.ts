@@ -400,7 +400,11 @@ function standardInput(row: ProcessRow) {
   }
 }
 
-function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
+function foregroundJob(
+  rows: ProcessRow[],
+  job: ProcessRow,
+  throughUnreadableHelper?: Set<number>,
+): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
   const members = new Map<number, Recipient>();
   let hasHelper = false;
@@ -411,9 +415,13 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
     const pids = new Set(group.map((row) => row.pid));
     for (const row of group) if (!pids.has(row.ppid)) roots.add(row);
   }
-  const pending = [...roots].map((row) => ({ row, started: row.started }));
+  const pending = [...roots].map((row) => ({
+    row,
+    started: row.started,
+    needsTerminalCheck: false,
+  }));
   while (pending.length) {
-    const { row, started } = pending.pop()!;
+    const { row, started, needsTerminalCheck } = pending.pop()!;
     if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
     const script = runsScript(row);
     const client = row.name === 'claude' || row.name === 'codex' ? row.name : undefined;
@@ -426,7 +434,13 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
           BigInt(child.started) < BigInt(started)
         )
           continue;
-        pending.push({ row: child, started: child.started ?? started });
+        pending.push({
+          row: child,
+          started: child.started ?? started,
+          needsTerminalCheck:
+            needsTerminalCheck ||
+            (process.platform === 'win32' && !row.started && isHelper(row.name)),
+        });
       }
       children.delete(row.pid);
     }
@@ -439,6 +453,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
       if (!client && input === 'disconnected') continue;
       if (client && input && input !== 'terminal' && isHeadlessClient(row.pid, client)) continue;
     }
+    if (needsTerminalCheck) throughUnreadableHelper?.add(row.pid);
     members.set(
       row.pid,
       script && row.started && process.platform !== 'win32'
@@ -3170,7 +3185,7 @@ export class SessionService {
       const incomplete = new Map<number, ProcessRow>();
       const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
       for (const [id, client] of incomplete) {
-        if (clients?.includes(id) || !family.inOtherWindowsTerminal(shell, client)) continue;
+        if (clients?.includes(id) || family.sameWindowsTerminal(shell, client) !== false) continue;
         outside.add(id);
         incomplete.delete(id);
       }
@@ -3227,7 +3242,7 @@ export class SessionService {
           before.name !== client.name ||
           before.ppid !== client.ppid ||
           (before.started && before.started !== client.started) ||
-          (!retry.outside.has(id) && !family.inOtherWindowsTerminal(retry.shell, client))
+          (!retry.outside.has(id) && family.sameWindowsTerminal(retry.shell, client) !== false)
         )
           return [];
       }
@@ -3307,11 +3322,23 @@ export class SessionService {
         if (!launch.stateFile) check.group = shell.tpgid;
         if (check.blocked) continue;
         let job: ProcessRow | undefined;
-        const sessionJob = launch.stateFile && this.remainingPrograms.get(terminal.sessionId)?.job;
+        const family = launch.stateFile
+          ? this.remainingPrograms.get(terminal.sessionId)
+          : undefined;
+        const sessionJob = family?.job;
+        // Git Bash keeps one marker across all the commands on a line.
+        const interactive = launch.stateFile ? this.host.interactivePid(terminal.id) : null;
+        const bash = sessionJob && rows.find((row) => row.pid === interactive);
+        const throughUnreadableHelper = sessionJob && new Set<number>();
+        const unverified = (row: Recipient) => {
+          if (!throughUnreadableHelper) return row.invocation === null;
+          if (!row.started) return true;
+          return (
+            throughUnreadableHelper.has(row.pid) && family?.sameWindowsTerminal(bash, row) !== true
+          );
+        };
         if (launch.stateFile) {
-          // Git Bash keeps one marker across all the commands on a line.
-          const interactive = this.host.interactivePid(terminal.id);
-          const shellStart = sessionJob && rows.find((row) => row.pid === interactive)?.started;
+          const shellStart = bash?.started;
           if (
             sessionJob &&
             (!shellStart || shellStart !== this.host.windowsShell(terminal.id)?.started)
@@ -3328,10 +3355,11 @@ export class SessionService {
           );
           if (launch.firstKeys && interactive && children.length !== 1) {
             check.recipients = new Map(
-              children.flatMap((child) => [...foregroundJob(rows, child).members]),
+              children.flatMap((child) => [
+                ...foregroundJob(rows, child, throughUnreadableHelper).members,
+              ]),
             );
-            if (sessionJob && [...check.recipients.values()].some((row) => !row.started))
-              check.blocked = null;
+            if ([...check.recipients.values()].some(unverified)) check.blocked = null;
           }
           if (children.length === 1 && readShellJob(launch.stateFile) === 'agent') {
             const child = children[0]!;
@@ -3357,12 +3385,8 @@ export class SessionService {
         }
         const agent = this.get(terminal.sessionId).agent;
         const agents = [agent, 'claude', 'codex'];
-        const current = foregroundJob(rows, job);
-        if (
-          Array.from(current.members.values()).some(
-            (row) => row.invocation === null || (sessionJob && !row.started),
-          )
-        ) {
+        const current = foregroundJob(rows, job, throughUnreadableHelper);
+        if (Array.from(current.members.values()).some(unverified)) {
           check.blocked = null;
           continue;
         }

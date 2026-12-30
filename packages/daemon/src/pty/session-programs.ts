@@ -137,15 +137,16 @@ export class ProcessFamily {
     this.job?.close();
   }
 
-  /** The Windows job covers all terminals. A different marker identifies another terminal. */
-  inOtherWindowsTerminal(shell: ProcessRow | undefined, client: ProcessRow) {
+  /** The Windows job covers all terminals. Null if either terminal cannot be verified. */
+  sameWindowsTerminal(shell: ProcessRow | undefined, client: ProcessRow) {
     const job = this.job;
-    if (!job || !shell) return false;
+    if (!job || !shell) return null;
     const live = (row: ProcessRow) => !!row.started && job.includes(row.pid, row.started);
-    if (!live(shell) || !live(client)) return false;
+    if (!live(shell) || !live(client)) return null;
     const marker = terminalMarker(shell.pid);
     const other = terminalMarker(client.pid);
-    return !!marker && !!other && marker !== other && live(shell) && live(client);
+    if (!marker || !other || !live(shell) || !live(client)) return null;
+    return marker === other;
   }
 
   /** Links clients whose Git Bash wrapper exited to their own terminal for input and stop checks. */

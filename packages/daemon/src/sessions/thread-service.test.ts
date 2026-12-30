@@ -618,6 +618,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['mixed Gemini clients before paste', []],
     ['mixed Gemini clients after paste', ['Feedback']],
     ['only unverified Gemini clients during Stop', []],
+    ['local codex below an unreadable helper', ['Feedback', '\r']],
+    ['foreign codex below an unreadable helper', []],
+    ['unmarked codex below an unreadable helper', []],
+    ['foreign codex below two helpers', []],
+    ['foreign codex below an unreadable helper after paste', ['Feedback']],
+    ['replaced codex below an unreadable helper', []],
+    ['buffered paste with foreign codex below an unreadable helper', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -641,6 +648,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 21 && scenario.includes('codex below')) {
+            if (scenario.startsWith('unmarked')) return [];
+            if (
+              scenario.includes('foreign') &&
+              (!scenario.endsWith('after paste') || host.written.length)
+            )
+              return ['SESSIONHUB_TERMINAL=b'];
+          }
           if (pid === 11 && scenario.startsWith('reused Bash')) return ['SESSIONHUB_TERMINAL=b'];
           if (pid === 21 && scenario.startsWith('stale launcher'))
             return scenario.endsWith('elsewhere') ? ['SESSIONHUB_TERMINAL=b'] : [];
@@ -706,6 +721,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const membership = (pid: number) => {
+          if (pid === 21 && scenario.startsWith('replaced codex'))
+            return !environment.mock.calls.some(([id]) => id === pid);
           if (pid === 21 && scenario.startsWith('unverified agy ID')) return false;
           if (pid === 21 && scenario.startsWith('orphan')) {
             if (scenario.includes('unknown membership')) return null;
@@ -771,12 +788,23 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           if (scenario.includes('codex below')) {
             const git = { ...row(22, 20, 'git'), started: undefined };
             const helpers = scenario.includes('two')
-              ? [git, { ...row(23, 22, 'rg'), started: undefined }]
+              ? [
+                  git,
+                  {
+                    ...row(23, 22, 'rg'),
+                    started: scenario.includes('two unreadable') ? undefined : '21',
+                  },
+                ]
               : [git];
-            const started = scenario.startsWith('older') ? '19' : '20';
+            const started = scenario.startsWith('older')
+              ? '19'
+              : scenario.startsWith('same-age')
+                ? '20'
+                : '21';
             return [
               ...shells,
               node,
+              ...(scenario.startsWith('buffered') ? [row(24, 11, 'node')] : []),
               ...helpers,
               { ...row(21, helpers.at(-1)!.pid, 'codex'), started },
             ];
@@ -961,7 +989,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
           return;
         }
-        if (scenario === 'buffered paste with an unreadable foreground member') {
+        if (scenario.startsWith('buffered paste')) {
           sessionService.ownerTypes('term-A', 'Feedback\r');
           await sessionService['waitForGeminiScans']('A');
           expect(host.written).toEqual([]);
