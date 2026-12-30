@@ -470,7 +470,8 @@ From the ProjectGit board:
 The Phases column beside the terminal shows the session's own phases, as it does for a session outside a project. Above them, a track shows where the session is in the project (owner, 2026-12-24: this replaces the switch between the project plan and the session):
 
 - The track has one stop for each step of the plan, in the order of the project page, with a gap where a phase of the project starts. The steps of this session show their number in the whole plan. The other steps are dots.
-- The line below the track names the step that the session is at, with its state. When the pointer or the focus is on another stop, the line names that step and the session that does it.
+- The line below the track names the step that the session is at, with its state. When the pointer or the focus is on another stop, the line names that step.
+- A second line says who does the named step. For another session, it shows the word "Session", the state dot of the sidebar and the title of the session. Else it says "This session" or "No session" (owner, 2026-12-30: a bare title did not look like a session).
 - A click on a step of this session dims the phases that work on other steps. A second click ends this.
 - When the session does more than one step, each phase shows the number of the step that it works on.
 - The name of the project opens the project page.

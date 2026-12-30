@@ -34,12 +34,9 @@ function PhasesInProject({
 }: SessionPhasesProps & { projectId: string }) {
   const [lit, setLit] = useState<string | null>(null);
   const project = useProject(projectId);
-  const sessions = useSessions().data;
+  const list = useSessions().data;
   const view = project.data;
-  const sessionTitles = useMemo(
-    () => new Map((sessions ?? []).map((item) => [item.id, item.title])),
-    [sessions],
-  );
+  const sessions = useMemo(() => new Map((list ?? []).map((item) => [item.id, item])), [list]);
   const stops = view ? trackStops(view, session.id) : [];
   const mine = new Map(stops.filter((stop) => stop.mine).map((stop) => [stop.step.id, stop]));
   // The session can lose the lit step while the panel is open. It must not light up again later.
@@ -56,7 +53,7 @@ function PhasesInProject({
           stops={stops}
           lit={lit}
           onLight={setLit}
-          sessionTitles={sessionTitles}
+          sessions={sessions}
           onOpenProject={onOpenProject}
         />
       ) : project.error ? (

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { userEvent, within } from 'storybook/test';
 import type {
   DesignPhase,
   Phase,
@@ -281,6 +282,17 @@ const story = (view: ProjectView, phases: Phase[]): Story => ({
 
 /** All the work of the session is for one step of a project with 30 steps. */
 export const OneStep = story(project(longSteps, longPhases), oneStep);
+
+/** The pointer is on a step of another session. The other dots work too. */
+export const StepOfAnotherSession: Story = {
+  ...OneStep,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.hover(
+      await canvas.findByRole('img', { name: /Session Build the setup screens/ }),
+    );
+  },
+};
 
 /** The session does three steps, and one phase works on none. */
 export const SeveralSteps = story(
