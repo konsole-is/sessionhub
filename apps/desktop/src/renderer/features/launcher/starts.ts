@@ -77,7 +77,7 @@ function retryFor(failure: unknown, params: Params): Retry | null {
   if (restart)
     return { label: restart.label, params: { ...params, restartServer: restart.restartServer } };
   // The owner agreed to interrupt the conversations of that moment, not of a later retry.
-  if (code === 'gemini_server_failed')
+  if (code === 'gemini_server_failed' || code === 'launch_failed')
     return {
       label: 'Retry',
       params: params.restartServer ? { ...params, restartServer: 'idle' } : params,

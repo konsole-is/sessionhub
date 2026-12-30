@@ -798,15 +798,15 @@ describe('Overview', () => {
       let current: OverviewData = withLists();
       installBridge({ 'overview.get': () => current });
       const { client } = show();
-      await userEvent.setup().click(await screen.findByRole('tab', { name: 'Activity' }));
-      const filter = screen.getByRole('button', { name: 'My messages' });
-      filter.focus();
+      const worktrees = await screen.findByRole('tab', { name: 'Worktrees' });
+      await userEvent.setup().click(worktrees);
       current = { ...withLists(), artifactRequest };
       await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
       expect(
         await screen.findByRole('img', { name: 'The agent asks you to look' }),
       ).toBeInTheDocument();
-      expect(filter).toHaveFocus();
+      expect(worktrees).toHaveFocus();
+      expect(worktrees).toHaveAttribute('aria-selected', 'true');
     });
 
     it('does not go back to the artifact of a phase link when a request comes later', async () => {

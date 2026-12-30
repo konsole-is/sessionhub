@@ -4832,6 +4832,42 @@ describe('App phase links', () => {
     expect(await screen.findByText('Please check.')).toBeVisible();
   });
 
+  it('replaces Activity with the artifacts when a request arrives while the owner reads a file', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    let overview = { ...withLinks([{ kind: 'artifact', artifactId: file.id }]), artifacts: [file] };
+    const { client } = setup([session()], {
+      'overview.get': () => overview,
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
+      'files.read': () => ({ content: '# Design notes' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('tab', { name: /Activity/ }));
+    await user.click(await overviewLink('Design'));
+    await screen.findByRole('heading', { name: 'Design notes' });
+    overview = {
+      ...overview,
+      artifactRequest: {
+        id: 1,
+        sessionId: 's1',
+        artifactIds: [file.id],
+        note: 'Please check.',
+        at: 1,
+      },
+    };
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    await user.click(screen.getByRole('button', { name: /Close file/ }));
+    const panel = await screen.findByRole('region', { name: 'Artifacts' });
+    expect(within(panel).getByText('Please check.')).toBeVisible();
+  });
+
   it('restores the filtered issue after visiting Repositories from a phase PR', async () => {
     setup([session()], {
       'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
@@ -5927,6 +5963,38 @@ describe('App: starting a session', () => {
     await act(async () => answer(made));
     await waitFor(() => expect(rows()[0]).toHaveTextContent('Idle'));
     expect(rows()).toHaveLength(1);
+  });
+
+  it('shows one row for a launch that failed after the daemon stored its session', async () => {
+    let failed = false;
+    const { client, request, refresh } = startSetup(async () => {
+      if (failed) return session({ id: 's9', title: 'widgets-api', state: 'idle' });
+      failed = true;
+      throw new RpcError('cannot open a terminal', 'launch_failed');
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    const { startId } = callsOf(request, 'sessions.create')[0]![1] as { startId: string };
+    act(() =>
+      client.setQueryData<Session[]>(keys.sessions, (list = []) => [
+        ...list.map((item) => ({ ...item, title: 'Add more retries' })),
+        { ...session({ id: 's8', title: 'widgets-api', state: 'ended' }), startId },
+        session({ id: 's7', title: 'Older work', state: 'ended' }),
+      ]),
+    );
+    await sidebar.findByText('Add more retries');
+    const user = userEvent.setup();
+    await user.click(sidebar.getByRole('button', { name: /^Ended \d+$/ }));
+    await sidebar.findByText('Older work');
+    const rows = sidebar.getAllByText('widgets-api').map((name) => name.closest('button'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('Could not start');
+    expect(screen.getByRole('alert')).toHaveTextContent('cannot open a terminal');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await refresh();
+    expect(await screen.findByText('Session ready')).toBeVisible();
+    expect(sidebar.queryByText(/Could not start/)).not.toBeInTheDocument();
   });
 
   it('keeps focus on a pending launch when a second session opens', async () => {

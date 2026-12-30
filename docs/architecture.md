@@ -98,6 +98,8 @@ Hooks ignore Claude artifact links in tool inputs and outputs. To add a Claude a
 
 To track an existing issue or pull request, the agent calls `add_artifact` with its full URL, title and kind (`issue` or `pr`). In regular sessions these items appear in the Repositories side panel and the Git tab. The Git tab also shows issues a tracked pull request mentions or closes.
 
+While the side panel shows Activity, a request of `show_artifacts` that one tab can show opens that tab, unless a question or a permission prompt waits too. Activity lists the request only beside such a prompt, or when its items are in both Artifacts and Repositories.
+
 ### Starting another session
 
 Choose the session that needs the result. For your own task use `spawn_session`. For another part of your parent's task, start no session. Tell your parent about the work, and the parent decides if it starts another child. If the parent ended or is archived, `read_status` shows no parent. A message also fails when the agent of a listed parent does not run. In both cases, tell the owner in your own session instead.
@@ -204,7 +206,7 @@ At the end of a turn, the daemon can ask the agent of a session that sessionhub 
 
 ## Session worktrees
 
-`SessionService.create` resolves the repository of the start folder. In a main checkout whose setting is on (`resolveWorktreeSettings` in `packages/protocol/src/worktree-settings.ts`), it calls `createSessionWorktree` in `packages/daemon/src/worktrees/session-worktree.ts` before it stores the session, unless the caller set `inMainCheckout`. The desktop launcher sets it on Shift+Enter, and neither spawn tool does. In a linked worktree, the session starts in place, and `warnIfWorktreeInUse` makes the call fail with `worktree_in_use` when a live session works there.
+`SessionService.create` resolves the repository of the start folder. In a main checkout whose setting is on (`resolveWorktreeSettings` in `packages/protocol/src/worktree-settings.ts`), it calls `createSessionWorktree` in `packages/daemon/src/worktrees/session-worktree.ts` before it stores the session, unless the caller set `inMainCheckout`. The desktop launcher sets it on Shift+Enter, and neither spawn tool does. In a linked worktree, the session starts in place, and `warnIfWorktreeInUse` makes the call fail with `worktree_in_use` when a live session works there. When the terminal of a stored session fails to open, the call fails, with `launch_failed` if the error has no code of its own. The daemon then archives the session, unless an agent started it: the app shows that failure on the start itself, with a retry.
 
 If worktree creation fails, the daemon attempts cleanup and returns `worktree_failed`. Once Git creates a `session/<id>` branch, rollback keeps the branch and its reflog, including on restart or when a sibling is cancelled before launch. Git can check the commit at deletion, but another process can check out the branch or replace it at the same commit after the daemon checks ownership. The owner can inspect the branch and remove it manually.
 

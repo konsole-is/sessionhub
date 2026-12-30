@@ -19,7 +19,7 @@ import { useAction } from '../../api/useAction.ts';
 import { useReopen } from '../../api/useReopen.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button, IconButton } from '../../components/Button.tsx';
-import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
+import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
@@ -237,6 +237,7 @@ export interface SideActions {
  * of the shells and the side that the owner chose, so they stay when the session view
  * closes. onPlacement and onSide get each new one. A new prompt can select Activity in Terminal.
  * A lone end-of-turn question cannot select Activity while Artifacts shows a review marked as current.
+ * When a request for artifacts is all that is left to look at, Activity gives way to their tab.
  */
 export function TerminalView({
   session,
@@ -378,6 +379,14 @@ export function TerminalView({
   const firstRequested = artifactRequest?.artifactIds[0];
   const requestedSide =
     firstRequested !== undefined && gitIds.has(firstRequested) ? 'repositories' : 'artifacts';
+  const requestedIds = artifactRequest?.artifactIds ?? [];
+  // One tab can show the whole request, and no prompt waits beside it.
+  const onlyArtifacts =
+    requestedIds.length > 0 &&
+    requests.length === 0 &&
+    !prompts?.size &&
+    (requestedIds.every((id) => gitIds.has(id)) ||
+      requestedIds.every((id) => artifacts.some((a) => a.id === id)));
   const sides = sidesOf({
     repositories: gitArtifacts.length > 0 || Boolean(!session.review && gitItems?.length),
     phases: hasPhases,
@@ -499,6 +508,22 @@ export function TerminalView({
   }, [listed, shells, choose, minimized, reading, visible, sideShown, shown, zones]);
 
   const layout = useRef<HTMLDivElement>(null);
+  // React sends no blur for a control that it removes, so this stays true when an answered
+  // prompt takes its focused button away. It also stays true while a dialog borrows the focus.
+  const sideBodyFocused = useRef(false);
+  const [focusAfterDialogs, setFocusAfterDialogs] = useState(false);
+  useEffect(() => {
+    if (!focusAfterDialogs || minimized || !visible) return;
+    return afterDialogs(() => {
+      setFocusAfterDialogs(false);
+      if (
+        firstRequested !== undefined &&
+        sideShown === requestedSide &&
+        document.activeElement === document.body
+      )
+        setArtifactFocus({ id: firstRequested, nonce: Date.now() });
+    });
+  }, [focusAfterDialogs, minimized, visible, firstRequested, requestedSide, sideShown]);
   useEffect(() => {
     const target = pendingFocus.current;
     pendingFocus.current = null;
@@ -523,6 +548,15 @@ export function TerminalView({
       });
     const removed = prompts && previous && [...previous.keys()].some((id) => !prompts.has(id));
     if (!artifact && !added && !removed) return;
+    if (sideShown === 'activity' && onlyArtifacts) {
+      const focused = document.activeElement;
+      if (
+        zones?.zoneOf(focused)?.kind === 'sideBody' ||
+        (sideBodyFocused.current && (focused === document.body || dialogOrInboxOpen()))
+      )
+        setFocusAfterDialogs(true);
+      return choose(requestedSide);
+    }
     const inColumn = layout.current
       ?.querySelector('[data-session-side]')
       ?.contains(document.activeElement);
@@ -543,10 +577,12 @@ export function TerminalView({
     reading,
     marked,
     requestedSide,
+    onlyArtifacts,
     reviewQuestion,
     gitReady,
     prompts,
     overviewPanel,
+    zones,
   ]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
@@ -683,7 +719,17 @@ export function TerminalView({
 
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
   const workspace = (
-    <div ref={layout} className={styles.layout} data-tour="session-terminal">
+    <div
+      ref={layout}
+      className={styles.layout}
+      data-tour="session-terminal"
+      onFocus={(event) => {
+        sideBodyFocused.current = zones?.zoneOf(event.target)?.kind === 'sideBody';
+      }}
+      onBlur={() => {
+        if (!dialogOrInboxOpen()) sideBodyFocused.current = false;
+      }}
+    >
       <div className={styles.main} style={mainWidth}>
         <div ref={tabBarSlot} />
         <section hidden={!!overviewPanel} className={styles.column} aria-label="Agent terminal">
@@ -821,7 +867,10 @@ export function TerminalView({
             key="panel"
             hasQuestions={requests.length > 0}
             agentRequest={
-              !overviewPanel && overview.data && (requests.length > 0 || artifactRequest) ? (
+              !overviewPanel &&
+              overview.data &&
+              !onlyArtifacts &&
+              (requests.length > 0 || artifactRequest) ? (
                 <AgentRequest
                   overview={overview.data}
                   requests={requests}

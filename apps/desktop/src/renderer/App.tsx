@@ -140,9 +140,10 @@ export function App({
   );
   const grouped = useMemo(() => {
     const running = shownStarts.filter((start) => start.error === null);
-    // The daemon can list a session before it answers the request. Its start row stands for it.
+    // The daemon can list a session before it answers the request. Its start row stands for it, also
+    // when the request failed and the list is from before that.
     const groups = groupSessions(
-      sessions.filter(({ startId }) => !startId || !running.some(({ key }) => key === startId)),
+      sessions.filter(({ startId }) => !startId || !shownStarts.some(({ key }) => key === startId)),
       projects,
     );
     const pending = running.filter((start) => start.review);

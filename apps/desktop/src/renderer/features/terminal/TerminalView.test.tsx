@@ -1950,6 +1950,149 @@ describe('TerminalView side column', () => {
       expect(screen.queryByRole('img', agentAsks)).toBeNull();
     });
 
+    const permission = session({
+      state: 'needs_you',
+      attentionKind: 'permission',
+      attention: 'Allow running tests?',
+      updatedAt: 1200,
+    });
+    const combined = 'Review requested';
+
+    it('leaves Activity for the artifacts, also when Activity has the focus', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(screen.getByRole('button', { name: 'My messages' }));
+      arrives(client, asks(1));
+      expect(await screen.findByText('Read option 2.')).toBeVisible();
+      expect(await sideTab(/^Artifacts 1$/)).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('link', { name: plan.title })).toHaveFocus();
+    });
+
+    it('returns to the artifacts when the prompt that opened Activity is gone', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await phasesRegion();
+      const agent = visibleTextarea(agentRegion());
+      act(() => agent.focus());
+      arrives(client, asks(1));
+      await screen.findByText('Read option 2.');
+      arrives(client, asks(1), permission);
+      expect(await screen.findByText('Allow running tests?')).toBeVisible();
+      expect(screen.getByText(combined)).toBeVisible();
+      arrives(client, asks(1));
+      await waitFor(async () =>
+        expect(await sideTab(/^Artifacts 1$/)).toHaveAttribute('aria-selected', 'true'),
+      );
+      expect(agent).toHaveFocus();
+    });
+
+    it('moves the focus to the artifact when the focused answer button goes away', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await phasesRegion();
+      arrives(client, asks(1), permission);
+      await userEvent.click(await sideTab(/Activity/));
+      act(() => screen.getByRole('button', { name: 'Allow once' }).focus());
+      arrives(client, asks(1));
+      await waitFor(() => expect(screen.getByRole('link', { name: plan.title })).toHaveFocus());
+    });
+
+    it('moves the focus to the artifact only after an open dialog closes', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(screen.getByRole('button', { name: 'My messages' }));
+      const dialog = render(
+        <Dialog label="New session" onClose={vi.fn()}>
+          <input aria-label="Folder" />
+        </Dialog>,
+      );
+      arrives(client, asks(1));
+      expect(await screen.findByText('Read option 2.')).toBeVisible();
+      expect(screen.getByLabelText('Folder')).toHaveFocus();
+      dialog.unmount();
+      await waitFor(() => expect(screen.getByRole('link', { name: plan.title })).toHaveFocus());
+    });
+
+    it('moves the focus to the newest request after a dialog closes', async () => {
+      const notes = artifact({ id: 10, title: 'Retry notes' });
+      const { client } = setupArtifacts(twoPhases, [], [plan, notes]);
+      const requests = (id: number, artifactId: number, note: string) =>
+        act(() =>
+          client.setQueryData(keys.overview('s1'), {
+            ...withPhases(twoPhases, [plan, notes])['overview.get'](),
+            artifactRequest: { ...asks(id), artifactIds: [artifactId], note },
+          }),
+        );
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(screen.getByRole('button', { name: 'My messages' }));
+      const dialog = render(
+        <Dialog label="New session" onClose={vi.fn()}>
+          <input aria-label="Folder" />
+        </Dialog>,
+      );
+      requests(1, plan.id, 'Read the plan.');
+      await screen.findByText('Read the plan.');
+      requests(2, notes.id, 'Read the notes.');
+      await screen.findByText('Read the notes.');
+      dialog.unmount();
+      await waitFor(() => expect(screen.getByRole('link', { name: notes.title })).toHaveFocus());
+    });
+
+    it('moves the focus to a requested issue that the filter hid', async () => {
+      const pull = artifact({
+        id: 9,
+        kind: 'pr',
+        title: 'Retry imports',
+        url: 'https://github.com/acme/widgets/pull/9',
+      });
+      const both = [pull, mixed[1]!];
+      const { client } = setupArtifacts(twoPhases, [], both);
+      await userEvent.click(await sideTab(/Activity/));
+      await userEvent.click(screen.getByRole('button', { name: 'My messages' }));
+      act(() =>
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases, both)['overview.get'](),
+          artifactRequest: { ...asks(1), artifactIds: [8] },
+        }),
+      );
+      await waitFor(() => expect(screen.getByRole('link', { name: /Issue #8/ })).toHaveFocus());
+    });
+
+    it('does not repeat a request for only artifacts in Activity', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await phasesRegion();
+      arrives(client, asks(1));
+      await screen.findByText('Read option 2.');
+      const activity = await sideTab(/^Activity$/);
+      await userEvent.click(activity);
+      expect(activity).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByText(combined)).toBeNull();
+      expect(within(await sideTab(/Artifacts/)).getByRole('img', agentAsks)).toBeVisible();
+    });
+
+    it('keeps a question and a new request together in Activity while the owner works there', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await phasesRegion();
+      arrives(client, null, reviewQuestion);
+      await userEvent.click(await screen.findByRole('button', { name: 'My messages' }));
+      arrives(client, asks(1), reviewQuestion);
+      expect(await screen.findByText(combined)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
+    });
+
+    it('lists a request for files and issues together in Activity', async () => {
+      const { client } = setupArtifacts(twoPhases, [], mixed);
+      await phasesRegion();
+      act(() =>
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases, mixed)['overview.get'](),
+          artifactRequest: { ...asks(1), artifactIds: [7, 8] },
+        }),
+      );
+      await screen.findByText('Read option 2.');
+      await userEvent.click(await sideTab(/Activity/));
+      expect(screen.getByText(combined)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Fix import' })).toBeVisible();
+    });
+
     it('stays at the artifacts when the request ends', async () => {
       const { client } = setupArtifacts(twoPhases);
       await sideTab(/^Phases$/);
