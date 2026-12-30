@@ -69,6 +69,11 @@ export interface SessionRecord extends Session {
   independentOrigin?: string;
   ancestors: number[];
   titleBy: TitleBy;
+  /**
+   * True once the agent replaced its first title, or once sessionhub asked if the title still
+   * names the work. sessionhub does not ask after that.
+   */
+  titleSettled: boolean;
   /** The worktree that sessionhub created for the session when it started, if it did. */
   createdWorktree: CreatedWorktree | null;
 }
@@ -502,6 +507,7 @@ function toSession(row: Row): SessionRecord {
     workspaces: json<string[]>(row.workspaces, []),
     ancestors: json<number[]>(row.ancestors, []),
     titleBy: row.title_by as TitleBy,
+    titleSettled: row.title_settled === 1,
     createdWorktree: json<CreatedWorktree | null>(row.created_worktree, null),
     review:
       typeof row.review_slug === 'string'
@@ -552,6 +558,7 @@ const sessionColumns: Record<keyof StoredSession, string> = {
   workspaces: 'workspaces',
   ancestors: 'ancestors',
   titleBy: 'title_by',
+  titleSettled: 'title_settled',
   createdWorktree: 'created_worktree',
   createdAt: 'created_at',
   updatedAt: 'updated_at',

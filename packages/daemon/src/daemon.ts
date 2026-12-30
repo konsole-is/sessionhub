@@ -610,6 +610,7 @@ export class Daemon {
             preview === null
               ? 'The agent needs permission.'
               : preview || 'Check the session terminal.',
+          prompt: true,
         });
       }
     }

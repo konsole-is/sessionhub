@@ -589,6 +589,13 @@ export const toolSchemas = {
       .boolean()
       .default(false)
       .describe('True only when the author wrote that the work is ready for another look.'),
+    owner_answered: z
+      .array(z.string().max(200))
+      .max(100)
+      .default([])
+      .describe(
+        'The ids of the concerns, and of the comments on the whole pull request, that the owner answered in the chat. They then no longer show as new.',
+      ),
   }),
   update_review_comment: z.object({
     comment_id: z
@@ -780,7 +787,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   propose_review_comments:
     'Only in a review session: propose review comments on lines of the pull request, and the overall comment and verdict of the review. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
   assess_review:
-    'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, list the points of each comment that the message tells you to read, and say what the owner must do. It posts nothing on the code host.',
+    'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, list the points of each comment that the message tells you to read, and say what the owner must do. Call it again with the number of the last message when the owner answers in the chat what a concern or the pull request waited for. It posts nothing on the code host.',
   write_update:
     'Only in a review session, after the owner asked for an update for the author: say for each concern that waits for the author what is still missing. sessionhub makes one comment of it, which the owner edits and posts. It posts nothing on the code host.',
   update_review_comment:
@@ -794,7 +801,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   send_to_session: `Send a message to your parent session or to one of your direct child sessions. sessionhub hands it to the agent of that session, which starts a turn for it. ${CHILD_REPORT_RULE} read_status lists your parent and children with their ids.`,
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
   name_session:
-    'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
+    'Give the session a short title that names its task, once you know what the session is about. Call it again when you know what you will build or deliver and the title no longer names that work. The title stays when the owner named the session.',
   read_theme:
     'Read how sessionhub looks now, the saved and built-in themes that you can start from, and every color and style that you can change in each section of the app, with what it accepts.',
   propose_theme:
@@ -810,11 +817,11 @@ export const serverInstructions = [
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
   `- For [sessionhub comment N ...], N is the comment id. ${PRIVATE_COMMENT_RULE} For a positive id, handle the review comment and answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead. Do not repeat it with end_turn. If the owner answers in the terminal, match the answer to pending_questions in read_status and call resolve_owner_question only for the question they settled.`,
   `- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session. ${CHILD_REPORT_RULE} ${SESSION_MESSAGE_RULE}`,
-  '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them. Change a comment that the owner discusses with you with update_review_comment, only after they agree on the text. When a message says that the pull request changed after the review, answer it with assess_review first.',
+  '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them. Change a comment that the owner discusses with you with update_review_comment, only after they agree on the text. When a message says that the pull request changed after the review, answer it with assess_review first. When the owner answers in the chat what a concern waited for, call assess_review again.',
   '- Call add_artifact for each pull request or issue you create. To track an existing one, use the same tool with kind "pr" or "issue", its title and full URL. Skip links you only read for context. Also register each document you write for the owner and each missing preview URL or file you invite them to try, inspect, compare or review.',
   '- Registration and links in chat or phase details do not request review. For review now, including previews or a plan to approve, call show_artifacts once before ending the turn with the whole set, starting point first, and a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait.',
   `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
-  '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
+  '- When you know what the session is about, call name_session with a short title for its task. When you know what you will build or deliver, such as after an investigation or an approved plan, look at the title again, and call name_session if it no longer names the work. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
   `- End every turn with end_turn. ${END_TURN_CHOICES}`,
 ].join('\n');

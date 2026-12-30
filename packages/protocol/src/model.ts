@@ -704,6 +704,8 @@ export interface PullRequestDetail {
   viewerReviewRequest?: { by: string | null; at: number } | null;
   /** When a draft last became ready for review, or null for never. Missing in older stored data. */
   readyAt?: number | null;
+  /** When it merged or closed, or null while it is open. Missing in older stored data. */
+  closedAt?: number | null;
   threads: HostReviewThread[];
   /** The issues that it closes, then those that its description mentions. */
   issues: HostItemLink[];
@@ -774,6 +776,10 @@ export interface SessionAlert {
   };
   /** The tab of the session that shows what the alert is about, when it is not the overview. */
   tab?: 'reviews' | 'changes';
+  /** The agent asks for something. The alert is over once the session no longer needs the owner. */
+  prompt?: true;
+  /** What the owner must do about the pull request. The alert is over once that changes. */
+  advice?: ReviewAdvice['outcome'];
   title: string;
   body: string;
 }
@@ -1568,6 +1574,8 @@ export interface ReviewHostData {
   reviewRequest?: { by: string | null; at: number } | null;
   /** When a draft last became ready for review, or null for never. */
   readyAt?: number | null;
+  /** When it merged or closed, as `PullRequestDetail.closedAt`. */
+  closedAt?: number | null;
   /** True while an approval of an earlier commit does not count, because of the last push. */
   headNeedsApproval?: boolean;
 }

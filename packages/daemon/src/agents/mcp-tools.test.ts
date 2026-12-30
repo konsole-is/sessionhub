@@ -45,6 +45,7 @@ import {
   SESSION_MESSAGE_RULE,
   SKILL_MARKDOWN,
 } from './skill.ts';
+import type { SessionRecord } from '../store/store.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
@@ -330,6 +331,92 @@ describe('McpTools.call', () => {
     expect(store.getSession('a')).toMatchObject({ title: 'My restore work', titleBy: 'owner' });
   });
 
+  describe('the question if the title still names the work', () => {
+    const question = 'If that no longer names the work, call name_session.';
+    const pullRequest = (number: number) => ({
+      kind: 'pr',
+      title: 'Restores',
+      url: `https://github.com/acme/widgets/pull/${number}`,
+    });
+
+    function named(patch: Partial<SessionRecord> = {}) {
+      const env = setup();
+      const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-title-')));
+      execFileSync('git', ['init', '-q', cwd]);
+      env.store.insertSession(
+        sessionRecord({ id: 'a', cwd, title: 'Check "slow" restores', titleBy: 'agent', ...patch }),
+      );
+      const explain = () =>
+        env.tools.call(caller, 'explain_changes', {
+          changes: [{ title: 'T', summary: 'S', files: [{ path: 'a.ts' }] }],
+        });
+      const addPullRequest = (number: number) =>
+        env.tools.call(caller, 'add_artifact', pullRequest(number));
+      return { ...env, explain, addPullRequest };
+    }
+
+    it('comes with the first explained changes, and only once', async () => {
+      const { explain, addPullRequest } = named();
+      expect(await explain()).toBe(
+        `Recorded 1 changes covering 1 files.\nThis session is still named "Check slow restores". ${question}`,
+      );
+      expect(await explain()).toBe('Recorded 1 changes covering 1 files.');
+      expect(await addPullRequest(1)).toBe('Artifact added.');
+    });
+
+    it('comes with the first pull request, also when it was already listed', async () => {
+      const { store, addPullRequest } = named();
+      store.addArtifact('a', { ...pullRequest(1), kind: 'pr' });
+      expect(await addPullRequest(1)).toContain(question);
+      expect(await addPullRequest(2)).toBe('Artifact added.');
+    });
+
+    it('does not come with other artifacts', async () => {
+      const { tools, explain } = named();
+      const issue = { ...pullRequest(1), kind: 'issue' };
+      expect(await tools.call(caller, 'add_artifact', issue)).toBe('Artifact added.');
+      expect(await explain()).toContain(question);
+    });
+
+    it('comes for a session that still has the name of its folder', async () => {
+      const { explain } = named({ title: 'widgets', titleBy: 'folder' });
+      expect(await explain()).toContain(`still named "widgets". ${question}`);
+    });
+
+    it('does not come after the agent replaced its first title', async () => {
+      const { tools, explain } = named({ title: 'widgets', titleBy: 'folder' });
+      await tools.call(caller, 'name_session', { title: 'Check restores' });
+      await tools.call(caller, 'name_session', { title: 'Retry failed restores' });
+      expect(await explain()).not.toContain(question);
+    });
+
+    it('comes when the agent only repeated its first title', async () => {
+      const { tools, explain } = named({ title: 'Check restores' });
+      await tools.call(caller, 'name_session', { title: 'Check restores' });
+      expect(await explain()).toContain(question);
+    });
+
+    it('lets the agent change the title after the question', async () => {
+      const { store, tools, explain } = named();
+      await explain();
+      await tools.call(caller, 'name_session', { title: 'Retry failed restores' });
+      expect(store.getSession('a')!.title).toBe('Retry failed restores');
+      expect(await explain()).not.toContain(question);
+    });
+
+    it('does not come for a title that the owner chose', async () => {
+      const { explain, addPullRequest } = named({ titleBy: 'owner' });
+      expect(await explain()).not.toContain(question);
+      expect(await addPullRequest(1)).not.toContain(question);
+    });
+
+    it('does not come in a review session', async () => {
+      const { store, addPullRequest } = named();
+      store.insertReview(reviewRecord({ sessionId: 'a' }));
+      expect(await addPullRequest(1)).not.toContain(question);
+    });
+  });
+
   it('refuses an empty title or one with control characters', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', title: 'widgets', titleBy: 'folder' }));
@@ -342,7 +429,7 @@ describe('McpTools.call', () => {
 
   it('lists an artifact once, however often the agent adds it', async () => {
     const { store, tools } = setup();
-    store.insertSession(sessionRecord({ id: 'a' }));
+    store.insertSession(sessionRecord({ id: 'a', titleBy: 'owner' }));
     const args = { kind: 'pr', title: 'app #7', url: 'https://github.com/acme/app/pull/7' };
     expect(await tools.call(caller, 'add_artifact', args)).toBe('Artifact added.');
     expect(await tools.call(caller, 'add_artifact', args)).toBe('The artifact was already listed.');
@@ -994,6 +1081,15 @@ it('explains private replies even to agents without the installed skill', () => 
     );
     expect(instructions).not.toMatch(/do not change code, push/i);
   }
+});
+
+it('tells the agent to look at the title again once the work is clear', () => {
+  for (const guidance of [serverInstructions, SKILL_MARKDOWN]) {
+    expect(guidance).toContain('name_session');
+    expect(guidance.replace(/\s+/g, ' ')).toMatch(/look at the title again/i);
+    expect(guidance).not.toContain('name_session once');
+  }
+  expect(toolDescriptions.name_session).toContain('Call it again');
 });
 
 describe('guidance on session worktrees', () => {
@@ -2746,6 +2842,7 @@ describe('assess_review', () => {
       ...input,
       author_asks: false,
       author_done: false,
+      owner_answered: [],
       concerns: [{ ...found, author_asks: false, answers: [], commits: [] }],
       comments: [
         {

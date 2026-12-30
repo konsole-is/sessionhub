@@ -14,7 +14,7 @@ import type { Theme, ThemeSettings } from '@sessionhub/protocol/themes';
 
 export type NoticeSource =
   | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry' | 'entries'>)
-  | ({ kind: 'session' } & Pick<SessionAlert, 'sessionId' | 'tab'>)
+  | ({ kind: 'session' } & Pick<SessionAlert, 'sessionId' | 'tab' | 'prompt' | 'advice'>)
   | ({ kind: 'project' } & Pick<ProjectAlert, 'projectId' | 'item'>)
   | ({ kind: 'review'; sessionId: string } & Required<SessionAlert>['review']);
 

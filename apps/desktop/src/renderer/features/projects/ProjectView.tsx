@@ -38,7 +38,8 @@ import { PendingChanges, PlanChangeAnswers } from './PendingChanges.tsx';
 import { type ProjectPlace, type ProjectTarget } from './place.ts';
 import { usePlanChange } from './planChange.ts';
 import { MoreMenu } from '../session/MoreMenu.tsx';
-import { ProjectPlan } from './ProjectPlan.tsx';
+import type { Starts } from '../launcher/starts.ts';
+import { StartablePlan } from './PlanStart.tsx';
 import { pageZone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { focusFirstPart, useParts } from '../../keys/useParts.ts';
@@ -61,6 +62,8 @@ interface ProjectViewProps {
   onDeleteProject?: (project: Project) => void;
   onOpenSession: (sessionId: string) => void;
   onOpenGitItem?: (sessionId: string, url: string) => void;
+  /** Starts sessions from the plan. The page stays open while they start. */
+  starts?: Starts;
   /** The clicked alert whose item the page opens once it has loaded. */
   target?: ProjectTarget | null;
   /** Called when the owner goes elsewhere on the page before it opened `target`. */
@@ -106,6 +109,7 @@ export function ProjectView({
   onOpenSession,
   onOpenGitItem,
   onDeleteProject,
+  starts,
   target = null,
   onDropTarget,
   onShow,
@@ -419,11 +423,10 @@ export function ProjectView({
                         <Summary projectId={projectId} text={project.summary} reserve={planRef} />
                       </section>
                       <section ref={planRef} className={ui.plan} aria-label="Plan" data-part>
-                        <h2 className={overview.heading}>Plan</h2>
-                        <ProjectPlan
+                        <StartablePlan
+                          view={view}
+                          starts={starts}
                           git={git.links}
-                          steps={steps}
-                          phases={design.phases}
                           phaseChoices={[phaseChoices, setPhaseChoices]}
                           renderEmptyPhase={(phase) => (
                             <StepReferences

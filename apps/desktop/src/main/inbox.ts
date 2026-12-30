@@ -6,6 +6,7 @@ import type {
   ProjectAlertItem,
   ResultOf,
   ReviewEntry,
+  Session,
 } from '@sessionhub/protocol';
 import type { Notice, NoticeSource } from '../shared/bridge.ts';
 import type { Alert } from './alerts.ts';
@@ -13,7 +14,7 @@ import type { Alert } from './alerts.ts';
 export function noticeSource(alert: Alert): NoticeSource {
   if ('projectId' in alert)
     return { kind: 'project', projectId: alert.projectId, item: alert.item };
-  const { sessionId } = alert;
+  const { sessionId, tab, prompt, advice } = alert;
   if (alert.review) return { kind: 'review', sessionId, ...alert.review };
   return 'entry' in alert
     ? {
@@ -23,7 +24,13 @@ export function noticeSource(alert: Alert): NoticeSource {
         entry: alert.entry,
         ...(alert.entries ? { entries: alert.entries } : {}),
       }
-    : { kind: 'session', sessionId, ...(alert.tab ? { tab: alert.tab } : {}) };
+    : {
+        kind: 'session',
+        sessionId,
+        ...(tab ? { tab } : {}),
+        ...(prompt ? { prompt } : {}),
+        ...(advice ? { advice } : {}),
+      };
 }
 
 export function isCurrentPopup(
@@ -195,14 +202,41 @@ export class Inbox {
   }
 
   /**
+   * Marks the prompts of agents as read once their session no longer needs the owner, such as
+   * after an answer in the terminal.
+   */
+  async syncPrompts(read: () => Promise<Array<Pick<Session, 'id' | 'state'>>>) {
+    const before = new Set(
+      this.items.flatMap(({ id, source, read: isRead }) =>
+        !isRead && source.kind === 'session' && source.prompt ? id : [],
+      ),
+    );
+    if (!before.size) return;
+    const waiting = new Set(
+      (await read()).flatMap(({ id, state }) => (state === 'needs_you' ? id : [])),
+    );
+    const over = this.items.filter(
+      ({ id, source, read: isRead }) =>
+        !isRead && source.kind === 'session' && before.has(id) && !waiting.has(source.sessionId),
+    );
+    if (over.length)
+      this.mark(
+        over.map(({ id }) => id),
+        true,
+      );
+  }
+
+  /**
    * Takes the comments that are no longer new, and the concerns that no longer need the owner,
-   * out of the unread notices of review sessions.
+   * out of the unread notices of review sessions. A notice about other advice than the one of now
+   * becomes read.
    */
   async syncReviews(read: (sessionIds: string[]) => Promise<ResultOf<'reviews.newComments'>>) {
     const before = new Set<string>();
     const sessionIds = new Set<string>();
     for (const { id, source, read: isRead } of this.items) {
-      if (isRead || source.kind !== 'review') continue;
+      if (isRead || !(source.kind === 'review' || (source.kind === 'session' && source.advice)))
+        continue;
       before.add(id);
       sessionIds.add(source.sessionId);
     }
@@ -211,9 +245,14 @@ export class Inbox {
     const waiting = new Map(found.map((each) => [each.sessionId, each]));
     const updated = this.items.map((notice) => {
       const { source } = notice;
-      if (notice.read || !before.has(notice.id) || source.kind !== 'review') return notice;
+      if (notice.read || !before.has(notice.id)) return notice;
+      if (source.kind !== 'session' && source.kind !== 'review') return notice;
       const now = waiting.get(source.sessionId);
       if (!now) return notice;
+      if (source.kind === 'session')
+        return now.advice === undefined || now.advice === source.advice
+          ? notice
+          : { ...notice, read: true };
       const comments = source.comments.filter(({ id }) => now.ids.includes(id));
       const concerns = source.concerns?.filter((id) => now.concerns?.includes(id) ?? true);
       const saw = comments.length < source.comments.length;

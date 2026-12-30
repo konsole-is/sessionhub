@@ -70,10 +70,10 @@ export function memoryStore(): Store {
 }
 
 /** Restores the project tables from the last schema without step declarations. */
-export function toVersion47(db: Database): void {
+export function toVersion48(db: Database): void {
   db.exec(`ALTER TABLE project_steps DROP COLUMN dependencies_declared;
     ALTER TABLE project_steps DROP COLUMN repository;
-    PRAGMA user_version = 47;`);
+    PRAGMA user_version = 48;`);
 }
 
 export function sessionRecord(patch: Partial<SessionRecord> = {}): SessionRecord {
@@ -94,6 +94,7 @@ export function sessionRecord(patch: Partial<SessionRecord> = {}): SessionRecord
     workspaces: [],
     ancestors: [],
     titleBy: 'folder',
+    titleSettled: false,
     createdWorktree: null,
     createdAt: 1,
     updatedAt: 1,

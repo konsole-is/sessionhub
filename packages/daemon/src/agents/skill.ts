@@ -168,7 +168,8 @@ discussion and the \`text_id\` of the message.
 It works only in a review session, after the owner submitted a review. A message says what
 changed on the pull request and lists the concerns of the owner. Answer it with one call: a
 \`decision\` and a \`note\` for each listed concern, and the \`outcome\` for the whole pull
-request. It posts nothing on the code host.
+request. When the owner answers in the chat what a concern waited for, call it again with the
+number of the last message. It posts nothing on the code host.
 
 ## write_update
 
@@ -257,7 +258,12 @@ ${SESSION_MESSAGE_RULE}
 
 Once you know what the session is about, call \`name_session\` with a few words that
 name its task, such as "Retry failed restores". The owner sees the title in the sidebar.
-Call it again only when the task changes. A title that the owner chose stays.
+Look at the title again when you know what you will build or deliver, such as after an
+investigation or an approved plan. If it no longer names that work, call \`name_session\`
+again. For example, "Diagnose the missing Codex prompt" becomes "Restore missing Codex
+prompts" once the cause is known. Do the same when the task changes. sessionhub asks once,
+in the reply to your first \`explain_changes\` or pull request, if the title is still the
+early one. Keep a title that still fits. A title that the owner chose stays.
 
 ## Session worktrees
 

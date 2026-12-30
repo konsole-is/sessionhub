@@ -208,6 +208,13 @@ describe('toSnapshot detail', () => {
     });
   });
 
+  it('reads when the pull request merged or closed, or null while it is open', () => {
+    const closedAt = (at: string | null) =>
+      toSnapshot({ ...(prNode() as PullRequestNode), closedAt: at }, 1).detail.closedAt;
+    expect(closedAt('2026-12-15T09:00:00Z')).toBe(Date.parse('2026-12-15T09:00:00Z'));
+    expect(closedAt(null)).toBeNull();
+  });
+
   it('marks only a comment of a review that is not submitted as pending', () => {
     const node = prNode() as PullRequestNode;
     const [thread] = node.reviewThreads!.nodes;

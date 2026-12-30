@@ -675,6 +675,13 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of a project retries unread notices.
         });
     };
+    const syncPrompts = () => {
+      void inbox
+        .syncPrompts(() => connection.request('sessions.list', {}, 0))
+        .catch(() => {
+          // The next connection or change of a session retries unread notices.
+        });
+    };
     const syncSessions = readLatest(async () =>
       showSessions(await connection.request('sessions.list', {}, 0)),
     );
@@ -713,6 +720,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       }
       if (state === 'connected') {
         syncSessions();
+        syncPrompts();
         syncConfig();
         syncGit();
         syncReviews();
@@ -729,7 +737,10 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
         if (topic === 'git') syncGit();
         if (topic === 'reviews') syncReviews();
         if (topic === 'projects') syncProjects();
-        if (topic === 'sessions') syncSessions();
+        if (topic === 'sessions') {
+          syncSessions();
+          syncPrompts();
+        }
         // A changed configuration arrives as this notice.
         if (topic === 'sessions' && !sessionId) syncConfig();
       }

@@ -559,3 +559,42 @@ test('Shift+Backspace retraces a project step and the original session tab', asy
   await expect(window.getByRole('heading', { name: 'Original' })).toBeVisible();
   await expect(overview).toHaveAttribute('aria-selected', 'true');
 });
+
+test('starts a session on a step from the plan and stays on the project page', async () => {
+  const { client } = daemon;
+  const repo = gitRepo(daemon, 'widgets');
+  const project = await client.request('projects.create', { name: 'Export' });
+  // The project gets the repository from its first session.
+  await startScriptSession(daemon, { cwd: repo, projectId: project.id, title: 'Planner' });
+  await client.request('projects.changePlan', {
+    projectId: project.id,
+    changes: ['Docs', 'Parser'].map((title) => ({
+      kind: 'add' as const,
+      title,
+      after: null,
+      sessionId: null,
+    })),
+  });
+  const read = async () => (await client.request('projects.get', { projectId: project.id })).steps;
+  const [parser, docs] = await read();
+  await client.request('projects.changePlan', {
+    projectId: project.id,
+    changes: [{ kind: 'wait', stepId: docs!.id, on: parser!.id, reason: 'Names the formats' }],
+  });
+  app = await launchApp(daemon);
+  const { window } = app;
+
+  const plan = (await openProject(window, 'Export')).getByRole('region', { name: 'Plan' });
+  await expect(plan).toContainText('After Parser: Names the formats');
+  await expect(plan.getByRole('button', { name: 'Start work on "Docs"' })).toHaveCount(0);
+  await plan.getByRole('button', { name: 'Start next: Parser' }).click();
+
+  // The row of Docs also names Parser, so look for the session only in the row of the step.
+  const row = plan.locator(`[data-step-id="${parser!.id}"]`);
+  await expect(row.getByRole('button', { name: 'Parser', exact: true })).toBeVisible();
+  const [taken, waiting] = await read();
+  const sessions = await client.request('sessions.list', {});
+  expect(sessions.find((session) => session.id === taken!.sessionId)?.title).toBe('Parser');
+  expect(waiting!.sessionId).toBeNull();
+  await expect(plan).toContainText('Nothing is ready to start');
+});

@@ -254,10 +254,16 @@ export function PhaseRow({
   litStep = null,
   open,
   onToggle,
+  aside,
+  action,
 }: {
   compact: boolean;
   phaseKey: string;
   children?: ReactNode;
+  /** A short text before the count of the steps. */
+  aside?: ReactNode;
+  /** A control at the end of the title row, beside the toggle. */
+  action?: ReactNode;
   phase: Phase;
   links: PhaseLinkContext;
   stepTag?: ((stepId: string) => ReactNode) | undefined;
@@ -292,6 +298,37 @@ export function PhaseRow({
       {phase.title} <span className={styles.muted}>· {phaseLabel[phase.state]}</span>
     </>
   );
+  const toggle = (
+    <button
+      type="button"
+      className={styles.phaseToggle}
+      data-phase-control
+      aria-expanded={open}
+      aria-controls={open ? listId : undefined}
+      onClick={onToggle}
+      onKeyDown={(event: KeyboardEvent) => {
+        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key !== (open ? 'ArrowLeft' : 'ArrowRight')) return;
+        event.preventDefault();
+        onToggle();
+      }}
+    >
+      {compact ? (
+        <>
+          {title}
+          {aside && <span className={styles.phaseAside}>{aside}</span>}
+          <span className={styles.fraction} role="img" aria-label={itemCount(items)}>
+            {done}/{items.length}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className={styles.phaseTitle}>{title}</span>{' '}
+          <span className={styles.muted}>· {itemCount(items)}</span>
+        </>
+      )}
+    </button>
+  );
   return (
     <li
       className={styles.phase}
@@ -307,34 +344,14 @@ export function PhaseRow({
           </div>
         ) : (
           <>
-            <button
-              type="button"
-              className={styles.phaseToggle}
-              data-phase-control
-              aria-expanded={open}
-              aria-controls={open ? listId : undefined}
-              onClick={onToggle}
-              onKeyDown={(event: KeyboardEvent) => {
-                if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
-                if (event.key !== (open ? 'ArrowLeft' : 'ArrowRight')) return;
-                event.preventDefault();
-                onToggle();
-              }}
-            >
-              {compact ? (
-                <>
-                  {title}
-                  <span className={styles.fraction} role="img" aria-label={itemCount(items)}>
-                    {done}/{items.length}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className={styles.phaseTitle}>{title}</span>{' '}
-                  <span className={styles.muted}>· {itemCount(items)}</span>
-                </>
-              )}
-            </button>
+            {action === undefined ? (
+              toggle
+            ) : (
+              <div className={styles.phaseHead}>
+                {toggle}
+                <span className={styles.phaseAction}>{action}</span>
+              </div>
+            )}
             {compact && phase.state === 'doing' && (
               <div className={styles.track}>
                 <div style={{ width: (done / items.length) * 100 + '%' }} />

@@ -2,6 +2,7 @@ import type { ConcernGroup, HostReviewThread, ReviewConcern } from '@sessionhub/
 import type { ReviewRecord } from '../store/store.ts';
 import {
   addedIn,
+  approvedAt,
   aroundLastOwn,
   aroundLastOwnIn,
   askedMoreAt,
@@ -15,6 +16,8 @@ import {
   holdsForPoint,
   isAbout,
   isAboutPoint,
+  isApprovedPoint,
+  isApprovedThread,
   isFollowed,
   isKnown,
   isRewritten,
@@ -200,6 +203,8 @@ interface Subject {
   isUnchanged: (found: ConcernAssessment) => boolean;
   /** Whether `found` still says something without another assessment. */
   isAbout: (found: ConcernAssessment) => boolean;
+  /** The owner approved the pull request with it as it is now. */
+  approved: boolean;
   /** Whether the decision `mark` of the owner is still current. */
   holds: (mark: ConcernMark) => boolean;
   /**
@@ -223,6 +228,7 @@ function threadSubject(thread: HostReviewThread, review: ReviewRecord): Subject 
     closed: byViewer && !byAgent,
     own: ownKey(thread, viewer),
     answered: published(thread).at(-1)?.author.login === viewer,
+    approved: isApprovedThread(thread, review),
     isUnchanged: (found) => isSameThread(found, thread, review),
     isAbout: (found) => isAbout(found, thread, review),
     holds: (mark) => holds(mark, thread, viewer),
@@ -245,6 +251,7 @@ function pointSubjects(review: ReviewRecord): Subject[] {
     closed: false,
     own: aroundLastOwnIn(point, review).own,
     answered: false,
+    approved: isApprovedPoint(point, review),
     isUnchanged: (found) => sameState(found, state),
     isAbout: (found) => isAboutPoint(found, point, review),
     holds: (mark) => holdsForPoint(mark, point, review),
@@ -300,7 +307,9 @@ export function ownInConcerns(review: ReviewRecord): Record<string, string> {
 /**
  * The threads that the owner started and the points of their comments, each with whose turn it
  * is, in the order of the host. `agentRuns` says that the agent of the session can assess them.
- * Without it, an answer of someone else in a thread needs the owner at once.
+ * Without it, an answer of someone else in a thread needs the owner at once. An approval of the
+ * owner settles what was open then. Nothing needs the owner after the pull request ended, and
+ * `waiting` then says that the concern is not settled.
  */
 export function concernsOf(
   review: ReviewRecord,
@@ -314,7 +323,8 @@ export function concernsOf(
   const done =
     isReviewDue || saysReady(review, now) || authorDone(review, concernParts(review), now);
   const waits = agentRuns && isFollowed(review) && awaitsAgent(following, now);
-  return subjectsOf(review).map((subject): ReviewConcern => {
+  const approval = approvedAt(review) ?? 0;
+  const groupOf = (subject: Subject): ReviewConcern => {
     const { concern, state, closed, answered, isAbout: about, holds: isCurrent, plain } = subject;
     const mark = concernMarks[concern.id];
     const decided = mark && isCurrent(mark) ? mark : null;
@@ -368,5 +378,13 @@ export function concernsOf(
     if (decided) return { ...concern, group: decided.group };
     const group = plain(mark);
     return { ...concern, group, ...(group === 'settled' ? { settledBy: 'you' } : {}) };
+  };
+  return subjectsOf(review).map((subject) => {
+    const concern = groupOf(subject);
+    if (concern.group === 'settled') return concern;
+    // The owner can open a concern again after the approval.
+    if (subject.approved && (concernMarks[concern.id]?.at ?? 0) < approval)
+      return { ...subject.concern, group: 'settled', settledBy: 'you' };
+    return review.endedAt !== null ? { ...concern, group: 'waiting' } : concern;
   });
 }

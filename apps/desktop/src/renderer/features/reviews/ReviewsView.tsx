@@ -23,7 +23,7 @@ import {
   newInThread,
   otherItemId,
   otherItems,
-  undecided,
+  waitingSuggestions,
   waitingInConcerns,
 } from './review.ts';
 import { useRows } from './rows.ts';
@@ -228,7 +228,7 @@ export function ReviewsView({
                 <button type="button" className={concernStyles.write} onClick={onWrite}>
                   {!started && <Icon name="plus" size={13} />}
                   {started ? 'Continue your review' : 'Write a review'}
-                  <Count {...countOf({ suggestions: undecided(view).length })} />
+                  <Count {...countOf({ suggestions: waitingSuggestions(view) })} />
                 </button>
               )}
             </div>

@@ -22,6 +22,7 @@ import type {
   ProjectView,
   RepositoryRow,
   RequestedReviews,
+  ReviewAdvice,
   RestartStatus,
   ReviewCandidate,
   ReviewComment,
@@ -578,13 +579,21 @@ export interface Methods {
     result: null;
   };
   /**
-   * The ids of the comments that are new to the owner in each review session of `sessionIds`:
-   * none for a session that is gone.
+   * What waits for the owner in each review session of `sessionIds`, such as the ids of the new
+   * comments: nothing for a session that is gone.
    */
   'reviews.newComments': {
     params: { sessionIds: string[] };
-    /** `concerns` holds the ids of the concerns that need the owner. An older daemon leaves it out. */
-    result: Array<{ sessionId: string; ids: string[]; concerns?: string[] }>;
+    /**
+     * `concerns` holds the ids of the concerns that need the owner, and `advice` the outcome of
+     * `ReviewView.advice`. An older daemon leaves them out.
+     */
+    result: Array<{
+      sessionId: string;
+      ids: string[];
+      concerns?: string[];
+      advice?: ReviewAdvice['outcome'] | null;
+    }>;
   };
   /** Records that the owner saw the new comments `ids`, which `ReviewView.newComments` names. */
   'reviews.markSeen': { params: { sessionId: string; ids: string[] }; result: null };
