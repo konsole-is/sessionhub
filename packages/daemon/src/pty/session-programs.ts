@@ -149,22 +149,25 @@ export class ProcessFamily {
     return marker === other;
   }
 
-  /** Links detached clients to their terminal. Retry before input if a wrapper may have exited. */
+  /** Links detached clients to their terminal. Retry before input for uncertain clients or wrappers. */
   windowsTerminalRows(
     rows: ProcessRow[],
     launcher: number,
     interactive: number,
     failedRechecks: Set<number>,
+    incomplete: Map<number, ProcessRow>,
   ) {
     const job = this.job;
     if (!job) return rows;
     const shell = rows.find((row) => row.pid === interactive);
     if (!shell?.started || !job.includes(interactive, shell.started)) return rows;
     const marker = terminalMarker(interactive);
-    if (!marker) return rows;
     const byPid = new Map(rows.map((row) => [row.pid, row]));
     const children = Map.groupBy(rows, (row) => row.ppid);
+    const isClient = (row: ProcessRow) => /^(claude|codex)$/i.test(row.name ?? '');
     const detached = rows.filter((row) => {
+      // A client with no creation time may predate the process that now has its parent's ID.
+      if (!row.started && isClient(row)) return true;
       const parent = byPid.get(row.ppid);
       return (
         !parent || (parent.started && row.started && BigInt(parent.started) > BigInt(row.started))
@@ -182,7 +185,8 @@ export class ProcessFamily {
         unverifiedParent &&
         (row.started ||
           byPid.get(row.ppid)?.started ||
-          /^(claude|codex|agy)$/i.test(row.name ?? '') ||
+          isClient(row) ||
+          /^agy$/i.test(row.name ?? '') ||
           windowsProcessEnvironment(row.pid))
       ) {
         if (member === null || this.sameWindowsTerminal(shell, row) !== false)
@@ -195,11 +199,13 @@ export class ProcessFamily {
           failedRechecks.add(row.pid);
           continue;
         }
-        if (terminal) {
+        if (terminal && marker) {
           if (terminal === marker) roots.add(row);
           continue;
         }
       }
+      if (isClient(row) && (!row.started || BigInt(row.started) >= BigInt(shell.started)))
+        incomplete.set(row.pid, row);
       for (const child of children.get(row.pid) ?? []) {
         if (row.started && child.started && BigInt(child.started) < BigInt(row.started)) continue;
         pending.push({ row: child, unverifiedParent: member === null });

@@ -3337,7 +3337,7 @@ export class SessionService {
       });
       const failedRechecks = new Set<number>();
       const linked = shell
-        ? family.windowsTerminalRows(local, pid, interactive, failedRechecks)
+        ? family.windowsTerminalRows(local, pid, interactive, failedRechecks, incomplete)
         : local;
       // Processes first seen after Windows pinned the process IDs have no creation time.
       const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
@@ -3374,8 +3374,12 @@ export class SessionService {
       return parents;
     };
     const { linked, clients, incomplete, outside, failedRechecks } = scan(rows);
-    const wrappers = unresolved(rows, outside);
-    for (const id of failedRechecks) wrappers.add(id);
+    const unresolvedShells = unresolved(rows, outside);
+    const wrappers = new Map(
+      rows
+        .filter((row) => unresolvedShells.has(row.pid) || failedRechecks.has(row.pid))
+        .map((row) => [row.pid, row]),
+    );
     const replay = !forStop && !!this.launches.get(terminal.id)?.firstKeys;
     // A fresh list can lose evidence of Gemini or reveal another recipient.
     if (clients && !incomplete.size && (!wrappers.size || (clients.length && !replay)))
@@ -3435,9 +3439,8 @@ export class SessionService {
     const attachedPids = new Set(
       fresh.filter((row) => row.ppid === interactive).map((row) => row.pid),
     );
-    const absentWrappers = new Set(wrappers);
-    for (const wrapper of rows) {
-      if (!wrappers.has(wrapper.pid)) continue;
+    const absentWrappers = new Map(wrappers);
+    for (const wrapper of wrappers.values()) {
       const current = byPid.get(wrapper.pid);
       if (!current) continue;
       if (!wrapper.started || !current.started || current.started === wrapper.started) return [];
@@ -3452,16 +3455,16 @@ export class SessionService {
       absentWrappers.delete(wrapper.pid);
     }
     if (clients?.some((id) => !incomplete.has(id))) return [];
-    if (incomplete.size) {
-      for (const [id, before] of incomplete) {
-        const client = byPid.get(id);
-        if (
-          !client ||
-          !sameClient(before, client) ||
-          (!retry.outside.has(id) && family.sameWindowsTerminal(retry.shell, client) !== false)
-        )
-          return [];
+    for (const [id, before] of incomplete) {
+      const client = byPid.get(id);
+      if (!client || !sameClient(before, client)) return [];
+      if (retry.outside.has(id)) continue;
+      if (!isAgyExecutableName(client.name ?? '') && attachedPids.has(id)) {
+        incomplete.delete(id);
+        continue;
       }
+      if (client.started && job.membership(id, client.started) === false) continue;
+      if (family.sameWindowsTerminal(retry.shell, client) !== false) return [];
     }
     // A surviving helper must not inherit a message from a client that exited.
     const roots = new Set<number>();
@@ -3471,9 +3474,11 @@ export class SessionService {
     ] as const) {
       for (const row of list) {
         if (parents.has(row.pid)) continue;
-        const fromWrapper = parents.has(row.ppid);
-        if (fromWrapper && failedRechecks.has(row.ppid) && !attachedPids.has(row.pid)) return [];
-        if (row.ppid === interactive || fromWrapper) roots.add(row.pid);
+        const wrapper = parents.get(row.ppid);
+        if (wrapper?.started && row.started && BigInt(row.started) < BigInt(wrapper.started))
+          continue;
+        if (wrapper && failedRechecks.has(row.ppid) && !attachedPids.has(row.pid)) return [];
+        if (row.ppid === interactive || wrapper) roots.add(row.pid);
       }
     }
     const recipients = (list: ProcessRow[], raw = false) => {

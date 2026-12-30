@@ -742,6 +742,25 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['detached Node without time with unreadable system child', ['Feedback', '\r']],
     ['detached wrapper exits without a marker before paste', []],
     ['detached wrapper exits without a marker after paste', ['Feedback']],
+    ['parent reused outside the job with no client time', []],
+    ['parent reused outside the job with no client time after paste', ['Feedback']],
+    ['parent reused outside the job with unmarked Codex', []],
+    ['parent reused outside the job with unmarked Codex after paste', ['Feedback']],
+    ['parent reused outside the job with unknown client membership', []],
+    ['parent reused outside the job with a foreign marker on retry', ['Feedback', '\r']],
+    ['parent reused outside the job with a foreign client', ['Feedback', '\r']],
+    ['parent reused outside the job with a client older than Bash', ['Feedback', '\r']],
+    ['detached wrapper exits with an older bystander', ['Feedback', '\r']],
+    ['detached wrapper exits with an older bystander after paste', ['Feedback', '\r']],
+    ['detached wrapper exits with an older bystander that vanishes', ['Feedback', '\r']],
+    ['detached wrapper exits with a same-age bystander', []],
+    ['detached wrapper exits with an undated bystander', []],
+    ['detached wrapper exits with a bystander and no wrapper time', []],
+    ['parent reused outside the job with no Bash marker', []],
+    ['parent reused outside the job with a sole local client on retry', ['Feedback', '\r']],
+    ['parent reused outside the job with a replaced sole local client on retry', []],
+    ['parent reused outside the job with a second local client on retry', []],
+    ['parent reused outside the job with a confirmed nonmember on retry', ['Feedback', '\r']],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -767,6 +786,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       let wrapperReused = false;
       const unreadableChild = scenario.startsWith('detached Node without time with unreadable ');
       const lostMarker = scenario.startsWith('detached wrapper exits without a marker');
+      const reusedParent = scenario.startsWith('parent reused outside the job');
       let liveBashStart = '11';
       const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
         if (pid === 22 && scenario.includes('first of two clients exits')) {
@@ -799,6 +819,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 11 && scenario.endsWith('no Bash marker')) return null;
+          if (pid === 21 && reusedParent) {
+            if (scenario.endsWith('local client on retry') && readProcesses.mock.calls.length > 1)
+              return ['SESSIONHUB_TERMINAL=a'];
+            if (
+              scenario.endsWith('foreign client') ||
+              (scenario.endsWith('foreign marker on retry') && readProcesses.mock.calls.length > 1)
+            )
+              return ['SESSIONHUB_TERMINAL=b'];
+            return scenario.endsWith('after paste') ? null : [];
+          }
           if (pid === 21 && unreadableChild) return null;
           if (pid === 20 && lostMarker) return scenario.endsWith('after paste') ? [] : null;
           if (pid === 20 && wrapperReused && scenario.includes('unmarked replacement')) return [];
@@ -897,6 +928,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const membership = (pid: number) => {
+          if (reusedParent && pid === 20) return false;
+          if (pid === 21 && scenario.endsWith('confirmed nonmember on retry'))
+            return readProcesses.mock.calls.length > 1 ? false : null;
+          if (pid === 21 && scenario.endsWith('unknown client membership')) return null;
           if (pid === 20 && wrapperReused) {
             if (scenario.endsWith('unknown replacement membership')) return null;
             if (scenario.endsWith('outside the job')) return false;
@@ -975,6 +1010,42 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return [client];
         };
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (reusedParent) {
+            const sibling = row(30, 11, 'node');
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, sibling];
+            let started = scenario.includes('no client time')
+              ? undefined
+              : scenario.endsWith('older than Bash')
+                ? '9'
+                : '21';
+            if (scenario.includes('replaced sole') && !initial) started = '23';
+            initial = false;
+            return [
+              ...shells,
+              ...(scenario.includes('sole local') ? [] : [sibling]),
+              { ...node, started: '25' },
+              { ...row(21, 20, 'codex'), started },
+            ];
+          }
+          if (scenario.includes('bystander')) {
+            const client = row(21, 20, 'codex');
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, client];
+            const wrapper = scenario.endsWith('no wrapper time')
+              ? { ...node, started: undefined }
+              : node;
+            const started = scenario.includes('undated')
+              ? undefined
+              : scenario.includes('same-age')
+                ? node.started
+                : olderChild.started;
+            const bystander = { ...olderChild, started };
+            const rows = [...shells, client, ...(initial ? [wrapper] : [])];
+            if (initial || !scenario.endsWith('vanishes')) rows.push(bystander);
+            initial = false;
+            return rows;
+          }
           if (scenario.includes('wrapper ID reuse')) {
             const client = row(21, 20, 'codex');
             if (scenario.endsWith('after paste') && !host.written.length)
@@ -1427,7 +1498,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
-        if (scenario.startsWith('wrapper ID reuse'))
+        if (reusedParent && scenario.endsWith('on retry') && delivered)
+          expect(readProcesses).toHaveBeenCalledTimes(3);
+        if (
+          scenario.startsWith('wrapper ID reuse') ||
+          (reusedParent &&
+            !scenario.endsWith('foreign client') &&
+            !scenario.endsWith('older than Bash'))
+        )
           expect(readProcesses.mock.calls.length).toBeGreaterThan(
             scenario.endsWith('after paste') ? 2 : 1,
           );
