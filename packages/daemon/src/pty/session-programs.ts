@@ -141,26 +141,39 @@ export class ProcessFamily {
     this.job?.close();
   }
 
-  /** Call before listing processes. The filter keeps the full list if the job may have detached clients. */
+  /** Call before listing processes. The filter keeps the full list unless it verifies every active job member. */
   windowsInputFilter(launcher: number) {
     const job = this.job;
     const before = job?.counts();
     if (!job || !before?.active) return;
     return (rows: ProcessRow[]) => {
       const children = Map.groupBy(rows, (row) => row.ppid);
-      const tree = new Set([launcher]);
-      for (const pid of tree) {
-        for (const child of children.get(pid) ?? []) tree.add(child.pid);
-      }
-      const attached = rows.filter((row) => tree.has(row.pid));
+      const branches = (roots: number[]) => {
+        const tree = new Set(roots);
+        for (const pid of tree) {
+          for (const child of children.get(pid) ?? []) tree.add(child.pid);
+        }
+        return tree;
+      };
+      const attached = branches([launcher]);
       const verified = new Set<number>();
-      for (const { pid, started } of attached) {
-        if (started && job.includes(pid, started)) verified.add(pid);
+      for (const { pid, started } of rows) {
+        if (attached.has(pid) && started && job.includes(pid, started)) verified.add(pid);
+      }
+      // Git Bash can leave a shell and its client in the job after their parent exits.
+      if (verified.size < before.active) {
+        for (const { pid, started } of rows) {
+          if (attached.has(pid) || !started || !job.includes(pid, started)) continue;
+          verified.add(pid);
+          if (verified.size === before.active) break;
+        }
       }
       if (verified.size !== before.active) return rows;
       // A replacement can keep the active count unchanged, but increases the lifetime total.
       const after = job.counts();
-      return after?.active === before.active && after.total === before.total ? attached : rows;
+      if (after?.active !== before.active || after.total !== before.total) return rows;
+      const keep = branches([launcher, ...verified]);
+      return rows.filter((row) => keep.has(row.pid));
     };
   }
 

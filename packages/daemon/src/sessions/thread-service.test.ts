@@ -839,6 +839,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['attached foreign Gemini with unmarked Claude during Stop', []],
     ['attached foreign Gemini with unmarked Claude and a reused ID during Stop', []],
     ['attached foreign Gemini with unmarked Claude before paste', []],
+    ['detached Windows job with an unrelated new Codex', ['Feedback', '\r']],
+    ['detached Windows job with an unrelated new shell and child after paste', ['Feedback', '\r']],
+    ['detached Windows job with an unreadable former parent', ['Feedback', '\r']],
+    ['detached Windows job with an unmarked client', []],
+    ['detached Windows job with an unverified descendant', []],
+    ['detached Windows job with a second local client', []],
+    ['detached Windows job with an unreadable member', []],
+    ['detached Windows job with a new member', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -983,6 +991,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           if (pid === 21 && scenario === 'unreadable non-shell parent elsewhere')
             return ['SESSIONHUB_TERMINAL=b'];
           if (pid === 19 && scenario === 'other terminal shell') return ['SESSIONHUB_TERMINAL=b'];
+          if (pid === 20 && scenario === 'detached Windows job with an unmarked client') return [];
           if (scenario === 'missing marker' || pid === 19) return [];
           if (pid === 20 && scenario === 'exiting parent with unmarked agy') return [];
           if (pid === 23 && scenario === 'new launcher exits before verification') return [];
@@ -1036,6 +1045,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const jobScan = scenario.includes('Windows job with');
+        const detachedJob = scenario.startsWith('detached Windows job');
         const membership = (pid: number) => {
           if (jobScan && pid === 10 && scenario.endsWith('unreadable member')) return null;
           if (jobScan && (pid === 18 || pid === 21)) return scenario.startsWith('incomplete');
@@ -1078,12 +1088,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           add: () => false,
           counts: () => {
             if (!jobScan) return null;
+            const active = scenario.endsWith('second local client')
+              ? 5
+              : detachedJob || scenario.startsWith('incomplete')
+                ? 4
+                : 3;
             if (readProcesses.mock.calls.length) {
               if (scenario.endsWith('failed second count')) return null;
-              if (scenario.endsWith('new member')) return { total: 8, active: 3 };
+              if (scenario.endsWith('new member')) return { total: 8, active };
               if (scenario.endsWith('an exit')) return { total: 7, active: 2 };
             }
-            return { total: 7, active: scenario.startsWith('incomplete') ? 4 : 3 };
+            return { total: 7, active };
           },
           membership,
           includes: (pid, started) => {
@@ -1133,10 +1148,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         };
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
           if (jobScan) {
-            const own = [...shells, { ...node, ppid: 11 }];
+            const own = detachedJob
+              ? [...shells, row(19, 17, 'sh'), node]
+              : [...shells, { ...node, ppid: 11 }];
             if (scenario.endsWith('after paste') && !host.written.length) return own;
+            if (scenario.endsWith('unreadable former parent'))
+              return [...own, { ...row(17, 1, 'bash'), started: undefined }];
+            if (scenario.endsWith('second local client')) return [...own, row(22, 1, 'codex')];
+            if (scenario.endsWith('unverified descendant'))
+              return [...own, { ...row(21, 20, 'codex'), started: undefined }];
             const parent = scenario.endsWith('Bash child') ? 11 : 18;
-            const extra = scenario.endsWith('shell and child')
+            const extra = scenario.includes('shell and child')
               ? [row(18, 1, 'sh'), row(21, 18, 'git')]
               : [row(21, parent, scenario.endsWith('agy client') ? 'agy' : 'codex')];
             if (!initial) return [...own, ...extra];
