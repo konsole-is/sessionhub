@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { HostItem, ProjectRepository, Session } from '@sessionhub/protocol';
+import type { HostItem, ProjectRepository } from '@sessionhub/protocol';
 import { useProjectGit } from '../../api/queries.ts';
 import { bridge } from '../../api/bridge.ts';
 import { phaseLinkContext } from '../overview/Phases.tsx';
@@ -7,7 +7,6 @@ import { SidePanel } from '../terminal/SideColumn.tsx';
 import { Repositories } from '../terminal/Repositories.tsx';
 import { ProjectArtifacts } from './ProjectArtifacts.tsx';
 import type { ProjectContext } from './ProjectLinks.tsx';
-import view from './ProjectView.module.css';
 import styles from './ProjectReview.module.css';
 
 export function useProjectItems(sessionIds: string[], open?: (id: string, url: string) => void) {
@@ -46,40 +45,14 @@ export function useProjectItems(sessionIds: string[], open?: (id: string, url: s
 
 export function ProjectRepos({
   repositories,
-  sessions,
   git,
   onOpenSession,
 }: {
   repositories: ProjectRepository[];
-  sessions: Session[];
   git: ReturnType<typeof useProjectItems>;
   onOpenSession: (id: string) => void;
 }) {
-  const checkouts = Map.groupBy(repositories, (r) => r.name);
-  const ambiguous = (name: string) => checkouts.get(name)!.length > 1;
-  const trackedNames = new Set(git.items.map((item) => item.repo.split('/').at(-1)!.toLowerCase()));
-  const local = repositories.length ? (
-    <ul className={view.repositories}>
-      {repositories.map((r) => (
-        <li key={r.path} title={r.path}>
-          <span className={view.repository}>
-            {ambiguous(r.name) || trackedNames.has(r.name.toLowerCase()) ? r.path : r.name}
-          </span>
-          {sessions
-            .filter((s) => {
-              if (s.repository?.path) return s.repository.path === r.path;
-              return s.cwd === r.path || (s.repository?.name === r.name && !ambiguous(r.name));
-            })
-            .map((s) => (
-              <button key={s.id} className={styles.link} onClick={() => onOpenSession(s.id)}>
-                {s.title}
-              </button>
-            ))}
-        </li>
-      ))}
-    </ul>
-  ) : null;
-  if (!git.items.length && !local)
+  if (!git.items.length && !repositories.length)
     return (
       <p className={styles.label}>
         A repository shows here when a session of the project works in it.
@@ -88,6 +61,7 @@ export function ProjectRepos({
   return (
     <Repositories
       sessionId={null}
+      checkouts={repositories}
       items={git.items}
       artifacts={[]}
       open={git.links.onOpenGitItem}
@@ -101,9 +75,7 @@ export function ProjectRepos({
         if (a.url) await bridge().openUrl(a.url);
       }}
       onOpenThreads={(url) => git.links.onOpenGitItem?.(url)}
-    >
-      {local}
-    </Repositories>
+    />
   );
 }
 

@@ -13,16 +13,27 @@
 .panel > [role='status'] > :first-child {
   flex-basis: 12em;
 }
+.search {
+  flex: none;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border: var(--border-width) var(--border-style) var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-fill);
+}
+/* The rows reach into the padding of the panel, so that their hover color has room. */
 .results {
   min-height: 6em;
+  margin-inline: calc(-1 * var(--space-2));
   overflow: auto;
-  overflow-wrap: anywhere;
   color: var(--text-soft);
 }
-.results section {
-  padding: var(--space-2) 0;
+.results > p {
+  margin: 0;
+  padding: var(--space-2);
 }
-.results section + section {
+.results section + section,
+.results section + .quiet {
   border-top: var(--border-width) var(--border-style) var(--border);
 }
 .results small {
@@ -43,30 +54,95 @@
 .results button:hover {
   text-decoration: underline;
 }
-.line,
+.results .heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 34px;
+  padding: 0 var(--space-2);
+  background: var(--bg);
+}
+.results .heading:hover,
+.results .more:hover {
+  background: var(--surface-hover);
+  text-decoration: none;
+}
+.chevron {
+  display: flex;
+  flex: none;
+  color: var(--text-dim);
+}
+.chevron[data-open] {
+  transform: rotate(90deg);
+}
+.name {
+  flex: 1;
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+.name[data-quiet] {
+  color: var(--text-soft);
+}
+.open,
+.past {
+  flex: none;
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+.open {
+  color: var(--done-text);
+}
+.items {
+  padding-bottom: var(--space-2);
+}
+/* The text of each line starts beside the icon of the first one. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+  padding: 5px var(--space-2) 5px 30px;
+}
+.row:hover {
+  background: var(--surface-hover);
+}
 .results .item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
-  min-height: 28px;
-  width: 100%;
-}
-.line {
-  flex-wrap: wrap;
-  row-gap: 0;
-}
-.line code {
+  flex: none;
+  width: calc(100% + 22px);
+  margin-left: -22px;
   color: var(--text);
 }
-.line small,
-.item span:first-child {
+.row[data-past] .title {
+  color: var(--text-muted);
+}
+.item > :first-child {
+  display: flex;
+}
+.item > :not(.title) {
+  flex: none;
+}
+.source {
+  flex-basis: 100%;
+}
+.results .more {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  color: var(--text-dim);
 }
-.compact .item {
-  width: auto;
+.results .quiet {
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
 }
 .session {
   display: flex;
@@ -91,35 +167,19 @@
 .title {
   flex: 1;
 }
+.name,
 .title,
+.source,
 .session button {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.results button.title {
-  color: var(--accent-text);
-}
-.item span:first-child {
-  flex: none;
-}
-.item small {
-  max-width: 38%;
-  text-align: right;
-}
-.full {
-  width: 100%;
-}
-.compact {
-  max-width: 65%;
-  min-width: 0;
-}
 .results [data-asked] {
   background: var(--accent-tint);
-  border-left: 2px solid var(--accent);
-  padding-inline: var(--space-1);
+  box-shadow: inset 2px 0 var(--accent);
 }
-.results a:hover {
+.results .item:hover .title {
   text-decoration: underline;
 }

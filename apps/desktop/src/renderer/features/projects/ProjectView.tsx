@@ -517,12 +517,7 @@ export function ProjectView({
           >
             {tab === 'Overview' ? (
               <RepositoryChoices.Provider value={repositoryChoices}>
-                <ProjectRepos
-                  repositories={repositories}
-                  sessions={members}
-                  git={git}
-                  onOpenSession={onOpenSession}
-                />
+                <ProjectRepos repositories={repositories} git={git} onOpenSession={onOpenSession} />
               </RepositoryChoices.Provider>
             ) : tab === 'Design' ? (
               current && <DesignReferences context={context} section={current} steps={steps} />

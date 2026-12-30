@@ -445,8 +445,8 @@ export function TerminalView({
   );
   const switchSide = (side: Side, revealRequest = false) => {
     if (revealRequest && side === 'repositories') {
-      const { filter, expanded } = repositories[0];
-      repositories[1]({ filter, expanded });
+      const { filter, open, past } = repositories[0];
+      repositories[1]({ filter, open, past });
     }
     if (side !== sideShown) {
       remember?.();

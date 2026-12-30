@@ -111,8 +111,12 @@ function controlKey(el: HTMLElement) {
   };
 }
 
-export function repositoryControl(row: HTMLElement, tag: string) {
-  return (tag === 'BUTTON' ? row.querySelector('button') : null) ?? row.querySelector('a');
+/** The control of a repository row with this tag and `aria-label`, else the link of the item. */
+export function repositoryControl(row: HTMLElement, tag: string, label: string | null) {
+  const button = Array.from(row.querySelectorAll('button')).find(
+    (el) => el.tagName === tag && el.getAttribute('aria-label') === label,
+  );
+  return button ?? row.querySelector('a');
 }
 
 function matchingControls(key: ReturnType<typeof controlKey>) {
@@ -124,7 +128,7 @@ function matchingControls(key: ReturnType<typeof controlKey>) {
             row.dataset.gitKey === key.repositoryItem) &&
           !row.closest('[hidden]'),
       )
-      .flatMap((row) => repositoryControl(row, key.tag) ?? []);
+      .flatMap((row) => repositoryControl(row, key.tag, key.label) ?? []);
   const expected = JSON.stringify(key);
   return Array.from(document.querySelectorAll<HTMLElement>(controls)).filter(
     (el) =>

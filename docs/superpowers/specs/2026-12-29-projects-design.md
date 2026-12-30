@@ -227,7 +227,7 @@ The page has the tabs Overview, Design and Decisions today. The header shows the
 
 The page has the layout of a session page. The page tabs stand above the main column. The side panel starts beside them, so both rows of tabs share one line. A button at the end of the page tabs hides the side panel and shows it again.
 
-- **Overview** shows what waits for review, the summary and the plan. A long summary fades out past a height limit that comes from the window height, so the plan stays in view. A side panel shows Repositories, Artifacts or Activity. Repositories opens on the pull requests, and the local folders of the sessions stay in view there.
+- **Overview** shows what waits for review, the summary and the plan. A long summary fades out past a height limit that comes from the window height, so the plan stays in view. A side panel shows Repositories, Artifacts or Activity. Repositories opens on the pull requests. Each repository has one line with its counts. Repositories with open work come first and start open, and merged and closed items show after a click on their count. One line names the repositories that have no pull request or issue. The panel of a normal session has the same layout.
 - **Design** shows each section with its current text, the steps that link to it and the decisions behind its revision.
 - **Decisions** shows the changes that wait for the owner and the numbered record, with the review diff and the discussion on one page.
 
@@ -359,5 +359,6 @@ The owner made these decisions on 2026-12-30. The sections above follow them.
 - **Announcements and the Sessions page wait.** They move to sharing between machines.
 - **The Story needs events first.** The log gets the session and Git events that it does not hold today before the Story is built. Its mockup comes at that point.
 - **Project pages follow session pages.** The side panel starts in the row of the page tabs, and the lists open on the pull requests.
+- **The Repositories panel puts open work first.** This replaces the list of local folders that stayed in view there.
 - **The open issues come at their time.** #382 and #442 are done at the point where each one matters. #611, a project update that Gemini received twice, closed with #615.
 - **A new implementation plan.** It is written from this design. The plan of phase 1a is history.
