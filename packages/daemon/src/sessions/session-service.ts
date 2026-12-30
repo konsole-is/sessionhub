@@ -418,7 +418,16 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
     const script = runsScript(row);
     const client = row.name === 'claude' || row.name === 'codex' ? row.name : undefined;
     if (!client || script) {
-      pending.push(...(children.get(row.pid) ?? []));
+      for (const child of children.get(row.pid) ?? []) {
+        if (
+          process.platform === 'win32' &&
+          row.started &&
+          child.started &&
+          BigInt(child.started) < BigInt(row.started)
+        )
+          continue;
+        pending.push(child);
+      }
       children.delete(row.pid);
     }
     if (!roots.has(row)) {

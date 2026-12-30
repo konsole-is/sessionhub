@@ -548,6 +548,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['second process with unknown start time', []],
     ['older process and an unreadable client', []],
     ['older process and a client outside the job', []],
+    ['sleep older than the client', ['Feedback', '\r']],
+    ['older descendant exits after paste', ['Feedback', '\r']],
+    ['sleep started with the client', []],
+    ['sleep with unknown start time', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -602,6 +606,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const node = row(20, 19, clientIsAgy ? 'agy' : 'node');
         const other = row(21, 19, 'node');
         const unrelated = row(9, 11, 'other');
+        const olderChild = { ...unrelated, ppid: node.pid, started: '19' };
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         sessionService['family']('A').job = {
@@ -658,6 +663,14 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             return [...shells, unrelated, { ...node, ppid: 11, started: undefined }];
           if (scenario === 'older process and a client outside the job')
             return [...shells, unrelated, { ...node, ppid: 11 }];
+          if (scenario === 'sleep older than the client')
+            return [...shells, node, { ...olderChild, name: 'sleep' }];
+          if (scenario === 'older descendant exits after paste' && !host.written.length)
+            return [...shells, node, olderChild];
+          if (scenario === 'sleep started with the client')
+            return [...shells, node, { ...row(21, 20, 'sleep'), started: node.started }];
+          if (scenario === 'sleep with unknown start time')
+            return [...shells, node, { ...row(21, 20, 'sleep'), started: undefined }];
           if (scenario === 'reused PID' && host.written.length)
             return [...shells, { ...node, started: '99' }];
           if (scenario === 'replacement' && host.written.length) return [...shells, other];
