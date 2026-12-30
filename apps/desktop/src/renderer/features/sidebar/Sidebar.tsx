@@ -27,7 +27,10 @@ import styles from './Sidebar.module.css';
 
 interface SidebarProps {
   grouped: GroupedSessions;
-  /** Pending and failed starts come first in their section. */
+  /**
+   * Pending and failed starts. One that joins a listed project comes after the active sessions
+   * of that project, where its session appears. The others come first in their section.
+   */
   starts?: Start[];
   /** The selected session, or the key of the selected start. */
   selectedId: string | null;
@@ -121,13 +124,15 @@ function SessionLink({
   );
 }
 
-/** The line under a project name: how many sessions it runs, and how many need the owner. */
-function projectMeta(group: ProjectGroup): { text: string; waiting: boolean } {
+/**
+ * The line under a project name: how many sessions it runs or starts, and how many need the
+ * owner. A failed start does not count.
+ */
+function projectMeta(group: ProjectGroup, starts: Start[]): { text: string; waiting: boolean } {
   const live = group.active.flatMap(({ session, children }) => [session, ...children]);
+  const count = live.length + starts.filter((start) => start.error === null).length;
   const waiting = live.filter((session) => session.state === 'needs_you').length;
-  const parts = [
-    live.length === 0 ? 'No sessions' : live.length === 1 ? '1 session' : `${live.length} sessions`,
-  ];
+  const parts = [count === 0 ? 'No sessions' : count === 1 ? '1 session' : `${count} sessions`];
   if (waiting > 0) parts.push(waiting === 1 ? '1 needs you' : `${waiting} need you`);
   return { text: parts.join(' · '), waiting: waiting > 0 };
 }
@@ -135,6 +140,7 @@ function projectMeta(group: ProjectGroup): { text: string; waiting: boolean } {
 /** The row of a project: its name opens the project, and the chevron folds its sessions. */
 function ProjectRow({
   group,
+  starts,
   folded,
   selected,
   switchTarget,
@@ -144,6 +150,8 @@ function ProjectRow({
 }: {
   onDelete: ((project: Project) => void) | undefined;
   group: ProjectGroup;
+  /** The starts that join this project. */
+  starts: Start[];
   folded: boolean;
   selected: boolean;
   /** Whether the session switcher marked a session that the fold hides. */
@@ -152,7 +160,7 @@ function ProjectRow({
   onToggle: () => void;
 }) {
   const { project } = group;
-  const meta = projectMeta(group);
+  const meta = projectMeta(group, starts);
   const menu = useRef<HTMLDivElement>(null);
   const row = useSwitchTarget(switchTarget);
   return (
@@ -274,12 +282,14 @@ function ActionLink({
 /** A row for a session that starts, until the daemon stored it. */
 function StartLink({
   start,
+  inProject = false,
   selected,
   onSelect,
   tabStop,
   onFocus,
 }: {
   start: Start;
+  inProject?: boolean;
   selected: boolean;
   onSelect: () => void;
   tabStop: boolean;
@@ -289,7 +299,7 @@ function StartLink({
   return (
     <button
       type="button"
-      className={styles.session}
+      className={[styles.session, inProject && styles.inProject].filter(Boolean).join(' ')}
       aria-current={selected ? 'true' : undefined}
       tabIndex={tabStop ? 0 : -1}
       onClick={onSelect}
@@ -388,20 +398,28 @@ export function Sidebar({
       }
     }
   });
-  const sessionStarts = starts.filter((start) => !start.review);
+  const startsOf = (projectId: string) =>
+    starts.filter((start) => !start.review && start.projectId === projectId);
+  const activeStarts = starts.filter(
+    (start) =>
+      !start.review && !grouped.projects.some(({ project }) => project.id === start.projectId),
+  );
   const reviewStarts = starts.filter((start) => start.review);
   const { reviews } = grouped;
   const shown = [
-    ...sessionStarts.map((start) => start.key),
+    ...activeStarts.map((start) => start.key),
+    ...grouped.projects.flatMap(({ project, active, stopped }) =>
+      folds.projectFolded(project.id)
+        ? []
+        : [
+            ...active
+              .flatMap(({ session, children }) => [session, ...children])
+              .map(({ id }) => id),
+            ...startsOf(project.id).map((start) => start.key),
+            ...(folds.stoppedFolded(project.id) ? [] : stopped).map(({ id }) => id),
+          ],
+    ),
     ...[
-      ...grouped.projects.flatMap(({ project, active, stopped }) =>
-        folds.projectFolded(project.id)
-          ? []
-          : [
-              ...active.flatMap(({ session, children }) => [session, ...children]),
-              ...(folds.stoppedFolded(project.id) ? [] : stopped),
-            ],
-      ),
       ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
       ...(showDone ? grouped.done : []),
       ...(showEnded ? grouped.ended : []),
@@ -410,10 +428,11 @@ export function Sidebar({
     ...reviews.map((session) => session.id),
   ];
   const tabStopId = [focusedId, selectedId].find((id) => id && shown.includes(id)) ?? shown[0];
-  const startRow = (start: Start) => (
+  const startRow = (start: Start, inProject = false) => (
     <StartLink
       key={start.key}
       start={start}
+      inProject={inProject}
       selected={start.key === selectedId}
       onSelect={() => onSelect(start.key)}
       tabStop={start.key === tabStopId}
@@ -510,6 +529,7 @@ export function Sidebar({
               <div key={project.id} role="group" aria-label={project.name}>
                 <ProjectRow
                   group={group}
+                  starts={startsOf(project.id)}
                   folded={folded}
                   selected={project.id === selectedProjectId}
                   switchTarget={
@@ -532,6 +552,7 @@ export function Sidebar({
                         ))}
                       </div>
                     ))}
+                    {startsOf(project.id).map((start) => startRow(start, true))}
                     {stopped.length > 0 && (
                       <>
                         <button
@@ -568,8 +589,8 @@ export function Sidebar({
             );
           })}
           <div className={styles.section}>Active</div>
-          {sessionStarts.map(startRow)}
-          {grouped.active.length === 0 && sessionStarts.length === 0 && (
+          {activeStarts.map((start) => startRow(start))}
+          {grouped.active.length === 0 && activeStarts.length === 0 && (
             <p className={styles.empty}>No sessions. Open a repo to start one.</p>
           )}
           {grouped.active.map(({ session, children }) => (
