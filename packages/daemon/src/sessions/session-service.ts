@@ -422,6 +422,26 @@ function standardInput(row: ProcessRow) {
   }
 }
 
+function shellChildren(rows: ProcessRow[], interactive: number | null, shellStart?: string) {
+  // Windows keeps the original parent ID after exit. Git Bash can reuse that ID.
+  return rows.filter(
+    (row) =>
+      row.ppid === interactive &&
+      !row.zombie &&
+      (!shellStart || !row.started || BigInt(row.started) >= BigInt(shellStart)),
+  );
+}
+
+function foregroundMembers(
+  rows: ProcessRow[],
+  roots: ProcessRow[],
+  throughUnreadableHelper?: Set<number>,
+) {
+  return new Map(
+    roots.flatMap((root) => [...foregroundJob(rows, root, throughUnreadableHelper).members]),
+  );
+}
+
 function foregroundJob(
   rows: ProcessRow[],
   job: ProcessRow,
@@ -3356,8 +3376,10 @@ export class SessionService {
     const { linked, clients, incomplete, outside, failedRechecks } = scan(rows);
     const wrappers = unresolved(rows, outside);
     for (const id of failedRechecks) wrappers.add(id);
+    const replay = !forStop && !!this.launches.get(terminal.id)?.firstKeys;
     // A fresh list can lose evidence of Gemini or reveal another recipient.
-    if (clients && !incomplete.size && (!wrappers.size || clients.length)) return linked;
+    if (clients && !incomplete.size && (!wrappers.size || (clients.length && !replay)))
+      return linked;
     const pinnedOutside = new Set<number>();
     const snapshot = await this.readProcesses(true, (row) => {
       if (isAgyExecutableName(row.name) && job.membership(row.pid, undefined) === false)
@@ -3367,10 +3389,28 @@ export class SessionService {
     const fresh = retry.linked;
     if (!retry.clients) return [];
     const byPid = new Map(snapshot.map((row) => [row.pid, row]));
-    const sameClient = (before: ProcessRow, after: ProcessRow) =>
+    const sameClient = (before: ProcessRow, after: ProcessRow, verifiedParent = false) =>
       before.name === after.name &&
       before.ppid === after.ppid &&
-      (before.started ? before.started === after.started : pinned.has(before.pid));
+      (before.started
+        ? before.started === after.started
+        : pinned.has(before.pid) || verifiedParent);
+    const sameForeground = (ids: number[]) => {
+      if (wrappers.size || retry.failedRechecks.size || unresolved(snapshot, retry.outside).size)
+        return false;
+      const members = (list: ProcessRow[]) =>
+        foregroundMembers(list, shellChildren(list, interactive, identity?.started));
+      const before = members(linked);
+      const after = members(fresh);
+      if (before.size !== after.size) return false;
+      // A replacement parent would be younger than the surviving Gemini client.
+      const parents = new Set(fresh.filter((row) => ids.includes(row.pid)).map((row) => row.ppid));
+      for (const [id, row] of before) {
+        const current = after.get(id);
+        if (!current || !sameClient(row, current, parents.has(id))) return false;
+      }
+      return true;
+    };
     const recipientsChanged =
       !forStop &&
       retry.clients.length > 0 &&
@@ -3382,7 +3422,8 @@ export class SessionService {
               rows.find((row) => row.pid === id)!,
               byPid.get(id)!,
             ),
-        ));
+        ) ||
+        (replay && !sameForeground(retry.clients)));
     if (retry.incomplete.size || recipientsChanged) {
       const confirmed = retry.clients.filter((id) => !retry.incomplete.has(id));
       confirmed.push(...retry.marked);
@@ -3420,10 +3461,9 @@ export class SessionService {
     }
     const recipients = (list: ProcessRow[], raw = false) => {
       const local = incomplete.size ? list.filter((row) => !incomplete.has(row.pid)) : list;
-      return new Map(
-        local
-          .filter((row) => roots.has(row.pid) && (raw || row.ppid === interactive))
-          .flatMap((row) => [...foregroundJob(local, row).members]),
+      return foregroundMembers(
+        local,
+        local.filter((row) => roots.has(row.pid) && (raw || row.ppid === interactive)),
       );
     };
     const attached = recipients(linked);
@@ -3513,21 +3553,14 @@ export class SessionService {
             sessionJob.includes(bash.pid, bash.started)
           );
         };
-        if (check.blocked) {
+        if (check.blocked && !(sessionJob && launch.firstKeys)) {
           if (!liveBash()) check.blocked = null;
           continue;
         }
         let job: ProcessRow | undefined;
         const throughUnreadableHelper = sessionJob && new Set<number>();
         if (launch.stateFile) {
-          const shellStart = sessionJob && bash?.started;
-          // Windows keeps the original parent ID after exit. Git Bash can reuse that ID.
-          const children = rows.filter(
-            (row) =>
-              row.ppid === interactive &&
-              !row.zombie &&
-              (!shellStart || !row.started || BigInt(row.started) >= BigInt(shellStart)),
-          );
+          const children = shellChildren(rows, interactive, sessionJob && bash?.started);
           const keys = launch.firstKeys?.keys;
           // A Bash builtin such as read takes a manual control key in the shell itself.
           if (
@@ -3537,13 +3570,8 @@ export class SessionService {
             ['\r', '\n', KITTY_ENTER, '\x03', '\x04'].includes(keys[0]!)
           )
             check.shellControl = bash;
-          if (launch.firstKeys && interactive && children.length > 1) {
-            check.recipients = new Map(
-              children.flatMap((child) => [
-                ...foregroundJob(rows, child, throughUnreadableHelper).members,
-              ]),
-            );
-          }
+          if (launch.firstKeys && interactive && children.length > 1)
+            check.recipients = foregroundMembers(rows, children, throughUnreadableHelper);
           if (children.length === 1 && readShellJob(launch.stateFile) === 'agent')
             job = children[0];
         } else {
@@ -3568,6 +3596,12 @@ export class SessionService {
           (!members || [...members.values()].every(verified)) && liveBash();
         if (!liveRecipients()) {
           check.blocked = null;
+          continue;
+        }
+        if (check.clients) {
+          if (!members?.size || [...check.clients.keys()].some((id) => !members.has(id)))
+            check.blocked = null;
+          else check.recipients = members;
           continue;
         }
         if (!job || !current) {

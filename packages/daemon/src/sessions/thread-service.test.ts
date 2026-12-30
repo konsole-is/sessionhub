@@ -685,6 +685,25 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['Codex exits during profile check after paste', ['Feedback']],
     ['Bash exits during profile check', []],
     ['buffered paste when Codex exits during profile check', []],
+    ['wrapper lost before lookup with missing child time', []],
+    ['wrapper lost before lookup with missing child time after paste', ['Feedback']],
+    ['wrapper lost before lookup with unknown child membership', []],
+    ['wrapper lost before lookup with unknown child membership after paste', ['Feedback']],
+    ['Gemini replay with stable Codex', ['Feedback\r']],
+    ['Gemini replay with replaced Codex', []],
+    ['Gemini replay of Enter with replaced Bash child', []],
+    ['Gemini replay with Codex exiting after the snapshot', []],
+    ['Gemini replay with Bash exiting during the Codex check', []],
+    ['Gemini replay with unreadable Codex', []],
+    ['Gemini replay with a lost wrapper', []],
+    ['Gemini replay with an unresolved shell', []],
+    ['Gemini replay on retry with replaced Codex', []],
+    ['Gemini replay on retry with stable Codex', ['Feedback\r']],
+    ['Gemini replay on retry with a lost wrapper', []],
+    ['Gemini replay on retry with another Bash child', []],
+    ['Gemini replay on retry with an unresolved shell', []],
+    ['Gemini replay without a Bash child', []],
+    ['Gemini replay outside the foreground Codex job', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -816,8 +835,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const membership = (pid: number) => {
           if (scenario.startsWith('wrapper lost before lookup')) {
             if (pid === 20 || pid === 18) return null;
+            if (pid === 21 && scenario.includes('unknown child membership')) return null;
             if (pid === 21 && scenario.endsWith('outside the job')) return false;
           }
+          if (pid === 24 && scenario.endsWith('a lost wrapper')) return null;
           if (pid === 21 && (exited || scenario.startsWith('unverified probe'))) return null;
           if (pid === 21 && scenario === 'detached replacement in another job') return false;
           if (pid === 21 && scenario.startsWith('replaced codex'))
@@ -842,6 +863,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           add: () => false,
           membership,
           includes: (pid, started) => {
+            if (pid === 22 && readProcesses.mock.calls.length > 1) {
+              if (scenario.endsWith('Codex exiting after the snapshot')) return false;
+              if (scenario.endsWith('during the Codex check')) liveBashStart = '30';
+            }
             if (pid === 20 && scenario.startsWith('detached wrapper exits'))
               return !environment.mock.calls.some(([id]) => id === pid);
             if (pid === node.pid && scenario === 'stale Bash snapshot during the child check')
@@ -862,7 +887,39 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         type CheckPinned = (row: windows.WindowsProcess) => void;
         let initial = true;
         let heldDuringRetry = false;
+        const alongsideGemini = () => {
+          if (initial && scenario.includes('on retry') && !scenario.endsWith('Codex')) return [];
+          if (scenario.endsWith('a lost wrapper') || scenario.endsWith('an unresolved shell')) {
+            const wrapper = scenario.endsWith('a lost wrapper')
+              ? row(24, 1, 'node')
+              : { ...row(24, 1, 'sh'), started: undefined };
+            return [wrapper, row(25, 24, 'codex')];
+          }
+          const sibling = scenario.endsWith('Bash child');
+          const client = row(22, sibling ? 11 : 20, 'codex');
+          if (scenario.endsWith('unreadable Codex')) return [{ ...client, started: undefined }];
+          if (!initial && (sibling || scenario.endsWith('replaced Codex'))) client.started = '31';
+          return [client];
+        };
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario === 'Gemini replay without a Bash child')
+            return [...shells, row(21, 10, 'agy')];
+          if (scenario === 'Gemini replay outside the foreground Codex job')
+            return [...shells, row(21, 10, 'agy'), row(22, 11, 'codex')];
+          if (
+            scenario.startsWith('Gemini replay') &&
+            /Codex|Bash child|lost wrapper|unresolved shell/.test(scenario)
+          ) {
+            const started = initial && scenario.includes('on retry') ? undefined : '20';
+            const rows = [
+              ...shells,
+              { ...node, ppid: 11, started },
+              row(21, 20, 'agy'),
+              ...alongsideGemini(),
+            ];
+            initial = false;
+            return rows;
+          }
           if (scenario.includes('during profile check')) {
             const wrapper = { ...node, ppid: 11 };
             if (scenario.endsWith('after paste') && !host.written.length)
@@ -926,7 +983,12 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               return rows;
             }
             if (!initial && scenario.endsWith('is replaced')) client.started = '31';
-            const rows = [...shells, ...(initial ? [node] : []), client];
+            const missing = scenario.includes('missing child time');
+            const rows = [
+              ...shells,
+              ...(initial ? [node] : []),
+              missing ? { ...client, started: undefined } : client,
+            ];
             initial = false;
             if (
               !scenario.endsWith('only Codex left') &&
@@ -1254,7 +1316,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             scenario.endsWith('outside the job') ||
             scenario.endsWith('with older Codex');
           if (independent) expect(readProcesses).toHaveBeenCalledTimes(2);
-          else expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
+          else
+            expect(readProcesses.mock.calls.length).toBeGreaterThan(
+              scenario.endsWith('after paste') ? 2 : 1,
+            );
         }
         if (scenario === 'detached client time resolves elsewhere') {
           expect(pin).toHaveBeenCalledWith(21);

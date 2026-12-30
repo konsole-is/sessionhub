@@ -174,13 +174,15 @@ export class ProcessFamily {
     const pending = detached.map((row) => ({ row, unverifiedParent: false }));
     while (pending.length) {
       const { row, unverifiedParent } = pending.pop()!;
-      if (row.pid === launcher || row.pid === interactive || !row.started) continue;
-      const member = job.membership(row.pid, row.started);
+      if (row.pid === launcher || row.pid === interactive) continue;
+      const member = row.started ? job.membership(row.pid, row.started) : null;
       if (member === false) continue;
-      if (unverifiedParent && member) {
-        if (this.sameWindowsTerminal(shell, row) !== false) failedRechecks.add(row.ppid);
+      if (unverifiedParent) {
+        if (member === null || this.sameWindowsTerminal(shell, row) !== false)
+          failedRechecks.add(row.ppid);
         continue;
       }
+      if (!row.started) continue;
       const terminal = member && terminalMarker(row.pid);
       if (terminal === marker) {
         if (job.includes(row.pid, row.started) && job.includes(interactive, shell.started))
