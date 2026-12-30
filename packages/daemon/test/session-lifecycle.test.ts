@@ -1750,6 +1750,52 @@ describe('the life of a session', () => {
     expect(daemon.store.liveIndependentCount(origin.id)).toBe(1);
   });
 
+  it('leaves no ended session of an owner launch whose terminal fails to open', async () => {
+    const project = daemon.projects.create({ name: 'Export' });
+    vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(() => {
+      throw new Error('terminal allocation failed');
+    });
+    const start = { cwd: repo, projectId: project.id, startId: 'start:a' };
+    await expect(client.request('sessions.create', start)).rejects.toMatchObject({
+      message: 'terminal allocation failed',
+      code: 'launch_failed',
+    });
+    const [failed, ...others] = await client.request('sessions.list', {});
+    expect(others).toEqual([]);
+    expect(failed).toMatchObject({ state: 'archived' });
+    expect(failed).not.toHaveProperty('startId');
+    const { id } = await client.request('sessions.create', start);
+    const shown = (await client.request('sessions.list', {})).filter(
+      ({ state }) => state !== 'archived',
+    );
+    expect(shown.map((session) => session.id)).toEqual([id]);
+  });
+
+  it('reports the launch failure also when the failed session cannot be archived', async () => {
+    vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(() => {
+      throw new Error('terminal allocation failed');
+    });
+    vi.spyOn(
+      daemon.sessions as unknown as { archiveNow: () => Promise<void> },
+      'archiveNow',
+    ).mockRejectedValueOnce(new Error('archive failed'));
+    await expect(client.request('sessions.create', { cwd: repo })).rejects.toThrow(
+      'terminal allocation failed',
+    );
+    expect(await client.request('sessions.list', {})).toMatchObject([{ state: 'ended' }]);
+  });
+
+  it('keeps the ended session of a child that an agent failed to launch', async () => {
+    const parent = await daemon.sessions.create({ cwd: repo });
+    vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(() => {
+      throw new Error('terminal allocation failed');
+    });
+    await expect(
+      daemon.sessions.create({ cwd: repo, parentId: parent.id }, 'agent'),
+    ).rejects.toThrow('terminal allocation failed');
+    expect(daemon.store.childrenOf(parent.id)).toMatchObject([{ state: 'ended' }]);
+  });
+
   it('reserves an independent session slot before closing the agent shell on reopen', async () => {
     const { session, terminal } = await startSession();
     const origin = await daemon.sessions.create({ cwd: repo });
