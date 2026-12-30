@@ -364,6 +364,17 @@ it('keeps a report for a delayed Stop but drops it if another turn starts first'
   expect(a.session()).toMatchObject({ state: 'idle', attention: null });
 });
 
+it('gives a main checkout warning that a repeated Stop cannot deliver to the next tool call', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  vi.spyOn(daemon['checkoutWatch'], 'check').mockResolvedValueOnce('The main checkout changed.');
+  expect(await stop('a', { continuationActive: true })).toBeNull();
+  await invoke('a');
+  expect((await call('a', 'read_status', {})).text).toContain('The main checkout changed.');
+  expect((await call('a', 'read_status', {})).text).not.toContain('The main checkout changed.');
+});
+
 async function detachGemini(a: Awaited<ReturnType<typeof start>>) {
   daemon.host.kill(a.terminal.id);
   await daemon.host.waitForExit(a.terminal.id, 2000);

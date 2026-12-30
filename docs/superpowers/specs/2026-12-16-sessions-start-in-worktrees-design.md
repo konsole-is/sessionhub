@@ -142,7 +142,7 @@ A session in a worktree can still change the main checkout, for example by absol
 For each repository that a session works in, sessionhub keeps a snapshot of the main checkout: its HEAD and its uncommitted files with their modification times. It takes the first snapshot when the session starts or when the daemon first sees the session. On each sessionhub MCP call of the session, and at the end of each Claude turn, sessionhub compares the main checkout with the snapshot. If HEAD moved or files changed, sessionhub:
 
 - adds a warning to the reply of that MCP call (or to the Stop reminder for Claude), which names up to 5 files and says to move the work into the session's worktree and restore the main checkout,
-- marks the session as needing the owner, with the message "Changed files in the main checkout of <repo>",
+- adds a line to the activity of the session, and does not alert the owner,
 - takes a new snapshot, so the same change warns once.
 
 The check runs only for a session whose own folder is in a linked worktree. A session whose folder is the main checkout, such as a session from before this feature or one in a repository whose setting is off, works there on purpose, so it gets no warning. The check also does not run for a session marked `outside`. (Builder's call, settled in review.) When the main checkout's git folder is elsewhere, sessionhub watches the main checkout that it recorded at the creation. For a linked worktree of such a repository that sessionhub did not create, it cannot find the main checkout and does not watch it.

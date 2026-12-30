@@ -27,12 +27,11 @@ export interface Session {
   attention: string | null;
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
-   * a code host event, 'question' for a question that the agent asked, 'checkout' for
-   * files that changed in the main checkout of a session in a linked worktree, and
-   * 'startup' for an agent that did not report in time after its start. Null whenever
-   * `attention` is null. An older daemon leaves it out.
+   * a code host event, 'question' for a question that the agent asked, and 'startup' for
+   * an agent that did not report in time after its start. Null whenever `attention` is
+   * null. An older daemon leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | 'question' | 'checkout' | 'startup' | null;
+  attentionKind?: 'permission' | 'review' | 'question' | 'startup' | null;
   /**
    * The short answers that the owner can pick with a button for a question of the agent.
    * Null when the attention has none. An older daemon leaves it out.

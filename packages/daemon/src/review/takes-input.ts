@@ -55,11 +55,7 @@ export function takesInput(session: SessionRecord, sendWhen: 'idle' | 'now'): bo
     case 'working':
       return sendWhen === 'now';
     case 'needs_you':
-      return (
-        session.attentionKind === 'question' ||
-        session.attentionKind === 'review' ||
-        session.attentionKind === 'checkout'
-      );
+      return session.attentionKind === 'question' || session.attentionKind === 'review';
     default:
       return false;
   }

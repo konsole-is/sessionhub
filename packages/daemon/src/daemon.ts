@@ -881,7 +881,6 @@ export class Daemon {
         this.threads.turnEnded(session.id);
         this.projects.discussionEnded(session.id);
         this.reviewSessions.turnEnded(session.id, true);
-        this.checkoutWatch.turnEnded(session.id);
         return null;
       }
     }
@@ -976,6 +975,7 @@ export class Daemon {
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
       ) {
+        if (warning) this.checkoutWatch.takeBack(session.id, warning);
         if (
           gemini &&
           !this.stopping &&
@@ -991,12 +991,12 @@ export class Daemon {
         (!reminder && !warning && !ci) ||
         (gemini && (again || !this.sessions.geminiStatus(session.id)))
       ) {
+        if (warning) this.checkoutWatch.takeBack(session.id, warning);
         if (gemini) {
           this.sessions.gemini.finish(session.id, this.turns, event.at);
           this.recoverReplies(session.id, event.at);
         }
         this.projects.discussionEnded(session.id);
-        this.checkoutWatch.turnEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
         this.threads.turnEnded(session.id);
         return null;

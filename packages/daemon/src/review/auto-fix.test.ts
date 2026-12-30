@@ -379,21 +379,6 @@ describe('AutoFix', () => {
     expect(typed()).toContain('still waits for an answer: "Merge it?"');
   });
 
-  it('sends to a session that shows a warning about the main checkout', async () => {
-    const { autoFix, settings, add, typed, store } = await setup();
-    settings.reviews.autoFix = true;
-    await autoFix.run();
-    store.updateSession('A', {
-      state: 'needs_you',
-      attention: 'Changed files in the main checkout',
-      attentionKind: 'checkout',
-    });
-    await add(comment('IC_new', 'erin', 'Rename it.'));
-    await autoFix.run();
-    expect(typed()).toContain('Rename it.');
-    expect(typed()).not.toContain('still waits for an answer');
-  });
-
   it('keeps an entry while a dialog of the agent takes the keys, also when it sends at once', async () => {
     const { autoFix, settings, add, typed, store } = await setup();
     settings.reviews.autoFix = true;
