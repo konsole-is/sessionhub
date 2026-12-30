@@ -570,6 +570,7 @@ export class ProjectService {
     const sameMembership = () => this.deliveries.get(sessionId) === delivery;
     return {
       text: note,
+      changeId: update?.changeId,
       current: () => sameMembership() && delivery.at === at,
       retry: () => {
         if (!sameMembership()) return;

@@ -45,6 +45,7 @@ interface Running {
   started: string | undefined;
   scrollback: Scrollback;
   stateFile: string | null;
+  windowsShell?: number;
   exited: Promise<void>;
   /** Only on Windows, until the terminal closes or its shell exits. */
   programs: WindowsTerminalPrograms | null;
@@ -207,9 +208,11 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
         }
         try {
           if (
-            allowShellStartup(stateFile, mark, (pid) =>
-              family.attachWindowsShell(pid, `SESSIONHUB_TERMINAL=${mark}`),
-            )
+            allowShellStartup(stateFile, mark, (pid) => {
+              if (!family.attachWindowsShell(pid, `SESSIONHUB_TERMINAL=${mark}`)) return false;
+              entry.windowsShell = pid;
+              return true;
+            })
           )
             clearInterval(monitor);
         } catch (error) {
@@ -338,11 +341,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return group === null ? null : group !== pid;
   }
 
-  /** Null for unreadable groups. Await refreshForeground first on macOS. */
-  foregroundGroup(id: string): number | null {
+  /** Null for unreadable groups. Pass fresh before a write to bypass the cached batch. */
+  foregroundGroup(id: string, fresh = false): number | null {
     const pid = this.pid(id);
     if (!pid || this.running.get(id)?.stateFile) return null;
-    return this.readGroups ? (this.groups.get(id) ?? null) : foregroundGroupFromProc(pid);
+    if (fresh && process.platform === 'darwin') return macProcessInfo(pid)?.tpgid ?? null;
+    return this.readGroups && !fresh ? (this.groups.get(id) ?? null) : foregroundGroupFromProc(pid);
   }
 
   /**
@@ -384,6 +388,11 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return row?.started === entry.started && row?.name?.startsWith('shell:')
       ? Number(row.name.slice(6))
       : null;
+  }
+
+  /** Git Bash runs commands under a second shell below its launcher. */
+  interactivePid(id: string): number | null {
+    return this.running.get(id)?.windowsShell ?? this.pid(id);
   }
 
   /** The Unix terminal root recorded at launch, if available. */

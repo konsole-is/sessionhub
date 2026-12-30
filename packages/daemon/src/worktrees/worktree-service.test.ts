@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import * as gitCommands from '../git/git.ts';
 import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from './hooks.ts';
 import { testRepo } from './test-repo.ts';
@@ -33,6 +34,7 @@ function status(patch: Partial<PullRequestStatus>): PullRequestStatus {
  */
 function setup(
   options: {
+    isGemini?: (session: ReturnType<typeof sessionRecord>) => boolean;
     graphql?: (query: string) => Promise<unknown>;
     folders?: (worktree: string) => string[];
   } = {},
@@ -56,6 +58,7 @@ function setup(
     config: () => config,
     hosts: new HostRegistry([new GithubHost(graphql)]),
     env: process.env,
+    isGemini: options.isGemini ?? (() => false),
     pollPullRequests,
     dropDone,
     processFolders: async () => options.folders?.(worktree) ?? [],
@@ -379,6 +382,28 @@ describe('WorktreeService.list', () => {
 });
 
 describe('WorktreeService.remove', () => {
+  it('rechecks Gemini sessions that claim a folder during the final pull request lookup', async () => {
+    const { worktree, dir, store, service, session, trackPr, pushCommit } = setup({
+      isGemini: (session) => session.id === 'other',
+    });
+    const head = pushCommit();
+    trackPr({ state: 'merged', headRefOid: head });
+    store.insertSession(sessionRecord({ id: 'other', cwd: dir, needsReopen: true }));
+    const git = gitCommands.git;
+    let lookups = 0;
+    const lookup = vi.spyOn(gitCommands, 'git').mockImplementation((cwd, args, ...rest) => {
+      if (args[0] === 'merge-base' && ++lookups === 2)
+        store.updateSession('other', { workspaces: [worktree] });
+      return git(cwd, args, ...rest);
+    });
+    try {
+      await expect(service.remove(session(), worktree)).rejects.toThrow(/Antigravity/);
+      expect(existsSync(worktree)).toBe(true);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   it('refuses a worktree that is not safe to remove, and keeps it', async () => {
     const { worktree, service, session } = setup();
     writeFileSync(join(worktree, 'dirty.txt'), 'x\n');

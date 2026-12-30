@@ -33,6 +33,7 @@ function toVersion3(db: Database): void {
     DROP TABLE daemon_values;
     DROP TABLE host_alerts;
     ALTER TABLE sessions DROP COLUMN waiting_since;
+    ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
     ALTER TABLE threads DROP COLUMN fix;
     ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
     DROP INDEX threads_host_ref;
@@ -266,6 +267,27 @@ describe('Store', () => {
     expect(store.requestsAwaitingAgent('a').map((request) => request.threadId)).toEqual([waiting]);
   });
 
+  it('keeps a follow-up pending when the previous reply has the same timestamp', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const threadId = store.createThread({
+      sessionId: 'a',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+    });
+    const owner = { threadId, author: 'you' as const, authorName: 'You', at: 100 };
+    const agent = { threadId, author: 'agent' as const, authorName: 'Gemini', at: 100 };
+    store.addMessage({ ...owner, body: 'Which file?' });
+    store.addMessage({ ...agent, body: 'a.go' });
+    const followUp = store.addMessage({ ...owner, body: 'Which line?' });
+    expect(store.requestsAwaitingAgent('a').map((request) => request.id)).toEqual([followUp]);
+
+    store.addMessage({ ...agent, body: 'Line 1.' });
+    expect(store.requestsAwaitingAgent('a')).toEqual([]);
+  });
+
   it('finds a terminal by its id', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));
@@ -417,8 +439,9 @@ describe('Store', () => {
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
+       ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-       PRAGMA user_version = ${version - 22};`);
+       PRAGMA user_version = ${version - 25};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -568,9 +591,11 @@ describe('openDatabase', () => {
     store.insertSession(sessionRecord({ id: 'asking' }));
     const question = { state: 'needs_you', attention: 'Push?', attentionKind: 'question' } as const;
     store.updateSession('asking', question);
-    store.db.exec(
-      `DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following; PRAGMA user_version = ${version - 4}`,
-    );
+    store.db.exec(`ALTER TABLE threads DROP COLUMN pending_comment;
+      ALTER TABLE messages DROP COLUMN pending_answer;
+      ALTER TABLE messages DROP COLUMN request_id;
+      DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
+      PRAGMA user_version = ${version - 7}`);
     store.db.close();
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('expired')).toMatchObject({
@@ -895,8 +920,9 @@ describe('Store projects', () => {
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
+       ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-       PRAGMA user_version = ${version - 23}`);
+       PRAGMA user_version = ${version - 26}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

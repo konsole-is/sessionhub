@@ -7,7 +7,7 @@ import { keys } from '../../api/queries.ts';
 export type IntegrationState = 'connected' | 'incomplete' | 'absent';
 
 export const agentLabel = (status: InstallStatus) =>
-  status.agent === 'codex' ? 'Codex' : 'Claude Code';
+  status.agent === 'gemini' ? 'Gemini' : status.agent === 'codex' ? 'Codex' : 'Claude Code';
 
 export const integrationKey = (status: InstallStatus) =>
   `${status.agent ?? 'claude'}:${status.configDir}`;
@@ -22,7 +22,7 @@ export function missingParts(status: InstallStatus): string {
   const parts = [
     !status.hooks && 'hooks',
     !status.mcp && 'MCP server',
-    !(status.skills ?? status.agent !== 'codex') && 'skills',
+    !(status.skills ?? (status.agent === undefined || status.agent === 'claude')) && 'skills',
   ].filter(Boolean);
   return parts.length ? `Missing or out of date: ${parts.join(', ')}.` : '';
 }

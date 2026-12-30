@@ -1,0 +1,608 @@
+import { rmSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { z } from 'zod';
+import {
+  isFromOwner,
+  type DoneReport,
+  type GeminiStatus,
+  type HookEventParams,
+} from '@sessionhub/protocol';
+import { shellQuote } from '@sessionhub/protocol/node';
+import { readRegularFile } from '../fs/regular-file.ts';
+import { makePrivateDir } from '../private-dir.ts';
+import { overviewChanged, type Notifier } from '../notifier.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
+import type { SessionService } from '../sessions/session-service.ts';
+import { sendToGemini, type GeminiDelivery } from './gemini-inbox.ts';
+import { geminiDeliveryId } from './transcript.ts';
+import type { TurnReports } from './turn-reports.ts';
+
+const transcriptKey = (id: string) => 'gemini-transcript:' + id;
+
+const launchSchema = z.object({
+  sessionId: z.string(),
+  launchId: z.string(),
+});
+const statusSchema = launchSchema.extend({
+  conversationId: z.string().regex(/^\w[\w-]*$/),
+  transcriptPath: z.string().refine(isAbsolute).nullable(),
+  agentState: z.string().trim().min(1),
+  taskCount: z.number().int().nonnegative(),
+  toolConfirmationPending: z.boolean(),
+  searchPath: z.string(),
+});
+
+type ResetTurn = (id: string, startedAt: number | 'canceled') => void;
+
+type Prompt = { text: string; revision: number; at: number };
+
+interface Launch {
+  sessionId: string;
+  matches?: () => boolean;
+  marker?: string;
+  generation: number;
+  turnRevision: number;
+  claim?: { conversationId: string; pending: boolean; toolConfirmationPending: boolean };
+  status?: GeminiStatus;
+  staleIdle?: GeminiStatus;
+  activitySinceIdle?: boolean;
+  instructed?: boolean;
+  turn?: {
+    reminder?: 'pending' | 'continued';
+    earlierPrompts?: Set<number>;
+    hooksSeen: boolean;
+    statusStartRevision?: number;
+    prompt?: Prompt;
+    recordedInput?: Prompt;
+    sawIdle?: boolean;
+    done?: DoneReport;
+  };
+}
+
+function invalidateIdle(launch: Launch) {
+  launch.generation++;
+  if (launch.status?.agentState === 'idle') launch.staleIdle = launch.status;
+}
+
+export function injectGeminiInstructions(text: string) {
+  return text
+    ? { stdout: JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) }
+    : null;
+}
+
+function unfinishedGeminiRequest(path: string | null) {
+  if (!path) return;
+  try {
+    const tail = readRegularFile(path, 256 * 1024, { fromEnd: true });
+    const text = tail?.bytes.toString('utf8');
+    if (!text?.endsWith('\n')) return;
+    const line = text.trimEnd().split('\n').at(-1);
+    if (!line) return;
+    const step = JSON.parse(line);
+    if (
+      step.type === 'USER_INPUT' &&
+      step.source === 'USER_EXPLICIT' &&
+      step.status === 'DONE' &&
+      typeof step.content === 'string' &&
+      step.content.trim() &&
+      !/^\s*(?:<USER_REQUEST>\s*)?\[sessionhub restart\]/.test(step.content)
+    )
+      return text;
+  } catch {
+    return;
+  }
+}
+
+export class GeminiAdapter {
+  private revision = 0;
+  private readonly launches = new Map<string, Launch>();
+  private readonly store: Store;
+  private readonly sessions: SessionService;
+  private readonly notifier: Notifier;
+
+  constructor(store: Store, sessions: SessionService, notifier: Notifier) {
+    this.store = store;
+    this.sessions = sessions;
+    this.notifier = notifier;
+  }
+
+  start(
+    terminalId: string,
+    sessionId: string,
+    command: string,
+    dir: string,
+    state: string | undefined,
+    foreground: () => number | null,
+    shell: string,
+  ) {
+    const turnRevision = ++this.revision;
+    if (state) {
+      const file = resolve(state);
+      const matches = () => readRegularFile(file, 16)?.bytes.toString() === 'gemini';
+      this.launches.set(terminalId, { sessionId, generation: 0, turnRevision, matches });
+      return 'printf gemini >| ' + shellQuote(file.replaceAll('\\', '/')) + ' && ' + command;
+    }
+    makePrivateDir(dir);
+    const marker = resolve(dir, terminalId + '.gemini.pid');
+    const matches = () => Number(readRegularFile(marker, 16)?.bytes.toString()) === foreground();
+    this.launches.set(terminalId, { sessionId, generation: 0, turnRevision, matches, marker });
+    const fish = shell === 'fish';
+    const script = 'set -C; /bin/ps -o pgid= -p $$ > "$0"' + (fish ? ' && echo ready' : '');
+    const record = '/bin/sh -c ' + shellQuote(script) + ' ' + shellQuote(marker);
+    // Fish shares a job across a pipeline. Only the block should read the pipe.
+    if (fish)
+      return record + ' | begin; read -l sessionhub_ready; and ' + command + ' </dev/tty; end';
+    return '( ' + record + ' && ' + command + ' )';
+  }
+
+  detach(terminalId: string) {
+    const launch = this.launches.get(terminalId);
+    if (!launch) return;
+    delete launch.matches;
+    delete launch.claim;
+    delete launch.status;
+    delete launch.turn;
+  }
+
+  forget(terminalId: string) {
+    const marker = this.launches.get(terminalId)?.marker;
+    this.launches.delete(terminalId);
+    if (marker) {
+      try {
+        rmSync(marker, { force: true });
+      } catch {
+        return;
+      }
+    }
+  }
+
+  has(terminalId: string) {
+    return this.launches.has(terminalId);
+  }
+
+  /** A fork can request permission without changing the original session's attention. */
+  awaitsPermission(terminalId: string) {
+    const launch = this.launches.get(terminalId);
+    return launch?.claim?.toolConfirmationPending || launch?.status?.toolConfirmationPending;
+  }
+
+  /** A missing status cannot rule out an approval dialog, even in a fork. */
+  blocksInput(terminalId: string) {
+    const launch = this.launches.get(terminalId);
+    if (!launch) return false;
+    return (
+      !launch.matches?.() ||
+      !launch.claim?.conversationId ||
+      this.awaitsPermission(terminalId) ||
+      this.store.getSession(launch.sessionId)?.attentionKind === 'permission'
+    );
+  }
+
+  ownsSession(sessionId: string) {
+    return this.has(this.sessions.agentTerminal(sessionId)?.id ?? '');
+  }
+
+  ownsTranscript(session: SessionRecord) {
+    return (
+      session.agent === 'gemini' &&
+      !!session.transcriptPath &&
+      this.store.value(transcriptKey(session.id)) === session.transcriptPath
+    );
+  }
+
+  private live(terminalId: string, id: string) {
+    return (
+      this.sessions.agentTerminal(id)?.id === terminalId &&
+      this.sessions.agentRunning(id) &&
+      this.launches.get(terminalId)?.matches?.()
+    );
+  }
+
+  /** A conversation switch suspends the original binding until the owner returns to it. */
+  async report(params: unknown, resetTurn: ResetTurn) {
+    const identity = launchSchema.safeParse(params);
+    if (!identity.success) return null;
+    const { sessionId: id, launchId } = identity.data;
+    const launch = this.launches.get(launchId);
+    if (!launch?.matches || launch.sessionId !== id) return null;
+    invalidateIdle(launch);
+    const generation = launch.generation;
+    const parsed = statusSchema.safeParse(params);
+    if (!parsed.success) {
+      if (!launch.claim?.toolConfirmationPending) delete launch.claim;
+      delete launch.status;
+      return null;
+    }
+    const { sessionId: _id, launchId: _launchId, ...status } = parsed.data;
+    const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
+    if (launch.status?.conversationId !== conversationId) delete launch.status;
+    const claim = { conversationId, pending: true, toolConfirmationPending };
+    launch.claim = claim;
+    for (const [terminalId, other] of this.launches) {
+      if (
+        other !== launch &&
+        other.claim?.conversationId === conversationId &&
+        (other.claim.pending || this.live(terminalId, other.sessionId))
+      ) {
+        invalidateIdle(other);
+        invalidateIdle(launch);
+      }
+    }
+    try {
+      await this.sessions.refreshAgents();
+    } finally {
+      claim.pending = false;
+    }
+    if (
+      this.launches.get(launchId) !== launch ||
+      generation !== launch.generation ||
+      !this.live(launchId, id)
+    )
+      return null;
+    const session = this.store.getSession(id)!;
+    if (
+      (session.agentSessionId && session.agentSessionId !== conversationId) ||
+      this.soleClaim(conversationId) !== launch
+    )
+      return null;
+    const known = this.store.findSessionByAgentId('gemini', conversationId);
+    if (known && known.id !== id) return null;
+    launch.status = status;
+    const patch: Partial<SessionRecord> = {};
+    if (!session.agentSessionId) patch.agentSessionId = conversationId;
+    if (transcriptPath && session.transcriptPath !== transcriptPath) {
+      this.store.setValue(transcriptKey(id), transcriptPath);
+      patch.transcriptPath = transcriptPath;
+    }
+    const working =
+      agentState === 'working' || agentState === 'tool_use' || agentState === 'reviewing';
+    const active = working || toolConfirmationPending;
+    const firstStatus = launch.activitySinceIdle === undefined;
+    const newWork = active && (launch.turn ? launch.turn.sawIdle : !launch.activitySinceIdle);
+    if (active) launch.activitySinceIdle = true;
+    else if (agentState === 'idle') {
+      if (launch.turn) launch.turn.sawIdle = true;
+      else launch.activitySinceIdle = false;
+    }
+    if (active && launch.turn?.reminder === 'pending') {
+      launch.turn.reminder = 'continued';
+      launch.turn.sawIdle = false;
+    } else if (newWork) {
+      launch.turn = {
+        hooksSeen: false,
+        earlierPrompts: new Set(
+          this.store.recoveredGeminiReplies(id).map((reply) => reply.promptAt),
+        ),
+      };
+      if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
+      resetTurn(id, Date.now());
+      patch.done = null;
+    }
+    if (toolConfirmationPending && launch.turn) {
+      if (session.attentionKind !== 'permission') {
+        patch.state = 'needs_you';
+        patch.attentionKind = 'permission';
+        patch.attention = 'Answer the permission request in Antigravity.';
+        this.store.addActivity(id, patch.attention, 'attention');
+      }
+    } else if (
+      agentState === 'idle' &&
+      (session.state === 'working' || session.attentionKind === 'permission')
+    ) {
+      patch.state = 'idle';
+      patch.attention = null;
+    } else if (newWork || session.state === 'starting' || session.attentionKind === 'permission') {
+      patch.state = launch.turn || working ? 'working' : 'idle';
+      patch.attention = null;
+    }
+    if (Object.keys(patch).length) this.update(id, patch);
+    void this.sessions.continueAfterRestart(this.store.getSession(id)!).catch((error: Error) => {
+      process.stderr.write('Could not resume Gemini. ' + error.message + '\n');
+    });
+    return status;
+  }
+
+  private soleClaim(conversationId: string) {
+    let found: Launch | undefined;
+    for (const [terminalId, launch] of this.launches) {
+      if (
+        launch.claim?.conversationId !== conversationId ||
+        !this.live(terminalId, launch.sessionId)
+      )
+        continue;
+      if (found) return;
+      found = launch;
+    }
+    return found;
+  }
+
+  /** Only a single live, visible client can claim a conversation. */
+  find(conversationId: unknown) {
+    if (typeof conversationId !== 'string' || !conversationId) return;
+    const found = this.soleClaim(conversationId);
+    if (found?.status && this.store.getSession(found.sessionId)?.agentSessionId === conversationId)
+      return found;
+  }
+
+  current(id: string) {
+    const launch = this.find(this.store.getSession(id)?.agentSessionId);
+    return launch?.sessionId === id ? launch : undefined;
+  }
+
+  resumeReminder(launch: Launch) {
+    if (launch.turn?.reminder !== 'pending') return;
+    launch.turn.reminder = 'continued';
+    launch.turn.sawIdle = false;
+    invalidateIdle(launch);
+  }
+
+  /** For a saved prompt, pass the question ID from before the first wait. */
+  ownerSubmitted(terminalId: string, questionId?: string) {
+    const launch = this.launches.get(terminalId);
+    if (!launch) return;
+    if (!launch.turn && launch.activitySinceIdle) launch.activitySinceIdle = false;
+    invalidateIdle(launch);
+    const { sessionId } = launch;
+    if (
+      this.store.getSession(sessionId)?.attentionKind === 'question' &&
+      (questionId === undefined ||
+        this.sessions.geminiMessages.questionId(sessionId) === questionId) &&
+      this.current(sessionId) === launch
+    )
+      this.update(sessionId, { state: 'working', attention: null });
+  }
+
+  async deliver(delivery: GeminiDelivery) {
+    const launch = this.find(delivery.conversationId);
+    if (!launch) return false;
+    try {
+      const accepted = await sendToGemini(delivery);
+      if (accepted && !launch.turn) launch.activitySinceIdle = false;
+      return accepted;
+    } finally {
+      for (const client of this.launches.values())
+        if (client.sessionId === launch.sessionId) invalidateIdle(client);
+    }
+  }
+
+  restartCheck(session: SessionRecord) {
+    const { id, agentSessionId, transcriptPath } = session;
+    const input = unfinishedGeminiRequest(transcriptPath);
+    const revision = this.revision;
+    return () => {
+      const launch = this.current(id);
+      const status = launch?.status;
+      return (
+        !!input &&
+        !!launch &&
+        launch.turnRevision <= revision &&
+        !launch.turn &&
+        status !== launch.staleIdle &&
+        status?.conversationId === agentSessionId &&
+        status.agentState === 'idle' &&
+        status.taskCount === 0 &&
+        !status.toolConfirmationPending &&
+        status.transcriptPath === transcriptPath &&
+        unfinishedGeminiRequest(transcriptPath) === input
+      );
+    };
+  }
+
+  stopCheck(id: string) {
+    const original = this.current(id);
+    const turn = original?.turn;
+    return () => {
+      const launch = this.current(id);
+      if (!launch || launch !== original || (launch.turn && launch.turn !== turn)) return;
+      if (launch.status === launch.staleIdle) return;
+      if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.sawIdle) return;
+      return launch.status;
+    };
+  }
+
+  get turnRevision() {
+    return this.revision;
+  }
+
+  /** A startup hook can precede the visible client's first status line. */
+  async waitFor(root: unknown, conversation: unknown) {
+    if (typeof root !== 'string' || !root || root !== conversation) return;
+    await this.sessions.refreshAgents();
+    const deadline = Date.now() + 500;
+    while (
+      !this.find(root) &&
+      [...this.launches].some(
+        ([terminalId, launch]) =>
+          (!launch.claim?.conversationId ||
+            (launch.claim.pending && launch.claim.conversationId === root)) &&
+          this.live(terminalId, launch.sessionId),
+      ) &&
+      Date.now() < deadline
+    )
+      await pause(25);
+    return this.find(root);
+  }
+
+  private running(id: string) {
+    const terminal = this.sessions.agentTerminal(id);
+    return terminal && this.live(terminal.id, id) ? this.launches.get(terminal.id) : undefined;
+  }
+
+  activeTurn(id: string) {
+    return this.running(id)?.turn;
+  }
+
+  private update(id: string, patch: Partial<SessionRecord>) {
+    this.store.updateSession(id, patch);
+    this.notifier.changed('sessions');
+    overviewChanged(this.notifier, this.store, id);
+  }
+
+  private advanceTurn(launch: Launch) {
+    launch.turnRevision = ++this.revision;
+    invalidateIdle(launch);
+  }
+
+  async handle(
+    event: HookEventParams,
+    turns: TurnReports,
+    resetTurn: ResetTurn,
+    cancelReply: (session: SessionRecord, at: number) => void,
+  ) {
+    const { payload, at } = event;
+    if (payload.hookEventName !== event.event) return;
+    const { rootConversationId, conversationId } = payload;
+    if (
+      typeof rootConversationId !== 'string' ||
+      !rootConversationId ||
+      rootConversationId !== conversationId
+    )
+      return;
+    const canceled =
+      event.event === 'Stop' &&
+      (payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR');
+    if (canceled) {
+      const session = this.store.findSessionByAgentId('gemini', rootConversationId);
+      if (session && (!session.transcriptPath || this.ownsTranscript(session)))
+        cancelReply(session, at);
+    }
+    const revision = ++this.revision;
+    const visible = await this.waitFor(rootConversationId, conversationId);
+    const original =
+      !visible && event.event === 'Stop'
+        ? this.store.findSessionByAgentId('gemini', rootConversationId)
+        : undefined;
+    const launch = visible ?? (original && this.running(original.id));
+    const stale =
+      !launch ||
+      launch.turnRevision > revision ||
+      (launch.turn?.prompt && at < launch.turn.prompt.at) ||
+      (event.event !== 'SessionStart' &&
+        event.event !== 'PreInvocation' &&
+        (launch.turn?.statusStartRevision ?? 0) > revision);
+    if (
+      original &&
+      (stale || !launch.turn) &&
+      !canceled &&
+      payload.fullyIdle === true &&
+      (!original.transcriptPath || this.ownsTranscript(original))
+    )
+      this.store.recordGeminiStop(original.id, at);
+    if (!launch || (stale && event.event !== 'Stop')) return;
+    const id = launch.sessionId;
+    const patch: Partial<SessionRecord> = { hooksSeen: true };
+    const invocation = event.event === 'PreInvocation';
+    const takeInstructions = () => {
+      if (!invocation && event.event !== 'SessionStart') return false;
+      if (launch.instructed || this.current(id) !== launch) return false;
+      launch.instructed = true;
+      return true;
+    };
+    switch (event.event) {
+      case 'SessionStart':
+        break;
+      case 'PreInvocation':
+      case 'PreToolUse':
+      case 'PostToolUse': {
+        const previous = launch.turn?.prompt;
+        if (previous && previous.revision > revision) return;
+        const input = typeof payload.lastUserInput === 'string' ? payload.lastUserInput : undefined;
+        const initial =
+          Number(payload.invocationNum ?? 0) === 0 &&
+          payload.continuationActive !== true &&
+          Number(payload.executionNum ?? 0) === 0;
+        const newPrompt =
+          initial &&
+          ((invocation && launch.turn?.sawIdle) || (input && previous && input !== previous.text));
+        if (!launch.turn || newPrompt) {
+          if (!launch.turn && event.event === 'PostToolUse') return;
+          this.advanceTurn(launch);
+          launch.activitySinceIdle = true;
+          launch.turn = { hooksSeen: true };
+          resetTurn(id, at);
+          patch.done = null;
+        } else launch.turn.hooksSeen = true;
+        if (launch.turn.sawIdle) invalidateIdle(launch);
+        launch.turn.sawIdle = false;
+        if (launch.turn.reminder === 'pending' && (!initial || !invocation))
+          launch.turn.reminder = 'continued';
+        if (!launch.turn.prompt && input && (initial || !launch.turn.reminder)) {
+          launch.turn.prompt = { text: input, revision, at };
+          if (isFromOwner(input) && !geminiDeliveryId(input)) {
+            launch.turn.recordedInput = launch.turn.prompt;
+            this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
+          }
+        }
+        if (this.store.getSession(id)?.attentionKind !== 'permission') {
+          patch.state = 'working';
+          patch.attention = null;
+        }
+        const tool = payload.toolCall as { name?: unknown; args?: unknown } | undefined;
+        if (event.event === 'PreToolUse' && typeof tool?.name === 'string') {
+          this.store.addActivity(id, tool.name, 'info', at);
+          turns.noteTool(id, tool.name, tool.args);
+        }
+        break;
+      }
+      case 'Stop': {
+        if (!canceled && payload.fullyIdle !== true) return;
+        if (stale || !launch.turn) {
+          if (canceled || this.current(id) !== launch) return;
+          return {
+            session: this.store.getSession(id)!,
+            turn: undefined,
+            takeInstructions,
+            lateStop: true,
+          };
+        }
+        if (canceled) {
+          resetTurn(id, 'canceled');
+          this.advanceTurn(launch);
+          delete launch.turn;
+          patch.state = 'idle';
+          patch.done = null;
+          patch.attention = null;
+          this.store.addActivity(
+            id,
+            payload.terminationReason === 'ERROR' ? 'Gemini stopped with an error' : 'Canceled',
+            'info',
+            at,
+          );
+        }
+        break;
+      }
+      default:
+        return;
+    }
+    this.update(id, patch);
+    return { session: this.store.getSession(id)!, takeInstructions, turn: launch.turn };
+  }
+
+  finish(id: string, turns: TurnReports, at: number) {
+    const launch = this.running(id);
+    if (!launch?.turn) return;
+    const said = turns.turnEnd(id);
+    const patch: Partial<SessionRecord> = {
+      state: 'idle',
+      attention: null,
+      done: said?.waitingFor === 'done' ? (launch.turn.done ?? null) : null,
+    };
+    if (said?.waitingFor === 'answer' && said.question) {
+      patch.state = 'needs_you';
+      patch.attention = said.question.slice(0, 160);
+      patch.attentionKind = 'question';
+      this.sessions.geminiMessages.newQuestion(id);
+      patch.attentionOptions = this.sessions.supportsGeminiAnswers(id) ? said.options : null;
+      this.store.addActivity(id, patch.attention, 'attention', at);
+    } else if (said?.waitingFor === 'external' && said.waitingOn) {
+      patch.state = 'waiting';
+      patch.waitingSince = at;
+      patch.attention = said.waitingOn.slice(0, 160);
+      patch.attentionKind = null;
+    }
+    this.advanceTurn(launch);
+    delete launch.turn;
+    this.update(id, patch);
+  }
+}

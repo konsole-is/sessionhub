@@ -67,11 +67,12 @@ export class ClaudeInbox implements AgentInbox {
       ...(token ? [{ type: 'auth', token }] : []),
       { type: 'user', message: { role: 'user', content: text } },
     ];
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const finish = (sent: boolean) => {
         clearTimeout(timer);
         socket.destroy();
-        resolve(sent);
+        if (sent) resolve(true);
+        else reject(new Error('Claude inbox delivery is uncertain'));
       };
       let written = false;
       // A busy Claude Code still reads what the system took for it, so it must not go twice.
@@ -79,7 +80,7 @@ export class ClaudeInbox implements AgentInbox {
       socket.once('finish', () => (written = true));
       socket.once('error', () => finish(false));
       // Claude Code closes its side once it has read everything.
-      socket.once('close', () => finish(true));
+      socket.once('close', () => finish(written));
       socket.resume();
       socket.end(lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
     });

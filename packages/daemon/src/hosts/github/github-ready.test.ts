@@ -46,12 +46,13 @@ describe('githubReady', () => {
   it('is unreachable for another failure, with what gh said', async () => {
     expect(await readyWith('echo "error connecting to api.github.com" >&2; exit 1')).toEqual({
       state: 'unreachable',
-      detail: 'error connecting to api.github.com',
+      // The sh of Git on Windows can print a warning of its own first.
+      detail: expect.stringContaining('error connecting to api.github.com'),
     });
   });
 
-  it('is unreachable when gh does not answer in time', async () => {
-    expect(await readyWith('exec sleep 30', 200)).toEqual({
+  it('is unreachable when gh does not answer in time, also after a warning', async () => {
+    expect(await readyWith('echo "a warning" >&2; exec sleep 30', 500)).toEqual({
       state: 'unreachable',
       detail: 'gh timed out',
     });

@@ -1,14 +1,23 @@
-import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn as spawnPty } from 'node-pty';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultConfig } from '@sessionhub/protocol';
+import { defaultConfig, type HostItem } from '@sessionhub/protocol';
+import * as windows from '@sessionhub/protocol/windows';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { prNode } from '../../test/github-answers.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
+import { openDatabase } from '../store/db.ts';
+import { Store } from '../store/store.ts';
+import { collectTranscriptReplies } from '../agents/claude-adapter.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from '../review/review-service.ts';
+import { linuxProcess } from '../pty/background-commands.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService, SUBMIT_DELAY_MS } from './session-service.ts';
 import { ThreadService } from './thread-service.ts';
@@ -24,8 +33,17 @@ class FakeHost extends EventEmitter {
     return this.alive.has(id);
   }
 
-  pid(): null {
-    return null;
+  pid(): number {
+    return 10;
+  }
+
+  interactivePid(): number {
+    return this.pid();
+  }
+
+  group = 20;
+  foregroundGroup(_id?: string, _fresh?: boolean): number | null {
+    return this.group;
   }
 
   shellIdentity(): null {
@@ -61,6 +79,10 @@ class FakeHost extends EventEmitter {
     if (this.alive.has(id)) this.exit(id);
   }
 
+  async killAll(): Promise<void> {
+    for (const id of this.alive) this.kill(id);
+  }
+
   async waitForExit(): Promise<void> {}
 
   write(id: string, data: string): void {
@@ -85,18 +107,28 @@ class FakeHost extends EventEmitter {
  * a running agent until the test reopens it. Each session in `copies` holds a copy of the
  * review thread T1.
  */
-function setup(sessions: Array<{ id: string; parentId?: string }>, copies: string[]) {
-  const store = memoryStore();
+function setup(
+  sessions: Array<{ id: string; parentId?: string }>,
+  copies: string[],
+  store = memoryStore(),
+) {
   for (const { id, parentId = null } of sessions) {
     const cwd = tmpdir();
     store.insertSession(sessionRecord({ id, parentId, cwd, state: 'idle', needsReopen: true }));
     store.insertTerminal({ id: `term-${id}`, sessionId: id, kind: 'agent', title: '', cwd });
   }
   const host = new FakeHost();
+  let child = 'claude';
   const notifier = quietNotifier();
   const config = () => defaultConfig();
+  const readProcesses = vi.fn(async () => [
+    { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+    { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'wrapper' },
+    { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: child },
+  ]);
   const sessionService = new SessionService({
     store,
+    readProcesses,
     host: host as unknown as TerminalHost,
     notifier,
     config,
@@ -164,6 +196,12 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
     }),
   );
   const reopen = (id: string) => host.alive.add(`term-${id}`);
+  const runWrapper = (id: string, program: string) => {
+    child = program;
+    const terminal = 'term-' + id;
+    if (!sessionService.launchOf(id))
+      sessionService['launches'].set(terminal, { command: 'wrapper', hasMessageRule: false });
+  };
   const stop = (id: string) => host.alive.delete(`term-${id}`);
   const view = async (id: string) => (await changes.view(store.getSession(id)!)).threads;
   const authorsIn = (sessionId: string) =>
@@ -171,6 +209,9 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
   return {
     store,
     host,
+    readProcesses,
+    runWrapper,
+    runAgyWrapper: (id: string) => runWrapper(id, 'agy'),
     notifier,
     sessionService,
     threads,
@@ -187,6 +228,28 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
 }
 
 const KEY = 'github:acme/widgets#2';
+
+function latestFeedback(item: HostItem) {
+  const thread = item.pullRequest!.threads[0]!;
+  const comment = thread.comments.at(-1)!;
+  return {
+    kind: 'thread' as const,
+    threadId: thread.id,
+    id: comment.id,
+    author: comment.author,
+    at: comment.editedAt ?? comment.createdAt,
+  };
+}
+
+function saveFeedback(store: Store, item: HostItem) {
+  store.saveHostItem(KEY, {
+    kind: 'pr',
+    title: item.title,
+    detail: item.pullRequest!,
+    fetchedAt: Date.now(),
+    final: false,
+  });
+}
 
 /**
  * The setup above, with the pull request PR_URL listed for every session and read once: it
@@ -232,6 +295,2693 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([]);
     expect(store.threadsOf('A')).toEqual([]);
   });
+
+  it('keeps the terminal open if Stop finds a live agy job without a saved marker', async () => {
+    const { sessionService, reopen, host, runAgyWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    await expect(sessionService.stop('A')).rejects.toThrow(/Antigravity/);
+    expect(host.isAlive('term-A')).toBe(true);
+  });
+
+  it('remembers a foreground Gemini client seen only during refresh', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'wrapper');
+    vi.spyOn(host, 'foreground').mockReturnValueOnce('/opt/tools/agy');
+    await sessionService.refreshAgents();
+    host.exit('term-A');
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
+  });
+
+  it.each(['bash', 'python3', 'external picker'])(
+    'remembers a wrapped Gemini client after interactive setup in %s',
+    async (setupKind) => {
+      const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      const launcher = setupKind === 'external picker' ? 'python3' : setupKind;
+      sessionService.launchOf('A')!.command = launcher + ' wrapper';
+      const rows = await readProcesses();
+      rows[1]!.name = launcher;
+      vi.spyOn(host, 'foreground').mockReturnValue(launcher);
+      const setupRows = rows.slice(0, 2);
+      if (setupKind === 'external picker') setupRows.push({ ...rows[2]!, pid: 24, name: 'fzf' });
+      readProcesses.mockResolvedValue(setupRows);
+      sessionService['uncheckedLaunches'].add('term-A');
+      await sessionService.expireStarts(Date.now());
+      sessionService.ownerTypes('term-A', 'work\r');
+      await sessionService['waitForGeminiScans']('A');
+      readProcesses.mockResolvedValue(rows);
+      sessionService.ownerTypes('term-A', '/quit\r');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual([
+        ['term-A', 'work\r'],
+        ['term-A', '/quit\r'],
+      ]);
+      host.exit('term-A');
+      readProcesses.mockResolvedValue([]);
+      expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(true);
+    },
+  );
+
+  it.each([
+    ['agy', 'foreground job'],
+    ['claude', 'foreground job'],
+    ['agy', 'exec'],
+    ['claude', 'exec'],
+  ] as const)(
+    'keeps a live wrapper on an unreadable Archive scan and checks %s again on retry (%s)',
+    async (program, launch) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', program);
+      if (launch === 'exec') {
+        host.group = host.pid();
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 10, name: 'python3' },
+          { pid: 21, ppid: 10, pgid: 10, tpgid: 10, name: program },
+        ]);
+      }
+      readProcesses.mockResolvedValueOnce([]);
+      const archive = () => sessionService.archive('A', 'archive');
+      await expect(archive()).rejects.toMatchObject({ code: 'unavailable' });
+      expect(host.isAlive('term-A')).toBe(true);
+      expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(false);
+      if (program === 'agy') {
+        await expect(archive()).rejects.toThrow(/Antigravity/);
+        expect(host.isAlive('term-A')).toBe(true);
+      } else {
+        await archive();
+        expect(sessionService.get('A').state).toBe('archived');
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32').each(['claude', 'agy', 'unknown'])(
+    'checks a foreground job started during the Archive scan (%s)',
+    async (program) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', program);
+      const [shell] = await readProcesses();
+      readProcesses.mockResolvedValueOnce([shell!]);
+      if (program === 'unknown') readProcesses.mockResolvedValue([shell!]);
+      const archive = sessionService.archive('A', 'archive');
+      if (program === 'claude') {
+        await archive;
+        expect(sessionService.get('A').state).toBe('archived');
+      } else {
+        await expect(archive).rejects.toMatchObject({ code: 'unavailable' });
+        expect(host.isAlive('term-A')).toBe(true);
+        expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(program === 'agy');
+      }
+    },
+  );
+
+  it('refuses Archive but still shuts down when the process reader throws', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    readProcesses.mockRejectedValue(new Error('process scan failed'));
+    await expect.soft(sessionService.archive('A', 'archive')).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(host.isAlive('term-A')).toBe(true);
+    sessionService.beginStop();
+    await sessionService.shutdownTerminals();
+    expect(host.isAlive('term-A')).toBe(false);
+  });
+
+  it('keeps the worktree when an earlier scan sees Gemini but Archive sees no job', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    const rows = await readProcesses();
+    const snapshot = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<typeof rows>();
+    const second = Promise.withResolvers<void>();
+    readProcesses
+      .mockImplementationOnce(() => {
+        snapshot.resolve();
+        return first.promise;
+      })
+      .mockImplementationOnce(async () => {
+        second.resolve();
+        return [];
+      });
+    const checking = sessionService.refreshAutoFixTargets(['A']);
+    await snapshot.promise;
+    const archive = sessionService.archive('A', 'archive');
+    await second.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    first.resolve(rows);
+    await checking;
+    await expect(archive).rejects.toThrow(/Antigravity/);
+    expect(host.isAlive('term-A')).toBe(true);
+  });
+
+  it('keeps an earlier observation of Gemini when Reopen replaces the terminal', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    const rows = await readProcesses();
+    const scan = Promise.withResolvers<typeof rows>();
+    const started = Promise.withResolvers<void>();
+    readProcesses.mockImplementationOnce(() => {
+      started.resolve();
+      return scan.promise;
+    });
+    const checking = sessionService.refreshAutoFixTargets(['A']);
+    await started.promise;
+    host.exited.add('term-A');
+    const refresh = host.refreshForeground.bind(host);
+    vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+      await refresh();
+      await checking;
+    });
+    const retry = sessionService.reopen('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    scan.resolve(rows);
+    await checking;
+    await expect(retry).rejects.toThrow(/Antigravity/);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['agy', 'missing job', 'new question', 'duplicate'])(
+    'reports whether the answer reached the question after the live check (%s)',
+    async (change) => {
+      const { sessionService, store, reopen, runWrapper, host, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runWrapper('A', change === 'agy' ? 'agy' : 'claude');
+      store.updateSession('A', {
+        state: 'needs_you',
+        attention: 'Which branch?',
+        attentionKind: 'question',
+        attentionOptions: ['trunk', 'release'],
+      });
+      if (change === 'missing job') readProcesses.mockResolvedValueOnce([]);
+      if (change === 'new question') {
+        const rows = await readProcesses();
+        readProcesses.mockImplementationOnce(async () => {
+          store.updateSession('A', { attention: 'Where should I push?' });
+          return rows;
+        });
+      }
+      const answer = () => sessionService.chooseOption('A', 1);
+      if (change === 'duplicate') {
+        expect(await Promise.all([answer(), answer()])).toEqual([true, false]);
+        expect(host.written).toEqual([
+          ['term-A', 'release'],
+          ['term-A', '\r'],
+        ]);
+        expect(sessionService.get('A').state).toBe('working');
+      } else {
+        expect(await answer()).toBe(false);
+        expect(host.written).toEqual([]);
+        expect(sessionService.get('A').state).toBe('needs_you');
+      }
+    },
+  );
+
+  it('refuses a saved prompt when the owner started a new job before the first scan', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'cat');
+    host.group = host.pid();
+    vi.spyOn(host, 'foreground').mockReturnValueOnce(sessionService.shellName());
+    sessionService.ownerTypes('term-A', 'cat\r');
+    host.group = 20;
+    expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+    expect(host.written).toEqual([['term-A', 'cat\r']]);
+  });
+
+  it.each([
+    ['same client', ['Feedback', '\r']],
+    ['detached shell', ['Feedback', '\r']],
+    ['exiting parent', ['Feedback', '\r']],
+    ['exiting parent with agy', []],
+    ['exiting parent with unmarked agy', []],
+    ['exiting parent followed by agy', []],
+    ['exiting parent with two clients', []],
+    ['exiting parent with surviving helper', []],
+    ['exiting parent with another unreadable wrapper', []],
+    ['exiting parent with replacement', []],
+    ['exiting parent with replaced child', []],
+    ['exiting parent in other terminal', []],
+    ['exiting parent scan fails', []],
+    ['unreadable parent', []],
+    ['exiting agy', []],
+    ['other terminal shell', []],
+    ['two wrapped clients', []],
+    ['parent PID reused', ['Feedback', '\r']],
+    ['wrapped agy', []],
+    ['saved prompt', ['Feedback', '\r']],
+    ['other terminal', []],
+    ['missing marker', []],
+    ['different job', []],
+    ['two clients', []],
+    ['replacement', ['Feedback']],
+    ['reused PID', ['Feedback']],
+    ['agy', []],
+  ] as const)(
+    'checks a Git Bash client after its exec wrapper has exited (%s)',
+    async (scenario, keys) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runWrapper('A', 'node');
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      const platform = process.platform;
+      const environment = vi
+        .spyOn(windows, 'windowsProcessEnvironment')
+        .mockImplementation((pid) => {
+          if (pid === 19 && scenario === 'other terminal shell') return ['SESSIONHUB_TERMINAL=b'];
+          if (scenario === 'missing marker' || pid === 19) return [];
+          if (pid === 20 && scenario === 'exiting parent with unmarked agy') return [];
+          return [
+            pid === 20 && scenario.endsWith('other terminal')
+              ? 'SESSIONHUB_TERMINAL=b'
+              : 'SESSIONHUB_TERMINAL=a',
+          ];
+        });
+      try {
+        const stateFile = join(dir, 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(sessionService.launchOf('A')!, { stateFile, command: 'codex' });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        vi.spyOn(host, 'interactivePid').mockReturnValue(11);
+        const row = (pid: number, ppid: number, name: string) => ({
+          pid,
+          ppid,
+          pgid: 0,
+          tpgid: 0,
+          name,
+          started: String(pid),
+        });
+        const shells = [row(10, 1, 'bash'), row(11, 10, 'bash')];
+        const clientIsAgy =
+          scenario.endsWith('agy') &&
+          scenario !== 'exiting agy' &&
+          scenario !== 'exiting parent followed by agy';
+        const node = row(20, 19, clientIsAgy ? 'agy' : 'node');
+        const other = row(21, 19, 'node');
+        sessionService['family']('A').job = {
+          add: () => false,
+          includes: (pid) => pid !== 20 || scenario !== 'different job',
+          remain: () => true,
+          close: vi.fn(),
+        };
+        let initial = true;
+        readProcesses.mockImplementation(async () => {
+          if (scenario === 'exiting agy') {
+            return [...shells, { ...row(19, 11, 'agy'), started: undefined }, node];
+          }
+          if (scenario.startsWith('exiting parent') || scenario === 'unreadable parent') {
+            const live = [...shells, row(19, 18, 'sh'), node];
+            if (scenario === 'exiting parent with surviving helper') {
+              if (!initial) return [...shells, row(19, 18, 'sh'), other];
+              live.push(other);
+            }
+            if (scenario === 'exiting parent with replaced child')
+              live.push(initial ? row(21, 20, 'aider') : row(22, 20, 'cat'));
+            if (initial || scenario === 'unreadable parent') {
+              initial = false;
+              const linked =
+                scenario === 'exiting parent' ||
+                scenario === 'exiting parent with unmarked agy' ||
+                scenario === 'unreadable parent';
+              return [...live, { ...row(18, linked ? 11 : 1, 'sh'), started: undefined }];
+            }
+            if (scenario === 'exiting parent scan fails')
+              throw new Error('Windows did not list the processes');
+            if (scenario === 'exiting parent followed by agy') return [...live, row(21, 20, 'agy')];
+            if (scenario === 'exiting parent with two clients') return [...live, other];
+            if (scenario === 'exiting parent with another unreadable wrapper')
+              return [...live, { ...row(22, 1, 'sh'), started: undefined }, row(23, 22, 'agy')];
+            if (scenario === 'exiting parent with replacement') return [...shells, other];
+            return live;
+          }
+          if (['detached shell', 'other terminal shell', 'wrapped agy'].includes(scenario))
+            return [...shells, row(19, 18, 'sh'), node];
+          if (scenario === 'two wrapped clients')
+            return [...shells, row(19, 18, 'sh'), node, other];
+          if (scenario === 'parent PID reused')
+            return [...shells, { ...row(19, 1, 'other'), started: '30' }, node];
+          if (scenario === 'reused PID' && host.written.length)
+            return [...shells, { ...node, started: '99' }];
+          if (scenario === 'replacement' && host.written.length) return [...shells, other];
+          return scenario === 'two clients' ? [...shells, node, other] : [...shells, node];
+        });
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+        const delivered =
+          scenario === 'saved prompt'
+            ? await sessionService.sendPrompt('A', 'Feedback', true)
+            : await sessionService.deliverToAgent('A', 'Feedback', {
+                label: { from: 'sessionhub', purpose: 'test' },
+              });
+        expect(delivered).toBe(keys.length === 2);
+        expect(host.written.map(([, data]) => data)).toEqual(keys);
+        if (scenario.endsWith('agy')) expect(store.value('gemini-conversation:A')).toBe('active');
+      } finally {
+        Object.defineProperty(process, 'platform', { value: platform });
+        environment.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('does not send Enter when Git Bash starts another job after the draft', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+    const stateFile = join(dir, 'terminal.state');
+    try {
+      writeFileSync(stateFile, 'agent');
+      Object.assign(sessionService.launchOf('A')!, { stateFile });
+      vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+      const write = host.write.bind(host);
+      vi.spyOn(host, 'write').mockImplementationOnce((id, data) => {
+        write(id, data);
+        writeFileSync(stateFile, 'busy');
+      });
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private draft']]);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['before typing', 'before Enter', 'in a new job', 'during refresh', 'after exit'])(
+    'protects a saved prompt when the client changes %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      await sessionService.refreshAutoFixTargets(['A']);
+      const typed = when === 'before Enter' || when === 'in a new job';
+      if (when === 'after exit') host.group = 30;
+      else if (when === 'during refresh')
+        vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+          host.group = 30;
+        });
+      else if (!typed) runWrapper('A', 'agy');
+      else {
+        const write = host.write.bind(host);
+        vi.spyOn(host, 'write').mockImplementationOnce((id, data) => {
+          write(id, data);
+          if (when === 'in a new job') host.group = 30;
+          else runWrapper('A', 'agy');
+        });
+      }
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual(typed ? [['term-A', 'Private draft']] : []);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(!typed);
+      expect(sessionService.get('A').state).toBe('idle');
+    },
+  );
+
+  it.each(['text', 'Enter'])(
+    'withholds saved prompt %s when a new program takes over the same process group',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const foreground = vi.spyOn(host, 'foreground');
+      if (when === 'text') {
+        vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+          foreground.mockReturnValue('cat');
+        });
+      } else {
+        vi.spyOn(host, 'write').mockImplementationOnce((id, data) => {
+          host.written.push([id, data]);
+          foreground.mockReturnValue('cat');
+        });
+      }
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual(when === 'text' ? [] : [['term-A', 'Private draft']]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a saved prompt when the process list lacks the foreground job',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      readProcesses.mockResolvedValueOnce([{ pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' }]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each([
+    'a setup command',
+    'Enter during setup',
+    'an unreadable group',
+    'a profile assignment',
+    'a setup assignment',
+    'a version check',
+  ])('accepts a saved prompt after the first check saw %s', async (first) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    if (first !== 'an unreadable group') {
+      const setup = first === 'a setup assignment' ? 'GIT_TERMINAL_PROMPT=0 git' : 'git';
+      const program = first === 'a profile assignment' ? 'CODEX_HOME=/dir codex' : 'codex';
+      sessionService.launchOf('A')!.command =
+        first === 'a version check' ? 'node --version && codex' : `${setup} fetch && ${program}`;
+      const pid = first === 'a version check' ? 2_147_483_647 : 15;
+      readProcesses.mockResolvedValueOnce([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+        {
+          pid,
+          ppid: 10,
+          pgid: pid,
+          tpgid: pid,
+          name: first === 'a version check' ? 'node' : 'git',
+        },
+      ]);
+      sessionService['uncheckedLaunches'].add('term-A');
+      await sessionService.expireStarts(Date.now());
+      if (first === 'Enter during setup') {
+        host.group = 15;
+        vi.spyOn(host, 'foreground').mockReturnValueOnce('git');
+        sessionService.ownerTypes('term-A', '\r');
+        host.group = 20;
+      }
+    } else {
+      vi.spyOn(host, 'foregroundGroup').mockReturnValueOnce(null);
+      sessionService.ownerTypes('term-A', '\r');
+      await sessionService.refreshAutoFixTargets(['A']);
+    }
+    expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+    expect(host.written.at(-1)).toEqual(['term-A', 'Run the tests']);
+  });
+
+  it.each(['Unix', 'Git Bash'])(
+    'keeps saved prompts with the first recipient in a compound profile on %s',
+    async (shell) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const launch = sessionService.launchOf('A')!;
+      launch.command = 'run-agent; cat';
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      try {
+        const launcher = { pid: 11, ppid: 10, pgid: 11, tpgid: 20, name: 'bash' };
+        if (shell === 'Git Bash') {
+          const stateFile = join(dir, 'terminal.state');
+          writeFileSync(stateFile, 'agent');
+          Object.assign(launch, { stateFile });
+          vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+          vi.spyOn(host, 'interactivePid').mockReturnValue(launcher.pid);
+        }
+        const rows = await readProcesses();
+        readProcesses.mockResolvedValue([
+          rows[0]!,
+          ...(shell === 'Git Bash' ? [launcher] : []),
+          { ...rows[1]!, ppid: host.interactivePid(), name: 'run-agent' },
+          rows[2]!,
+        ]);
+        expect(await sessionService.sendPrompt('A', 'Finish', true)).toBe(true);
+        host.group = 30;
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+          ...(shell === 'Git Bash' ? [launcher] : []),
+          { pid: 30, ppid: host.interactivePid(), pgid: 30, tpgid: 30, name: 'cat' },
+        ]);
+        expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+        expect(host.written).toEqual([
+          ['term-A', 'Finish'],
+          ['term-A', '\r'],
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['aider; launch-next', 'run-agent; cat'])(
+    'refuses a saved prompt when only the configured agent matches a live process (%s)',
+    async (command) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'codex' });
+      runWrapper('A', 'codex');
+      sessionService.launchOf('A')!.command = command;
+      vi.spyOn(host, 'foreground').mockReturnValue('codex');
+      const rows = await readProcesses();
+      readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each(['original shell PID', 'cached setup group', 'ash executable'])(
+    'recognizes a different interactive shell with the %s',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'cat');
+      sessionService.launchOf('A')!.command =
+        kind === 'cached setup group' ? 'git fetch && codex' : 'aider';
+      const shell =
+        kind === 'ash executable' ? 'ash' : sessionService.shellName() === 'zsh' ? 'bash' : 'zsh';
+      host.group = kind === 'cached setup group' ? 15 : host.pid();
+      readProcesses.mockResolvedValue([{ pid: 10, ppid: 1, pgid: 10, tpgid: 10, name: shell }]);
+      vi.spyOn(host, 'foreground').mockReturnValueOnce(shell).mockReturnValue('cat');
+      sessionService.ownerTypes('term-A', 'cat\r');
+      host.group = 20;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: shell },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'cat\r']]);
+    },
+  );
+
+  it('does not pin a stale shell group when the agent already takes keys', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    vi.spyOn(host, 'foregroundGroup').mockImplementation((_id, fresh) =>
+      fresh ? host.group : host.pid(),
+    );
+    sessionService.ownerTypes('term-A', '\r');
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written.at(-1)).toEqual(['term-A', 'Next task']);
+  });
+
+  it.each(['startup', 'manual Enter'])(
+    'refuses a first saved prompt for the next command after %s identified the agent',
+    async (source) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = 'run-agent; cat';
+      if (source === 'startup') {
+        sessionService['uncheckedLaunches'].add('term-A');
+        await sessionService.expireStarts(Date.now());
+      } else sessionService.ownerTypes('term-A', '\r');
+      host.group = 30;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+      expect(host.written.some(([, text]) => text === 'Private draft')).toBe(false);
+    },
+  );
+
+  it.each(['before text', 'before Enter'])(
+    'denies an old message scan when a new one saw a wrapped Gemini client %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const rows = await readProcesses();
+      const started = Promise.withResolvers<void>();
+      const first = Promise.withResolvers<typeof rows>();
+      if (when === 'before Enter') readProcesses.mockResolvedValueOnce(rows);
+      readProcesses.mockImplementationOnce(() => {
+        started.resolve();
+        return first.promise;
+      });
+      const sent = sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await started.promise;
+      runWrapper('A', 'agy');
+      await sessionService.refreshAutoFixTargets(['A']);
+      first.resolve(rows);
+      expect(await sent).toBe(false);
+      expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'review']]);
+    },
+  );
+
+  it.each([
+    ['claude | tee output.log', 'cat'],
+    ['claude', 'cat'],
+    ['run-agent', 'cat'],
+    ['claude', 'codex'],
+  ])(
+    'rejects a later profile command even when %s exited before any scan and started %s',
+    async (first, next) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', next);
+      sessionService.launchOf('A')!.command = first + '; ' + next;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: next },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each(['saved prompt', 'typed feedback'])(
+    'delivers %s to a direct client with a concurrent pipeline stage',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = 'claude | tee output.log';
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'claude' },
+        { pid: 21, ppid: 10, pgid: 20, tpgid: 20, name: 'tee' },
+      ]);
+      const sent =
+        kind === 'saved prompt'
+          ? await sessionService.sendPrompt('A', 'Review', true)
+          : await sessionService.deliverToAgent('A', 'Review', {
+              label: { from: 'sessionhub', purpose: 'test' },
+            });
+      expect(sent).toBe(true);
+      expect(host.written.map(([, data]) => data)).toEqual(['Review', '\r']);
+    },
+  );
+
+  it.each(['first scan', 'before text', 'before Enter', 'same child'])(
+    'checks the recipient in a peer pipeline stage (%s)',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      vi.spyOn(host, 'foreground').mockReturnValue('tee');
+      sessionService.launchOf('A')!.command =
+        when === 'first scan'
+          ? "tee /dev/null | sh -c 'claude; exec cat'"
+          : 'tee /dev/null | run-agent';
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' };
+      const tee = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'tee' };
+      const peer = { ...tee, pid: 21, name: 'sh' };
+      const child = { ...tee, pid: 22, ppid: 21, name: 'claude' };
+      const original = [shell, tee, peer, child];
+      readProcesses.mockResolvedValue(original);
+      if (when !== 'first scan') await sessionService.refreshAutoFixTargets(['A']);
+      if (when === 'before Enter') readProcesses.mockResolvedValueOnce(original);
+      if (when !== 'same child')
+        readProcesses.mockResolvedValue([shell, tee, { ...peer, name: 'cat' }]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(
+        when === 'same child',
+      );
+      const expected = when === 'first scan' || when === 'before text' ? [] : ['Private text'];
+      if (when === 'same child') expected.push('\r');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+    },
+  );
+
+  it.each(['before text', 'before Enter'])(
+    'does not follow a replacement inside the same foreground group %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = "sh -c 'claude; exec cat'";
+      await sessionService.refreshAutoFixTargets(['A']);
+      if (when === 'before Enter') readProcesses.mockResolvedValueOnce(await readProcesses());
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'cat' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private draft', true)).toBe(false);
+      expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private draft']]);
+    },
+  );
+
+  it.each([
+    ['before text', 'exec'],
+    ['before Enter', 'exec'],
+    ['before text', 'child'],
+    ['before Enter', 'child'],
+  ])('refuses a replacement during the final foreground refresh %s (%s)', async (when, kind) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command =
+      kind === 'exec' ? "sh -c 'aider; exec cat'" : "sh -c 'aider; cat; echo done'";
+    const rows = await readProcesses();
+    rows[1]!.name = 'sh';
+    readProcesses.mockResolvedValue(rows);
+    const foreground = vi.spyOn(host, 'foreground').mockReturnValue('sh');
+    let refreshes = 0;
+    vi.spyOn(host, 'refreshForeground').mockImplementation(async () => {
+      if (++refreshes !== (when === 'before text' ? 2 : 3)) return;
+      if (kind === 'exec') foreground.mockReturnValue('cat');
+      else
+        readProcesses.mockResolvedValue([
+          rows[0]!,
+          rows[1]!,
+          { ...rows[2]!, pid: 22, name: 'cat' },
+        ]);
+    });
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private text']]);
+  });
+
+  it('lets a custom agent receive prompts after shell setup', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'my-agent');
+    sessionService.launchOf('A')!.command = 'export DEBUG=1; cd repo && my-agent';
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'my-agent' },
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Run the tests']]);
+  });
+
+  it('keeps a custom agent available after an external setup command', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command = 'git fetch && aider';
+    readProcesses.mockResolvedValueOnce([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 15, name: 'sh' },
+      { pid: 15, ppid: 10, pgid: 15, tpgid: 15, name: 'git' },
+    ]);
+    sessionService['uncheckedLaunches'].add('term-A');
+    await sessionService.expireStarts(Date.now());
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'aider' },
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Run the tests', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Run the tests']]);
+  });
+
+  it.each(['Unix', 'Git Bash', 'Python'])(
+    'recognizes a replacement inside a custom shell script on %s',
+    async (shell) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      const launch = sessionService.launchOf('A')!;
+      launch.command = "sh -c 'aider; exec cat'";
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      try {
+        if (shell === 'Git Bash') {
+          const stateFile = join(dir, 'terminal.state');
+          writeFileSync(stateFile, 'agent');
+          Object.assign(launch, { stateFile });
+          vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        }
+        const terminal = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+        const wrapper = {
+          pid: 20,
+          ppid: 10,
+          pgid: 20,
+          tpgid: 20,
+          name: shell === 'Python' ? 'python3' : 'sh',
+        };
+        if (shell === 'Python') launch.command = 'python3 run.py';
+        readProcesses.mockResolvedValue([
+          terminal,
+          wrapper,
+          { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'aider' },
+        ]);
+        await sessionService.refreshAutoFixTargets(['A']);
+        readProcesses.mockResolvedValue(
+          shell === 'Python'
+            ? [terminal, wrapper, { pid: 22, ppid: 20, pgid: 20, tpgid: 20, name: 'cat' }]
+            : [terminal, { ...wrapper, name: 'cat' }],
+        );
+        expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+        expect(host.written).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['\r', '\x1b[13u', '\x03', '\x04'])(
+    'remembers a wrapped agy seen on exit before any scan (%j)',
+    async (key) => {
+      const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('agy');
+      sessionService.ownerTypes('term-A', '/quit' + key);
+      foreground.mockRestore();
+      host.exited.add('term-A');
+      readProcesses.mockResolvedValue([]);
+      await expect(sessionService.archive('A', 'archive')).rejects.toThrow(/Antigravity/);
+    },
+  );
+
+  it('keeps the worktree when a prompt sees agy just before a foreground refresh', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    vi.spyOn(host, 'foreground').mockReturnValueOnce('agy');
+    vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+      host.group = host.pid();
+    });
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual([]);
+    host.exited.add('term-A');
+    readProcesses.mockResolvedValue([]);
+    await expect(sessionService.archive('A', 'archive')).rejects.toThrow(/Antigravity/);
+  });
+
+  it('uses the scanned client when the cached group still names the setup job', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'git fetch && codex';
+    vi.spyOn(host, 'foregroundGroup').mockImplementation((_id, fresh) => (fresh ? host.group : 15));
+    vi.spyOn(host, 'foreground').mockReturnValue('codex');
+    sessionService.ownerTypes('term-A', '\r');
+    await sessionService['waitForGeminiScans']('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([
+      ['term-A', '\r'],
+      ['term-A', 'Next task'],
+    ]);
+  });
+
+  it.each(['replacement', 'restart', 'cancel'])(
+    'stops remaining message writes when a wrapper changes clients (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const label = { from: 'sessionhub', purpose: 'test' } as const;
+      const rows = await readProcesses();
+      const next = { ...rows[2]!, pid: 22, name: change === 'restart' ? 'claude' : 'cat' };
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue([rows[0]!, rows[1]!, next]);
+      const submitted = vi.fn();
+      expect(
+        await sessionService.deliverToAgent('A', 'first', {
+          label,
+          canSubmit: () => change !== 'cancel',
+          onSubmitted: submitted,
+        }),
+      ).toBe(false);
+      expect(submitted).not.toHaveBeenCalled();
+      expect(host.written).toEqual([['term-A', 'first']]);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(false);
+
+      readProcesses.mockResolvedValue([rows[0]!, rows[1]!, { ...next, pid: 23, name: 'codex' }]);
+      sessionService.ownerTypes('term-A', '\x03');
+      expect(await sessionService.deliverToAgent('A', 'second', { label })).toBe(true);
+      expect(host.written.slice(-2)).toEqual([
+        ['term-A', 'second'],
+        ['term-A', '\r'],
+      ]);
+    },
+  );
+
+  it.each(['before Enter', 'after Enter', 'during a dialog', 'same client'])(
+    'checks the recipient again before releasing held owner input (%s)',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, store, notifier } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runWrapper('A', 'claude');
+      const sent = sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await vi.waitFor(() => expect(host.written).toHaveLength(1));
+      const released = sessionService['typing'].get('term-A');
+      sessionService.ownerTypes('term-A', 'private draft');
+      if (when === 'before Enter') runWrapper('A', 'cat');
+      else {
+        await vi.waitFor(() => expect(host.written).toHaveLength(2));
+        if (when === 'after Enter') runWrapper('A', 'cat');
+        if (when === 'during a dialog') {
+          store.updateSession('A', {
+            state: 'needs_you',
+            attention: 'ls',
+            attentionKind: 'permission',
+          });
+          await sent;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          runWrapper('A', 'cat');
+          store.updateSession('A', { state: 'working' });
+          notifier.changed('sessions', 'A');
+        }
+      }
+      expect(await sent).toBe(when !== 'before Enter');
+      await released;
+      const expected = when === 'before Enter' ? ['review'] : ['review', '\r'];
+      if (when === 'same client') expected.push('private draft');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+    },
+  );
+
+  it.each(['text', 'Enter', 'cancellation', 'held keys'])(
+    'checks the foreground name after a stale message snapshot before %s',
+    async (step) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('claude');
+      const rows = await readProcesses();
+      const started = Promise.withResolvers<void>();
+      const pending = Promise.withResolvers<typeof rows>();
+      if (step !== 'text') readProcesses.mockResolvedValueOnce(rows);
+      if (step === 'held keys') readProcesses.mockResolvedValueOnce(rows);
+      readProcesses.mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      });
+      const label = { from: 'sessionhub', purpose: 'test' } as const;
+      const delivery = sessionService.deliverToAgent('A', 'review', {
+        label,
+        canSubmit: () => step !== 'cancellation',
+        onSubmitted: () => sessionService.ownerTypes('term-A', 'private'),
+      });
+      await started.promise;
+      const released = sessionService['typing'].get('term-A');
+      foreground.mockReturnValue('cat');
+      pending.resolve(rows);
+      expect(await delivery).toBe(step === 'held keys');
+      await released;
+      const expected = step === 'text' ? [] : ['review'];
+      if (step === 'held keys') expected.push('\r');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+
+      foreground.mockReturnValue('codex');
+      runWrapper('A', 'codex');
+      sessionService.ownerTypes('term-A', '\x03');
+      expect(await sessionService.deliverToAgent('A', 'next', { label })).toBe(true);
+      expect(host.written.slice(-2)).toEqual([
+        ['term-A', 'next'],
+        ['term-A', '\r'],
+      ]);
+    },
+  );
+
+  it.each(['ready', 'cancel', 'submit'])(
+    'checks the foreground name after a message callback changes it (%s)',
+    async (step) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const foreground = vi.spyOn(host, 'foreground').mockReturnValue('claude');
+      const switchToCat = () => foreground.mockReturnValue('cat');
+      const sent = await sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+        ready: () => {
+          if (step === 'ready') switchToCat();
+          return true;
+        },
+        canSubmit: () => {
+          if (step === 'cancel') switchToCat();
+          return step !== 'cancel';
+        },
+        beforeSubmit: switchToCat,
+      });
+      expect(sent).toBe(false);
+      expect(host.written).toEqual(step === 'ready' ? [] : [['term-A', 'review']]);
+      expect(sessionService.takesMessage('A', 'feedback')).toBe(step === 'ready');
+    },
+  );
+
+  it('stops releasing held input if the foreground name changes between writes', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const foreground = vi.spyOn(host, 'foreground').mockReturnValue('claude');
+    const write = host.write.bind(host);
+    vi.spyOn(host, 'write').mockImplementation((id, data) => {
+      write(id, data);
+      if (data === 'first') foreground.mockReturnValue('cat');
+    });
+    const sent = sessionService.deliverToAgent('A', 'review', {
+      label: { from: 'sessionhub', purpose: 'test' },
+      onSubmitted: () => {
+        sessionService.ownerTypes('term-A', 'first');
+        sessionService.ownerTypes('term-A', 'private');
+      },
+    });
+    const released = sessionService['typing'].get('term-A');
+    expect(await sent).toBe(true);
+    await released;
+    expect(host.written.map(([, data]) => data)).toEqual(['review', '\r', 'first']);
+  });
+
+  it.each(['same client', 'replacement'])(
+    'keeps new input behind held keys while checking the wrapped child (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      vi.spyOn(host, 'foreground').mockReturnValue('wrapper');
+      const rows = await readProcesses();
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      readProcesses.mockImplementation(async () => {
+        if (host.written.at(-1)?.[1] === '/quit\r') {
+          started.resolve();
+          await resume.promise;
+          if (change === 'replacement')
+            return [rows[0]!, rows[1]!, { ...rows[2]!, pid: 22, name: 'cat' }];
+        }
+        return rows;
+      });
+      const sent = sessionService.deliverToAgent('A', 'review', {
+        label: { from: 'sessionhub', purpose: 'test' },
+        onSubmitted: () => {
+          sessionService.ownerTypes('term-A', '/quit\r');
+          sessionService.ownerTypes('term-A', 'private');
+        },
+      });
+      const released = sessionService['typing'].get('term-A');
+      expect(await sent).toBe(true);
+      await Promise.race([started.promise, released]);
+      sessionService.ownerTypes('term-A', ' draft');
+      const during = host.written.map(([, data]) => data);
+      resume.resolve();
+      await released;
+      const expected = ['review', '\r', '/quit\r'];
+      expect(during).toEqual(expected);
+      if (change === 'same client') expected.push('private', ' draft');
+      expect(host.written.map(([, data]) => data)).toEqual(expected);
+    },
+  );
+
+  it('rejects a stale message snapshot after a newer scan saw a replacement', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<typeof rows>();
+    readProcesses.mockResolvedValueOnce(rows).mockImplementationOnce(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const delivery = sessionService.deliverToAgent('A', 'review', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await started.promise;
+    runWrapper('A', 'cat');
+    await sessionService.refreshAutoFixTargets(['A']);
+    pending.resolve(rows);
+    expect(await delivery).toBe(false);
+    expect(host.written).toEqual([['term-A', 'review']]);
+  });
+
+  it.skipIf(process.platform !== 'linux').each(['before text', 'before Enter'])(
+    'refuses a saved prompt when the interpreter execs another script under the same PID %s',
+    async (when) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'node');
+      const cwd = mkdtempSync(join(tmpdir(), 'exec-'));
+      writeFileSync(
+        join(cwd, 'first.cjs'),
+        [
+          'console.log("ready")',
+          'process.stdin.once("data", () => process.execve(process.execPath, [process.execPath, "other.cjs"], process.env))',
+        ].join('\n'),
+      );
+      writeFileSync(join(cwd, 'other.cjs'), 'console.log("replaced"); process.stdin.resume()');
+      const child = spawn(process.execPath, ['first.cjs'], { cwd });
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const original = linuxProcess(pid)!;
+        const rows = () => [
+          { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+          { ...linuxProcess(pid)!, name: original.name!, ppid: 10, pgid: pid, tpgid: pid },
+        ];
+        let replacement;
+        readProcesses.mockResolvedValueOnce(rows()).mockImplementationOnce(async () => {
+          child.stdin.write('replace\n');
+          await once(child.stdout, 'data');
+          replacement = linuxProcess(pid);
+          return rows();
+        });
+        if (when === 'before text') await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(replacement).toMatchObject({ name: original.name, started: original.started });
+        expect(host.written).toEqual(when === 'before text' ? [] : [['term-A', 'Private text']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it('refuses a message when the refreshed job differs from the process snapshot', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    readProcesses.mockImplementationOnce(async () => {
+      host.group = 30;
+      runWrapper('A', 'agy');
+      return rows;
+    });
+    const sent = await sessionService.deliverToAgent('A', 'review', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    expect(sent).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['message', 'text', 'Enter'])(
+    'checks the live group after a delayed process snapshot with a stale cache (%s)',
+    async (step) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const rows = await readProcesses();
+      let actual = host.group;
+      vi.spyOn(host, 'foregroundGroup').mockImplementation((_id, fresh) =>
+        fresh ? actual : host.group,
+      );
+      if (step === 'Enter') readProcesses.mockResolvedValueOnce(rows);
+      readProcesses.mockImplementationOnce(async () => {
+        actual = step === 'message' ? host.pid() : 30;
+        return rows;
+      });
+      const sent =
+        step === 'message'
+          ? sessionService.deliverToAgent('A', 'review', {
+              label: { from: 'sessionhub', purpose: 'test' },
+            })
+          : sessionService.sendPrompt('A', 'Private text', true);
+      expect(await sent).toBe(false);
+      expect(host.written).toEqual(step === 'Enter' ? [['term-A', 'Private text']] : []);
+    },
+  );
+
+  it('keeps the custom client when it starts a helper before Enter', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'aider');
+    const rows = await readProcesses();
+    readProcesses
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValue([...rows, { pid: 22, ppid: 21, pgid: 20, tpgid: 20, name: 'node' }]);
+    expect(await sessionService.sendPrompt('A', 'Next task', true)).toBe(true);
+    expect(host.written).toEqual([
+      ['term-A', 'Next task'],
+      ['term-A', '\r'],
+    ]);
+  });
+
+  it.each(['codex', 'aider'])(
+    'lets a wrapper finish setup before it launches %s',
+    async (agent) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'git');
+      sessionService.launchOf('A')!.command = `sh -c 'git fetch && exec ${agent}'`;
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+      const wrapper = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'sh' };
+      readProcesses.mockResolvedValueOnce([
+        shell,
+        wrapper,
+        { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'git' },
+      ]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValue([shell, { ...wrapper, name: agent }]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it.each(['git', 'sleep'])(
+    'allows a custom launcher to run %s before starting Codex',
+    async (helper) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', helper);
+      sessionService.launchOf('A')!.command = 'start-custom';
+      const rows = await readProcesses();
+      rows[1]!.name = 'start-custom';
+      readProcesses
+        .mockResolvedValueOnce(rows)
+        .mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'lets a script named after its profile finish setup before exec',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'sleep');
+      sessionService.launchOf('A')!.command = 'work';
+      const script = join(mkdtempSync(join(tmpdir(), 'profile-')), 'work');
+      writeFileSync(script, '#!/bin/sh\necho ready\nread answer\n', { mode: 0o755 });
+      const child = spawn(script);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' };
+        const job = {
+          pid,
+          ppid: 10,
+          pgid: pid,
+          tpgid: pid,
+          name: 'work',
+          started: linuxProcess(pid)?.started,
+        };
+        readProcesses
+          .mockResolvedValueOnce([shell, job, { ...job, pid: 21, ppid: pid, name: 'sleep' }])
+          .mockResolvedValue([shell, { ...job, name: 'codex' }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+        expect(host.written).toEqual([['term-A', 'Next task']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it('uses the startup scan even when a prompt arrives before it finishes', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const first = Promise.withResolvers<typeof rows>();
+    readProcesses.mockReturnValueOnce(first.promise);
+    sessionService['uncheckedLaunches'].add('term-A');
+    const checking = sessionService.expireStarts(Date.now());
+    runWrapper('A', 'cat');
+    const sent = sessionService.sendPrompt('A', 'Private text', false);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    first.resolve(rows);
+    await checking;
+    expect(await sent).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it('checks the child when a wrapper shares the profile name', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'wrapper' });
+    runWrapper('A', 'claude');
+    readProcesses.mockResolvedValueOnce(await readProcesses());
+    runWrapper('A', 'cat');
+    expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+    expect(host.written).toEqual([['term-A', 'Private text']]);
+  });
+
+  it.each(['a watcher', 'a second agent', 'a helper that exits', 'an unknown child that exits'])(
+    'keeps the original custom client with %s',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = 'python3 run.py';
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+      const wrapper = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'python3' };
+      const client = { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: 'aider' };
+      const watcher = { ...client, pid: 22, name: 'tail' };
+      const accepts = change === 'a helper that exits';
+      const child = { ...client, pid: 23, ppid: 21, name: accepts ? 'rg' : 'node' };
+      const sameClient = accepts || change === 'an unknown child that exits';
+      const group = change === 'a watcher' ? [shell, wrapper, watcher] : [shell, wrapper];
+      readProcesses.mockResolvedValueOnce([...group, client, ...(sameClient ? [child] : [])]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      const next = { ...client, pid: 24, name: change === 'a second agent' ? 'codex' : 'cat' };
+      readProcesses.mockResolvedValue([...group, sameClient ? client : next]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(accepts);
+      expect(host.written).toEqual(accepts ? [['term-A', 'Private text']] : []);
+    },
+  );
+
+  it.each(['ruby', 'make'])(
+    'refuses Enter when a %s launcher restarts a client with the same name',
+    async (launcher) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = launcher + ' work';
+      const rows = await readProcesses();
+      rows[1]!.name = launcher;
+      readProcesses
+        .mockResolvedValueOnce(rows)
+        .mockResolvedValue([rows[0]!, rows[1]!, { ...rows[2]!, pid: 22 }]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private text']]);
+    },
+  );
+
+  it.each([
+    ['Unix', 'text', 'aider'],
+    ['Unix', 'Enter', 'node'],
+    ['Git Bash', 'text', 'node'],
+    ['Git Bash', 'Enter', 'aider'],
+    ['Git Bash', 'after exit', 'node'],
+  ])(
+    'keeps the original child of a native launcher without stdin details on %s (%s, %s)',
+    async (shell, step, client) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', client);
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      try {
+        if (shell === 'Git Bash') {
+          const stateFile = join(dir, 'terminal.state');
+          writeFileSync(stateFile, 'agent');
+          Object.assign(sessionService.launchOf('A')!, { stateFile });
+          vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        }
+        const rows = await readProcesses();
+        const next = rows.slice(0, 2);
+        if (step !== 'after exit') next.push({ ...rows[2]!, pid: 22 });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(next);
+        if (step !== 'Enter') await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(host.written).toEqual(step === 'Enter' ? [['term-A', 'Private text']] : []);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['python3', 'node', 'sh'])(
+    'refuses input after the custom client exits back to its wrapper (%s)',
+    async (program) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = program + ' run';
+      const rows = await readProcesses();
+      rows[1]!.name = program;
+      if (program === 'sh') {
+        rows[2]!.ppid = 22;
+        rows.splice(2, 0, { ...rows[1]!, pid: 22, ppid: 20 });
+      }
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, -1));
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private text']]);
+    },
+  );
+
+  it('rejects a replacement observed before the startup scan returns', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const first = Promise.withResolvers<typeof rows>();
+    readProcesses.mockReturnValueOnce(first.promise);
+    sessionService['uncheckedLaunches'].add('term-A');
+    const checking = sessionService.expireStarts(Date.now());
+    runWrapper('A', 'cat');
+    await sessionService.refreshAutoFixTargets(['A']);
+    first.resolve(rows);
+    await checking;
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['claude', 'codex'])('lets the hosted MCP launcher start %s', async (agent) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', agent);
+    sessionService.launchOf('A')!.command = agent;
+    const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'bash' };
+    const launcher = { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'sh' };
+    readProcesses.mockResolvedValueOnce([
+      shell,
+      launcher,
+      { ...launcher, pid: 21, ppid: 20, name: 'head' },
+    ]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    readProcesses.mockResolvedValue([shell, { ...launcher, name: agent }]);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it.skipIf(process.platform === 'win32').each(['term-A.mcp', 'run-claude.sh'])(
+    'distinguishes the hosted MCP launcher from a shell function running Claude (%s)',
+    async (file) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'node');
+      sessionService.launchOf('A')!.command = 'claude';
+      const script = join(mkdtempSync(join(tmpdir(), 'launcher-')), file);
+      writeFileSync(script, 'echo ready\nread answer\n');
+      const child = spawn('/bin/sh', [script]);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        host.group = pid;
+        const hosted = file === 'term-A.mcp';
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' },
+          { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'sh' },
+          { pid: 21, ppid: pid, pgid: pid, tpgid: pid, name: hosted ? 'head' : 'node' },
+        ]);
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(sessionService.canAutoFix('A')).toBe(!hosted);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(!hosted);
+        expect(host.written).toEqual(hosted ? [] : [['term-A', 'Next task']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it.each([
+    ['direct', 'rg'],
+    ['alias', 'rg'],
+    ['wrapped', 'rg'],
+    ['immediate restart', 'rg'],
+    ['direct', 'node'],
+    ['alias', 'node'],
+    ['wrapped', 'node'],
+    ['immediate restart', 'node'],
+  ])(
+    'keeps the custom client available only across a known helper restart (%s, %s)',
+    async (kind, name) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      const rows = await readProcesses();
+      if (kind === 'direct' || kind === 'alias') {
+        if (kind === 'direct') store.updateSession('A', { agent: 'aider' });
+        sessionService.launchOf('A')!.command = 'aider';
+        rows.pop();
+        rows[1]!.name = 'aider';
+      }
+      const child = { pid: 22, ppid: rows.at(-1)!.pid, pgid: 20, tpgid: 20, name };
+      readProcesses.mockResolvedValue(rows);
+      await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValueOnce([...rows, child]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      if (kind !== 'immediate restart') await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValue([...rows, { ...child, pid: 23 }]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(name === 'rg');
+      expect(host.written).toEqual(name === 'rg' ? [['term-A', 'Next task']] : []);
+    },
+  );
+
+  it.each(['git', 'rg'])(
+    'keeps a Node client available after a %s helper exits',
+    async (helper) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', helper);
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it.each(['new PID', 'same PID'])(
+    'submits the draft when the client switches helpers (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'git');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+      const next = { ...rows[2]!, name: 'rg', pid: change === 'new PID' ? 22 : 21 };
+      readProcesses.mockResolvedValueOnce(rows).mockResolvedValue([rows[0]!, rows[1]!, next]);
+      expect(await sessionService.sendPrompt('A', 'Next task', true)).toBe(true);
+      expect(host.written).toEqual([
+        ['term-A', 'Next task'],
+        ['term-A', '\r'],
+      ]);
+    },
+  );
+
+  it.each([true, false])(
+    'keeps a buffered paste when a helper exits under the same client (scanned %s)',
+    async (scanned) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'sleep');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      vi.spyOn(host, 'foreground').mockReturnValue('node');
+      readProcesses.mockResolvedValue(rows.slice(0, 2));
+      if (scanned) await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValueOnce(rows);
+      sessionService.ownerTypes('term-A', 'Run tests\r');
+      sessionService.ownerTypes('term-A', 'x');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual([
+        ['term-A', 'Run tests\r'],
+        ['term-A', 'x'],
+      ]);
+    },
+  );
+
+  it.each(['group', 'name'])(
+    'drops buffered keys if an exit key changes the foreground %s during replay',
+    async (change) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const write = host.write.bind(host);
+      vi.spyOn(host, 'write').mockImplementation((id, data) => {
+        write(id, data);
+        if (change === 'group') host.group = 30;
+        else vi.spyOn(host, 'foreground').mockReturnValue('cat');
+      });
+      sessionService.ownerTypes('term-A', '/quit\r');
+      sessionService.ownerTypes('term-A', 'private');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual([['term-A', '/quit\r']]);
+    },
+  );
+
+  it('captures a delayed process list and drops later keys if the exit key changes the client', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const next = [rows[0]!, { ...rows[1]!, name: 'cat' }];
+    readProcesses
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return host.written.length ? next : rows;
+      })
+      .mockImplementation(async () => (host.written.length ? next : rows));
+    sessionService.ownerTypes('term-A', '/quit\r');
+    sessionService.ownerTypes('term-A', 'x');
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([['term-A', '/quit\r']]);
+  });
+
+  it.each([true, false])(
+    'drops a buffered paste when a wrapper replaces its child (concurrent scan %s)',
+    async (concurrent) => {
+      const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const start = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+        start.resolve();
+        await finish.promise;
+      });
+      sessionService.ownerTypes('term-A', 'private paste\r');
+      await start.promise;
+      runWrapper('A', 'cat');
+      if (concurrent) await sessionService.refreshAutoFixTargets(['A']);
+      finish.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it('drops a buffered paste when a newer scan saw a different wrapped Gemini client', async () => {
+    const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    vi.spyOn(host, 'foreground').mockReturnValue('wrapper');
+    const rows = await readProcesses();
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<typeof rows>();
+    readProcesses
+      .mockResolvedValueOnce(rows)
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return finish.promise;
+      })
+      .mockResolvedValue([rows[0]!, rows[1]!, { ...rows[2]!, pid: 22 }]);
+    sessionService.ownerTypes('term-A', 'Private paste\r');
+    await started.promise;
+    await sessionService.refreshAutoFixTargets(['A']);
+    finish.resolve(rows);
+    await sessionService['waitForGeminiScans']('A');
+    expect(host.written).toEqual([]);
+  });
+
+  it.each(['same client', 'new PID', 'reused PID'])(
+    'checks whether the wrapped Gemini client changes before releasing a paste (%s)',
+    async (change) => {
+      const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      vi.spyOn(host, 'foreground').mockReturnValue('wrapper');
+      const rows = await readProcesses();
+      const first = { ...rows[2]!, started: '100' };
+      const next = {
+        ...first,
+        pid: change === 'new PID' ? 22 : first.pid,
+        started: change === 'reused PID' ? '200' : first.started,
+      };
+      readProcesses
+        .mockResolvedValueOnce([rows[0]!, rows[1]!, first])
+        .mockResolvedValue([rows[0]!, rows[1]!, next]);
+      sessionService.ownerTypes('term-A', 'Private paste\r');
+      await sessionService['waitForGeminiScans']('A');
+      expect(host.written).toEqual(change === 'same client' ? [['term-A', 'Private paste\r']] : []);
+    },
+  );
+
+  it.each(['claude; claude', 'cd repo && claude'])(
+    'drops a buffered paste if another client with the same name starts before the scan (%s)',
+    async (command) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      sessionService.launchOf('A')!.command = command;
+      readProcesses.mockImplementation(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        host.group = 30;
+        return [
+          { pid: 10, ppid: 1, pgid: 10, tpgid: 30, name: 'sh' },
+          { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: 'claude' },
+        ];
+      });
+      sessionService.ownerTypes('term-A', 'Private paste\r');
+      await sessionService['waitForGeminiScans']('A');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(host.written).toEqual([]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    },
+  );
+
+  it('drops buffered keys if the shell regains control during the scan', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    readProcesses.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      host.group = host.pid();
+      host.exited.add('term-A');
+      return rows;
+    });
+    sessionService.ownerTypes('term-A', 'private paste\r');
+    sessionService.ownerTypes('term-A', 'more\r');
+    await sessionService['waitForGeminiScans']('A');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(host.written).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['ruby', 'aider', false],
+    ['python3', 'git', true],
+  ])(
+    'checks whether %s still takes input after a %s child with an inherited terminal exits',
+    async (program, name, accepts) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', name);
+      sessionService.launchOf('A')!.command = program + ' run';
+      const rows = await readProcesses();
+      rows[1]!.name = program;
+      if (accepts) {
+        readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      }
+      const child = spawnPty(
+        process.execPath,
+        ['-e', 'process.stdin.resume(); console.log("ready")'],
+        { cwd: tmpdir() },
+      );
+      const exited = new Promise<void>((resolve) => child.onExit(() => resolve()));
+      try {
+        await new Promise<void>((resolve) => child.onData(() => resolve()));
+        Object.assign(rows[2]!, { pid: child.pid, started: linuxProcess(child.pid)?.started });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.kill();
+        await exited;
+      }
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(accepts);
+      expect(host.written).toEqual(accepts ? [['term-A', 'Private text']] : []);
+    },
+  );
+
+  it
+    .skipIf(process.platform !== 'linux')
+    .each(['same client', 'replacement', 'message', 'disconnected helper'])(
+    'checks the input of a custom child before Enter (%s)',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'node');
+      const rows = await readProcesses();
+      const disconnected = kind === 'disconnected helper';
+      const program = 'process.stdin.resume(); setInterval(() => {}, 1000); console.log("ready")';
+      const children = [0, 1].map(() =>
+        spawn(process.execPath, ['-e', program], {
+          stdio: [disconnected ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+        }),
+      );
+      try {
+        await Promise.all(children.map((child) => once(child.stdout!, 'data')));
+        const job = (index: number) => {
+          const pid = children[index]!.pid!;
+          return [rows[0]!, rows[1]!, { ...rows[2]!, pid, started: linuxProcess(pid)!.started }];
+        };
+        const same = kind === 'same client';
+        readProcesses.mockResolvedValueOnce(job(0)).mockResolvedValue(job(same ? 0 : 1));
+        const sent =
+          kind === 'message'
+            ? sessionService.deliverToAgent('A', 'Private text', {
+                label: { from: 'sessionhub', purpose: 'test' },
+              })
+            : sessionService.sendPrompt('A', 'Private text', true);
+        expect(await sent).toBe(same || disconnected);
+        expect(host.written.map(([, data]) => data)).toEqual(
+          same || disconnected ? ['Private text', '\r'] : ['Private text'],
+        );
+      } finally {
+        await Promise.all(
+          children.map(async (child) => {
+            child.kill();
+            await once(child, 'exit');
+          }),
+        );
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['claude', ['-p', 'summarize'], true],
+    ['claude', ['--print'], true],
+    ['codex', ['exec', 'summarize'], true],
+    ['codex', ['e', 'summarize'], true],
+    ['claude', ['--', '-p'], false],
+    ['codex', ['--', 'exec'], false],
+  ] as const)(
+    'distinguishes a headless helper from forwarded input to %s %j',
+    async (name, args, headless) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', name);
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      const file = join(mkdtempSync(join(tmpdir(), 'helper-')), name);
+      writeFileSync(file, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
+      const child = spawn(file, args);
+      try {
+        await once(child.stdout, 'data');
+        Object.assign(rows[2]!, { pid: child.pid, started: linuxProcess(child.pid!)?.started });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(headless);
+      expect(host.written).toEqual(headless ? [['term-A', 'Next task']] : []);
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'ignores redirected input from a later process at a reused PID',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      const rows = await readProcesses();
+      rows[1]!.name = 'python3';
+      const child = spawn('/bin/sh', ['-c', 'echo ready; read answer']);
+      try {
+        await once(child.stdout, 'data');
+        Object.assign(rows[2]!, { pid: child.pid, started: '0' });
+        readProcesses.mockResolvedValueOnce(rows).mockResolvedValue(rows.slice(0, 2));
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+        expect(host.written).toEqual([]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'follows a client through a redirected shell',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'sh');
+      sessionService.launchOf('A')!.command = 'bash wrapper.sh';
+      const rows = await readProcesses();
+      rows[1]!.name = 'bash';
+      const script = spawn('/bin/sh', ['-c', 'echo ready; read answer']);
+      try {
+        await once(script.stdout, 'data');
+        Object.assign(rows[2]!, { pid: script.pid, started: linuxProcess(script.pid!)?.started });
+        const client = { ...rows[2]!, pid: 33, ppid: script.pid!, name: 'aider' };
+        readProcesses
+          .mockResolvedValueOnce([...rows, client])
+          .mockResolvedValue([...rows, { ...client, pid: 34, name: 'cat' }]);
+        expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+        expect(host.written).toEqual([['term-A', 'Private text']]);
+      } finally {
+        script.stdin.end();
+        await once(script, 'exit');
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'accepts a saved prompt while a Git batch helper runs',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'git');
+      sessionService.launchOf('A')!.command = 'node agent.js';
+      const rows = await readProcesses();
+      rows[1]!.name = 'node';
+      const child = spawn('git', ['cat-file', '--batch']);
+      try {
+        child.stdin.write('HEAD:package.json\n');
+        await once(child.stdout, 'data');
+        Object.assign(rows[2]!, { pid: child.pid, started: linuxProcess(child.pid!)?.started });
+        readProcesses.mockResolvedValue(rows);
+        await sessionService.refreshAutoFixTargets(['A']);
+        expect(sessionService.canAutoFix('A')).toBe(true);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+        expect(host.written).toEqual([['term-A', 'Next task']]);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['pipe', 'rg', 'node'],
+    ['ignore', 'rg', 'node'],
+    ['ignore', 'git', 'python3'],
+  ] as const)(
+    'ignores a helper that reads from a redirected input (%s, %s, %s)',
+    async (stdin, helperName, launcher) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', helperName);
+      sessionService.launchOf('A')!.command = launcher + ' agent';
+      const rows = await readProcesses();
+      rows[1]!.name = launcher;
+      const helper = spawn(
+        process.execPath,
+        ['-e', 'setInterval(() => {}, 1000); console.log("ready")'],
+        { stdio: [stdin, 'pipe', 'pipe'] },
+      );
+      try {
+        await once(helper.stdout!, 'data');
+        Object.assign(rows[2]!, { pid: helper.pid, started: linuxProcess(helper.pid!)?.started });
+        const client = launcher === 'python3' ? 'codex' : launcher;
+        readProcesses
+          .mockResolvedValueOnce(rows)
+          .mockResolvedValue([rows[0]!, { ...rows[1]!, name: client }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        helper.kill();
+        await once(helper, 'exit');
+      }
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it('lets the owner dismiss a wrapper after the agent reports that the session ended', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    runWrapper('A', 'claude');
+    sessionService.launchOf('A')!.command = 'bash launcher.sh';
+    const rows = await readProcesses();
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'bash' }]);
+    vi.spyOn(host, 'foreground').mockReturnValue('bash');
+    store.updateSession('A', { state: 'ended' });
+    for (const key of ['\r', '\x03', '\x04']) {
+      sessionService.ownerTypes('term-A', key);
+      await sessionService['waitForGeminiScans']('A');
+    }
+    expect(host.written).toEqual([
+      ['term-A', '\r'],
+      ['term-A', '\x03'],
+      ['term-A', '\x04'],
+    ]);
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+  });
+
+  it.each(['exec', 'Git Bash helper', 'Git Bash builtin', 'pipeline'])(
+    'lets the owner send manual control keys after setup (%s)',
+    async (setupKind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      const rows = await readProcesses();
+      const launch = sessionService.launchOf('A')!;
+      launch.command = 'python3 launch.py';
+      const shell = rows[0]!;
+      const codex = { ...rows[1]!, name: 'codex' };
+      vi.spyOn(host, 'foreground').mockReturnValue('codex');
+      if (setupKind === 'pipeline') {
+        launch.command = 'git diff | less; codex';
+        vi.spyOn(host, 'foreground').mockReturnValue(null);
+        readProcesses.mockResolvedValue([shell, { ...codex, pid: 21, name: 'less' }]);
+      } else if (setupKind === 'exec') {
+        readProcesses
+          .mockResolvedValueOnce([shell, { ...codex, name: 'python3' }])
+          .mockResolvedValue([shell, codex]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } else {
+        const stateFile = join(mkdtempSync(join(tmpdir(), 'shell-')), 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(launch, { stateFile });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        if (setupKind === 'Git Bash builtin') {
+          launch.command = 'read -r profile && CODEX_HOME="$profile" codex';
+          vi.spyOn(host, 'interactivePid').mockReturnValue(20);
+          readProcesses.mockResolvedValue([shell, { ...codex, name: 'bash' }]);
+        } else
+          readProcesses.mockResolvedValue([shell, codex, { ...codex, pid: 30, name: 'helper' }]);
+      }
+      for (const key of ['\r', '\x03', '\x04']) {
+        sessionService.ownerTypes('term-A', key);
+        await sessionService['waitForGeminiScans']('A');
+      }
+      expect(host.written).toEqual([
+        ['term-A', '\r'],
+        ['term-A', '\x03'],
+        ['term-A', '\x04'],
+      ]);
+      if (setupKind === 'Git Bash builtin') {
+        readProcesses.mockResolvedValue([
+          shell,
+          { ...codex, name: 'bash' },
+          { ...codex, pid: 21, ppid: 20 },
+        ]);
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      }
+    },
+  );
+
+  it.each(['Unix', 'Git Bash', 'early scan'])(
+    'sees a client leave its wrapper on the first manual exit key on %s',
+    async (shell) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'claude');
+      const rows = await readProcesses();
+      const launch = sessionService.launchOf('A')!;
+      if (shell === 'early scan') {
+        launch.command = 'python launch.py';
+        rows[1]!.name = 'python';
+        vi.spyOn(host, 'foreground').mockReturnValue('python');
+        readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+        sessionService['uncheckedLaunches'].add('term-A');
+        await sessionService.expireStarts(Date.now());
+      }
+      if (shell === 'Git Bash') {
+        launch.command = 'python launch.py';
+        const stateFile = join(mkdtempSync(join(tmpdir(), 'shell-')), 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(launch, { stateFile });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        rows[1]!.name = 'python';
+      }
+      readProcesses.mockImplementation(async () =>
+        host.written.length ? [rows[0]!, rows[1]!, { ...rows[2]!, pid: 22, name: 'cat' }] : rows,
+      );
+      sessionService.ownerTypes('term-A', '/quit\r');
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([['term-A', '/quit\r']]);
+    },
+  );
+
+  it.each([
+    ['aider; codex', 'codex', true],
+    ["python3 -c 'input()' --help; cat", 'cat', false],
+    ['python3 -m client --version; cat', 'cat', false],
+    ['node agent.js --help; cat', 'cat', false],
+    ['python3 -v; cat', 'cat', false],
+    ['aider; codex', 'codex', false],
+    ['aider && cat', 'cat', true],
+    ['aider && codex', 'codex', true],
+    ['aider || codex', 'codex', true],
+    ['aider; env bash -i', 'bash', false],
+    ['command aider; bash -i', 'bash', false],
+    ['aider; "$SHELL" -i', 'bash', false],
+    ['claude | tee output.log', 'tee', false],
+    ["aider; sh -c 'exec tee output.log'", 'tee', false],
+    ["aider; sh -c 'exec codex'", 'codex', false],
+    ["env NO_COLOR=1 sh -c 'aider; exec bash -i'", 'bash', false],
+    ["env NO_COLOR=1 sh -c 'aider; exec cat'", 'cat', false],
+    ["command sh -c 'claude; exec cat'", 'cat', false],
+    ["env -i sh -c 'claude; exec cat'", 'cat', false],
+    ["command -p -- env -u HOME sh -c 'claude; exec cat'", 'cat', false],
+    ["env -S 'sh -c' 'claude; exec cat'", 'cat', false],
+    ['(claude; exec cat)', 'cat', false],
+    ['later() { claude; }; codex; later', 'claude', false],
+    ['later() { claude; }; first() { codex; }; first; later', 'claude', false],
+    ['run() { run; }; run; codex', 'codex', false],
+    ["eval 'claude; exec cat'", 'cat', false],
+    ["bash -c '(claude; exec cat)'", 'cat', false],
+    ['sh -c "sh -c \'claude; exec cat\'"', 'cat', false],
+    ['env -i bash -c "command sh -c \'claude; exec cat\'"', 'cat', false],
+    ['claude --profile first; claude --profile second', 'claude', false],
+  ])(
+    'keeps prompts with a custom client when another command follows it (%s %s, scanned %s)',
+    async (command, next, scanned) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+        [{ id: 'A' }],
+        [],
+      );
+      reopen('A');
+      store.updateSession('A', { agent: 'work' });
+      runWrapper('A', 'aider');
+      sessionService.launchOf('A')!.command = command;
+      const rows = await readProcesses();
+      if (scanned) {
+        readProcesses.mockResolvedValueOnce([rows[0]!, { ...rows[1]!, name: 'aider' }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      }
+      host.group = 30;
+      readProcesses.mockResolvedValue([
+        { ...rows[0]!, tpgid: 30 },
+        { pid: 30, ppid: 10, pgid: 30, tpgid: 30, name: next },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['--model "custom model"', true],
+    ['--model="custom model"', true],
+    ['"--version"', false],
+    ['-- "check --version now"', true],
+    ['"unterminated', false],
+  ] as const)(
+    'checks a quoted Windows command after a version probe (%s)',
+    async (args, accepts) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      const exe = '"C:\\Program Files\\codex.exe"';
+      const dir = mkdtempSync(join(tmpdir(), 'shell-'));
+      const platform = process.platform;
+      const command = vi.spyOn(windows, 'windowsProcessCommand').mockReturnValue(exe + ' ' + args);
+      try {
+        const stateFile = join(dir, 'terminal.state');
+        writeFileSync(stateFile, 'agent');
+        Object.assign(sessionService.launchOf('A')!, {
+          stateFile,
+          command: exe + ' --version && ' + exe + ' --model "custom model"',
+        });
+        vi.spyOn(host, 'foregroundGroup').mockReturnValue(null);
+        readProcesses.mockResolvedValue([
+          { pid: 10, ppid: 1, pgid: 0, tpgid: 0, name: 'bash' },
+          { pid: 20, ppid: 10, pgid: 0, tpgid: 0, name: 'codex' },
+        ]);
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+        expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(accepts);
+        expect(host.written).toEqual(accepts ? [['term-A', 'Next task']] : []);
+      } finally {
+        Object.defineProperty(process, 'platform', { value: platform });
+        command.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('does not pin an unreadable version check just before the real client starts', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    const launch = sessionService['launchCommand']('A', 'codex --version && codex', '');
+    sessionService.launchOf('A')!.command = launch.command;
+    const rows = (pid: number) => [
+      { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+      { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'codex' },
+    ];
+    readProcesses.mockResolvedValueOnce(rows(2_147_483_647));
+    sessionService['uncheckedLaunches'].add('term-A');
+    await sessionService.expireStarts(Date.now());
+    host.group = process.pid;
+    readProcesses.mockResolvedValue(rows(process.pid));
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it.skipIf(process.platform === 'win32').each(['direct', 'shell', 'custom'])(
+    'does not pin a version check with the same name as the client (%s)',
+    async (kind) => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'aider');
+      const wrapped = kind !== 'direct';
+      sessionService.launchOf('A')!.command =
+        kind === 'custom'
+          ? 'start-custom'
+          : wrapped
+            ? "sh -c 'claude --version && exec claude'"
+            : 'aider --version && aider';
+      const name = kind === 'custom' ? 'codex' : wrapped ? 'claude' : 'aider';
+      const script = join(mkdtempSync(join(tmpdir(), 'probe-')), name);
+      writeFileSync(script, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
+      const child = spawn(script, ['--version']);
+      try {
+        await once(child.stdout, 'data');
+        const pid = child.pid!;
+        const group = wrapped ? 20 : pid;
+        host.group = group;
+        readProcesses.mockResolvedValueOnce([
+          { pid: 10, ppid: 1, pgid: 10, tpgid: group, name: 'sh' },
+          ...(wrapped
+            ? [
+                {
+                  pid: group,
+                  ppid: 10,
+                  pgid: group,
+                  tpgid: group,
+                  name: kind === 'custom' ? 'start-custom' : 'sh',
+                },
+              ]
+            : []),
+          { pid, ppid: wrapped ? group : 10, pgid: group, tpgid: group, name },
+        ]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+      host.group = process.pid;
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: process.pid, name: 'sh' },
+        { pid: process.pid, ppid: 10, pgid: process.pid, tpgid: process.pid, name },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'recognizes a version check after the launcher has already started',
+    async () => {
+      const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runWrapper('A', 'codex');
+      sessionService.launchOf('A')!.command = 'python3 launcher.py';
+      const rows = await readProcesses();
+      rows[1]!.name = 'python3';
+      readProcesses.mockResolvedValueOnce(rows.slice(0, 2));
+      await sessionService.refreshAutoFixTargets(['A']);
+      const probe = join(mkdtempSync(join(tmpdir(), 'probe-')), 'codex');
+      writeFileSync(probe, '#!/bin/sh\necho ready\nread line\n', { mode: 0o755 });
+      const child = spawn(probe, ['--version']);
+      try {
+        await once(child.stdout, 'data');
+        readProcesses.mockResolvedValueOnce([rows[0]!, rows[1]!, { ...rows[2]!, pid: child.pid! }]);
+        await sessionService.refreshAutoFixTargets(['A']);
+      } finally {
+        child.stdin.end();
+        await once(child, 'exit');
+      }
+      readProcesses.mockResolvedValue(rows);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    },
+  );
+
+  it('lets Codex receive input when its Node launcher checks its own version first', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'node --version && codex';
+    const rows = await readProcesses();
+    rows[1]!.name = 'node';
+    readProcesses.mockResolvedValue(rows);
+    await sessionService.refreshAutoFixTargets(['A']);
+    expect(sessionService.canAutoFix('A')).toBe(true);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it.each([
+    'node --version && ./agent',
+    'node --no-warnings --version && node agent.js',
+    '/bin/pwd -P > "$HOME/agent-dir" && node agent.js',
+  ])('lets a standalone Node client receive input after setup (%s)', async (command) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'node');
+    sessionService.launchOf('A')!.command = command;
+    const child = spawn(process.execPath, ['-e', 'console.log(1);process.stdin.resume()']);
+    try {
+      await once(child.stdout, 'data');
+      const pid = child.pid!;
+      host.group = pid;
+      vi.spyOn(host, 'foreground').mockReturnValue('node');
+      readProcesses.mockResolvedValue([
+        { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'sh' },
+        { pid, ppid: 10, pgid: pid, tpgid: pid, name: 'node' },
+      ]);
+      expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+      expect(host.written).toEqual([['term-A', 'Next task']]);
+    } finally {
+      child.stdin.end();
+      await once(child, 'exit');
+    }
+  });
+
+  it('does not let a status probe authorize the last program in a profile', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent: 'work' });
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = 'agy server status; aider; codex';
+    const rows = await readProcesses();
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'codex' }]);
+    expect(await sessionService.sendPrompt('A', 'Private text', false)).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it.each([
+    'mkdir -p .cache && codex',
+    'sleep 1 && codex',
+    'echo ready; codex',
+    'test -f .env && codex',
+    'nvm use 22 && codex',
+    'builtin cd repo && codex',
+    'builtin -- cd repo && codex',
+    '(cd repo && codex)',
+    'unused() { claude; }; codex',
+    'unused() { eval "$1"; }; codex',
+    'command -v eval && codex',
+    'later() { claude; }; codex; later',
+    'later() { claude; }; first() { codex; }; first; later',
+    'if true; then codex; fi',
+    'if [[ -f ./config ]]; then codex; fi',
+    '(( ready )) && codex',
+    '{ cd repo && codex; }',
+    'builtin -- command -v codex && codex',
+    'which codex && codex',
+    'type -P codex >/dev/null && codex',
+    'hash codex && codex',
+    'command -v codex >/dev/null && codex',
+    'command -v agy >/dev/null && codex',
+    'builtin command -v agy && codex',
+    'command -pv agy && codex',
+    'command -p -V agy && codex',
+    'command agy models >/dev/null 2>&1 && codex',
+    "bash -c 'agy mcp list' >/dev/null && codex",
+    'command codex --version && codex',
+    'node -v && codex',
+    'python3 -V && codex',
+    'claude -v && codex',
+    'codex -V && codex',
+    'codex --no-daemon --version && codex',
+    'builtin command -p -- codex --help && codex',
+    'node --version && codex',
+    'false && agy --server; codex',
+  ])('allows the agent to start after shell setup (%s)', async (command) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'codex');
+    sessionService.launchOf('A')!.command = command;
+    host.group = process.pid;
+    readProcesses.mockResolvedValue([
+      { pid: 10, ppid: 1, pgid: 10, tpgid: process.pid, name: 'sh' },
+      { pid: process.pid, ppid: 10, pgid: process.pid, tpgid: process.pid, name: 'codex' },
+    ]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    expect(sessionService.canAutoFix('A')).toBe(true);
+    expect(await sessionService.sendPrompt('A', 'Next task', false)).toBe(true);
+    expect(host.written).toEqual([['term-A', 'Next task']]);
+  });
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['sh', 'work'],
+    ['node', 'work'],
+    ['sh', 'claude'],
+    ['sh', 'codex'],
+  ])('looks through a script named after its profile (%s, %s)', async (interpreter, agent) => {
+    const { sessionService, reopen, host, runWrapper, readProcesses, store } = setup(
+      [{ id: 'A' }],
+      [],
+    );
+    reopen('A');
+    store.updateSession('A', { agent });
+    runWrapper('A', 'aider');
+    sessionService.launchOf('A')!.command = agent;
+    const script = join(mkdtempSync(join(tmpdir(), 'profile-')), agent);
+    writeFileSync(
+      script,
+      interpreter === 'sh'
+        ? '#!/bin/sh\necho ready\nread answer\n'
+        : '#!/usr/bin/env node\nprocess.stdin.resume(); console.log("ready")\n',
+      { mode: 0o755 },
+    );
+    const child = spawn(script);
+    try {
+      await once(child.stdout, 'data');
+      const pid = child.pid!;
+      host.group = pid;
+      const shell = { pid: 10, ppid: 1, pgid: 10, tpgid: pid, name: 'bash' };
+      const wrapper = {
+        pid,
+        ppid: 10,
+        pgid: pid,
+        tpgid: pid,
+        name: agent,
+        started: linuxProcess(pid)?.started,
+      };
+      readProcesses
+        .mockResolvedValueOnce([
+          shell,
+          wrapper,
+          { ...wrapper, pid: 21, ppid: pid, name: agent === 'work' ? 'aider' : agent },
+        ])
+        .mockResolvedValue([shell, wrapper]);
+      expect(await sessionService.sendPrompt('A', 'Private text', true)).toBe(false);
+      expect(host.written).toEqual([['term-A', 'Private text']]);
+    } finally {
+      child.stdin.end();
+      await once(child, 'exit');
+    }
+  });
+
+  it('denies Enter when a newer scan already saw the client replaced in its group', async () => {
+    const { sessionService, reopen, host, runWrapper, readProcesses } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'claude');
+    const rows = await readProcesses();
+    const start = Promise.withResolvers<void>();
+    const old = Promise.withResolvers<typeof rows>();
+    readProcesses.mockResolvedValueOnce(rows).mockImplementationOnce(() => {
+      start.resolve();
+      return old.promise;
+    });
+    const sent = sessionService.sendPrompt('A', 'Private text', true);
+    await start.promise;
+    readProcesses.mockResolvedValue([rows[0]!, { ...rows[1]!, name: 'cat' }]);
+    await sessionService.refreshAutoFixTargets(['A']);
+    old.resolve(rows);
+    expect(await sent).toBe(false);
+    expect(host.written).toEqual([['term-A', 'Private text']]);
+    expect(sessionService.takesMessage('A', 'review')).toBe(false);
+  });
+
+  it('leaves no new thread when a live process check finds an indirect agy launch', async () => {
+    const { threads, reopen, host, store, runAgyWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runAgyWrapper('A');
+    await expect(
+      threads.create({
+        sessionId: 'A',
+        root: '/r',
+        path: 'b.go',
+        fromLine: 1,
+        toLine: 1,
+        body: 'Fix it',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(host.written).toEqual([]);
+    expect(store.threadsOf('A')).toEqual([]);
+  });
+
+  it.each(['reply', 'discussion', 'fix'])(
+    'keeps the existing thread intact on late %s refusal',
+    async (mode) => {
+      const { threads, copyOf, reopen, host, store, runAgyWrapper } = withItem(
+        [{ id: 'A' }],
+        ['A'],
+      );
+      reopen('A');
+      runAgyWrapper('A');
+      const id = copyOf['A']!;
+      const before = store.getThread(id);
+      const request =
+        mode === 'reply'
+          ? threads.reply(id, 'Why?')
+          : threads.ask({
+              key: KEY,
+              sessionId: 'A',
+              entry: { kind: 'thread', id: 'T1' },
+              body: 'Why?',
+              fix: mode === 'fix',
+            });
+      await expect(request).rejects.toMatchObject({ code: 'invalid' });
+      expect(store.getThread(id)).toEqual(before);
+      expect(store.hasDiscussion(KEY, 'T1')).toBe(false);
+      expect(host.written).toEqual([]);
+    },
+  );
+
+  it.each([true, false])(
+    'leaves a replacement question open when a request waits for a draft (fix %s)',
+    async (fix) => {
+      const { threads, copyOf, reopen, store, sessionService, host } = withItem(
+        [{ id: 'A' }],
+        ['A'],
+      );
+      reopen('A');
+      const id = copyOf['A']!;
+      threads.askOwner('A', id, 'Rename it?');
+      sessionService.ownerTypes('term-A', 'draft');
+      const request = threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: 'Go ahead.',
+        fix,
+      });
+      await vi.waitFor(() =>
+        expect(store.activityOf(['A']).some(({ text }) => text.includes('draft'))).toBe(true),
+      );
+      expect(store.getThread(id)?.messages.some((m) => m.body === 'Go ahead.')).toBe(!fix);
+      threads.askOwner('A', id, 'Delete it?');
+      sessionService.ownerTypes('term-A', '\r');
+      await expect(request).rejects.toMatchObject({ code: 'invalid' });
+      expect(store.getThread(id)?.messages.some((m) => m.body === 'Go ahead.')).toBe(false);
+      expect(store.pendingQuestions('A')[0]?.question).toBe('Delete it?');
+      expect(store.getThread(id)?.fix).toBe(false);
+      expect(host.written.map(([, data]) => data)).toEqual(['draft', '\r']);
+    },
+  );
+
+  it('keeps the private reply reference when inbox delivery is uncertain', async () => {
+    const { threads, copyOf, reopen, store, sessionService, host } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const send = vi.fn(async (_text: string) => {
+      throw new Error('lost acknowledgment');
+    });
+    sessionService.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await expect(threads.reply(copyOf['A']!, 'Explain this')).rejects.toThrow(
+      'Could not confirm delivery',
+    );
+    const message = store.getThread(copyOf['A']!)!.messages.at(-1)!;
+    expect(message.body).toBe('Explain this');
+    expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
+    expect(store.discussionWaits().get(KEY)?.get('T1')).toBeUndefined();
+    expect(send.mock.calls[0]?.[0]).toContain('sessionhub comment -' + message.id);
+    expect(host.written).toEqual([]);
+  });
+
+  it('collects a Gemini reply when its input predates delivery confirmation', () => {
+    const { store, threads } = setup([{ id: 'A' }], []);
+    const id = store.createThread({
+      sessionId: 'A',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+    });
+    const pending = { local: 'Explain.', at: 1000 };
+    store.setPendingComment(id, pending);
+    const transcriptPath = join(mkdtempSync(join(tmpdir(), 'gemini-')), 'turn.jsonl');
+    const entries = [
+      {
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        content:
+          '<USER_REQUEST>\n[sessionhub comment ' +
+          id +
+          ' · a.go line 1]\nExplain.\n</USER_REQUEST>',
+        created_at: new Date(1100).toISOString(),
+      },
+      {
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        content: 'This is the answer.',
+        created_at: new Date(1500).toISOString(),
+      },
+    ];
+    writeFileSync(
+      transcriptPath,
+      entries.map((entry) => JSON.stringify({ ...entry, status: 'DONE' })).join('\n'),
+    );
+    threads.confirmComment(id, pending);
+    const session = { ...store.getSession('A')!, transcriptPath };
+    expect(collectTranscriptReplies(store, session, null, 'gemini')).toBe(1);
+    expect(store.getThread(id)?.messages).toMatchObject([
+      { author: 'you', body: 'Explain.', at: 1000 },
+      { author: 'agent', body: 'This is the answer.', at: 1500 },
+    ]);
+  });
+
+  it.each(['new', 'follow-up'])(
+    'records the %s local comment before an early answer',
+    async (mode) => {
+      const { threads, store, sessionService, reopen } = setup([{ id: 'A' }], []);
+      reopen('A');
+      const location = { sessionId: 'A', root: '/r', path: 'a.go', fromLine: 1, toLine: 1 };
+      const previous = mode === 'follow-up' ? store.createThread(location) : null;
+      if (previous !== null) {
+        store.addMessage({
+          threadId: previous,
+          author: 'you',
+          authorName: 'You',
+          body: 'Earlier.',
+        });
+        await threads.resolve(previous, true);
+      }
+      const started = Promise.withResolvers<void>();
+      const ack = Promise.withResolvers<boolean>();
+      sessionService.setInbox('A', {
+        open: async () => ({
+          send: async () => {
+            started.resolve();
+            return ack.promise;
+          },
+          close: vi.fn(),
+        }),
+      });
+      const request =
+        previous === null
+          ? threads.create({ ...location, body: 'Fix it.' })
+          : threads.reply(previous, 'Fix it.');
+      await started.promise;
+      const id = store.threadsOf('A')[0]!.id;
+      await threads.agentReply('A', id, 'Done.', true);
+      const answered = store.getThread(id);
+      ack.resolve(true);
+      const delivered = await request;
+      expect(answered?.messages.slice(-2).map((m) => m.body)).toEqual(['Fix it.', 'Done.']);
+      expect(answered?.resolved).toBe(true);
+      expect(delivered).toEqual(answered);
+    },
+  );
 
   it('ignores the expected head of a new comment outside a review session', async () => {
     const { threads, reopen, store } = setup([{ id: 'A' }], []);
@@ -373,6 +3123,26 @@ describe('SessionService with a draft or an inbox', () => {
     expect(host.written.map(([, data]) => data)).toEqual(['one', '\r', 'half a']);
   });
 
+  it('withholds Enter when Antigravity takes over after the message text', async () => {
+    const { host, sessionService } = running();
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    expect(host.written).toEqual([['term-A', 'one']]);
+    vi.spyOn(host, 'foreground').mockReturnValue('/opt/bin/agy');
+    await vi.runAllTimersAsync();
+    expect(await sent).toBe(false);
+    expect(host.written).toEqual([['term-A', 'one']]);
+  });
+
+  it('drops a waiting message when Antigravity takes over during a draft', async () => {
+    const { host, sessionService } = running();
+    sessionService.ownerTypes('term-A', 'draft');
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    vi.spyOn(host, 'foreground').mockReturnValue('/opt/bin/agy');
+    sessionService.ownerTypes('term-A', '\r');
+    expect(await sent).toBe(false);
+    expect(host.written.map(([, data]) => data)).toEqual(['draft', '\r']);
+  });
+
   it('drops a held message when the agent terminal ends', async () => {
     const { host, sessionService } = running();
     sessionService.ownerTypes('term-A', 'half a');
@@ -427,6 +3197,79 @@ describe('SessionService with a draft or an inbox', () => {
     await vi.runAllTimersAsync();
     expect(await sent).toBe(true);
     expect(host.written.map(([, data]) => data)).toEqual(['one', '1', '\r']);
+  });
+
+  it('cancels a typed message during a permission prompt and frees the inbox before cleanup', async () => {
+    const { host, store, notifier, sessionService } = running();
+    const controller = new AbortController();
+    const submitted = vi.fn();
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const first = sessionService.deliverToAgent('A', 'one\nmore', {
+        label,
+        signal: controller.signal,
+        onSubmitted: submitted,
+      });
+      sessionService.ownerTypes('term-A', 'mine');
+      store.updateSession('A', dialog);
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      const { state, inbox } = fakeInbox();
+      sessionService.setInbox('A', inbox);
+      const second = sessionService.deliverToAgent('A', 'two', { label });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.got).toEqual([]);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await Promise.race([first, 'pending'])).toBe(false);
+      expect(await Promise.race([second, 'pending'])).toBe(true);
+      expect(state.got.map((text) => text.split('\n')[0])).toEqual(['two']);
+      sessionService.ownerTypes('term-A', '2');
+      expect(host.written.map(([, data]) => data)).toEqual(['one\x1b\rmore', '2']);
+      store.updateSession('A', { state: 'working' });
+      notifier.changed('sessions', 'A');
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      expect(submitted).not.toHaveBeenCalled();
+      expect(host.written.map(([, data]) => data)).toEqual([
+        'one\x1b\rmore',
+        '2',
+        '\x15\x7f\x15',
+        'mine',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a later message use an inbox that opens while a cancelled paste awaits cleanup', async () => {
+    const { host, store, notifier, sessionService } = running();
+    const controller = new AbortController();
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const first = sessionService.deliverToAgent('A', 'one', { label, signal: controller.signal });
+      store.updateSession('A', dialog);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      expect(await Promise.race([first, 'pending'])).toBe(false);
+      const second = sessionService.deliverToAgent('A', 'two', { label });
+      await vi.advanceTimersByTimeAsync(0);
+      const { inbox, state } = fakeInbox();
+      sessionService.setInbox('A', inbox);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await Promise.race([second, 'pending'])).toBe(true);
+      expect(state.got).toHaveLength(1);
+      expect(host.written).toEqual([['term-A', 'one']]);
+      store.updateSession('A', { state: 'working' });
+      notifier.changed('sessions', 'A');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.written.at(-1)).toEqual(['term-A', '\x15']);
+      sessionService.setInbox('A', null);
+      const third = sessionService.deliverToAgent('A', 'three', { label });
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS * 2);
+      expect(await Promise.race([third, 'pending'])).toBe(true);
+      expect(host.written.map(([, data]) => data)).toEqual(['one', '\x15', 'three', '\r']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('presses no Enter into a permission prompt that opens during the last look at the agent', async () => {
@@ -496,6 +3339,7 @@ describe('SessionService with a draft or an inbox', () => {
     sessionService.ownerTypes('term-A', 'draft');
     await vi.runAllTimersAsync();
     expect(await sent).toBe(true);
+    await sessionService['typing'].get('term-A');
     expect(host.written.map(([, data]) => data)).toEqual(['one', '\r', 'my ', 'draft']);
     expect(sessionService.takesMessage('A', 'a comment')).toBe(false);
   });
@@ -613,7 +3457,7 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     await threads.reply(thread!.id, 'Fix it', 'A');
     expect(authorsIn('B')).toEqual(['host', 'you']);
     expect(authorsIn('A')).toEqual(['host']);
-    expect(host.written.map(([terminal]) => terminal)).toEqual(['term-B']);
+    expect(host.written.map(([terminal]) => terminal)).toEqual(['term-B', 'term-B']);
     expect(thread!.id).toBe(copyOf['A']);
   });
 
@@ -623,12 +3467,15 @@ describe('ThreadService.reply on a GitHub review thread', () => {
       const { threads, reopen, view, host } = setup([{ id: 'A' }], ['A']);
       reopen('A');
       const [thread] = await view('A');
-      await threads.reply(thread!.id, 'Fix it', 'A');
+      const delivery = threads.reply(thread!.id, 'Fix it', 'A');
+      await vi.advanceTimersByTimeAsync(0);
       expect(host.written).toHaveLength(1);
       expect(host.written[0]![1]).toContain('Fix it');
       expect(host.written[0]![1].endsWith('\r')).toBe(false);
       await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
       expect(host.written).toEqual([host.written[0], ['term-A', '\r']]);
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      await delivery;
     } finally {
       vi.useRealTimers();
     }
@@ -653,6 +3500,29 @@ describe('ThreadService.reply on a GitHub review thread', () => {
         ['term-A', 'two'],
         ['term-A', '\r'],
       ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a queued saved prompt when the previous submission starts a new job', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
+      reopen('A');
+      const first = sessionService.sendPrompt('A', 'one', true);
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      expect(host.written).toEqual([
+        ['term-A', 'one'],
+        ['term-A', '\r'],
+      ]);
+      const next = sessionService.sendPrompt('A', 'two', true);
+      await vi.advanceTimersByTimeAsync(0);
+      host.group++;
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS * 3);
+      expect(await first).toBe(true);
+      expect(await next).toBe(false);
+      expect(host.written).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }
@@ -693,9 +3563,13 @@ describe('ThreadService.reply on a GitHub review thread', () => {
       const { threads, reopen, view, host } = setup([{ id: 'A' }], ['A']);
       reopen('A');
       const [thread] = await view('A');
-      await threads.reply(thread!.id, 'Fix it', 'A');
+      const refusal = expect(threads.reply(thread!.id, 'Fix it', 'A')).rejects.toMatchObject({
+        code: 'invalid',
+      });
+      await vi.advanceTimersByTimeAsync(0);
       host.exit('term-A');
       await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      await refusal;
       expect(host.written).toHaveLength(1);
     } finally {
       vi.useRealTimers();
@@ -842,6 +3716,79 @@ describe('SessionService and the Changes views', () => {
 });
 
 describe('ThreadService.ask from the Git tab', () => {
+  it('keeps a manual fix queued for Gemini as unsent when the daemon shuts down', async () => {
+    const { threads, reopen, store, sessionService } = withItem([{ id: 'A' }], []);
+    reopen('A');
+    const queue = sessionService.geminiMessages;
+    vi.spyOn(sessionService, 'deliverToAgent').mockImplementation(
+      (id, text, options) => queue.enqueue(id, text, options) ?? Promise.resolve(false),
+    );
+    const request = threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment', id: 'IC_2' },
+      body: 'Keep my instructions.',
+      fix: true,
+    });
+    const refused = expect(request).rejects.toMatchObject({ code: 'invalid' });
+    await vi.waitFor(() => expect(queue.pending('A')).toBeDefined());
+    await queue.stop();
+    await refused;
+    const thread = store.findHostThread('A', 'IC_2');
+    expect(store.getThread(thread!)?.messages.at(-1)).toMatchObject({
+      authorName: 'You (not sent)',
+      body: 'Keep my instructions.',
+    });
+    expect(store.requestsAwaitingAgent('A')).toEqual([]);
+  });
+
+  it.each([true, false])(
+    'keeps a shared thread until the last fix finishes with accepted=%s',
+    async (accepted) => {
+      const { threads, reopen, store, sessionService, stop } = withItem([{ id: 'A' }], []);
+      reopen('A');
+      const first = Promise.withResolvers<boolean>();
+      const deliver = vi.spyOn(sessionService, 'deliverToAgent').mockReturnValueOnce(first.promise);
+      const ask = (body: string) =>
+        threads.ask({
+          key: KEY,
+          sessionId: 'A',
+          entry: { kind: 'comment', id: 'IC_2' },
+          body,
+          fix: true,
+        });
+      const next = Promise.withResolvers<void>();
+      const open = Promise.withResolvers<void>();
+      const send = vi.fn(async (_text: string) => true);
+      sessionService.setInbox('A', {
+        open: async () => {
+          open.resolve();
+          await next.promise;
+          return { send, close: vi.fn() };
+        },
+      });
+      const refused = expect(ask('First')).rejects.toMatchObject({ code: 'invalid' });
+      const last = ask('Second');
+      await open.promise;
+      const id = store.findHostThread('A', 'IC_2')!;
+      first.resolve(false);
+      await refused;
+      expect(deliver).toHaveBeenCalledTimes(2);
+      const retained = store.getThread(id);
+      if (!accepted) stop('A');
+      next.resolve();
+      if (accepted) {
+        expect(await last).toMatchObject({ id, fix: true });
+        expect(send.mock.calls[0]![0]).toContain('sessionhub comment ' + id);
+        expect(store.getThread(id)?.messages.map((m) => m.body)).toContain('Second');
+      } else {
+        await expect(last).rejects.toMatchObject({ code: 'invalid' });
+        expect(store.findHostThread('A', 'IC_2')).toBeNull();
+      }
+      expect(retained?.id).toBe(id);
+    },
+  );
+
   it('asks about a comment in a thread of its own, which the Changes tab does not show', async () => {
     const { threads, reopen, view, reviews, typed, operations } = withItem([{ id: 'A' }], []);
     reopen('A');
@@ -884,6 +3831,42 @@ describe('ThreadService.ask from the Git tab', () => {
     await expect(
       threads.ask({ ...ask, key: 'github:acme/widgets#9', body: 'Why?' }),
     ).rejects.toThrow('no longer listed');
+  });
+
+  it.each([false, true])(
+    'sends a review thread to the session in view when an unrelated session has an older copy (fix: %s)',
+    async (fix) => {
+      const { threads, reopen, authorsIn, host } = withItem([{ id: 'X' }, { id: 'A' }], ['X', 'A']);
+      reopen('X');
+      reopen('A');
+      const thread = await threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: 'Go ahead.',
+        fix,
+      });
+      expect(thread.sessionId).toBe('A');
+      expect(authorsIn('A')).toEqual(['host', 'you']);
+      expect(authorsIn('X')).toEqual(['host']);
+      expect(host.written.map(([terminal]) => terminal)).not.toContain('term-X');
+    },
+  );
+
+  it('refuses a review thread that only a session outside the view has', async () => {
+    const { threads, reopen, authorsIn } = withItem([{ id: 'X' }, { id: 'A' }], ['X']);
+    reopen('X');
+    reopen('A');
+    await expect(
+      threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: 'Go ahead.',
+        fix: false,
+      }),
+    ).rejects.toThrow('no session in this view has this review thread yet');
+    expect(authorsIn('X')).toEqual(['host']);
   });
 
   it('keeps a follow-up from Changes private during an active fix', async () => {
@@ -943,16 +3926,506 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(operations()).toEqual([]);
   });
 
+  it.each(['git.ask', 'threads.reply'])(
+    'keeps a discussion closed when a private %s follow-up arrives late',
+    async (method) => {
+      const { threads, store, reviews, reopen, sessionService, copyOf } = withItem(
+        [{ id: 'A' }],
+        ['A'],
+      );
+      reopen('A');
+      const id = copyOf['A']!;
+      const started = Promise.withResolvers<void>();
+      const ack = Promise.withResolvers<boolean>();
+      sessionService.setInbox('A', {
+        open: async () => ({
+          send: async () => {
+            started.resolve();
+            return ack.promise;
+          },
+          close: vi.fn(),
+        }),
+      });
+      store.openDiscussion(KEY, 'T1', 1);
+      const send = () =>
+        method === 'threads.reply'
+          ? threads.reply(id, 'Why?')
+          : threads.ask({
+              sessionId: 'A',
+              key: KEY,
+              entry: { kind: 'thread', id: 'T1' },
+              body: 'Why?',
+              fix: false,
+            });
+      const request = send();
+      await started.promise;
+      reviews.resolveDiscussion(KEY, 'T1');
+      ack.resolve(true);
+      await request;
+      expect(store.hasDiscussion(KEY, 'T1')).toBe(false);
+      await send();
+      expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
+    },
+  );
+
+  function delayedInbox() {
+    const fixture = withItem([{ id: 'A' }], ['A']);
+    fixture.reopen('A');
+    const started = Promise.withResolvers<void>();
+    const ack = Promise.withResolvers<boolean>();
+    fixture.sessionService.setInbox('A', {
+      open: async () => ({
+        send: () => {
+          started.resolve();
+          return ack.promise;
+        },
+        close: vi.fn(),
+      }),
+    });
+    return { ...fixture, started: started.promise, ack };
+  }
+
+  describe('restart during inbox delivery', () => {
+    function handoff() {
+      const fixture = delayedInbox();
+      const snapshot = async () => {
+        await fixture.started;
+        const dir = mkdtempSync(join(tmpdir(), 'sessionhub-handoff-'));
+        const file = join(dir, 'store.sqlite');
+        fixture.store.db.prepare('VACUUM INTO ?').run(file);
+        fixture.ack.resolve(true);
+        const restored = new Store(openDatabase(file));
+        return {
+          ...setup([], [], restored),
+          close: () => {
+            restored.db.close();
+            rmSync(dir, { recursive: true, force: true });
+          },
+        };
+      };
+      return { ...fixture, snapshot };
+    }
+
+    it.each(['git.ask', 'threads.reply'])(
+      'keeps a private %s out of auto-fix after restart',
+      async (method) => {
+        const { threads, copyOf, snapshot } = handoff();
+        const request =
+          method === 'git.ask'
+            ? threads.ask({
+                key: KEY,
+                sessionId: 'A',
+                entry: { kind: 'thread', id: 'T1' },
+                body: 'Why?',
+                fix: false,
+              })
+            : threads.reply(copyOf['A']!, 'Why?');
+        const restored = await snapshot();
+        try {
+          const { id } = await request;
+          const message = restored.store.getThread(id)!.messages.at(-1)!;
+          expect(message.body).toBe('Why?');
+          expect(restored.reviews.canAutoFixEntry(KEY, 'T1')).toBe(false);
+          await restored.threads.agentReply('A', -message.id, 'Private.', true);
+          expect(restored.queries).toEqual([]);
+          expect(restored.reviews.canAutoFixEntry(KEY, 'T1')).toBe(false);
+          restored.reviews.resolveDiscussion(KEY, 'T1');
+          expect(restored.reviews.canAutoFixEntry(KEY, 'T1')).toBe(true);
+        } finally {
+          restored.close();
+        }
+      },
+    );
+
+    it.each([false, true])(
+      'restores the prior discussion on private refusal (open=%s)',
+      async (open) => {
+        const { store, threads, copyOf, runAgyWrapper, started, ack, reviews } = delayedInbox();
+        if (open) store.openDiscussion(KEY, 'T1', 42);
+        runAgyWrapper('A');
+        const request = threads.reply(copyOf['A']!, 'Why?');
+        await started;
+        expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
+        ack.resolve(false);
+        await expect(request).rejects.toThrow('could not receive');
+        expect(store.hostDiscussions().get(KEY)?.get('T1')).toBe(open ? 42 : undefined);
+        expect(reviews.canAutoFixEntry(KEY, 'T1')).toBe(!open);
+      },
+    );
+
+    it.each([false, true])(
+      'shares the guard across sessions until both finish (first accepted=%s)',
+      async (accepted) => {
+        const { threads, store, sessionService, reopen, copyOf, reviews, runAgyWrapper } = withItem(
+          [{ id: 'A' }, { id: 'B' }],
+          ['A', 'B'],
+        );
+        const start = async (id: string) => {
+          reopen(id);
+          const started = Promise.withResolvers<void>();
+          const ack = Promise.withResolvers<boolean>();
+          runAgyWrapper(id);
+          sessionService.setInbox(id, {
+            open: async () => ({
+              send: () => {
+                started.resolve();
+                return ack.promise;
+              },
+              close: vi.fn(),
+            }),
+          });
+          const request = threads.reply(copyOf[id]!, 'Why?');
+          await started.promise;
+          return { request, ack };
+        };
+        const first = await start('A');
+        const second = await start('B');
+        first.ack.resolve(accepted);
+        if (accepted) await first.request;
+        else await expect(first.request).rejects.toThrow('could not receive');
+        expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
+        second.ack.resolve(false);
+        await expect(second.request).rejects.toThrow('could not receive');
+        expect(reviews.canAutoFixEntry(KEY, 'T1')).toBe(!accepted);
+      },
+    );
+
+    it('recovers the first local comment when the follow-up is refused', async () => {
+      const { threads, snapshot } = handoff();
+      const request = threads.create({
+        sessionId: 'A',
+        root: '/r',
+        path: 'a.go',
+        fromLine: 1,
+        toLine: 1,
+        body: 'Original.',
+      });
+      const restored = await snapshot();
+      try {
+        const { id } = await request;
+        restored.reopen('A');
+        restored.runAgyWrapper('A');
+        restored.sessionService.setInbox('A', {
+          open: async () => ({ send: async () => false, close: vi.fn() }),
+        });
+        await expect(restored.threads.reply(id, 'Later.')).rejects.toThrow('could not receive');
+        await restored.threads.agentReply('A', id, 'Done.', true);
+        expect(restored.store.getThread(id)?.messages.map((m) => m.body)).toEqual([
+          'Original.',
+          'Done.',
+        ]);
+      } finally {
+        restored.close();
+      }
+    });
+
+    it('retains earlier unconfirmed local messages when a follow-up succeeds after restart', async () => {
+      const { threads, snapshot } = handoff();
+      const request = threads.create({
+        sessionId: 'A',
+        root: '/r',
+        path: 'a.go',
+        fromLine: 1,
+        toLine: 1,
+        body: 'First.',
+      });
+      const restored = await snapshot();
+      try {
+        const { id } = await request;
+        restored.reopen('A');
+        const send = vi
+          .fn()
+          .mockRejectedValueOnce(new Error('lost acknowledgment'))
+          .mockResolvedValue(true);
+        restored.sessionService.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+        await expect(restored.threads.reply(id, 'Second.')).rejects.toThrow('Could not confirm');
+        const followUp = await restored.threads.reply(id, 'Third.');
+        expect(followUp.messages).toMatchObject([
+          { body: 'First.', authorName: 'You (delivery unconfirmed)' },
+          { body: 'Second.', authorName: 'You (delivery unconfirmed)' },
+          { body: 'Third.', authorName: 'You' },
+        ]);
+        await restored.threads.agentReply('A', id, 'Done.', true);
+        expect(restored.store.getThread(id)?.messages.map((m) => m.body)).toEqual([
+          'First.',
+          'Second.',
+          'Third.',
+          'Done.',
+        ]);
+        expect(send).toHaveBeenCalledTimes(2);
+      } finally {
+        restored.close();
+      }
+    });
+
+    it('recovers the local comment exactly once before the agent reply', async () => {
+      const { threads, snapshot } = handoff();
+      const request = threads.create({
+        sessionId: 'A',
+        root: '/r',
+        path: 'a.go',
+        fromLine: 1,
+        toLine: 1,
+        body: 'Fix it.',
+      });
+      const restored = await snapshot();
+      try {
+        const { id } = await request;
+        expect(restored.store.getThread(id)?.messages).toEqual([]);
+        await restored.threads.agentReply('A', id, 'Done.', true);
+        await restored.threads.agentReply('A', id, 'Verified.', true);
+        expect(restored.store.getThread(id)?.messages.map((m) => m.body)).toEqual([
+          'Fix it.',
+          'Done.',
+          'Verified.',
+        ]);
+        expect(restored.store.getThread(id)?.resolved).toBe(true);
+      } finally {
+        restored.close();
+      }
+    });
+
+    it.each(['original', 'replacement'])(
+      'reconciles the private answer against the %s question',
+      async (generation) => {
+        const { threads, store, reviews, copyOf, snapshot } = handoff();
+        const threadId = copyOf['A']!;
+        const privateId = -store.addMessage({
+          threadId,
+          author: 'you',
+          authorName: 'You',
+          body: 'Explain.',
+          privateReplyPending: true,
+        });
+        threads.askOwner('A', privateId, 'Proceed?');
+        const { askedAt, question } = store.openHostQuestion(KEY, 'T1')!;
+        const item = reviews.gitView('A').items[0]!;
+        item.pullRequest!.threads[0]!.comments.push({
+          ...item.pullRequest!.threads[0]!.comments[0]!,
+          id: 'answer',
+          author: { login: 'owner', bot: false },
+          body: 'Yes.',
+          createdAt: askedAt + 1,
+        });
+        saveFeedback(store, item);
+        const request = threads.sendAutoFix(
+          'A',
+          [
+            {
+              item: reviews.gitView('A').items[0]!,
+              entries: [
+                {
+                  kind: 'thread',
+                  threadId: 'T1',
+                  id: 'answer',
+                  author: { login: 'owner', bot: false },
+                  at: askedAt + 1,
+                  answer: { askedAt, question, sessionId: 'A', privateId, text: 'Yes.' },
+                },
+              ],
+            },
+          ],
+          '',
+        );
+        const restored = await snapshot();
+        try {
+          await request;
+          const db = restored.store;
+          expect(db.hostSends(true).get(KEY)).toContain('answer');
+          expect(db.hostSends().get(KEY)).toBeUndefined();
+          expect(db.openHostQuestion(KEY, 'T1')?.question).toBe('Proceed?');
+          if (generation === 'replacement')
+            db.setHostQuestion(KEY, 'T1', 'Continue?', askedAt + 2, {
+              sessionId: 'A',
+              commentId: privateId,
+            });
+          await restored.threads.agentReply('A', privateId, 'Understood.', true);
+          expect(db.openHostQuestion(KEY, 'T1')?.question).toBe(
+            generation === 'original' ? undefined : 'Continue?',
+          );
+          expect(db.hostSends().get(KEY)).toContain('answer');
+          expect(db.hasDiscussion(KEY, 'T1')).toBe(generation === 'replacement');
+          expect(restored.queries).toEqual([]);
+        } finally {
+          restored.close();
+        }
+      },
+    );
+  });
+
+  describe.each(['manual', 'automatic'])('%s fix before acknowledgment', (mode) => {
+    function handoff() {
+      const fixture = delayedInbox();
+      const { threads, reviews, copyOf } = fixture;
+      const item = reviews.gitView('A').items[0]!;
+      const send = () =>
+        mode === 'manual'
+          ? threads.ask({
+              key: KEY,
+              sessionId: 'A',
+              entry: { kind: 'thread', id: 'T1' },
+              body: 'Fix it.',
+              fix: true,
+            })
+          : threads.sendAutoFix(
+              'A',
+              [
+                {
+                  item,
+                  entries: [latestFeedback(item)],
+                },
+              ],
+              '',
+            );
+      return { ...fixture, send, id: copyOf['A']! };
+    }
+
+    it.each(['delayed', 'lost'])(
+      'posts one reply and stays resolved with a %s inbox acknowledgment',
+      async (outcome) => {
+        const { started, ack, send, id, store, threads, operations, mutations } = handoff();
+        const request = send();
+        await started;
+        expect(store.getThread(id)?.fix).toBe(false);
+        if (outcome === 'lost') {
+          ack.reject(new Error('lost acknowledgment'));
+          if (mode === 'manual')
+            await expect(request).rejects.toThrow('Could not confirm delivery');
+          else expect(await request).toEqual(new Map());
+          expect(store.getThread(id)?.messages.some((m) => m.author === 'you')).toBe(false);
+        }
+        await threads.agentReply('A', id, 'Done.', true);
+        if (outcome === 'delayed') {
+          ack.resolve(true);
+          await request;
+        }
+        expect(operations()).toEqual(['addPullRequestReviewThreadReply', 'resolveReviewThread']);
+        expect(mutations[0]?.body).toBe(
+          (mode === 'manual' ? '[Claude]' : '[Claude Autofix]') + '\n\nDone.',
+        );
+        expect(store.getThread(id)).toMatchObject({ fix: false, resolved: true });
+        expect(store.getThread(id)?.messages.map((m) => m.author)).toEqual([
+          'host',
+          'you',
+          'agent',
+        ]);
+      },
+    );
+
+    it('routes a reply after a lost acknowledgment and a daemon restart', async () => {
+      const { started, ack, send, id, store } = handoff();
+      const request = send();
+      await started;
+      ack.reject(new Error('lost acknowledgment'));
+      if (mode === 'manual') await expect(request).rejects.toThrow('Could not confirm delivery');
+      else expect(await request).toEqual(new Map());
+      const dir = mkdtempSync(join(tmpdir(), 'sessionhub-fix-'));
+      const file = join(dir, 'store.sqlite');
+      store.db.prepare('VACUUM INTO ?').run(file);
+      store.db.close();
+      const restored = new Store(openDatabase(file));
+      try {
+        const { threads, queries, mutations } = setup([], [], restored);
+        expect(restored.getThread(id)?.fix).toBe(false);
+        await expect(threads.agentReply('B', id, 'Wrong session.', true)).rejects.toThrow(
+          'another session',
+        );
+        if (mode === 'automatic') {
+          expect(restored.hostSends(true).get(KEY)).toContain('C1');
+          expect(restored.hostSends().get(KEY)).toBeUndefined();
+        }
+        await threads.agentReply('A', id, 'Done.', true);
+        expect(queries.filter((q) => q.includes('addPullRequestReviewThreadReply'))).toHaveLength(
+          1,
+        );
+        expect(mutations[0]?.body).toBe(
+          (mode === 'manual' ? '[Claude]' : '[Claude Autofix]') + '\n\nDone.',
+        );
+        expect(restored.getThread(id)).toMatchObject({ fix: false, resolved: true });
+        expect(restored.getThread(id)?.messages.map((m) => m.author)).toEqual([
+          'host',
+          'you',
+          'agent',
+        ]);
+        if (mode === 'automatic') expect(restored.hostSends().get(KEY)).toContain('C1');
+        await threads.agentReply('A', id, 'Local update.', false);
+        expect(queries.filter((q) => q.includes('addPullRequestReviewThreadReply'))).toHaveLength(
+          1,
+        );
+      } finally {
+        restored.db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it.runIf(mode === 'manual')(
+      'does not reopen an answered fix when the acknowledgment is lost',
+      async () => {
+        const { started, ack, send, id, threads, store, reviews } = handoff();
+        const request = send();
+        await started;
+        await threads.agentReply('A', id, 'Done.', true);
+        reviews.resolveDiscussion(KEY, 'T1');
+        ack.reject(new Error('lost acknowledgment'));
+        await expect(request).rejects.toThrow('Could not confirm delivery');
+        expect(store.hasDiscussion(KEY, 'T1')).toBe(false);
+        expect(store.getThread(id)).toMatchObject({ fix: false, resolved: true });
+      },
+    );
+
+    it('ignores a private reply and a reply from another session before acknowledgment', async () => {
+      const { started, ack, send, id, threads, store, operations } = handoff();
+      const request = send();
+      await started;
+      const privateId = store.addMessage({
+        threadId: id,
+        author: 'you',
+        authorName: 'You',
+        body: 'Explain it.',
+        privateReplyPending: true,
+      });
+      await threads.agentReply('A', -privateId, 'Private.', true);
+      await expect(threads.agentReply('B', id, 'Other.', true)).rejects.toThrow('another session');
+      expect(store.getThread(id)?.fix).toBe(false);
+      expect(operations()).toEqual([]);
+      await threads.agentReply('A', id, 'Public.', true);
+      ack.resolve(true);
+      await request;
+      expect(operations()).toEqual(['addPullRequestReviewThreadReply', 'resolveReviewThread']);
+    });
+
+    it('keeps a question open when it arrives before acknowledgment', async () => {
+      const { started, ack, send, id, store, threads } = handoff();
+      const request = send();
+      await started;
+      threads.askOwner('A', id, 'Which file?');
+      ack.resolve(true);
+      await request;
+      expect(store.openHostQuestion(KEY, 'T1')?.question).toBe('Which file?');
+      expect(store.getThread(id)?.fix).toBe(false);
+      expect(store.getThread(id)?.messages.at(-1)?.body).toBe('Which file?');
+    });
+
+    it('drops public routing on inbox refusal when typing is blocked', async () => {
+      const { started, ack, send, id, threads, runAgyWrapper, operations, reviews } = handoff();
+      runAgyWrapper('A');
+      const request = send();
+      await started;
+      ack.resolve(false);
+      if (mode === 'manual') await expect(request).rejects.toThrow('could not receive');
+      else expect(await request).toEqual(new Map());
+      expect(reviews.canAutoFixEntry(KEY, 'T1')).toBe(true);
+      await threads.agentReply('A', id, 'Local reply.', true);
+      expect(operations()).toEqual([]);
+    });
+  });
+
   it('labels automatic GitHub replies with the agent and keeps the private answer clean', async () => {
     const { threads, reopen, reviews, mutations, store, copyOf } = withItem([{ id: 'A' }], ['A']);
     store.updateSession('A', { agent: 'codex' });
     reopen('A');
     const item = reviews.gitView('A').items[0]!;
-    threads.sendAutoFix(
-      'A',
-      [{ item, entries: [{ kind: 'thread', threadId: 'T1', id: 'C1', author: null, at: 1 }] }],
-      '',
-    );
+    await threads.sendAutoFix('A', [{ item, entries: [latestFeedback(item)] }], '');
     const suggestion = '```suggestion\nreturn buffer;\n```';
     await threads.agentReply('A', copyOf['A']!, suggestion, true);
     expect(mutations[0]?.body).toBe('[Codex Autofix]\n\n' + suggestion);
@@ -1028,6 +4501,25 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([{ threadId: 'T1' }]);
   });
 
+  it('quotes the review the agent received even after a rejected follow-up', async () => {
+    const { store, threads, copyOf } = setup([{ id: 'A' }], ['A']);
+    const threadId = copyOf['A']!;
+    const original = store.getThread(threadId)!.messages[0]!;
+    const sent = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Fix this.',
+    });
+    store.addMessage({ threadId, author: 'host', authorName: 'octocat', body: 'New feedback.' });
+    store.keepUnsentComment(threadId, 'Fix that too.');
+
+    expect(store.requestsAwaitingAgent('A').map((m) => m.id)).toEqual([sent]);
+    await threads.agentReply('A', threadId, 'Done.', false);
+    expect(store.getThread(threadId)!.messages.at(-1)?.quoteId).toBe(original.id);
+    expect(store.requestsAwaitingAgent('A')).toEqual([]);
+  });
+
   it('answers a comment sent to fix with a comment that quotes it, and shows it as fixed', async () => {
     const { threads, reopen, reviews, mutations, store } = withItem([{ id: 'A' }], []);
     reopen('A');
@@ -1095,17 +4587,14 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
   });
 
-  it('links the auto-fix note to the sent reply before the thread mirror catches up', () => {
+  it('links the auto-fix note to the sent reply before the thread mirror catches up', async () => {
     const { threads, reopen, store, reviews, copyOf } = withItem([{ id: 'A' }], ['A']);
     reopen('A');
     const item = reviews.gitView('A').items[0]!;
     const thread = item.pullRequest!.threads[0]!;
     thread.comments.push({ ...thread.comments[0]!, id: 'C2', body: 'Check the retry.' });
-    threads.sendAutoFix(
-      'A',
-      [{ item, entries: [{ kind: 'thread', id: 'C2', threadId: 'T1', author: null, at: 2 }] }],
-      '',
-    );
+    saveFeedback(store, item);
+    await threads.sendAutoFix('A', [{ item, entries: [latestFeedback(item)] }], '');
     const messages = store.getThread(copyOf['A']!)!.messages;
     const note = messages.find((m) => m.authorName === 'Auto-fix');
     expect(messages.find((m) => m.id === note?.quoteId)).toMatchObject({
@@ -1122,13 +4611,8 @@ describe('ThreadService.ask from the Git tab', () => {
     reopen('A');
     const item = reviews.gitView('A').items[0]!;
     const threadId = copyOf['A']!;
-    const send = (id: string) =>
-      threads.sendAutoFix(
-        'A',
-        [{ item, entries: [{ kind: 'thread', id, threadId: 'T1', author: null, at: Date.now() }] }],
-        '',
-      );
-    send('C1');
+    const send = () => threads.sendAutoFix('A', [{ item, entries: [latestFeedback(item)] }], '');
+    await send();
     const gate = Promise.withResolvers<void>();
     github.hold = gate.promise;
     const completion = threads.agentReply('A', threadId, 'Renamed.', true);
@@ -1137,7 +4621,8 @@ describe('ThreadService.ask from the Git tab', () => {
       id: 'C2',
       body: 'Also rename the test.',
     });
-    send('C2');
+    saveFeedback(store, item);
+    await send();
     github.hold = null;
     gate.resolve();
     await completion;
@@ -1340,6 +4825,31 @@ describe('ThreadService.ask from the Git tab', () => {
       expect(reply).toMatchObject({ author: 'agent', postedToHost: false });
     },
   );
+});
+
+it('does not send a private follow-up closed before its first handoff', async () => {
+  const { threads, store, reviews, reopen, sessionService, copyOf } = withItem(
+    [{ id: 'A' }],
+    ['A'],
+  );
+  reopen('A');
+  store.openDiscussion(KEY, 'T1', 1);
+  const opening = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const send = vi.fn(async () => true);
+  sessionService.setInbox('A', {
+    open: async () => {
+      opening.resolve();
+      await resume.promise;
+      return { send, close: vi.fn() };
+    },
+  });
+  const request = threads.reply(copyOf['A']!, 'Why?');
+  await opening.promise;
+  reviews.resolveDiscussion(KEY, 'T1');
+  resume.resolve();
+  await expect(request).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
 });
 
 describe('ThreadService and whose turn a discussion is', () => {

@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -294,11 +295,14 @@ export function TerminalView({
   /** Opens the Prompts section of Settings. */
   onOpenPromptSettings?: () => void;
 }) {
-  const listed = useTerminals(session.id).data;
+  const { data: listed, error: listError, refetch: reloadTerminals } = useTerminals(session.id);
   const fileLinks = useFileLinks(session.id);
   const terminals = listed ?? [];
   const config = useConfig().data;
   const action = useAction();
+  const retryWarning = useId();
+  const reconnect = session.agent === 'gemini' && session.needsReopen && !!session.agentSessionId;
+  const retryLabel = reconnect ? 'Reconnect' : 'Retry';
   const agent = terminals.find((terminal) => terminal.kind === 'agent' && terminal.alive);
   const shells = useMemo(
     () => listed?.filter((terminal) => terminal.kind === 'shell' && terminal.alive) ?? [],
@@ -628,6 +632,19 @@ export function TerminalView({
     fileLinks,
   };
 
+  const retry = agent?.geminiFailed && !!session.agentSessionId;
+  const missingConversation = !session.agentSessionId &&
+    (agent?.geminiFailed || session.geminiUnconfirmed) && (
+      <ErrorText error="Antigravity did not report a conversation ID. Check for work still running in Antigravity before starting another session." />
+    );
+  const listFailure = reconnect && listError && (
+    <>
+      <ErrorText error={`Could not load terminals. ${listError.message}`} />
+      <Button variant="primary" onClick={() => void reloadTerminals()}>
+        Retry
+      </Button>
+    </>
+  );
   const outside = session.outside && (
     <div ref={notice} className={styles.notice}>
       <p>
@@ -666,19 +683,53 @@ export function TerminalView({
       >
         {outside || (
           <>
-            <header ref={agentBar} className={styles.bar}>
-              <AgentIcon agent={session.agent} command={command} />
-              <span>{session.agent}</span>
-              {agent && !session.hooksSeen && usesCodex && (
-                <span role="status">No hook events yet. Check /hooks.</span>
-              )}
-              <span className={styles.cwd}>{session.cwd}</span>
-              <span className={styles.tools}>
-                {agent && onPrompts && (
-                  <PromptButton open={promptsOpen} onToggle={() => onPrompts(!promptsOpen, true)} />
+            <header ref={agentBar}>
+              <div className={styles.bar}>
+                <AgentIcon agent={session.agent} command={command} />
+                <span>{session.agent}</span>
+                {agent && !session.hooksSeen && usesCodex && (
+                  <span role="status">No hook events yet. Check /hooks.</span>
                 )}
-                <SpeechControls sessionId={session.id} microphone={!!agent} />
-              </span>
+                <span className={styles.cwd}>{session.cwd}</span>
+                <span className={styles.tools}>
+                  {agent && onPrompts && (
+                    <PromptButton
+                      open={promptsOpen}
+                      onToggle={() => onPrompts(!promptsOpen, true)}
+                    />
+                  )}
+                  <SpeechControls sessionId={session.id} microphone={!!agent} />
+                </span>
+              </div>
+              {agent && (listFailure || missingConversation) && (
+                <div className={styles.retry}>{listFailure || missingConversation}</div>
+              )}
+              {agent && !listFailure && (retry || reconnect) && (
+                <div className={styles.retry}>
+                  <div>
+                    {reconnect && <span>Disconnected from Antigravity.</span>}
+                    <ErrorText
+                      error={
+                        action.error ?? (reconnect ? null : 'Antigravity exited with an error.')
+                      }
+                    />
+                    <span id={retryWarning}>
+                      {retryLabel} replaces this shell and may stop its background or suspended
+                      jobs.
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    aria-describedby={retryWarning}
+                    disabled={action.busy}
+                    onClick={() =>
+                      void action.run(() => request('sessions.reopen', { sessionId: session.id }))
+                    }
+                  >
+                    {retryLabel}
+                  </Button>
+                </div>
+              )}
             </header>
             {agent ? (
               <div className={styles.agentArea}>
@@ -707,12 +758,18 @@ export function TerminalView({
                   />
                 )}
               </div>
+            ) : missingConversation || (reconnect && (!listed || listError)) ? (
+              <div ref={notice} className={styles.notice}>
+                {missingConversation || listFailure || <p role="status">Loading terminals…</p>}
+              </div>
             ) : (
               <div ref={notice} className={styles.notice}>
                 <p>
-                  {session.needsReopen
-                    ? 'The computer restarted since this session last ran.'
-                    : 'The agent is not running.'}
+                  {reconnect
+                    ? 'Disconnected from Antigravity.'
+                    : session.needsReopen
+                      ? 'The computer restarted since this session last ran.'
+                      : 'The agent is not running.'}
                 </p>
                 <Button
                   variant="primary"
@@ -721,7 +778,7 @@ export function TerminalView({
                     void action.run(() => request('sessions.reopen', { sessionId: session.id }))
                   }
                 >
-                  Reopen
+                  {reconnect ? 'Reconnect' : 'Reopen'}
                 </Button>
                 <ErrorText error={action.error} />
               </div>

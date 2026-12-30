@@ -9,7 +9,7 @@ export interface AgentInbox {
 
 /** An open inbox. Call `send` or `close` once. */
 export interface OpenInbox {
-  /** Hands over `text`, and closes the inbox. False when the agent did not get it. */
+  /** Closes the inbox. False means refusal. A rejection means delivery is uncertain. */
   send(text: string): Promise<boolean>;
   close(): void;
 }

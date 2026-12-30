@@ -60,6 +60,12 @@ describe('ThreadBlock', () => {
       expect(waiting()).not.toBeInTheDocument();
     });
 
+    it('keeps waiting when a follow-up has the same timestamp as the previous reply', () => {
+      const messages = [message(1, 'you'), message(2, 'agent'), { ...message(3, 'you'), at: 2 }];
+      render(<ThreadBlock thread={thread({ messages })} />);
+      expect(waiting()).toBeVisible();
+    });
+
     it('keeps waiting for a private answer across a public reply', () => {
       const discussion = (pending: boolean) =>
         review([

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { HostReview, HostReviewThread } from '@sessionhub/protocol';
 import { memoryStore, reviewRecord as baseRecord, sessionRecord } from '../../test/helpers.ts';
+import { NOT_FOLLOWED } from '../review-sessions/following.ts';
 import { openDatabase } from './db.ts';
 import { Store, type ReviewRecord } from './store.ts';
 
@@ -31,6 +32,128 @@ function storeWithReview() {
 }
 
 describe('the reviews of the store', () => {
+  it('keeps review marks and discussion ownership when adding comment recovery', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-discussion-'));
+    const file = join(dir, 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    old.insertSession(sessionRecord({ id: 'A' }));
+    const review = reviewRecord({
+      sessionId: 'A',
+      reviewedHead: head,
+      reviewedBase: 'c'.repeat(40),
+      coveredReview: 'R_1',
+      concernMarks: {
+        T1: { group: 'waiting', resolved: false, known: ['C1'], at: 123, code: 'v1' },
+      },
+      following: { ...NOT_FOLLOWED, message: 3, handled: ['C1'] },
+    });
+    old.insertReview(review);
+    old.openDiscussion('pr', 'T1', 42, 'A');
+    const id = old.createThread({ sessionId: 'A', root: '/r', path: 'a', fromLine: 1, toLine: 1 });
+    const version = Number(old.db.prepare('PRAGMA user_version').get()!.user_version);
+    old.db.exec(`ALTER TABLE threads DROP COLUMN pending_comment;
+      ALTER TABLE messages DROP COLUMN pending_answer;
+      ALTER TABLE messages DROP COLUMN request_id;
+      PRAGMA user_version = ${version - 3};`);
+    old.db.close();
+    const upgraded = new Store(openDatabase(file));
+    try {
+      expect(upgraded.review('A')).toEqual(review);
+      expect(upgraded.discussionWaits().get('pr')?.get('T1')).toEqual({
+        sessionId: 'A',
+        stopped: false,
+      });
+      const request = upgraded.localComment(id, 'Check this.');
+      upgraded.setPendingComment(id, request);
+      expect(upgraded.pendingComment(id)).toEqual(request);
+    } finally {
+      upgraded.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([42, 43, 44])(
+    'keeps pending feedback from Gemini schema %i without review tracking',
+    (version) => {
+      const dir = mkdtempSync(join(tmpdir(), 'sessionhub-gemini-upgrade-'));
+      const file = join(dir, 'db.sqlite');
+      const old = new Store(openDatabase(file));
+      old.insertSession(sessionRecord({ id: 'A' }));
+      const id = old.createThread({
+        sessionId: 'A',
+        root: '/r',
+        path: 'a',
+        fromLine: 1,
+        toLine: 1,
+      });
+      const fix = { key: 'pr', ref: 'T1', askedAt: 123, body: 'Fix it.' };
+      old.setPendingComment(id, fix);
+      old.db.exec(`ALTER TABLE reviews DROP COLUMN following; PRAGMA user_version = ${version};`);
+      if (version < 44) old.db.exec('ALTER TABLE messages DROP COLUMN request_id');
+      if (version === 42) {
+        old.db.exec(`ALTER TABLE threads RENAME COLUMN pending_comment TO pending_fix;
+        ALTER TABLE messages DROP COLUMN pending_answer;`);
+      }
+      old.db.close();
+      const upgraded = new Store(openDatabase(file));
+      try {
+        expect(upgraded.pendingComment(id)).toEqual(fix);
+        const review = reviewRecord({ sessionId: 'A' });
+        upgraded.insertReview(review);
+        expect(upgraded.review('A')).toEqual(review);
+      } finally {
+        upgraded.db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('preserves a pending fix when upgrading to recover other comments', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-pending-'));
+    const file = join(dir, 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    old.insertSession(sessionRecord({ id: 'A' }));
+    const id = old.createThread({ sessionId: 'A', root: '/r', path: 'a', fromLine: 1, toLine: 1 });
+    const fix = { key: 'pr', ref: 'T1', askedAt: 123, body: 'Fix it.' };
+    const version = Number(old.db.prepare('PRAGMA user_version').get()!.user_version);
+    old.db.exec(`ALTER TABLE threads RENAME COLUMN pending_comment TO pending_fix;
+      ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
+      PRAGMA user_version = ${version - 2};`);
+    old.db.prepare('UPDATE threads SET pending_fix = ? WHERE id = ?').run(JSON.stringify(fix), id);
+    old.db.close();
+    const upgraded = new Store(openDatabase(file));
+    try {
+      expect(upgraded.pendingComment(id)).toEqual(fix);
+      expect(upgraded.getThread(id)?.fix).toBe(false);
+    } finally {
+      upgraded.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps an uncertain auto-fix delivery out of retries across a restart', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-host-send-'));
+    const file = join(dir, 'db.sqlite');
+    const store = new Store(openDatabase(file));
+    store.reserveHostSend('pr', 'C1', 42);
+    store.db.close();
+    const restarted = new Store(openDatabase(file));
+    try {
+      restarted.replaceHostSkips(new Map(), 43);
+      expect(restarted.hostSends(true).get('pr')).toContain('C1');
+      expect(restarted.hostSends().has('pr')).toBe(false);
+      restarted.removeHostSend('pr', 'C1');
+      restarted.reserveHostSend('pr', 'C1', 44);
+      restarted.finishHostSend('pr', 'C1', 42, false);
+      expect(restarted.hostSends(true).get('pr')).toContain('C1');
+      restarted.finishHostSend('pr', 'C1', 44, true);
+      expect(restarted.hostSends().get('pr')).toContain('C1');
+    } finally {
+      restarted.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('reads back a review as it was inserted', () => {
     const store = storeWithReview();
     expect(store.review('review-1')).toEqual(reviewRecord());
@@ -257,8 +380,9 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
         DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
         ALTER TABLE reviews DROP COLUMN ended_at;
+        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
         DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-        PRAGMA user_version = ${version - 26};`,
+        PRAGMA user_version = ${version - 29};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -310,8 +434,9 @@ it('takes the newest listed review of the reviewed commit, else the newest one, 
     old.db.exec(
       `ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
+       ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-       PRAGMA user_version = ${version - 6};`,
+       PRAGMA user_version = ${version - 9};`,
     );
     old.db.close();
     const upgraded = new Store(openDatabase(file));
@@ -340,8 +465,9 @@ it('sets the end of a merged review once in an upgrade, and keeps it across a re
     };
     old.db.exec(
       `ALTER TABLE reviews DROP COLUMN ended_at;
+       ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-       PRAGMA user_version = ${version - 5};`,
+       PRAGMA user_version = ${version - 8};`,
     );
     old.db.close();
     const before = Math.floor(Date.now() / 1000) * 1000;
@@ -374,8 +500,9 @@ it('keeps only pending questions as open discussions across an upgrade and resta
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        DROP INDEX messages_agent_posts; DROP INDEX threads_host_thread; ALTER TABLE reviews DROP COLUMN reviewed_base; ALTER TABLE reviews DROP COLUMN covered_review;
        ALTER TABLE reviews DROP COLUMN ended_at;
+       ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;
        DROP TABLE told_reviews; ALTER TABLE reviews DROP COLUMN concern_marks; ALTER TABLE reviews DROP COLUMN following;
-       PRAGMA user_version = ${version - 19};`,
+       PRAGMA user_version = ${version - 22};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')

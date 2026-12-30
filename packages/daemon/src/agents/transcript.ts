@@ -25,6 +25,10 @@ function readTail(file: string, bytes: number): string | null {
 const PEER_INTRODUCTION = /^Another Claude session sent a message:\n/;
 
 interface RawEntry {
+  source?: string;
+  status?: string;
+  content?: string;
+  created_at?: string;
   type?: string;
   isMeta?: boolean;
   origin?: { kind?: string };
@@ -50,6 +54,106 @@ function textOf(content: unknown, type = 'text'): string {
     )
     .map((part) => part.text)
     .join('\n');
+}
+
+/** The thread id in a prompt that sessionhub typed for a comment. */
+export function commentIdOf(prompt: string): number | null {
+  const id = prompt.match(/^\[sessionhub comment (-?\d+) /)?.[1];
+  return id === undefined ? null : Number(id);
+}
+
+export function geminiDeliveryId(prompt: string | undefined) {
+  return prompt
+    ?.trimEnd()
+    .split('\n')
+    .at(-1)
+    ?.match(/^\[Sent through sessionhub, delivery ([^.\s]+)\./)?.[1];
+}
+
+function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
+  const { source, type, content, created_at, status } = entry;
+  if (status !== 'DONE' || typeof content !== 'string' || typeof created_at !== 'string') return;
+  const at = Date.parse(created_at);
+  if (!Number.isFinite(at)) return;
+  if (type === 'USER_INPUT' && source === 'USER_EXPLICIT') {
+    const text = content.match(/^<USER_REQUEST>\s*([\s\S]*)<\/USER_REQUEST>/)?.[1]?.trim();
+    if (text) return { role: 'user', text, at };
+  } else if (type === 'PLANNER_RESPONSE' && source === 'MODEL' && content.trim())
+    return { role: 'assistant', text: content.trim(), at };
+}
+
+/** Yields prompts newest first, including the preceding turn when new rows can change its answer. */
+export function* geminiTurnsFromEnd(
+  file: string,
+  stoppedAt: readonly number[] = [],
+  maxBytes = Number.MAX_SAFE_INTEGER,
+) {
+  const missing = yield* readGeminiTurns(file, stoppedAt, maxBytes);
+  if (missing === undefined || maxBytes === Number.MAX_SAFE_INTEGER) return;
+  let index = 0;
+  for (const turn of readGeminiTurns(file, stoppedAt, Number.MAX_SAFE_INTEGER)) {
+    if (index++ !== missing) continue;
+    yield turn;
+    break;
+  }
+}
+
+function* readGeminiTurns(file: string, stoppedAt: readonly number[], maxBytes: number) {
+  const stops = stoppedAt.toSorted((a, b) => a - b);
+  let turnStop: number | undefined;
+  let prompts = 0;
+  let answer: TranscriptMessage | undefined;
+  let interruptedAt: number | undefined;
+  let incomplete = false;
+  let nextPromptAt = Infinity;
+  for (const line of matchingLinesFromEnd(file, maxBytes, '{')) {
+    if (
+      line.length > 64_000 &&
+      line.at(-1) === '}'.charCodeAt(0) &&
+      line.includes('"TOOL_RESULT"') &&
+      !line.includes('"USER_INPUT"') &&
+      !line.includes('"PLANNER_RESPONSE"')
+    )
+      continue;
+    let entry: RawEntry;
+    try {
+      entry = JSON.parse(line.toString('utf8'));
+    } catch {
+      incomplete = true;
+      continue;
+    }
+    if (!entry || typeof entry !== 'object') continue;
+    const message = geminiMessage(entry);
+    if (stops.length && (message || entry.type === 'PLANNER_RESPONSE')) {
+      const at = message?.at ?? Date.parse(entry.created_at ?? '');
+      while (stops.length && at <= stops.at(-1)!) {
+        turnStop = stops.pop();
+        answer = undefined;
+        interruptedAt = undefined;
+      }
+    }
+    if (entry.type === 'USER_INPUT' && entry.source === 'USER_EXPLICIT') {
+      if (message) {
+        yield {
+          prompt: message,
+          nextPromptAt,
+          turnStop,
+          answer: incomplete ? undefined : answer,
+          latest: prompts === 0,
+          interruptedAt: answer ? undefined : interruptedAt,
+        };
+        nextPromptAt = message.at;
+        prompts++;
+      }
+      incomplete = false;
+      turnStop = undefined;
+      answer = undefined;
+      interruptedAt = undefined;
+    } else if (entry.type === 'PLANNER_RESPONSE' && entry.status !== 'DONE') {
+      interruptedAt ??= Date.parse(entry.created_at ?? '');
+    } else if (message && interruptedAt === undefined) answer ??= message;
+  }
+  return prompts > 0 || answer !== undefined || interruptedAt !== undefined ? prompts : undefined;
 }
 
 function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
@@ -96,6 +200,11 @@ export function transcriptEntries(
       continue;
     }
     if (!entry || typeof entry !== 'object') continue;
+    if (agent === 'gemini') {
+      const message = geminiMessage(entry);
+      if (message) entries.push(message);
+      continue;
+    }
     if (agent === 'codex') {
       const message = rolloutMessage(entry);
       if (!message || seen.has(line)) continue;

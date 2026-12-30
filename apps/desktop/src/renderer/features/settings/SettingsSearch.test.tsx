@@ -66,7 +66,13 @@ describe('The search of Settings', () => {
     const { user } = await openSettings('general');
     await user.type(searchBox(), 'gemini');
     expect(screen.getByRole('region', { name: 'Providers' })).toBeVisible();
-    expect(tabButton('Agents')).toHaveAccessibleDescription('1 match');
+    expect(
+      screen.getByRole('switch', {
+        name: 'Remind the agent to report its work at the end of a turn',
+      }),
+    ).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Instructions for each session' })).toBeVisible();
+    expect(tabButton('Agents')).toHaveAccessibleDescription('3 matches');
   });
 
   it('finds a built-in theme by its name', async () => {

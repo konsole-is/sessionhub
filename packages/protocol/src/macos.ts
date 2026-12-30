@@ -34,10 +34,13 @@ export function macProcessIds(): number[] {
   }
 }
 
-/** The macOS parent and start time in microseconds, or undefined if unreadable. */
+/** macOS process details, or undefined if unreadable. Start time is in microseconds. */
 export function macProcessInfo(pid: number):
   | {
       ppid: number;
+      name?: string;
+      pgid?: number;
+      tpgid?: number;
       started: string;
       zombie?: boolean;
       uniqueId?: bigint;
@@ -51,8 +54,14 @@ export function macProcessInfo(pid: number):
     return undefined;
   const seconds = info.readBigUInt64LE(120);
   const micros = info.readBigUInt64LE(128);
+  const tpgid = info.readInt32LE(112);
+  const name =
+    info.toString('utf8', 64, 96).split('\0')[0] || info.toString('utf8', 48, 64).split('\0')[0];
   return {
     ppid: info.readUInt32LE(16),
+    ...(name && { name }),
+    pgid: info.readUInt32LE(100),
+    ...(tpgid > 0 && { tpgid }),
     started: String(seconds * 1_000_000n + micros),
     zombie: info.readUInt32LE(4) === SZOMB,
     uniqueId: info.readBigUInt64LE(152),
@@ -60,8 +69,7 @@ export function macProcessInfo(pid: number):
   };
 }
 
-/** On macOS, returns the NAME=value entry for a prefix of the form NAME=, if readable. */
-export function macProcessVariable(pid: number, prefix: string): string | undefined {
+function processParameters(pid: number) {
   api ??= load();
   const { sysctl } = api;
   const mib = new Int32Array([CTL_KERN, KERN_PROCARGS2, pid]);
@@ -75,12 +83,26 @@ export function macProcessVariable(pid: number, prefix: string): string | undefi
   let start = data.indexOf(0, 4);
   if (start < 0) return undefined;
   while (data[start] === 0) start++;
+  const argv = start;
   for (let left = data.readInt32LE(); left > 0; left--) {
     start = data.indexOf(0, start) + 1;
     if (!start) return undefined;
   }
-  return data
-    .toString('utf8', start)
+  return { data, argv, environment: start };
+}
+
+/** Includes argv[0]. Returns undefined if the process arguments are unreadable. */
+export function macProcessArgs(pid: number): string[] | undefined {
+  const params = processParameters(pid);
+  if (!params || params.argv === params.environment) return undefined;
+  return params.data.toString('utf8', params.argv, params.environment - 1).split('\0');
+}
+
+/** On macOS, returns the NAME=value entry for a prefix of the form NAME=, if readable. */
+export function macProcessVariable(pid: number, prefix: string): string | undefined {
+  const params = processParameters(pid);
+  return params?.data
+    .toString('utf8', params.environment)
     .split('\0')
     .find((entry) => entry.startsWith(prefix));
 }

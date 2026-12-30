@@ -1,7 +1,5 @@
-import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { InstallStatus } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
@@ -9,17 +7,8 @@ import { parse, stringify } from 'smol-toml';
 import { z } from 'zod';
 import { expandHome } from '../config.ts';
 import { CODEX_HOOK_EVENTS } from '../agents/codex-events.ts';
-import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
-import { REVIEW_SKILL_MARKDOWN, REVIEW_SKILL_NAME } from '../agents/review-skill.ts';
-import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
-import { writeAtomically } from '../fs/atomic-write.ts';
+import { hash, read, skills, update } from './install-files.ts';
 import { realPath, realPathOrSame } from '../fs/folders.ts';
-
-const skills = [
-  [SKILL_NAME, SKILL_MARKDOWN],
-  [PROJECT_SKILL_NAME, PROJECT_SKILL_MARKDOWN],
-  [REVIEW_SKILL_NAME, REVIEW_SKILL_MARKDOWN],
-] as const;
 
 const matcher = z.looseObject({
   hooks: z.array(z.looseObject({ name: z.string().optional(), command: z.string().optional() })),
@@ -65,29 +54,6 @@ const registry = z.strictObject({
   skills: z.record(z.string(), z.strictObject({ hash: z.string(), homes: z.array(z.string()) })),
 });
 type Action = 'install' | 'remove' | 'status';
-
-function read(file: string): string | undefined {
-  try {
-    return readFileSync(file, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  }
-}
-
-function update(file: string, before: string | undefined, after: string | undefined) {
-  if (before === after) return;
-  if (read(file) !== before) throw new Error('Changed during installation. Retry.');
-  if (after === undefined) unlinkSync(file);
-  else {
-    mkdirSync(dirname(file), { recursive: true });
-    writeAtomically(before === undefined ? file : realPath(file), after);
-  }
-}
-
-function hash(value: string) {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 // Codex merges overrides into each server and rejects a URL alongside a command.
 // A disabled server gives Codex a valid table to save hosted tool approvals under.

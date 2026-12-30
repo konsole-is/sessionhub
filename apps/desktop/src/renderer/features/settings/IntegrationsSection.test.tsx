@@ -74,3 +74,27 @@ it.each([
     expect(buttons(await row('Codex in /work'))).toEqual(['Connect']);
   },
 );
+
+it.each([
+  ['Connect', none],
+  ['Repair', { ...works, skills: false }],
+] as const)('offers %s for Gemini separately from sign-in', async (verb, state) => {
+  const user = userEvent.setup();
+  const target = { agent: 'gemini', configDir: '/gemini/config' } as const;
+  const connected: InstallStatus = { ...target, ...works, auth: 'signed-out' };
+  let current: InstallStatus = { ...connected, ...state };
+  const { request } = installBridge({
+    'install.status': ({ agent }) => (agent === 'gemini' ? [current] : [codex]),
+    'install.run': () => (current = connected),
+    'install.remove': () => (current = { ...connected, ...none }),
+  });
+  renderWithQueries(<IntegrationsSection />);
+  const element = await row('Gemini in /gemini/config');
+  expect(element).toHaveTextContent('agy login');
+  await user.click(within(element).getByRole('button', { name: verb + ' Gemini' }));
+  expect(await within(element).findByText('Connected')).toBeVisible();
+  expect(request).toHaveBeenCalledWith('install.run', target);
+  await user.click(within(element).getByRole('button', { name: 'Remove Gemini' }));
+  expect(await within(element).findByText('Not connected')).toBeVisible();
+  expect(request).toHaveBeenCalledWith('install.remove', target);
+});

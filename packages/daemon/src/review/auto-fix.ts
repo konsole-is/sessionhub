@@ -16,7 +16,7 @@ export function takesAutoFix(store: Store, sessions: SessionService, sessionId: 
   return (
     !!session &&
     !session.outside &&
-    sessions.agentRunning(sessionId) &&
+    sessions.canAutoFix(sessionId) &&
     !isReviewSession(store, sessionId)
   );
 }
@@ -42,6 +42,7 @@ export interface AutoFixOptions {
 export class AutoFix {
   private readonly options: AutoFixOptions;
   private scheduled = false;
+  private readonly sending = new Set<string>();
   private running = false;
   private again = false;
   /** The sessions that could not take a message when auto-fix last looked. */
@@ -79,15 +80,17 @@ export class AutoFix {
       this.again = true;
       return;
     }
+    const deliveries: Promise<void>[] = [];
     this.running = true;
     try {
       do {
         this.again = false;
-        await this.sendDue();
+        await this.sendDue(deliveries);
       } while (this.again);
     } finally {
       this.running = false;
     }
+    await Promise.all(deliveries);
   }
 
   private noteFree(): void {
@@ -117,7 +120,7 @@ export class AutoFix {
     );
   }
 
-  private async sendDue(): Promise<void> {
+  private async sendDue(deliveries: Promise<void>[]): Promise<void> {
     const { store, reviews, threads, sessions, config } = this.options;
     const settings = config().reviews;
     const recorded = store.value('autoFix') === 'on';
@@ -128,8 +131,9 @@ export class AutoFix {
       if (settings.autoFix) reviews.skipWaiting();
     }
     if (!settings.autoFix) return;
-    if (reviews.autoFixDue().size === 0) return;
-    await sessions.refreshAgents();
+    const pending = reviews.autoFixDue();
+    if (pending.size === 0) return;
+    await sessions.refreshAutoFixTargets(pending.keys());
     this.noteFree();
     const old = [...reviews.autoFixDue()].filter(
       ([id, groups]) => this.isOld(id, groups) && this.takesEntries(id),
@@ -138,11 +142,12 @@ export class AutoFix {
       // Forgotten before the read, so that a read that fails does not hold the entries back.
       for (const [id] of old) this.freeAt.delete(id);
       await Promise.all(old.map(([id]) => reviews.pollAfterCurrent(id)));
-      await sessions.refreshAgents();
+      await sessions.refreshAutoFixTargets(pending.keys());
       this.noteFree();
     }
     for (const [sessionId, groups] of reviews.autoFixDue()) {
       const session = store.getSession(sessionId);
+      if (this.sending.has(sessionId) || !pending.has(sessionId)) continue;
       if (!session || !this.takesEntries(sessionId)) {
         this.busy.add(sessionId);
         continue;
@@ -150,28 +155,42 @@ export class AutoFix {
       // The session worked during the reads above, so `run` looks once more.
       if (this.isOld(sessionId, groups)) continue;
       const items = reviews.gitView(sessionId).items;
+      const gemini = sessions.gemini.ownsSession(sessionId);
       const withItems = groups.flatMap(({ key, entries }) => {
+        if (gemini && !reviews.hasReadItem(key)) return [];
         const item = items.find((other) => other.key === key);
         return item ? [{ item, entries }] : [];
       });
-      try {
-        const sent = threads.sendAutoFix(
-          sessionId,
-          withItems,
-          withOpenQuestion(
-            settings.instructions,
-            session,
-            groups.some(({ entries }) => entries.some((entry) => entry.answer))
-              ? 'an answer of the owner'
-              : null,
-          ),
-        );
-        for (const key of sent.keys()) reviews.touch(key);
-      } catch (error) {
-        process.stderr.write(
-          `auto-fix could not send to ${sessionId}: ${(error as Error).message}\n`,
-        );
-      }
+      if (!withItems.length) continue;
+      this.sending.add(sessionId);
+      const settles = withItems.some(({ entries }) => entries.some((entry) => entry.answer))
+        ? 'an answer of the owner'
+        : null;
+      const instructions = withOpenQuestion(settings.instructions, session, settles);
+      const delivery = threads.sendAutoFix(sessionId, withItems, instructions, () => {
+        const latest = store.getSession(sessionId);
+        const { autoFix, sendWhen, instructions: current } = config().reviews;
+        if (!autoFix || !latest || !takesInput(latest, sendWhen)) return false;
+        if (withOpenQuestion(current, latest, settles) !== instructions) return false;
+        const rows = store.hostItems();
+        return withItems.every(({ item }) => {
+          if (!item.pullRequest) return true;
+          const detail = rows.get(item.key)?.detail;
+          return (
+            !!detail && 'headRefOid' in detail && detail.headRefOid === item.pullRequest.headRefOid
+          );
+        });
+      });
+      deliveries.push(
+        delivery
+          .then((sent) => {
+            for (const key of sent.keys()) reviews.touch(key);
+          })
+          .catch((error: Error) => {
+            process.stderr.write(`auto-fix could not send to ${sessionId}: ${error.message}\n`);
+          })
+          .finally(() => this.sending.delete(sessionId)),
+      );
     }
   }
 }
