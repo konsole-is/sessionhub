@@ -26,7 +26,7 @@ export function NotificationsSection({ config, save, errors }: SectionProps) {
     <>
       <SettingsGroup
         id="desktop-notifications"
-        description={`Sessions notify you when they need input. ${
+        description={`Sessions and projects notify you when they need you. ${
           config.reviews.autoFix
             ? 'With auto-fix on, Git alerts only cover questions.'
             : 'Git also alerts you once per new entry that needs your attention.'
@@ -40,7 +40,7 @@ export function NotificationsSection({ config, save, errors }: SectionProps) {
         />
         <CheckSetting
           label="Not while I look at this session"
-          hint="Skip popups for the session in the focused window. The bell still lists its alerts."
+          hint="Skip popups for the session or project in the focused window. The bell still lists its alerts."
           checked={settings.notWhileLooking}
           error={errors['reviews.notifications.notWhileLooking']}
           faded={!settings.enabled}

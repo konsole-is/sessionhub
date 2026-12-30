@@ -80,8 +80,9 @@ export async function showTour(
     appWindow: live.appWindow,
     alerts: { ...bridge.alerts, onPlaySound: live.alerts.onPlaySound },
   });
-  // Without this, the main process holds back the notifications of the session that showed last.
+  // Without this, the main process holds back the notifications of what showed last.
   live.alerts.setShownSession(null);
+  live.alerts.setShownProject(null);
   renderPage(
     <TourPage
       tour={tour}

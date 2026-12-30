@@ -1,5 +1,6 @@
 .dot {
   display: inline-block;
+  flex: none;
   width: 6px;
   height: 6px;
   margin-left: var(--space-1);

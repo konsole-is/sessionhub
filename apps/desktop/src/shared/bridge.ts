@@ -5,6 +5,7 @@ import type {
   NotificationName,
   Notifications,
   ParamsOf,
+  ProjectAlert,
   ResultOf,
   SessionAlert,
   SpeechModelId,
@@ -14,6 +15,7 @@ import type { Theme, ThemeSettings } from '@sessionhub/protocol/themes';
 export type NoticeSource =
   | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry' | 'entries'>)
   | ({ kind: 'session' } & Pick<SessionAlert, 'sessionId' | 'tab'>)
+  | ({ kind: 'project' } & Pick<ProjectAlert, 'projectId' | 'item'>)
   | ({ kind: 'review'; sessionId: string } & Required<SessionAlert>['review']);
 
 export interface Notice {
@@ -175,6 +177,8 @@ export interface Bridge {
     mark(ids: string[], read: boolean): void;
     /** Tells the main process which session the main window shows, or null. */
     setShownSession(sessionId: string | null): void;
+    /** Tells the main process which project the main window shows, or null. */
+    setShownProject(projectId: string | null): void;
     /** The owner clicked the notification of an alert: show its entry. */
     onOpen(listener: (source: NoticeSource, noticeId: string) => void): () => void;
     /** Plays a sound of the app for a notification. */
@@ -242,6 +246,7 @@ export const channels = {
   speechPort: 'sessionhub:speech-port',
   /** The main window tells the main process which session it shows. */
   alertShownSession: 'sessionhub:alert-shown-session',
+  alertShownProject: 'sessionhub:alert-shown-project',
   inbox: 'sessionhub:inbox',
   showInbox: 'sessionhub:show-inbox',
   mark: 'sessionhub:mark',

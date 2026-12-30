@@ -166,7 +166,7 @@ export function Decisions({
             {count} {count === 1 ? 'comment' : 'comments'}
           </button>
         </div>
-        <h2 ref={diff} tabIndex={-1}>
+        <h2 ref={diff} data-decision-id={decision.id} tabIndex={-1}>
           {proposal.title}
         </h2>
         <div className={styles.row}>

@@ -64,7 +64,7 @@ export function Discussion({
     <>
       <div role="log" aria-label="Shared comments">
         {decision.comments.map((comment) => (
-          <div key={comment.id} className={styles.item}>
+          <div key={comment.id} className={styles.item} data-comment-id={comment.id} tabIndex={-1}>
             <div className={styles.row}>
               <strong>{comment.replyTo ? 'Your agent' : context.author(comment)}</strong>
               {comment.outcome} · {new Date(comment.at).toLocaleString()} · Revision{' '}

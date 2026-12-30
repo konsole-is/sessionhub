@@ -5,6 +5,7 @@ import { useAction } from '../../api/useAction.ts';
 import { useRestartStatus } from '../../api/queries.ts';
 import { restartLabel } from '../restart/label.ts';
 import { AlphaBadge } from '../../components/AlphaBadge.tsx';
+import { AskedDot } from '../../components/AskedDot.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
@@ -44,6 +45,8 @@ interface SidebarProps {
   /** False for a daemon without projects, which hides the Projects section. */
   projectsSupported?: boolean;
   onOpenNotice?: (notice: Notice) => void;
+  /** The ids of the projects that have an unread alert. */
+  alertedProjects?: ReadonlySet<string>;
   onOpenLauncher: (kind: 'session' | 'review') => void;
   onOpenRestart: () => void;
   onOpenSettings: () => void;
@@ -53,6 +56,8 @@ interface SidebarProps {
   offerReviewsTour?: boolean;
   width: number;
 }
+
+const noProjects: ReadonlySet<string> = new Set();
 
 function title(session: Session): string {
   return session.review ? `#${session.review.number} ${session.review.title}` : session.title;
@@ -143,6 +148,7 @@ function ProjectRow({
   starts,
   folded,
   selected,
+  alerted,
   switchTarget,
   onOpen,
   onToggle,
@@ -154,6 +160,8 @@ function ProjectRow({
   starts: Start[];
   folded: boolean;
   selected: boolean;
+  /** Whether an alert about the project is unread. */
+  alerted: boolean;
   /** Whether the session switcher marked a session that the fold hides. */
   switchTarget: boolean;
   onOpen: (project: Project) => void;
@@ -192,6 +200,7 @@ function ProjectRow({
             {meta.text}
           </span>
         </span>
+        {alerted && <AskedDot label="Unread alert" />}
       </button>
       <button
         type="button"
@@ -330,6 +339,7 @@ export function Sidebar({
   onDeleteProject,
   projectsSupported = true,
   onOpenNotice,
+  alertedProjects = noProjects,
   onOpenLauncher,
   onOpenRestart,
   onOpenSettings,
@@ -536,6 +546,7 @@ export function Sidebar({
                   starts={startsOf(project.id)}
                   folded={folded}
                   selected={project.id === selectedProjectId}
+                  alerted={alertedProjects.has(project.id)}
                   switchTarget={
                     folded &&
                     active.some(({ session, children }) =>

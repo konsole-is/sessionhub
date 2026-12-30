@@ -2,6 +2,7 @@ import type {
   PendingPlanChange,
   PlanChangeTouch,
   ProjectStep,
+  ProjectDecision,
   ProjectView,
   Session,
 } from '@sessionhub/protocol';
@@ -58,6 +59,35 @@ export const pendingChange = (patch: Partial<PendingPlanChange> = {}): PendingPl
   at: 0,
   ...patch,
 });
+
+/** A pending decision of the session `s1` that changes nothing in the design or the plan. */
+export const projectDecision = (patch: Partial<ProjectDecision> = {}): ProjectDecision => {
+  const nothing = { sections: [], summary: '', steps: [], links: [], phases: [] };
+  return {
+    id: '001',
+    kind: 'decision',
+    revision: 1,
+    status: 'pending',
+    memberId: 'owner',
+    sessionId: 's1',
+    at: 1,
+    history: [],
+    before: nothing,
+    after: nothing,
+    proposal: {
+      title: 'Export two items',
+      reason: 'Include a backup',
+      alternatives: '',
+      consequences: '',
+      sections: [],
+      plan: [],
+      links: [],
+    },
+    affected: [],
+    comments: [],
+    ...patch,
+  };
+};
 
 export const projectView = (patch: Partial<ProjectView> = {}): ProjectView => ({
   project: {

@@ -74,6 +74,7 @@ export function installBridge(handlers: Handlers = {}) {
   };
   const alerts = {
     setShownSession: vi.fn((_sessionId: string | null) => {}),
+    setShownProject: vi.fn((_projectId: string | null) => {}),
     mark: vi.fn(),
     inbox: new Set<(items: Notice[]) => void>(),
     listeners: new Set<(source: NoticeSource, noticeId: string) => void>(),
@@ -121,6 +122,7 @@ export function installBridge(handlers: Handlers = {}) {
       },
       mark: alerts.mark,
       setShownSession: alerts.setShownSession,
+      setShownProject: alerts.setShownProject,
       onOpen: (listener: (source: NoticeSource, noticeId: string) => void) => {
         alerts.listeners.add(listener);
         return () => void alerts.listeners.delete(listener);

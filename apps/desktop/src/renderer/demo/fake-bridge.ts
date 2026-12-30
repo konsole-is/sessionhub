@@ -138,6 +138,7 @@ export function createFakeBridge({
       onInbox: () => () => {},
       mark: () => {},
       setShownSession: () => {},
+      setShownProject: () => {},
       onOpen: none,
       onPlaySound: none,
     },
