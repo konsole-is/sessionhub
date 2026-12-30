@@ -89,6 +89,7 @@ import {
 } from '../notifier.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import {
+  AGY_READ_ATTEMPTS,
   readProcesses,
   linuxProcess,
   antigravityProcesses,
@@ -3784,11 +3785,19 @@ export class SessionService {
     const terminal = this.store.getTerminal(id);
     if (terminal) this.noteGeminiJob(terminal.sessionId);
     if (terminal && this.store.value(geminiKey(terminal.sessionId)) !== 'active') {
-      const current = this.host.foregroundGroup(id, true);
-      // The name can belong to another job than the arguments.
-      if (current !== group) return this.observeForeground(id);
-      if (!check && (!current || !isGeminiCheck(current)))
-        this.store.setValue(geminiKey(terminal.sessionId), 'active');
+      for (let attempt = 1; ; attempt++) {
+        const current = this.host.foregroundGroup(id, true);
+        // The name can belong to another job than the arguments.
+        if (current !== group) return this.observeForeground(id);
+        const checks = check || (!!current && isGeminiCheck(current));
+        if (checks) break;
+        // The arguments are unreadable for a moment while a program starts or ends.
+        if (checks === false || attempt === AGY_READ_ATTEMPTS) {
+          this.store.setValue(geminiKey(terminal.sessionId), 'active');
+          break;
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+      }
     }
     return { name, agy };
   }

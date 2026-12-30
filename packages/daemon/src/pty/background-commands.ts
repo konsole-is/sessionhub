@@ -146,7 +146,7 @@ function macProcess(pid: number): ProcessRow | undefined {
   return info && { pid, ...info, pgid: info.pgid ?? 0, tpgid: info.tpgid ?? 0 };
 }
 
-const AGY_READ_ATTEMPTS = 20;
+export const AGY_READ_ATTEMPTS = 20;
 
 const isLiveAgy = (row: ProcessRow) => !row.zombie && isAgyExecutableName(row.name ?? '');
 

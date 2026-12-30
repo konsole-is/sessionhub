@@ -473,6 +473,24 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(false);
   });
 
+  it.each([
+    ['takes a foreground agy whose arguments stay unreadable for a client', undefined, true],
+    ['reads the arguments of a foreground check that starts during the refresh again', true, false],
+  ])('%s', async (_name, later, client) => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'wrapper');
+    const args = vi
+      .spyOn(geminiProcess, 'isGeminiCheck')
+      .mockReturnValue(later)
+      .mockReturnValueOnce(undefined)
+      .mockReturnValueOnce(undefined);
+    vi.spyOn(host, 'foreground').mockReturnValue('/opt/tools/agy');
+    await sessionService.refreshAgents();
+    args.mockRestore();
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(client);
+  });
+
   it('refuses Archive but still shuts down when the process reader throws', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');
