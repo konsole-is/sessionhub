@@ -3833,6 +3833,42 @@ describe('ThreadService.ask from the Git tab', () => {
     ).rejects.toThrow('no longer listed');
   });
 
+  it.each([false, true])(
+    'sends a review thread to the session in view when an unrelated session has an older copy (fix: %s)',
+    async (fix) => {
+      const { threads, reopen, authorsIn, host } = withItem([{ id: 'X' }, { id: 'A' }], ['X', 'A']);
+      reopen('X');
+      reopen('A');
+      const thread = await threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: 'Go ahead.',
+        fix,
+      });
+      expect(thread.sessionId).toBe('A');
+      expect(authorsIn('A')).toEqual(['host', 'you']);
+      expect(authorsIn('X')).toEqual(['host']);
+      expect(host.written.map(([terminal]) => terminal)).not.toContain('term-X');
+    },
+  );
+
+  it('refuses a review thread that only a session outside the view has', async () => {
+    const { threads, reopen, authorsIn } = withItem([{ id: 'X' }, { id: 'A' }], ['X']);
+    reopen('X');
+    reopen('A');
+    await expect(
+      threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: 'Go ahead.',
+        fix: false,
+      }),
+    ).rejects.toThrow('no session in this view has this review thread yet');
+    expect(authorsIn('X')).toEqual(['host']);
+  });
+
   it('keeps a follow-up from Changes private during an active fix', async () => {
     const { threads, reopen, typed, store, operations, copyOf } = withItem([{ id: 'A' }], ['A']);
     reopen('A');

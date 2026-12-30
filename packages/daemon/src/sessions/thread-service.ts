@@ -334,6 +334,11 @@ export class ThreadService {
     throw new RpcError('this comment is no longer in the review', 'invalid');
   }
 
+  /** The ids of the session `viewerId` and its descendants. */
+  private sessionsInView(viewerId: string): Set<string> {
+    return new Set([viewerId, ...this.store.descendantsOf(viewerId).map((session) => session.id)]);
+  }
+
   private replyTarget(threadId: number, viewerArg: unknown): number {
     const thread = this.get(threadId);
     // The params of an RPC request come unchecked, so viewerArg can be of any type.
@@ -341,10 +346,7 @@ export class ThreadService {
       throw new RpcError(`no session ${JSON.stringify(viewerArg)}`, 'not_found');
     const viewerId = viewerArg ?? thread.sessionId;
     this.sessions.get(viewerId);
-    const shown = new Set([
-      viewerId,
-      ...this.store.descendantsOf(viewerId).map((session) => session.id),
-    ]);
+    const shown = this.sessionsInView(viewerId);
     if (!shown.has(thread.sessionId))
       throw new RpcError(`comment ${threadId} is not in this view`, 'invalid');
     if (!thread.host) return threadId;
@@ -429,12 +431,13 @@ export class ThreadService {
       },
     });
     if (params.entry.kind === 'thread') {
+      const shown = this.sessionsInView(params.sessionId);
       const copy = this.store
         .hostThreadCopies(params.entry.id)
-        .find((thread) => thread.host?.prUrl === item.url);
+        .find((thread) => thread.host?.prUrl === item.url && shown.has(thread.sessionId));
       if (!copy)
         throw new RpcError(
-          'no session has this review thread yet; wait for the next read of the pull request',
+          'no session in this view has this review thread yet; wait for the next read of the pull request',
           'invalid',
         );
       const target = this.replyTarget(copy.id, params.sessionId);
