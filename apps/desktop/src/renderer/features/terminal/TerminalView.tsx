@@ -506,6 +506,9 @@ export function TerminalView({
   }, [listed, shells, choose, minimized, reading, visible, sideShown, shown, zones]);
 
   const layout = useRef<HTMLDivElement>(null);
+  // React sends no blur for a control that it removes, so this stays true when an answered
+  // prompt takes its focused button away.
+  const sideBodyFocused = useRef(false);
   useEffect(() => {
     const target = pendingFocus.current;
     pendingFocus.current = null;
@@ -531,7 +534,11 @@ export function TerminalView({
     const removed = prompts && previous && [...previous.keys()].some((id) => !prompts.has(id));
     if (!artifact && !added && !removed) return;
     if (sideShown === 'activity' && onlyArtifacts) {
-      if (zones?.zoneOf(document.activeElement)?.kind === 'sideBody')
+      const focused = document.activeElement;
+      if (
+        zones?.zoneOf(focused)?.kind === 'sideBody' ||
+        (sideBodyFocused.current && focused === document.body)
+      )
         pendingFocus.current = requestedSide;
       return choose(requestedSide);
     }
@@ -697,7 +704,17 @@ export function TerminalView({
 
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
   const workspace = (
-    <div ref={layout} className={styles.layout} data-tour="session-terminal">
+    <div
+      ref={layout}
+      className={styles.layout}
+      data-tour="session-terminal"
+      onFocus={(event) => {
+        sideBodyFocused.current = zones?.zoneOf(event.target)?.kind === 'sideBody';
+      }}
+      onBlur={() => {
+        sideBodyFocused.current = false;
+      }}
+    >
       <div className={styles.main} style={mainWidth}>
         <div ref={tabBarSlot} />
         <section hidden={!!overviewPanel} className={styles.column} aria-label="Agent terminal">

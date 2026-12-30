@@ -1951,6 +1951,16 @@ describe('TerminalView side column', () => {
       expect(agent).toHaveFocus();
     });
 
+    it('moves the focus to the artifact when the focused answer button goes away', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await phasesRegion();
+      arrives(client, asks(1), permission);
+      await userEvent.click(await sideTab(/Activity/));
+      act(() => screen.getByRole('button', { name: 'Allow once' }).focus());
+      arrives(client, asks(1));
+      await waitFor(() => expect(screen.getByRole('link', { name: plan.title })).toHaveFocus());
+    });
+
     it('does not repeat a request for only artifacts in Activity', async () => {
       const { client } = setupArtifacts(twoPhases);
       await phasesRegion();
