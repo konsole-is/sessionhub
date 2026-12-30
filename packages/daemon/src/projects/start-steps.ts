@@ -7,7 +7,7 @@ import {
 } from '@sessionhub/protocol';
 
 /** An open wait of a chosen step on a step outside the choice. */
-interface SkippedWait {
+export interface SkippedWait {
   step: ProjectStep;
   on: ProjectStep;
 }
@@ -19,6 +19,8 @@ export interface ChosenSteps {
   title: string;
   /** The first prompt of the new session. */
   prompt: string;
+  /** The waits that the prompt names, because the owner starts in spite of them. */
+  skipped: SkippedWait[];
 }
 
 /**
@@ -49,15 +51,24 @@ export function chooseSteps(
     if (!isFreeStep(step))
       throw new RpcError(`Work on "${step.title}" already started or ended.`, 'step_taken');
   }
-  const skipped = steps.flatMap((step) =>
-    openWaits(step, view.steps)
-      .filter((wait) => !stepIds.includes(wait.on))
-      .map((wait) => ({ step, on: view.steps.find((other) => other.id === wait.on)! })),
-  );
-  const [first] = skipped;
-  if (first && !ignoreWaits)
-    throw new RpcError(`"${first.step.title}" waits for "${first.on.title}".`, 'step_waits');
-  return { steps, title: startTitle(view, steps), prompt: startPrompt(steps, skipped) };
+  const skipped = waitsOutside(view.steps, stepIds);
+  if (skipped[0] && !ignoreWaits) throw waitRefusal(skipped[0]);
+  return { steps, title: startTitle(view, steps), prompt: startPrompt(steps, skipped), skipped };
+}
+
+/** The open waits of the chosen steps on steps outside the choice. */
+export function waitsOutside(plan: ProjectStep[], stepIds: string[]): SkippedWait[] {
+  return plan
+    .filter((step) => stepIds.includes(step.id))
+    .flatMap((step) =>
+      openWaits(step, plan)
+        .filter((wait) => !stepIds.includes(wait.on))
+        .map((wait) => ({ step, on: plan.find((other) => other.id === wait.on)! })),
+    );
+}
+
+export function waitRefusal({ step, on }: SkippedWait): RpcError {
+  return new RpcError(`"${step.title}" waits for "${on.title}".`, 'step_waits');
 }
 
 function startTitle(view: ProjectView, steps: ProjectStep[]): string {
