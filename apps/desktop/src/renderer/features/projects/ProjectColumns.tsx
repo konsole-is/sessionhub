@@ -11,13 +11,15 @@ export type ProjectTab = {
   label: string;
   count?: number;
   filters?: string[];
+  /** The filter that the panel opens on. All when left out. */
+  initialFilter?: string;
   content: ReactNode | ((filter: string) => ReactNode);
 };
 
 const moves = { ArrowRight: 'right', ArrowLeft: 'left', ArrowDown: 'down', ArrowUp: 'up' } as const;
 
 function TabBody({ id, active, tab }: { id: string; active: boolean; tab: ProjectTab }) {
-  const [filter, choose] = useState('All');
+  const [filter, choose] = useState(tab.initialFilter ?? 'All');
   const ref = useRef<HTMLDivElement>(null);
   useArrowList(ref, { items: 'button:not([aria-pressed], [aria-label])' });
   return (
@@ -47,11 +49,14 @@ function TabBody({ id, active, tab }: { id: string; active: boolean; tab: Projec
 
 export function ProjectColumns({
   tabs,
+  nav,
   children,
   initialTab,
   hidden,
 }: {
   tabs: ProjectTab[];
+  /** The page tabs. They stand above the content, in the row of the side panel tabs. */
+  nav?: ReactNode;
   children: ReactNode;
   initialTab?: string | undefined;
   hidden?: boolean;
@@ -75,7 +80,7 @@ export function ProjectColumns({
     <div
       ref={grid}
       hidden={hidden}
-      className={overview.grid + ' ' + styles.columns}
+      className={styles.columns}
       onKeyDown={(event) => {
         if (
           !event.shiftKey ||
@@ -95,25 +100,28 @@ export function ProjectColumns({
         if (move && claimMove(target, move)) event.preventDefault();
       }}
     >
-      <div
-        className={overview.main + ' ' + styles.content}
-        tabIndex={-1}
-        data-part-column
-        data-part
-        data-main-scroller
-        data-part-self
-      >
-        {children}
+      <div className={styles.main}>
+        {nav && <div className={styles.nav}>{nav}</div>}
+        <div
+          className={overview.main + ' ' + styles.content}
+          tabIndex={-1}
+          data-part-column
+          data-part
+          data-main-scroller
+          data-part-self
+        >
+          {children}
+        </div>
       </div>
       <aside
         className={terminal.side + ' ' + styles.side}
         aria-label="Project context"
         data-part-column
       >
-        <header className={terminal.bar + ' ' + styles.bar}>
+        <header className={terminal.sideBar + ' ' + styles.bar}>
           <div
             ref={bar}
-            className={terminal.shellTabs + ' ' + terminal.sideTabs}
+            className={terminal.sideTabs}
             role="tablist"
             aria-label="Project context"
             data-part

@@ -36,15 +36,20 @@ import styles from './Repositories.module.css';
 
 export interface RepositorySelection {
   filter: 'all' | 'pr' | 'issue';
+  /** True after the owner chose the filter. Until then a panel without pull requests shows all. */
+  chosen?: boolean;
   expanded: string[];
   filteredRequest?: number | null;
 }
+/** The panel opens on the pull requests. */
+export const initialRepositories: RepositorySelection = { filter: 'pr', expanded: [] };
+
 export const RepositoryChoices = createContext<
   [RepositorySelection, (next: RepositorySelection) => void] | null
 >(null);
 
 function useRepositoryChoices() {
-  const local = useState<RepositorySelection>({ filter: 'all', expanded: [] });
+  const local = useState<RepositorySelection>(initialRepositories);
   return useContext(RepositoryChoices) ?? local;
 }
 
@@ -159,9 +164,8 @@ export function Repositories({
   const { data: sessions } = useSessions();
   const titles = new Map(sessions?.map((s) => [s.id, s.title]));
   const [selection, choose] = useRepositoryChoices();
-  const { filter } = selection;
   const setFilter = (filter: RepositorySelection['filter']) =>
-    choose({ ...selection, filter, filteredRequest: asked?.id ?? null });
+    choose({ ...selection, filter, chosen: true, filteredRequest: asked?.id ?? null });
   const list = useRef<HTMLDivElement>(null);
   useArrowList(list, { items: 'button, a', rows: true });
   const panel = useRef<HTMLDivElement>(null);
@@ -174,6 +178,8 @@ export function Repositories({
   }
   const listFocus = useRef<{ control: HTMLElement; index: number } | null>(null);
   const rows = repositoryItems(items, artifacts, sessionId);
+  const filter =
+    selection.chosen || rows.some((row) => row.kind === 'pr') ? selection.filter : 'all';
   const restoring = useContext(NavigationContext)?.restoringRepositoryItem;
   const [focused, setFocused] = useState<{
     key: string;
@@ -336,8 +342,8 @@ export function Repositories({
           listFocus.current = null;
         }}
       >
-        {filter === 'all' && children}
-        {!shown && (filter !== 'all' || !children) && <p>Nothing here for this filter.</p>}
+        {filter !== 'issue' && children}
+        {!shown && (filter === 'issue' || !children) && <p>Nothing here for this filter.</p>}
         {Array.from(
           Map.groupBy(rows, (row) => row.repo),
           ([repo, all]) => {

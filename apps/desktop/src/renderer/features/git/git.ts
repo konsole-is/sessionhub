@@ -78,6 +78,78 @@ export function sessionGroups(
  * The items that signal on the Git tab of the session `sessionId`. A child session that is
  * live signals its own items, so the tab counts them only after the child ended.
  */
+/** A step of a project plan, as the Git list shows it under its phase. */
+export interface GitStep {
+  id: string;
+  title: string;
+  /** The place of the step in the whole plan, from 1. */
+  position: number;
+  /** The pull requests and issues that the step links to. */
+  urls: string[];
+}
+
+/** A phase of a project plan, as the Git list groups by it. */
+export interface GitPhase {
+  id: string;
+  title: string;
+  /** The pull requests and issues that the phase itself links to. */
+  urls: string[];
+  /** The sessions that hold a step of the phase. */
+  sessionIds: string[];
+  /** The steps of the phase, in the order of the plan. */
+  steps?: GitStep[];
+}
+
+export interface PhaseGroup {
+  id: string;
+  title: string;
+  items: HostItem[];
+  /** The place of the phase in the whole plan, from 1. "No phase" has none. */
+  position?: number;
+  /** The steps of the phase that link to an item, in the order of the plan, each with its items. */
+  steps: Array<Pick<GitStep, 'id' | 'title' | 'position'> & { items: HostItem[] }>;
+  /** The items of the phase that no step links to. */
+  rest: HostItem[];
+}
+
+/**
+ * The items under the phase that each belongs to, in the order of the plan. An item belongs
+ * to the first phase that links to it, itself or through a step. Without such a link, it
+ * belongs to the first phase in which its session holds a step. The other items come last,
+ * under "No phase". A phase keeps its place in the plan when earlier phases have no items.
+ * Inside a phase, an item is under the first step that links to it.
+ */
+export function phaseGroups(
+  items: HostItem[],
+  phases: GitPhase[],
+  sessionId: string,
+): PhaseGroup[] {
+  const groups = phases.map(({ id, title, steps = [] }, index): PhaseGroup => ({
+    id,
+    title,
+    items: [],
+    position: index + 1,
+    steps: steps.map(({ id, title, position }) => ({ id, title, position, items: [] })),
+    rest: [],
+  }));
+  const none: PhaseGroup = { id: '', title: 'No phase', items: [], steps: [], rest: [] };
+  const links = (phase: GitPhase, url: string) =>
+    phase.urls.includes(url) || !!phase.steps?.some((step) => step.urls.includes(url));
+  for (const item of items) {
+    const owner = sourceSession(item, sessionId);
+    const linked = phases.findIndex((phase) => links(phase, item.url));
+    const index =
+      linked >= 0 ? linked : phases.findIndex((phase) => phase.sessionIds.includes(owner));
+    const group = groups[index] ?? none;
+    const step = phases[index]?.steps?.findIndex((each) => each.urls.includes(item.url)) ?? -1;
+    group.items.push(item);
+    (group.steps[step]?.items ?? group.rest).push(item);
+  }
+  return [...groups, none]
+    .filter((group) => group.items.length)
+    .map((group) => ({ ...group, steps: group.steps.filter((step) => step.items.length) }));
+}
+
 export function signalingItems(
   items: HostItem[],
   sessionId: string,

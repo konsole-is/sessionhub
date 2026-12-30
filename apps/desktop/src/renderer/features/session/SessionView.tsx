@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type Ref } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { createPortal } from 'react-dom';
 import type { Session } from '@sessionhub/protocol';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
@@ -177,6 +178,22 @@ export function SessionView({
     overview &&
     (overview.artifactRequest || requestsFor(overview.session, items).length > 0);
   const tabRow = useRef<HTMLDivElement>(null);
+  // The tab row sits above the main column of the workspace, beside the side panel, and over
+  // the whole width on the other tabs. It moves as one element, so its state and focus stay.
+  const [barHost] = useState(() => {
+    const host = document.createElement('div');
+    host.className = styles.barHost!;
+    return host;
+  });
+  const ownSlot = useRef<HTMLDivElement>(null);
+  const [workspaceSlot, setWorkspaceSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const slot = (workspace && workspaceSlot) || ownSlot.current;
+    if (!slot || barHost.parentElement === slot) return;
+    const focused = barHost.contains(document.activeElement) ? document.activeElement : null;
+    slot.append(barHost);
+    if (focused instanceof HTMLElement) focused.focus();
+  }, [barHost, workspace, workspaceSlot]);
   const openPanel = useRef<HTMLDivElement>(null);
   useFocusZone({ kind: 'tabs' }, tabRow);
   useFocusZone(
@@ -184,7 +201,8 @@ export function SessionView({
     openPanel,
     () =>
       focusHeader(openPanel.current) ||
-      focusFirstInOrder(openPanel.current) ||
+      // The tab row stands inside the panel of the workspace and is a zone of its own.
+      focusFirstInOrder(openPanel.current, barHost) ||
       focusMainScroller(openPanel.current),
   );
 
@@ -207,52 +225,56 @@ export function SessionView({
         actions={actions}
         onOpenSettings={onOpenSettings}
       />
-      <div className={styles.tabBar}>
-        <div
-          ref={tabRow}
-          className={styles.tabs}
-          aria-label="Session views"
-          role="tablist"
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setRovingTab(tab);
-          }}
-        >
-          {(isReview ? reviewTabs : tabs).map((item) => (
-            <button
-              key={item.id}
-              id={tabId(item.id)}
-              type="button"
-              role="tab"
-              aria-selected={tab === item.id}
-              aria-controls={panelId(item.id)}
-              tabIndex={rovingTab === item.id ? 0 : -1}
-              title={shortcuts.label(item.shortcut) || undefined}
-              onClick={() => onTab(item.id)}
-              onFocus={() => setRovingTab(item.id)}
-            >
-              {item.label}
-              {item.id === 'reviews' && <Count {...inReviews} />}
-              {item.id === 'git' && waiting > 0 && (
-                <span
-                  className={styles.waitDot}
-                  role="img"
-                  aria-label={`${waiting} ${waiting === 1 ? 'thing waits' : 'things wait'} for you`}
-                />
-              )}
-            </button>
-          ))}
-        </div>
-        {workspace && (
-          <IconButton
-            label={minimized ? 'Show session panel' : 'Minimize session panel'}
-            aria-expanded={!minimized}
-            onClick={() => onMinimized?.(!minimized)}
+      <div ref={ownSlot} />
+      {createPortal(
+        <div className={styles.tabBar}>
+          <div
+            ref={tabRow}
+            className={styles.tabs}
+            aria-label="Session views"
+            role="tablist"
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setRovingTab(tab);
+            }}
           >
-            <Icon name={minimized ? 'panel' : 'panelOpen'} />
-            {hiddenRequest && <AskedDot />}
-          </IconButton>
-        )}
-      </div>
+            {(isReview ? reviewTabs : tabs).map((item) => (
+              <button
+                key={item.id}
+                id={tabId(item.id)}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.id}
+                aria-controls={panelId(item.id)}
+                tabIndex={rovingTab === item.id ? 0 : -1}
+                title={shortcuts.label(item.shortcut) || undefined}
+                onClick={() => onTab(item.id)}
+                onFocus={() => setRovingTab(item.id)}
+              >
+                {item.label}
+                {item.id === 'reviews' && <Count {...inReviews} />}
+                {item.id === 'git' && waiting > 0 && (
+                  <span
+                    className={styles.waitDot}
+                    role="img"
+                    aria-label={`${waiting} ${waiting === 1 ? 'thing waits' : 'things wait'} for you`}
+                  />
+                )}
+              </button>
+            ))}
+          </div>
+          {workspace && (
+            <IconButton
+              label={minimized ? 'Show session panel' : 'Minimize session panel'}
+              aria-expanded={!minimized}
+              onClick={() => onMinimized?.(!minimized)}
+            >
+              <Icon name={minimized ? 'panel' : 'panelOpen'} />
+              {hiddenRequest && <AskedDot />}
+            </IconButton>
+          )}
+        </div>,
+        barHost,
+      )}
       <div className={styles.content}>
         {/* The terminal stays mounted, so switching tabs keeps its screen and scroll position. */}
         <div
@@ -272,6 +294,7 @@ export function SessionView({
             onSide={onSide}
             sideActions={sideActions}
             visible={workspace}
+            tabBarSlot={setWorkspaceSlot}
             minimized={minimized}
             onMinimized={onMinimized}
             {...(tab === 'overview'

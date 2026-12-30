@@ -433,7 +433,22 @@ function operatorPlan(version: 'before' | 'after') {
       title: 'Agree on the API',
       state: 'done',
       items: [
-        { title: 'Define the CacheCluster fields', state: 'done' },
+        {
+          title: 'Define the CacheCluster fields',
+          state: 'done',
+          links: [
+            {
+              kind: 'pr',
+              url: 'https://git.example/example/cache-operator/pull/82',
+              number: 82,
+            },
+            {
+              kind: 'issue',
+              url: 'https://git.example/example/cache-operator/issues/77',
+              number: 77,
+            },
+          ],
+        },
         {
           title: 'Publish the initial design',
           state: 'done',

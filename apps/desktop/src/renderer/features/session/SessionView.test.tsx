@@ -108,6 +108,29 @@ describe('SessionView', () => {
     );
   });
 
+  it('puts the tab row above the main column of the workspace, beside the side panel', () => {
+    bridge();
+    renderWithQueries(view('terminal'));
+    const tabs = screen.getByRole('tablist', { name: 'Session views' });
+    const main = screen.getByRole('region', { name: 'Agent terminal' }).parentElement!;
+    expect(main).toContainElement(tabs);
+    expect(main).not.toContainElement(screen.getByRole('tablist', { name: 'Side column' }));
+  });
+
+  it('gives the tab row the whole width on a tab without a side panel, and keeps the focus', () => {
+    bridge();
+    const { rerender } = renderWithQueries(view('terminal'));
+    const tabs = screen.getByRole('tablist', { name: 'Session views' });
+    const git = screen.getByRole('tab', { name: 'Git' });
+    act(() => git.focus());
+    rerender(view('git'));
+    expect(screen.getByRole('tablist', { name: 'Session views' })).toBe(tabs);
+    expect(
+      screen.getByRole('region', { name: 'Agent terminal', hidden: true }).parentElement,
+    ).not.toContainElement(tabs);
+    expect(git).toHaveFocus();
+  });
+
   it('names the panel of each tab, and opens a tab on a click', async () => {
     bridge();
     const onTab = vi.fn();

@@ -120,6 +120,15 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       await page.keyboard.press('Shift+Backspace');
       await expect(page.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
       await expect(link).toBeFocused();
+      const git = page.getByRole('tab', { name: /^Git/ });
+      await git.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('tab', { name: /^Git/, selected: true })).toBeFocused();
+      const overview = page.getByRole('tab', { name: 'Overview' });
+      await overview.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('tab', { name: 'Overview', selected: true })).toBeFocused();
+      await expect(link).toBeVisible();
       await page.getByRole('tab', { name: 'Terminal' }).click();
       await expect(link).toBeVisible();
       await expect(page.getByText('Opened', { exact: true })).toBeVisible();
