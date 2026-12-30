@@ -102,15 +102,16 @@ describe('a session that starts on steps of a project', () => {
     expect(holders()).toEqual({ Parser: a.id, Docs: b.id });
   });
 
-  it('holds the steps from the request on, also against another session', () => {
+  it('holds the steps from the request on, also against another session', async () => {
+    const member = await client.request('sessions.create', { cwd: folder, projectId });
     const other = daemon.projects.reserveSteps(projectId, [parser], false);
     expect(view().starting).toEqual([parser]);
     expect(() =>
       daemon.projects.changePlan({
         projectId,
-        changes: [{ kind: 'assign', stepId: parser, sessionId: 'someone' }],
+        changes: [{ kind: 'assign', stepId: parser, sessionId: member.id }],
       }),
-    ).toThrow();
+    ).toThrow(expect.objectContaining({ code: 'held' }));
     expect(holders()).toEqual({ Parser: null, Docs: null });
     other.cancel();
     expect(view().starting).toBeUndefined();
@@ -149,6 +150,17 @@ describe('a session that starts on steps of a project', () => {
       throw new Error('no terminal');
     });
     await expect(start([parser])).rejects.toThrow('no terminal');
+    expect(holders()).toEqual({ Parser: null, Docs: null });
+    const session = await start([parser]);
+    expect(holders()).toEqual({ Parser: session.id, Docs: null });
+  });
+
+  it('frees the steps when the shell ends before the agent starts', async () => {
+    vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async (id) => {
+      daemon.host.kill(id);
+      await daemon.host.waitForExit(id, 5000);
+    });
+    await expect(start([parser])).rejects.toThrow('The session ended before its agent started.');
     expect(holders()).toEqual({ Parser: null, Docs: null });
     const session = await start([parser]);
     expect(holders()).toEqual({ Parser: session.id, Docs: null });
