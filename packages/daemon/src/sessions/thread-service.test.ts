@@ -812,6 +812,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       'new launcher stays unreadable with a verified foreign client after paste',
       ['Feedback', '\r'],
     ],
+    ['childless detached Codex with no marker during Stop', []],
+    ['childless detached Claude with no marker during Stop', []],
+    ['childless detached Claude with a failed first scan during Stop', []],
+    ['childless detached Codex with a failed retry during Stop', []],
+    ['childless detached Claude with unknown Gemini only on the first scan during Stop', []],
+    ['childless detached Claude with unknown Gemini on retry during Stop', []],
+    ['childless detached Codex with live Gemini on retry during Stop', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -1132,6 +1139,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           }
           if (missingBashMarker || childless || undatedParent) {
             const sibling = row(30, 11, 'node');
+            const retry = readProcesses.mock.calls.length > 1;
+            if (!retry && scenario.includes('failed first scan during Stop')) return [];
+            if (retry && scenario.includes('failed retry during Stop'))
+              throw new Error('Scan failed');
+            const gemini = [];
+            if (scenario.includes('unknown Gemini') && retry === scenario.includes('on retry'))
+              gemini.push({ ...row(22, 18, 'agy'), started: undefined });
+            if (retry && scenario.includes('live Gemini on retry'))
+              gemini.push(row(31, sibling.pid, 'agy'));
             if (scenario.endsWith('after paste') && !host.written.length)
               return [...shells, sibling];
             const name = scenario.includes('Node')
@@ -1151,6 +1167,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             return [
               ...shells,
               ...(scenario.includes('sole local') ? [] : [sibling]),
+              ...gemini,
               ...(undatedParent ? [row(18, 1, 'other'), ...branch] : []),
               scenario.endsWith('no client time') ? { ...client, started: undefined } : client,
             ];
@@ -1609,11 +1626,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         }
         if (scenario.endsWith('during Stop')) {
           const confirmed =
+            scenario.includes('live Gemini on retry') ||
             scenario === 'Gemini replacement on retry during Stop' ||
             scenario === 'mixed Gemini clients during Stop' ||
             scenario === 'unreadable non-shell parent during Stop';
           expect(await sessionService['detectWrappedGemini'](['A'])).toBe(
-            confirmed || foreignGemini || scenario.includes('outside the job'),
+            confirmed ||
+              foreignGemini ||
+              scenario.includes('outside the job') ||
+              (childless && scenario.endsWith('no marker during Stop')),
           );
           expect(store.value('gemini-conversation:A')).toBe(confirmed ? 'active' : null);
           if (scenario.includes('first of two clients exits')) expect(exited).toBe(true);

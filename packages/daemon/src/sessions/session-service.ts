@@ -3406,6 +3406,9 @@ export class SessionService {
     const retry = scan(snapshot, { pinnedOutside });
     const fresh = retry.linked;
     if (!retry.clients) return [];
+    const hasGemini = (list: ProcessRow[]) =>
+      list.some((row) => isAgyExecutableName(row.name ?? ''));
+    if (forStop && clients && !hasGemini(linked) && !hasGemini(fresh)) return fresh;
     const byPid = new Map(snapshot.map((row) => [row.pid, row]));
     const sameClient = (before: ProcessRow, after: ProcessRow, verifiedParent = false) =>
       before.name === after.name &&
