@@ -87,9 +87,8 @@ Phase 1c covers only what helps one person who runs several sessions. Its three 
 
 Each phase is useful without the next one. Phase 1 already has the shape that phase 2 needs: the local daemon is the host of its own projects, and every change goes through one path of request, rule test and append. So phase 2 adds the connection and moves no data.
 
-Three issues about the built part are open. Each one is done at the point where it matters:
+Two issues about the built part are open. Each one is done at the point where it matters:
 
-- #611 reports a project update that Gemini can receive twice. It comes first, because it affects the built part today.
 - #382 asks for a platform review of native file handling. It comes before phase 2.
 - #442 is the tour of projects. It comes last, after the project page is stable.
 
@@ -357,5 +356,5 @@ The owner made these decisions on 2026-12-30. The sections above follow them.
 - **Announcements and the Sessions page wait.** They move to sharing between machines.
 - **The Story needs events first.** The log gets its own plan, session and Git events before the Story is built. Its mockup comes at that point.
 - **Project pages follow session pages.** The side panel starts in the row of the page tabs, and the lists open on the pull requests.
-- **The open issues come at their time.** #611, #382 and #442 are done at the point where each one matters.
+- **The open issues come at their time.** #382 and #442 are done at the point where each one matters. #611, a project update that Gemini received twice, closed with #615.
 - **A new implementation plan.** It is written from this design. The plan of phase 1a is history.
