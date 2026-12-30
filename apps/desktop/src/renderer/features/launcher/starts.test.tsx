@@ -136,7 +136,8 @@ describe('useStarts', () => {
     await act(async () => {
       result.current.begin({ cwd: '/work', name: 'Docs', projectId: 'p1', stepIds: ['docs'] });
     });
-    const steps = { cwd: '/work', projectId: 'p1', stepIds: ['docs'] };
+    const { key } = result.current.list[0]!;
+    const steps = { cwd: '/work', projectId: 'p1', stepIds: ['docs'], startId: key };
     expect(request).toHaveBeenLastCalledWith('sessions.create', {
       ...steps,
       warnIfWorktreeInUse: true,
