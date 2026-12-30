@@ -1,17 +1,26 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, FEATURES } from '@sessionhub/protocol';
-import type { SpeechModelInfo } from '../../../shared/bridge.ts';
+import type { DaemonInfo, SpeechModelInfo } from '../../../shared/bridge.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { fakeSpeech } from '../../test/speech.ts';
 import { SettingsView } from './SettingsView.tsx';
 import { findTab, tabButton } from './settingsTestSetup.tsx';
 
-const setup = async (models: SpeechModelInfo[] = [], features: string[] = [...FEATURES]) => {
+const daemonWith = (features: string[]): DaemonInfo => ({
+  app: '0.0.0',
+  daemon: '0.0.0',
+  features,
+});
+
+const setup = async (
+  models: SpeechModelInfo[] = [],
+  daemonInfo: () => Promise<DaemonInfo> = async () => daemonWith([...FEATURES]),
+) => {
   const bridge = installBridge({ 'config.get': () => defaultConfig() });
-  window.sessionhub!.daemonInfo = async () => ({ app: '0.0.0', daemon: '0.0.0', features });
+  window.sessionhub!.daemonInfo = daemonInfo;
   const speech = fakeSpeech(models);
   window.sessionhub!.speech = speech.speech;
   renderWithQueries(<SettingsView onClose={() => {}} />);
@@ -33,7 +42,7 @@ describe('SpeechSection', () => {
   });
 
   it('asks for a restart instead of offering Parakeet Ultra when the daemon does not know it', async () => {
-    await setup([], []);
+    await setup([], async () => daemonWith([]));
     const choice = screen.getByRole('radiogroup', { name: 'Speech model' });
     expect(await screen.findByText(/Restart the daemon to get Parakeet Ultra/)).toBeInTheDocument();
     expect(within(choice).queryByRole('radio', { name: /Parakeet Ultra/ })).not.toBeInTheDocument();
@@ -44,6 +53,37 @@ describe('SpeechSection', () => {
     await setup();
     expect(await screen.findByRole('radio', { name: /Parakeet Ultra/ })).toBeInTheDocument();
     expect(screen.queryByText(/Restart the daemon/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['has not answered yet', () => new Promise<never>(() => {})],
+    ['cannot be asked', () => Promise.reject(new Error('no answer'))],
+    [
+      'was never connected',
+      () => Promise.resolve({ app: '0.0.0', daemon: null, features: [] as string[] }),
+    ],
+  ])('neither offers Parakeet Ultra nor asks for a restart when the daemon %s', async (_, info) => {
+    const daemonInfo = vi.fn(info);
+    await setup([], daemonInfo);
+    await waitFor(() => expect(daemonInfo).toHaveBeenCalled());
+    await screen.findByText(/No model is downloaded/);
+    expect(screen.getAllByRole('radio', { name: /Moonshine|Parakeet/ })).toHaveLength(2);
+    expect(screen.queryByText(/Restart the daemon/)).not.toBeInTheDocument();
+  });
+
+  it('offers Parakeet Ultra when a slow daemon answers that it knows it', async () => {
+    let answer = (_: DaemonInfo) => {};
+    await setup([], () => new Promise<DaemonInfo>((resolve) => (answer = resolve)));
+    expect(screen.queryByText(/Restart the daemon/)).not.toBeInTheDocument();
+    answer(daemonWith([...FEATURES]));
+    expect(await screen.findByRole('radio', { name: /Parakeet Ultra/ })).toBeInTheDocument();
+  });
+
+  it('shows up in a search for Parakeet Ultra', async () => {
+    const { user } = await setup();
+    await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), 'parakeet ultra');
+    expect(screen.getByRole('region', { name: 'Speech model' })).toBeVisible();
+    expect(tabButton('Speech')).toHaveAccessibleDescription('1 match');
   });
 
   it('lists each downloaded model with its size in MB', async () => {

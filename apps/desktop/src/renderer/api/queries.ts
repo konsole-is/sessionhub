@@ -562,15 +562,18 @@ export const useRepositories = () =>
     staleTime: 0,
   });
 
-/** Whether the daemon names `feature`. False until it answers. */
-export const useFeature = (feature: Feature) =>
+/** Whether the daemon names `feature`. Undefined while no daemon answered. */
+export const useFeature = (feature: Feature): boolean | undefined =>
   useQuery({
     queryKey: ['daemon-feature', feature],
-    queryFn: async () => (await bridge().daemonInfo()).features.includes(feature),
+    queryFn: async () => {
+      const { daemon, features } = await bridge().daemonInfo();
+      return daemon === null ? null : features.includes(feature);
+    },
     // The next daemon can be of another version.
     staleTime: 0,
     gcTime: 0,
-  }).data ?? false;
+  }).data ?? undefined;
 
 const supportsSetupChecks = async () =>
   (await bridge().daemonInfo()).features.includes('setup-checks');

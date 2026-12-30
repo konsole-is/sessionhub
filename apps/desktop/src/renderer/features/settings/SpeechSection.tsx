@@ -39,6 +39,7 @@ export function SpeechSection({
   return (
     <SettingsGroup
       id="speech-model"
+      names={Object.values(modelNames)}
       description={`${
         shortcut
           ? `Hold ${shortcut}, or click a microphone, and speak. In a text box with a microphone, the text goes in at the cursor. Outside text boxes, ${shortcut} writes to the input of the session's agent.`
@@ -49,9 +50,9 @@ export function SpeechSection({
         cards
         label="Speech model"
         hint={
-          showUltra
-            ? 'It downloads the first time you speak.'
-            : 'It downloads the first time you speak. Restart the daemon to get Parakeet Ultra.'
+          supportsUltra === false && !showUltra
+            ? 'It downloads the first time you speak. Restart the daemon to get Parakeet Ultra.'
+            : 'It downloads the first time you speak.'
         }
         value={model}
         options={[
