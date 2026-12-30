@@ -134,7 +134,7 @@ export const designDescriptions: Record<keyof typeof designTools, string> = {
   comment_on_decision:
     'Post an attributed comment on the revision you read. Discussion agents must use reply_to with the question ID. No comment approves a change or wakes an agent.',
   share_project_file:
-    'Share a snapshot of a regular workspace file with every session of the project. Share a design specification or implementation plan of the whole project once the owner agrees on it, without being asked. Share any other file only on explicit request. Use file_id and expected_version together to add a version. add_artifact stays session-local.',
+    'Share a snapshot of a regular workspace file with every session of the project. Share a design specification or implementation plan of the whole project once the owner agrees on it, without being asked. After you change it, share it again with its file_id and its current version as expected_version, both from shared_files in read_project. Share any other file only on explicit request. add_artifact stays session-local.',
 };
 
 export function wireKeys(value: unknown, toWire = true): unknown {

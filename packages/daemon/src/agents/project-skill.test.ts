@@ -116,6 +116,7 @@ it.each([
   expect(plain).toMatch(/owner agree/i);
   expect(plain).toMatch(/without being asked/i);
   expect(plain).toMatch(/other file(s)? only on explicit request/i);
+  expect(plain).toMatch(/after you change .+ share it again .+file_id.+expected_version/i);
 });
 
 it('reminds the agent to share the planning documents where it publishes the project', () => {
