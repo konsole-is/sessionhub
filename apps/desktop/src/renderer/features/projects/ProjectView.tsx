@@ -282,6 +282,8 @@ export function ProjectView({
     projectId,
     design,
     sessionName,
+    openSession: onOpenSession,
+    inProject: (id) => view.sessionIds.includes(id),
     openFile: (value) => {
       dropTarget();
       if (!file) remember?.();

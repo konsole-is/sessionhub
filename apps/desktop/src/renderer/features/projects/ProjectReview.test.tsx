@@ -1,12 +1,13 @@
 import type { ContextType } from 'react';
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type {
-  DesignSection,
-  ProjectDecision,
-  ProjectFile,
-  ReviewSnapshot,
+import {
+  RpcError,
+  type DesignSection,
+  type ProjectDecision,
+  type ProjectFile,
+  type ReviewSnapshot,
 } from '@sessionhub/protocol';
 import { NavigationContext, useNavigation } from '../../navigation.ts';
 import { invalidateTopic, keys } from '../../api/queries.ts';
@@ -819,6 +820,75 @@ describe('Project review', () => {
     await user.click(button('Accept with comment'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Output format changed');
     expect(screen.getByRole('textbox', { name: 'Discussion comment' })).toHaveValue('Agreed');
+  });
+
+  describe('after a refused approval of an outdated proposal', () => {
+    async function refuse(
+      handlers: Parameters<typeof installBridge>[0] = {},
+      decision: ProjectDecision = pending,
+    ) {
+      const result = await open(
+        {
+          'projects.review': () => {
+            throw new RpcError('The section "Output format" changed in the meantime.', 'stale');
+          },
+          ...handlers,
+        },
+        decision,
+      );
+      await result.user.click(button('Accept'));
+      await screen.findByText(/changed in the meantime/);
+      return result;
+    }
+    async function refused(sent: boolean) {
+      const result = await refuse({ 'sessions.sendPrompt': () => sent });
+      await result.user.click(button('Ask for a new revision'));
+      return result;
+    }
+
+    it('asks for a fresh correction, because a correction takes no revision', async () => {
+      const { user, request } = await refuse(
+        { 'sessions.sendPrompt': () => true },
+        { ...pending, kind: 'correction', proposal: { ...pending.proposal, amends: '001' } },
+      );
+      await user.click(button('Ask for a new correction'));
+      const sent = request.mock.calls.find(([method]) => method === 'sessions.sendPrompt')!;
+      const { text } = sent[1] as { text: string };
+      expect(text).toContain('correction of decision 001');
+      expect(text).toContain('propose_correction');
+      expect(text).not.toContain('revise_decision');
+    });
+
+    it('asks nothing of a session that left the project', async () => {
+      const { request } = await refuse({
+        'projects.get': () =>
+          projectView({
+            steps: [{ ...step, sessionId: null }],
+            sessionIds: [],
+            design: { ...before, decisions: [pending], files: [] },
+          }),
+      });
+      expect(await screen.findByText(/is not in this project now/)).toBeVisible();
+      expect(screen.queryByRole('button', { name: /Ask for a new/ })).not.toBeInTheDocument();
+      expect(request).not.toHaveBeenCalledWith('sessions.sendPrompt', expect.anything());
+    });
+
+    it('asks the session that made the proposal for a new revision', async () => {
+      const { request, onOpenSession } = await refused(true);
+      expect(request).toHaveBeenCalledWith('sessions.sendPrompt', {
+        sessionId: 'writer',
+        text: expect.stringContaining('decision 003, revision 1'),
+        submit: true,
+      });
+      expect(await screen.findByRole('status')).toHaveTextContent('Asked Guide writer');
+      expect(onOpenSession).not.toHaveBeenCalled();
+    });
+
+    it('opens that session when it cannot take the request', async () => {
+      const { onOpenSession } = await refused(false);
+      await waitFor(() => expect(onOpenSession).toHaveBeenCalledWith('writer'));
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
   });
 
   it('lets the owner share a new version of the latest file only after picking a path', async () => {
