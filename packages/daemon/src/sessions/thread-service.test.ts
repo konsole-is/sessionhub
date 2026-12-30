@@ -650,6 +650,19 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['detached wrapper exits with only Codex left', ['Feedback', '\r']],
     ['detached wrapper exits on retry', []],
     ['detached wrapper exits and Codex is replaced', []],
+    ['Gemini replay with live Bash', ['Feedback\r']],
+    ['Gemini replay after Bash exit', []],
+    ['Gemini replay of Enter after Bash exit', []],
+    ['Gemini replay after client exit', []],
+    ['unverified probe during Stop', []],
+    ['unverified probe on retry during Stop', []],
+    ['unverified probe before paste', []],
+    ['unverified probe after paste', ['Feedback']],
+    ['probe exits while reading arguments during Stop', []],
+    ['unreadable non-shell parent during Stop', []],
+    ['unreadable non-shell parent without marker during Stop', []],
+    ['unreadable non-shell parent with probe during Stop', []],
+    ['unreadable non-shell parent with stale Bash during Stop', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -671,6 +684,18 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const dir = mkdtempSync(join(tmpdir(), 'shell-'));
       const platform = process.platform;
       const held = new Set<number>();
+      let exited = false;
+      const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
+        if (pid === 21) {
+          if (
+            scenario.startsWith('probe exits') ||
+            (scenario === 'Gemini replay after client exit' && readProcesses.mock.calls.length > 1)
+          )
+            exited = true;
+          if (scenario.includes('with probe')) return 'agy --version';
+        }
+        return null;
+      });
       const pin = vi.spyOn(windows, 'windowsProcessExit').mockImplementation((pid) => {
         if (scenario.endsWith('failed pin')) throw new Error('Access denied');
         held.add(pid);
@@ -679,6 +704,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (pid === 21 && scenario.includes('without marker during Stop')) return [];
           if (pid === 21 && scenario === 'detached wrapper exits with an unmarked child') return [];
           if (pid === 21 && scenario.startsWith('detached replacement'))
             return ['SESSIONHUB_TERMINAL=b'];
@@ -755,6 +781,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
         const membership = (pid: number) => {
+          if (pid === 21 && (exited || scenario.startsWith('unverified probe'))) return null;
           if (pid === 21 && scenario === 'detached replacement in another job') return false;
           if (pid === 21 && scenario.startsWith('replaced codex'))
             return !environment.mock.calls.some(([id]) => id === pid);
@@ -800,6 +827,20 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         let initial = true;
         let heldDuringRetry = false;
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (
+            scenario.startsWith('Gemini replay') ||
+            scenario.startsWith('unverified probe') ||
+            scenario.startsWith('probe exits')
+          ) {
+            const wrapper = { ...node, ppid: 11 };
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, wrapper];
+            if (!initial && scenario.endsWith('after Bash exit')) liveBashStart = '30';
+            const client = row(21, 20, 'agy');
+            const missing = initial && scenario.includes('on retry during Stop');
+            initial = false;
+            return [...shells, wrapper, missing ? { ...client, started: undefined } : client];
+          }
           if (scenario.startsWith('detached wrapper exits')) {
             const sibling = row(30, 11, 'node');
             if (scenario.endsWith('after paste') && !host.written.length)
@@ -926,6 +967,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           }
           if (scenario.startsWith('unreadable non-shell parent')) {
             if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            if (scenario.includes('with stale Bash') && !initial) liveBashStart = '30';
             const started = !initial && scenario.endsWith('Gemini') ? '30' : undefined;
             initial = false;
             return [...shells, node, { ...row(18, 1, 'other'), started }, row(21, 18, 'agy')];
@@ -1081,13 +1123,22 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return scenario === 'two clients' ? [...shells, node, other] : [...shells, node];
         });
         Object.defineProperty(process, 'platform', { value: 'win32' });
+        if (scenario.startsWith('Gemini replay')) {
+          sessionService.ownerTypes('term-A', scenario.includes('of Enter') ? '\r' : 'Feedback\r');
+          await sessionService['waitForGeminiScans']('A');
+          expect(host.written.map(([, data]) => data)).toEqual(keys);
+          return;
+        }
         if (scenario.endsWith('during Stop')) {
-          const confirmed = scenario === 'mixed Gemini clients during Stop';
+          const confirmed =
+            scenario === 'mixed Gemini clients during Stop' ||
+            scenario === 'unreadable non-shell parent during Stop';
           expect(await sessionService['detectWrappedGemini'](['A'])).toBe(
             confirmed || scenario.includes('outside the job'),
           );
           expect(store.value('gemini-conversation:A')).toBe(confirmed ? 'active' : null);
-          expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
+          if (!scenario.startsWith('probe exits'))
+            expect(readProcesses.mock.calls.length).toBeGreaterThan(1);
           return;
         }
         if (scenario.startsWith('manual shell key')) {
@@ -1119,6 +1170,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         }
         if (
           scenario.startsWith('detached wrapper exits') ||
+          scenario.startsWith('unverified probe') ||
           scenario.startsWith('new launcher') ||
           scenario.startsWith('unverified agy ID') ||
           scenario.startsWith('stale launcher with an unmarked') ||
@@ -1140,6 +1192,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           expect(store.value('gemini-conversation:A')).toBe('active');
         else if (
           scenario.startsWith('reused Bash') ||
+          scenario.startsWith('unverified probe') ||
           scenario.startsWith('pre-shell') ||
           scenario === 'agy older than the shell' ||
           scenario.startsWith('stale launcher') ||
@@ -1154,6 +1207,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           expect(store.value('gemini-conversation:A')).toBeNull();
       } finally {
         Object.defineProperty(process, 'platform', { value: platform });
+        command.mockRestore();
         pin.mockRestore();
         environment.mockRestore();
         rmSync(dir, { recursive: true, force: true });
