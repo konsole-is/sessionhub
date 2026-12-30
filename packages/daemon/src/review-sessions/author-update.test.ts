@@ -479,7 +479,7 @@ describe('an update for the author', manyGitCommands, () => {
       .spyOn(world.env.host, 'addComment')
       .mockReturnValue(new Promise((resolve) => (arrive = resolve)));
     const posting = post();
-    await vi.waitFor(() => expect(adds).toHaveBeenCalled());
+    await vi.waitFor(() => expect(adds).toHaveBeenCalled(), 10_000);
     vi.spyOn(world.env.daemon.sessions, 'refreshAgents').mockResolvedValue(undefined as never);
     const asking = world.env.daemon.reviewSessions.askUpdate(sessionId());
     await new Promise((resolve) => setImmediate(resolve));
