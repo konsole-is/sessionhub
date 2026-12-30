@@ -165,13 +165,13 @@ The discussion lives on the decision, in threads on the proposal or on one edit.
 
 ### How a change reaches an agent
 
-When the owner accepts a decision, the daemon finds the sessions that hold affected steps: steps that the decision changes, and steps linked to a changed section. Each of these sessions gets one short note with ids only:
+When the owner accepts a decision, the daemon finds the sessions that hold affected steps: steps that the decision changes, and steps linked to a changed section. A decision that holds for the whole project, or that changes a section for the whole project, reaches every project session, also a session that holds no step. Each of these sessions gets one short note with ids only:
 
 > Decision 017 affects step 07. Call `read_change({change_id: "42"})` before continuing.
 
 `read_change` returns only that change for that session: the id of the decision, the exact edits that matter to the session, and the ids of later changes that supersede it. For the whole decision, the agent calls `read_decision`. A proposal or a rejection sends no note.
 
-The note goes out once, through the first channel that takes it: the hook after a tool call, the next sessionhub tool result, or the terminal after the turn ends. It never arrives while a question or a permission prompt is open. A session gets at most one note per minute.
+The note goes out once, through the first channel that takes it: the hook after a tool call, the next sessionhub tool result, or the terminal after the turn ends. The daemon types no note into the terminal while a question or a permission prompt is open. A session gets at most one note per minute.
 
 ## Shared files
 
