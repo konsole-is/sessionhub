@@ -53,14 +53,6 @@ const stopped: PlanChangeResult = {
   pending: pendingChange({ id: 'c1', touches: [touch()] }),
 };
 
-/** Chooses the All chip of the Repositories panel, which opens on the pull requests. */
-const showAllRepositories = async () =>
-  userEvent.click(
-    within(await screen.findByRole('region', { name: 'Repositories' })).getByRole('button', {
-      name: 'All',
-    }),
-  );
-
 describe('ProjectView', () => {
   it('shows the name, the summary, the plan and the repositories of the project', async () => {
     show({ 'projects.get': () => heldPlan() });
@@ -74,11 +66,9 @@ describe('ProjectView', () => {
     const plan = within(view).getByRole('region', { name: 'Plan' });
     expect(within(plan).getByText('Export command')).toBeInTheDocument();
     const repositories = within(view).getByRole('region', { name: 'Repositories' });
-    expect(
-      within(repositories)
-        .getAllByRole('listitem')
-        .map((item) => item.textContent),
-    ).toEqual([expect.stringContaining('sessionhub'), expect.stringContaining('sessionhub-site')]);
+    expect(repositories).toHaveTextContent(
+      'No pull requests or issues yet in sessionhub, sessionhub-site',
+    );
   });
 
   it.each([
@@ -98,7 +88,6 @@ describe('ProjectView', () => {
     await user.click(await panel.findByRole('button', { name: filter }));
     expect(await panel.findByRole('link', { name: new RegExp('#' + number) })).toBeVisible();
     const session = await panel.findByRole('button', { name: 'Open session ' + title });
-    expect(panel.getByText('Session ·')).toBeVisible();
     await user.click(session);
     expect(onOpenSession).toHaveBeenCalledWith(id);
   });
@@ -120,12 +109,15 @@ describe('ProjectView', () => {
     expect(within(view).getByText('Alpha')).toBeInTheDocument();
   });
 
-  it('keeps repository filters and expanded groups across panel switches and Back', async () => {
+  it('keeps the filter and the merged items that show across panel switches and Back', async () => {
     installBridge({
       'projects.get': () => heldPlan(),
       'sessions.list': () => sessions,
       'git.get': ({ sessionId }) => ({
-        items: sessionId === 's1' ? [prItem(71), issueItem(72)] : [],
+        items:
+          sessionId === 's1'
+            ? [prItem(71), prItem(70, { pullRequest: pullRequestDetail({ state: 'merged' }) })]
+            : [],
         hosts: [],
         threads: [],
       }),
@@ -145,9 +137,9 @@ describe('ProjectView', () => {
     const user = userEvent.setup();
     const panel = () => within(screen.getByRole('region', { name: 'Repositories' }));
     const filter = () => panel().getByRole('button', { name: 'Pull requests' });
-    await showAllRepositories();
-    await user.click(await screen.findByRole('button', { name: /1 PR · 1 issue/ }));
+    await user.click(await screen.findByRole('button', { name: 'All' }));
     await user.click(filter());
+    await user.click(await screen.findByRole('button', { name: '1 merged' }));
     await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
     await user.click(screen.getByRole('tab', { name: 'Repositories' }));
     expect(filter()).toHaveAttribute('aria-pressed', 'true');
@@ -158,76 +150,11 @@ describe('ProjectView', () => {
     register.mockReturnValueOnce(saved);
     rerender(view);
     expect(filter()).toHaveAttribute('aria-pressed', 'true');
-    await user.click(panel().getByRole('button', { name: 'All' }));
-    expect(panel().getByRole('button', { name: /1 PR · 1 issue/ })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
-    expect(panel().getByRole('link', { name: /#72/ })).toBeVisible();
+    expect(panel().getByRole('link', { name: /#70/ })).toBeVisible();
   });
 
-  it('keeps a local checkout and its session when another owner has a same-name repository', async () => {
-    const path = '/work/other/widgets';
-    const members = [
-      sessions[0]!,
-      session({ id: 's2', title: 'Local work', cwd: path, projectId: 'p1' }),
-    ];
-    installBridge({
-      'projects.get': () => heldPlan({ repositories: [{ name: 'widgets', path }] }),
-      'sessions.list': () => members,
-      'git.get': ({ sessionId }) => ({
-        items: sessionId === 's1' ? [prItem(71)] : [],
-        hosts: [],
-        threads: [],
-      }),
-    });
-    const onOpenSession = vi.fn();
-    renderWithQueries(
-      <ProjectView projectId="p1" sessions={members} onOpenSession={onOpenSession} />,
-    );
-    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
-    await showAllRepositories();
-    expect(await panel.findByRole('link', { name: /#71/ })).toBeVisible();
-    expect(panel.getByText('acme/widgets')).toBeVisible();
-    expect(panel.getByText(path)).toBeVisible();
-    await userEvent.setup().click(panel.getByRole('button', { name: 'Local work' }));
-    expect(onOpenSession).toHaveBeenCalledWith('s2');
-  });
-
-  it('opens each linked worktree under its own same-name checkout', async () => {
-    const repositories = ['acme', 'other'].map((owner) => ({
-      name: 'widgets',
-      path: '/work/' + owner + '/widgets',
-    }));
-    const members = repositories.map((repo, i) =>
-      session({
-        id: 's' + (i + 1),
-        title: 'Work ' + i,
-        projectId: 'p1',
-        cwd: '/trees/' + i + '/fix/src',
-        repository: { ...repo, worktree: 'fix' },
-      }),
-    );
-    installBridge({
-      'projects.get': () => heldPlan({ repositories }),
-      'sessions.list': () => members,
-    });
-    const onOpenSession = vi.fn();
-    renderWithQueries(
-      <ProjectView projectId="p1" sessions={members} onOpenSession={onOpenSession} />,
-    );
-    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
-    const user = userEvent.setup();
-    for (const [i, repo] of repositories.entries()) {
-      const row = within(panel.getByTitle(repo.path));
-      const button = row.getByRole('button');
-      expect(button).toHaveTextContent(members[i]!.title);
-      await user.click(button);
-      expect(onOpenSession).toHaveBeenLastCalledWith(members[i]!.id);
-    }
-  });
-
-  it('keeps same-name project checkouts visible when one has a pull request', async () => {
+  it('names only the same-name project checkout whose session has no pull request', async () => {
+    const repository = { name: 'widgets', path: '/work/acme/widgets', worktree: null };
     show({
       'projects.get': () =>
         heldPlan({
@@ -236,7 +163,7 @@ describe('ProjectView', () => {
             { name: 'widgets', path: '/work/other/widgets' },
           ],
         }),
-      'sessions.list': () => sessions,
+      'sessions.list': () => sessions.map((s) => (s.id === 's1' ? { ...s, repository } : s)),
       'git.get': ({ sessionId }) => ({
         items: sessionId === 's1' ? [prItem(71)] : [],
         hosts: [],
@@ -250,6 +177,7 @@ describe('ProjectView', () => {
       'true',
     );
     expect(panel.getByText('/work/other/widgets')).toBeVisible();
+    expect(panel.queryByText('/work/acme/widgets')).toBeNull();
   });
 
   it('offers only the sessions of the project in the assign menu', async () => {

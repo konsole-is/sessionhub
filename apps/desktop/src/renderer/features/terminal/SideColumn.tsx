@@ -51,7 +51,8 @@ function focusContents(body: HTMLElement | null) {
     first(`[data-agent-request] ${activityActions}`) ??
     first('[data-agent-request]') ??
     first('[data-asked="true"] a') ??
-    first('[tabindex="0"]:not(:disabled, [aria-pressed], [data-stop])') ??
+    first('[tabindex="0"]:not(:disabled, [aria-pressed], [data-stop], [data-list-heading])') ??
+    first('[data-repository-item] a') ??
     first(':is(button, a[href]):not([tabindex="-1"], :disabled, [aria-pressed], [data-stop])');
   (item ?? body).focus();
 }

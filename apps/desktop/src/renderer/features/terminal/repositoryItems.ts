@@ -13,6 +13,8 @@ export interface RepositoryItem {
   repo: string;
   name: string;
   base: string | null | undefined;
+  /** Null until the code host answers. */
+  updatedAt: number | null;
   artifacts: Artifact[];
   gitUrl: string | null;
   gitKey?: string;
@@ -90,6 +92,7 @@ export function repositoryItems(
       repo,
       name: item.repo,
       base: item.pullRequest?.baseRefName ?? cached?.baseRefName,
+      updatedAt: (item.pullRequest ?? item.issue)?.updatedAt ?? null,
       artifacts: records,
       gitUrl: item.url,
     };
@@ -111,6 +114,7 @@ export function repositoryItems(
       repo,
       name: info.repo,
       base: cached?.baseRefName,
+      updatedAt: null,
       artifacts: group,
       gitUrl: null,
     });

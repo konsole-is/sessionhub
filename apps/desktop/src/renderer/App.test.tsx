@@ -3440,7 +3440,7 @@ describe('App alerts', () => {
   });
 });
 
-/** Chooses the All chip of the Repositories panel, for a test of the groups: the panel opens on the pull requests. */
+/** Chooses the All chip of the Repositories panel, which opens on the pull requests. */
 const showAllRepositories = async () =>
   userEvent.click(
     within(await screen.findByRole('region', { name: 'Repositories' })).getByRole('button', {
@@ -3694,8 +3694,11 @@ describe('session repositories', () => {
         'git.get': () => ({ items: tracked ? [unread] : [], hosts: [], threads: [] }),
       });
       await screen.findByRole('button', { name: '1 unresolved thread' });
-      expect(screen.getByRole('link', { name: /PR #7/ })).toHaveTextContent('Open');
-      expect(screen.getByText(/Base branch/)).toHaveTextContent('main');
+      expect(screen.getByRole('link', { name: /PR #7.*Open/ })).toBeVisible();
+      expect(screen.getByRole('button', { name: /^widgets-api/ })).toHaveAttribute(
+        'title',
+        expect.stringContaining('Base branch main'),
+      );
     },
   );
 
@@ -3710,22 +3713,18 @@ describe('session repositories', () => {
     expect(external).toHaveBeenCalledWith(url);
   });
 
-  it('keeps an explicit expansion after leaving a requested group', async () => {
+  it('opens a closed repository for a request, and closes it again after the request', async () => {
     const { client } = setup([session()], {
       'overview.get': () => overviewOf(),
       'git.get': () => ({
-        items: [
-          prItem(7, { url: prUrl, repo: 'acme/widgets-api' }),
-          prItem(8, { repo: 'acme/widgets-api' }),
-          issueItem(9, { ownerSessionId: 'c', sessionIds: ['c'] }),
-        ],
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
         hosts: [],
         threads: [],
       }),
     });
-    await showAllRepositories();
-    const group = await screen.findByRole('button', { name: /2 PRs/ });
-    await userEvent.click(group);
+    const heading = await screen.findByRole('button', { name: /^widgets-api/ });
+    await userEvent.click(heading);
+    expect(screen.queryByRole('link', { name: /PR #7/ })).toBeNull();
     act(() =>
       client.setQueryData(
         ['overview', 's1'],
@@ -3740,51 +3739,41 @@ describe('session repositories', () => {
         }),
       ),
     );
-    const link = await screen.findByRole('link', { name: /PR #7/ });
-    await screen.findByText('Review PR');
-    act(() => link.focus());
-    act(() => screen.getByRole('button', { name: 'Issues' }).focus());
+    expect(await screen.findByRole('link', { name: /PR #7/ })).toBeVisible();
     act(() => client.setQueryData(['overview', 's1'], overviewOf()));
     await waitFor(() => expect(screen.queryByText('Review PR')).toBeNull());
-    expect(group).toHaveAttribute('aria-expanded', 'true');
+    expect(heading).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('keeps keyboard navigation on the remaining PR when a count becomes a link', async () => {
-    const child = { ownerSessionId: 'c', sessionIds: ['c'] };
-    const git = { items: [prItem(7), prItem(8), issueItem(9, child)], hosts: [], threads: [] };
+  it('keeps the focus on a pull request that merges', async () => {
+    const git = { items: [prItem(7), prItem(8)], hosts: [], threads: [] };
     const { client } = setup([session()], {
       'overview.get': () => overviewOf({ artifacts: [] }),
       'git.get': () => git,
     });
-    await showAllRepositories();
-    const group = await screen.findByRole('button', { name: /2 PRs/ });
-    act(() => group.focus());
+    const row = await screen.findByRole('link', { name: /PR #7/ });
+    act(() => row.focus());
     act(() =>
       client.setQueryData(keys.git('s1'), {
         ...git,
-        items: [prItem(7), prItem(8, child), issueItem(9, child)],
+        items: [prItem(7, { pullRequest: pullRequestDetail({ state: 'merged' }) }), prItem(8)],
       }),
     );
-    const row = await screen.findByRole('link', { name: /PR #7/ });
-    expect(row).toHaveFocus();
+    await screen.findByRole('button', { name: '1 merged' });
+    expect(await screen.findByRole('link', { name: /PR #7.*Merged/ })).toHaveFocus();
   });
 
-  it('keeps the session count focused as a review opens its group', async () => {
+  it('keeps the focus on the line of a repository that a request opens', async () => {
     const { client } = setup([session()], {
       'overview.get': () => overviewOf(),
       'git.get': () => ({
-        items: [
-          prItem(7, { url: prUrl, repo: 'acme/widgets-api' }),
-          prItem(8, { repo: 'acme/widgets-api' }),
-          issueItem(9, { ownerSessionId: 'c', sessionIds: ['c'] }),
-        ],
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
         hosts: [],
         threads: [],
       }),
     });
-    await showAllRepositories();
-    const group = await screen.findByRole('button', { name: /2 PRs/ });
-    act(() => group.focus());
+    const heading = await screen.findByRole('button', { name: /^widgets-api/ });
+    await userEvent.click(heading);
     act(() =>
       client.setQueryData(
         ['overview', 's1'],
@@ -3800,7 +3789,7 @@ describe('session repositories', () => {
       ),
     );
     const link = await screen.findByRole('link', { name: /PR #7/ });
-    expect(group).toHaveFocus();
+    expect(heading).toHaveFocus();
     await userEvent.keyboard('{ArrowDown}');
     expect(link).toHaveFocus();
   });
@@ -3905,7 +3894,7 @@ describe('session repositories', () => {
   it('keeps focus when a child takes ownership of a tracked PR', async () => {
     const child = { ownerSessionId: 'c', sessionIds: ['c'] };
     const git = { items: [prItem(7), prItem(8, child)], hosts: [], threads: [] };
-    const { client } = setup([session(), session({ id: 'c', parentId: 's1' })], {
+    const { client } = setup([session(), session({ id: 'c', parentId: 's1', title: 'Child' })], {
       'overview.get': () => overviewOf({ artifacts: [] }),
       'git.get': () => git,
     });
@@ -3915,7 +3904,7 @@ describe('session repositories', () => {
     act(() =>
       client.setQueryData(keys.git('s1'), { ...git, items: [prItem(7, child), prItem(8, child)] }),
     );
-    await waitFor(() => expect(row).not.toBeInTheDocument());
+    expect(await screen.findAllByText('Child')).not.toHaveLength(0);
     expect(screen.getByRole('link', { name: /PR #7/ })).toHaveFocus();
   });
 
@@ -3938,24 +3927,41 @@ describe('session repositories', () => {
     await waitFor(() => expect(button()).toHaveFocus());
   });
 
-  it('returns to a PR that moved into a collapsed child group while Git was open', async ({
-    onTestFinished,
-  }) => {
+  it('returns from another session to the button of that session', async () => {
+    const child = session({ id: 'c', parentId: 's1', title: 'Child' });
+    setup([session(), child], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => ({
+        items: [prItem(7, { ownerSessionId: 'c', sessionIds: ['c'] })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const button = () => screen.findByRole('button', { name: 'Open session Child' });
+    await userEvent.click(await button());
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Open session Child' })).toBeNull(),
+    );
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(async () => expect(await button()).toHaveFocus());
+  });
+
+  it('returns to a PR that merged while Git was open', async ({ onTestFinished }) => {
     const original = Element.prototype.scrollIntoView;
     onTestFinished(() => {
       Element.prototype.scrollIntoView = original;
     });
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
-    const child = { ownerSessionId: 'c', sessionIds: ['c'] };
-    let git = { items: [prItem(7), prItem(8, child)], hosts: [], threads: [] };
-    const { client } = setup([session(), session({ id: 'c', parentId: 's1' })], {
+    let git = { items: [prItem(7), prItem(8)], hosts: [], threads: [] };
+    const { client } = setup([session()], {
       'overview.get': () => overviewOf({ artifacts: [] }),
       'git.get': () => git,
     });
     await userEvent.click(await screen.findByRole('link', { name: /PR #7/ }));
     await screen.findByRole('heading', { name: /#7/ });
-    git = { ...git, items: [prItem(7, child), prItem(8, child)] };
+    const merged = pullRequestDetail({ state: 'merged' });
+    git = { ...git, items: [prItem(7, { pullRequest: merged }), prItem(8)] };
     act(() => client.setQueryData(keys.git('s1'), git));
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
     await waitFor(() => expect(screen.getByRole('link', { name: /PR #7/ })).toHaveFocus());
@@ -4060,15 +4066,16 @@ describe('session repositories', () => {
         threads: [],
       }),
     });
+    const docs = () => screen.queryByRole('button', { name: /^docs/ });
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
     await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
     expect(screen.queryByRole('tab', { name: /Artifacts/ })).toBeNull();
     // The panel opens on the pull requests, so All is the choice that a lost filter would undo.
-    expect(screen.queryByText('acme/docs')).toBeNull();
+    expect(docs()).toBeNull();
     await user.click(screen.getByRole('button', { name: 'All' }));
-    expect(screen.getByText('acme/docs')).toBeVisible();
+    expect(docs()).toBeVisible();
     await user.click(screen.getByRole('tab', { name: 'Terminal' }));
-    expect(screen.getByText('acme/docs')).toBeVisible();
+    expect(docs()).toBeVisible();
     await user.click(screen.getByRole('link', { name: /PR #7/ }));
     expect(await screen.findByRole('heading', { name: /#7/ })).toBeVisible();
     expect(screen.getByLabelText('2 things wait for you')).toBeVisible();
@@ -4079,10 +4086,10 @@ describe('session repositories', () => {
     ).toBeVisible();
     await user.click(screen.getByRole('tab', { name: 'Overview' }));
     expect(screen.getByRole('button', { name: 'All', pressed: true })).toBeVisible();
-    expect(screen.getByText('acme/docs')).toBeVisible();
+    expect(docs()).toBeVisible();
   });
 
-  it('expands shared repositories and keeps unknown sources reachable', async () => {
+  it('shows the items of every session in one list and keeps unknown sources reachable', async () => {
     const user = userEvent.setup();
     setup([session(), session({ id: 'c', parentId: 's1', title: 'Child' })], {
       'overview.get': () => overviewOf({ artifacts: [] }),
@@ -4099,11 +4106,11 @@ describe('session repositories', () => {
     });
     await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
     await showAllRepositories();
-    const expand = screen.getByRole('button', { name: /2 PRs/ });
-    await user.click(expand);
+    act(() => screen.getByRole('button', { name: /^widgets/ }).focus());
     await user.keyboard('{ArrowDown}');
-    expect(screen.getByRole('link', { name: /PR #1/ })).toHaveFocus();
+    expect(screen.getByRole('link', { name: /Issue #4/ })).toHaveFocus();
     expect(screen.getByText('No linked session')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open session Child' })).toBeVisible();
     await user.click(screen.getByRole('link', { name: /Issue #4/ }));
     expect(await screen.findByRole('heading', { name: /#4/ })).toBeVisible();
   });
@@ -4139,7 +4146,7 @@ describe('session repositories', () => {
     });
     await userEvent.click(await screen.findByRole('tab', { name: 'Repositories' }));
     await showAllRepositories();
-    const row = screen.getByRole('link', { name: /PR #1/ });
+    const row = screen.getByRole('link', { name: /PR #2/ });
     act(() => row.focus());
     act(() =>
       client.setQueryData(keys.git('s1'), {
@@ -4151,7 +4158,7 @@ describe('session repositories', () => {
     await screen.findByRole('link', { name: /Issue #3/ });
     expect(row).toHaveFocus();
     await userEvent.keyboard('{ArrowDown}');
-    expect(screen.getByRole('link', { name: /PR #2/ })).toHaveFocus();
+    expect(screen.getByRole('link', { name: /PR #1/ })).toHaveFocus();
   });
 
   it('shows only the Git state when a draft becomes ready before Overview refreshes', async () => {
@@ -4895,6 +4902,29 @@ describe('App phase links', () => {
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
     await waitFor(() => expect(screen.getByRole('link', { name: /Issue #8/ })).toHaveFocus());
     expect(screen.getByRole('button', { name: 'Issues', pressed: true })).toBeVisible();
+  });
+
+  it('restores the search after visiting Repositories from a phase PR', async () => {
+    const others = [1, 2, 3, 4, 5].map((n) =>
+      prItem(n, { repo: 'acme/r' + n, url: `https://github.com/acme/r${n}/pull/${n}` }),
+    );
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
+      'git.get': () => ({
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' }), ...others],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await overviewLink(pr.title));
+    await user.type(await screen.findByRole('searchbox', { name: /Find a repository/ }), 'r3');
+    await user.click(screen.getByRole('link', { name: /PR #3/ }));
+    await screen.findByRole('heading', { name: /#3/ });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(screen.getByRole('link', { name: /PR #3/ })).toHaveFocus());
+    expect(screen.getByRole('searchbox', { name: /Find a repository/ })).toHaveValue('r3');
   });
 
   it('returns to the previous inline issue link in the same repository panel', async () => {
