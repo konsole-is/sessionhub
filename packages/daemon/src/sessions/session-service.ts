@@ -1282,6 +1282,9 @@ export class SessionService {
         }
         await this.queues.get(record.id);
         this.startDeadline.signal.throwIfAborted();
+        // The agent never read the prompt that names the steps.
+        if (internal.steps)
+          throw new RpcError('The session ended before its agent started.', 'invalid');
         return publicSession(this.get(record.id));
       };
       if (!mayStart()) return cancelled();
