@@ -57,6 +57,7 @@ The look follows the sketch that the owner approved. The stories `Terminal/Side 
 - The daemon keeps one request for each session. A new request replaces the old one. The owner can end it with Mark as read. Each requested link the owner clicks shows an Opened badge for that request.
 - The column opens Artifacts once for each request. The note sits under the filters and above the list. The artifacts have the accent mark, and the first one scrolls into view. A filter that hides one of them gives way, as it does for a phase link.
 - If the keyboard focus is in the column, such as in a shell, the column stays at its tab and only the dot shows. To hide that shell would take the focus from it.
+- Activity is the exception, because its content is not a place to type. A request that one tab can show replaces Activity, also when Activity has the focus. It also replaces Activity when the last question or permission prompt beside it is gone. Activity shows the request only together with a prompt, or when its items are in both Artifacts and Repositories.
 - If the owner goes to another tab, a dot on Artifacts says that the request is still there.
 - If the owner looks at another session or tab, the request waits and shows when they open the Terminal tab. The Overview shows the same note and marks. It opens its Artifacts tab once for each request, with the same rule for the focus.
 - The instructions and the sessionhub skill tell the agent to use the tool only when the owner must look at something in this turn.
