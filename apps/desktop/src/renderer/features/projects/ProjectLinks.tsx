@@ -16,6 +16,7 @@ export interface ProjectContext {
   design: ProjectDesign;
   sessionName: (id: string) => string;
   openSession: (id: string) => void;
+  inProject: (sessionId: string) => boolean;
   author: (by: { memberId: string; sessionId: string | null }) => string;
   openFile: (file: ProjectFile) => void;
   openSection: (id: string) => void;

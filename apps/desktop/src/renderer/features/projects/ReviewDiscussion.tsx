@@ -20,8 +20,13 @@ import { DesignMarkdown } from './DesignMarkdown.tsx';
 type Draft = { text: string; editId: string };
 
 /** Names only ids, because a title can be the text of another agent. */
-const revisionRequest = (decisionId: string, revision: number) =>
-  `I could not accept decision ${decisionId}, revision ${revision}, because the project changed after you proposed it. Call read_decision for ${decisionId} and read_design for the sections that it edits. Then send the same proposal from the current text with revise_decision. If the change no longer fits, tell me why.`;
+function revisionRequest({ id, kind, proposal }: ProjectDecision, revision: number): string {
+  const send =
+    kind === 'correction'
+      ? `send a fresh correction of decision ${proposal.amends} from the current text with propose_correction, because a correction takes no new revision`
+      : 'send the same proposal from the current text with revise_decision';
+  return `I could not accept ${kind} ${id}, revision ${revision}, because the project changed after you proposed it. Call read_decision for ${id} and read_design for the sections that it edits. Then ${send}. If the change no longer fits, tell me why.`;
+}
 
 export function Discussion({
   context,
@@ -73,11 +78,12 @@ export function Discussion({
     });
   }
   const proposer = decision.sessionId;
+  const wanted = decision.kind === 'correction' ? 'correction' : 'revision';
   const askForRevision = (sessionId: string) =>
     void action.run(async () => {
       const sent = await request('sessions.sendPrompt', {
         sessionId,
-        text: revisionRequest(decisionId, shown),
+        text: revisionRequest(decision, shown),
         submit: true,
       });
       setOutdated(false);
@@ -201,12 +207,25 @@ export function Discussion({
           )}
         </div>
         <ErrorText error={action.error} />
-        {outdated && proposer && current && decision.status === 'pending' && (
-          <Button size="sm" disabled={action.busy} onClick={() => askForRevision(proposer)}>
-            Ask for a new revision
-          </Button>
+        {outdated &&
+          proposer &&
+          current &&
+          decision.status === 'pending' &&
+          (context.inProject(proposer) ? (
+            <Button size="sm" disabled={action.busy} onClick={() => askForRevision(proposer)}>
+              Ask for a new {wanted}
+            </Button>
+          ) : (
+            <p>
+              The session that proposed this is not in this project now, so it cannot send a new{' '}
+              {wanted}. Add it to the project again, or reject this one.
+            </p>
+          ))}
+        {asked && (
+          <p role="status">
+            Asked {context.sessionName(proposer!)} for a new {wanted}.
+          </p>
         )}
-        {asked && <p role="status">Asked {context.sessionName(proposer!)} for a new revision.</p>}
       </form>
     </>
   );
