@@ -122,7 +122,7 @@ export const designDescriptions: Record<keyof typeof designTools, string> = {
   search_project:
     'Find bounded matches in the plan, design, decision record and shared file names. Verify dependencies before proposing links.',
   publish_project:
-    'Publish the agreed first design and plan once. Use unique local IDs to link steps, phases and sections. Retry with the same request_id. For existing plans omit steps and link existing step IDs.',
+    'Publish the agreed first design and plan once. Use unique local IDs to link steps, phases and sections. Retry with the same request_id. For existing plans omit steps and link existing step IDs. Then share the design specification or implementation plan that it came from with share_project_file.',
   clarify_design:
     'Replace supporting notes only. Explain existing behavior. Use propose_correction for a discrepancy with a settled rule or propose_decision to change requirements.',
   propose_correction:
@@ -134,7 +134,7 @@ export const designDescriptions: Record<keyof typeof designTools, string> = {
   comment_on_decision:
     'Post an attributed comment on the revision you read. Discussion agents must use reply_to with the question ID. No comment approves a change or wakes an agent.',
   share_project_file:
-    'Only on explicit request share a snapshot of a regular workspace file. Use file_id and expected_version together to add a version. add_artifact stays session-local.',
+    'Share a snapshot of a regular workspace file with every session of the project. Share a design specification or implementation plan of the whole project once the owner agrees on it, without being asked. Share any other file only on explicit request. Use file_id and expected_version together to add a version. add_artifact stays session-local.',
 };
 
 export function wireKeys(value: unknown, toWire = true): unknown {

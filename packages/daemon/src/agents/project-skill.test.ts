@@ -17,7 +17,16 @@ describe('the project skill', () => {
 
   it('names only tools and arguments that exist', () => {
     const tools = new Set(Object.keys(toolSchemas));
-    const arguments_ = new Set(['step_id', 'session_id', 'waiting_for', 'change_id', 'reply_to']);
+    const arguments_ = new Set([
+      'step_id',
+      'session_id',
+      'waiting_for',
+      'change_id',
+      'reply_to',
+      'file_id',
+      'expected_version',
+      'shared_files',
+    ]);
     // Every tool name has an underscore, so a word without one is a value, such as `doing`.
     const named = [...PROJECT_SKILL_MARKDOWN.matchAll(/`([a-z]+_[a-z_]+)`/g)].map(
       (match) => match[1]!,
@@ -93,6 +102,22 @@ it('teaches the same routing with skills and with MCP guidance alone', () => {
     ])
       expect(instructions).toContain(tool);
     expect(instructions).toContain('change_id');
-    expect(instructions).toMatch(/only on explicit request/i);
   }
+});
+
+it.each([
+  ['the skill', PROJECT_SKILL_MARKDOWN],
+  ['the short rule', PROJECT_RULE],
+  ['the tool description', toolDescriptions.share_project_file],
+])('%s shares the agreed planning documents unasked and other files on request', (_, text) => {
+  const plain = text.replace(/\s+/g, ' ');
+  expect(plain).toMatch(/design specification or (an )?implementation plan/i);
+  expect(plain).toMatch(/whole project/i);
+  expect(plain).toMatch(/owner agree/i);
+  expect(plain).toMatch(/without being asked/i);
+  expect(plain).toMatch(/other file(s)? only on explicit request/i);
+});
+
+it('reminds the agent to share the planning documents where it publishes the project', () => {
+  expect(toolDescriptions.publish_project).toContain('share_project_file');
 });
