@@ -117,6 +117,8 @@ const PROCESS_SET_QUOTA = 0x100;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const SYNCHRONIZE = 0x100000;
 const WAIT_OBJECT_0 = 0;
+const WAIT_TIMEOUT = 258;
+const STILL_ACTIVE = 259;
 
 /** Pins the process id until disposal. The wait blocks and succeeds only when the process exits. */
 export function windowsProcessExit(pid: number) {
@@ -197,34 +199,54 @@ export function windowsJob(): WindowsJob {
 
 /** Tracks detached descendants after their console and parent disappear. */
 export function windowsSessionJob() {
-  const { open, close, createJob, inJob, jobInfo, assignToJob, times } = (api ??= load());
+  const { open, close, createJob, inJob, jobInfo, assignToJob, times, exitCode, wait } = (api ??=
+    load());
   const job = createJob(null, null) as number;
   if (!job) throw new Error('Could not create a session job.');
   let closed = false;
-  function member(pid: number, started: string, add: boolean) {
-    if (closed) return false;
+  function member(pid: number, started: string | undefined, add: boolean) {
+    if (closed) return null;
     const access =
-      PROCESS_QUERY_LIMITED_INFORMATION | (add ? PROCESS_TERMINATE | PROCESS_SET_QUOTA : 0);
+      PROCESS_QUERY_LIMITED_INFORMATION |
+      (add ? PROCESS_TERMINATE | PROCESS_SET_QUOTA : SYNCHRONIZE);
     const handle = open(access, pid);
-    if (!handle) return false;
+    if (!handle) return null;
     try {
-      if (startTime(times, handle)?.toString() !== started) return false;
+      if (started !== undefined && startTime(times, handle)?.toString() !== started) return null;
       const result = new Int32Array(1);
-      if (inJob(handle, job, result) && result[0]) return true;
-      return add && assignToJob(job, handle) !== 0;
+      const checked = inJob(handle, job, result);
+      if (add) return !!(checked && result[0]) || assignToJob(job, handle) !== 0;
+      // An exited process can still belong to the job and can even exit with STILL_ACTIVE.
+      const code = new Uint32Array(1);
+      if (
+        !checked ||
+        !exitCode(handle, code) ||
+        code[0] !== STILL_ACTIVE ||
+        wait(handle, 0) !== WAIT_TIMEOUT
+      )
+        return null;
+      return !!result[0];
     } finally {
       close(handle);
     }
   }
+  function counts() {
+    // JobObjectBasicAccountingInformation includes processes missing from the snapshot.
+    const accounting = Buffer.alloc(48);
+    if (closed || !jobInfo(job, 1, accounting, accounting.length, null)) return null;
+    return { total: accounting.readUInt32LE(36), active: accounting.readUInt32LE(40) };
+  }
   return {
-    add: (pid: number, started: string) => member(pid, started, true),
-    includes: (pid: number, started: string) => member(pid, started, false),
+    add: (pid: number, started: string) => member(pid, started, true) === true,
+    includes: (pid: number, started: string) => member(pid, started, false) === true,
+    /** Null on failure or exit. Without a start time, the caller must keep the PID pinned. */
+    membership: (pid: number, started: string | undefined) => member(pid, started, false),
+    /** The lifetime and current process counts, or null if Windows cannot report them. */
+    counts,
     remain() {
-      // JobObjectBasicAccountingInformation includes processes missing from the snapshot.
-      const accounting = Buffer.alloc(48);
-      if (closed || !jobInfo(job, 1, accounting, accounting.length, null))
-        throw new Error('Could not check the session job.');
-      return accounting.readUInt32LE(40) !== 0;
+      const current = counts();
+      if (!current) throw new Error('Could not check the session job.');
+      return current.active !== 0;
     },
     close() {
       if (!closed) close(job);
@@ -415,8 +437,11 @@ export function windowsProcessEnvironment(pid: number): string[] | null {
   });
 }
 
-/** Lists processes with readable creation times, in units of 100 ns since 1601. */
-export function windowsProgramsAtStop() {
+/**
+ * All processes in one snapshot. Times count 100 ns units since 1601. Throws if listing fails.
+ * The callback runs only for processes with an open handle but no readable start time.
+ */
+export function windowsProcessesWithStartTimes(checkPinned?: (row: WindowsProcess) => void) {
   const { open, close, times } = (api ??= load());
   const handles = new Map<number, number>();
   try {
@@ -425,14 +450,22 @@ export function windowsProgramsAtStop() {
       const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
       if (handle) handles.set(pid, handle);
     }
-    return windowsProcesses().flatMap(({ pid, ppid }) => {
-      const handle = handles.get(pid);
+    return windowsProcesses().map((row) => {
+      const handle = handles.get(row.pid);
       const started = handle && startTime(times, handle);
-      return started ? [{ pid, ppid, started: String(started) }] : [];
+      if (handle && !started) checkPinned?.(row);
+      return { ...row, started: started ? String(started) : undefined };
     });
   } finally {
     for (const handle of handles.values()) close(handle);
   }
+}
+
+/** Lists processes with readable creation times, in units of 100 ns since 1601. */
+export function windowsProgramsAtStop() {
+  return windowsProcessesWithStartTimes().flatMap(({ pid, ppid, started }) =>
+    started ? [{ pid, ppid, started }] : [],
+  );
 }
 
 /**
@@ -449,8 +482,6 @@ export function windowsProcessStart(pid: number): string | undefined {
     close(handle);
   }
 }
-
-const STILL_ACTIVE = 259;
 
 /** Whether the program with this creation time still runs. False when Windows cannot open it. */
 export function windowsProgramRuns(pid: number, started: string): boolean {

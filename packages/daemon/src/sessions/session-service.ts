@@ -39,6 +39,7 @@ import {
   resolveWorktreeSettings,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { windowsProcessExit, type WindowsProcess } from '@sessionhub/protocol/windows';
 import {
   watchArchivedGemini,
   geminiIdle,
@@ -96,7 +97,7 @@ import {
 } from '../pty/background-commands.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { findGitBash } from '../pty/git-bash.ts';
-import { ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
+import { isCodexOrClaude, ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
 import {
   excludePrompt,
   readShellJob,
@@ -376,11 +377,27 @@ function otherProfileCommand(
   return targets.length > 1 ? undefined : false;
 }
 
+function pinWindowsClients(handles: DisposableStack) {
+  const pinned = new Set<number>();
+  const pin = (row: WindowsProcess) => {
+    if (!isAgyExecutableName(row.name) && !isCodexOrClaude(row)) return;
+    try {
+      handles.use(windowsProcessExit(row.pid));
+      pinned.add(row.pid);
+    } catch {
+      // Without a handle spanning both scans, the retry may see a replacement.
+    }
+  };
+  return { pin, pinned };
+}
+
 interface JobCheck {
   blocked: boolean | null;
+  jobUnchanged?: () => boolean;
   group?: number;
   clients?: Map<number, string | undefined>;
   recipients?: Map<number, ProcessRow>;
+  shellControl?: ProcessRow;
 }
 
 type Recipient = ProcessRow & { invocation?: string | null };
@@ -406,7 +423,31 @@ function standardInput(row: ProcessRow) {
   }
 }
 
-function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
+function shellChildren(rows: ProcessRow[], interactive: number | null, shellStart?: string) {
+  // Windows keeps the original parent ID after exit. Git Bash can reuse that ID.
+  return rows.filter(
+    (row) =>
+      row.ppid === interactive &&
+      !row.zombie &&
+      (!shellStart || !row.started || BigInt(row.started) >= BigInt(shellStart)),
+  );
+}
+
+function foregroundMembers(
+  rows: ProcessRow[],
+  roots: ProcessRow[],
+  throughUnreadableHelper?: Set<number>,
+) {
+  return new Map(
+    roots.flatMap((root) => [...foregroundJob(rows, root, throughUnreadableHelper).members]),
+  );
+}
+
+function foregroundJob(
+  rows: ProcessRow[],
+  job: ProcessRow,
+  throughUnreadableHelper?: Set<number>,
+): ForegroundJob {
   const children = Map.groupBy(rows, (row) => row.ppid);
   const members = new Map<number, Recipient>();
   let hasHelper = false;
@@ -417,14 +458,33 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
     const pids = new Set(group.map((row) => row.pid));
     for (const row of group) if (!pids.has(row.ppid)) roots.add(row);
   }
-  const pending = [...roots];
+  const pending = [...roots].map((row) => ({
+    row,
+    started: row.started,
+    needsTerminalCheck: false,
+  }));
   while (pending.length) {
-    const row = pending.pop()!;
+    const { row, started, needsTerminalCheck } = pending.pop()!;
     if (row.zombie || row.pgid !== job.pgid || members.has(row.pid)) continue;
     const script = runsScript(row);
     const client = row.name === 'claude' || row.name === 'codex' ? row.name : undefined;
     if (!client || script) {
-      pending.push(...(children.get(row.pid) ?? []));
+      for (const child of children.get(row.pid) ?? []) {
+        if (
+          process.platform === 'win32' &&
+          started &&
+          child.started &&
+          BigInt(child.started) < BigInt(started)
+        )
+          continue;
+        pending.push({
+          row: child,
+          started: child.started ?? started,
+          needsTerminalCheck:
+            needsTerminalCheck ||
+            (process.platform === 'win32' && !row.started && isHelper(row.name)),
+        });
+      }
       children.delete(row.pid);
     }
     if (!roots.has(row)) {
@@ -436,6 +496,7 @@ function foregroundJob(rows: ProcessRow[], job: ProcessRow): ForegroundJob {
       if (!client && input === 'disconnected') continue;
       if (client && input && input !== 'terminal' && isHeadlessClient(row.pid, client)) continue;
     }
+    if (needsTerminalCheck) throughUnreadableHelper?.add(row.pid);
     members.set(
       row.pid,
       script && row.started && process.platform !== 'win32'
@@ -538,6 +599,7 @@ export interface SendOptions {
   canSubmit?: () => boolean;
   /** Stages private Gemini replies at enqueue and other requests just before submission. */
   beforeSubmit?: () => void;
+  /** Rolls back staging when the inbox refuses a send or the terminal withholds Enter. */
   onInboxRejected?: () => void;
   /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */
   onSubmitted?: () => void;
@@ -642,7 +704,11 @@ export class SessionService {
       clientChanged?: boolean;
       message?: { recipient?: ForegroundJob; changed?: boolean };
       checkedKeys?: boolean;
-      firstKeys?: { keys: string[]; initial?: Omit<JobCheck, 'blocked'>; changed: boolean };
+      firstKeys?: {
+        keys: string[];
+        initial?: Omit<JobCheck, 'blocked' | 'jobUnchanged'>;
+        changed: boolean;
+      };
     }
   >();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -1486,13 +1552,16 @@ export class SessionService {
       else if (this.host.isAlive(terminal.id)) identified = false;
     }
     if (!jobs.length) return identified;
-    const scan = () => this.readProcesses(true).catch(() => []);
+    using handles = new DisposableStack();
+    const { pin, pinned } = pinWindowsClients(handles);
+    const scan = () => this.readProcesses(true, pin).catch(() => []);
     const snapshot = await scan();
     let retry: ProcessRow[] | undefined;
     for (const { terminal, pid } of jobs) {
-      const rows = await this.terminalRows(terminal, pid, snapshot);
+      const rows = await this.terminalRows(terminal, pid, snapshot, pinned, true);
       const { blocked } = this.checkGeminiJob(terminal.sessionId, rows, pid);
       if (blocked !== null || !this.host.isAlive(terminal.id)) continue;
+      if (this.store.value(geminiKey(terminal.sessionId)) === 'active') continue;
       // The shell can start a job between listing PIDs and reading its foreground group.
       if (rows.some((row) => row.pid === pid && row.tpgid > 0)) {
         retry ??= await scan();
@@ -2922,17 +2991,20 @@ export class SessionService {
                     this.stopping ||
                     this.closing.has(session.id) ||
                     scanned?.blocked == null ||
+                    (scanned.shellControl && keys.length !== 1) ||
                     (launch.stateFile && readShellJob(launch.stateFile) !== 'agent') ||
                     pending.changed ||
                     (scanned.group !== undefined && scanned.group !== group) ||
                     (!scanned.blocked && this.geminiObservations.get(launch) !== observed) ||
                     !this.agentRunning(session.id) ||
                     this.host.foregroundGroup(terminalId, true) !== (scanned.group ?? group) ||
-                    this.observeForeground(terminalId).name !== foreground
+                    this.observeForeground(terminalId).name !== foreground ||
+                    scanned.jobUnchanged?.() === false
                   )
                     return;
                   launch.group ??= scanned.group ?? group;
                   this.writeOwnerInput(terminalId, key, this.store.getSession(session.id));
+                  if (scanned.shellControl) return;
                 }
                 launch.checkedKeys = true;
               })
@@ -3229,6 +3301,7 @@ export class SessionService {
         },
         () => !signal?.aborted && (canSubmit?.() ?? true),
         beforeSubmit,
+        onInboxRejected,
         onSubmitted,
         signal,
       );
@@ -3236,15 +3309,74 @@ export class SessionService {
     }
   }
 
-  private async terminalRows(terminal: TerminalRecord, pid: number, rows: ProcessRow[]) {
+  private async terminalRows(
+    terminal: TerminalRecord,
+    pid: number,
+    rows: ProcessRow[],
+    pinned: Set<number>,
+    forStop = false,
+  ) {
     const family = this.remainingPrograms.get(terminal.sessionId);
     if (!family?.job || this.host.pid(terminal.id) !== pid) return rows;
-    const interactive = this.host.interactivePid(terminal.id);
-    if (!interactive) return rows;
+    const identity = this.host.windowsShell(terminal.id);
+    const interactive = identity?.pid ?? pid;
     const job = family.job;
-    const linked = family.windowsTerminalRows(rows, pid, interactive);
+    const foreground = (list: ProcessRow[]) =>
+      foregroundMembers(list, shellChildren(list, interactive, identity?.started));
+    const scan = (list: ProcessRow[], retry?: { pinnedOutside: Set<number> }) => {
+      const outside = retry?.pinnedOutside ?? new Set<number>();
+      const shell =
+        identity &&
+        list.find((row) => row.pid === identity.pid && row.started === identity.started);
+      const replacedShell = identity && !shell;
+      const incomplete = new Map<number, ProcessRow>();
+      const live = new Map<number, ProcessRow>();
+      const local = list.filter((row) => {
+        if (!isAgyExecutableName(row.name ?? '')) return !replacedShell || row.pid !== interactive;
+        if (!row.started) return !outside.has(row.pid);
+        const member =
+          shell?.started && BigInt(row.started) < BigInt(shell.started)
+            ? false
+            : job.membership(row.pid, row.started);
+        if (member === false) {
+          outside.add(row.pid);
+          return false;
+        }
+        if (member === null) incomplete.set(row.pid, row);
+        else live.set(row.pid, row);
+        return true;
+      });
+      const failedRechecks = new Set<number>();
+      const linked = shell
+        ? family.windowsTerminalRows(local, pid, interactive, {
+            failedRechecks,
+            incomplete,
+            foreground,
+          })
+        : local;
+      // Processes first seen after Windows pinned the process IDs have no creation time.
+      const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
+      const marked: number[] = [];
+      for (const [id, client] of live) {
+        if (!retry && incomplete.has(id) && clients?.includes(id)) continue;
+        const same = family.sameWindowsTerminal(shell, client);
+        if (same && forStop && incomplete.has(id)) marked.push(id);
+        if (same !== false) continue;
+        outside.add(id);
+        incomplete.delete(id);
+      }
+      return {
+        linked: outside.size ? linked.filter((row) => !outside.has(row.pid)) : linked,
+        clients: clients?.filter((id) => !outside.has(id)) ?? null,
+        incomplete,
+        outside,
+        shell,
+        failedRechecks,
+        marked,
+      };
+    };
     // Git Bash can exit between the process snapshot and the creation time lookup.
-    const unresolved = (list: ProcessRow[]) => {
+    const unresolved = (list: ProcessRow[], outside: Set<number>) => {
       const shells = new Set(
         list
           .filter((row) => !row.started && /^(sh|bash)$/i.test(row.name ?? ''))
@@ -3252,47 +3384,174 @@ export class SessionService {
       );
       const parents = new Set<number>();
       for (const child of list) {
-        if (child.pid === pid || !shells.has(child.ppid) || !child.started) continue;
+        if (
+          child.pid === pid ||
+          outside.has(child.pid) ||
+          !shells.has(child.ppid) ||
+          !child.started
+        )
+          continue;
         if (job.includes(child.pid, child.started)) parents.add(child.ppid);
       }
       return parents;
     };
-    const wrappers = unresolved(rows);
-    if (!wrappers.size) return linked;
+    const { linked, clients, incomplete, outside, failedRechecks } = scan(rows);
+    const unresolvedShells = unresolved(rows, outside);
+    const wrappers = new Map(
+      rows
+        .filter((row) => unresolvedShells.has(row.pid) || failedRechecks.has(row.pid))
+        .map((row) => [row.pid, row]),
+    );
+    const replay = !forStop && !!this.launches.get(terminal.id)?.firstKeys;
     // A fresh list can lose evidence of Gemini or reveal another recipient.
-    if (antigravityProcesses(linked, pid)?.length) return linked;
-    const snapshot = await this.readProcesses(true).catch(() => []);
-    const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
-    if (antigravityProcesses(fresh, pid)?.length) return fresh;
-    if (unresolved(snapshot).size || snapshot.some((row) => wrappers.has(row.pid))) return [];
+    if (clients && !incomplete.size && (!wrappers.size || (clients.length && !replay)))
+      return linked;
+    const pinnedOutside = new Set<number>();
+    const snapshot = await this.readProcesses(true, (row) => {
+      if (isAgyExecutableName(row.name) && job.membership(row.pid, undefined) === false)
+        pinnedOutside.add(row.pid);
+    }).catch(() => []);
+    const retry = scan(snapshot, { pinnedOutside });
+    const fresh = retry.linked;
+    if (!retry.clients) return [];
+    const byPid = new Map(snapshot.map((row) => [row.pid, row]));
+    const sameClient = (before: ProcessRow, after: ProcessRow, verifiedParent = false) =>
+      before.name === after.name &&
+      before.ppid === after.ppid &&
+      (before.started
+        ? before.started === after.started
+        : pinned.has(before.pid) || verifiedParent);
+    const isGemini = (row: ProcessRow) => isAgyExecutableName(row.name ?? '');
+    if (forStop && clients && !fresh.some(isGemini)) {
+      const ruledOut = linked.filter(isGemini).every((before) => {
+        const current = byPid.get(before.pid);
+        return (
+          incomplete.has(before.pid) &&
+          retry.outside.has(before.pid) &&
+          current &&
+          sameClient(before, current)
+        );
+      });
+      if (ruledOut) return fresh;
+    }
+    const sameForeground = (ids: number[]) => {
+      if (wrappers.size || retry.failedRechecks.size || unresolved(snapshot, retry.outside).size)
+        return false;
+      const before = foreground(linked);
+      const after = foreground(fresh);
+      if (before.size !== after.size) return false;
+      // A replacement parent would be younger than the surviving Gemini client.
+      const parents = new Set(fresh.filter((row) => ids.includes(row.pid)).map((row) => row.ppid));
+      for (const [id, row] of before) {
+        const current = after.get(id);
+        if (!current || !sameClient(row, current, parents.has(id))) return false;
+      }
+      return true;
+    };
+    const recipientsChanged =
+      !forStop &&
+      retry.clients.length > 0 &&
+      (clients?.length !== retry.clients.length ||
+        retry.clients.some(
+          (id) =>
+            !clients.includes(id) ||
+            !sameClient(
+              rows.find((row) => row.pid === id)!,
+              byPid.get(id)!,
+            ),
+        ) ||
+        (replay && !sameForeground(retry.clients)));
+    if (retry.incomplete.size || recipientsChanged) {
+      const confirmed = retry.clients.filter((id) => !retry.incomplete.has(id));
+      confirmed.push(...retry.marked);
+      if (confirmed.length) this.recordGeminiClients(terminal.sessionId, fresh, confirmed);
+      return [];
+    }
+    if (retry.clients.length) return fresh;
+    if (retry.failedRechecks.size || unresolved(snapshot, retry.outside).size) return [];
+    const attachedPids = new Set(
+      fresh.filter((row) => row.ppid === interactive).map((row) => row.pid),
+    );
+    const absentWrappers = new Map(wrappers);
+    for (const wrapper of wrappers.values()) {
+      const current = byPid.get(wrapper.pid);
+      if (!current) continue;
+      if (!wrapper.started || !current.started || current.started === wrapper.started) return [];
+      if (!attachedPids.has(current.pid)) {
+        const member = job.membership(current.pid, current.started);
+        if (
+          member === null ||
+          (member && family.sameWindowsTerminal(retry.shell, current) !== false)
+        )
+          return [];
+      }
+      absentWrappers.delete(wrapper.pid);
+    }
+    if (clients?.some((id) => !incomplete.has(id))) return [];
+    for (const [id, before] of incomplete) {
+      const client = byPid.get(id);
+      if (!client || !sameClient(before, client)) return [];
+      if (retry.outside.has(id)) continue;
+      if (!isAgyExecutableName(client.name ?? '') && attachedPids.has(id)) {
+        incomplete.delete(id);
+        continue;
+      }
+      if (client.started && job.membership(id, client.started) === false) continue;
+      if (family.sameWindowsTerminal(retry.shell, client) !== false) return [];
+    }
     // A surviving helper must not inherit a message from a client that exited.
     const roots = new Set<number>();
-    for (const row of [...linked, ...fresh]) {
-      if (wrappers.has(row.pid)) continue;
-      if (row.ppid === interactive || wrappers.has(row.ppid)) roots.add(row.pid);
+    for (const [list, parents] of [
+      [linked, wrappers],
+      [fresh, absentWrappers],
+    ] as const) {
+      for (const row of list) {
+        if (parents.has(row.pid)) continue;
+        const wrapper = parents.get(row.ppid);
+        if (wrapper?.started && row.started && BigInt(row.started) < BigInt(wrapper.started))
+          continue;
+        if (wrapper && failedRechecks.has(row.ppid) && !attachedPids.has(row.pid)) return [];
+        if (row.ppid === interactive || wrapper) roots.add(row.pid);
+      }
     }
-    const recipients = (list: ProcessRow[]) =>
-      new Map(
-        list
-          .filter((row) => roots.has(row.pid))
-          .flatMap((row) => [...foregroundJob(list, row).members]),
+    const recipients = (list: ProcessRow[], raw = false) => {
+      const local = incomplete.size ? list.filter((row) => !incomplete.has(row.pid)) : list;
+      return foregroundMembers(
+        local,
+        local.filter((row) => roots.has(row.pid) && (raw || row.ppid === interactive)),
       );
-    const before = recipients(rows);
+    };
+    const attached = recipients(linked);
+    if (attached.size && !isDeepStrictEqual(attached, recipients(fresh))) return [];
+    const before = recipients(rows, true);
     if ([...before.values()].some((row) => !row.started)) return [];
-    return isDeepStrictEqual(before, recipients(snapshot)) ? fresh : [];
+    return isDeepStrictEqual(before, recipients(snapshot, true)) ? fresh : [];
   }
 
   private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number): JobCheck {
     const processes = antigravityProcesses(rows, shell);
     if (!processes) return { blocked: null };
     if (!processes.length) return { blocked: false };
-    this.noteGeminiJob(sessionId);
-    if (processes.some((pid) => !isGeminiCheck(pid)))
-      this.store.setValue(geminiKey(sessionId), 'active');
-    const clients = new Map(
-      processes.map((pid) => [pid, rows.find((row) => row.pid === pid)?.started]),
-    );
+    const clients = this.recordGeminiClients(sessionId, rows, processes);
+    if (clients.size !== processes.length) return { blocked: null };
     return { blocked: true, clients };
+  }
+
+  private recordGeminiClients(sessionId: string, rows: ProcessRow[], processes: number[]) {
+    const job = this.remainingPrograms.get(sessionId)?.job;
+    const clients = new Map<number, string | undefined>();
+    const probes = new Set(processes.filter(isGeminiCheck));
+    let active = false;
+    for (const pid of processes) {
+      const started = rows.find((row) => row.pid === pid)?.started;
+      // A client or version probe can exit while Windows reads any of the command lines.
+      if (job && (!started || !job.includes(pid, started))) continue;
+      clients.set(pid, started);
+      if (!probes.has(pid)) active = true;
+    }
+    if (clients.size) this.noteGeminiJob(sessionId);
+    if (active) this.store.setValue(geminiKey(sessionId), 'active');
+    return clients;
   }
 
   private noteGeminiJob(sessionId: string) {
@@ -3311,15 +3570,26 @@ export class SessionService {
     const jobs = ids.flatMap((id) => {
       const terminal = this.store.getTerminal(id);
       const pid = this.host.pid(id);
-      return terminal && pid && !this.closing.has(terminal.sessionId) ? [{ terminal, pid }] : [];
+      if (!terminal || !pid || this.closing.has(terminal.sessionId)) return [];
+      const windows = this.remainingPrograms.get(terminal.sessionId)?.windowsInputScan(pid);
+      return [{ terminal, pid, windows }];
     });
     const result = new Map<string, JobCheck>();
     if (!jobs.length) return result;
     const scan = this.trackStop(async () => {
-      const snapshot = await this.readProcesses(true);
-      for (const { terminal, pid } of jobs) {
-        const rows = await this.terminalRows(terminal, pid, snapshot);
+      using handles = new DisposableStack();
+      const { pin, pinned } = pinWindowsClients(handles);
+      const recordJobs = new Map<string, () => void>();
+      const snapshot = await this.readProcesses(true, pin);
+      for (const { terminal, pid, windows } of jobs) {
+        const rows = await this.terminalRows(
+          terminal,
+          pid,
+          windows?.filter(snapshot) ?? snapshot,
+          pinned,
+        );
         const check = this.checkGeminiJob(terminal.sessionId, rows, pid);
+        if (windows) check.jobUnchanged = windows.unchanged;
         result.set(terminal.id, check);
         const launch = this.launches.get(terminal.id);
         if (check.blocked === null || !launch) continue;
@@ -3330,16 +3600,42 @@ export class SessionService {
           continue;
         }
         if (!launch.stateFile) check.group = shell.tpgid;
-        if (check.blocked) continue;
+        const family = launch.stateFile
+          ? this.remainingPrograms.get(terminal.sessionId)
+          : undefined;
+        const sessionJob = family?.job;
+        // Git Bash keeps one marker across all the commands on a line.
+        const interactive = launch.stateFile ? this.host.interactivePid(terminal.id) : null;
+        const bash = interactive ? rows.find((row) => row.pid === interactive) : undefined;
+        const liveBash = () => {
+          if (!sessionJob) return true;
+          const original = this.host.windowsShell(terminal.id);
+          return (
+            !!bash?.started &&
+            bash.pid === original?.pid &&
+            bash.started === original.started &&
+            sessionJob.includes(bash.pid, bash.started)
+          );
+        };
+        if (check.blocked && !(sessionJob && launch.firstKeys)) {
+          if (!liveBash()) check.blocked = null;
+          continue;
+        }
         let job: ProcessRow | undefined;
+        const throughUnreadableHelper = sessionJob && new Set<number>();
         if (launch.stateFile) {
-          // Git Bash keeps one marker across all the commands on a line.
-          const interactive = this.host.interactivePid(terminal.id);
-          const children = rows.filter((row) => row.ppid === interactive && !row.zombie);
-          if (launch.firstKeys && interactive && children.length !== 1)
-            check.recipients = new Map(
-              children.flatMap((child) => [...foregroundJob(rows, child).members]),
-            );
+          const children = shellChildren(rows, interactive, sessionJob && bash?.started);
+          const keys = launch.firstKeys?.keys;
+          // A Bash builtin such as read takes a manual control key in the shell itself.
+          if (
+            !children.length &&
+            !launch.job &&
+            keys?.length === 1 &&
+            ['\r', '\n', KITTY_ENTER, '\x03', '\x04'].includes(keys[0]!)
+          )
+            check.shellControl = bash;
+          if (launch.firstKeys && interactive && children.length > 1)
+            check.recipients = foregroundMembers(rows, children, throughUnreadableHelper);
           if (children.length === 1 && readShellJob(launch.stateFile) === 'agent')
             job = children[0];
         } else {
@@ -3351,24 +3647,45 @@ export class SessionService {
                 .map((row) => [row.pid, row]),
             );
         }
-        if (!job) {
-          if (forPrompt || launch.message || (launch.firstKeys && !check.recipients))
+        const current = job && foregroundJob(rows, job, throughUnreadableHelper);
+        const members = current?.members ?? check.recipients;
+        const liveRecipients = () => {
+          if (!members) return liveBash();
+          if (!sessionJob)
+            return [...members.values()].every((row: Recipient) => row.invocation !== null);
+          for (const row of members.values()) {
+            if (
+              throughUnreadableHelper?.has(row.pid) &&
+              family?.sameWindowsTerminal(bash, row) !== true
+            )
+              return false;
+          }
+          for (const row of members.values()) {
+            if (!row.started || !sessionJob.includes(row.pid, row.started)) return false;
+          }
+          return liveBash();
+        };
+        if (!liveRecipients()) {
+          check.blocked = null;
+          continue;
+        }
+        if (check.clients) {
+          if (!members?.size || [...check.clients.keys()].some((id) => !members.has(id)))
+            check.blocked = null;
+          else check.recipients = members;
+          continue;
+        }
+        if (!job || !current) {
+          if (
+            forPrompt ||
+            launch.message ||
+            (launch.firstKeys && !check.recipients && !check.shellControl)
+          )
             check.blocked = null;
           continue;
         }
         const agent = this.get(terminal.sessionId).agent;
         const agents = [agent, 'claude', 'codex'];
-        const current = foregroundJob(rows, job);
-        if (Array.from(current.members.values()).some((row) => row.invocation === null)) {
-          check.blocked = null;
-          continue;
-        }
-        const message = launch.message;
-        if (message) {
-          if (message.recipient && replacedClient(message.recipient, current))
-            message.changed = true;
-          message.recipient = current;
-        }
         const names = Array.from(current.members.values(), (row) => row.name);
         const setup =
           (!launch.job &&
@@ -3384,24 +3701,38 @@ export class SessionService {
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex'))) &&
           mayRunMcpLauncher(job.pid, terminal.id);
-        if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
         const loneShell = names.length === 1 && shellProgram.test(job.name ?? '');
         const other = otherProfileCommand(launch.command, names, agent, current);
-        if (launch.firstKeys) check.recipients = current.members;
-        if (loneShell || setup || starting || (other ?? forPrompt)) {
-          check.blocked = true;
+        if (sessionJob && !liveRecipients()) {
+          check.blocked = null;
           continue;
         }
-        if (!launch.stateFile) launch.group ??= shell.tpgid;
-        if (!launch.clientChanged) launch.job = current;
-        else if (forPrompt) check.blocked = true;
+        if (sessionJob || launch.firstKeys) check.recipients = current.members;
+        if (loneShell || setup || starting || (other ?? forPrompt)) check.blocked = true;
+        const message = launch.message;
+        recordJobs.set(terminal.id, () => {
+          if (message) {
+            if (message.recipient && replacedClient(message.recipient, current))
+              message.changed = true;
+            message.recipient = current;
+          }
+          if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
+          if (check.blocked) return;
+          if (!launch.stateFile) launch.group ??= shell.tpgid;
+          if (!launch.clientChanged) launch.job = current;
+          else if (forPrompt) check.blocked = true;
+        });
       }
       for (const [id, check] of result) {
+        const { blocked, jobUnchanged, ...identity } = check;
+        if (blocked !== null) {
+          if (jobUnchanged?.() === false) check.blocked = null;
+          else recordJobs.get(id)?.();
+        }
         const pending = this.launches.get(id)?.firstKeys;
         if (!pending) continue;
-        const { blocked, ...identity } = check;
         pending.initial ??= identity;
-        if (blocked === null || !isDeepStrictEqual(pending.initial, identity))
+        if (check.blocked === null || !isDeepStrictEqual(pending.initial, identity))
           pending.changed = true;
       }
       return result;
@@ -3448,6 +3779,7 @@ export class SessionService {
     ready?: () => boolean,
     canSubmit?: () => boolean,
     beforeSubmit?: () => void,
+    onRejected?: () => void,
     onSubmitted?: () => void,
     signal?: AbortSignal,
   ): Promise<boolean> | null {
@@ -3461,6 +3793,7 @@ export class SessionService {
     const observed = launch && this.geminiObservations.get(launch);
     const message = ready && { name: this.observeForeground(id).name, changed: false };
     let scannedGroup: number | undefined;
+    let jobUnchanged: JobCheck['jobUnchanged'];
     const changed = () => {
       if (this.launches.get(id) !== launch) return true;
       if (native) return !this.gemini.has(id);
@@ -3470,6 +3803,7 @@ export class SessionService {
       if (scannedGroup !== undefined && this.host.foregroundGroup(id, true) !== scannedGroup)
         return true;
       if (launch && this.geminiObservations.get(launch) !== observed) return true;
+      if (jobUnchanged?.() === false) return true;
       if (message) return message.changed;
       return launch?.clientChanged || this.store.value(geminiKey(sessionId)) === 'active';
     };
@@ -3478,6 +3812,7 @@ export class SessionService {
     if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = !native && this.launches.has(id);
+    let recipients: JobCheck['recipients'];
     const checkRecipient = async () => {
       await this.waitForGeminiScans(sessionId);
       if (!(await this.stillRuns(sessionId, id)) || this.stopping || this.closing.has(sessionId))
@@ -3485,7 +3820,10 @@ export class SessionService {
       const jobs = await this.scanGeminiJobs([id], !!prompt);
       const job = jobs.get(id);
       if (job?.blocked !== false) return false;
+      if (recipients && !isDeepStrictEqual(recipients, job.recipients)) return false;
+      recipients ??= job.recipients;
       scannedGroup = job.group;
+      jobUnchanged = job.jobUnchanged;
       return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
     };
     const canWrite = checkJob ? checkRecipient : () => this.stillRuns(sessionId, id);
@@ -3520,6 +3858,7 @@ export class SessionService {
         const submitNow = !canSubmit || canSubmit();
         if (submitNow) beforeSubmit?.();
         if (message && changed()) {
+          if (submitNow && beforeSubmit) onRejected?.();
           if (this.launches.has(id)) this.drafts.typed(id, input);
           return false;
         }

@@ -37,6 +37,27 @@ describe('antigravityProcesses', () => {
     expect(antigravityProcesses([shell, wrapper, agy], 10, 'win32')).toEqual([21]);
     expect(antigravityProcesses([shell, { ...wrapper, ppid: 21 }, agy], 10, 'win32')).toEqual([]);
   });
+
+  it('ignores a Windows launcher that predates the shell even when agy started later', () => {
+    const shell = { ...row(10, 1, 0), started: '134000000000000001' };
+    const wrapper = { ...row(20, 10, 0), started: '134000000000000000' };
+    const agy = { ...row(21, 20, 0), name: 'agy', started: '134000000000000002' };
+    expect(antigravityProcesses([shell, wrapper, agy], 10, 'win32')).toEqual([]);
+  });
+
+  it('keeps a Windows agy that started at the same time as the shell', () => {
+    const shell = { ...row(10, 1, 0), started: '10' };
+    const agy = { ...row(21, 10, 0), name: 'agy', started: '10' };
+    expect(antigravityProcesses([shell, agy], 10, 'win32')).toEqual([21]);
+  });
+
+  it('rejects a Windows agy older than a known ancestor across unreadable launchers', () => {
+    const shell = { ...row(10, 1, 0), started: '10' };
+    const client = { ...row(11, 10, 0), started: '134000000000000002' };
+    const agy = { ...row(21, 20, 0), name: 'agy', started: '134000000000000001' };
+    const rows = [shell, client, row(19, 11, 0), row(20, 19, 0), agy];
+    expect(antigravityProcesses(rows, 10, 'win32')).toEqual([]);
+  });
 });
 
 describe('runsBackgroundCommands', () => {
@@ -111,12 +132,12 @@ describe('readProcesses', () => {
 
   it('distinguishes Windows clients with a reused process id before typing', async () => {
     const platform = process.platform;
-    const list = vi.spyOn(windows, 'windowsProcesses');
-    const start = vi.spyOn(windows, 'windowsProcessStart');
+    const list = vi.spyOn(windows, 'windowsProcessesWithStartTimes');
     try {
       Object.defineProperty(process, 'platform', { value: 'win32' });
-      list.mockReturnValue([{ pid: 22, ppid: 20, name: 'agy' }]);
-      start.mockReturnValueOnce('100').mockReturnValueOnce('200');
+      const agy = { pid: 22, ppid: 20, name: 'agy' };
+      list.mockReturnValueOnce([{ ...agy, started: '100' }]);
+      list.mockReturnValueOnce([{ ...agy, started: '200' }]);
       const before = await readProcesses(true);
       const after = await readProcesses(true);
       expect(before[0]?.started).toBe('100');
@@ -124,7 +145,48 @@ describe('readProcesses', () => {
     } finally {
       Object.defineProperty(process, 'platform', { value: platform });
       list.mockRestore();
+    }
+  });
+
+  it('keeps a Windows agy when the launcher ID changes hands after the snapshot', async () => {
+    const platform = process.platform;
+    const processes = [
+      { pid: 10, ppid: 1, name: 'bash', started: '10' },
+      { pid: 20, ppid: 10, name: 'sh', started: '20' },
+      { pid: 21, ppid: 20, name: 'agy', started: '21' },
+    ];
+    const list = vi.spyOn(windows, 'windowsProcessesWithStartTimes').mockReturnValue(processes);
+    const start = vi
+      .spyOn(windows, 'windowsProcessStart')
+      .mockImplementation((pid) => (pid === 20 ? '30' : String(pid)));
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      expect(antigravityProcesses(await readProcesses(true), 10)).toEqual([21]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      list.mockRestore();
       start.mockRestore();
+    }
+  });
+
+  it('allows a membership check during a Windows snapshot for an unreadable start time', async () => {
+    const platform = process.platform;
+    const client = { pid: 21, ppid: 20, name: 'agy', started: undefined };
+    const list = vi
+      .spyOn(windows, 'windowsProcessesWithStartTimes')
+      .mockImplementation((pinned) => {
+        pinned?.(client);
+        return [client];
+      });
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const checked: number[] = [];
+      const rows = await readProcesses(true, (row) => checked.push(row.pid));
+      expect(checked).toEqual([21]);
+      expect(rows).toEqual([{ ...client, pgid: 0, tpgid: 0 }]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      list.mockRestore();
     }
   });
 
