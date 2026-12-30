@@ -673,6 +673,18 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['wrapper lost before lookup with older Codex', ['Feedback', '\r']],
     ['Gemini replay loses membership on second snapshot', []],
     ['Gemini replay of Enter loses membership on second snapshot', []],
+    ['Gemini replay on retry with a new PID', []],
+    ['Gemini replay of Enter on retry with a reused PID', []],
+    ['Gemini replay on retry with an extra client', []],
+    ['Gemini replay on retry with only one survivor', []],
+    ['Gemini replay on retry without a pinned identity', []],
+    ['Gemini replay on retry with a pinned identity', ['Feedback\r']],
+    ['Gemini replay on retry with the same client', ['Feedback\r']],
+    ['Gemini replacement on retry during Stop', []],
+    ['Codex exits during profile check', []],
+    ['Codex exits during profile check after paste', ['Feedback']],
+    ['Bash exits during profile check', []],
+    ['buffered paste when Codex exits during profile check', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -695,13 +707,21 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const platform = process.platform;
       const held = new Set<number>();
       let exited = false;
+      let liveBashStart = '11';
       const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
         if (pid === 21) {
           if (
+            scenario.startsWith('buffered paste when Codex exits') &&
+            readProcesses.mock.calls.length === 1
+          )
+            return 'codex --version';
+          if (
             scenario.startsWith('probe exits') ||
+            scenario.includes('Codex exits during profile check') ||
             (scenario === 'Gemini replay after client exit' && readProcesses.mock.calls.length > 1)
           )
             exited = true;
+          if (scenario === 'Bash exits during profile check') liveBashStart = '30';
           if (scenario.includes('with probe')) return 'agy --version';
         }
         return null;
@@ -818,7 +838,6 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             (pid !== node.pid || !differentJob)
           );
         };
-        let liveBashStart = '11';
         sessionService['family']('A').job = {
           add: () => false,
           membership,
@@ -844,6 +863,30 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         let initial = true;
         let heldDuringRetry = false;
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario.includes('during profile check')) {
+            const wrapper = { ...node, ppid: 11 };
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return [...shells, wrapper];
+            return [...shells, wrapper, row(21, 20, 'codex')];
+          }
+          if (scenario.startsWith('Gemini') && scenario.includes('on retry')) {
+            const wrapper = { ...node, ppid: 11, started: initial ? undefined : '20' };
+            const client = row(!initial && scenario.endsWith('new PID') ? 22 : 21, 20, 'agy');
+            if (!initial && (scenario.endsWith('reused PID') || scenario.endsWith('during Stop')))
+              client.started = '31';
+            const extra =
+              (initial && scenario.endsWith('only one survivor')) ||
+              (!initial && scenario.endsWith('an extra client'));
+            const missing = initial && scenario.endsWith('pinned identity');
+            if (missing && scenario.endsWith('with a pinned identity')) pinned?.(client);
+            initial = false;
+            return [
+              ...shells,
+              wrapper,
+              missing ? { ...client, started: undefined } : client,
+              ...(extra ? [row(23, 20, 'agy')] : []),
+            ];
+          }
           if (
             scenario.startsWith('Gemini replay') ||
             scenario.startsWith('unverified probe') ||
@@ -1161,12 +1204,16 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           sessionService.ownerTypes('term-A', scenario.includes('of Enter') ? '\r' : 'Feedback\r');
           await sessionService['waitForGeminiScans']('A');
           expect(host.written.map(([, data]) => data)).toEqual(keys);
-          if (scenario.endsWith('loses membership on second snapshot'))
+          if (
+            scenario.endsWith('loses membership on second snapshot') ||
+            scenario.includes('on retry')
+          )
             expect(readProcesses.mock.calls.length).toBeGreaterThan(2);
           return;
         }
         if (scenario.endsWith('during Stop')) {
           const confirmed =
+            scenario === 'Gemini replacement on retry during Stop' ||
             scenario === 'mixed Gemini clients during Stop' ||
             scenario === 'unreadable non-shell parent during Stop';
           expect(await sessionService['detectWrappedGemini'](['A'])).toBe(
@@ -1189,6 +1236,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           sessionService.ownerTypes('term-A', 'Feedback\r');
           await sessionService['waitForGeminiScans']('A');
           expect(host.written).toEqual([]);
+          if (scenario.includes('during profile check')) expect(exited).toBe(true);
           return;
         }
         const delivered =
@@ -1199,6 +1247,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
               });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
+        if (scenario.includes('during profile check')) expect(command).toHaveBeenCalledWith(21);
         if (scenario.startsWith('wrapper lost before lookup')) {
           const independent =
             scenario.endsWith('with foreign Codex') ||

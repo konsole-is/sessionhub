@@ -3366,7 +3366,24 @@ export class SessionService {
     const retry = scan(snapshot, pinnedOutside);
     const fresh = retry.linked;
     if (!retry.clients) return [];
-    if (retry.incomplete.size) {
+    const byPid = new Map(snapshot.map((row) => [row.pid, row]));
+    const sameClient = (before: ProcessRow, after: ProcessRow) =>
+      before.name === after.name &&
+      before.ppid === after.ppid &&
+      (before.started ? before.started === after.started : pinned.has(before.pid));
+    const recipientsChanged =
+      !forStop &&
+      retry.clients.length > 0 &&
+      (clients?.length !== retry.clients.length ||
+        retry.clients.some(
+          (id) =>
+            !clients.includes(id) ||
+            !sameClient(
+              rows.find((row) => row.pid === id)!,
+              byPid.get(id)!,
+            ),
+        ));
+    if (retry.incomplete.size || recipientsChanged) {
       const confirmed = retry.clients.filter((id) => !retry.incomplete.has(id));
       confirmed.push(...retry.marked);
       if (confirmed.length) this.recordGeminiClients(terminal.sessionId, fresh, confirmed);
@@ -3381,15 +3398,11 @@ export class SessionService {
       return [];
     if (clients?.some((id) => !incomplete.has(id))) return [];
     if (incomplete.size) {
-      const byPid = new Map(snapshot.map((row) => [row.pid, row]));
       for (const [id, before] of incomplete) {
         const client = byPid.get(id);
         if (
           !client ||
-          (!before.started && !pinned.has(id)) ||
-          before.name !== client.name ||
-          before.ppid !== client.ppid ||
-          (before.started && before.started !== client.started) ||
+          !sameClient(before, client) ||
           (!retry.outside.has(id) && family.sameWindowsTerminal(retry.shell, client) !== false)
         )
           return [];
@@ -3544,14 +3557,16 @@ export class SessionService {
         }
         const current = job && foregroundJob(rows, job, throughUnreadableHelper);
         const members = current?.members ?? check.recipients;
-        const unverified = (row: Recipient) => {
-          if (!sessionJob) return row.invocation === null;
-          if (!row.started) return true;
+        const verified = (row: Recipient) => {
+          if (!sessionJob) return row.invocation !== null;
+          if (!row.started) return false;
           if (throughUnreadableHelper?.has(row.pid))
-            return family?.sameWindowsTerminal(bash, row) !== true;
-          return !sessionJob.includes(row.pid, row.started);
+            return family?.sameWindowsTerminal(bash, row) === true;
+          return sessionJob.includes(row.pid, row.started);
         };
-        if ((members && [...members.values()].some(unverified)) || !liveBash()) {
+        const liveRecipients = () =>
+          (!members || [...members.values()].every(verified)) && liveBash();
+        if (!liveRecipients()) {
           check.blocked = null;
           continue;
         }
@@ -3566,12 +3581,6 @@ export class SessionService {
         }
         const agent = this.get(terminal.sessionId).agent;
         const agents = [agent, 'claude', 'codex'];
-        const message = launch.message;
-        if (message) {
-          if (message.recipient && replacedClient(message.recipient, current))
-            message.changed = true;
-          message.recipient = current;
-        }
         const names = Array.from(current.members.values(), (row) => row.name);
         const setup =
           (!launch.job &&
@@ -3587,9 +3596,19 @@ export class SessionService {
           ((claudeCommand(launch.command, launch.shell).matches && !names.includes('claude')) ||
             (codexCommand(launch.command, launch.shell).matches && !names.includes('codex'))) &&
           mayRunMcpLauncher(job.pid, terminal.id);
-        if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
         const loneShell = names.length === 1 && shellProgram.test(job.name ?? '');
         const other = otherProfileCommand(launch.command, names, agent, current);
+        if (sessionJob && !liveRecipients()) {
+          check.blocked = null;
+          continue;
+        }
+        const message = launch.message;
+        if (message) {
+          if (message.recipient && replacedClient(message.recipient, current))
+            message.changed = true;
+          message.recipient = current;
+        }
+        if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
         if (launch.firstKeys) check.recipients = current.members;
         if (loneShell || setup || starting || (other ?? forPrompt)) {
           check.blocked = true;
