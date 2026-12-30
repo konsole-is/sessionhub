@@ -437,12 +437,12 @@ export interface CreatedWorktree {
   untrustedCode?: boolean;
 }
 
-/** What `worktrees.remove` did besides removing the folder and its local branch. */
+/** What `worktrees.remove` did besides removing the folder. */
 export interface WorktreeRemoval {
   /** The sessions whose folder was in the worktree, which now work in the main checkout. */
   movedSessions: Array<{ id: string; title: string }>;
   remoteDeleted: boolean;
-  /** Why the remote branch stayed, when sessionhub tried to delete it and could not. */
+  /** Why sessionhub kept a local or remote branch it tried to delete. */
   message: string | null;
 }
 

@@ -1,23 +1,27 @@
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { CreatedWorktree } from '@sessionhub/protocol';
 import { tryGit, withoutRepoFilters } from '../git/git.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 import { isWithin, realPathOrSame } from '../fs/folders.ts';
+import { readRegularFile } from '../fs/regular-file.ts';
 
 /**
  * Removes the worktree and branch only at the base commit on the original branch, with
  * no upstream, local edits, checked-out submodules or other sessions using it.
  * Cancelled launches keep the checkout for explicit cleanup.
- * Never forces removal. 'kept' retains the checkout. It returns 'branch-kept'
- * when git removed the folder but not the branch, and 'holds-worktree', with nothing
- * changed, when the folder contains another checkout.
+ * The caller can veto removal after the Git checks if a session resumed work.
+ * Never forces removal. 'kept' retains the checkout, as does 'holds-worktree' for
+ * nested checkouts. 'branch-kept' means Git removed only the folder.
  */
 export async function removeUnusedWorktree(
   created: CreatedWorktree,
   inUseByOtherSession: boolean,
   cancelled = false,
+  mayRemove?: () => boolean,
+  refresh?: () => Promise<boolean>,
 ): Promise<'removed' | 'kept' | 'branch-kept' | 'holds-worktree'> {
   if (cancelled || inUseByOtherSession) return 'kept';
   // A filter program of the repository's configuration would run in the daemon when git
@@ -35,16 +39,21 @@ export async function removeUnusedWorktree(
   const nested = await holdsWorktree(created.path, env);
   if (nested === null) return 'kept';
   if (nested) return 'holds-worktree';
+  // Both the directory walk and the process scan can take time. Recheck Git after
+  // refreshing the holders, including nested repositories unknown to Git.
+  if (refresh) {
+    if (!(await refresh()) || !(await isUnused(created, env))) return 'kept';
+    const unchanged = await captureWorktreeDirectories(created.path, env);
+    if (!unchanged || !(await refresh()) || !unchanged()) return 'kept';
+  }
+  if (mayRemove && !mayRemove()) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
   return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))
     ? 'removed'
     : 'branch-kept';
 }
 
-/**
- * For ordinary archive only. Checks for other checkouts before asking Git to delete the
- * branch at `commit`. Returns whether Git deleted it.
- */
+/** Deletes the branch only at `commit` and after checking for other checkouts. */
 export async function deleteBranchAt(
   cwd: string,
   branch: string,
@@ -52,12 +61,68 @@ export async function deleteBranchAt(
   env?: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   // `update-ref -d` also deletes a branch that another worktree has checked out.
-  const worktrees = await worktreeList(cwd, env);
-  if (!worktrees || worktrees.some((tree) => tree.branch === `refs/heads/${branch}`)) return false;
   const ref = `refs/heads/${branch}`;
+  const worktrees = await worktreeList(cwd, env);
+  if (!worktrees?.length || worktrees.some((tree) => tree.branch === ref)) return false;
+  // A rebase or bisect reserves the original branch even if HEAD switches to another.
+  const common = await tryGit(
+    cwd,
+    ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+    env,
+  );
+  if (!common) return false;
+  const dirs = [common];
+  if (worktrees.length > 1) {
+    const root = join(common, 'worktrees');
+    const names = await readdir(root).catch(() => null);
+    if (!names) return false;
+    for (const name of names) dirs.push(join(root, name));
+  }
+  for (const dir of dirs) {
+    for (const name of [
+      'BISECT_START',
+      'rebase-merge/head-name',
+      'rebase-apply/head-name',
+      'rebase-merge/update-refs',
+    ]) {
+      const path = join(dir, name);
+      if (!existsSync(path)) continue;
+      const file = readRegularFile(path, 256 * 1024);
+      if (!file || file.truncated) return false;
+      const lines = file.bytes.toString('utf8').split(/\r?\n/);
+      if (lines.includes(ref) || (name === 'BISECT_START' && lines.includes(branch))) return false;
+    }
+  }
+  if (!isDeepStrictEqual(worktrees, await worktreeList(cwd, env))) return false;
   // `git branch -d` would compare with HEAD of the main checkout, which a base from a fresh
   // fetch is often ahead of. Deleting with the expected old value needs no such check.
   return (await tryGit(cwd, ['update-ref', '--no-deref', '-d', ref, commit])) !== null;
+}
+
+function directoryStamp(path: string) {
+  const info = lstatSync(path, { bigint: true });
+  if (!info.isDirectory()) throw new Error('Worktree directory was replaced');
+  return [info.dev, info.ino, info.nlink, info.size, info.mtimeNs, info.ctimeNs].join('/');
+}
+
+/**
+ * Returns null for a nested checkout or a failed scan. Call the returned check
+ * after the last process scan to catch new checkouts in existing subfolders.
+ */
+export async function captureWorktreeDirectories(path: string, env?: NodeJS.ProcessEnv) {
+  const directories = new Map<string, string>();
+  const nested = await holdsWorktree(path, env, (dir) => directories.set(dir, directoryStamp(dir)));
+  if (nested !== false) return null;
+  return () => {
+    try {
+      for (const [dir, stamp] of directories) {
+        if (directoryStamp(dir) !== stamp) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
 }
 
 /**
@@ -67,6 +132,7 @@ export async function deleteBranchAt(
 export async function holdsWorktree(
   path: string,
   env?: NodeJS.ProcessEnv,
+  visit?: (dir: string) => void,
 ): Promise<boolean | null> {
   const worktrees = await worktreeList(path, env);
   if (worktrees === null) return null;
@@ -80,6 +146,7 @@ export async function holdsWorktree(
   try {
     while (pending.length) {
       const dir = pending.pop()!;
+      visit?.(dir);
       for (const entry of await readdir(dir, { withFileTypes: true })) {
         if (entry.name.toLowerCase() === '.git') {
           if (dir !== root || !entry.isFile()) return true;

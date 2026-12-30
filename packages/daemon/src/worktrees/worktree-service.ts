@@ -1,8 +1,10 @@
-import { basename } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { Config, PullRequestStatus, Worktree, WorktreeRemoval } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { fillTemplate } from '../config.ts';
-import { git, repoRoot, uncommittedFiles } from '../git/git.ts';
+import { git, repoRoot, tryGit, uncommittedFilesOrFail } from '../git/git.ts';
 import {
   queryKey,
   type BranchQuery,
@@ -13,11 +15,14 @@ import { matchRemote } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
 import { spawnDetached } from '../sessions/child-process.ts';
+import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, SessionRecord, Store } from '../store/store.ts';
 import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
-import { isHeldOpen, processFolders, sessionUsesFolder } from './folders-in-use.ts';
+import { isHeldOpen, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
+import { captureWorktreeDirectories, deleteBranchAt, holdsWorktree } from './remove-unused.ts';
+import { captureCheckoutForRemoval } from './session-worktree.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface WorktreeServiceOptions {
@@ -29,7 +34,7 @@ export interface WorktreeServiceOptions {
   env: NodeJS.ProcessEnv;
   /** Fetches the state of the session's new pull request artifacts. */
   pollPullRequests: (sessionId: string) => void;
-  isGemini: (session: SessionRecord) => boolean;
+  sessions: Pick<SessionService, 'checkGeminiUse' | 'isWorktreeReserved' | 'holdForRemoval'>;
   /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
   /** Drops the done choice of the turn of a session whose done report a new pull request ended. */
@@ -51,6 +56,8 @@ interface Claimed {
 }
 
 const MINUTE = 60_000;
+const GEMINI_IN_USE = 'Sessionhub cannot confirm that Antigravity stopped using this folder.';
+const NESTED_CHECKOUT = 'Sessionhub cannot rule out another checkout inside this folder.';
 
 /**
  * The worktrees that a session and the sessions it started made or work in, with what
@@ -63,7 +70,7 @@ export class WorktreeService {
   private readonly hosts: HostRegistry | null;
   private readonly env: NodeJS.ProcessEnv;
   private readonly pollPullRequests: (sessionId: string) => void;
-  private readonly isGemini: WorktreeServiceOptions['isGemini'];
+  private readonly sessions: WorktreeServiceOptions['sessions'];
   private readonly processFolders: () => Promise<string[]>;
   private readonly dropDone: (sessionId: string) => void;
   /** When a code host was last asked for the pull requests of a branch, by host and queryKey. */
@@ -76,7 +83,7 @@ export class WorktreeService {
     this.hosts = options.hosts;
     this.env = options.env;
     this.pollPullRequests = options.pollPullRequests;
-    this.isGemini = options.isGemini;
+    this.sessions = options.sessions;
     this.processFolders = options.processFolders ?? processFolders;
     this.dropDone = options.dropDone ?? (() => {});
   }
@@ -84,8 +91,8 @@ export class WorktreeService {
   async list(session: SessionRecord): Promise<Worktree[]> {
     const claimed = await this.claimed(session);
     await this.detect(claimed);
-    const folders = await this.processFolders().catch(() => []);
-    return Promise.all(claimed.map((entry) => this.describe(entry, folders)));
+    const folders = await this.processFolders().catch(() => null);
+    return Promise.all(claimed.map((entry) => this.describe(entry, folders, true)));
   }
 
   /**
@@ -111,24 +118,71 @@ export class WorktreeService {
 
   async remove(session: SessionRecord, path: string): Promise<WorktreeRemoval> {
     const entry = await this.find(session, path);
-    const described = await this.describe(entry, await this.processFolders().catch(() => []));
+    using _cleanup = this.sessions.holdForRemoval(entry.worktree.path);
+    const checkout = captureCheckoutForRemoval(entry.worktree.path, entry.worktree.branch);
+    const tracked = this.trackedPullRequest(entry);
+    const described = await this.describe(entry, await this.processFolders().catch(() => null));
     if (described.state !== 'safe')
       throw new RpcError(`${described.name} is not safe to remove: ${described.reason}`, 'invalid');
     const { worktree, main } = entry;
     const pr = await this.matchedPullRequest(entry);
-    const reason = this.geminiUse(worktree.path);
+    await using gemini = await this.sessions.checkGeminiUse(worktree.path, main);
+    const folders = await this.processFolders();
+    if (gemini.connected) {
+      if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
+      if ((await holdsWorktree(worktree.path)) !== false)
+        throw new RpcError(NESTED_CHECKOUT, 'invalid');
+      folders.push(...(await this.processFolders()));
+      if (!(await gemini.connected())) throw new RpcError(GEMINI_IN_USE, 'invalid');
+    }
+    const unchanged = await captureWorktreeDirectories(worktree.path);
+    if (!unchanged) throw new RpcError(NESTED_CHECKOUT, 'invalid');
+    const unsaved = await this.unsavedWork(entry, pr);
+    if (unsaved)
+      throw new RpcError(`${described.name} is not safe to remove: ${unsaved}`, 'invalid');
+    const current = (await linkedWorktrees(main))?.worktrees.find(
+      (tree) => tree.path === worktree.path,
+    );
+    const reason = await this.checkFolderUse(worktree.path, gemini.connected);
     if (reason) throw new RpcError(`${described.name} is not safe to remove: ${reason}`, 'invalid');
-    if (isHeldOpen(worktree.path))
+    if (!unchanged()) throw new RpcError(NESTED_CHECKOUT, 'invalid');
+    if (gemini.inUse())
+      throw new RpcError(`${described.name} is not safe to remove: ${GEMINI_IN_USE}`, 'invalid');
+    if (
+      !checkout.unchanged() ||
+      !isDeepStrictEqual(worktree, current) ||
+      !isDeepStrictEqual(tracked, this.trackedPullRequest(entry))
+    )
+      throw new RpcError(
+        `${described.name} changed while checking whether it was safe to remove`,
+        'invalid',
+      );
+    if (folders.some((dir) => isWithin(worktree.path, dir)) || isHeldOpen(worktree.path))
       throw new RpcError(`${described.name} is not safe to remove: a program uses it`, 'invalid');
     await git(main, ['worktree', 'remove', worktree.path]);
-    if (worktree.branch) await git(main, ['branch', '-D', '--', worktree.branch]);
     const movedSessions = this.moveSessionsOut(worktree.path, basename(worktree.path), main);
     let removal: WorktreeRemoval = { movedSessions, remoteDeleted: false, message: null };
-    if (pr?.state === 'merged' && pr.headRefOid && worktree.branch)
-      removal = {
-        movedSessions,
-        ...(await this.deleteRemoteBranch(pr.url, worktree.branch, pr.headRefOid)),
-      };
+    if (
+      worktree.branch &&
+      (!worktree.head || !(await deleteBranchAt(main, worktree.branch, worktree.head)))
+    )
+      removal.message = `Git kept the local branch ${worktree.branch}.`;
+    else if (worktree.branch) {
+      // Unlike git branch -D, update-ref leaves the old upstream and push settings.
+      if (
+        (await tryGit(main, [
+          'for-each-ref',
+          '--format=%(refname)',
+          `refs/heads/${worktree.branch}`,
+        ])) === ''
+      )
+        await tryGit(main, ['config', '--local', '--remove-section', `branch.${worktree.branch}`]);
+      if (pr?.state === 'merged' && pr.headRefOid)
+        removal = {
+          movedSessions,
+          ...(await this.deleteRemoteBranch(pr.url, worktree.branch, pr.headRefOid)),
+        };
+    }
     worktreesChanged(this.notifier, this.store, entry.sessionId);
     changesChanged(this.notifier, this.store, entry.sessionId);
     return removal;
@@ -233,16 +287,23 @@ export class WorktreeService {
     changesChanged(this.notifier, this.store, sessionId);
   }
 
-  /** A detached client can leave tasks on a server that runs outside this folder. */
-  private geminiUse(path: string): string | null {
-    const held = this.store
-      .listSessions()
-      .some((session) => this.isGemini(session) && sessionUsesFolder(session, path));
-    return held ? 'Sessionhub cannot confirm that Antigravity stopped using this folder.' : null;
+  private async checkFolderUse(path: string, connected?: () => Promise<boolean>) {
+    if (connected && !(await connected())) return GEMINI_IN_USE;
+    const folders = await this.processFolders().catch(() => null);
+    if (!folders) return 'Sessionhub could not check which processes use this folder.';
+    if (folders.some((dir) => isWithin(path, dir))) return 'a program uses it';
+    if (this.sessions.isWorktreeReserved(path)) return 'Sessionhub is opening this folder.';
+    return null;
   }
 
-  private async describe(entry: Claimed, folders: string[]): Promise<Worktree> {
+  private async describe(
+    entry: Claimed,
+    folders: string[] | null,
+    listing = false,
+  ): Promise<Worktree> {
     const { worktree, main, sessionId } = entry;
+    const checkout = captureCheckoutForRemoval(worktree.path, worktree.branch);
+    const tracked = this.trackedPullRequest(entry);
     const review = this.reviewOf(entry);
     const pr = review ? null : await this.matchedPullRequest(entry);
     const base = {
@@ -257,6 +318,12 @@ export class WorktreeService {
       mainCheckout: main,
       rootOf: this.rootOf(worktree.path),
     };
+    if (!folders)
+      return {
+        ...base,
+        state: 'in_use',
+        reason: 'Sessionhub could not check which processes use this folder.',
+      };
     const user = folders.filter((folder) => isWithin(worktree.path, folder)).length;
     if (user > 0)
       return {
@@ -264,17 +331,59 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
-    const reason = this.geminiUse(worktree.path);
-    if (reason) return { ...base, state: 'in_use', reason };
+    if (this.sessions.isWorktreeReserved(worktree.path))
+      return { ...base, state: 'in_use', reason: 'Sessionhub is opening this folder.' };
+    await using gemini = await this.sessions.checkGeminiUse(worktree.path, main);
+    if ((gemini.connected && !(await gemini.connected())) || gemini.inUse())
+      return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
       return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
-    // A review session pushes no work, so only its uncommitted files count as unsaved.
-    const unsaved = review
-      ? await uncommittedWork(worktree.path)
-      : await this.unsavedWork(worktree, pr);
+    const candidate = review || pr?.state === 'merged' || pr?.state === 'closed';
+    let unchanged: (() => boolean) | null = null;
+    if (gemini.connected || (listing && candidate)) {
+      unchanged = await captureWorktreeDirectories(worktree.path);
+      if (!unchanged) return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
+    }
+    if (gemini.connected) {
+      if (listing) {
+        const reason = await this.checkFolderUse(worktree.path);
+        if (reason) return { ...base, state: 'in_use', reason };
+      }
+      if (!(await gemini.connected()) || gemini.inUse())
+        return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
+    }
+    const filesUnchanged = listing && candidate ? await captureTrackedFiles(worktree.path) : null;
+    const unsaved = await this.unsavedWork(entry, pr);
     if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
     if (worktree.locked)
       return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
+    if (unchanged) {
+      const current = (await linkedWorktrees(main))?.worktrees.find(
+        (tree) => tree.path === worktree.path,
+      );
+      if (listing) {
+        const reason = await this.checkFolderUse(worktree.path, gemini.connected);
+        if (reason) return { ...base, state: 'in_use', reason };
+      }
+      if (!unchanged()) return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
+      if (
+        !checkout.unchanged() ||
+        !isDeepStrictEqual(worktree, current) ||
+        !isDeepStrictEqual(tracked, this.trackedPullRequest(entry))
+      )
+        return {
+          ...base,
+          state: 'in_use',
+          reason: 'The worktree or its pull request changed during the check.',
+        };
+      if (filesUnchanged && !filesUnchanged())
+        return {
+          ...base,
+          state: 'unsaved',
+          reason: 'Tracked files or the Git index changed or could not be checked.',
+        };
+      if (gemini.inUse()) return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
+    }
     if (review) return { ...base, state: 'safe', reason: 'The review session is archived.' };
     if (!pr) return { ...base, state: 'no_pr', reason: 'No pull request has this branch.' };
     if (pr.state === 'open' || pr.state === 'draft')
@@ -288,14 +397,15 @@ export class WorktreeService {
     };
   }
 
-  /** Why the worktree holds work that is nowhere else, or null when it holds none. */
-  private async unsavedWork(
-    worktree: LinkedWorktree,
-    pr: FoundPullRequest | null,
-  ): Promise<string | null> {
-    const uncommitted = await uncommittedWork(worktree.path);
-    if (uncommitted) return uncommitted;
-    if (!worktree.head) return null;
+  /** A reason to keep the checkout, or null if Git found no unsaved work. */
+  private async unsavedWork(entry: Claimed, pr: FoundPullRequest | null): Promise<string | null> {
+    const { worktree } = entry;
+    const files = await uncommittedFilesOrFail(worktree.path).catch(() => null);
+    if (!files) return 'Git could not check for uncommitted files.';
+    if (files.length)
+      return `${files.length} uncommitted ${files.length === 1 ? 'file' : 'files'}.`;
+    // A review session pushes no work, so only its uncommitted files count as unsaved.
+    if (this.reviewOf(entry) || !worktree.head) return null;
     if (pr?.headRefOid && pr.headRefOid === worktree.head) return null;
     let count: number;
     try {
@@ -463,6 +573,35 @@ export class WorktreeService {
   }
 }
 
+// Directory times miss staging and in-place edits. Only removal gets a final Git check.
+async function captureTrackedFiles(root: string) {
+  const index = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+  if (!index) return () => false;
+  const stamp = (path: string) => {
+    try {
+      const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (path === index && !file?.isFile()) return null;
+      return (
+        file && [file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join('/')
+      );
+    } catch {
+      return null;
+    }
+  };
+  const indexBefore = stamp(index);
+  if (!indexBefore) return () => false;
+  const output = await git(root, ['ls-files', '--cached', '-z']).catch(() => null);
+  if (output === null) return () => false;
+  const paths = output
+    .split('\0')
+    .filter(Boolean)
+    .map((file) => join(root, file));
+  const before = paths.map(stamp);
+  return () =>
+    paths.every((path, i) => before[i] !== null && stamp(path) === before[i]) &&
+    stamp(index) === indexBefore;
+}
+
 /** The code host repository of each remote of the repository, by name. */
 async function hostRemotes(root: string): Promise<Map<string, RepoRef>> {
   const remotes = new Map<string, RepoRef>();
@@ -492,10 +631,4 @@ async function pushRemoteOf(path: string, branch: string): Promise<string> {
   } catch {
     return 'origin';
   }
-}
-
-/** A note that says how many files of the worktree at `path` are uncommitted, or null for none. */
-async function uncommittedWork(path: string): Promise<string | null> {
-  const files = (await uncommittedFiles(path)).length;
-  return files > 0 ? `${files} uncommitted ${files === 1 ? 'file' : 'files'}.` : null;
 }

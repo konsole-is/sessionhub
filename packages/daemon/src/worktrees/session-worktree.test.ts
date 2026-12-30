@@ -22,6 +22,7 @@ import { worktreeMaker } from './git-worktrees.ts';
 import { MARKER_FILE } from './hooks.ts';
 import {
   captureCheckout,
+  captureCheckoutForRemoval,
   createSessionWorktree,
   rollBackSessionWorktree,
   sessionMarker,
@@ -205,6 +206,37 @@ describe('createSessionWorktree', () => {
     expect(readFileSync(join(checkout.path, 'file.txt'), 'utf8')).toBe('base\n');
     repo.git(checkout.path, 'switch', '-q', '-c', 'other');
     expect(checkout.unchanged()).toBe(false);
+  });
+
+  it.for(['packed', 'reftable'])(
+    'rejects removal if a branch stored in %s refs advances without changing files',
+    async (format, { skip }) => {
+      const repo = testRepo();
+      if (format === 'reftable') {
+        const help = spawnSync('git', ['init', '-h'], { encoding: 'utf8' });
+        if (!(help.stdout + help.stderr).includes('--ref-format'))
+          skip('Git lacks reftable support');
+        repo.dir = join(repo.home, 'tables');
+        repo.git(repo.home, 'init', '-q', '--ref-format=reftable', '-b', 'main', repo.dir);
+        commit(repo, { 'file.txt': 'base\n' });
+      }
+      const { checkout } = await create(repo);
+      if (format === 'packed') repo.git(repo.dir, 'pack-refs', '--all');
+      const removal = captureCheckoutForRemoval(checkout.path, checkout.branch);
+      expect(removal.unchanged()).toBe(true);
+      repo.git(checkout.path, 'commit', '-q', '--allow-empty', '-m', 'local work');
+      expect(removal.unchanged()).toBe(false);
+    },
+  );
+
+  it('refuses removal when the branch reference becomes unreadable', async () => {
+    const repo = testRepo();
+    const { checkout } = await create(repo);
+    const removal = captureCheckoutForRemoval(checkout.path, checkout.branch);
+    const ref = join(repo.dir, '.git', 'refs', 'heads', checkout.branch);
+    unlinkSync(ref);
+    mkdirSync(ref);
+    expect(removal.unchanged()).toBe(false);
   });
 
   it('creates its marker when the filesystem cannot make hard links', async () => {
