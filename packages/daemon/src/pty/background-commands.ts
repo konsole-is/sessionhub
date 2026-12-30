@@ -67,11 +67,10 @@ export function antigravityProcesses(
     let child = agent;
     let started = child.started;
     let missingTime = !started;
-    if (missingTime && !byPid.has(agent.ppid)) incomplete?.set(agent.pid, agent);
     while (child.ppid && !seen.has(child.ppid)) {
       const parent = byPid.get(child.ppid);
-      if (!parent) return false;
-      if (started && parent.started && BigInt(started) < BigInt(parent.started)) return false;
+      if (!parent) break;
+      if (started && parent.started && BigInt(started) < BigInt(parent.started)) break;
       started = parent.started ?? started;
       missingTime ||= !parent.started;
       seen.add(parent.pid);
@@ -81,6 +80,7 @@ export function antigravityProcesses(
       }
       child = parent;
     }
+    if (missingTime) incomplete?.set(agent.pid, agent);
     return false;
   };
   return agents.filter(belowShell).map((row) => row.pid);

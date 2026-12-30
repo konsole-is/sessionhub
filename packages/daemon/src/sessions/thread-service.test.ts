@@ -582,6 +582,18 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['wrapped client time stays unreadable', []],
     ['wrapped client time disappears after paste', ['Feedback']],
     ['buffered paste with an unreadable foreground member', []],
+    ['detached clients swap terminals with unchanged rows', []],
+    ['detached clients stay in the same terminals', ['Feedback', '\r']],
+    ['unreadable non-shell parent resolves to Gemini', []],
+    ['unreadable non-shell parent stays unreadable', []],
+    ['unreadable non-shell parent elsewhere', ['Feedback', '\r']],
+    ['unreadable non-shell parent after paste', ['Feedback']],
+    ['orphan outside the job', ['Feedback', '\r']],
+    ['orphan outside the job on retry', ['Feedback', '\r']],
+    ['orphan outside the job with recovered time', ['Feedback', '\r']],
+    ['orphan with unknown membership', []],
+    ['orphan outside the job during Stop', []],
+    ['orphan with unknown membership during Stop', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -605,6 +617,17 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const environment = vi
         .spyOn(windows, 'windowsProcessEnvironment')
         .mockImplementation((pid) => {
+          if (scenario.startsWith('detached clients')) {
+            if (pid === 23) return ['SESSIONHUB_TERMINAL=b'];
+            if (pid === 20 || pid === 21) {
+              const swapped = scenario.includes('swap') && readProcesses.mock.calls.length > 1;
+              return [
+                pid === (swapped ? 21 : 20) ? 'SESSIONHUB_TERMINAL=a' : 'SESSIONHUB_TERMINAL=b',
+              ];
+            }
+          }
+          if (pid === 21 && scenario === 'unreadable non-shell parent elsewhere')
+            return ['SESSIONHUB_TERMINAL=b'];
           if (pid === 19 && scenario === 'other terminal shell') return ['SESSIONHUB_TERMINAL=b'];
           if (scenario === 'missing marker' || pid === 19) return [];
           if (pid === 20 && scenario === 'exiting parent with unmarked agy') return [];
@@ -655,16 +678,47 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const olderChild = { ...unrelated, ppid: node.pid, started: '19' };
         const differentJob =
           scenario === 'different job' || scenario === 'older process and a client outside the job';
+        const membership = (pid: number) => {
+          if (pid === 21 && scenario.startsWith('orphan')) {
+            if (scenario.includes('unknown membership')) return null;
+            if (
+              readProcesses.mock.calls.length === 1 &&
+              (scenario.endsWith('retry') || scenario.endsWith('recovered time'))
+            )
+              return null;
+            return false;
+          }
+          if (pid === 18 && scenario.startsWith('unreadable non-shell parent')) return false;
+          return (
+            (pid !== unrelated.pid || scenario.startsWith('new launcher')) &&
+            (pid !== node.pid || !differentJob)
+          );
+        };
         sessionService['family']('A').job = {
           add: () => false,
-          includes: (pid) =>
-            (pid !== unrelated.pid || scenario.startsWith('new launcher')) &&
-            (pid !== node.pid || !differentJob),
+          membership,
+          includes: (pid) => membership(pid) === true,
           remain: () => true,
           close: vi.fn(),
         };
         let initial = true;
         readProcesses.mockImplementation(async () => {
+          if (scenario.startsWith('detached clients')) {
+            const started = initial ? undefined : '23';
+            initial = false;
+            return [...shells, node, other, { ...row(23, 18, 'agy'), started }];
+          }
+          if (scenario.startsWith('unreadable non-shell parent')) {
+            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const started = !initial && scenario.endsWith('Gemini') ? '30' : undefined;
+            initial = false;
+            return [...shells, node, { ...row(18, 1, 'other'), started }, row(21, 18, 'agy')];
+          }
+          if (scenario.startsWith('orphan')) {
+            const started = !initial && scenario.endsWith('recovered time') ? '21' : undefined;
+            initial = false;
+            return [...shells, node, { ...row(21, 18, 'agy'), started }];
+          }
           if (scenario.startsWith('wrapped client time')) {
             const readable =
               scenario === 'wrapped client time appears after paste'
@@ -803,6 +857,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return scenario === 'two clients' ? [...shells, node, other] : [...shells, node];
         });
         Object.defineProperty(process, 'platform', { value: 'win32' });
+        if (scenario.endsWith('during Stop')) {
+          expect(await sessionService['detectWrappedGemini'](['A'])).toBe(
+            scenario.includes('outside the job'),
+          );
+          expect(store.value('gemini-conversation:A')).toBeNull();
+          return;
+        }
         if (scenario === 'buffered paste with an unreadable foreground member') {
           sessionService.ownerTypes('term-A', 'Feedback\r');
           await sessionService['waitForGeminiScans']('A');
@@ -819,6 +880,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         expect(host.written.map(([, data]) => data)).toEqual(keys);
         if (
           scenario.startsWith('new launcher') ||
+          scenario === 'unreadable non-shell parent resolves to Gemini' ||
           scenario.startsWith('missing agy time') ||
           scenario.startsWith('detached client time')
         )
@@ -832,6 +894,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           expect(store.value('gemini-conversation:A')).toBe('active');
         else if (
           scenario === 'agy older than the shell' ||
+          scenario.startsWith('orphan') ||
+          scenario.startsWith('unreadable non-shell parent') ||
           scenario.startsWith('new launcher') ||
           scenario.startsWith('shell exit') ||
           scenario.startsWith('detached client time') ||

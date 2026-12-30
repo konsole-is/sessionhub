@@ -201,24 +201,28 @@ export function windowsSessionJob() {
   const job = createJob(null, null) as number;
   if (!job) throw new Error('Could not create a session job.');
   let closed = false;
-  function member(pid: number, started: string, add: boolean) {
-    if (closed) return false;
+  function member(pid: number, started: string | undefined, add: boolean) {
+    if (closed) return null;
     const access =
       PROCESS_QUERY_LIMITED_INFORMATION | (add ? PROCESS_TERMINATE | PROCESS_SET_QUOTA : 0);
     const handle = open(access, pid);
-    if (!handle) return false;
+    if (!handle) return null;
     try {
-      if (startTime(times, handle)?.toString() !== started) return false;
+      if (started !== undefined && startTime(times, handle)?.toString() !== started) return null;
       const result = new Int32Array(1);
-      if (inJob(handle, job, result) && result[0]) return true;
-      return add && assignToJob(job, handle) !== 0;
+      const checked = inJob(handle, job, result);
+      if (checked && result[0]) return true;
+      if (add) return assignToJob(job, handle) !== 0;
+      return checked ? false : null;
     } finally {
       close(handle);
     }
   }
   return {
-    add: (pid: number, started: string) => member(pid, started, true),
-    includes: (pid: number, started: string) => member(pid, started, false),
+    add: (pid: number, started: string) => member(pid, started, true) === true,
+    includes: (pid: number, started: string) => member(pid, started, false) === true,
+    /** Null for an unreadable or replaced process. Without a start time only the current PID is checked. */
+    membership: (pid: number, started: string | undefined) => member(pid, started, false),
     remain() {
       // JobObjectBasicAccountingInformation includes processes missing from the snapshot.
       const accounting = Buffer.alloc(48);

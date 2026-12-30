@@ -3147,9 +3147,28 @@ export class SessionService {
     const interactive = this.host.interactivePid(terminal.id);
     if (!interactive) return rows;
     const job = family.job;
-    const linked = family.windowsTerminalRows(rows, pid, interactive);
+    const scan = (list: ProcessRow[]) => {
+      const outside = new Set<number>();
+      const local = list.filter((row) => {
+        if (!isAgyExecutableName(row.name ?? '') || job.membership(row.pid, row.started) !== false)
+          return true;
+        outside.add(row.pid);
+        return false;
+      });
+      const linked = family.windowsTerminalRows(local, pid, interactive);
+      // Processes first seen after Windows pinned the process IDs have no creation time.
+      const incomplete = new Map<number, ProcessRow>();
+      const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
+      const shell = linked.find((row) => row.pid === interactive);
+      for (const [id, client] of incomplete) {
+        if (clients?.includes(id) || !family.inOtherWindowsTerminal(shell, client)) continue;
+        outside.add(id);
+        incomplete.delete(id);
+      }
+      return { linked, clients, incomplete, outside };
+    };
     // Git Bash can exit between the process snapshot and the creation time lookup.
-    const unresolved = (list: ProcessRow[]) => {
+    const unresolved = (list: ProcessRow[], outside: Set<number>) => {
       const shells = new Set(
         list
           .filter((row) => !row.started && /^(sh|bash)$/i.test(row.name ?? ''))
@@ -3157,27 +3176,31 @@ export class SessionService {
       );
       const parents = new Set<number>();
       for (const child of list) {
-        if (child.pid === pid || !shells.has(child.ppid) || !child.started) continue;
+        if (
+          child.pid === pid ||
+          outside.has(child.pid) ||
+          !shells.has(child.ppid) ||
+          !child.started
+        )
+          continue;
         if (job.includes(child.pid, child.started)) parents.add(child.ppid);
       }
       return parents;
     };
-    const wrappers = unresolved(rows);
-    // Processes first seen after Windows pinned the process IDs have no creation time.
-    const incomplete = new Map<number, ProcessRow>();
-    const clients = antigravityProcesses(linked, pid, 'win32', incomplete);
+    const { linked, clients, incomplete, outside } = scan(rows);
+    const wrappers = unresolved(rows, outside);
     // A fresh list can lose evidence of Gemini or reveal another recipient.
     if (!incomplete.size && (!wrappers.size || clients?.length)) return linked;
     const snapshot = await this.readProcesses(true).catch(() => []);
-    const fresh = family.windowsTerminalRows(snapshot, pid, interactive);
-    const stillUnknown = new Map<number, ProcessRow>();
-    const current = antigravityProcesses(fresh, pid, 'win32', stillUnknown);
-    if (!current || stillUnknown.size) return [];
-    if (current.length) return fresh;
-    if (unresolved(snapshot).size || snapshot.some((row) => wrappers.has(row.pid))) return [];
+    const retry = scan(snapshot);
+    const fresh = retry.linked;
+    if (!retry.clients || retry.incomplete.size) return [];
+    if (retry.clients.length) return fresh;
+    if (unresolved(snapshot, retry.outside).size || snapshot.some((row) => wrappers.has(row.pid)))
+      return [];
     if (clients?.some((id) => !incomplete.has(id))) return [];
     if (incomplete.size) {
-      const byPid = new Map(fresh.map((row) => [row.pid, row]));
+      const byPid = new Map(snapshot.map((row) => [row.pid, row]));
       for (const [id, before] of incomplete) {
         const client = byPid.get(id);
         if (
@@ -3185,7 +3208,7 @@ export class SessionService {
           before.name !== client.name ||
           before.ppid !== client.ppid ||
           (before.started && before.started !== client.started) ||
-          !family.inOtherWindowsTerminal(byPid.get(interactive), client)
+          (!retry.outside.has(id) && !family.inOtherWindowsTerminal(byPid.get(interactive), client))
         )
           return [];
       }
@@ -3196,17 +3219,19 @@ export class SessionService {
       if (wrappers.has(row.pid)) continue;
       if (row.ppid === interactive || wrappers.has(row.ppid)) roots.add(row.pid);
     }
-    const recipients = (list: ProcessRow[]) => {
+    const recipients = (list: ProcessRow[], raw = false) => {
       const local = incomplete.size ? list.filter((row) => !incomplete.has(row.pid)) : list;
       return new Map(
         local
-          .filter((row) => roots.has(row.pid))
+          .filter((row) => roots.has(row.pid) && (raw || row.ppid === interactive))
           .flatMap((row) => [...foregroundJob(local, row).members]),
       );
     };
-    const before = recipients(rows);
+    const attached = recipients(linked);
+    if (attached.size && !isDeepStrictEqual(attached, recipients(fresh))) return [];
+    const before = recipients(rows, true);
     if ([...before.values()].some((row) => !row.started)) return [];
-    return isDeepStrictEqual(before, recipients(snapshot)) ? fresh : [];
+    return isDeepStrictEqual(before, recipients(snapshot, true)) ? fresh : [];
   }
 
   private checkGeminiJob(sessionId: string, rows: ProcessRow[], shell: number): JobCheck {

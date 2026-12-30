@@ -230,6 +230,16 @@ it('catches a marked Windows program that appeared between snapshots', async () 
   expect(programs).toEqual([daemon]);
 });
 
+function emptyJob() {
+  return {
+    add: () => false,
+    includes: () => false,
+    membership: () => null,
+    remain: () => false,
+    close: vi.fn(),
+  };
+}
+
 it('tracks both Git Bash processes at launch without attaching another terminal', () => {
   programs.push(
     { pid: 107, ppid: 101, started: '11' },
@@ -237,7 +247,7 @@ it('tracks both Git Bash processes at launch without attaching another terminal'
   );
   const family = new ProcessFamily();
   const add = vi.fn(() => true);
-  family.job = { add, includes: () => false, remain: () => false, close: vi.fn() };
+  family.job = { ...emptyJob(), add };
   expect(family.attachWindowsShell(107, 'SESSIONHUB_TERMINAL=t')).toBe(true);
   expect(add.mock.calls).toEqual([
     [101, '10'],
@@ -249,7 +259,7 @@ it('skips an unreadable Bash environment but keeps that shell blocked', () => {
   programs.unshift({ pid: 106, ppid: process.pid, started: '12' });
   const family = new ProcessFamily();
   const add = vi.fn(() => true);
-  family.job = { add, includes: () => false, remain: () => false, close: vi.fn() };
+  family.job = { ...emptyJob(), add };
   expect(family.attachWindowsShell(101, 'SESSIONHUB_TERMINAL=t')).toBe(true);
   expect(add).toHaveBeenCalledExactlyOnceWith(101, '10');
   expect(family.attachWindowsShell(106, 'SESSIONHUB_TERMINAL=t')).toBe(false);
@@ -259,12 +269,7 @@ it('skips an unreadable Bash environment but keeps that shell blocked', () => {
 it('keeps startup blocked when only the Git Bash launcher joins the job', () => {
   programs.push({ pid: 107, ppid: 101, started: '11' });
   const family = new ProcessFamily();
-  family.job = {
-    add: (pid) => pid === 101,
-    includes: () => false,
-    remain: () => false,
-    close: vi.fn(),
-  };
+  family.job = { ...emptyJob(), add: (pid) => pid === 101 };
   expect(family.attachWindowsShell(107, 'SESSIONHUB_TERMINAL=t')).toBe(false);
   expect(family.attachWindowsShell(101, 'SESSIONHUB_TERMINAL=other')).toBe(false);
 });
@@ -273,7 +278,7 @@ it('keeps waiting when a Windows job still has a process missing from both scans
   const family = new ProcessFamily();
   const child = { pid: 108, ppid: launcher.pid, started: '12' };
   const remain = vi.fn(() => programs.includes(child));
-  family.job = { add: () => true, includes: (pid) => pid === child.pid, remain, close: vi.fn() };
+  family.job = { ...emptyJob(), add: () => true, includes: (pid) => pid === child.pid, remain };
   const stop = await trackSessionPrograms('own', [launcher], family);
   programs.splice(1, 1, child);
   vi.mocked(windowsProgramsAtStop).mockReturnValueOnce([daemon]).mockReturnValueOnce([daemon]);
@@ -283,7 +288,7 @@ it('keeps waiting when a Windows job still has a process missing from both scans
 
 it('keeps a Windows launcher alive for retry when it cannot join the job', async () => {
   const family = new ProcessFamily();
-  family.job = { add: () => false, includes: () => false, remain: () => false, close: vi.fn() };
+  family.job = emptyJob();
   await expect(trackSessionPrograms('own', [], family)).rejects.toMatchObject({
     code: 'unavailable',
   });
@@ -292,7 +297,7 @@ it('keeps a Windows launcher alive for retry when it cannot join the job', async
 
 it('closes when a program exits before it can join the job and its start time stays readable', async () => {
   const family = new ProcessFamily();
-  family.job = { add: () => false, includes: () => false, remain: () => false, close: vi.fn() };
+  family.job = emptyJob();
   vi.mocked(windowsProgramRuns).mockReturnValueOnce(false);
   const stop = await trackSessionPrograms('own', [], family);
   await stop();
