@@ -781,6 +781,16 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['missing Bash marker with unmarked Node after paste', ['Feedback']],
     ['missing Bash marker with foreign Node on retry', ['Feedback', '\r']],
     ['missing Bash marker with sole local Node on retry', ['Feedback', '\r']],
+    ['undated ancestor above a live wrapper with local Codex', []],
+    ['undated ancestor above a live wrapper with local Claude after paste', ['Feedback']],
+    ['undated ancestor above a live wrapper with sole local Codex', ['Feedback', '\r']],
+    ['undated ancestor above a live wrapper with unmarked Codex', []],
+    ['undated ancestor above a live wrapper with unknown client membership', []],
+    ['undated ancestor above a live wrapper with foreign Codex', ['Feedback', '\r']],
+    ['undated ancestor above a live wrapper with Codex outside the job', ['Feedback', '\r']],
+    ['undated ancestor above a live wrapper with a foreign marker on retry', ['Feedback', '\r']],
+    ['undated Bash launcher above a live wrapper with local Codex', []],
+    ['cyclic parent IDs above a live wrapper with local Codex', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -809,7 +819,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       const reusedParent = scenario.startsWith('parent reused outside the job');
       const missingBashMarker = scenario.startsWith('missing Bash marker');
       const childless = scenario.startsWith('childless detached');
-      const undatedParent = scenario.startsWith('undated parent in another tree');
+      const liveWrapper = scenario.startsWith('undated ancestor above a live wrapper');
+      const undatedParent = liveWrapper || scenario.startsWith('undated parent in another tree');
       let liveBashStart = '11';
       const command = vi.spyOn(windows, 'windowsProcessCommand').mockImplementation((pid) => {
         if (pid === 22 && scenario.includes('first of two clients exits')) {
@@ -1048,6 +1059,16 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           return [client];
         };
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (
+            scenario.startsWith('undated Bash launcher') ||
+            scenario.startsWith('cyclic parent IDs')
+          ) {
+            const cycle = scenario.startsWith('cyclic');
+            const branch = cycle
+              ? [...shells, { ...row(19, 20, 'node'), started: '20' }, node]
+              : [{ ...shells[0]!, started: undefined }, shells[1]!, { ...node, ppid: 10 }];
+            return [...branch, row(21, 20, 'codex'), row(30, 11, 'node')];
+          }
           if (missingBashMarker || childless || undatedParent) {
             const sibling = row(30, 11, 'node');
             if (scenario.endsWith('after paste') && !host.written.length)
@@ -1058,12 +1079,13 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
                 ? 'claude'
                 : 'codex';
             const client = row(21, 20, name);
+            const branch = liveWrapper
+              ? [{ ...row(19, 18, 'node'), started: undefined }, node]
+              : [{ ...node, ppid: 18, started: undefined }];
             return [
               ...shells,
               ...(scenario.includes('sole local') ? [] : [sibling]),
-              ...(undatedParent
-                ? [row(18, 1, 'other'), { ...node, ppid: 18, started: undefined }]
-                : []),
+              ...(undatedParent ? [row(18, 1, 'other'), ...branch] : []),
               scenario.endsWith('no client time') ? { ...client, started: undefined } : client,
             ];
           }

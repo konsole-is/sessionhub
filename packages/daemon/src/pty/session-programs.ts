@@ -169,12 +169,22 @@ export class ProcessFamily {
     const byPid = new Map(rows.map((row) => [row.pid, row]));
     const children = Map.groupBy(rows, (row) => row.ppid);
     const isClient = (row: ProcessRow) => /^(claude|codex)$/i.test(row.name ?? '');
+    // A live wrapper can still point to a reused ID further up the client's parent chain.
+    const uncertainAncestry = (client: ProcessRow) => {
+      const seen = new Set<number>();
+      let row: ProcessRow | undefined = client;
+      while (row) {
+        if (!row.started || seen.has(row.pid)) return true;
+        if (row.pid === interactive || row.pid === launcher) break;
+        seen.add(row.pid);
+        row = byPid.get(row.ppid);
+      }
+      return false;
+    };
     const detached = rows.filter((row) => {
       const parent = byPid.get(row.ppid);
-      if (!parent) return true;
-      // Either missing time can hide a client that predates the process now using its parent's ID.
-      if (!parent.started || !row.started) return isClient(row);
-      return BigInt(parent.started) > BigInt(row.started);
+      if (!parent || (isClient(row) && uncertainAncestry(row))) return true;
+      return parent.started && row.started && BigInt(parent.started) > BigInt(row.started);
     });
     const roots = new Set<ProcessRow>();
     const localClients = new Set<ProcessRow>();
