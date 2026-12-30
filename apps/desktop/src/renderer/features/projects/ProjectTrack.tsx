@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { DesignPhase, ProjectStep, ProjectView } from '@sessionhub/protocol';
+import type { DesignPhase, ProjectStep, ProjectView, Session } from '@sessionhub/protocol';
+import { isDone } from '../../components/sessionState.ts';
+import { StateDot } from '../../components/StateDot.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { StateMark } from '../overview/Phases.tsx';
 import styles from './ProjectTrack.module.css';
@@ -58,14 +60,15 @@ export function StepNumber({ stop, lit }: { stop: TrackStop; lit: boolean }) {
 /**
  * The plan of the project as a line with one stop for each step. The steps of this session
  * show their number, and a click on one lights it. The line below names the stop that the
- * pointer or the focus moved to last, else the step that the session is at.
+ * pointer or the focus moved to last, else the step that the session is at, and below it the
+ * session that holds the step.
  */
 export function ProjectTrack({
   view,
   stops,
   lit,
   onLight,
-  sessionTitles,
+  sessions,
   onOpenProject,
 }: {
   view: ProjectView;
@@ -73,8 +76,8 @@ export function ProjectTrack({
   /** The id of the lit step. */
   lit: string | null;
   onLight: (stepId: string | null) => void;
-  /** The titles of the sessions by id, for the steps that other sessions hold. */
-  sessionTitles: ReadonlyMap<string, string>;
+  /** The sessions by id, for the steps that other sessions hold. */
+  sessions: ReadonlyMap<string, Session>;
   onOpenProject?: ((projectId: string) => void) | undefined;
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
@@ -113,11 +116,15 @@ export function ProjectTrack({
     observer.observe(element);
     return () => observer.disconnect();
   }, [atId, layout]);
-  const holderOf = ({ step, mine }: TrackStop) => {
-    if (mine) return 'This session';
-    if (step.sessionId === null) return 'No session';
-    return sessionTitles.get(step.sessionId) ?? 'Another session';
+  const otherSession = ({ step, mine }: TrackStop) =>
+    mine || step.sessionId === null ? undefined : sessions.get(step.sessionId);
+  const holderOf = (stop: TrackStop) => {
+    if (stop.mine) return 'This session';
+    if (stop.step.sessionId === null) return 'No session';
+    const holder = otherSession(stop);
+    return holder ? `Session ${holder.title}` : 'Another session';
   };
+  const otherHolder = named && otherSession(named);
   const point = (stop: TrackStop) => ({
     // Not onMouseEnter: after a focus, a move within the same stop must name it again.
     onMouseMove: () => setHovered(stop.step.id),
@@ -205,8 +212,18 @@ export function ProjectTrack({
               <small data-waits>Waits for you</small>
             ) : (
               <small>
-                {named.step.state === 'waiting' && `${stateLabel.waiting} · `}
-                {holderOf(named)}
+                {named.step.state === 'waiting' && <span>{`${stateLabel.waiting} ·`}</span>}
+                {otherHolder ? (
+                  <>
+                    <span>Session</span>
+                    <StateDot state={otherHolder.state} done={isDone(otherHolder)} />
+                    <span className={styles.holder} title={otherHolder.title}>
+                      {otherHolder.title}
+                    </span>
+                  </>
+                ) : (
+                  <span>{holderOf(named)}</span>
+                )}
               </small>
             )}
           </>

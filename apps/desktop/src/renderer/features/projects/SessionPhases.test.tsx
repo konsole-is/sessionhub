@@ -6,6 +6,7 @@ import {
   type Phase,
   type ProjectStep,
   type ProjectView,
+  type Session,
 } from '@sessionhub/protocol';
 import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
@@ -36,7 +37,9 @@ function setup(
     view = plan,
     projectId = 'p1',
     onOpenProject,
+    others = [session({ id: 's2', title: 'Export CLI' })],
   }: {
+    others?: Session[];
     view?: ProjectView | Error;
     projectId?: string | null | undefined;
     onOpenProject?: (id: string) => void;
@@ -47,7 +50,7 @@ function setup(
       if (view instanceof Error) throw view;
       return view;
     },
-    'sessions.list': () => [session(), session({ id: 's2', title: 'Export CLI' })],
+    'sessions.list': () => [session(), ...others],
   });
   return renderWithQueries(
     <SessionPhases
@@ -114,7 +117,7 @@ describe('SessionPhases', () => {
     setup([drawButton]);
     await waitFor(async () =>
       expect(await stopNames()).toEqual([
-        'Step 1, File format, Done, Export CLI',
+        'Step 1, File format, Done, Session Export CLI',
         'Step 2, Export button, Doing, This session',
         'Step 3, Release notes, Next, No session',
         'Step 4, Write the guide, Next, This session',
@@ -150,7 +153,7 @@ describe('SessionPhases', () => {
     setup([...reported, drawButton]);
     await waitFor(async () =>
       expect(await stopNames()).toEqual([
-        'Step 1, File format, Done, Export CLI',
+        'Step 1, File format, Done, Session Export CLI',
         'Step 2, Export button, Doing, This session',
         'Step 3, Release notes, Next, No session',
         'Step 4, Write the guide, Next, This session',
@@ -277,11 +280,47 @@ describe('SessionPhases', () => {
     setup([], { view: withSteps({ ...format, ...waiting }, { ...button, ...waiting }) });
     expect(await area()).toHaveTextContent('Waits for you');
     const other = await screen.findByRole('img', {
-      name: 'Step 1, File format, Waiting, Export CLI',
+      name: 'Step 1, File format, Waiting, Session Export CLI',
     });
     await userEvent.setup().hover(other);
-    expect(await area()).toHaveTextContent('Waiting · Export CLI');
+    expect(await area()).toHaveTextContent(/Waiting ·\s*Session\s*Export CLI/);
     expect(await area()).not.toHaveTextContent('Waits for you');
+  });
+
+  it('shows the title and the state of the session that does the step under the pointer', async () => {
+    setup([drawButton], {
+      others: [session({ id: 's2', title: 'Export CLI', state: 'needs_you' })],
+    });
+    await userEvent
+      .setup()
+      .hover(await screen.findByRole('img', { name: /File format, Done, Session Export CLI/ }));
+    const here = within(await area());
+    expect(here.getByText('Session')).toBeVisible();
+    expect(here.getByText('Export CLI')).toBeVisible();
+    expect(here.getByRole('img', { name: 'Needs you' })).toBeVisible();
+  });
+
+  it('marks the session of a step as done when its agent said so', async () => {
+    const done = { summary: 'Shipped.', delivered: [], leftOut: [], at: 1, clearedAt: null };
+    setup([drawButton], {
+      others: [session({ id: 's2', title: 'Export CLI', state: 'idle', done })],
+    });
+    await userEvent
+      .setup()
+      .hover(await screen.findByRole('img', { name: /File format, Done, Session Export CLI/ }));
+    // The mark of the step says "Done" too.
+    expect(within(await area()).getAllByRole('img', { name: 'Done' })).toHaveLength(2);
+  });
+
+  it('shows no title or state for a session that is not in the list', async () => {
+    setup([drawButton], { others: [] });
+    const other = await screen.findByRole('img', {
+      name: 'Step 1, File format, Done, Another session',
+    });
+    await userEvent.setup().hover(other);
+    const here = within(await area());
+    expect(here.getByText('Another session')).toBeVisible();
+    expect(here.queryByText('Session')).toBeNull();
   });
 
   it.each([
