@@ -64,7 +64,11 @@ The name of the agent is the one of the session. The second choice includes the 
 - In the Reviews tab, "When settled" gets a fourth level, "Run the whole review". The owner can choose it, or another level, at any time.
 - On the owner's own pull request, the choice has no effect. An app that talks to an older daemon does not show it.
 
-When the owner chooses another level, autoreview stops at once. Nothing more goes out, and comments that did not go out stay as suggestions for the owner. When the owner hands over a review that already runs, the agent gets a message at once. Suggestions that the owner did not decide on yet then belong to the agent. Rejected ones stay rejected.
+When the owner chooses another level, autoreview stops at once. Nothing more goes out, and comments that did not go out stay as suggestions for the owner. The agent still follows the comments that went out, as if the owner sent them, and asks the owner as today. With "After my review", an approval then waits for a review by the owner.
+
+When the owner hands over a review that already runs, the agent gets a message at once. It lists the suggestions that the owner did not decide on, and the agent proposes again the ones that it still stands behind. The others go away. A suggestion that the owner edited or discussed stays with the owner. Rejected ones stay rejected.
+
+Only comments that the agent proposes in answer to a message of autoreview go out. If the owner asks for suggestions in the meantime, those wait for the owner as today, and hold the approval back.
 
 If the owner submits a review by hand, autoreview goes on, unless the owner turns off the choice to approve in Submit.
 
@@ -81,9 +85,9 @@ Autoreview works in rounds. Each round has one message to the agent, one answer,
 
 A round without a comment or a reply sends no review. A comment that did not go out because the pull request changed is dropped, and the next message asks the agent to propose it again if it still applies.
 
-The verdict is never "Request changes", so a wrong finding cannot block the merge in the name of the owner.
+The verdict is not "Request changes", so a wrong finding cannot block the merge in the name of the owner. The one exception is a problem after an approval, see "After an approval".
 
-A comment that autoreview sends becomes a concern, as a comment of the owner does today. The overall comment holds only points that belong to no line, such as a missing test.
+A comment that autoreview sends becomes a concern, as a comment of the owner does today. The overall comment holds only points that belong to no line, such as a missing test. The agent gives each of these points on its own when it proposes them, so sessionhub knows them as concerns at once and does not ask the agent to read its own comment. A reply to such a point has no thread on the code host. It goes into the text of the review of the round, below a quote of the point.
 
 ### What the agent comments on
 
@@ -111,7 +115,9 @@ For each concern, the agent does one of these:
 | Still refuses after that reply | Gives the concern to the owner, see below. |
 | Resolved the thread without a fix | Replies with what is missing, and sessionhub reopens the thread. |
 
-sessionhub sends a reply in a concern only after the author did something new: an answer, a resolved thread or a push. It sends at most three replies for each concern. After that, the concern goes to the owner. This stops two agents that answer each other.
+A push alone gets no reply, because the author can still be working. sessionhub sends a reply in a concern only after the author answered, resolved the thread, requested a review or finished, as "When the author is still working" of the earlier design defines it. It sends at most three replies for each concern. After that, the concern goes to the owner. This stops two agents that answer each other. When the owner answers such a concern, the count starts again.
+
+The author can also write a comment that belongs to no concern, such as "Do you want this in two pull requests?". The agent answers it from the code and the issues, with the same limit of three. If only the owner can know the answer, such as a date or a priority, the agent gives the question to the owner.
 
 A concern that the owner wrote personally follows the same rules. The replies have the label.
 
@@ -144,10 +150,18 @@ An open thread of another reviewer does not hold the approval back. The agent re
 
 The agent has no "Review again" in this mode, because it reviews new code itself. sessionhub refuses that outcome and says so.
 
+### After an approval
+
+The agent goes on after an approval, because the author can still push. If a later commit has a real problem, the approval no longer fits. The new comments then go out with the verdict "Request changes". On GitHub, this takes the place of the approval, so the pull request does not merge on an approval that the agent no longer stands behind. When the problem is fixed, sessionhub approves again.
+
+This happens only when the approval came from autoreview. An approval that the owner gave personally stays, and the owner gets a notification with the problem.
+
 ### When the owner still hears of it
 
 - **An approval**: the notification of today, with the reason.
 - **A disagreement that does not end**: the agent keeps its concern and the author refuses, or the limit of three replies is reached. The concern shows under "Needs you". The other concerns go on.
+- **A question that only the owner can answer**: as above.
+- **A problem after an approval by autoreview**: one notification that the approval was taken back, and why.
 - **A write that the code host refuses**: after three tries, as for an approval today. An unsubmitted review of the owner on the code host also holds the writes back.
 - **An agent that does not run**: as today.
 
@@ -156,6 +170,10 @@ The first comments of autoreview send no notification. The Reviews tab shows all
 ### Changes since the owner's review
 
 A review that autoreview sent does not count as a review of the owner. "Changed since your review" still compares with what the owner read. Approvals and reminders already work this way.
+
+### After an interrupted write
+
+If the daemon stops while it sends a review, GitHub can keep it as an unsubmitted review of the owner. sessionhub stores each review before it sends it. After a restart, it deletes an unsubmitted review only if every text in it is one that it stored for that round, and then sends the round again. If anything else is in it, sessionhub deletes nothing and tells the owner.
 
 ## Risks and limits
 
