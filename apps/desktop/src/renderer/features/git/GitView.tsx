@@ -473,7 +473,7 @@ export function GitBrowser({
                             <ItemRow
                               item={item}
                               repository={
-                                byPhase && multipleRepos ? item.repo.split('/').at(-1) : undefined
+                                byPhase && multipleRepos ? names.get(repositoryId(item)) : undefined
                               }
                               current={item.key === selected?.key}
                               focusable={index === focusIndex}
@@ -520,7 +520,7 @@ export function GitBrowser({
                 ? sessions.find((session) => session.id === selected.sessionIds[0])?.agent
                 : undefined
             }
-            sessionId={phases ? sourceSession(selected, sessionId) : sessionId}
+            sessionId={sessionId || sourceSession(selected, sessionId)}
             source={sourceOf(selected)}
             {...(stateDetails ? { stateDetails: stateDetails(selected) } : {})}
             {...(onShowSession && titles.has(sourceSession(selected, sessionId))

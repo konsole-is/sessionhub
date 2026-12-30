@@ -15,7 +15,7 @@ import {
   waitingComment,
 } from '../../test/git.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { GitView } from './GitView.tsx';
+import { GitBrowser, GitView } from './GitView.tsx';
 
 const github: HostState = {
   host: 'github',
@@ -115,6 +115,27 @@ describe('GitView', () => {
     await screen.findByRole('button', { name: /#7/ });
     expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true');
     expect(numbers(list())).toContain('#5');
+  });
+
+  it('names the whole repository on a row under a phase, so that equal names stay apart', async () => {
+    installBridge({});
+    const other = prItem(5, {
+      key: 'github:other/widgets#5',
+      url: 'https://github.com/other/widgets/pull/5',
+      repo: 'other/widgets',
+    });
+    renderWithQueries(
+      <GitBrowser
+        sessionId=""
+        view={view([prItem(5), other])}
+        error={null}
+        isFetching={false}
+        sessions={[]}
+        phases={[{ id: 'p', title: 'Export', urls: [prItem(5).url, other.url], sessionIds: [] }]}
+      />,
+    );
+    await screen.findByRole('button', { name: /acme\/widgets#5/ });
+    expect(screen.getByRole('button', { name: /other\/widgets#5/ })).toBeVisible();
   });
 
   it('lists the items with their number, title and red count, and opens the first', async () => {

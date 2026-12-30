@@ -126,6 +126,9 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(128px, 31%);
   }
+  .grid:has(> [data-session-side][hidden]) {
+    grid-template-rows: minmax(0, 1fr);
+  }
   .grid > [role='separator'] {
     display: none;
   }
