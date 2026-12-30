@@ -1579,7 +1579,7 @@ export class Store {
     key: string,
     commit: string,
     outcome: CiResultRecord['outcome'],
-    status: 'due' | 'sent',
+    status: CiResultRecord['status'],
     at: number,
   ): boolean {
     const known = this.ciResult(key);

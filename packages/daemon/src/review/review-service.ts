@@ -778,7 +778,7 @@ export class ReviewService {
   }
 
   /**
-   * Records the current CI result of each pull request that a session owns as sent, so that
+   * Records the current CI result of each pull request that a session owns as dropped, so that
    * only later results are sent. A stored read that does not name the commit of its checks
    * counts as a read of its head commit.
    */
@@ -798,11 +798,11 @@ export class ReviewService {
         member.key,
         result.commit,
         result.outcome,
-        'sent',
+        'dropped',
         Date.now(),
       );
       if (!fresh && this.store.ciResult(member.key)?.status === 'due')
-        this.store.setCiResultStatus(member.key, 'sent');
+        this.store.setCiResultStatus(member.key, 'dropped');
     }
   }
 
@@ -1326,7 +1326,7 @@ export class ReviewService {
    * The sessions as the apps show them. A session needs the owner, whatever its own state
    * says, while a discussion waits for the owner. A session that waits on
    * outside work or is idle also does while other entries wait for the owner, and a session
-   * that waits does while a check failed that its agent does not work on. The stored state
+   * that waits does while a check failed that its agent does not hear of. The stored state
    * does not change, because the CI results and the end of a wait depend on it.
    */
   asShown<T extends Session>(sessions: T[]): T[] {
@@ -1380,7 +1380,7 @@ export class ReviewService {
 
   /**
    * The failed checks of the item `member` as a line for the owner, when `session` waits on
-   * outside work and its agent does not work on them. Otherwise null.
+   * outside work and its agent does not hear of them. Otherwise null.
    */
   private unattendedFailure(
     session: Session,
@@ -1398,10 +1398,9 @@ export class ReviewService {
     const readAt = this.readThisRun.get(member.key)?.at ?? row.fetchedAt ?? 0;
     if (readAt <= since) return null;
     if (this.tellsCi(session.id, detail)) {
-      const told = this.store.ciResult(member.key);
-      if (told?.commit !== detail.headRefOid || told.status === 'due') return null;
-      // Until a turn ends after the result, the agent still has to act on it.
-      if (told.status === 'sent' && since <= told.foundAt) return null;
+      // Once told, the agent can wait again before it pushes a fix, such as for a local test run.
+      const result = this.store.ciResult(member.key);
+      if (result?.commit !== detail.headRefOid || result.status !== 'dropped') return null;
     }
     const what = failed.length === 1 ? failed[0]!.name : `${failed.length} checks`;
     return `${member.ref.repo} #${member.ref.number}: ${what} failed`;

@@ -1684,7 +1684,7 @@ describe('CiSender', () => {
     expect(store.ciResult(key(5))?.status).toBe('dropped');
   });
 
-  it('records the results found when CI results are turned on as sent, and types none', async () => {
+  it('drops the results found when CI results are turned on, and types none', async () => {
     const { store, settings, sender, settle, typed } = await setup();
     settings.reviews.ciResults = false;
     await sender.run();
@@ -1692,7 +1692,7 @@ describe('CiSender', () => {
     settings.reviews.ciResults = true;
     await sender.run();
     expect(typed()).toBe('');
-    expect(store.ciResult(key(5))?.status).toBe('sent');
+    expect(store.ciResult(key(5))?.status).toBe('dropped');
   });
 
   it('removes the saved logs of a pull request once it merges', async () => {
