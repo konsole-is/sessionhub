@@ -25,8 +25,8 @@ export function gitPhases(
     id: String(index),
     title: phase.title,
     urls: hostLinks(phaseLinks(phase)),
-    sessionIds: (phase.items ?? []).flatMap((step) => {
-      const id = step.stepId && holder(step.stepId);
+    sessionIds: [phase, ...(phase.items ?? [])].flatMap(({ stepId }) => {
+      const id = stepId && holder(stepId);
       return id ? [id] : [];
     }),
     steps: (phase.items ?? []).map((step) => ({

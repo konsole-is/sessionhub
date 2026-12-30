@@ -666,6 +666,7 @@ function contextTabs({
       {
         label: 'Repositories',
         filters: ['Pull requests', 'Issues'],
+        initialFilter: gitItems.some((item) => item.kind === 'pr') ? 'Pull requests' : 'All',
         content: (filter) => (
           <RepositoryRows
             repositories={repositories}

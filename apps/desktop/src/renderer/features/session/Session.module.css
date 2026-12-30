@@ -167,10 +167,13 @@
   display: flex;
   flex: 1;
   gap: var(--space-1);
+  min-width: 0;
   height: 100%;
+  overflow-x: auto;
 }
 
 .tabs button {
+  flex: none;
   padding: 6px var(--space-2);
   border: 0;
   border-bottom: 2px solid transparent;

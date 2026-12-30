@@ -11,15 +11,15 @@ export type ProjectTab = {
   label: string;
   count?: number;
   filters?: string[];
+  /** The filter that the panel opens on. All when left out. */
+  initialFilter?: string;
   content: ReactNode | ((filter: string) => ReactNode);
 };
 
 const moves = { ArrowRight: 'right', ArrowLeft: 'left', ArrowDown: 'down', ArrowUp: 'up' } as const;
 
 function TabBody({ id, active, tab }: { id: string; active: boolean; tab: ProjectTab }) {
-  const [filter, choose] = useState(
-    tab.filters?.includes('Pull requests') ? 'Pull requests' : 'All',
-  );
+  const [filter, choose] = useState(tab.initialFilter ?? 'All');
   const ref = useRef<HTMLDivElement>(null);
   useArrowList(ref, { items: 'button:not([aria-pressed], [aria-label])' });
   return (
