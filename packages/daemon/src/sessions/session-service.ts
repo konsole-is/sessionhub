@@ -1214,7 +1214,7 @@ export class SessionService {
     const starting = (async () => {
       let started!: () => void;
       this.starts.set(id, new Promise<void>((resolve) => (started = resolve)));
-      if (params.startId !== undefined) this.startIds.set(id, params.startId);
+      if (typeof params.startId === 'string') this.startIds.set(id, params.startId);
       try {
         return await launch(await placing);
       } finally {

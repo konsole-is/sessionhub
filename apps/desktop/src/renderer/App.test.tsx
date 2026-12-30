@@ -5915,8 +5915,13 @@ describe('App: starting a session', () => {
     const { startId } = callsOf(request, 'sessions.create')[0]![1] as { startId: string };
     const made = session({ id: 's9', title: 'widgets-api', state: 'idle' });
     act(() =>
-      client.setQueryData<Session[]>(keys.sessions, (list = []) => [...list, { ...made, startId }]),
+      client.setQueryData<Session[]>(keys.sessions, (list = []) => [
+        ...list.map((item) => ({ ...item, title: 'Add more retries' })),
+        { ...made, startId },
+      ]),
     );
+    // The new title shows that the sidebar drew this list.
+    await sidebar.findByText('Add more retries');
     expect(rows()).toHaveLength(1);
     expect(rows()[0]).toHaveTextContent('Starting');
     await act(async () => answer(made));
