@@ -52,11 +52,13 @@ each phase that works on a project step the id of that step in \`step_id\`.
 ## At the start
 
 1. Call \`read_project\` before you plan the work. It gives the summary of the project,
-   the plan with the id, state, session and links of each step, the sessions of the
-   project, its repositories, and the plan changes that wait for the owner. The value
-   \`mine\` marks your own session and the steps that you hold.
-2. Find your step. If you hold no step and a free step fits your work, link it. If no
-   step fits, add one with \`propose_plan_change\`.
+   the plan with the id, state, session and links of each step, what it waits for, the
+   steps that go together, the sessions of the project, its repositories, and the plan
+   changes that wait for the owner. The value \`mine\` marks your own session and the
+   steps that you hold. The value \`ready\` marks a free step that waits for nothing.
+2. Find your step. If you hold no step and a ready step fits your work, link it. If no
+   step fits, add one with \`propose_plan_change\`. Do not start a step with an open wait
+   unless the owner told you to.
 3. Give each phase that works on your step its \`step_id\` in \`report_status\`.
 
 4. Before implementing, call \`read_step\` with that stable ID. It returns current
@@ -120,6 +122,29 @@ If a change stops, it waits for the owner. Do not send it again. End the turn wi
 \`end_turn\`, \`waiting_for: "answer"\`, and ask the owner to confirm or drop the
 change. A message from sessionhub tells you what the owner chose, and names each change
 that no longer applied. Then call \`read_project\`.
+
+## What a step waits for
+
+Plan order is only for reading. If a step cannot start before another one is done, record
+it, so that nobody starts it too early. The owner sees the wait in the plan and gets no
+start button for the step.
+
+- Record one wait with one change: \`{"kind": "wait", "step_id": "...", "on": "..."}\`. The
+  reason of the call says what the step needs from the other one, such as "The page reads
+  the new daemon request".
+- Remove a wait that no longer holds with \`{"kind": "unwait", "step_id": "...", "on": "..."}\`.
+  Send only that change, never the other waits.
+- Both land at once and need no approval, also for a step of another session. Send them in
+  a call of their own when another change of the call stops for the owner.
+- A wait ends when the other step is done. Do not remove it for that.
+- When you write or change a plan, record the waits that you know. If you find a new one
+  while you work, record it then. If your own step has to wait, also tell the owner.
+- If two or more free steps of a phase belong in one session, such as two that change the
+  same files, record it with
+  \`{"kind": "recommend", "step_ids": ["...", "..."]}\` and the reason. The owner then starts
+  one session on them. \`{"kind": "unrecommend", "step_id": "..."}\` removes it.
+
+The answer of a call that adds steps names their ids, for the waits that you record next.
 
 ## Before you ask another session
 

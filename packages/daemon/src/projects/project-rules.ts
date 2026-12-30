@@ -1,4 +1,11 @@
-import type { PhaseLink, PhaseState, PlanChange, PlanChangeTouch } from '@sessionhub/protocol';
+import {
+  isPlanAdvice,
+  type PhaseLink,
+  type PhaseState,
+  type PlanAdvice,
+  type PlanChange,
+  type PlanChangeTouch,
+} from '@sessionhub/protocol';
 import type { ProjectState } from './project-events.ts';
 
 /** Who asks for a change to a project. */
@@ -21,7 +28,7 @@ export type ProjectRequest =
 
 /**
  * The answer to a request. `refuse` carries an RpcError code: `not_owner`, `unknown_step`,
- * `not_in_project` or `held` from `decide`, and `in_other_project` from
+ * `not_in_project`, `held` or `invalid` from `decide`, and `in_other_project` from
  * `ProjectService.request`. `stop` names the steps, held by other sessions, that the owner
  * must confirm before the change lands.
  */
@@ -54,9 +61,20 @@ export function decide(state: ProjectState, request: ProjectRequest, actor: Acto
 
 function decidePlan(state: ProjectState, changes: PlanChange[], actor: Actor): Decision {
   const holders = new Map(state.steps.map((step) => [step.id, step.sessionId]));
+  const advice = new AdviceRules(state);
   const stopped = new Set<string>();
   for (const change of changes) {
     if (change.kind === 'summary') continue;
+    if (isPlanAdvice(change)) {
+      const named = change.kind === 'recommend' ? change.stepIds : [change.stepId];
+      const gone = [...named, ...('on' in change ? [change.on] : [])].find(
+        (id) => !holders.has(id),
+      );
+      if (gone !== undefined) return unknownStep(gone);
+      const refusal = advice.take(change);
+      if (refusal !== null) return refuse('invalid', refusal);
+      continue;
+    }
     const after = change.kind === 'add' || change.kind === 'move' ? change.after : null;
     if (after !== null && !holders.has(after)) return unknownStep(after);
     const sessionId = change.kind === 'add' || change.kind === 'assign' ? change.sessionId : null;
@@ -68,9 +86,92 @@ function decidePlan(state: ProjectState, changes: PlanChange[], actor: Actor): D
     if (holder !== null && holder !== actor.sessionId && !confirmed(actor, change.stepId, holder))
       stopped.add(change.stepId);
     // A later change of the same request cannot name a step that this one removed.
-    if (change.kind === 'remove') holders.delete(change.stepId);
+    if (change.kind === 'remove') {
+      holders.delete(change.stepId);
+      advice.remove(change.stepId);
+    }
   }
   return stopped.size > 0 ? { kind: 'stop', stepIds: [...stopped] } : { kind: 'allow' };
+}
+
+/** Tests the waits and recommendations of one request, each against the ones before it. */
+class AdviceRules {
+  private readonly state: ProjectState;
+  private readonly waits: Map<string, Set<string>>;
+  private recommended: string[][];
+
+  constructor(state: ProjectState) {
+    this.state = state;
+    this.waits = new Map(
+      state.steps.map((step) => [step.id, new Set(step.waits?.map((wait) => wait.on))]),
+    );
+    this.recommended = (state.recommended ?? []).map((one) => one.stepIds);
+  }
+
+  /** Why the change is refused, or null. The plan must hold each step that the change names. */
+  take(change: PlanAdvice): string | null {
+    switch (change.kind) {
+      case 'wait': {
+        const circle = this.path(change.on, change.stepId);
+        if (circle) {
+          const names = [change.stepId, ...circle].map((id) => `"${this.title(id)}"`);
+          return `This wait closes a circle, so no step of it could start: ${names.join(' waits for ')}.`;
+        }
+        this.waitsOf(change.stepId).add(change.on);
+        return null;
+      }
+      case 'unwait':
+        return this.waitsOf(change.stepId).delete(change.on)
+          ? null
+          : `Step "${this.title(change.stepId)}" does not wait for "${this.title(change.on)}".`;
+      case 'recommend': {
+        const { stepIds } = change;
+        if (stepIds.length === 0) return 'A recommendation has at least one step.';
+        const phases = this.state.design?.phases ?? [];
+        const used = new Set(
+          stepIds.map((id) => phases.find((phase) => phase.stepIds.includes(id))?.id),
+        );
+        if (used.size > 1)
+          return 'The steps of a recommendation are in one phase, because the owner starts them there.';
+        this.recommended = [
+          ...this.recommended.filter((ids) => !ids.some((id) => stepIds.includes(id))),
+          stepIds,
+        ];
+        return null;
+      }
+      case 'unrecommend': {
+        const rest = this.recommended.filter((ids) => !ids.includes(change.stepId));
+        if (rest.length === this.recommended.length)
+          return `Step "${this.title(change.stepId)}" is in no recommendation.`;
+        this.recommended = rest;
+        return null;
+      }
+    }
+  }
+
+  /** Forgets the waits of a step that the request removes. */
+  remove(stepId: string): void {
+    this.waits.delete(stepId);
+  }
+
+  /** The steps from `from` to `to` along the waits, both included, or null. */
+  private path(from: string, to: string, seen = new Set<string>()): string[] | null {
+    if (from === to) return [to];
+    seen.add(from);
+    for (const next of this.waits.get(from) ?? []) {
+      const rest = seen.has(next) ? null : this.path(next, to, seen);
+      if (rest) return [from, ...rest];
+    }
+    return null;
+  }
+
+  private waitsOf(stepId: string): Set<string> {
+    return this.waits.get(stepId)!;
+  }
+
+  private title(stepId: string): string {
+    return this.state.steps.find((step) => step.id === stepId)!.title;
+  }
 }
 
 function confirmed(actor: Actor, stepId: string, holder: string): boolean {

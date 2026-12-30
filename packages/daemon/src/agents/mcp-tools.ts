@@ -12,7 +12,13 @@ import type {
   PhaseState,
   ProposedReview,
 } from '@sessionhub/protocol';
-import { firstPullRequest, phaseLinks, RpcError, stopText } from '@sessionhub/protocol';
+import {
+  firstPullRequest,
+  isReadyStep,
+  phaseLinks,
+  RpcError,
+  stopText,
+} from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
 import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
@@ -30,6 +36,7 @@ import { hearsOfMerges } from '../review/takes-input.ts';
 import { proposeComments, type ProposalRow } from '../review-sessions/proposals.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { linkPhases } from '../projects/step-links.ts';
+import { stepWaits, type StepWaitRow } from '../projects/step-waits.ts';
 import { inCallOrder, type AgentPlanChange } from './plan-change-order.ts';
 import { keepPhaseHistory } from './phase-history.ts';
 import {
@@ -846,6 +853,13 @@ export class McpTools {
     const artifacts = this.store.artifactsOf([...new Set([...view.sessionIds, ...writers])]);
     const titleOf = (sessionId: string | null) =>
       sessionId === null ? null : (this.store.getSession(sessionId)?.title ?? sessionId);
+    const waitText = ({ stepId, title, open, reason, by }: StepWaitRow) => ({
+      step_id: stepId,
+      step: title,
+      open,
+      reason,
+      by: by === null ? 'the owner' : titleOf(by),
+    });
     return JSON.stringify(
       {
         project: { name: view.project.name, summary: view.project.summary },
@@ -859,8 +873,19 @@ export class McpTools {
           state: step.state,
           session: titleOf(step.sessionId),
           mine: step.sessionId === session.id,
+          ...(isReadyStep(step, view.steps) ? { ready: true } : {}),
+          ...(step.waits ? { waits_for: stepWaits(step, view.steps).map(waitText) } : {}),
           links: step.links.flatMap((link) => phaseLinkText(link, artifacts) ?? []),
         })),
+        ...(view.recommended?.length
+          ? {
+              recommended: view.recommended.map(({ stepIds, reason, by }) => ({
+                step_ids: stepIds,
+                reason,
+                by: by === null ? 'the owner' : titleOf(by),
+              })),
+            }
+          : {}),
         sessions: view.sessionIds.flatMap((id) => {
           const member = this.store.getSession(id);
           return member
@@ -886,7 +911,7 @@ export class McpTools {
     const result = this.projects.changePlan({
       projectId,
       changes: inCallOrder(
-        args.changes.map(agentPlanChange),
+        args.changes.map((change) => agentPlanChange(change, args.reason)),
         view.steps.map((step) => step.id),
       ),
       reason: args.reason,
@@ -896,7 +921,13 @@ export class McpTools {
       this.clearArtifactFollowUp(session.id);
       return stopText(result.pending);
     }
-    return ['The plan changed.', ...result.skipped].join('\n');
+    const known = new Set(view.steps.map((step) => step.id));
+    const added = this.projects.get(projectId).steps.filter((step) => !known.has(step.id));
+    return [
+      'The plan changed.',
+      ...added.map((step) => `Added step ${step.id}: ${step.title}`),
+      ...result.skipped,
+    ].join('\n');
   }
 
   private visibleProject(session: SessionRecord): string | null {
@@ -1236,8 +1267,11 @@ type ToolStep = {
 
 type ToolPlanChange = z.infer<typeof toolSchemas.propose_plan_change>['changes'][number];
 
-/** A change of propose_plan_change with the keys of the project. */
-function agentPlanChange(change: ToolPlanChange): AgentPlanChange {
+/**
+ * A change of propose_plan_change with the keys of the project. A wait or a recommendation
+ * without its own reason gets the reason of the call.
+ */
+function agentPlanChange(change: ToolPlanChange, reason: string): AgentPlanChange {
   switch (change.kind) {
     case 'summary':
       return change;
@@ -1256,6 +1290,19 @@ function agentPlanChange(change: ToolPlanChange): AgentPlanChange {
       return { kind: 'assign', stepId: change.step_id, sessionId: change.session_id };
     case 'remove':
       return { kind: 'remove', stepId: change.step_id };
+    case 'wait':
+      return {
+        kind: 'wait',
+        stepId: change.step_id,
+        on: change.on,
+        reason: change.reason ?? reason,
+      };
+    case 'unwait':
+      return { kind: 'unwait', stepId: change.step_id, on: change.on };
+    case 'recommend':
+      return { kind: 'recommend', stepIds: change.step_ids, reason: change.reason ?? reason };
+    case 'unrecommend':
+      return { kind: 'unrecommend', stepId: change.step_id };
   }
 }
 
@@ -1287,6 +1334,19 @@ function pendingText(
           return { kind: 'assign', step_id: change.stepId, session_id: change.sessionId };
         case 'remove':
           return { kind: 'remove', step_id: change.stepId };
+        case 'wait':
+          return {
+            kind: 'wait',
+            step_id: change.stepId,
+            on: change.on,
+            reason: change.reason,
+          };
+        case 'unwait':
+          return { kind: 'unwait', step_id: change.stepId, on: change.on };
+        case 'recommend':
+          return { kind: 'recommend', step_ids: change.stepIds, reason: change.reason };
+        case 'unrecommend':
+          return { kind: 'unrecommend', step_id: change.stepId };
       }
     }),
     touches: pending.touches.map((touch) => ({

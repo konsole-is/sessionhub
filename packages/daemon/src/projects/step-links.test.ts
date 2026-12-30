@@ -165,6 +165,20 @@ describe('linkPhases', () => {
     expect(writes).toBe(0);
   });
 
+  it('lets two sessions hold steps of one phase, and leaves its other steps free', () => {
+    const parser = publishParser();
+    const tests = addStep('Tests', null);
+    const docs = addStep('Docs', null);
+    expect(store.projectDesign(projectId)?.phases[0]?.stepIds).toEqual([docs, tests, parser]);
+
+    expect(link('a', [{ title: 'Parse', state: 'doing', stepId: parser }]).refused).toEqual([]);
+    expect(link('b', [{ title: 'Test', state: 'doing', stepId: tests }]).refused).toEqual([]);
+
+    expect(step('Parser').sessionId).toBe('a');
+    expect(step('Tests').sessionId).toBe('b');
+    expect(step('Docs')).toMatchObject({ sessionId: null, state: 'next' });
+  });
+
   it('saves a change in phase membership and restores it from the log', () => {
     const parser = publishParser();
     const tests = addStep('Tests', 'b');

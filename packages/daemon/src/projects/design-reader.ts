@@ -11,6 +11,7 @@ import {
   supersededDecisionIds,
 } from '@sessionhub/protocol';
 import { emptyLinks } from './design-plan.ts';
+import { stepWaits } from './step-waits.ts';
 
 function proposalLinks<T extends { links: DesignLinks }>({ links, ...row }: T) {
   return { ...row, ...links };
@@ -111,8 +112,11 @@ export class DesignReader {
     } = this.dependencies(stepId);
     const { sections, decisions: active } = stepDesign(this.design, { sectionIds, decisionIds });
     const shared = projectWideSectionIds(this.design.decisions);
+    const { waits: _, ...plain } = step;
     return {
-      step,
+      step: plain,
+      waitsFor: stepWaits(step, this.view.steps),
+      recommendedWith: this.view.recommended?.find((one) => one.stepIds.includes(step.id)),
       phaseId,
       phaseReason,
       phaseLinks,

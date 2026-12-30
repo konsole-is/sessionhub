@@ -585,7 +585,10 @@ export function applyDesignCommand(
       if (!isDeepStrictEqual(target(before), target(submitted))) continue;
       const otherChanges = changes.filter((edit) => edit.kind !== 'move' || edit.stepId !== stepId);
       if (otherChanges.length !== changes.length) {
-        const withoutMove = otherChanges.reduce<ProjectState>(applyChange, view);
+        const withoutMove = otherChanges.reduce<ProjectState>(
+          (state, other) => applyChange(state, other),
+          view,
+        );
         if (withoutMove.steps.some((step, index) => step.id !== after.steps[index]?.id)) continue;
       }
       invalid(`Step ${stepId} has no changes. Omit it from the proposal.`);

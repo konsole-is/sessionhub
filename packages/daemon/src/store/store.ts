@@ -23,6 +23,8 @@ import type {
   ProjectDesign,
   ProjectRepository,
   ProjectStep,
+  StepRecommendation,
+  StepWait,
   PullRequestStatus,
   Session,
   SessionState,
@@ -2619,7 +2621,14 @@ export class Store {
       state: row.state as PhaseState,
       sessionId: row.session_id as string | null,
       links: json<PhaseLink[]>(row.links, []),
+      ...(row.waits ? { waits: json<StepWait[]>(row.waits, []) } : {}),
     }));
+  }
+
+  /** The steps of the project that go together, oldest first. */
+  projectRecommendations(projectId: string): StepRecommendation[] {
+    const row = this.db.prepare('SELECT recommended FROM projects WHERE id = ?').get(projectId);
+    return json<StepRecommendation[]>(row?.recommended, []);
   }
 
   /** The id of the project that the session is in, or null. */
@@ -2666,10 +2675,11 @@ export class Store {
         .run(project.id, JSON.stringify(state.design));
     this.db
       .prepare(
-        `INSERT INTO projects (id, name, summary, owner_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO projects (id, name, summary, owner_id, created_at, updated_at, recommended)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, summary = excluded.summary,
-           owner_id = excluded.owner_id, updated_at = excluded.updated_at`,
+           owner_id = excluded.owner_id, updated_at = excluded.updated_at,
+           recommended = excluded.recommended`,
       )
       .run(
         project.id,
@@ -2678,11 +2688,12 @@ export class Store {
         project.ownerId,
         project.createdAt,
         project.updatedAt,
+        state.recommended?.length ? JSON.stringify(state.recommended) : null,
       );
     this.db.prepare('DELETE FROM project_steps WHERE project_id = ?').run(project.id);
     const insertStep = this.db.prepare(
-      `INSERT INTO project_steps (id, project_id, position, title, state, session_id, links)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO project_steps (id, project_id, position, title, state, session_id, links, waits)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     state.steps.forEach((step, position) =>
       insertStep.run(
@@ -2693,6 +2704,7 @@ export class Store {
         step.state,
         step.sessionId,
         JSON.stringify(step.links),
+        step.waits?.length ? JSON.stringify(step.waits) : null,
       ),
     );
     const kept = new Set(state.sessionIds);
