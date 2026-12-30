@@ -278,6 +278,25 @@ describe('StartablePlan', () => {
     await waitFor(() => expect(created()).toHaveLength(1));
   });
 
+  it('keeps both of two quick starts, and asks about each agent in turn', async () => {
+    const { user, created } = show(plan(), {
+      'install.status': async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        throw new Error('no answer');
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Start work on "Docs"' }));
+    await user.click(screen.getByRole('button', { name: 'Start work on "Items"' }));
+    expect(screen.getByRole('img', { name: 'Starting "Docs"' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Starting "Items"' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Start without setup' }));
+    await waitFor(() => expect(created()).toHaveLength(1));
+    await user.click(await screen.findByRole('button', { name: 'Start without setup' }));
+    await waitFor(() =>
+      expect(created()).toMatchObject([{ stepIds: ['docs'] }, { stepIds: ['items'] }]),
+    );
+  });
+
   it('starts nothing for a project without a repository, and still shows the waits', async () => {
     show(plan({ repositories: [] }));
     expect(await screen.findByText(/It names the formats/)).toBeVisible();

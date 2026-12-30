@@ -52,8 +52,9 @@ export function StartablePlan({
   const supported = useFeature('start-steps');
   const { place, setPlace, agents } = useStartPlace(view, sessions);
   const [open, setOpen] = useState<string | null>(null);
-  const [checking, setChecking] = useState<string[]>([]);
-  const [setup, setSetup] = useState<SetupQuestion | null>(null);
+  // Another step can start while the agent of the first one is still checked.
+  const [checking, setChecking] = useState<StartRequest[]>([]);
+  const [questions, setQuestions] = useState<SetupQuestion[]>([]);
   const root = useRef<HTMLDivElement>(null);
 
   const canStart = supported && !!starts && !!place;
@@ -63,7 +64,7 @@ export function StartablePlan({
   const failed = own.filter((start) => start.error !== null);
   const starting = new Set([
     ...(view.starting ?? []),
-    ...checking,
+    ...checking.flatMap((start) => start.stepIds!),
     ...own.filter((start) => start.error === null).flatMap((start) => start.stepIds!),
   ]);
 
@@ -83,9 +84,12 @@ export function StartablePlan({
     row?.scrollIntoView?.({ block: 'nearest' });
   };
 
+  const settle = (start: StartRequest) => {
+    setChecking((all) => all.filter((one) => one !== start));
+    setQuestions((all) => all.filter((one) => one.start !== start));
+  };
   const begin = (start: StartRequest) => {
-    setSetup(null);
-    setChecking([]);
+    settle(start);
     starts!.begin(start);
   };
   const start = async (taken: ProjectStep[], ignoreWaits = false) => {
@@ -103,11 +107,11 @@ export function StartablePlan({
       stepIds,
       ...(ignoreWaits ? { ignoreWaits: true } : {}),
     };
-    setChecking(stepIds);
+    setChecking((all) => [...all, request]);
     // The control that had the focus is gone now.
     show(stepIds[0]!);
     const question = await checkSetup(request);
-    if (question) setSetup(question);
+    if (question) setQuestions((all) => [...all, question]);
     else begin(request);
   };
 
@@ -298,14 +302,12 @@ export function StartablePlan({
         phaseChoices={phaseChoices}
         starts={{ phase: phaseStart, step: stepStart }}
       />
-      {setup && (
+      {questions[0] && (
         <SetupDialog
-          {...setup}
+          key={questions[0].start.stepIds!.join()}
+          {...questions[0]}
           onStart={begin}
-          onCancel={() => {
-            setSetup(null);
-            setChecking([]);
-          }}
+          onCancel={() => settle(questions[0]!.start)}
         />
       )}
     </div>
