@@ -333,9 +333,13 @@ export class WorktreeService {
       return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
       return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
-    const unchanged = gemini.connected ? await captureWorktreeDirectories(worktree.path) : null;
-    if (gemini.connected) {
+    const candidate = review || pr?.state === 'merged' || pr?.state === 'closed';
+    let unchanged: (() => boolean) | null = null;
+    if (gemini.connected || (listing && candidate)) {
+      unchanged = await captureWorktreeDirectories(worktree.path);
       if (!unchanged) return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
+    }
+    if (gemini.connected) {
       if (listing) {
         const reason = await this.checkFolderUse(worktree.path);
         if (reason) return { ...base, state: 'in_use', reason };
@@ -347,7 +351,7 @@ export class WorktreeService {
     if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
     if (worktree.locked)
       return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
-    if (gemini.connected) {
+    if (unchanged) {
       const current = (await linkedWorktrees(main))?.worktrees.find(
         (tree) => tree.path === worktree.path,
       );
@@ -355,7 +359,7 @@ export class WorktreeService {
         const reason = await this.checkFolderUse(worktree.path, gemini.connected);
         if (reason) return { ...base, state: 'in_use', reason };
       }
-      if (!unchanged?.()) return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
+      if (!unchanged()) return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
       if (
         !isDeepStrictEqual(worktree, current) ||
         !isDeepStrictEqual(tracked, this.trackedPullRequest(entry))

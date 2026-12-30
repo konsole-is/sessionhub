@@ -608,6 +608,26 @@ describe('WorktreeService.remove', () => {
     }
   });
 
+  it.each(['claude', 'codex'] as const)(
+    'does not offer removal for a merged %s worktree containing an ignored repository',
+    async (agent) => {
+      const { git, worktree, pushCommit, trackPr, store, service, session } = setup();
+      store.updateSession('s', { agent });
+      writeFileSync(join(worktree, '.gitignore'), 'ignored/\n');
+      trackPr({ state: 'merged', headRefOid: pushCommit() });
+      expect(await service.list(session())).toMatchObject([{ state: 'safe' }]);
+      const nested = join(worktree, 'ignored', 'nested');
+      git(worktree, 'init', '-q', nested);
+      writeFileSync(join(nested, 'draft'), 'keep');
+      expect(git(worktree, 'status', '--porcelain')).toBe('');
+      await expect(service.remove(session(), worktree)).rejects.toThrow(/another checkout/);
+      expect(await service.list(session())).toMatchObject([
+        { state: 'in_use', reason: expect.stringContaining('another checkout') },
+      ]);
+      expect(existsSync(join(nested, 'draft'))).toBe(true);
+    },
+  );
+
   it('keeps the remote branch when it has commits that the pull request does not', async () => {
     const queries: string[] = [];
     const { worktree, pushCommit, trackPr, service, session } = setup({
