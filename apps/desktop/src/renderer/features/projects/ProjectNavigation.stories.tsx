@@ -388,6 +388,6 @@ export const Design: Story = {
 export const Decisions: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
-    await userEvent.click(await page.findByRole('tab', { name: 'Decisions' }));
+    await userEvent.click(await page.findByRole('tab', { name: /^Decisions/ }));
   },
 };

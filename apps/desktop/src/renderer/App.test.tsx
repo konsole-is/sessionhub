@@ -6530,7 +6530,7 @@ describe('App project alerts', () => {
     const { alerts } = await start([notice]);
     act(() => alerts.open(notice.source, 'n1'));
     expect(await screen.findByRole('heading', { name: 'Name the default' })).toHaveFocus();
-    expect(screen.getByRole('tab', { name: 'Decisions', selected: true })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Decisions/, selected: true })).toBeVisible();
     await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
   });
 
@@ -6630,7 +6630,7 @@ describe('App project alerts', () => {
         first ? projectView({ sessionIds: ['s1'], design: emptyProjectDesign() }) : next.promise,
     });
     await user.click(row());
-    await user.click(await screen.findByRole('tab', { name: 'Decisions' }));
+    await user.click(await screen.findByRole('tab', { name: /^Decisions/ }));
     first = false;
     act(() => invalidateTopic(client, 'projects'));
     act(() => alerts.open(notice.source, 'n1'));

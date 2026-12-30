@@ -1,7 +1,7 @@
 import type { ContextType } from 'react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RpcError,
   type DesignSection,
@@ -106,14 +106,14 @@ function show(handlers: Parameters<typeof installBridge>[0] = {}, decision = pen
   });
   const bridge = installBridge({ 'projects.get': () => structuredClone(view), ...handlers });
   const onOpenSession = vi.fn();
-  const { client } = renderWithQueries(
+  const { client, unmount } = renderWithQueries(
     <ProjectView
       projectId="p1"
       sessions={[session({ id: 'writer', title: 'Guide writer', projectId: 'p1' })]}
       onOpenSession={onOpenSession}
     />,
   );
-  return { ...bridge, onOpenSession, client, user: userEvent.setup(), view };
+  return { ...bridge, onOpenSession, client, unmount, user: userEvent.setup(), view };
 }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
@@ -367,7 +367,7 @@ describe('Project review', () => {
           design: { ...before, sections: [current], decisions: [decision], files: [] },
         }),
     });
-    await user.click(await screen.findByRole('tab', { name: 'Decisions' }));
+    await user.click(await screen.findByRole('tab', { name: /^Decisions/ }));
     await user.click(screen.getByText('Design · Earlier specification · v1'));
     expect(screen.getByText('Previously required')).toBeVisible();
   });
@@ -402,7 +402,7 @@ describe('Project review', () => {
     const plan = within(await screen.findByRole('region', { name: 'Plan' }));
     expect(plan.getByRole('button', { name: /Export three items/ })).toBeVisible();
     expect(plan.queryByRole('button', { name: /Export two items/ })).toBeNull();
-    await user.click(screen.getByRole('tab', { name: 'Decisions' }));
+    await user.click(screen.getByRole('tab', { name: /^Decisions/ }));
     const history = within(screen.getByRole('navigation', { name: 'Decisions' }));
     expect(history.getByRole('button', { name: /Export two items/ })).toBeVisible();
   });
@@ -444,7 +444,9 @@ describe('Project review', () => {
       renderWithQueries(<ProjectHistory />);
       const user = userEvent.setup();
       await user.click(await screen.findByRole('button', { name }));
-      expect(screen.getByRole('tab', { name: tab, selected: true })).toBeVisible();
+      expect(
+        screen.getByRole('tab', { name: new RegExp('^' + tab), selected: true }),
+      ).toBeVisible();
       await user.click(screen.getByRole('tab', { name: 'Activity' }));
       const activity = within(screen.getByRole('region', { name: 'Activity' }));
       await user.click(activity.getByRole('button', { name }));
@@ -566,7 +568,7 @@ describe('Project review', () => {
 
   it('shows the reviewed edits, unchanged context, link reasons and affected sessions', async () => {
     const { user, onOpenSession } = await open();
-    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+    const panel = screen.getByRole('tabpanel', { name: /^Decisions/ });
     expect(within(panel).getByRole('heading', { name: 'Fields' })).toBeVisible();
     const table = within(within(panel).getByRole('table'));
     expect(table.getByRole('cell', { name: '1' }).closest('tr')).toHaveAttribute('data-sign', '-');
@@ -607,9 +609,9 @@ describe('Project review', () => {
         onOpenSession={vi.fn()}
       />,
     );
-    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Decisions' }));
+    await userEvent.setup().click(await screen.findByRole('tab', { name: /^Decisions/ }));
     for (const id of ids) {
-      expect(screen.getByRole('tabpanel', { name: 'Decisions' })).toHaveTextContent(
+      expect(screen.getByRole('tabpanel', { name: /^Decisions/ })).toHaveTextContent(
         'Write the docs · Guide · ' + id,
       );
       expect(
@@ -637,7 +639,7 @@ describe('Project review', () => {
           },
         },
       );
-      const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+      const panel = screen.getByRole('tabpanel', { name: /^Decisions/ });
       expect(panel).toHaveTextContent('- ' + prefix + '| Default | Manual | except upgrades |');
       expect(panel).toHaveTextContent('+ ' + prefix + '| Default | Manual | including upgrades |');
     },
@@ -692,7 +694,7 @@ describe('Project review', () => {
       },
     );
     await user.click(button('Show rendered changes'));
-    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+    const panel = screen.getByRole('tabpanel', { name: /^Decisions/ });
     expect(panel).toHaveTextContent('Preview unavailable. Showing the source diff.');
     expect(panel.textContent).toContain('- ' + body);
     expect(panel.textContent).toContain('+ <b>New requirement</b>');
@@ -709,7 +711,7 @@ describe('Project review', () => {
         after: { ...pending.after, sections: [{ ...next, body }] },
       },
     );
-    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+    const panel = screen.getByRole('tabpanel', { name: /^Decisions/ });
     expect(panel.textContent).toContain('- Old requirement');
     expect(panel.textContent).toContain('+ ' + body);
     expect(button('Reject')).toBeVisible();
@@ -734,7 +736,7 @@ describe('Project review', () => {
         ],
       },
     );
-    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+    const panel = screen.getByRole('tabpanel', { name: /^Decisions/ });
     expect(within(panel).getByText('Replace').closest('li')).toHaveAttribute('data-sign', '-');
     expect(within(panel).getByText('Update').closest('li')).toHaveAttribute('data-sign', '+');
     expect(within(panel).getByText('stable').closest('li')).not.toHaveAttribute('data-sign');
@@ -983,7 +985,7 @@ describe('Project review', () => {
       />
     );
     const { rerender } = renderWithQueries(view);
-    const enter = async () => user.click(await screen.findByRole('tab', { name: 'Decisions' }));
+    const enter = async () => user.click(await screen.findByRole('tab', { name: /^Decisions/ }));
     await enter();
     const field = () => screen.getByRole('textbox', { name: 'Discussion comment' });
     const target = () => screen.getByRole('combobox', { name: 'Comment on' });
@@ -1028,6 +1030,56 @@ describe('Project review', () => {
     );
     await user.click(list.getByRole('button', { name: /Export two items/ }));
     expect(field()).toHaveValue('More context please');
+  });
+
+  describe('decisions that wait for the owner', () => {
+    beforeEach(() => localStorage.clear());
+    const row = () =>
+      within(screen.getByRole('navigation', { name: 'Decisions' })).getByRole('button', {
+        name: /Export two items/,
+      });
+    const waiting = async () =>
+      within(await screen.findByRole('region', { name: 'Pending reviews' }));
+
+    it('shows how many wait on the tab', async () => {
+      show();
+      expect(
+        await screen.findByRole('tab', { name: 'Decisions 1 decision waits for you' }),
+      ).toBeVisible();
+    });
+
+    it('shows no number and no tag after the owner decided', async () => {
+      const { user } = show({}, { ...pending, status: 'accepted' });
+      await user.click(await screen.findByRole('tab', { name: 'Decisions' }));
+      expect(row()).not.toHaveTextContent(/New|To review/);
+    });
+
+    it('is new until the owner opens it, also after a restart of the app', async () => {
+      const { user, unmount } = show();
+      expect((await waiting()).getByText('New')).toBeVisible();
+      await user.click(screen.getByRole('tab', { name: /^Decisions/ }));
+      await waitFor(() => expect(row()).toHaveTextContent('To review'));
+      unmount();
+      show();
+      expect((await waiting()).getByText('To review')).toBeVisible();
+    });
+
+    it('is new again after a new revision', async () => {
+      const { unmount } = await open();
+      await waitFor(() => expect(row()).toHaveTextContent('To review'));
+      unmount();
+      show({}, { ...pending, revision: 2, history: [pending] });
+      expect((await waiting()).getByText('New')).toBeVisible();
+    });
+
+    it('moves between the tabs with the arrow keys', async () => {
+      const { user } = show();
+      await user.click(await screen.findByRole('tab', { name: 'Design' }));
+      await user.keyboard('{ArrowRight}');
+      expect(screen.getByRole('tab', { name: /^Decisions/, selected: true })).toBeVisible();
+      await user.keyboard('{ArrowLeft}');
+      expect(screen.getByRole('tab', { name: 'Design', selected: true })).toBeVisible();
+    });
   });
 
   it('attaches a question to a specific design edit without accepting it', async () => {
@@ -1217,7 +1269,7 @@ it('opens pending decisions first and keeps accepted decisions accessible beside
     proposal: { ...pending.proposal, title: 'Keep existing exports' },
   });
   act(() => invalidateTopic(client, 'projects'));
-  await user.click(screen.getByRole('tab', { name: 'Decisions' }));
+  await user.click(screen.getByRole('tab', { name: /^Decisions/ }));
   const nav = within(screen.getByRole('navigation', { name: 'Decisions' }));
   expect(nav.getByRole('button', { name: /Export two items/ })).toHaveAttribute(
     'aria-current',

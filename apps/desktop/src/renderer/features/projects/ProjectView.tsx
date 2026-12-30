@@ -52,6 +52,8 @@ import { focusFirstPart, useParts } from '../../keys/useParts.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { SharedFile } from './ProjectArtifacts.tsx';
 import { useDetailPage } from './ProjectFilePage.tsx';
+import { Count } from '../reviews/ReviewsView.tsx';
+import { reviewTag, useOpenedRevisions } from './openedRevisions.ts';
 import { DesignSectionView, DesignReferences } from './DesignSections.tsx';
 import { type ProjectContext, StepReferences, linksForStep } from './ProjectLinks.tsx';
 import { DecisionList, Decisions, DecisionImpact } from './Decisions.tsx';
@@ -131,6 +133,7 @@ export function ProjectView({
   const tabId = useId();
   const [tab, setTab] = useState<Tab>('Overview');
   const [section, setSection] = useState<string | null>(null);
+  const { openedRevisions, markOpened } = useOpenedRevisions(projectId);
   const [phaseChoices, setPhaseChoices] = useState(new Map<string, boolean>());
   const repositoryChoices = useState<RepositorySelection>(initialRepositories);
   const [step, setStep] = useState<string | null>(null);
@@ -185,7 +188,7 @@ export function ProjectView({
   useArrowList(bar, {
     items: '[role="tab"]',
     orientation: 'horizontal',
-    onStep: (el) => switchTab(el.textContent as Tab),
+    onStep: (el) => switchTab(el.dataset.tab as Tab),
   });
   useLayoutEffect(() => {
     if (tab === 'Overview' && step) {
@@ -238,6 +241,8 @@ export function ProjectView({
             revision: shownRevision.revision,
           };
     if (!place) return;
+    if (place.kind === 'decision')
+      markOpened(place.decisionId, place.revision, view?.design?.decisions ?? []);
     onHeld.current = onShow?.(place) ?? null;
     reportHeld();
   });
@@ -295,6 +300,7 @@ export function ProjectView({
     sessionName,
     openSession: onOpenSession,
     inProject: (id) => view.sessionIds.includes(id),
+    reviewTag: (d) => reviewTag(d, openedRevisions[d.id]),
     openFile: (value) => {
       dropTarget();
       if (!file) remember?.();
@@ -374,11 +380,20 @@ export function ProjectView({
                     key={name}
                     id={tabId + name}
                     role="tab"
+                    data-tab={name}
                     aria-selected={tab === name}
                     aria-controls={tabId + 'panel'}
                     onClick={() => switchTab(name)}
                   >
                     {name}
+                    {name === 'Decisions' && (
+                      <Count
+                        count={waiting.length}
+                        label={
+                          count(waiting.length, 'decision waits', 'decisions wait') + ' for you'
+                        }
+                      />
+                    )}
                   </button>
                 ))}
               </div>

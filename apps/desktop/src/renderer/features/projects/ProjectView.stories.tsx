@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import type { PlanChangeResult } from '@sessionhub/protocol';
+import { emptyProjectDesign, type PlanChangeResult } from '@sessionhub/protocol';
+import { projectDecision } from '../../test/fixtures.ts';
 import { ProjectView } from './ProjectView.tsx';
 import { storyProject, storySessions, storyStop } from './storyData.ts';
 
@@ -44,6 +45,28 @@ export const AChangeThatWaits: Story = {
         'projects.get': () => ({ ...storyProject, pending: [storyStop] }),
         'projects.confirmChange': (): PlanChangeResult => ({ applied: true, skipped: [] }),
         'projects.dropChange': () => null,
+      },
+    },
+  },
+};
+
+/** Two decisions wait. Each is new until it opens, and then it is to review. */
+export const DecisionsThatWait: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        'projects.get': () => ({
+          ...storyProject,
+          design: {
+            ...emptyProjectDesign(),
+            decisions: [
+              projectDecision({ status: 'accepted' }),
+              projectDecision({ id: '002', revision: 2 }),
+              projectDecision({ id: '003', kind: 'correction' }),
+            ],
+          },
+        }),
+        'projects.review': () => null,
       },
     },
   },
