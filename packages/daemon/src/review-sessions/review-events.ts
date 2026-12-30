@@ -14,10 +14,10 @@ import {
   NO_ANSWER,
   published,
   sameState,
+  shownAt,
   stateOfThread,
   type Heard,
 } from './following.ts';
-import { shownAt } from './new-comments.ts';
 import { openPoints, ownerComments, pointKey, pointsOf, unreadComments } from './points.ts';
 
 /** Something on the pull request that the agent must assess. */

@@ -104,6 +104,14 @@ describe('the list of concerns', () => {
     expect(texts()).toEqual([expect.stringContaining('Name the constant.')]);
   });
 
+  it('waits for nobody after the pull request ended', async () => {
+    const { pullRequest } = three;
+    show({ ...three, pullRequest: { ...pullRequest, state: 'merged' } });
+    const filters = within(await screen.findByRole('radiogroup', { name: 'Show concerns' }));
+    expect(filters.getByRole('radio', { name: /^Not settled/ })).toBeVisible();
+    expect(screen.queryByText(/Waiting for/)).toBeNull();
+  });
+
   it('shows the full text of a long comment', async () => {
     const long = 'If ten workers fail together, they all try again together. '.repeat(20).trim();
     show(reviewView({ host, ...concerns([mine('T1', long), 'waiting']) }));

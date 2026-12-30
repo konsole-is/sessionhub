@@ -231,8 +231,8 @@ describe('new comments', manyGitCommands, () => {
     expect(
       await env.client.request('reviews.newComments', { sessionIds: [session.id, 'gone'] }),
     ).toEqual([
-      { sessionId: session.id, ids: [], concerns: [] },
-      { sessionId: 'gone', ids: [], concerns: [] },
+      { sessionId: session.id, ids: [], concerns: [], advice: null },
+      { sessionId: 'gone', ids: [], concerns: [], advice: null },
     ]);
   });
 
@@ -264,7 +264,18 @@ describe('new comments', manyGitCommands, () => {
       target: { kind: 'comment', commentId: 'a' },
       body: 'Good.',
     });
-    expect(env.daemon.store.review(session.id)!.seenComments).toEqual(['b', 'a']);
+    expect(env.daemon.store.review(session.id)!.seenComments).toEqual([
+      'b',
+      'a',
+      expect.any(String),
+    ]);
+  });
+
+  it('takes a comment of the owner on GitHub as an answer to the ones before it', async () => {
+    const [a, mine, b] = [comment('a', author), comment('mine', 'owner'), comment('b', author)];
+    const q = comment('q', 'owner');
+    const threads = [thread('T_1', 'R_1', [q, comment('c', 'lee')])];
+    expect(await poll([a, mine, b], threads)).toEqual(['b', 'c']);
   });
 
   it('announces nothing from before the version that watches comments', async () => {

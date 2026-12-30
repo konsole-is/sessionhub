@@ -168,7 +168,8 @@ discussion and the \`text_id\` of the message.
 It works only in a review session, after the owner submitted a review. A message says what
 changed on the pull request and lists the concerns of the owner. Answer it with one call: a
 \`decision\` and a \`note\` for each listed concern, and the \`outcome\` for the whole pull
-request. It posts nothing on the code host.
+request. When the owner answers in the chat what a concern waited for, call it again with the
+number of the last message. It posts nothing on the code host.
 
 ## write_update
 

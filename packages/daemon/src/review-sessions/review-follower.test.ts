@@ -493,6 +493,17 @@ describe('following a pull request after the review of the owner', manyGitComman
       expect((await view()).concerns).toMatchObject([{ id, group: 'waiting' }]);
     });
 
+    it('keeps the comments about other things new after a reply about it', async () => {
+      const { first, id } = await withPoint();
+      await poll([], withComments(first, comment('IC_2', world.author, 'What about the docs?')));
+      await world.env.client.request('reviews.reply', {
+        sessionId: world.session.id,
+        target: { kind: 'point', id },
+        body: 'Please add a test too.',
+      });
+      expect((await view()).newComments).toEqual(['IC_2']);
+    });
+
     it('is settled by a reply of the owner that settles it', async () => {
       const { id } = await withPoint();
       await world.env.client.request('reviews.reply', {
@@ -1380,14 +1391,16 @@ describe('following a pull request after the review of the owner', manyGitComman
       const waiting = () =>
         world.env.client.request('reviews.newComments', { sessionIds: [world.session.id] });
       expect(await waiting()).toEqual([
-        { sessionId: world.session.id, ids: [], concerns: ['T_1'] },
+        { sessionId: world.session.id, ids: [], concerns: ['T_1'], advice: 'ask_owner' },
       ]);
       await world.env.client.request('reviews.settle', {
         sessionId: world.session.id,
         id: 'T_1',
         settled: true,
       });
-      expect(await waiting()).toEqual([{ sessionId: world.session.id, ids: [], concerns: [] }]);
+      expect(await waiting()).toEqual([
+        { sessionId: world.session.id, ids: [], concerns: [], advice: null },
+      ]);
     });
 
     it('comes for a question on the whole pull request while a concern needs the owner already', async () => {
@@ -1408,6 +1421,7 @@ describe('following a pull request after the review of the owner', manyGitComman
           title: expect.stringMatching(/: Your decision$/),
           body: reason,
           tab: 'reviews',
+          advice: 'ask_owner',
         },
       ]);
     });
@@ -1547,6 +1561,7 @@ describe('following a pull request after the review of the owner', manyGitComman
           title: expect.stringMatching(/: Review again$/),
           body: 'The retry is new.',
           tab: 'changes',
+          advice: 'review_again',
         },
       ]);
     });
