@@ -4,19 +4,28 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { keys } from './api/queries.ts';
 import { App } from './App.tsx';
 import { loadPage } from './load-page.ts';
+import type { Notice } from '../shared/bridge.ts';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
-import { projectStep, projectView, session } from './test/fixtures.ts';
+import {
+  pendingChange,
+  projectDecision,
+  projectStep,
+  projectView,
+  session,
+} from './test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
 import { concerns, hostComment, hostThread, reviewView, sentReview } from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
+  emptyProjectDesign,
   RpcError,
   type Artifact,
   type GitView,
   type Overview,
+  type ProjectAlertItem,
   type Session,
   type Terminal,
 } from '@sessionhub/protocol';
@@ -6342,6 +6351,238 @@ describe('App prompt bar', () => {
     await agentTextarea();
     press({ code: 'Comma', key: ',', ctrlKey: true });
     expect(await findTab('General')).toHaveAttribute('aria-current', 'page');
+  });
+});
+
+describe('App project alerts', () => {
+  /** Lets the page report what it shows, which it does in a timer. */
+  const settled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  const about = (id: string, item: ProjectAlertItem, projectId = 'p1'): Notice => ({
+    id,
+    at: 1,
+    title: 'Session export: something waits for you',
+    body: '',
+    read: false,
+    source: { kind: 'project', projectId, item },
+  });
+  const decision: ProjectAlertItem = { kind: 'decision', decisionId: '002', revision: 1 };
+  const answer: ProjectAlertItem = { kind: 'answer', decisionId: '001', commentId: '7' };
+  const change: ProjectAlertItem = { kind: 'planChange', changeId: 'c1' };
+  const loaded = () =>
+    projectView({
+      sessionIds: ['s1'],
+      pending: [pendingChange({ id: 'c1', requestedBy: 's1' })],
+      design: {
+        ...emptyProjectDesign(),
+        decisions: [
+          projectDecision({
+            comments: [
+              {
+                id: '6',
+                memberId: 'owner',
+                sessionId: null,
+                at: 2,
+                text: '@agent Is it safe?',
+                revision: 1,
+              },
+              {
+                id: '7',
+                memberId: 'owner',
+                sessionId: 's1',
+                at: 3,
+                text: 'Yes, it is safe.',
+                revision: 1,
+                replyTo: '6',
+              },
+            ],
+          }),
+          projectDecision({ id: '002', proposal: titled('Name the default') }),
+          projectDecision({ id: '003', proposal: titled('Keep the old format') }),
+        ],
+      },
+    });
+  const titled = (title: string) => ({ ...projectDecision().proposal, title });
+  const start = async (
+    notices: Notice[] = [],
+    handlers: Parameters<typeof installBridge>[0] = {},
+  ) => {
+    const app = setup([session({ id: 's1', title: 'Export API', projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': loaded,
+      ...handlers,
+    });
+    await screen.findByRole('group', { name: 'Session export' });
+    const show = (items: Notice[]) =>
+      act(() => {
+        for (const listener of app.alerts.inbox) listener(items);
+      });
+    show(notices);
+    return { ...app, show, user: userEvent.setup() };
+  };
+  const row = () =>
+    within(screen.getByRole('group', { name: 'Session export' })).getByRole('button', {
+      name: /^Session export/,
+    });
+  const dot = () => screen.queryByRole('img', { name: 'Unread alert' });
+
+  it('opens the decision of an alert, not another one that waits, and reads the alert', async () => {
+    const notice = about('n1', decision);
+    const { alerts } = await start([notice]);
+    act(() => alerts.open(notice.source, 'n1'));
+    expect(await screen.findByRole('heading', { name: 'Name the default' })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Decisions', selected: true })).toBeVisible();
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
+  });
+
+  it('opens the discussion at the answer of an alert', async () => {
+    const notice = about('n1', answer);
+    const { alerts } = await start([notice]);
+    act(() => alerts.open(notice.source, 'n1'));
+    const text = await screen.findByText('Yes, it is safe.');
+    expect(document.activeElement).toContainElement(text);
+    expect(document.activeElement).not.toHaveTextContent('Is it safe?');
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
+  });
+
+  it('opens the plan change of an alert, also from another tab of the project', async () => {
+    const notice = about('n1', change);
+    const { alerts, user } = await start([notice]);
+    await user.click(row());
+    await user.click(await screen.findByRole('tab', { name: 'Design' }));
+    act(() => alerts.open(notice.source, 'n1'));
+    const waiting = await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    expect(waiting).toBeVisible();
+    expect(waiting).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('waits for the read that holds a decision from after the last read', async () => {
+    const notice = about('n1', { kind: 'decision', decisionId: '004', revision: 1 });
+    const fresh = Promise.withResolvers<ReturnType<typeof loaded>>();
+    let first = true;
+    const { alerts, client, user } = await start([], {
+      'projects.get': () => (first ? loaded() : fresh.promise),
+    });
+    await user.click(row());
+    await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    first = false;
+    act(() => void client.invalidateQueries({ queryKey: keys.project('p1') }));
+    act(() => alerts.open(notice.source, 'n1'));
+    await settled();
+    expect(alerts.mark).not.toHaveBeenCalled();
+    const view = loaded();
+    view.design!.decisions.push(projectDecision({ id: '004', proposal: titled('Sign the file') }));
+    await act(async () => fresh.resolve(view));
+    expect(await screen.findByRole('heading', { name: 'Sign the file' })).toHaveFocus();
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
+  });
+
+  it('opens the project when the plan change of an alert is over', async () => {
+    const notice = about('n1', { kind: 'planChange', changeId: 'gone' });
+    const { alerts } = await start([notice]);
+    act(() => alerts.open(notice.source, 'n1'));
+    expect(await screen.findByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
+  });
+
+  it('leaves the alert unread when the project does not load or no longer exists', async () => {
+    const { alerts } = await start([], {
+      'projects.get': () => {
+        throw new Error('Cannot load the project');
+      },
+    });
+    act(() => alerts.open(about('n1', change).source, 'n1'));
+    await screen.findByText('Cannot load the project');
+    act(() => alerts.open(about('n2', change, 'gone').source, 'n2'));
+    expect(await screen.findByText(/This project is unavailable/)).toBeVisible();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
+  it('leaves the alert unread while an error hides the project', async () => {
+    let broken = false;
+    const { alerts, client, user } = await start([], {
+      'projects.get': () => {
+        if (broken) throw new Error('Cannot load the project');
+        return loaded();
+      },
+    });
+    await user.click(row());
+    await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    broken = true;
+    await act(() => client.invalidateQueries({ queryKey: keys.project('p1') }));
+    await screen.findByText('Cannot load the project');
+    act(() => alerts.open(about('n1', change).source, 'n1'));
+    await settled();
+    expect(alerts.mark).not.toHaveBeenCalled();
+    broken = false;
+    await act(() => client.invalidateQueries({ queryKey: keys.project('p1') }));
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
+  });
+
+  it('leaves the alert of a plan change unread when Back returns to another tab', async () => {
+    const { alerts, show, user } = await start();
+    await user.click(row());
+    await user.click(await screen.findByRole('button', { name: /Decision 002/ }));
+    await user.click(screen.getByRole('button', { name: /Export API/ }));
+    await screen.findByRole('heading', { name: 'Export API' });
+    show([about('n1', change)]);
+    press({ key: 'Backspace', code: 'Backspace', shiftKey: true });
+    expect(await screen.findByRole('heading', { name: 'Name the default' })).toBeVisible();
+    await settled();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
+  it('goes back to the page from before the alert', async () => {
+    const { alerts } = await start();
+    await screen.findByRole('heading', { name: 'Export API' });
+    act(() => alerts.open(about('n1', decision).source, 'n1'));
+    await screen.findByRole('heading', { name: 'Name the default' });
+    press({ key: 'Backspace', code: 'Backspace', shiftKey: true });
+    expect(await screen.findByRole('heading', { name: 'Export API' })).toBeVisible();
+  });
+
+  it('marks the project row until the alerts of the project are read', async () => {
+    const { show } = await start([about('n1', decision, 'p2')]);
+    expect(dot()).toBeNull();
+    show([about('n1', decision)]);
+    expect(dot()).toBeInTheDocument();
+    show([{ ...about('n1', decision), read: true }]);
+    expect(dot()).toBeNull();
+  });
+
+  it('reads the alerts of what the owner opens from the project page, and no others', async () => {
+    const { alerts, user } = await start([
+      about('change', change),
+      about('decision', decision),
+      about('newer', { kind: 'decision', decisionId: '002', revision: 2 }),
+      about('answer', answer),
+      about('elsewhere', decision, 'p2'),
+    ]);
+    await user.click(row());
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['change'], true]]));
+    await user.click(screen.getByRole('button', { name: /Decision 002/ }));
+    await waitFor(() => expect(alerts.mark.mock.calls.slice(1)).toEqual([[['decision'], true]]));
+  });
+
+  it('leaves an alert unread that arrives while its place shows', async () => {
+    const { alerts, show, user } = await start();
+    await user.click(row());
+    await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    await settled();
+    show([about('n1', change)]);
+    await settled();
+    expect(alerts.mark).not.toHaveBeenCalled();
+    expect(dot()).toBeInTheDocument();
+  });
+
+  it('tells the main process which project it shows', async () => {
+    const { alerts, user } = await start();
+    expect(alerts.setShownProject).toHaveBeenLastCalledWith(null);
+    await user.click(row());
+    expect(alerts.setShownProject).toHaveBeenLastCalledWith('p1');
+    await user.click(screen.getByRole('button', { name: /Export API/ }));
+    expect(alerts.setShownProject).toHaveBeenLastCalledWith(null);
   });
 });
 

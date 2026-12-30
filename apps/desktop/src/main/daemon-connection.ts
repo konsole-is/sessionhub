@@ -21,15 +21,16 @@ import {
 import type { ConnectionState, DaemonInfo } from '../shared/bridge.ts';
 import { TerminalAttachments } from './terminal-attachments.ts';
 
-const NOTIFICATIONS: NotificationName[] = [
-  'changed',
-  'terminal.data',
-  'terminal.exit',
-  'git.alert',
-  'session.alert',
-  'theme.proposed',
-  'theme.ended',
-];
+const NOTIFICATIONS = Object.keys({
+  changed: true,
+  'terminal.data': true,
+  'terminal.exit': true,
+  'git.alert': true,
+  'session.alert': true,
+  'project.alert': true,
+  'theme.proposed': true,
+  'theme.ended': true,
+} satisfies Record<NotificationName, true>) as NotificationName[];
 
 /**
  * The CLI of the workspace, run by the system Node. `make start` and `make dev` use it.

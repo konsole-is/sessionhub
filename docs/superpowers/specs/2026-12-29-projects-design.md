@@ -239,7 +239,7 @@ The Phases column shows the phases of the session. Above them, a track shows whe
 
 ### Project alerts
 
-State: The daemon sends the alerts. The bell does not show them yet.
+State: Built.
 
 The bell in the sidebar already keeps the alerts of sessions, Git and reviews, with All and Unread. A project adds its own alerts to the same bell. There is no second notification panel.
 

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import type { ProjectAlertItem } from '@sessionhub/protocol';
 import { Inbox, isCurrentPopup } from './inbox.ts';
 
 const alert = {
@@ -385,6 +386,83 @@ describe('a notice about concerns', () => {
     expect(inbox.list()).toMatchObject([{ read: false }]);
     await inbox.syncReviews(async () => [{ sessionId: 's', ids: [], concerns: ['T_1'] }]);
     expect(inbox.list()).toMatchObject([{ read: true }]);
+  });
+});
+
+describe('a notice about a project', () => {
+  const decision = (decisionId: string, revision = 1): ProjectAlertItem => ({
+    kind: 'decision',
+    decisionId,
+    revision,
+  });
+  const change: ProjectAlertItem = { kind: 'planChange', changeId: 'c1' };
+  const answer: ProjectAlertItem = { kind: 'answer', decisionId: '001', commentId: '7' };
+  const about = (item: ProjectAlertItem, projectId = 'p1') => ({
+    projectId,
+    item,
+    title: 'Export: decision 001 waits for you',
+    body: 'Export two items',
+  });
+  const fileOf = () => {
+    const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    return join(folder, 'notifications.json');
+  };
+
+  it('keeps what it opens after a restart', () => {
+    const file = fileOf();
+    const inbox = new Inbox(file, () => {});
+    for (const item of [decision('001'), change, answer]) inbox.receive(about(item));
+    expect(new Inbox(file, () => {}).list().map((n) => n.source)).toEqual([
+      { kind: 'project', projectId: 'p1', item: answer },
+      { kind: 'project', projectId: 'p1', item: change },
+      { kind: 'project', projectId: 'p1', item: decision('001') },
+    ]);
+  });
+
+  it('is skipped when the saved file does not say what it opens', () => {
+    const file = fileOf();
+    const inbox = new Inbox(file, () => {});
+    inbox.receive(about(change));
+    const [saved] = inbox.list();
+    const damaged = [{ kind: 'planChange' }, { kind: 'decision', decisionId: '001' }, null].map(
+      (item) => ({ ...saved, source: { ...saved!.source, item } }),
+    );
+    writeFileSync(file, JSON.stringify([...damaged, saved]));
+    expect(new Inbox(file, () => {}).list()).toEqual([saved]);
+  });
+
+  it('is read once its item no longer waits, and the notices of what still waits stay unread', async () => {
+    const inbox = new Inbox(fileOf(), () => {});
+    for (const item of [decision('001'), decision('001', 2), change, answer])
+      inbox.receive(about(item));
+    inbox.receive(about(decision('001'), 'p2'));
+    const read = vi.fn(async (_projectIds: string[]) => [
+      { projectId: 'p1', waiting: [decision('001', 2), answer] },
+      { projectId: 'p2', waiting: [] },
+    ]);
+    await inbox.syncProjects(read);
+    expect(read.mock.calls).toEqual([[['p2', 'p1']]]);
+    expect(inbox.list().map((n) => n.read)).toEqual([true, false, true, false, true]);
+  });
+
+  it('stays unread when it arrives during the read', async () => {
+    const inbox = new Inbox(fileOf(), () => {});
+    inbox.receive(about(change));
+    await inbox.syncProjects(async () => {
+      inbox.receive(about(decision('002')));
+      return [{ projectId: 'p1', waiting: [] }];
+    });
+    expect(inbox.list().map((n) => n.read)).toEqual([false, true]);
+  });
+
+  it('asks the daemon nothing while no notice of a project is unread', async () => {
+    const inbox = new Inbox(fileOf(), () => {});
+    inbox.receive(alert);
+    inbox.mark([inbox.receive(about(change))], true);
+    const read = vi.fn(async () => []);
+    await inbox.syncProjects(read);
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

@@ -123,6 +123,7 @@ const bridge: Bridge = {
     },
     mark: (ids, read) => ipcRenderer.send(channels.mark, ids, read),
     setShownSession: (sessionId) => ipcRenderer.send(channels.alertShownSession, sessionId),
+    setShownProject: (projectId) => ipcRenderer.send(channels.alertShownProject, projectId),
     onOpen: (listener) => {
       const off = subscribe(channels.alertOpen, listener);
       ipcRenderer.send(channels.alertOpen);

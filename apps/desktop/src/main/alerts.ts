@@ -1,4 +1,7 @@
-import type { Config, GitAlert, SessionAlert } from '@sessionhub/protocol';
+import type { Config, GitAlert, ProjectAlert, SessionAlert } from '@sessionhub/protocol';
+
+/** An alert of the daemon, about a session, an item on the code host or a project. */
+export type Alert = GitAlert | SessionAlert | ProjectAlert;
 
 type NotificationSettings = Config['reviews']['notifications'];
 
@@ -8,6 +11,8 @@ export interface Look {
   focused: boolean;
   /** The session that the main window shows, or null. */
   sessionId: string | null;
+  /** The project that the main window shows, or null. */
+  projectId: string | null;
 }
 
 export interface AlertDeps {
@@ -17,28 +22,23 @@ export interface AlertDeps {
   /** Shows a desktop notification without a sound of the system, with `onClick` for a click. */
   notify(title: string, body: string, onClick: () => void): void;
   playSound(sound: NotificationSettings['soundName']): void;
-  /** Brings the main window forward at the session prompt or Git entry. */
-  open(alert: GitAlert | SessionAlert): void;
+  /** Brings the main window forward at what the alert is about. */
+  open(alert: Alert): void;
 }
 
-/** Whether `alert` shows: notifications are on, and the owner does not look at its session. */
-export function shouldShow(
-  alert: SessionAlert,
-  settings: NotificationSettings,
-  look: Look,
-): boolean {
+/** Whether `alert` shows: notifications are on, and the owner does not look at its session or project. */
+export function shouldShow(alert: Alert, settings: NotificationSettings, look: Look): boolean {
   if (!settings.enabled) return false;
-  return !(settings.notWhileLooking && look.focused && look.sessionId === alert.sessionId);
+  const shown =
+    'projectId' in alert ? look.projectId === alert.projectId : look.sessionId === alert.sessionId;
+  return !(settings.notWhileLooking && look.focused && shown);
 }
 
 /**
  * Shows `alert` as a desktop notification with the chosen sound of the app, unless the
- * settings say no. A click opens the session or Git entry. Resolves whether it showed.
+ * settings say no. A click opens what the alert is about. Resolves whether it showed.
  */
-export async function presentAlert(
-  alert: GitAlert | SessionAlert,
-  deps: AlertDeps,
-): Promise<boolean> {
+export async function presentAlert(alert: Alert, deps: AlertDeps): Promise<boolean> {
   const settings = await deps.settings();
   if (!settings || !shouldShow(alert, settings, deps.look())) return false;
   deps.notify(alert.title, alert.body, () => deps.open(alert));

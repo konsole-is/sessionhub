@@ -1,9 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { GitAlert, ParamsOf, ResultOf, ReviewEntry, SessionAlert } from '@sessionhub/protocol';
+import type {
+  GitAlert,
+  ParamsOf,
+  ProjectAlertItem,
+  ResultOf,
+  ReviewEntry,
+} from '@sessionhub/protocol';
 import type { Notice, NoticeSource } from '../shared/bridge.ts';
+import type { Alert } from './alerts.ts';
 
-export function noticeSource(alert: GitAlert | SessionAlert): NoticeSource {
+export function noticeSource(alert: Alert): NoticeSource {
+  if ('projectId' in alert)
+    return { kind: 'project', projectId: alert.projectId, item: alert.item };
   const { sessionId } = alert;
   if (alert.review) return { kind: 'review', sessionId, ...alert.review };
   return 'entry' in alert
@@ -41,13 +50,30 @@ function validReviewEntry(entry: ReviewEntry): boolean {
   return entry?.kind === 'others' || (entry?.kind === 'sent' && typeof entry.id === 'string');
 }
 
+function validItem(item: ProjectAlertItem): boolean {
+  if (item?.kind === 'planChange') return typeof item.changeId === 'string';
+  if (item?.kind !== 'decision' && item?.kind !== 'answer') return false;
+  return (
+    typeof item.decisionId === 'string' &&
+    (item.kind === 'answer' ? typeof item.commentId === 'string' : Number.isFinite(item.revision))
+  );
+}
+
+function sameItem(a: ProjectAlertItem, b: ProjectAlertItem): boolean {
+  if (a.kind === 'planChange') return b.kind === 'planChange' && a.changeId === b.changeId;
+  if (a.kind === 'answer')
+    return b.kind === 'answer' && a.decisionId === b.decisionId && a.commentId === b.commentId;
+  return b.kind === 'decision' && a.decisionId === b.decisionId && a.revision === b.revision;
+}
+
 const isIds = (ids: unknown): ids is string[] =>
   Array.isArray(ids) && ids.every((id) => typeof id === 'string');
 
-function valid(n: Notice): boolean {
-  const source = n?.source;
+function validSource(source: NoticeSource | undefined): boolean {
+  if (source?.kind === 'project')
+    return typeof source.projectId === 'string' && validItem(source.item);
   if (typeof source?.sessionId !== 'string') return false;
-  const destination =
+  return (
     (source.kind === 'session' &&
       (source.tab === undefined || source.tab === 'reviews' || source.tab === 'changes')) ||
     (source.kind === 'review' &&
@@ -62,9 +88,13 @@ function valid(n: Notice): boolean {
       typeof source.key === 'string' &&
       validEntry(source.entry) &&
       (source.entries === undefined ||
-        (Array.isArray(source.entries) && source.entries.every(validEntry))));
+        (Array.isArray(source.entries) && source.entries.every(validEntry))))
+  );
+}
+
+function valid(n: Notice): boolean {
   return (
-    destination &&
+    validSource(n?.source) &&
     typeof n.id === 'string' &&
     typeof n.title === 'string' &&
     typeof n.body === 'string' &&
@@ -131,7 +161,7 @@ export class Inbox {
     return this.items;
   }
 
-  receive(alert: GitAlert | SessionAlert) {
+  receive(alert: Alert) {
     const notice: Notice = {
       id: randomUUID(),
       at: Date.now(),
@@ -235,6 +265,33 @@ export class Inbox {
       });
     });
     if (updated.some((n, i) => n !== this.items[i])) this.save(updated);
+  }
+
+  /**
+   * Marks the unread notices of projects read whose item no longer waits for the owner. A notice
+   * that arrives during `read` stays as it is.
+   */
+  async syncProjects(read: (projectIds: string[]) => Promise<ResultOf<'projects.waiting'>>) {
+    const before = new Set<string>();
+    const projectIds = new Set<string>();
+    for (const { id, source, read: isRead } of this.items) {
+      if (isRead || source.kind !== 'project') continue;
+      before.add(id);
+      projectIds.add(source.projectId);
+    }
+    if (!before.size) return;
+    const found = await read([...projectIds]);
+    const waiting = new Map(found.map((each) => [each.projectId, each.waiting]));
+    const over = this.items.filter(({ id, read, source }) => {
+      if (read || !before.has(id) || source.kind !== 'project') return false;
+      const items = waiting.get(source.projectId);
+      return items !== undefined && !items.some((item) => sameItem(item, source.item));
+    });
+    if (over.length)
+      this.mark(
+        over.map(({ id }) => id),
+        true,
+      );
   }
 
   /** Pass the notices from before the request so replies that arrived during it stay unread. */

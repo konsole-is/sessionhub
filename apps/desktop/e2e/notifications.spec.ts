@@ -59,6 +59,73 @@ test('a session question reaches the bell and opens its answer buttons', async (
   }
 });
 
+test('a proposed decision marks its project, and its alert opens the decision', async () => {
+  const daemon = await startTestDaemon();
+  const project = await daemon.client.request('projects.create', { name: 'Export' });
+  let app: TestApp | undefined;
+  try {
+    const session = await startScriptSession(daemon, {
+      cwd: gitRepo(daemon, 'widgets'),
+      projectId: project.id,
+      title: 'Format',
+    });
+    app = await launchApp(daemon);
+    const page = app.window;
+    await expect(page.getByRole('heading', { name: 'Format' })).toBeVisible();
+    const row = page
+      .getByRole('navigation', { name: 'Sessions' })
+      .getByRole('group', { name: 'Export' });
+    const dot = row.getByRole('img', { name: 'Unread alert' });
+    await expect(dot).toBeHidden();
+
+    const agent = await agentScript(daemon, session.id);
+    await agent.call('publish_project', {
+      request_id: 'initial',
+      summary: 'Export the items of a session.',
+      phases: [{ id: 'build', title: 'Build the export', step_ids: ['format'] }],
+      sections: [{ id: 'file', title: 'Export file', body: 'The file holds one item.' }],
+      steps: [{ id: 'format', title: 'Write the format', session_id: session.id }],
+      links: [{ step_id: 'format', section_ids: ['file'], reason: 'Follow the format' }],
+    });
+    const propose = (title: string) =>
+      agent.call('propose_decision', {
+        title,
+        reason: 'A second item is the backup.',
+        alternatives: 'Keep one item.',
+        consequences: 'The file grows.',
+        sections: [],
+        plan: [{ kind: 'add', title, after: null }],
+        links: [],
+      });
+    try {
+      await propose('Export two items');
+      await propose('Sign the file');
+    } finally {
+      await agent.close();
+    }
+    await expect(dot).toBeVisible();
+    await page.getByRole('button', { name: 'Notifications, 2 unread' }).click();
+    const panel = page.getByRole('dialog', { name: 'Notifications' });
+    await panel.getByRole('button', { name: /^Export: decision 001 waits for you/ }).click();
+    await expect(page.getByRole('heading', { name: 'Export two items' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Notifications, 1 unread' })).toBeVisible();
+    await expect(dot).toBeVisible();
+
+    // An answer outside this window clears the alert that the owner did not open.
+    await daemon.client.request('projects.review', {
+      projectId: project.id,
+      command: { kind: 'reject', decisionId: '002', revision: 1 },
+    });
+    await expect(page.getByRole('button', { name: 'Notifications, 0 unread' })).toBeVisible();
+    await expect(dot).toBeHidden();
+  } finally {
+    await app?.close();
+    // The published files are read-only, and only the daemon removes them.
+    await daemon.client.request('projects.delete', { projectId: project.id });
+    await daemon.stop();
+  }
+});
+
 test('resolving a discussion from Git clears its unread count without opening the bell', async () => {
   const daemon = await startTestDaemon();
   let app: TestApp | undefined;

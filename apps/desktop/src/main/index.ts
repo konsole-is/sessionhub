@@ -20,15 +20,13 @@ import {
   type ThemeProposal,
   DEFAULT_ZOOM,
   speechModelIds,
-  type GitAlert,
   type Notifications,
   type ParamsOf,
   type Session,
-  type SessionAlert,
   type SpeechModelId,
 } from '@sessionhub/protocol';
 import { Inbox, isCurrentPopup } from './inbox.ts';
-import { AlertNavigation, presentAlert } from './alerts.ts';
+import { AlertNavigation, presentAlert, type Alert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { themeSettingsSchema, type Theme, type ThemeSettings } from '@sessionhub/protocol/themes';
 import { channels, type OpenPlace } from '../shared/bridge.ts';
@@ -267,17 +265,15 @@ const minimizeToPanel = new MinimizeToPanel(
 
 /** The session that the main window shows, as its page last said. */
 let shownSession: string | null = null;
+/** The project that the main window shows, as its page last said. */
+let shownProject: string | null = null;
 const alertNavigation = new AlertNavigation();
 const inboxNavigation = new AlertNavigation();
 /** Shown notifications, kept so that a click still reaches its handler. */
 const notifications = new Map<string, Notification>();
 
 /** The bell keeps the alert even when the focused window suppresses the popup. */
-async function showAlert(
-  connection: DaemonConnection,
-  alert: GitAlert | SessionAlert,
-  inbox: Inbox,
-): Promise<void> {
+async function showAlert(connection: DaemonConnection, alert: Alert, inbox: Inbox): Promise<void> {
   const id = inbox.receive(alert);
   await presentAlert(alert, {
     settings: async () => {
@@ -288,6 +284,7 @@ async function showAlert(
     look: () => ({
       focused: !!mainWindow && mainWindow.isVisible() && mainWindow.isFocused(),
       sessionId: shownSession,
+      projectId: shownProject,
     }),
     notify: (title, body, onClick) => {
       if (!Notification.isSupported()) return;
@@ -580,6 +577,10 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
     if (isAppPage(event.sender.getURL()) && mainWindow && event.sender === mainWindow.webContents)
       shownSession = sessionId;
   });
+  ipcMain.on(channels.alertShownProject, (event, projectId: string | null) => {
+    if (isAppPage(event.sender.getURL()) && mainWindow && event.sender === mainWindow.webContents)
+      shownProject = projectId;
+  });
   handle(channels.requestShowSession, (_event, sessionId: string) => showSession(sessionId));
 }
 
@@ -667,6 +668,13 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of a review retries unread notices.
         });
     };
+    const syncProjects = () => {
+      void inbox
+        .syncProjects((projectIds) => connection.request('projects.waiting', { projectIds }, 0))
+        .catch(() => {
+          // The next connection or change of a project retries unread notices.
+        });
+    };
     const syncSessions = readLatest(async () =>
       showSessions(await connection.request('sessions.list', {}, 0)),
     );
@@ -708,6 +716,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
         syncConfig();
         syncGit();
         syncReviews();
+        syncProjects();
       }
     });
     connection.on('notification', (name, params) => {
@@ -719,12 +728,13 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
         const { topic, sessionId } = params as Notifications['changed'];
         if (topic === 'git') syncGit();
         if (topic === 'reviews') syncReviews();
+        if (topic === 'projects') syncProjects();
         if (topic === 'sessions') syncSessions();
         // A changed configuration arrives as this notice.
         if (topic === 'sessions' && !sessionId) syncConfig();
       }
-      if (name === 'git.alert' || name === 'session.alert')
-        void showAlert(connection, params as GitAlert | SessionAlert, inbox);
+      if (name === 'git.alert' || name === 'session.alert' || name === 'project.alert')
+        void showAlert(connection, params as Alert, inbox);
     });
     void tray.sync(readSetting('closeToTray'));
     connection.connect();

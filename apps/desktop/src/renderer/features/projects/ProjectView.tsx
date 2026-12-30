@@ -1,9 +1,20 @@
-import { useLayoutEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from 'react';
 import { flushSync } from 'react-dom';
 import {
   emptyProjectDesign,
+  type ProjectAlertItem,
   type ProjectFile,
   type Project,
+  type ProjectView as ProjectData,
   type Session,
 } from '@sessionhub/protocol';
 import { useNavigationDetail } from '../../navigation.ts';
@@ -24,6 +35,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { ClampedMarkdown } from '../overview/ClampedMarkdown.tsx';
 import overview from '../overview/Overview.module.css';
 import { PendingChanges, PlanChangeAnswers } from './PendingChanges.tsx';
+import { type ProjectPlace, type ProjectTarget } from './place.ts';
 import { usePlanChange } from './planChange.ts';
 import { MoreMenu } from '../session/MoreMenu.tsx';
 import { ProjectPlan } from './ProjectPlan.tsx';
@@ -49,9 +61,34 @@ interface ProjectViewProps {
   onDeleteProject?: (project: Project) => void;
   onOpenSession: (sessionId: string) => void;
   onOpenGitItem?: (sessionId: string, url: string) => void;
+  /** The clicked alert whose item the page opens once it has loaded. */
+  target?: ProjectTarget | null;
+  /** Called each time the page opens a place, and once it opened `target`. */
+  onShow?: (place: ProjectPlace) => void;
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Whether the loaded project holds `item`, also when the owner answered it already. */
+function holdsItem({ design, pending }: ProjectData, item: ProjectAlertItem): boolean {
+  if (item.kind === 'planChange') return pending.some((change) => change.id === item.changeId);
+  const decision = design?.decisions.find((d) => d.id === item.decisionId);
+  if (!decision) return false;
+  return item.kind === 'answer'
+    ? decision.comments.some((comment) => comment.id === item.commentId)
+    : [decision, ...decision.history].some((r) => r.revision === item.revision);
+}
+
+/** The element of the page that shows `item`, or null when the page no longer has it. */
+function elementOf(page: HTMLElement, item: ProjectAlertItem): HTMLElement | null {
+  const [name, id] =
+    item.kind === 'planChange'
+      ? ['change', item.changeId]
+      : item.kind === 'answer'
+        ? ['comment', item.commentId]
+        : ['decision', item.decisionId];
+  return page.querySelector(`[data-${name}-id="${CSS.escape(id)}"]`);
+}
 
 /**
  * The owner reviews a particular proposal revision even if the daemon publishes a newer one.
@@ -63,10 +100,12 @@ export function ProjectView({
   onOpenSession,
   onOpenGitItem,
   onDeleteProject,
+  target = null,
+  onShow,
 }: ProjectViewProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const { data: view, error } = useProject(projectId);
+  const { data: view, error, isFetching } = useProject(projectId);
   const flow = usePlanChange(projectId);
   const planRef = useRef<HTMLElement>(null);
   const page = useRef<HTMLElement>(null);
@@ -129,6 +168,54 @@ export function ProjectView({
       row?.scrollIntoView?.({ block: 'center' });
     }
   }, [tab, step]);
+  const [opened, setOpened] = useState<ProjectTarget | null>(null);
+  // An alert can arrive before the read that holds its item, so the page waits for that read.
+  if (
+    view &&
+    !error &&
+    target &&
+    target !== opened &&
+    (!isFetching || holdsItem(view, target.item))
+  ) {
+    const { item } = target;
+    setOpened(target);
+    close();
+    setSide(null);
+    if (item.kind === 'planChange') setTab('Overview');
+    else {
+      const current = view.design?.decisions.find((d) => d.id === item.decisionId);
+      const revision = item.kind === 'decision' ? item.revision : current?.revision;
+      setReview(revision === undefined ? null : { id: item.decisionId, revision });
+      setTab('Decisions');
+    }
+  }
+  useLayoutEffect(() => {
+    if (!opened || !page.current) return;
+    const element =
+      elementOf(page.current, opened.item) ??
+      page.current.querySelector<HTMLElement>('[data-main-scroller]');
+    element?.focus({ preventScroll: true });
+    element?.scrollIntoView?.({ block: 'center' });
+  }, [opened]);
+  const shownRevision = tab === 'Decisions' ? review : null;
+  const loaded = view !== undefined && !error;
+  const showPlace = useEffectEvent(() => {
+    if (!loaded || file || (target && target !== opened)) return;
+    if (tab === 'Overview') onShow?.({ kind: 'overview' });
+    else if (shownRevision)
+      onShow?.({
+        kind: 'decision',
+        decisionId: shownRevision.id,
+        revision: shownRevision.revision,
+      });
+  });
+  const reading = file !== undefined;
+  // An alert that arrives while its place shows stays unread, because the owner can be away.
+  useEffect(() => {
+    // Back restores the tab after the first render, whose place the owner never sees.
+    const timer = setTimeout(() => showPlace());
+    return () => clearTimeout(timer);
+  }, [loaded, reading, tab, shownRevision?.id, shownRevision?.revision, opened]);
   if (error) return <p className={styles.failed}>{error.message}</p>;
   if (!view) return null;
   const { project, steps, repositories, pending } = view;
