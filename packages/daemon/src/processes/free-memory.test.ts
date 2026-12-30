@@ -27,7 +27,11 @@ function heldAfterFree(returns: boolean): number {
   );
 }
 
-it.runIf(process.platform === 'linux')('gives freed memory back to the system', () => {
+const onGlibc =
+  process.platform === 'linux' &&
+  'glibcVersionRuntime' in (process.report.getReport() as { header: object }).header;
+
+it.runIf(onGlibc)('gives freed memory back to the system', () => {
   expect(heldAfterFree(false)).toBeGreaterThan(150);
   expect(heldAfterFree(true)).toBeLessThan(50);
 });
