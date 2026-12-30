@@ -456,6 +456,23 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
+  it('does not take a check that replaces the shell and ends during the refresh for a client', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'wrapper');
+    const args = vi
+      .spyOn(geminiProcess, 'isGeminiCheck')
+      .mockImplementation((group) => (group === 20 ? undefined : false));
+    vi.spyOn(host, 'foregroundGroup')
+      .mockReturnValue(10)
+      .mockReturnValueOnce(10)
+      .mockReturnValueOnce(20);
+    vi.spyOn(host, 'foreground').mockReturnValue('sh').mockReturnValueOnce('/opt/tools/agy');
+    await sessionService.refreshAgents();
+    args.mockRestore();
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(false);
+  });
+
   it('refuses Archive but still shuts down when the process reader throws', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
     reopen('A');

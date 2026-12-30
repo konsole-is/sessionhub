@@ -3765,8 +3765,8 @@ export class SessionService {
     if (terminal) this.noteGeminiJob(terminal.sessionId);
     if (terminal && this.store.value(geminiKey(terminal.sessionId)) !== 'active') {
       const current = this.host.foregroundGroup(id, true);
-      // The name can belong to a client that replaced the check.
-      if (check && current !== group) return this.observeForeground(id);
+      // The name can belong to another job than the arguments.
+      if (current !== group) return this.observeForeground(id);
       if (!check && (!current || !isGeminiCheck(current)))
         this.store.setValue(geminiKey(terminal.sessionId), 'active');
     }
