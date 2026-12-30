@@ -115,11 +115,14 @@ export function isGitBatch(pid: number): boolean {
   }
 }
 
-/** Unreadable arguments cannot rule out a client that leaves work on the server. */
-export function isGeminiCheck(pid: number): boolean {
+/**
+ * True for an agy command that only asks for information, such as a status check. Undefined
+ * if the arguments are unreadable, which cannot rule out a client that leaves work on the server.
+ */
+export function isGeminiCheck(pid: number): boolean | undefined {
   try {
     const argv = processArgs(pid);
-    if (!argv?.[0]) return false;
+    if (!argv?.[0]) return;
     const program = basename(argv[0]);
     if (isAgyExecutableName(program)) return isAgyCheck(argv, 1);
     return (
@@ -128,6 +131,6 @@ export function isGeminiCheck(pid: number): boolean {
       isAgyCheck(argv, 2)
     );
   } catch {
-    return false;
+    return;
   }
 }

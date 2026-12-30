@@ -3546,10 +3546,13 @@ export class SessionService {
   private recordGeminiClients(sessionId: string, rows: ProcessRow[], processes: number[]) {
     const job = this.remainingPrograms.get(sessionId)?.job;
     const clients = new Map<number, string | undefined>();
-    const probes = new Set(processes.filter(isGeminiCheck));
+    const listed = new Map(rows.map((row) => [row.pid, row]));
+    const probes = new Set(
+      processes.filter((pid) => listed.get(pid)?.agyCheck ?? isGeminiCheck(pid)),
+    );
     let active = false;
     for (const pid of processes) {
-      const started = rows.find((row) => row.pid === pid)?.started;
+      const started = listed.get(pid)?.started;
       // A client or version probe can exit while Windows reads any of the command lines.
       if (job && (!started || !job.includes(pid, started))) continue;
       clients.set(pid, started);
@@ -3751,17 +3754,24 @@ export class SessionService {
     }
   }
 
+  private foregroundIsGeminiCheck(id: string) {
+    const group = this.host.foregroundGroup(id, true);
+    return !!group && isGeminiCheck(group);
+  }
+
   private observeForeground(id: string) {
+    // A status check can end between the two reads. Read its arguments before its name.
+    const check = this.foregroundIsGeminiCheck(id);
     const name = this.host.foreground(id);
     const agy = isAgyExecutableName(basename(name ?? ''));
     if (!agy || this.gemini.has(id)) return { name, agy };
     const terminal = this.store.getTerminal(id);
     if (terminal) this.noteGeminiJob(terminal.sessionId);
-    const group = this.host.foregroundGroup(id, true);
     if (
       terminal &&
       this.store.value(geminiKey(terminal.sessionId)) !== 'active' &&
-      (!group || !isGeminiCheck(group))
+      !check &&
+      !this.foregroundIsGeminiCheck(id)
     )
       this.store.setValue(geminiKey(terminal.sessionId), 'active');
     return { name, agy };

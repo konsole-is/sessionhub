@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,11 +13,12 @@ import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.
 import { openDatabase } from '../store/db.ts';
 import { Store } from '../store/store.ts';
 import { collectTranscriptReplies } from '../agents/claude-adapter.ts';
+import * as geminiProcess from '../agents/gemini-process.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from '../review/review-service.ts';
-import { linuxProcess } from '../pty/background-commands.ts';
+import { linuxProcess, type ProcessRow } from '../pty/background-commands.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService, SUBMIT_DELAY_MS } from './session-service.ts';
 import { ThreadService } from './thread-service.ts';
@@ -125,7 +126,7 @@ function setup(
   let child = 'claude';
   const notifier = quietNotifier();
   const config = () => defaultConfig();
-  const readProcesses = vi.fn(async () => [
+  const readProcesses = vi.fn(async (): Promise<ProcessRow[]> => [
     { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
     { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'wrapper' },
     { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: child },
@@ -405,6 +406,35 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       }
     },
   );
+
+  it.each([true, false])(
+    'archives after an agy process that ended since the scan only if it was a check (%s)',
+    async (agyCheck) => {
+      const { sessionService, reopen, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
+      reopen('A');
+      runAgyWrapper('A');
+      const { pid } = spawnSync(process.execPath, ['--version']);
+      const [shell, wrapper, agy] = await readProcesses();
+      readProcesses.mockResolvedValueOnce([shell!, wrapper!, { ...agy!, pid, agyCheck }]);
+      await sessionService.refreshAutoFixTargets(['A']);
+      readProcesses.mockResolvedValue([shell!, wrapper!]);
+      const archive = sessionService.archive('A', 'archive');
+      if (agyCheck) await archive;
+      else await expect(archive).rejects.toThrow(/Antigravity/);
+      expect(sessionService.get('A').state === 'archived').toBe(agyCheck);
+    },
+  );
+
+  it('does not take a foreground check that ends during the refresh for a client', async () => {
+    const { sessionService, reopen, host, runWrapper } = setup([{ id: 'A' }], []);
+    reopen('A');
+    runWrapper('A', 'wrapper');
+    vi.spyOn(geminiProcess, 'isGeminiCheck').mockReturnValue(undefined).mockReturnValueOnce(true);
+    vi.spyOn(host, 'foreground').mockReturnValueOnce('/opt/tools/agy');
+    await sessionService.refreshAgents();
+    vi.mocked(geminiProcess.isGeminiCheck).mockRestore();
+    expect(sessionService.isGeminiSession(sessionService.get('A'))).toBe(false);
+  });
 
   it('refuses Archive but still shuts down when the process reader throws', async () => {
     const { sessionService, reopen, host, runAgyWrapper, readProcesses } = setup([{ id: 'A' }], []);
