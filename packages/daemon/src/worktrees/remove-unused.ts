@@ -43,6 +43,7 @@ export async function removeUnusedWorktree(
   if (refresh) {
     if (!(await refresh()) || !(await isUnused(created, env))) return 'kept';
     if ((await holdsWorktree(created.path, env)) !== false) return 'kept';
+    if (!(await refresh())) return 'kept';
   }
   if (mayRemove && !mayRemove()) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';

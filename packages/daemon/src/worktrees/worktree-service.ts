@@ -139,6 +139,8 @@ export class WorktreeService {
     const current = (await linkedWorktrees(main))?.worktrees.find(
       (tree) => tree.path === worktree.path,
     );
+    const reason = await this.checkFolderUse(worktree.path, gemini.connected);
+    if (reason) throw new RpcError(`${described.name} is not safe to remove: ${reason}`, 'invalid');
     if (gemini.inUse())
       throw new RpcError(`${described.name} is not safe to remove: ${GEMINI_IN_USE}`, 'invalid');
     if (
@@ -279,6 +281,15 @@ export class WorktreeService {
     changesChanged(this.notifier, this.store, sessionId);
   }
 
+  private async checkFolderUse(path: string, connected?: () => Promise<boolean>) {
+    if (connected && !(await connected())) return GEMINI_IN_USE;
+    const folders = await this.processFolders().catch(() => null);
+    if (!folders) return 'Sessionhub could not check which processes use this folder.';
+    if (folders.some((dir) => isWithin(path, dir))) return 'a program uses it';
+    if (this.sessions.isWorktreeReserved(path)) return 'Sessionhub is opening this folder.';
+    return null;
+  }
+
   private async describe(
     entry: Claimed,
     folders: string[] | null,
@@ -324,13 +335,8 @@ export class WorktreeService {
       if ((await holdsWorktree(worktree.path)) !== false)
         return { ...base, state: 'in_use', reason: NESTED_CHECKOUT };
       if (listing) {
-        const current = await this.processFolders().catch(() => null);
-        if (
-          !current ||
-          current.some((dir) => isWithin(worktree.path, dir)) ||
-          this.sessions.isWorktreeReserved(worktree.path)
-        )
-          return { ...base, state: 'in_use', reason: 'A program may be using this folder.' };
+        const reason = await this.checkFolderUse(worktree.path);
+        if (reason) return { ...base, state: 'in_use', reason };
       }
       if (!(await gemini.connected()) || gemini.inUse())
         return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
@@ -343,6 +349,10 @@ export class WorktreeService {
       const current = (await linkedWorktrees(main))?.worktrees.find(
         (tree) => tree.path === worktree.path,
       );
+      if (listing) {
+        const reason = await this.checkFolderUse(worktree.path, gemini.connected);
+        if (reason) return { ...base, state: 'in_use', reason };
+      }
       if (
         !isDeepStrictEqual(worktree, current) ||
         !isDeepStrictEqual(tracked, this.trackedPullRequest(entry))

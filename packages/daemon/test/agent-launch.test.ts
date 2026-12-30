@@ -1189,6 +1189,64 @@ describe('starting agents and typing to them', () => {
         expect(readFileSync(join(cwd, '.env'), 'utf8')).toBe('keep');
       });
 
+      describe.each(['listing', 'manual', 'automatic'])('%s cleanup checks', (mode) => {
+        it.each(['Antigravity disconnects', 'a process enters', 'the scan fails'])(
+          'protects an archived Gemini worktree if %s during the final Git lookup',
+          async (change) => {
+            let changed = false;
+            let path: string;
+            const scan = vi.spyOn(folderUse, 'processFolders').mockImplementation(async () => {
+              if (!changed) return [];
+              if (change === 'the scan fails') throw new Error('process scan failed');
+              return change === 'a process enters' ? [path] : [];
+            });
+            let lookups = 0;
+            const afterLookup = (args: string[]) => {
+              if (args[0] !== 'worktree' || args[1] !== 'list') return;
+              if (!existsSync(join(home, 'conversation.command'))) return;
+              if (++lookups !== (mode === 'listing' ? 1 : 2)) return;
+              changed = true;
+              if (change === 'Antigravity disconnects') rmSync(join(home, 'status'));
+            };
+            const { git, tryGit } = gitCommands;
+            const lookup =
+              mode === 'automatic'
+                ? vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (...args) => {
+                    const result = await tryGit(...args);
+                    afterLookup(args[1]);
+                    return result;
+                  })
+                : vi.spyOn(gitCommands, 'git').mockImplementation(async (...args) => {
+                    const result = await git(...args);
+                    afterLookup(args[1]);
+                    return result;
+                  });
+            onTestFinished(() => {
+              scan.mockRestore();
+              lookup.mockRestore();
+            });
+            if (mode === 'automatic') {
+              const tree = await geminiWorktree();
+              path = tree.cwd;
+              await tree.status(0);
+              await daemon.sessions.archive(tree.id, 'archive');
+            } else {
+              const tree = await archivedWorktree();
+              path = tree.path;
+              conversation();
+              if (mode === 'listing')
+                expect(await tree.list()).toMatchObject([{ state: 'in_use' }]);
+              else
+                await expect(tree.remove()).rejects.toThrow(
+                  change === 'Antigravity disconnects' ? /Antigravity/ : /process|program/,
+                );
+            }
+            expect(changed).toBe(true);
+            expect(existsSync(join(path, '.git'))).toBe(true);
+          },
+        );
+      });
+
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
         const { id, cwd, status } = await geminiWorktree();
         await status(0);

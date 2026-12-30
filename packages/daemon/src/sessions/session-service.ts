@@ -2028,10 +2028,11 @@ export class SessionService {
       (folders?.some((dir) => isWithin(folder, dir)) ?? false) ||
       (!sessionUses && !reservedUses && folders !== null && isHeldOpen(folder));
     const refresh = async () => {
+      sessionUses = !!gemini.connected && !(await gemini.connected());
+      if (sessionUses) return false;
       folders = await this.processFolders().catch(() => null);
       processUses = folders?.some((dir) => isWithin(folder, dir)) ?? false;
-      sessionUses = !(await gemini.connected!());
-      return folders !== null && !processUses && !sessionUses;
+      return folders !== null && !processUses;
     };
     const result = await removeUnusedWorktree(
       created,
@@ -2047,7 +2048,7 @@ export class SessionService {
         sessionUses = gemini.inUse() || otherSessionUses();
         return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
       },
-      gemini.connected ? refresh : undefined,
+      refresh,
     );
     if (this.startsClosed) return;
     const what = `worktree ${created.path} and its branch ${created.branch}`;
