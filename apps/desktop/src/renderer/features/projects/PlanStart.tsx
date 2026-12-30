@@ -71,7 +71,7 @@ export function StartablePlan({
   const phaseOf = (id: string) => phases.find((phase) => phase.stepIds.includes(id));
   const titleOf = (id: string) => steps.find((step) => step.id === id)?.title ?? id;
   const free = (step: ProjectStep) => isFreeStep(step) && !starting.has(step.id);
-  const waitsOf = (step: ProjectStep) => (isFreeStep(step) ? openWaits(step, steps) : []);
+  const waitsOf = (step: ProjectStep) => (step.state === 'done' ? [] : openWaits(step, steps));
   const ready = (step: ProjectStep) => free(step) && waitsOf(step).length === 0;
   const next = steps.find(ready);
 
@@ -194,17 +194,20 @@ export function StartablePlan({
   };
 
   const stepStart: PlanStarts['step'] = (step) => {
-    if (isFreeStep(step) && starting.has(step.id))
-      return {
-        action: (
-          <span className={styles.starting} role="status" title="The session is starting">
-            <span className={styles.pulse} role="img" aria-label={`Starting "${step.title}"`} />
-          </span>
-        ),
-      };
+    const pulse =
+      isFreeStep(step) && starting.has(step.id)
+        ? {
+            action: (
+              <span className={styles.starting} role="status" title="The session is starting">
+                <span className={styles.pulse} role="img" aria-label={`Starting "${step.title}"`} />
+              </span>
+            ),
+          }
+        : {};
     const waits = waitsOf(step);
     if (waits.length > 0)
       return {
+        ...pulse,
         note: waits.map((wait, index) => (
           <div
             key={wait.on}
@@ -218,7 +221,7 @@ export function StartablePlan({
               </button>
               : {wait.reason}
             </span>
-            {canStart && index === waits.length - 1 && (
+            {canStart && free(step) && index === waits.length - 1 && (
               <button
                 type="button"
                 className={styles.anyway}
@@ -243,7 +246,7 @@ export function StartablePlan({
           </Button>
         )),
       };
-    if (!canStart || !ready(step)) return {};
+    if (!canStart || !ready(step)) return pulse;
     return {
       action: (
         <button

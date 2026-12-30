@@ -37,6 +37,7 @@ const phases = [
 
 /** What each step waits for: the step that comes first, and why. */
 const waits: Record<string, [on: string, reason: string]> = {
+  bell: ['raise', 'it shows these alerts'],
   open: ['tab', 'the links need the tab'],
   events: ['raise', 'both change the event log'],
   mockup: ['events', 'it shows the list of events'],

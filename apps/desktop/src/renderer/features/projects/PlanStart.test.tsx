@@ -215,6 +215,33 @@ describe('StartablePlan', () => {
     );
   });
 
+  it.each([
+    ['a session holds', { sessionId: 's2' }, []],
+    ['a session works on', { sessionId: 's2', state: 'doing' as const }, []],
+    ['a session starts on', {}, ['tour']],
+  ])('keeps the open wait of a step that %s, with no start', async (_, held, starting) => {
+    const { user, onChange } = show(
+      plan({
+        steps: steps.map((step) => (step.id === 'tour' ? { ...step, ...held } : step)),
+        starting,
+      }),
+    );
+    await startPhase();
+    expect(screen.getByText(/It names the formats/)).toHaveTextContent('After Parser');
+    expect(screen.queryByRole('button', { name: 'Start "Tour" anyway' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Step actions for "Tour"' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Remove the wait of "Tour" for "Parser"' }),
+    );
+    expect(onChange).toHaveBeenCalledWith([{ kind: 'unwait', stepId: 'tour', on: 'parser' }]);
+  });
+
+  it('shows no wait on a step that is done', async () => {
+    show(plan({ steps: steps.map((s) => (s.id === 'tour' ? { ...s, state: 'done' } : s)) }));
+    await startPhase();
+    expect(screen.queryByText(/It names the formats/)).toBeNull();
+  });
+
   it('names what a phase waits for when all its open steps wait, with a quiet way past it', async () => {
     const { user } = show();
     const waits = await screen.findByText('Waits for Build');
