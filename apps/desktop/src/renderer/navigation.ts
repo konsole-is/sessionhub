@@ -40,7 +40,7 @@ type Detail =
       tab: 'Overview' | 'Design' | 'Decisions';
       section: string | null;
       review: { id: string; revision: number } | null;
-      side: 'artifacts' | 'activity' | null;
+      side: 'plan' | 'artifacts' | 'activity' | null;
     }
   | {
       kind: 'workspace';

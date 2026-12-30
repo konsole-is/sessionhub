@@ -15,6 +15,7 @@ import { useArrowList } from '../../keys/useArrowList.ts';
 import { PhaseLinkRows, PhaseRow, StateMark, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
 import { number } from './ProjectLinks.tsx';
+import { groupPlan, isPhaseOpen, phaseState } from './planPhases.ts';
 import styles from './ProjectPlan.module.css';
 
 const stateLabel: Record<PhaseState, string> = {
@@ -23,13 +24,6 @@ const stateLabel: Record<PhaseState, string> = {
   waiting: 'Waits for you',
   next: 'Next',
 };
-
-function phaseState(steps: ProjectStep[]): PhaseState {
-  if (steps.some((step) => step.state === 'waiting')) return 'waiting';
-  if (steps.every((step) => step.state === 'done')) return 'done';
-  if (steps.every((step) => step.state === 'next')) return 'next';
-  return 'doing';
-}
 
 /** What the plan shows to start work: a control for a phase or a step, and why one must wait. */
 export interface PlanStarts {
@@ -95,14 +89,8 @@ export function ProjectPlan({
     }
     return [{ kind: 'move', stepId: step.id, after: steps[index - 2]?.id ?? null }];
   }
-  const grouped = Map.groupBy(
-    steps.map((step, index) => ({ step, index })),
-    ({ step }) => byStep.get(step.id),
-  );
-  const groups: typeof grouped = new Map(
-    phases.map((phase) => [phase, grouped.get(phase) ?? []] as const),
-  );
-  if (grouped.has(undefined)) groups.set(undefined, grouped.get(undefined)!);
+  const groups = groupPlan(steps, phases);
+  const indexes = new Map(steps.map((step, index) => [step.id, index]));
   useArrowList(list, {
     items: '[data-plan-step], [data-phase-control][aria-expanded]',
     rows: true,
@@ -119,33 +107,33 @@ export function ProjectPlan({
   };
   return (
     <>
-      {groups.size === 0 ? (
+      {groups.length === 0 ? (
         <p className={overview.empty}>The plan has no steps yet.</p>
       ) : (
         <ol ref={list} className={overview.phases} data-compact={phases.length > 0 || undefined}>
-          {[...groups].map(([phase, rows]) => {
-            const children = rows.map(({ step, index }, position) => (
-              <StepRow
-                key={step.id}
-                git={git}
-                position={phase ? position + 1 : undefined}
-                links={renderLinks?.(step)}
-                start={starts?.step(step)}
-                step={step}
-                moveUp={moveUp(index)}
-                below={steps[index + 1]?.id}
-                sessions={sessions}
-                onChange={onChange}
-                busy={busy}
-                onOpenSession={onOpenSession}
-              />
-            ));
+          {groups.map(({ phase, steps: items }) => {
+            const children = items.map((step, position) => {
+              const index = indexes.get(step.id)!;
+              return (
+                <StepRow
+                  key={step.id}
+                  git={git}
+                  position={phase ? position + 1 : undefined}
+                  links={renderLinks?.(step)}
+                  start={starts?.step(step)}
+                  step={step}
+                  moveUp={moveUp(index)}
+                  below={steps[index + 1]?.id}
+                  sessions={sessions}
+                  onChange={onChange}
+                  busy={busy}
+                  onOpenSession={onOpenSession}
+                />
+              );
+            });
             if (!phase) return children;
-            const items = rows.map(({ step }) => step);
-            const state = items.length ? phaseState(items) : 'next';
-            const open =
-              chosen.get(phase.id) ??
-              (state === 'doing' || state === 'waiting' || groups.size === 1);
+            const state = phaseState(items);
+            const open = isPhaseOpen(phase, state, groups, chosen);
             return (
               <PhaseRow
                 key={phase.id}

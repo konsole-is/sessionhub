@@ -22,10 +22,11 @@ import { repositoryRequestCount } from './repositoryItems.ts';
 import { Repositories } from './Repositories.tsx';
 import styles from './Terminal.module.css';
 
-type Panel = Side | 'impact' | 'references';
+type Panel = Side | 'impact' | 'references' | 'plan';
 const labels: Record<Panel, string> = {
   impact: 'Impact',
   references: 'References',
+  plan: 'Plan',
   phases: 'Phases',
   repositories: 'Repositories',
   artifacts: 'Artifacts',
