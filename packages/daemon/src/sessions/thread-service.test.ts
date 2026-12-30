@@ -829,6 +829,16 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['changed Windows job with an exit', []],
     ['changed Windows job with a failed second count', []],
     ['changed Windows job with an unreadable member', []],
+    ['wrapped Codex with a second client after paste', ['Feedback']],
+    ['wrapped Codex with a second client after a saved prompt', ['Feedback']],
+    ['wrapped Codex with a new helper after paste', ['Feedback', '\r']],
+    [
+      'new launcher stays unreadable with a verified foreign client and new Codex after paste',
+      ['Feedback'],
+    ],
+    ['attached foreign Gemini with unmarked Claude during Stop', []],
+    ['attached foreign Gemini with unmarked Claude and a reused ID during Stop', []],
+    ['attached foreign Gemini with unmarked Claude before paste', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -899,6 +909,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           if (readingMarkers && pid === 22 && scenario.includes('agy exits')) exited = true;
           if (foreignGemini && pid === 21)
             return readProcesses.mock.calls.length > 1 ? ['SESSIONHUB_TERMINAL=b'] : null;
+          if (pid === 22 && scenario.includes('unmarked Claude')) return null;
           if (missingBashMarker) {
             if (
               pid === 11 &&
@@ -1152,12 +1163,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           }
           if (foreignGemini) {
             const started = !initial && scenario.includes('dated helper') ? '20' : undefined;
+            const agy = row(21, 19, 'agy');
+            if (!initial && scenario.includes('reused ID')) agy.started = '32';
             initial = false;
             return [
               ...shells,
               row(20, 11, 'codex'),
               { ...row(19, 20, 'git'), started },
-              row(21, 19, 'agy'),
+              agy,
+              ...(scenario.includes('unmarked Claude') ? [row(22, 18, 'claude')] : []),
             ];
           }
           if (
@@ -1397,6 +1411,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             const clients = scenario.endsWith('intermediate process')
               ? [row(21, 20, 'node'), row(22, 21, 'codex')]
               : [row(21, 20, 'codex')];
+            if (host.written.length && scenario.includes('with a second client'))
+              clients.push(row(22, 20, 'codex'));
+            if (host.written.length && scenario.includes('with a new helper'))
+              clients.push(row(22, 20, 'rg'));
             if (scenario.startsWith('buffered')) clients.push(row(23, 11, 'node'));
             return [...shells, { ...node, ppid: 11 }, ...clients];
           }
@@ -1559,7 +1577,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             return rows;
           }
           if (scenario.startsWith('new launcher')) {
-            if (scenario.endsWith('after paste') && !host.written.length) return [...shells, node];
+            const replaceChild = !initial && scenario.includes('under the wrapper');
+            const client = { ...row(replaceChild ? 25 : 24, 20, 'codex'), started: '20' };
+            if (scenario.endsWith('after paste') && !host.written.length)
+              return scenario.includes('new Codex') ? [...shells, node] : [...shells, node, client];
             if (!initial && scenario === 'new launcher scan fails') throw new Error('Scan failed');
             if (!initial && scenario === 'new launcher loses its child') return [...shells, node];
             const exited = scenario === 'new launcher exits before verification';
@@ -1567,11 +1588,9 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             const gemini = exited || scenario === 'new launcher belongs to Gemini';
             const replaced = !initial && scenario === 'new launcher with a replaced client';
             const known = !initial && !scenario.includes('stays unreadable');
-            const replaceChild = !initial && scenario.includes('under the wrapper');
             const attachOther =
               !initial && scenario === 'new launcher with a different attached client';
             initial = false;
-            const client = { ...row(replaceChild ? 25 : 24, 20, 'codex'), started: '20' };
             const launcher = {
               ...row(22, client.pid, 'launcher'),
               started: known ? '22' : undefined,
@@ -1665,7 +1684,7 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             scenario === 'unreadable non-shell parent during Stop';
           expect(await sessionService['detectWrappedGemini'](['A'])).toBe(
             confirmed ||
-              foreignGemini ||
+              (foreignGemini && !scenario.includes('reused ID')) ||
               scenario.includes('outside the job') ||
               (childless && scenario.endsWith('no marker during Stop')),
           );
@@ -1690,12 +1709,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
           if (scenario.includes('during profile check')) expect(exited).toBe(true);
           return;
         }
-        const delivered =
-          scenario === 'saved prompt'
-            ? await sessionService.sendPrompt('A', 'Feedback', true)
-            : await sessionService.deliverToAgent('A', 'Feedback', {
-                label: { from: 'sessionhub', purpose: 'test' },
-              });
+        const delivered = scenario.endsWith('saved prompt')
+          ? await sessionService.sendPrompt('A', 'Feedback', true)
+          : await sessionService.deliverToAgent('A', 'Feedback', {
+              label: { from: 'sessionhub', purpose: 'test' },
+            });
         expect(delivered).toBe(keys.length === 2);
         expect(host.written.map(([, data]) => data)).toEqual(keys);
         if (foreignGemini || jobScan) expect(store.value('gemini-conversation:A')).toBeNull();

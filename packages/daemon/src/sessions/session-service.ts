@@ -3406,9 +3406,6 @@ export class SessionService {
     const retry = scan(snapshot, { pinnedOutside });
     const fresh = retry.linked;
     if (!retry.clients) return [];
-    const hasGemini = (list: ProcessRow[]) =>
-      list.some((row) => isAgyExecutableName(row.name ?? ''));
-    if (forStop && clients && !hasGemini(linked) && !hasGemini(fresh)) return fresh;
     const byPid = new Map(snapshot.map((row) => [row.pid, row]));
     const sameClient = (before: ProcessRow, after: ProcessRow, verifiedParent = false) =>
       before.name === after.name &&
@@ -3416,6 +3413,19 @@ export class SessionService {
       (before.started
         ? before.started === after.started
         : pinned.has(before.pid) || verifiedParent);
+    const isGemini = (row: ProcessRow) => isAgyExecutableName(row.name ?? '');
+    if (forStop && clients && !fresh.some(isGemini)) {
+      const ruledOut = linked.filter(isGemini).every((before) => {
+        const current = byPid.get(before.pid);
+        return (
+          incomplete.has(before.pid) &&
+          retry.outside.has(before.pid) &&
+          current &&
+          sameClient(before, current)
+        );
+      });
+      if (ruledOut) return fresh;
+    }
     const sameForeground = (ids: number[]) => {
       if (wrappers.size || retry.failedRechecks.size || unresolved(snapshot, retry.outside).size)
         return false;
@@ -3689,7 +3699,7 @@ export class SessionService {
           message.recipient = current;
         }
         if (launch.job && replacedClient(launch.job, current)) launch.clientChanged = true;
-        if (launch.firstKeys) check.recipients = current.members;
+        if (sessionJob || launch.firstKeys) check.recipients = current.members;
         if (loneShell || setup || starting || (other ?? forPrompt)) {
           check.blocked = true;
           continue;
@@ -3780,6 +3790,7 @@ export class SessionService {
     if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = !native && this.launches.has(id);
+    let recipients: JobCheck['recipients'];
     const checkRecipient = async () => {
       await this.waitForGeminiScans(sessionId);
       if (!(await this.stillRuns(sessionId, id)) || this.stopping || this.closing.has(sessionId))
@@ -3787,6 +3798,8 @@ export class SessionService {
       const jobs = await this.scanGeminiJobs([id], !!prompt);
       const job = jobs.get(id);
       if (job?.blocked !== false) return false;
+      if (recipients && !isDeepStrictEqual(recipients, job.recipients)) return false;
+      recipients ??= job.recipients;
       scannedGroup = job.group;
       return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
     };
