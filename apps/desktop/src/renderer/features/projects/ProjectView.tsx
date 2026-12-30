@@ -174,15 +174,13 @@ export function ProjectView({
   }, [tab, step]);
   const [opened, setOpened] = useState<ProjectTarget | null>(null);
   // An alert can arrive before the read that holds its item, so the page waits for that read.
-  if (
-    view &&
-    !error &&
-    target &&
-    target !== opened &&
-    (!isFetching || holdsItem(view, target.item))
-  ) {
-    const { item } = target;
-    setOpened(target);
+  const opening =
+    view && !error && target && target !== opened && (!isFetching || holdsItem(view, target.item))
+      ? target
+      : null;
+  if (view && opening) {
+    const { item } = opening;
+    setOpened(opening);
     close();
     setSide(null);
     if (item.kind === 'planChange') setTab('Overview');
@@ -246,7 +244,7 @@ export function ProjectView({
     design.sections[0];
   const decisions = design.decisions;
   const decision = decisions.find((d) => d.id === review?.id);
-  if (tab === 'Decisions' && !decision && decisions.length) {
+  if (tab === 'Decisions' && !opening && !decision && decisions.length) {
     const first =
       decisions.findLast((d) => d.status === 'pending') ??
       decisions.findLast((d) => d.status === 'accepted') ??

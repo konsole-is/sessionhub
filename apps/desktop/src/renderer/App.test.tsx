@@ -6499,6 +6499,25 @@ describe('App project alerts', () => {
     await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
   });
 
+  it('opens the decision of an alert when Decisions was empty until then', async () => {
+    const notice = about('n1', decision);
+    const next = Promise.withResolvers<ReturnType<typeof loaded>>();
+    let first = true;
+    const { alerts, client, user } = await start([notice], {
+      'projects.get': () =>
+        first ? projectView({ sessionIds: ['s1'], design: emptyProjectDesign() }) : next.promise,
+    });
+    await user.click(row());
+    await user.click(await screen.findByRole('tab', { name: 'Decisions' }));
+    first = false;
+    act(() => invalidateTopic(client, 'projects'));
+    act(() => alerts.open(notice.source, 'n1'));
+    await settled();
+    await act(async () => next.resolve(loaded()));
+    expect(await screen.findByRole('heading', { name: 'Name the default' })).toHaveFocus();
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
+  });
+
   it('opens the project when the plan change of an alert is over', async () => {
     const notice = about('n1', { kind: 'planChange', changeId: 'gone' });
     const { alerts } = await start([notice]);
