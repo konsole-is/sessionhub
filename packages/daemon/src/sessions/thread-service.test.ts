@@ -545,6 +545,8 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['only a process older than the shell', []],
     ['second process started with the shell', []],
     ['second process with unknown start time', []],
+    ['older process and an unreadable client', []],
+    ['older process and a client outside the job', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -599,9 +601,11 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
         const node = row(20, 19, clientIsAgy ? 'agy' : 'node');
         const other = row(21, 19, 'node');
         const unrelated = row(9, 11, 'other');
+        const differentJob =
+          scenario === 'different job' || scenario === 'older process and a client outside the job';
         sessionService['family']('A').job = {
           add: () => false,
-          includes: (pid) => pid !== unrelated.pid && (pid !== 20 || scenario !== 'different job'),
+          includes: (pid) => pid !== unrelated.pid && (pid !== node.pid || !differentJob),
           remain: () => true,
           close: vi.fn(),
         };
@@ -647,6 +651,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             return [...shells, { ...unrelated, started: '11' }, node];
           if (scenario === 'second process with unknown start time')
             return [...shells, { ...unrelated, started: undefined }, node];
+          if (scenario === 'older process and an unreadable client')
+            return [...shells, unrelated, { ...node, ppid: 11, started: undefined }];
+          if (scenario === 'older process and a client outside the job')
+            return [...shells, unrelated, { ...node, ppid: 11 }];
           if (scenario === 'reused PID' && host.written.length)
             return [...shells, { ...node, started: '99' }];
           if (scenario === 'replacement' && host.written.length) return [...shells, other];

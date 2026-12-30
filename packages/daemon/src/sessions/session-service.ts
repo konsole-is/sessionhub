@@ -3231,7 +3231,8 @@ export class SessionService {
         if (launch.stateFile) {
           // Git Bash keeps one marker across all the commands on a line.
           const interactive = this.host.interactivePid(terminal.id);
-          const shellStart = rows.find((row) => row.pid === interactive)?.started;
+          const sessionJob = this.remainingPrograms.get(terminal.sessionId)?.job;
+          const shellStart = sessionJob && rows.find((row) => row.pid === interactive)?.started;
           // Windows keeps the original parent ID after exit. Git Bash can reuse that ID.
           const children = rows.filter(
             (row) =>
@@ -3243,8 +3244,14 @@ export class SessionService {
             check.recipients = new Map(
               children.flatMap((child) => [...foregroundJob(rows, child).members]),
             );
-          if (children.length === 1 && readShellJob(launch.stateFile) === 'agent')
-            job = children[0];
+          if (children.length === 1 && readShellJob(launch.stateFile) === 'agent') {
+            const child = children[0]!;
+            if (sessionJob && (!child.started || !sessionJob.includes(child.pid, child.started))) {
+              check.blocked = null;
+              continue;
+            }
+            job = child;
+          }
         } else {
           job = rows.find((row) => row.pid === shell.tpgid && !row.zombie);
           if (!job && launch.firstKeys)
