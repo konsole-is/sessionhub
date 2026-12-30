@@ -1,6 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { userEvent, within } from 'storybook/test';
-import { DEFAULT_REMINDER, reminderText, type ReviewView as View } from '@sessionhub/protocol';
+import {
+  DEFAULT_REMINDER,
+  reminderText,
+  type ReviewUpdate,
+  type ReviewView as View,
+} from '@sessionhub/protocol';
 import { fileContent } from '../../test/changes.ts';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
 import {
@@ -151,6 +156,42 @@ export const HeldDecision: Story = {
     }),
   },
 };
+
+const withUpdate = (update: Partial<ReviewUpdate>): Story => ({
+  parameters: {
+    bridge: bridgeFor({
+      ...answered,
+      update: { draft: null, suggested: false, sent: [], ...update },
+    }),
+  },
+});
+const draft: NonNullable<ReviewUpdate['draft']> = {
+  state: 'ready',
+  at: 1,
+  body: [
+    'These points from my review are still open:',
+    '',
+    '- `retry.go`, line 20: The delay between two attempts is still fixed. ([link](https://github.com/acme/api/pull/7#discussion_r1))',
+    '- The runbook does not say what happens after the last attempt. ([link](https://github.com/acme/api/pull/7#issuecomment-2))',
+  ].join('\n'),
+  decisions:
+    'I still have to decide about [`retry.go`, lines 5-7](https://github.com/acme/api/pull/7#discussion_r2). You do not have to do anything there.',
+  outdated: false,
+};
+
+/** The author handled some concerns and not others, so an update helps now. */
+export const UpdateSuggested: Story = withUpdate({ suggested: true });
+
+/** The agent writes an update for the author. */
+export const UpdateAsked: Story = withUpdate({
+  draft: { ...draft, state: 'asked', body: '', decisions: null },
+});
+
+/** The draft of an update, which goes out only when the owner posts it. */
+export const UpdateDraft: Story = withUpdate({ draft });
+
+/** A push arrived after the owner asked for the draft. */
+export const UpdateOutdated: Story = withUpdate({ draft: { ...draft, outdated: true } });
 
 const settled: View = {
   ...answered,

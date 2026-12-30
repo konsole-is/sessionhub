@@ -451,6 +451,83 @@ describe('an approval by sessionhub', manyGitCommands, () => {
       expect(host.writes).toEqual(['resolve T_1']);
     });
 
+    describe('that sessionhub closed after an answer on the pull request', () => {
+      const EDITED = '2027-01-01T00:00:00Z';
+      const T_1 = { id: 'T_1' };
+      let question: ReturnType<typeof comment>;
+      let answered: ReturnType<typeof comment>;
+      const onHost = (...nodes: Array<ReturnType<typeof comment>>) => ({
+        comments: { totalCount: nodes.length, nodes },
+      });
+      const closed = (...replies: Array<ReturnType<typeof comment>>) => [
+        thread('T_1', [question, ...replies], 'owner'),
+      ];
+
+      beforeEach(async () => {
+        question = asked();
+        answered = comment('IC_a', world.author, 'The queue is gone.');
+        await poll([thread('T_1', [question])], onHost(answered));
+        await assess({ concerns: [decide('T_1', { answers: ['IC_a'] })] });
+        await settle();
+        expect(world.env.host.writes).toEqual(['resolve T_1']);
+        const { concerns } = await poll(closed(), onHost(answered));
+        expect(concerns).toEqual([
+          expect.objectContaining({ ...T_1, group: 'settled', settledBy: 'agent' }),
+        ]);
+      });
+
+      it.each([
+        ['deleted', () => []],
+        ['edited', () => [{ ...answered, body: 'Or not?', lastEditedAt: EDITED }]],
+      ])('is assessed again after the answer was %s', async (_, after) => {
+        const { concerns } = await poll(closed(), onHost(...after()));
+        expect(concerns).toMatchObject([{ ...T_1, checking: true }]);
+        expect(sends().at(-1)).toContain('T_1 ·');
+        await expect(assess(approve)).rejects.toThrow('T_1');
+        // Without the agent, the owner sees that nobody confirmed it.
+        const running = vi.spyOn(world.env.daemon.sessions, 'agentRunning').mockReturnValue(false);
+        expect((await view()).concerns).toEqual([{ ...T_1, kind: 'thread', group: 'waiting' }]);
+        running.mockRestore();
+        const found = { decision: 'waiting' as const, note: 'Not done.' };
+        await assess({ concerns: [decide('T_1', found)] });
+        // The author sees a closed thread, so the owner has to go on with it.
+        expect((await view()).concerns).toMatchObject([
+          { ...T_1, group: 'needs_you', note: 'Not done.' },
+        ]);
+      });
+
+      it('is assessed again after a reply of the owner', async () => {
+        const reply = comment('r', 'owner', 'It is still there.');
+        const { concerns } = await poll(closed(reply), onHost(answered));
+        expect(concerns).toMatchObject([{ ...T_1, checking: true }]);
+        expect(sends().at(-1)).toContain('The owner replied in the thread T_1');
+      });
+
+      it('needs the owner when the author reopened it and closed it between two reads', async () => {
+        vi.spyOn(world.env.daemon.sessions, 'agentRunning').mockReturnValue(false);
+        const { concerns } = await poll([thread('T_1', [question], world.author)], onHost());
+        expect(concerns).toMatchObject([{ ...T_1, group: 'needs_you' }]);
+      });
+
+      it.each(['the app', 'the host'])(
+        'is the decision of the owner after they reopen it in %s and close it',
+        async (where) => {
+          if (where === 'the app')
+            await world.env.client.request('reviews.resolveThread', {
+              sessionId: world.session.id,
+              threadId: 'T_1',
+              resolved: false,
+            });
+          await poll([thread('T_1', [question])], onHost(answered));
+          await poll(closed(), onHost(answered));
+          const { concerns } = await poll(closed(), onHost());
+          expect(concerns).toEqual([
+            { ...T_1, kind: 'thread', group: 'settled', settledBy: 'you' },
+          ]);
+        },
+      );
+    });
+
     it('stays settled in sessionhub when the owner cannot resolve it', async () => {
       let tries = 0;
       world.env.host.setResolved = async () => {

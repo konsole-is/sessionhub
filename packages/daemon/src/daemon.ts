@@ -386,6 +386,7 @@ export class Daemon {
         this.reviewSessions.storeProposals(sessionId, rows, overall),
       updateDiscussed: (sessionId, threadId, readId, body) =>
         this.reviewSessions.updateDiscussed(sessionId, threadId, readId, body),
+      writeUpdate: (sessionId, entries) => this.reviewSessions.writeUpdate(sessionId, entries),
       assessReview: (sessionId, input) => this.reviewFollower.assess(sessionId, input),
       store: this.store,
       sessions: this.sessions,
@@ -865,8 +866,10 @@ export class Daemon {
       if (!gemini) return null;
       const { session } = gemini;
       if (event.event !== 'Stop') {
-        if (gemini.turn?.prompt?.at === event.at)
+        if (gemini.turn?.prompt?.at === event.at) {
+          this.reviewSessions.promptStarted(session.id, gemini.turn.prompt.text);
           this.threads.promptStarted(session.id, gemini.turn.prompt.text);
+        }
         await this.seeMainCheckout(session, arrivedAt);
         if (!gemini.takeInstructions()) return null;
         return injectGeminiInstructions(
@@ -1352,6 +1355,9 @@ export class Daemon {
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
+      'reviews.askUpdate': ({ sessionId }) => this.reviewSessions.askUpdate(sessionId),
+      'reviews.postUpdate': (params) => this.reviewSessions.postUpdate(params),
+      'reviews.discardUpdate': ({ sessionId }) => this.reviewSessions.discardUpdate(sessionId),
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
       'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),

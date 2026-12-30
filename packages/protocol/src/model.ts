@@ -1318,6 +1318,8 @@ export interface ReviewView {
   approval?: ReviewApproval;
   /** Absent from an older daemon. */
   reminder?: ReviewReminder;
+  /** The comments that tell the author what is open. An older daemon leaves it out. */
+  update?: ReviewUpdate;
 }
 
 /**
@@ -1380,6 +1382,26 @@ export interface ReviewReminder {
   /** Whether the choice of Submit to remind the author starts turned on. */
   onSubmit: boolean;
   /** The ids in `ReviewHostData.sentReviews` of the reminders that sessionhub sent, oldest first. */
+  sent: string[];
+}
+
+/** The updates for the author about the open concerns, and the draft of the next one. */
+export interface ReviewUpdate {
+  draft: {
+    /** `asked` until the agent wrote it. */
+    state: 'asked' | 'ready';
+    /** When the owner asked for it. It names the draft. */
+    at: number;
+    /** Markdown. Empty in a draft that is ready when nothing is left for the author. */
+    body: string;
+    /** The line about what waits for the owner, which the update can end with, or null. */
+    decisions: string | null;
+    /** True when something happened since the owner asked for it. */
+    outdated: boolean;
+  } | null;
+  /** True when the author acted on some concerns since the last one, and not on others. */
+  suggested: boolean;
+  /** The ids in `ReviewHostData.comments` of the ones that went out. */
   sent: string[];
 }
 

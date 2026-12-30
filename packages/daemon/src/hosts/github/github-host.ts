@@ -17,6 +17,7 @@ import {
   type PullRequestRef,
   type PullRequestHead,
   type SubmitReviewInput,
+  CLOCK_SKEW,
   DescriptionChangedError,
   slugOf,
 } from '../code-host.ts';
@@ -47,9 +48,6 @@ import {
 
 /** Pull requests per GraphQL query, to stay far below GitHub's limit of nodes per query. */
 const BATCH = 20;
-
-/** GitHub may date a comment by a clock that is ahead of or behind this machine's. */
-const CLOCK_SKEW = 60_000;
 
 const MINUTE = 60_000;
 

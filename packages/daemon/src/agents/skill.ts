@@ -169,6 +169,12 @@ changed on the pull request and lists the concerns of the owner. Answer it with 
 \`decision\` and a \`note\` for each listed concern, and the \`outcome\` for the whole pull
 request. It posts nothing on the code host.
 
+## write_update
+
+It works only in a review session, after the owner asked for an update for the author. The
+message lists the concerns that wait for the author. Give an entry for each, with what is
+still \`missing\`. sessionhub makes a draft of it, which only the owner can post.
+
 ## add_artifact, show_artifacts, send_to_session and declare_workspace
 
 - Use \`add_artifact\` for each pull request or issue you create. To track an existing

@@ -290,6 +290,7 @@ describe('sessionhub mcp', () => {
         'spawn_independent_session',
         'spawn_session',
         'update_review_comment',
+        'write_update',
       ]);
       // The agent sees each kind of plan change in the schema of the tool.
       const propose = tools.find((tool) => tool.name === 'propose_plan_change')!;

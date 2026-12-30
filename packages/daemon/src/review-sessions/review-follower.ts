@@ -5,8 +5,6 @@ import {
   type Config,
   type CommentToRead,
   type ConcernFix,
-  type FollowedConcern,
-  type HostReviewThread,
   type ReviewOutcome,
   type SessionAlert,
 } from '@sessionhub/protocol';
@@ -14,7 +12,13 @@ import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import type { Moment } from './approval.ts';
-import { matchesOf, readComments, type FindingInput } from './assessed-points.ts';
+import {
+  checkAnswers,
+  fixSubjects,
+  matchesOf,
+  readComments,
+  type FindingInput,
+} from './assessed-points.ts';
 import {
   adviceOf,
   approvedAlert,
@@ -32,26 +36,18 @@ import {
   isFollowed,
   isOvertaken,
   keyedComment,
+  laterAnswers,
   NO_ANSWER,
-  published,
+  progressAtOf,
   sameState,
-  stateOfThread,
   type Following,
   type Heard,
-  type Point,
   type ThreadState,
 } from './following.ts';
+import { allConcerns, followed, namesOf, placeOf, type OpenConcern } from './followed-concerns.ts';
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
-import {
-  hasQuote,
-  matchesNow,
-  openPoints,
-  pointsOf,
-  stateOfPoint,
-  unreadComments,
-  type OwnerComment,
-} from './points.ts';
+import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
 import {
   heardAtReview,
   heardOf,
@@ -242,6 +238,7 @@ export class ReviewFollower {
         comments: authorComments(review)
           .filter(({ id }) => fresh.has(id))
           .map(({ id, author, body }) => ({ id, author: author.login, body })),
+        ...lastUpdate(review),
       },
       this.deps.config().reviews.follow.instructions,
     );
@@ -319,7 +316,7 @@ export class ReviewFollower {
       );
       if (missing.length > 0)
         throw new RpcError(
-          `Give a decision for each open concern. These have none: ${missing.map(({ id, place }) => `${id} (${place})`).join(', ')}.`,
+          `Give a decision for each open concern. These have none: ${namesOf(missing)}.`,
           'invalid',
         );
       const decided = current.filter(({ id }) => decisions.has(id));
@@ -329,12 +326,17 @@ export class ReviewFollower {
           `The outcome cannot be "approve" while a concern is not settled: ${unsettled.map(({ id, point }) => (point ? `${id} (${point.text})` : id)).join(', ')}.`,
           'invalid',
         );
+      checkAnswers(review, heard, decisions.values());
       const matched = await matchesOf(
         review,
         decided.flatMap(({ point }) => point ?? []),
         decisions,
       );
+      const subjects = await fixSubjects(review, decisions);
       const at = Date.now();
+      const byId = (keys: string[]) => new Map(keys.map((key) => [keyedComment(key), key]));
+      const heardKeys = byId(heard.comments);
+      const currentKeys = byId(authorComments(review).map(commentKey));
       const concerns = { ...following.concerns };
       for (const concern of decided) {
         const {
@@ -343,13 +345,28 @@ export class ReviewFollower {
           author_asks,
           fix,
           suggested_reply,
+          answers: named,
         } = decisions.get(concern.id)!;
+        // An answer to a thread can be a comment on the whole pull request.
+        const earlier = following.concerns[concern.id]?.answers?.map(keyedComment) ?? [];
+        // The agent did not see that an answer went away after the message.
+        const matches = [...new Set([...earlier, ...named])];
+        const fixSubject = subjects.get(concern.id);
+        const gone = matches.filter((id) => heardKeys.has(id) && !currentKeys.has(id));
+        const answers = concern.thread
+          ? [...laterAnswers(review, concern.thread, matches), ...gone].map(
+              (id) => heardKeys.get(id) ?? currentKeys.get(id)!,
+            )
+          : [];
         concerns[concern.id] = {
           decision,
           note,
           authorAsks: author_asks,
           ...(fix ? { fix: concernFix(fix) } : {}),
+          ...(fixSubject === undefined ? {} : { fixSubject }),
           ...(suggested_reply ? { suggestedReply: suggested_reply } : {}),
+          ...(answers.length > 0 ? { answers } : {}),
+          ...(following.concerns[concern.id]?.closed ? { closed: true as const } : {}),
           // The agent did not see what anyone wrote after the message.
           ...toldState(concern),
           own: heard.own[concern.id] ?? null,
@@ -387,9 +404,18 @@ export class ReviewFollower {
         handled: [...new Set([...following.handled, ...covered])],
       };
       const answered = answeredConcerns({ ...review, following: next });
+      for (const { id } of decided) if (concerns[id]!.answers) answered.add(id);
       // Someone can delete an answer after the message.
       for (const id of heard.answered ?? []) answered.add(id);
-      for (const { id } of decided) concerns[id] = { ...concerns[id]!, answered: answered.has(id) };
+      for (const { id, point } of decided) {
+        const found = { ...concerns[id]!, answered: answered.has(id) };
+        const before = following.concerns[id];
+        const progressAt = progressAtOf(
+          before ? { found: before, since: point?.since ?? null } : null,
+          { found, since: point ? (matched.get(id) ?? point.since) : null },
+        );
+        concerns[id] = { ...found, progressAt };
+      }
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
       const assessed = new Set(covered.map(keyedComment));
       store.updateReview(sessionId, {
@@ -504,19 +530,9 @@ const concernFix = ({
   ...(line ? { line } : {}),
 });
 
-/** A concern that is not settled for sure: a thread of the owner or a point of a comment. */
-interface OpenConcern {
-  id: string;
-  /** Where it is, for the agent. */
-  place: string;
-  state: ThreadState;
-  thread?: HostReviewThread;
-  point?: Point;
-}
-
 /** The concerns that an assessment needs a decision for. */
 function openConcerns(review: ReviewRecord): OpenConcern[] {
-  const { following, hostData } = review;
+  const { following } = review;
   // A concern that the agent settled is open again after a change, also when nothing is owed yet.
   const now = following.owedSince ?? following.askedAt ?? Date.now();
   const owed = { ...review, following: { ...following, owedSince: now, askedAt: null } };
@@ -528,32 +544,24 @@ function openConcerns(review: ReviewRecord): OpenConcern[] {
       )
       .map(({ id }) => id),
   );
-  const { viewer } = hostData;
   // The agent lists the points of such a comment again.
   const unread = new Set(unreadComments(review).map(({ id }) => id));
-  const all: OpenConcern[] = [
-    ...concernThreads(review).map((thread) => ({
-      id: thread.id,
-      place: placeOf(thread),
-      state: stateOfThread(thread, viewer!),
-      thread,
-    })),
-    ...openPoints(review)
-      .filter(({ by, commentId }) => by === 'you' || !unread.has(commentId))
-      .map((point) => ({
-        id: point.id,
-        place: `from the comment ${point.commentId} of the owner`,
-        state: stateOfPoint(review),
-        point,
-      })),
-  ];
-  return all.filter(({ id }) => open.has(id));
+  return allConcerns(review).filter(
+    ({ id, point }) =>
+      open.has(id) && (!point || point.by === 'you' || !unread.has(point.commentId)),
+  );
 }
 
-const placeOf = ({ path, line, originalLine }: HostReviewThread) => {
-  const at = line ?? originalLine ?? null;
-  return at === null ? path : `${path}:${at}`;
-};
+/** The last update that the owner posted, for the message. */
+function lastUpdate({ hostData, following }: ReviewRecord): { update?: string } {
+  // A retry that finds the comment of an older update adds it after the newer ones.
+  const sentAt = ({ id }: { id: string }) => following.updates[id] ?? 0;
+  const update = hostData.comments
+    .filter(({ id }) => id in following.updates)
+    .sort((a, b) => sentAt(a) - sentAt(b))
+    .at(-1);
+  return update ? { update: update.body } : {};
+}
 
 /** The comment `comment` of the owner for the message, with what is known about its points. */
 function toRead({ id, kind, body }: OwnerComment, review: ReviewRecord): CommentToRead {
@@ -563,57 +571,6 @@ function toRead({ id, kind, body }: OwnerComment, review: ReviewRecord): Comment
     what: kind === 'review' ? 'the overall comment of a review' : 'a comment',
     body,
     ...(removed.length > 0 ? { notConcerns: removed.map(({ quote }) => quote) } : {}),
-  };
-}
-
-/** The concern for the message: its first comment, and what came after it. */
-function followed(
-  { id, place, thread, point }: OpenConcern,
-  review: ReviewRecord,
-): FollowedConcern {
-  const { viewer } = review.hostData;
-  const nameOf = (login: string) => (login === viewer ? `${login} (the owner)` : login);
-  const earlier = review.following.concerns[id]?.decision.replace('_', ' ') ?? null;
-  if (point) {
-    const { text, quote, unmatched } = point;
-    const since = matchesNow(point, review);
-    const known = since.map((match) =>
-      match.kind === 'commit' ? match.oid.slice(0, 7) : match.id,
-    );
-    const { comments, reviews } = review.hostData;
-    const talk = since.flatMap((match) =>
-      match.kind === 'comment' ? [...comments, ...reviews].filter(({ id }) => id === match.id) : [],
-    );
-    return {
-      id,
-      place,
-      state: [
-        known.length > 0 ? `matched to it: ${known.join(', ')}` : 'nothing matched to it yet',
-        ...(unmatched.length > 0
-          ? [`the owner says that it is not about ${unmatched.join(', ')}`]
-          : []),
-      ].join(' · '),
-      earlier,
-      comments: [
-        {
-          author: nameOf(viewer!),
-          body: hasQuote(quote, text) ? quote : `${text} The words: "${quote}"`,
-        },
-        ...talk.map(({ author, body }) => ({ author: nameOf(author.login), body })),
-      ],
-    };
-  }
-  const comments = published(thread!).filter(({ author }) => !author.bot);
-  const { resolved, resolvedBy } = thread!;
-  return {
-    id,
-    place,
-    state: resolved ? `resolved${resolvedBy ? ` by ${resolvedBy}` : ''}` : 'not resolved',
-    earlier,
-    comments: comments.map(({ author, body }) => ({
-      author: nameOf(author.login),
-      body,
-    })),
   };
 }
 
@@ -646,7 +603,7 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
     }
     case 'deleted': {
       const isThread = hostThreads.some(({ id }) => id === event.concernId);
-      return `A comment ${isThread ? 'in the thread' : 'about the concern'} ${event.concernId} was deleted. Look at the concern without it.`;
+      return `A comment ${isThread && !event.onPullRequest ? 'in the thread' : 'about the concern'} ${event.concernId} was deleted. Look at the concern without it.`;
     }
     case 'replied': {
       const thread = hostThreads.find(({ id }) => id === event.concernId);

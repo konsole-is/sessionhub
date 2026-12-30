@@ -57,6 +57,7 @@ function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number
   const isAnswer = (each: HostComment) =>
     each.author.login === hostData.viewer &&
     !ownReplies.includes(commentKey(each)) &&
+    !(each.id in following.updates) &&
     !matched.has(each.id);
   if (hostData.comments.some(isAnswer)) return true;
   if (authorAsks || asked.length === 0) return false;
@@ -180,7 +181,9 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
       if (!thread) return { key: pointCallKey(points.get(id)!, review), concern };
       const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
       const own = ownKey(thread, hostData.viewer!);
-      return { key: JSON.stringify([id, own, replies, resolved]), concern };
+      const answers = following.concerns[id]?.answers ?? [];
+      const outside = answers.length > 0 ? [[...answers].sort()] : [];
+      return { key: JSON.stringify([id, own, replies, resolved, ...outside]), concern };
     });
   const advice = adviceOf(review, moment);
   if (!advice) return calls;

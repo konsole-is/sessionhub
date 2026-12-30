@@ -7,6 +7,7 @@ import git from '../git/Git.module.css';
 import { step } from '../git/git.ts';
 import { useRestartHint } from '../restart/hint.ts';
 import { ApprovalRows } from './Approval.tsx';
+import { AuthorUpdate } from './AuthorUpdate.tsx';
 import type { ConcernFilter } from './concernFilter.ts';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
 import { Advice } from './Finding.tsx';
@@ -157,6 +158,7 @@ export function ConcernsPage({
     <>
       <Advice view={view} onWrite={onWrite} />
       <ApprovalRows />
+      <AuthorUpdate />
       <ConcernList rows={rows} filter={filter} onOpenFile={onOpenFile} />
     </>
   );

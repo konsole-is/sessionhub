@@ -1,6 +1,7 @@
 import type {
   ConcernFix,
   HostReviewThread,
+  PointMatch,
   ReviewOutcome,
   ReviewPermission,
   ReviewPoint,
@@ -69,16 +70,61 @@ export interface ConcernAssessment extends ThreadState {
   decision: 'settled' | 'waiting' | 'ask_owner';
   note: string;
   fix?: ConcernFix;
+  /** The first line of the commit that `fix` names. */
+  fixSubject?: string;
   suggestedReply?: string;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
+  /**
+   * The `commentKey` of each comment of the author on the whole pull request that answered this
+   * thread after the last comment of the owner in it.
+   */
+  answers?: string[];
   /** Someone answered or resolved it then. That comment can be gone now. */
   answered?: boolean;
+  /** sessionhub resolved the thread for the agent, and nobody reopened it since. */
+  closed?: true;
   /** The key of what the owner wrote in it, as the agent knew it. */
   own: string | null;
   /** `Following.code` then. */
   code: string;
   at: number;
+  /** When the agent first found the last thing that the author did about it. */
+  progressAt?: number;
+}
+
+/** A concern after an assessment. `since` is the one of a point, and null for a thread. */
+export interface AssessedConcern {
+  found: ConcernAssessment;
+  since: PointMatch[] | null;
+}
+
+/** What the author wrote about a concern, and the commits that belong to it. */
+function doneIn({ found, since }: AssessedConcern): string[] {
+  if (!since) return [...found.replies, ...(found.answers ?? [])];
+  const keys = new Map(found.replies.map((key) => [keyedComment(key), key]));
+  // A rebase gives a commit another id, and keeps its subject.
+  return since.flatMap((match) =>
+    match.kind === 'commit' ? `commit ${match.subject}` : (keys.get(match.id) ?? []),
+  );
+}
+
+/** The `progressAt` of `now`, which comes after `before`. */
+export function progressAtOf(before: AssessedConcern | null, now: AssessedConcern): number {
+  const { found } = now;
+  if (!before) return found.at;
+  const { decision, own, fix, fixSubject, resolved } = before.found;
+  const { progressAt = before.found.at } = before.found;
+  const staysSettled = decision === 'settled' && found.decision === 'settled';
+  if (staysSettled && own === found.own) return progressAt;
+  const known = new Set(doneIn(before));
+  const isNew =
+    (found.decision === 'settled' && decision !== 'settled') ||
+    (found.fix && !fix) ||
+    (fixSubject && found.fixSubject && found.fixSubject !== fixSubject) ||
+    (found.resolved && !resolved) ||
+    doneIn(now).some((key) => !known.has(key));
+  return isNew ? found.at : progressAt;
 }
 
 /** What the agent said about the whole pull request, and the commits that it is about. */
@@ -122,6 +168,37 @@ export interface Reminder extends AutomaticReview {
   assessedAt: number;
 }
 
+/** A comment that tells the author what is open, before the owner posts it. */
+export interface UpdateDraft {
+  /** `asked` until the agent wrote it. */
+  state: 'asked' | 'ready';
+  /** When the owner asked for it. */
+  at: number;
+  /** The `at` of the draft that `body` comes from, when that is an earlier one. */
+  textAt?: number;
+  /** Markdown. Empty when nothing is left for the author, or when no draft was there before. */
+  body: string;
+  /** The line about what waits for the owner, or null without such a concern. */
+  decisions: string | null;
+  /** `updateBasis` when the owner asked for the text in `body`. */
+  basis: string;
+  /** `updateBasis` when the owner asked for the text that the agent works on. */
+  askedBasis?: string;
+}
+
+/** An update that sessionhub sent, until it knows its comment. */
+export interface SentUpdate {
+  /** The `textAtOf` its draft. */
+  draft: number;
+  /** When sessionhub first sent it. */
+  since: number;
+  /** When sessionhub last sent it. A retry sends it only when the host does not have it. */
+  at: number;
+  body: string;
+  /** The ids of the comments that were there before it. */
+  known: string[];
+}
+
 /** What sessionhub keeps to follow a pull request after the owner's review. */
 export interface Following {
   /** Null until the owner chose, which is the same as `ask`. */
@@ -136,6 +213,11 @@ export interface Following {
   reminders: Reminder[];
   /** How often the host refused the reminder after the request of `requestAt`. */
   reminderRefused: { requestAt: number; tries: number } | null;
+  update: UpdateDraft | null;
+  /** The updates on their way to the host, and the ones for which its answer got lost. */
+  sentUpdates: SentUpdate[];
+  /** When sessionhub sent each update, by the id of its comment. */
+  updates: Record<string, number>;
   /** Null until the agent heard of the pull request after the first review. */
   heard: Heard | null;
   /** Since when something waits for an assessment, or null when nothing does. */
@@ -173,6 +255,9 @@ export const NOT_FOLLOWED: Following = {
   remind: null,
   reminders: [],
   reminderRefused: null,
+  update: null,
+  sentUpdates: [],
+  updates: {},
   heard: null,
   owedSince: null,
   askedAt: null,
@@ -311,6 +396,42 @@ export const commentTimes = ({
     ...[...reviews, ...sentReviews].map(({ id, submittedAt }) => [id, submittedAt] as const),
   ]);
 
+/** The comments `ids` on the whole pull request that came after the owner last wrote in `thread`. */
+export function laterAnswers(
+  review: Pick<ReviewRecord, 'hostData'>,
+  thread: HostReviewThread,
+  ids: string[],
+): string[] {
+  const { own } = aroundLastOwn(thread, review.hostData.viewer!);
+  const times = commentTimes(review);
+  const since = own ? shownAt(own) : 0;
+  return ids.filter((id) => (times.get(id) ?? 0) > since);
+}
+
+/** The ids of the comments on the whole pull request that the agent matched to `thread`. */
+export const matchedAnswers = (
+  review: Pick<ReviewRecord, 'hostData' | 'following'>,
+  thread: HostReviewThread,
+): string[] =>
+  laterAnswers(
+    review,
+    thread,
+    (review.following.concerns[thread.id]?.answers ?? []).map(keyedComment),
+  );
+
+/** Whether `thread` and what the agent matched to it are as `found` knew them. */
+export function isSameThread(
+  found: ConcernAssessment,
+  thread: HostReviewThread,
+  review: Pick<ReviewRecord, 'author' | 'hostData'>,
+): boolean {
+  const now = new Set(authorComments(review).map(commentKey));
+  return (
+    sameState(found, stateOfThread(thread, review.hostData.viewer!)) &&
+    (found.answers ?? []).every((key) => now.has(key))
+  );
+}
+
 /** The key of what the owner wrote about a point, and what belongs to it since. */
 export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostData'>) {
   const { since } = point;
@@ -354,9 +475,12 @@ export const isAboutPoint = (
   found.own === aroundLastOwnIn(point, review).own &&
   !isAnswerChanged(found.replies, point, review);
 
-/** Whether `found` is about `thread` as it is now, for the owner `viewer`. */
-export const isAbout = (found: ConcernAssessment, thread: HostReviewThread, viewer: string) =>
-  sameState(found, stateOfThread(thread, viewer)) && found.own === ownKey(thread, viewer);
+/** Whether `found` is about `thread` as it is now. */
+export const isAbout = (
+  found: ConcernAssessment,
+  thread: HostReviewThread,
+  review: Pick<ReviewRecord, 'author' | 'hostData'>,
+) => isSameThread(found, thread, review) && found.own === ownKey(thread, review.hostData.viewer!);
 
 /** Whether `mark` knew `comment` as it is now. */
 export const isKnown = (mark: ConcernMark, comment: Parameters<typeof commentKey>[0]) =>
@@ -541,8 +665,9 @@ export function authorDone(
     return (
       (thread.resolved && !asksMore) ||
       (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
-      settled(thread.id, (found) => isAbout(found, thread, viewer)) ||
-      isAnswered(thread, viewer)
+      settled(thread.id, (found) => isAbout(found, thread, review)) ||
+      isAnswered(thread, viewer) ||
+      matchedAnswers(review, thread).length > 0
     );
   };
   if (isReady) {
