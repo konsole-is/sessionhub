@@ -380,7 +380,7 @@ export class WorktreeService {
         return {
           ...base,
           state: 'unsaved',
-          reason: 'Tracked files changed or could not be verified during the check.',
+          reason: 'Tracked files or the Git index changed or could not be checked.',
         };
       if (gemini.inUse()) return { ...base, state: 'in_use', reason: GEMINI_IN_USE };
     }
@@ -573,13 +573,14 @@ export class WorktreeService {
   }
 }
 
-// In-place edits leave directory timestamps unchanged. Only removal gets a final check from Git.
+// Directory times miss staging and in-place edits. Only removal gets a final Git check.
 async function captureTrackedFiles(root: string) {
-  const output = await git(root, ['ls-files', '--cached', '-z']).catch(() => null);
-  if (output === null) return () => false;
+  const index = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+  if (!index) return () => false;
   const stamp = (path: string) => {
     try {
       const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (path === index && !file?.isFile()) return null;
       return (
         file && [file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join('/')
       );
@@ -587,12 +588,18 @@ async function captureTrackedFiles(root: string) {
       return null;
     }
   };
+  const indexBefore = stamp(index);
+  if (!indexBefore) return () => false;
+  const output = await git(root, ['ls-files', '--cached', '-z']).catch(() => null);
+  if (output === null) return () => false;
   const paths = output
     .split('\0')
     .filter(Boolean)
     .map((file) => join(root, file));
   const before = paths.map(stamp);
-  return () => paths.every((path, i) => before[i] !== null && stamp(path) === before[i]);
+  return () =>
+    paths.every((path, i) => before[i] !== null && stamp(path) === before[i]) &&
+    stamp(index) === indexBefore;
 }
 
 /** The code host repository of each remote of the repository, by name. */

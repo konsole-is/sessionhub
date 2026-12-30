@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
@@ -262,6 +270,13 @@ describe('WorktreeService.list', () => {
     const id = store.trackedPullRequests()[0]!.id;
     store.setPullRequest(id, 'Add a', status({ state: 'merged', headRefOid: head }));
     expect((await service.list(session()))[0]).toMatchObject({ state: 'safe' });
+  });
+
+  it('lists a clean worktree as safe even with stale index timestamps', async () => {
+    const { worktree, pushCommit, trackPr, service, session } = setup();
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    utimesSync(join(worktree, 'base.txt'), 1, 1);
+    expect(await service.list(session())).toMatchObject([{ state: 'safe' }]);
   });
 
   it('counts a merged pull request whose head is the worktree HEAD, though no remote has it', async () => {
@@ -611,6 +626,26 @@ describe('WorktreeService.remove', () => {
   });
 
   describe.each(['listing', 'removal'])('%s', (action) => {
+    it('protects a deletion staged only in the index during the final process scan', async () => {
+      let scans = 0;
+      const { git, worktree, pushCommit, trackPr, service, session, graphql } = setup({
+        folders: (path) => {
+          if (++scans === (action === 'listing' ? 2 : 3))
+            git(path, 'rm', '--cached', '--', 'base.txt');
+          return [];
+        },
+      });
+      const head = pushCommit();
+      trackPr({ state: 'merged', headRefOid: head });
+      if (action === 'listing')
+        expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
+      else await expect(service.remove(session(), worktree)).rejects.toThrow();
+      expect(git(worktree, 'diff', '--cached', '--name-status')).toBe('D\tbase.txt');
+      expect(readFileSync(join(worktree, 'base.txt'), 'utf8')).toBe('base\n');
+      expect(git(worktree, 'rev-parse', 'feat/a')).toBe(head);
+      expect(graphql).not.toHaveBeenCalled();
+    });
+
     it('protects a tracked file edited in place during the final process scan', async () => {
       let scans = 0;
       const { git, worktree, pushCommit, trackPr, service, session, graphql } = setup({
@@ -660,6 +695,18 @@ describe('WorktreeService.remove', () => {
         expect(graphql).not.toHaveBeenCalled();
       },
     );
+  });
+
+  it('withholds removal when the worktree index disappears during the final scan', async () => {
+    let scans = 0;
+    const { dir, pushCommit, trackPr, service, session } = setup({
+      folders: () => {
+        if (++scans === 2) rmSync(join(dir, '.git', 'worktrees', 'feat-a', 'index'));
+        return [];
+      },
+    });
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    expect(await service.list(session())).toMatchObject([{ state: 'unsaved' }]);
   });
 
   it('withholds removal when Git cannot list the tracked files', async () => {
