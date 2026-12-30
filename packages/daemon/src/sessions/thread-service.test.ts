@@ -625,6 +625,10 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     ['foreign codex below an unreadable helper after paste', ['Feedback']],
     ['replaced codex below an unreadable helper', []],
     ['buffered paste with foreign codex below an unreadable helper', []],
+    ['stale Bash snapshot before paste', []],
+    ['stale Bash snapshot after paste', ['Feedback']],
+    ['stale Bash snapshot during the child check', []],
+    ['buffered paste with a stale Bash snapshot', []],
     ['wrapped agy', []],
     ['saved prompt', ['Feedback', '\r']],
     ['other terminal', []],
@@ -739,16 +743,30 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
             (pid !== node.pid || !differentJob)
           );
         };
+        let liveBashStart = '11';
         sessionService['family']('A').job = {
           add: () => false,
           membership,
-          includes: (pid) => membership(pid) === true,
+          includes: (pid, started) => {
+            if (pid === node.pid && scenario === 'stale Bash snapshot during the child check')
+              liveBashStart = '30';
+            if (pid === 11) return started === liveBashStart;
+            return membership(pid) === true;
+          },
           remain: () => true,
           close: vi.fn(),
         };
         type CheckPinned = (row: windows.WindowsProcess) => void;
         let initial = true;
         readProcesses.mockImplementation(async (_input?: boolean, pinned?: CheckPinned) => {
+          if (scenario.includes('stale Bash snapshot')) {
+            if (
+              !scenario.endsWith('child check') &&
+              (!scenario.endsWith('after paste') || host.written.length)
+            )
+              liveBashStart = '30';
+            return [...shells, { ...node, ppid: 11 }];
+          }
           if (scenario.startsWith('reused Bash')) {
             const replacement = { ...shells[1]!, started: '30' };
             const agent = row(21, scenario.includes('on retry') ? 18 : 11, 'agy');

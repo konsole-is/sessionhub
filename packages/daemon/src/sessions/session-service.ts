@@ -3339,13 +3339,6 @@ export class SessionService {
         };
         if (launch.stateFile) {
           const shellStart = bash?.started;
-          if (
-            sessionJob &&
-            (!shellStart || shellStart !== this.host.windowsShell(terminal.id)?.started)
-          ) {
-            check.blocked = null;
-            continue;
-          }
           // Windows keeps the original parent ID after exit. Git Bash can reuse that ID.
           const children = rows.filter(
             (row) =>
@@ -3368,6 +3361,15 @@ export class SessionService {
               continue;
             }
             job = child;
+          }
+          if (
+            sessionJob &&
+            (!bash?.started ||
+              bash.started !== this.host.windowsShell(terminal.id)?.started ||
+              !sessionJob.includes(bash.pid, bash.started))
+          ) {
+            check.blocked = null;
+            continue;
           }
         } else {
           job = rows.find((row) => row.pid === shell.tpgid && !row.zombie);
