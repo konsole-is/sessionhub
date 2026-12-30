@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  RpcError} from '@sessionhub/protocol';
-import {
-  emptyProjectDesign,
-  type ProjectStep,
-  type ProjectView,
-} from '@sessionhub/protocol';
+import type { RpcError } from '@sessionhub/protocol';
+import { emptyProjectDesign, type ProjectStep, type ProjectView } from '@sessionhub/protocol';
 import { chooseSteps } from './start-steps.ts';
 
 const step = (id: string, title: string, more: Partial<ProjectStep> = {}): ProjectStep => ({
