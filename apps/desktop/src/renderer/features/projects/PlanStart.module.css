@@ -1,0 +1,327 @@
+/* A quiet mark at rest. The word shows on hover and on focus, over the count of the steps. */
+.start {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  cursor: pointer;
+  transition: color 120ms;
+}
+
+.start span {
+  position: absolute;
+  right: 100%;
+  padding-right: 2px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateX(4px);
+  transition:
+    opacity 120ms,
+    transform 120ms;
+}
+
+/* The row of the phase: its count makes room for the word. */
+[data-phase-key] > div > div:has(> * > .anchor:not(.quiet)):hover [role='img']:last-child,
+[data-phase-key] > div > div:has(> * > .anchor > .start:focus-visible) [role='img']:last-child {
+  opacity: 0;
+}
+
+[data-phase-key] > div > div:hover > * > .anchor > .start,
+.start:hover,
+.start:focus-visible,
+.start[aria-expanded='true'] {
+  color: var(--accent-text);
+}
+
+[data-phase-key] > div > div:hover > * > .anchor > .start span,
+.start:focus-visible span {
+  opacity: 1;
+  transform: none;
+}
+
+.start:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.start[data-step],
+.starting {
+  height: 20px;
+}
+
+.starting {
+  display: grid;
+  place-items: center;
+  width: 22px;
+}
+
+.pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.wait {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.wait button,
+.next {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wait button {
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 2px;
+}
+
+.wait button:hover {
+  color: var(--text);
+}
+
+/* The way past a wait shows only on hover and on focus, and it has no start mark. */
+.wait .anyway {
+  margin-left: 8px;
+  color: var(--text-soft);
+  opacity: 0;
+  text-decoration: none;
+}
+
+.override {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.override:hover {
+  color: var(--text);
+}
+
+.override:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+
+[data-plan-step]:hover .anyway,
+[data-plan-step]:focus-within .anyway,
+[data-phase-key] > div > div:hover .override,
+.override:focus-visible,
+.override[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.next {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding-right: 6px;
+  color: var(--text-dim);
+}
+
+.next:hover,
+.next:focus-visible {
+  color: var(--accent-text);
+}
+
+.next b {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.next:hover b,
+.next:focus-visible b {
+  color: inherit;
+}
+
+.next svg {
+  flex: none;
+}
+
+.anchor {
+  position: relative;
+  display: inline-grid;
+}
+
+.look {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: -4px;
+  z-index: 20;
+  width: 320px;
+  padding: var(--space-3);
+  border: var(--border-width) var(--border-style) var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--popup-shadow) 40%, transparent);
+}
+
+.look p {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.advice {
+  color: var(--text-soft);
+}
+
+.look ul {
+  margin: var(--space-2) -6px;
+  padding: 0;
+  list-style: none;
+}
+
+.look label {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.look label:hover {
+  background: var(--surface-hover);
+}
+
+.look label[data-early='waits'] {
+  color: var(--text-dim);
+}
+
+.look label[data-early='chosen'] small {
+  color: var(--attention-text);
+}
+
+.look input {
+  margin-top: 2px;
+}
+
+.look small {
+  display: block;
+  color: var(--text-dim);
+  font-size: inherit;
+}
+
+.look footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-dim);
+}
+
+.look footer > :last-child {
+  margin-left: auto;
+}
+
+.reset {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+.reset:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .start,
+  .start span {
+    transition: none;
+  }
+  .pulse {
+    animation: none;
+  }
+}
+
+.failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--danger-text);
+  font-size: var(--text-sm);
+}
+
+.failed > :first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.choice {
+  max-width: 110px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--text-soft);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.choice:hover {
+  color: var(--text);
+}
+
+.choice:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: 2px;
+}

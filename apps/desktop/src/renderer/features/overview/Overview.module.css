@@ -597,6 +597,43 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+  .phaseAside {
+    margin-left: auto;
+    color: var(--text-dim);
+    font-size: var(--text-sm);
+    font-weight: 400;
+  }
+  .phaseAside + .fraction {
+    margin-left: 4px;
+  }
+  .phaseHead {
+    display: flex;
+    align-items: center;
+    width: calc(100% + 62px);
+    margin-left: -53px;
+    border-radius: var(--radius);
+  }
+  .phaseHead:hover {
+    background: var(--surface-hover);
+  }
+  .phaseHead .phaseToggle {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    margin-left: 0;
+    padding-right: 4px;
+  }
+  .phaseHead .phaseToggle:hover {
+    background: none;
+  }
+  /* The same width with and without a control, so that the counts stay in one column. */
+  .phaseAction {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    margin-right: 5px;
+  }
   .track {
     height: 3px;
     background: var(--border);

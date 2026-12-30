@@ -23,6 +23,16 @@
   opacity: 1;
 }
 
+.rowEnd {
+  display: flex;
+  align-items: center;
+}
+
+/* The same width with and without a control, so that the step actions stay in one column. */
+.startSlot {
+  width: 22px;
+}
+
 .position {
   color: var(--text-dim);
   font-size: var(--text-sm);

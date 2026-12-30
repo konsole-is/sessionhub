@@ -31,6 +31,13 @@ function phaseState(steps: ProjectStep[]): PhaseState {
   return 'doing';
 }
 
+/** What the plan shows to start work: a control for a phase or a step, and why one must wait. */
+export interface PlanStarts {
+  phase: (phase: DesignPhase, steps: ProjectStep[]) => { aside?: ReactNode; action: ReactNode };
+  /** `menu` goes with the step actions. */
+  step: (step: ProjectStep) => { note?: ReactNode; action?: ReactNode; menu?: ReactNode };
+}
+
 interface ProjectPlanProps {
   /** The steps in plan order. */
   steps: ProjectStep[];
@@ -46,6 +53,7 @@ interface ProjectPlanProps {
   /** True while a change runs: the plan takes no edit until it ends. */
   busy?: boolean;
   onOpenSession: (sessionId: string) => void;
+  starts?: PlanStarts;
 }
 
 /**
@@ -64,6 +72,7 @@ export function ProjectPlan({
   phaseChoices,
   busy = false,
   onOpenSession,
+  starts,
 }: ProjectPlanProps) {
   const [title, setTitle] = useState('');
   // Down and Up move between the steps, and Tab goes into the step with the focus.
@@ -121,6 +130,7 @@ export function ProjectPlan({
                 git={git}
                 position={phase ? position + 1 : undefined}
                 links={renderLinks?.(step)}
+                start={starts?.step(step)}
                 step={step}
                 moveUp={moveUp(index)}
                 below={steps[index + 1]?.id}
@@ -143,6 +153,7 @@ export function ProjectPlan({
                 phase={{ title: phase.title, state, items }}
                 links={{}}
                 compact
+                {...starts?.phase(phase, items)}
                 open={open}
                 onToggle={() => setChosen(new Map(chosen).set(phase.id, !open))}
               >
@@ -179,6 +190,7 @@ function StepRow({
   git,
   position,
   links,
+  start,
   step,
   moveUp,
   below,
@@ -190,6 +202,7 @@ function StepRow({
   git: PhaseLinkContext | undefined;
   position: number | undefined;
   links: ReactNode;
+  start: ReturnType<PlanStarts['step']> | undefined;
   step: ProjectStep;
   moveUp: PlanChange[];
   /** The step below, or undefined for the last step. */
@@ -259,17 +272,21 @@ function StepRow({
             />
           </div>
         )}
+        {start?.note}
         {links}
       </div>
       {position && (
-        <IconButton
-          className={styles.more}
-          label={`Step actions for ${name}`}
-          aria-expanded={editing}
-          onClick={() => setEditing(!editing)}
-        >
-          <Icon name="more" size={14} />
-        </IconButton>
+        <span className={styles.rowEnd}>
+          <IconButton
+            className={styles.more}
+            label={`Step actions for ${name}`}
+            aria-expanded={editing}
+            onClick={() => setEditing(!editing)}
+          >
+            <Icon name="more" size={14} />
+          </IconButton>
+          {start && <span className={styles.startSlot}>{start.action}</span>}
+        </span>
       )}
       {(!position || editing) && (
         <div className={styles.actions}>
@@ -326,6 +343,8 @@ function StepRow({
           >
             Remove
           </Button>
+          {start?.menu}
+          {!position && start?.action}
         </div>
       )}
     </li>

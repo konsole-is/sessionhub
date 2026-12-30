@@ -1048,6 +1048,7 @@ export function App({
                 key={projectId}
                 projectId={projectId}
                 sessions={sessions}
+                starts={starts}
                 onOpenSession={select}
                 target={projectTarget}
                 onDropTarget={() => setProjectTarget(null)}
