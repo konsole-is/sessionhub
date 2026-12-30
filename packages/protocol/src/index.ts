@@ -11,6 +11,7 @@ export * from './path-names.ts';
 export * from './phase-links.ts';
 export * from './project-design.ts';
 export * from './project-messages.ts';
+export * from './project-plan.ts';
 export * from './review-messages.ts';
 export * from './rpc.ts';
 export * from './version.ts';

@@ -201,6 +201,7 @@ describe('ProjectService', () => {
       sessionIds: [],
       repositories: [],
       pending: [],
+      recommended: [],
     });
     expect(topics).toEqual(['projects']);
   });

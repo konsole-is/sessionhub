@@ -1,4 +1,4 @@
-import type { PlanChange, ProjectStep } from './model.ts';
+import type { PlanEdit, ProjectStep } from './model.ts';
 
 export interface ProjectFile {
   id: string;
@@ -58,7 +58,7 @@ export interface ReviewProposal {
   amends?: string;
   replaces?: string;
   sections: SectionEdit[];
-  plan: (PlanChange & { id?: string })[];
+  plan: (PlanEdit & { id?: string })[];
   phases?: DesignPhase[];
   links: StepLinks[];
   global?: boolean;

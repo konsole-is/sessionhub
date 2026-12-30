@@ -1,6 +1,13 @@
-import type { PlanChange, PlanChangeTouch } from '@sessionhub/protocol';
+import {
+  isPlanAdvice,
+  type PlanAdvice,
+  type PlanChange,
+  type PlanChangeTouch,
+  type PlanEdit,
+} from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
 import { applyEvent, type ProjectEvent, type ProjectState } from './project-events.ts';
+import { decide } from './project-rules.ts';
 
 /**
  * One touch for each of `stepIds`: the step, its holder, and how many of the holder's phases
@@ -30,7 +37,8 @@ export function touchesOf(store: Store, state: ProjectState, stepIds: string[]):
 /**
  * The changes of a pending change that still apply to the plan, in order, and one plain line
  * for each change that no longer does: it names a step that is gone, or a session that left
- * the project. `titles` gives the title of a step that the plan no longer holds.
+ * the project, or the rules refuse its wait or recommendation by now. `titles` gives the
+ * title of a step that the plan no longer holds.
  */
 export function stillApplying(
   store: Store,
@@ -48,6 +56,15 @@ export function stillApplying(
       kept.push(change);
       continue;
     }
+    if (isPlanAdvice(change)) {
+      const reason = whyAdviceSkipped(change);
+      if (reason === null) kept.push(change);
+      else {
+        const first = change.kind === 'recommend' ? change.stepIds[0]! : change.stepId;
+        skipped.push(`${ADVICE_VERBS[change.kind]} step "${titleOf(first)}": ${reason}`);
+      }
+      continue;
+    }
     const reason = whySkipped(change);
     if (reason === null) {
       kept.push(change);
@@ -58,6 +75,19 @@ export function stillApplying(
     }
   }
   return { changes: kept, skipped };
+
+  function whyAdviceSkipped(change: PlanAdvice): string | null {
+    const named = change.kind === 'recommend' ? change.stepIds : [change.stepId];
+    if (named.some((id) => !present.has(id))) return 'the step is no longer in the plan.';
+    if ('on' in change && !present.has(change.on))
+      return `step "${titleOf(change.on)}" is no longer in the plan.`;
+    const decision = decide(
+      state,
+      { kind: 'changePlan', changes: [...kept, change], reason: null, touches: [] },
+      { memberId: state.project.ownerId, sessionId: null, confirmed: [] },
+    );
+    return decision.kind === 'refuse' ? decision.message : null;
+  }
 
   function whySkipped(change: StepChange): string | null {
     if (change.kind !== 'add' && !present.has(change.stepId))
@@ -83,7 +113,7 @@ export function stepTitles(events: ProjectEvent[]): Map<string, string> {
   return titles;
 }
 
-type StepChange = Exclude<PlanChange, { kind: 'summary' }>;
+type StepChange = Exclude<PlanEdit, { kind: 'summary' }>;
 
 const VERBS: Record<StepChange['kind'], string> = {
   add: 'Add',
@@ -91,6 +121,13 @@ const VERBS: Record<StepChange['kind'], string> = {
   move: 'Move',
   assign: 'Assign',
   remove: 'Remove',
+};
+
+const ADVICE_VERBS: Record<PlanAdvice['kind'], string> = {
+  wait: 'Record a wait of',
+  unwait: 'Remove a wait of',
+  recommend: 'Recommend',
+  unrecommend: 'Remove the recommendation of',
 };
 
 function sessionTitle(store: Store, sessionId: string): string {

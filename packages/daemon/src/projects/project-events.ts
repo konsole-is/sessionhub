@@ -4,13 +4,16 @@ import type {
   DecisionComment,
   PhaseLink,
   PhaseState,
-  PlanChange,
+  PlanAdvice,
   PlanChangeTouch,
+  PlanEdit,
   Project,
   ProjectDesign,
   ProjectFile,
   ProjectRepository,
   ProjectStep,
+  StepRecommendation,
+  StepWait,
 } from '@sessionhub/protocol';
 
 /** What one event of the log of a project says. */
@@ -31,9 +34,12 @@ export type ProjectEventBody =
     }
   | { kind: 'step.reported'; stepId: string; state: PhaseState; links: PhaseLink[] };
 
-/** A plan change as the log holds it: an `add` carries the id of its new step. */
-export type AppliedPlanChange =
-  Exclude<PlanChange, { kind: 'add' }> | (Extract<PlanChange, { kind: 'add' }> & { id: string });
+/** A plan edit as the log holds it: an `add` carries the id of its new step. */
+export type AppliedPlanEdit =
+  Exclude<PlanEdit, { kind: 'add' }> | (Extract<PlanEdit, { kind: 'add' }> & { id: string });
+
+/** A plan change as the log holds it. */
+export type AppliedPlanChange = AppliedPlanEdit | PlanAdvice;
 
 export interface ProjectEvent {
   projectId: string;
@@ -56,6 +62,8 @@ export interface ProjectState {
   /** In join order. */
   sessionIds: string[];
   repositories: ProjectRepository[];
+  /** Oldest first. A step is in one at most. */
+  recommended?: StepRecommendation[];
 }
 
 /**
@@ -82,12 +90,12 @@ export function applyEvent(state: ProjectState | null, event: ProjectEvent): Pro
       repositories: [],
     };
   }
-  const next = applyBody(state, body);
+  const next = applyBody(state, body, event.sessionId);
   return next === state ? state : { ...next, project: { ...next.project, updatedAt: event.at } };
 }
 
 /** The state after the body, or the same object when the body changes nothing it knows. */
-function applyBody(state: ProjectState, body: ProjectEventBody): ProjectState {
+function applyBody(state: ProjectState, body: ProjectEventBody, by: string | null): ProjectState {
   switch (body.kind) {
     case 'design.changed': {
       const current = state.design ?? emptyProjectDesign();
@@ -98,7 +106,7 @@ function applyBody(state: ProjectState, body: ProjectEventBody): ProjectState {
           ...new Map([...current.decisions.map((d) => [d.id, d] as const), ...updated]).values(),
         ];
       }
-      return { ...body.changes.reduce(applyChange, state), design };
+      return onePhaseEach({ ...applyAll(state, body.changes, by), design });
     }
     case 'discussion.changed': {
       if (!state.design) return state;
@@ -135,12 +143,7 @@ function applyBody(state: ProjectState, body: ProjectEventBody): ProjectState {
       return { ...state, repositories: [...repositories, { name: body.name, path: body.path }] };
     }
     case 'plan.changed':
-      return body.changes.reduce(
-        applyChange,
-        state.design
-          ? { ...state, design: reconcileDesignPlan(state.design, state.steps, body.changes) }
-          : state,
-      );
+      return applyPlan(state, body.changes, by);
     case 'step.reported':
       return {
         ...state,
@@ -154,7 +157,44 @@ function applyBody(state: ProjectState, body: ProjectEventBody): ProjectState {
   }
 }
 
-export function applyChange(state: ProjectState, change: AppliedPlanChange): ProjectState {
+/** The state after the changes of one call. `by` is the session that asked, null for the owner. */
+function applyPlan(
+  state: ProjectState,
+  changes: AppliedPlanChange[],
+  by: string | null = null,
+): ProjectState {
+  const next = applyAll(state, changes, by);
+  return state.design
+    ? onePhaseEach({ ...next, design: reconcileDesignPlan(state.design, state.steps, changes) })
+    : next;
+}
+
+function applyAll(state: ProjectState, changes: AppliedPlanChange[], by: string | null) {
+  return changes.reduce((current, change) => applyChange(current, change, by), state);
+}
+
+/**
+ * The owner starts a recommendation from its phase. So when its steps are in several phases by
+ * now, it keeps the steps of the phase that holds the most of them.
+ */
+function onePhaseEach(state: ProjectState): ProjectState {
+  const phases = state.design?.phases ?? [];
+  if (!state.recommended?.length || phases.length === 0) return state;
+  const recommended = state.recommended.map((one) => {
+    const groups = Map.groupBy(one.stepIds, (id) => phases.find((p) => p.stepIds.includes(id))?.id);
+    if (groups.size === 1) return one;
+    const [stepIds] = [...groups.values()].toSorted((a, b) => b.length - a.length);
+    return { ...one, stepIds: stepIds! };
+  });
+  return { ...state, recommended };
+}
+
+/** One change without its effect on the phases of the design. Use `applyPlan` for that. */
+export function applyChange(
+  state: ProjectState,
+  change: AppliedPlanChange,
+  by: string | null = null,
+): ProjectState {
   if (change.kind === 'summary')
     return { ...state, project: { ...state.project, summary: change.text } };
   if (change.kind === 'add') {
@@ -166,6 +206,14 @@ export function applyChange(state: ProjectState, change: AppliedPlanChange): Pro
       links: [],
     };
     return { ...state, steps: insertAfter(state.steps, step, change.after) };
+  }
+  const recommended = state.recommended ?? [];
+  if (change.kind === 'recommend') {
+    const named = new Set(change.stepIds);
+    const stepIds = state.steps.map((step) => step.id).filter((id) => named.has(id));
+    if (stepIds.length === 0) return state;
+    const others = recommended.filter((one) => !one.stepIds.some((id) => stepIds.includes(id)));
+    return { ...state, recommended: [...others, { stepIds, reason: change.reason, by }] };
   }
   const step = state.steps.find((candidate) => candidate.id === change.stepId);
   if (!step) return state;
@@ -181,10 +229,48 @@ export function applyChange(state: ProjectState, change: AppliedPlanChange): Pro
         ? state
         : { ...state, steps: insertAfter(others, step, change.after) };
     case 'remove':
-      return { ...state, steps: others };
+      return {
+        ...state,
+        steps: others.map((other) =>
+          other.waits?.some((wait) => wait.on === step.id)
+            ? withWaits(
+                other,
+                other.waits.filter((wait) => wait.on !== step.id),
+              )
+            : other,
+        ),
+        ...(recommended.length > 0 && {
+          recommended: recommended.flatMap((one) => {
+            const stepIds = one.stepIds.filter((id) => id !== step.id);
+            return stepIds.length > 0 ? [{ ...one, stepIds }] : [];
+          }),
+        }),
+      };
+    case 'wait': {
+      const { on, reason } = change;
+      if (on === step.id || !others.some((other) => other.id === on)) return state;
+      const waits = (step.waits ?? []).filter((wait) => wait.on !== on);
+      return {
+        ...state,
+        steps: replace(state.steps, withWaits(step, [...waits, { on, reason, by }])),
+      };
+    }
+    case 'unwait': {
+      const waits = (step.waits ?? []).filter((wait) => wait.on !== change.on);
+      return { ...state, steps: replace(state.steps, withWaits(step, waits)) };
+    }
+    case 'unrecommend':
+      return {
+        ...state,
+        recommended: recommended.filter((one) => !one.stepIds.includes(step.id)),
+      };
     default:
       return state;
   }
+}
+
+function withWaits({ waits: _, ...step }: ProjectStep, waits: StepWait[]): ProjectStep {
+  return waits.length > 0 ? { ...step, waits } : step;
 }
 
 function replace(steps: ProjectStep[], step: ProjectStep): ProjectStep[] {

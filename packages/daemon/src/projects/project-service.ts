@@ -735,6 +735,7 @@ export class ProjectService {
       sessionIds: this.store.sessionsOfProject(projectId),
       repositories: this.store.projectRepositories(projectId),
       design: this.store.projectDesign(projectId),
+      recommended: this.store.projectRecommendations(projectId),
     };
   }
 

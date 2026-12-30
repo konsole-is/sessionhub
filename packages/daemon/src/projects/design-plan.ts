@@ -9,7 +9,7 @@ import {
   type ReviewProposal,
   type StepLinks,
 } from '@sessionhub/protocol';
-import type { AppliedPlanChange } from './project-events.ts';
+import type { AppliedPlanChange, AppliedPlanEdit } from './project-events.ts';
 
 /** Use the pre-edit step order. Moving a step gives it the phase of its new predecessor. */
 export function reconcileDesignPlan(
@@ -198,7 +198,7 @@ export function resolveProposal(
   };
 }
 
-export function stepChanges(proposal: ReviewProposal): AppliedPlanChange[] {
+export function stepChanges(proposal: ReviewProposal): AppliedPlanEdit[] {
   return proposal.plan.map((change) =>
     change.kind === 'add' ? { ...change, id: change.id! } : change,
   );

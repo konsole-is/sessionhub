@@ -465,6 +465,9 @@ const migrations: string[] = [
   // A changed main checkout once needed the owner. Now only the agent hears of it.
   `UPDATE sessions SET state = 'idle', attention = NULL, attention_kind = NULL
   WHERE state = 'needs_you' AND attention_kind = 'checkout';`,
+  // What each step waits for, and the steps that go together, as JSON. Built from project_events.
+  `ALTER TABLE project_steps ADD COLUMN waits TEXT;
+  ALTER TABLE projects ADD COLUMN recommended TEXT;`,
 ];
 
 export type Database = DatabaseSync;

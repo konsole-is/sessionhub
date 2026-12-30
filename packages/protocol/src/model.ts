@@ -204,6 +204,25 @@ export interface ProjectStep {
   state: PhaseState;
   sessionId: string | null;
   links: PhaseLink[];
+  /** What the step waits for. Left out for a step without a wait, and by an older daemon. */
+  waits?: StepWait[];
+}
+
+/** A step of the plan that waits for another one. It is open until the other step is done. */
+export interface StepWait {
+  /** The id of the step that comes first. */
+  on: string;
+  reason: string;
+  /** The session that recorded the wait, null for the owner. It can have left the project. */
+  by: string | null;
+}
+
+/** Steps of one phase that one session takes together. */
+export interface StepRecommendation {
+  stepIds: string[];
+  reason: string;
+  /** The session that recorded it, null for the owner. It can have left the project. */
+  by: string | null;
 }
 
 /** A repository that a session of the project works in. */
@@ -214,8 +233,8 @@ export interface ProjectRepository {
   path: string;
 }
 
-/** One change to the plan of a project. */
-export type PlanChange =
+/** A change to the summary, to the steps, or to who holds them. */
+export type PlanEdit =
   | { kind: 'summary'; text: string }
   /** `after` is the id of the step that the new step follows. Null puts it first. */
   | { kind: 'add'; title: string; after: string | null; sessionId: string | null }
@@ -223,6 +242,19 @@ export type PlanChange =
   | { kind: 'move'; stepId: string; after: string | null }
   | { kind: 'assign'; stepId: string; sessionId: string | null }
   | { kind: 'remove'; stepId: string };
+
+/** Advice about the order of the work. It takes nothing from the session that holds a step. */
+export type PlanAdvice =
+  /** `stepId` waits for the step `on`. For a pair that exists, it replaces the reason. */
+  | { kind: 'wait'; stepId: string; on: string; reason: string }
+  | { kind: 'unwait'; stepId: string; on: string }
+  /** It replaces each recommendation that shares a step with it. */
+  | { kind: 'recommend'; stepIds: string[]; reason: string }
+  /** Removes the recommendation that holds the step. */
+  | { kind: 'unrecommend'; stepId: string };
+
+/** One change to the plan of a project. */
+export type PlanChange = PlanEdit | PlanAdvice;
 
 /** A step held by another session than the asking one, which a change touches. */
 export interface PlanChangeTouch {
@@ -258,6 +290,8 @@ export interface ProjectView {
   sessionIds: string[];
   repositories: ProjectRepository[];
   pending: PendingPlanChange[];
+  /** Oldest first. A step is in one at most. An older daemon leaves it out. */
+  recommended?: StepRecommendation[];
 }
 
 export type PlanChangeResult =
