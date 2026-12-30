@@ -208,13 +208,12 @@ export function ProjectView({
     element?.scrollIntoView?.({ block: 'center' });
   }, [opened]);
   const shownRevision = tab === 'Decisions' ? review : null;
-  const loaded = view !== undefined && !error;
   const onHeld = useRef<ReturnType<NonNullable<typeof onShow>> | null>(null);
   const reportHeld = useEffectEvent(() => {
     if (view && !error) onHeld.current?.((item) => holdsItem(view, item));
   });
   const showPlace = useEffectEvent(() => {
-    if (!loaded || file || (target && target !== opened)) return;
+    if (file || (target && target !== opened)) return;
     const place: ProjectPlace | null =
       tab === 'Overview'
         ? { kind: 'overview' }
@@ -236,8 +235,8 @@ export function ProjectView({
       clearTimeout(timer);
       onHeld.current = null;
     };
-  }, [loaded, reading, tab, shownRevision?.id, shownRevision?.revision, opened]);
-  useEffect(() => reportHeld(), [view]);
+  }, [reading, tab, shownRevision?.id, shownRevision?.revision, opened]);
+  useEffect(() => reportHeld(), [view, error]);
   if (error) return <p className={styles.failed}>{error.message}</p>;
   if (!view) return null;
   const { project, steps, repositories, pending } = view;

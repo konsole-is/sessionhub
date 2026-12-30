@@ -6584,6 +6584,45 @@ describe('App project alerts', () => {
     await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
   });
 
+  it('leaves an alert unread that arrives between a failed read and the next one', async () => {
+    let broken = false;
+    const { alerts, client, show, user } = await start([], {
+      'projects.get': () => {
+        if (broken) throw new Error('Cannot load the project');
+        return loaded();
+      },
+    });
+    await user.click(row());
+    await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    await settled();
+    broken = true;
+    await act(() => client.invalidateQueries({ queryKey: keys.project('p1') }));
+    await screen.findByText('Cannot load the project');
+    show([about('n1', change)]);
+    broken = false;
+    await act(() => client.invalidateQueries({ queryKey: keys.project('p1') }));
+    await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    await settled();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
+  it('reads an alert once the project loads, when the owner opened it during an error', async () => {
+    let broken = true;
+    const { alerts, client, user } = await start([about('n1', change)], {
+      'projects.get': () => {
+        if (broken) throw new Error('Cannot load the project');
+        return loaded();
+      },
+    });
+    await user.click(row());
+    await screen.findByText('Cannot load the project');
+    await settled();
+    expect(alerts.mark).not.toHaveBeenCalled();
+    broken = false;
+    await act(() => client.invalidateQueries({ queryKey: keys.project('p1') }));
+    await waitFor(() => expect(alerts.mark.mock.calls).toEqual([[['n1'], true]]));
+  });
+
   it('leaves the alert of a plan change unread when Back returns to another tab', async () => {
     const { alerts, show, user } = await start();
     await user.click(row());
