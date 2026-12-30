@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { applyDesignCommand } from './design-rules.ts';
 import { ProjectMirror } from './project-mirror.ts';
+import { answerAlert, decisionAlert, planChangeAlert, waitingItems } from './project-alerts.ts';
 import { ProjectUpdates } from './project-updates.ts';
 import { asksAgent, DiscussionAgent } from './discussion-agent.ts';
 import { randomUUID } from 'node:crypto';
@@ -8,13 +9,16 @@ import { basename } from 'node:path';
 import type {
   ParamsOf,
   DesignCommand,
+  ProjectDecision,
   ProjectDesign,
   ProjectFile,
   PendingPlanChange,
   PlanChange,
   PlanChangeResult,
   Project,
+  ProjectAlert,
   ProjectView,
+  ResultOf,
 } from '@sessionhub/protocol';
 import {
   emptyProjectDesign,
@@ -48,6 +52,8 @@ export interface ProjectServiceOptions {
   identity: Identity;
   sessions: SessionService;
   notify: (topic: 'projects' | 'sessions') => void;
+  /** Takes each alert once, when an agent leaves something in a project that waits for the owner. */
+  alert?: (alert: ProjectAlert) => void;
   now?: () => number;
   stateDir?: string;
 }
@@ -62,6 +68,7 @@ export class ProjectService {
   private readonly identity: Identity;
   private readonly sessions: SessionService;
   private readonly notify: (topic: 'projects' | 'sessions') => void;
+  private readonly alert: (alert: ProjectAlert) => void;
   private readonly now: () => number;
   /** The sessions whose project changed since their agent last read it. */
   private readonly changed = new Set<string>();
@@ -81,6 +88,7 @@ export class ProjectService {
     this.identity = options.identity;
     this.sessions = options.sessions;
     this.notify = options.notify;
+    this.alert = options.alert ?? (() => {});
     this.now = options.now ?? Date.now;
   }
 
@@ -244,10 +252,20 @@ export class ProjectService {
       return decisions[0];
     });
     this.notify('projects');
+    if (result && sessionId !== null) this.alertDecision(id, result, command);
     if (result && askAgent) this.discussions.ask(id, result, result.comments.at(-1)!);
     if (result && command.kind === 'comment' && command.replyTo && sessionId)
       this.discussions.answered(sessionId, command.replyTo);
     return result;
+  }
+
+  /** Alerts the owner about what the command of an agent left on the decision, if anything. */
+  private alertDecision(id: string, decision: ProjectDecision, command: DesignCommand): void {
+    const project = this.store.project(id)!;
+    if (command.kind === 'propose' || command.kind === 'correct' || command.kind === 'revise')
+      this.alert(decisionAlert(project, decision));
+    else if (command.kind === 'comment' && command.replyTo)
+      this.alert(answerAlert(project, decision, decision.comments.at(-1)!));
   }
 
   /** The id of the project that the session is in, or null. */
@@ -278,6 +296,17 @@ export class ProjectService {
       (sessionId) => this.store.getSession(sessionId)?.state !== 'archived',
     );
     return { ...state, sessionIds, pending: this.store.pendingChanges(projectId) };
+  }
+
+  /** What waits for the owner in each project. Nothing waits in a project that does not exist. */
+  waiting(projectIds: string[]): ResultOf<'projects.waiting'> {
+    return projectIds.map((projectId) => ({
+      projectId,
+      waiting: waitingItems(
+        this.store.projectDesign(projectId)?.decisions ?? [],
+        this.store.pendingChanges(projectId),
+      ),
+    }));
   }
 
   /**
@@ -460,6 +489,8 @@ export class ProjectService {
     };
     this.store.insertPendingChange(pending);
     this.notify('projects');
+    if (sessionId !== null)
+      this.alert(planChangeAlert(this.store.project(params.projectId)!, pending));
     return { applied: false, pending };
   }
 

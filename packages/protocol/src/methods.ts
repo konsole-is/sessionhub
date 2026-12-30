@@ -17,6 +17,8 @@ import type {
   PlanChange,
   PlanChangeResult,
   Project,
+  ProjectAlert,
+  ProjectAlertItem,
   ProjectView,
   RepositoryRow,
   RequestedReviews,
@@ -743,6 +745,14 @@ export interface Methods {
   };
   'projects.list': { params: Record<string, never>; result: Project[] };
   'projects.get': { params: { projectId: string }; result: ProjectView };
+  /**
+   * What still waits for the owner in each project, in the order of the ids. An alert whose item
+   * is not in the answer is over. A project that does not exist has nothing that waits.
+   */
+  'projects.waiting': {
+    params: { projectIds: string[] };
+    result: Array<{ projectId: string; waiting: ProjectAlertItem[] }>;
+  };
   /** With `fromSessionId`, that session joins, and each of its phases becomes a step that it holds. */
   'projects.create': { params: { name: string; fromSessionId?: string }; result: Project };
   /** `sessionId` is the asking session, absent for the app. */
@@ -843,6 +853,8 @@ export interface Notifications {
   'git.alert': GitAlert;
   /** One alert per new or changed prompt while a session needs the owner outside Git. */
   'session.alert': SessionAlert;
+  /** One alert per proposal, stopped plan change and answer that an agent leaves for the owner. */
+  'project.alert': ProjectAlert;
   'theme.proposed': ThemeProposal;
   'theme.ended': { proposalId: string };
 }

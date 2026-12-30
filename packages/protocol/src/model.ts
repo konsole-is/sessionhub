@@ -739,6 +739,23 @@ export interface GitAlert extends SessionAlert {
 }
 
 /**
+ * What a project alert is about: a revision of a decision or a correction, a plan change that
+ * stopped, or an answer of an agent, which is a comment in the discussion of the decision.
+ */
+export type ProjectAlertItem =
+  | { kind: 'decision'; decisionId: string; revision: number }
+  | { kind: 'planChange'; changeId: string }
+  | { kind: 'answer'; decisionId: string; commentId: string };
+
+/** Something in a project that waits for the owner. The title and the body can hold agent text. */
+export interface ProjectAlert {
+  projectId: string;
+  item: ProjectAlertItem;
+  title: string;
+  body: string;
+}
+
+/**
  * An entry that the session fixed on its own after auto-fix or Send to fix. It counts as
  * Auto-fixed until the owner reviews it with "Looks right" or reopens it.
  */
