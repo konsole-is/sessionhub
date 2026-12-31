@@ -31,6 +31,59 @@ function useProjectAction(unsupported = 'This daemon does not know projects yet.
   return { busy: action.busy, error, run };
 }
 
+export function RenameProjectDialog({
+  project,
+  onClose,
+}: {
+  project: Project;
+  onClose: () => void;
+}) {
+  const rename = useProjectAction('This daemon cannot rename projects yet.');
+  const [name, setName] = useState(project.name);
+  const typed = name.trim();
+  const blocked = rename.busy || !typed;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (blocked) return;
+    if (typed === project.name) {
+      onClose();
+      return;
+    }
+    void rename
+      .run(() => request('projects.rename', { projectId: project.id, name: typed }))
+      .then((ok) => ok && onClose());
+  };
+  return (
+    <Dialog label="Rename project" onClose={onClose} busy={rename.busy} width={440}>
+      <form className={styles.body} onSubmit={submit}>
+        <h2 className={styles.title}>Rename project</h2>
+        <label className={styles.field}>
+          <span>Project name</span>
+          <input
+            value={name}
+            maxLength={200}
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        <DialogActions>
+          <Button
+            variant="ghost"
+            aria-disabled={rename.busy}
+            onClick={() => !rename.busy && onClose()}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" aria-disabled={blocked}>
+            Rename
+          </Button>
+        </DialogActions>
+        <ErrorText error={rename.error} />
+      </form>
+    </Dialog>
+  );
+}
+
 export function DeleteProjectDialog({
   project,
   count,

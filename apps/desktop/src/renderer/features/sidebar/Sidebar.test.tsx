@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project, Session } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
@@ -266,6 +266,53 @@ const exportStart: Start = {
   error: null,
   retry: null,
 };
+
+describe('Sidebar project menu', () => {
+  // jsdom has no popover methods, but it hides an element with the attribute.
+  beforeEach(() => {
+    HTMLElement.prototype.showPopover = function () {
+      this.style.display = 'block';
+    };
+    HTMLElement.prototype.hidePopover = function () {
+      this.style.display = '';
+    };
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+    Reflect.deleteProperty(HTMLElement.prototype, 'hidePopover');
+  });
+
+  it('opens on Rename, steps to Delete with the arrows, and runs the chosen action', async () => {
+    installBridge();
+    const onRenameProject = vi.fn();
+    const onDeleteProject = vi.fn();
+    renderWithQueries(
+      <Sidebar
+        grouped={groupSessions([], [exportProject])}
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenProject={vi.fn()}
+        onRenameProject={onRenameProject}
+        onDeleteProject={onDeleteProject}
+        onOpenLauncher={vi.fn()}
+        onOpenRestart={vi.fn()}
+        onOpenSettings={vi.fn()}
+        width={280}
+      />,
+    );
+    const user = userEvent.setup();
+    const row = screen.getByRole('button', { name: /^Session export/ });
+    const item = (name: string) => screen.getByRole('menuitem', { name });
+    await user.pointer({ keys: '[MouseRight]', target: row });
+    expect(item('Rename project')).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(item('Delete project')).toHaveFocus();
+    await user.keyboard('{ArrowUp}{Enter}');
+    expect(onRenameProject).toHaveBeenCalledWith(exportProject);
+    expect(onDeleteProject).not.toHaveBeenCalled();
+    expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+  });
+});
 
 describe('Sidebar projects', () => {
   afterEach(() => localStorage.clear());
