@@ -260,19 +260,23 @@ export class GeminiAdapter {
       this.store.setValue(transcriptKey(id), transcriptPath);
       patch.transcriptPath = transcriptPath;
     }
-    const working =
+    const background = hasGeminiBackgroundWork(status);
+    const parentActive =
       agentState === 'working' ||
       agentState === 'tool_use' ||
       agentState === 'reviewing' ||
-      hasGeminiBackgroundWork(status);
-    const active = working || toolConfirmationPending;
+      toolConfirmationPending;
+    const active = parentActive || background;
     const idle = agentState === 'idle' && !active;
+    const backgroundAfterStop = background && session.state === 'idle' && !session.done;
     const firstStatus = launch.activitySinceIdle === undefined;
-    const newWork = active && (launch.turn ? launch.turn.sawIdle : !launch.activitySinceIdle);
-    if (active) launch.activitySinceIdle = true;
-    else if (idle) {
-      if (launch.turn) launch.turn.sawIdle = true;
-      else launch.activitySinceIdle = false;
+    const newWork = launch.turn
+      ? active && launch.turn.sawIdle
+      : parentActive && (!launch.activitySinceIdle || backgroundAfterStop);
+    if (parentActive) launch.activitySinceIdle = true;
+    else if (agentState === 'idle') {
+      if (!launch.turn) launch.activitySinceIdle = false;
+      else if (!background) launch.turn.sawIdle = true;
     }
     if (active && launch.turn?.reminder === 'pending') {
       launch.turn.reminder = 'continued';
@@ -298,8 +302,13 @@ export class GeminiAdapter {
     } else if (idle && (session.state === 'working' || session.attentionKind === 'permission')) {
       patch.state = 'idle';
       patch.attention = null;
-    } else if (newWork || session.state === 'starting' || session.attentionKind === 'permission') {
-      patch.state = launch.turn || working ? 'working' : 'idle';
+    } else if (
+      newWork ||
+      session.state === 'starting' ||
+      session.attentionKind === 'permission' ||
+      backgroundAfterStop
+    ) {
+      patch.state = launch.turn || active ? 'working' : 'idle';
       patch.attention = null;
     }
     if (Object.keys(patch).length) this.update(id, patch);

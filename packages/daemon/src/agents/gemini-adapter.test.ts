@@ -378,6 +378,35 @@ it('shows work until the last Gemini subagent finishes, even without hooks', asy
   expect(a.session().state).toBe('idle');
 });
 
+it.each(['USER_CANCELED', 'ERROR'])(
+  'shows a surviving subagent and its permission request after %s',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await stop('a', { terminationReason });
+    const subagents = [{ status: 'running' }];
+    await a.status('a', { subagents });
+    expect.soft(a.session().state).toBe('working');
+    expect.soft((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await a.status('a', { subagents, tool_confirmation_pending: true });
+    expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+    await a.status('a', { subagents: [{ status: 'completed' }] });
+    expect(a.session().state).toBe('idle');
+  },
+);
+
+it('keeps a final question when a delayed working update includes a subagent', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+  await stop('a');
+  await a.status('a', { agent_state: 'working', subagents: [{ status: 'running' }] });
+  await a.status('a');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+});
+
 it('keeps a report for a delayed Stop but drops it if another turn starts first', async () => {
   const a = await start();
   await a.status('a');
