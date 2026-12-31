@@ -63,7 +63,7 @@ interface Launch {
     statusStartRevision?: number;
     prompt?: Prompt;
     recordedInput?: Prompt;
-    sawIdle?: boolean;
+    afterIdle?: 'awaitingStop' | 'submitted';
     done?: DoneReport;
   };
 }
@@ -279,16 +279,17 @@ export class GeminiAdapter {
     const backgroundInIdleSession = background && session.state === 'idle' && !session.done;
     const firstStatus = launch.activitySinceIdle === undefined;
     const newWork = launch.turn
-      ? parentActive && launch.turn.sawIdle
+      ? (launch.turn.afterIdle === 'submitted' && active) ||
+        (launch.turn.afterIdle === 'awaitingStop' && parentActive && !background)
       : active && !surviving && (!launch.activitySinceIdle || backgroundInIdleSession);
     if (active) launch.activitySinceIdle = !surviving;
     else if (idle) {
-      if (launch.turn) launch.turn.sawIdle = true;
+      if (launch.turn) launch.turn.afterIdle ??= 'awaitingStop';
       else launch.activitySinceIdle = false;
     }
     if (active && launch.turn?.reminder === 'pending') {
       launch.turn.reminder = 'continued';
-      launch.turn.sawIdle = false;
+      delete launch.turn.afterIdle;
     } else if (newWork) {
       launch.turn = {
         hooksSeen: false,
@@ -358,16 +359,21 @@ export class GeminiAdapter {
   resumeReminder(launch: Launch) {
     if (launch.turn?.reminder !== 'pending') return;
     launch.turn.reminder = 'continued';
-    launch.turn.sawIdle = false;
+    delete launch.turn.afterIdle;
     invalidateIdle(launch);
+  }
+
+  private submitted(launch: Launch) {
+    delete launch.backgroundAfterCancelAt;
+    if (launch.turn?.afterIdle) launch.turn.afterIdle = 'submitted';
+    else if (!launch.turn && launch.activitySinceIdle) launch.activitySinceIdle = false;
   }
 
   /** For a saved prompt, pass the question ID from before the first wait. */
   ownerSubmitted(terminalId: string, questionId?: string) {
     const launch = this.launches.get(terminalId);
     if (!launch) return;
-    delete launch.backgroundAfterCancelAt;
-    if (!launch.turn && launch.activitySinceIdle) launch.activitySinceIdle = false;
+    this.submitted(launch);
     invalidateIdle(launch);
     const { sessionId } = launch;
     if (
@@ -384,10 +390,7 @@ export class GeminiAdapter {
     if (!launch) return false;
     try {
       const accepted = await sendToGemini(delivery);
-      if (accepted && !launch.turn) {
-        delete launch.backgroundAfterCancelAt;
-        launch.activitySinceIdle = false;
-      }
+      if (accepted) this.submitted(launch);
       return accepted;
     } finally {
       for (const client of this.launches.values())
@@ -422,7 +425,7 @@ export class GeminiAdapter {
       const launch = this.current(id);
       if (!launch || launch !== original || (launch.turn && launch.turn !== turn)) return;
       if (launch.status === launch.staleIdle) return;
-      if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.sawIdle) return;
+      if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.afterIdle) return;
       return launch.status;
     };
   }
@@ -549,7 +552,8 @@ export class GeminiAdapter {
           Number(payload.executionNum ?? 0) === 0;
         const newPrompt =
           initial &&
-          ((invocation && launch.turn?.sawIdle) || (input && previous && input !== previous.text));
+          ((invocation && launch.turn?.afterIdle) ||
+            (input && previous && input !== previous.text));
         if (!launch.turn || newPrompt) {
           if (!launch.turn && event.event === 'PostToolUse') return;
           this.advanceTurn(launch);
@@ -558,8 +562,8 @@ export class GeminiAdapter {
           resetTurn(id, at);
           patch.done = null;
         } else launch.turn.hooksSeen = true;
-        if (launch.turn.sawIdle) invalidateIdle(launch);
-        launch.turn.sawIdle = false;
+        if (launch.turn.afterIdle) invalidateIdle(launch);
+        delete launch.turn.afterIdle;
         if (launch.turn.reminder === 'pending' && (!initial || !invocation))
           launch.turn.reminder = 'continued';
         if (!launch.turn.prompt && input && (initial || !launch.turn.reminder)) {
@@ -604,18 +608,18 @@ export class GeminiAdapter {
         }
         if (canceled) {
           const claim = visible?.claim;
-          const background = payload.fullyIdle === false && claim?.background;
+          const stillWorking = payload.fullyIdle === false;
           resetTurn(id, 'canceled');
           this.advanceTurn(launch);
           delete launch.turn;
-          if (payload.fullyIdle === false) {
+          if (stillWorking) {
             launch.backgroundAfterCancelAt = at;
-            if (background) launch.activitySinceIdle = false;
+            launch.activitySinceIdle = false;
           }
-          if (background && claim.toolConfirmationPending) {
+          if (stillWorking && claim?.background && claim.toolConfirmationPending) {
             this.showPermission(this.store.getSession(id)!, patch);
           } else {
-            patch.state = background ? 'working' : 'idle';
+            patch.state = stillWorking ? 'working' : 'idle';
             patch.attention = null;
           }
           patch.done = null;

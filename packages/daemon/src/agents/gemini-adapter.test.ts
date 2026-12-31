@@ -432,6 +432,8 @@ it.each(['first after cancellation', 'none', 'before', 'during'])(
     if (repeat !== 'first after cancellation') await running();
     const canceledAt = Date.now();
     await hook('a', 'Stop', { terminationReason: 'USER_CANCELED', fullyIdle: false }, canceledAt);
+    expect(a.session().state).toBe('working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
     if (repeat === 'before' || repeat === 'first after cancellation') await running();
     await hook('a', 'Stop', { fullyIdle: true }, canceledAt - 1);
     expect(a.session().state).toBe('working');
@@ -482,6 +484,36 @@ it('keeps a final question when a delayed working update includes a subagent', a
   expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
 });
 
+it.each(['terminal', 'saved prompt', ...(process.platform === 'win32' ? [] : ['follow-up'])])(
+  'drops the old report after a missed Stop when background work follows new input via %s',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call(
+      'a',
+      'end_turn',
+      source === 'saved prompt'
+        ? completionReport
+        : { waiting_for: 'answer', question: 'Old question?' },
+    );
+    await a.status('a');
+    if (source === 'terminal') daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    else if (source === 'saved prompt')
+      expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(true);
+    else
+      expect(
+        await daemon.sessions.deliverToAgent(a.id, 'Run the tests', {
+          label: { from: 'owner', purpose: 'comment' },
+        }),
+      ).toBe(true);
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    expect(a.session().state).toBe('working');
+    await stop('a', { continuationActive: true });
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null, done: null });
+  },
+);
+
 it('keeps a report for a delayed Stop but drops it if another turn starts first', async () => {
   const a = await start();
   await a.status('a');
@@ -489,7 +521,12 @@ it('keeps a report for a delayed Stop but drops it if another turn starts first'
   await call('a', 'end_turn', { waiting_for: 'answer', question: 'Where next?' });
   await a.status('a');
   expect(a.session()).toMatchObject({ state: 'idle', attention: null });
-  await a.status('a', { subagents: [{ status: 'running' }] });
+  const subagents = [{ status: 'running' }];
+  await a.status('a', { subagents });
+  expect(a.session().state).toBe('working');
+  await a.status('a', { subagents, tool_confirmation_pending: true });
+  expect(a.session().attentionKind).toBe('permission');
+  await a.status('a', { subagents });
   expect(a.session().state).toBe('working');
   await stop('a');
   expect(a.session().attention).toBe('Where next?');
