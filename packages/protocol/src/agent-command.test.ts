@@ -6,6 +6,7 @@ import {
   claudeCommand,
   codexCommand,
   codexHasPrompt,
+  codexPrompt,
   isAgyCommand,
   profileCommands,
   startsMoreThanAgent,
@@ -2394,4 +2395,20 @@ it.each([
   ["claude -- 'Review the changes'", false],
 ])('finds a prompt in the Codex command %s: %s', (command, expected) => {
   expect(codexHasPrompt(command)).toBe(expected);
+});
+
+it.each([
+  ['codex -- "Check the parser."', 'Check the parser.'],
+  ["exec env MODE=test codex --model fast 'Check the parser.' > log", 'Check the parser.'],
+  ["codex -c 'model = x' --no-alt-screen Check\\ this # later", 'Check this'],
+  ["codex -- 'Read $(id) and $USER literally.' && echo done", 'Read $(id) and $USER literally.'],
+  ['codex resume -m x 0199 -- continue', 'continue'],
+  ['codex resume -- 0199 continue', 'continue'],
+  ['codex fork --last continue', 'continue'],
+  ['codex fork -- 0199', undefined],
+  ["codex resume --last --add-dir '/work/my project'", undefined],
+  ["codex -c 'model = x' --model 'two words'", undefined],
+  ["claude -- 'Check the parser.'", undefined],
+])('extracts only the Codex prompt from %s', (command, expected) => {
+  expect(codexPrompt(command)).toBe(expected);
 });

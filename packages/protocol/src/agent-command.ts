@@ -104,8 +104,13 @@ const codexSwitches = new Set([
  * subcommand.
  */
 export function codexHasPrompt(command: string, shell = 'bash'): boolean {
+  return codexPrompt(command, shell) !== undefined;
+}
+
+/** The Codex prompt argument with shell quoting removed and expansions left unevaluated. */
+export function codexPrompt(command: string, shell = 'bash'): string | undefined {
   const start = codexCommand(command, shell).argumentsAt;
-  if (start === undefined) return false;
+  if (start === undefined) return;
   const { words } = shellWords(command, shell, undefined, start);
   const end = words.includes('--') ? words.indexOf('--') : words.length;
   const options = words.slice(0, end);
@@ -116,8 +121,8 @@ export function codexHasPrompt(command: string, shell = 'bash'): boolean {
   );
   if (first === 'resume' || first === 'fork')
     // The id of the session comes before the prompt, and --last takes its place.
-    return rest.length + literal.length > (options.includes('--last') ? 0 : 1);
-  return literal.length > 0 || (first !== undefined && /\s/.test(first));
+    return [...rest, ...literal][options.includes('--last') ? 0 : 1];
+  return literal[0] ?? (first !== undefined && /\s/.test(first) ? first : undefined);
 }
 
 export function claudeCommand(command: string, shell = 'bash') {

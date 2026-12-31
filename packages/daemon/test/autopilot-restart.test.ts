@@ -447,14 +447,17 @@ describe('restart before a project session begins its first turn', () => {
     expect(message).not.toContain(fakeAgentCommand);
   });
 
-  it('releases an initial project prompt refused by the reconnected Codex queue', async () => {
+  const startCodexProject = async (prompt?: string) => {
     const command = `${fakeCodex(home)} ${fakeAgent}`;
-    await setConfig({ agents: { fake: { command, resume: `${command} --resume {id}` } } });
+    const resume = `${command} --resume {id}`;
+    await setConfig({
+      agents: { fake: { command: command + ' -c "model = fast" -- "Check the parser."', resume } },
+    });
     const { id: projectId } = daemon.projects.create({ name: 'Parser' });
     const { id } = await client.request('sessions.create', {
       cwd: repo,
       projectId,
-      prompt: 'Check the examples',
+      ...(prompt && { prompt }),
     });
     await waitForAgentArgs(() => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id));
     await client.request(
@@ -469,15 +472,55 @@ describe('restart before a project session begins its first turn', () => {
         },
       ),
     );
-    const send = vi.fn(async (_text: string) => false);
+    const send = vi.fn(async (_text: string) => true);
     const open = vi
       .spyOn(CodexInbox.prototype, 'open')
       .mockResolvedValue({ send, close: () => {} });
     onTestFinished(() => open.mockRestore());
+    const restart = async (task = '') => {
+      await setConfig({ agents: { fake: { command, resume: resume + task } } });
+      await restartDaemon();
+      await waitFor(() => daemon.sessions.queueOpen(id));
+    };
+    return { id, send, restart };
+  };
+
+  it.each(['', ' -- "Welcome back"'])(
+    'recovers the original Codex profile prompt alone after the profile changes to %j',
+    async (task) => {
+      const { send, restart } = await startCodexProject();
+      await restart(task);
+      await waitFor(() => send.mock.calls.length > 0);
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the parser.'));
+      expect(send.mock.calls[0]![0]).not.toContain('model = fast');
+      expect(send.mock.calls[0]![0]).not.toContain(fakeAgent);
+    },
+  );
+
+  it('keeps the slot without repeating a Codex profile prompt supplied by the resume command', async () => {
+    const { id, send, restart } = await startCodexProject();
+    await restart(' -- "Check the parser."');
+    const args = await waitForAgentArgs(() =>
+      daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id),
+    );
+    expect(args).toContain('Check the parser.');
+    await daemon.sessions.refreshAgents();
+    await setImmediate();
+    expect(send).not.toHaveBeenCalled();
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    await restart();
+    await waitFor(() => send.mock.calls.length > 0);
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the parser.'));
+  });
+
+  it('releases an initial project prompt refused by the reconnected Codex queue', async () => {
+    const { id, send } = await startCodexProject('Check the examples');
+    send.mockResolvedValue(false);
     await restartDaemon();
     await waitFor(() => send.mock.calls.length > 0);
     expect(daemon.sessions.queueOpen(id)).toBe(true);
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the examples'));
+    expect(send.mock.calls[0]![0]).not.toContain('Check the parser.');
     await setImmediate();
     expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
     expect(oneLine(daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id))).not.toContain(

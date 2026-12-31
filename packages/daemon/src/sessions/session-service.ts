@@ -30,6 +30,7 @@ import {
   claudeCommand,
   codexCommand,
   codexHasPrompt,
+  codexPrompt,
   DEFAULT_AGENTS,
   isAgyCheck,
   isAgyCommand,
@@ -1400,12 +1401,14 @@ export class SessionService {
       if (projectId) {
         const terminal = this.agentTerminal(record.id);
         const launch = terminal && this.launches.get(terminal.id);
-        if (launch?.initialPromptPending)
+        if (launch?.initialPromptPending) {
+          const instructions = params.prompt || codexPrompt(agentConfig.command, this.shellName());
           launch.projectPrompt = {
             projectId,
             stepIds: params.stepIds ?? [],
-            ...(params.prompt && { instructions: params.prompt }),
+            ...(instructions && { instructions }),
           };
+        }
       }
       return publicSession(this.get(record.id));
     };
@@ -2723,7 +2726,10 @@ export class SessionService {
         this.continuations.set(terminal.id, {
           conversation,
           ...(initial && { initial }),
-          queued: !!initial?.submitted,
+          queued:
+            !!initial?.submitted ||
+            (!!initial?.instructions &&
+              codexPrompt(resume, this.shellName()) === initial.instructions),
           ...(this.gemini.has(terminal.id) && {
             geminiReady: this.gemini.restartCheck(session, !!initial),
           }),
