@@ -19,7 +19,11 @@ export function isDone(session: Pick<Session, 'state' | 'done' | 'review'>): boo
   );
 }
 
-/** True for a session that is done and that the owner did not stop or clear yet. */
+/**
+ * True for a session that is done and that the owner did not stop or clear yet. A review whose
+ * pull request ended is one while it is open, also without a report.
+ */
 export function awaitsClear(session: Session): boolean {
-  return isDone(session) && session.done?.clearedAt === null;
+  if (!isDone(session)) return false;
+  return session.done?.clearedAt === null || (!!session.review?.ended && isLive(session));
 }

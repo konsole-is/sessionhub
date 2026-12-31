@@ -24,7 +24,8 @@ export function Panel() {
         group.session,
         ...group.children.filter((child) => !awaitsClear(child)),
       ]),
-      ...grouped.reviews.filter(isLive),
+      ...grouped.reviews.active,
+      ...grouped.reviews.done.filter(isLive),
     ];
   }, [sessions]);
   const waiting = active.filter((session) => session.state === 'needs_you').length;

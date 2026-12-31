@@ -289,6 +289,7 @@ export class Daemon {
       forgetFeedback: () => this.reviews.sessionArchived(),
       claimWorktrees: (session) => this.worktrees.claim(session),
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
+      isReviewWaitOver: (session) => this.reviewSessions.isOver(session),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
       shellStateDir: join(this.paths.runtimeDir, 'shells'),
       cliCommand: this.cliCommand,

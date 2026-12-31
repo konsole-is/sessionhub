@@ -6,7 +6,7 @@ import { readProcesses } from '../src/pty/background-commands.ts';
 import * as sessionPrograms from '../src/pty/session-programs.ts';
 import { ciDelivery } from '../src/review/ci-sender.ts';
 import { waitTimeout } from '../../../test/timeouts.ts';
-import { fakeAgentCommand, isAlive, oneLine, sessionRecord } from './helpers.ts';
+import { fakeAgentCommand, isAlive, oneLine, reviewRecord, sessionRecord } from './helpers.ts';
 import { waitFor, waitForAgentArgs } from './review-daemon.ts';
 import {
   agentChain,
@@ -325,6 +325,73 @@ describe('the life of a session', () => {
     expect(daemon.sessions.get(working.id).state).toBe('working');
     expect(daemon.sessions.get(working.id).done!.clearedAt).toBeNull();
     expect(daemon.sessions.get(plain.id).done).toBeNull();
+  });
+
+  describe('Clear of a review whose pull request ended', () => {
+    const createReview = async (state: 'open' | 'merged', endedAt: number | null = null) => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      daemon.store.insertReview(reviewRecord({ sessionId: session.id, state, endedAt }));
+      return session;
+    };
+
+    it('stops an idle one that has no done report', async () => {
+      const merged = await createReview('merged');
+      const open = await createReview('open');
+      for (const { id } of [merged, open]) daemon.store.updateSession(id, { state: 'idle' });
+      const sessionIds = [merged.id, open.id];
+      expect(await client.request('sessions.clearDone', { sessionIds })).toBe(1);
+      expect(daemon.sessions.get(merged.id).state).toBe('ended');
+      expect(daemon.sessions.get(open.id).state).toBe('idle');
+    });
+
+    it('stops one that the owner reopened after an earlier Clear', async () => {
+      const { id } = await createReview('merged');
+      const done = { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: 2 };
+      daemon.store.updateSession(id, { state: 'idle', done });
+      expect(await client.request('sessions.clearDone', { sessionIds: [id] })).toBe(1);
+      expect(daemon.sessions.get(id).state).toBe('ended');
+    });
+
+    it('leaves one that works, and one that ended already', async () => {
+      const working = await createReview('merged');
+      const ended = await createReview('merged');
+      await daemon.sessions.stop(ended.id);
+      daemon.store.updateSession(working.id, { state: 'working' });
+      const sessionIds = [working.id, ended.id];
+      expect(await client.request('sessions.clearDone', { sessionIds })).toBe(0);
+      expect(daemon.sessions.get(working.id).state).toBe('working');
+    });
+
+    it('stops one whose agent waited since before the end, and leaves one that waits since after it', async () => {
+      const end = Date.now();
+      const before = await createReview('merged', end);
+      const after = await createReview('merged', end);
+      daemon.store.updateSession(before.id, { state: 'waiting', waitingSince: end - 1000 });
+      daemon.store.updateSession(after.id, { state: 'waiting', waitingSince: end + 1000 });
+      const sessionIds = [before.id, after.id];
+      expect(await client.request('sessions.clearDone', { sessionIds })).toBe(1);
+      expect(daemon.sessions.get(before.id).state).toBe('ended');
+      expect(daemon.sessions.get(after.id).state).toBe('waiting');
+    });
+
+    it('stops one whose agent asked before the end, and leaves one that asked after it', async () => {
+      const asked = async (endedAt: number) => {
+        const { id } = await createReview('merged', endedAt);
+        const attention = 'Which one?';
+        daemon.store.addActivity(id, attention, 'attention');
+        daemon.store.updateSession(id, {
+          state: 'needs_you',
+          attention,
+          attentionKind: 'question',
+        });
+        return id;
+      };
+      const before = await asked(Date.now() + 60_000);
+      const after = await asked(Date.now() - 60_000);
+      expect(await client.request('sessions.clearDone', { sessionIds: [before, after] })).toBe(1);
+      expect(daemon.sessions.get(before).state).toBe('ended');
+      expect(daemon.sessions.get(after).state).toBe('needs_you');
+    });
   });
 
   it('does not stop a done session that started outside sessionhub on Clear', async () => {

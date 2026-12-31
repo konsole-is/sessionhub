@@ -141,20 +141,17 @@ export function App({
     [starts.list, sessions],
   );
   const grouped = useMemo(() => {
-    const running = shownStarts.filter((start) => start.error === null);
+    const pending = shownStarts.filter((start) => start.error === null && start.review);
     // The daemon can list a session before it answers the request. Its start row stands for it, also
     // when the request failed and the list is from before that.
-    const groups = groupSessions(
-      sessions.filter(({ startId }) => !startId || !shownStarts.some(({ key }) => key === startId)),
+    return groupSessions(
+      sessions.filter(
+        ({ startId, review, repository }) =>
+          (!startId || !shownStarts.some(({ key }) => key === startId)) &&
+          !pending.some((start) => sameReview(start, review, repository?.path)),
+      ),
       projects,
     );
-    const pending = running.filter((start) => start.review);
-    if (!pending.length) return groups;
-    const reviews = groups.reviews.filter(
-      (session) =>
-        !pending.some((start) => sameReview(start, session.review, session.repository?.path)),
-    );
-    return { ...groups, reviews };
   }, [sessions, projects, shownStarts]);
   // A daemon without projects leaves projectId out of each session.
   const projectsSupported =

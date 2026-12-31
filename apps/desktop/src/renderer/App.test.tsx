@@ -600,6 +600,66 @@ describe('App session actions', () => {
     expect(screen.getByRole('button', { name: /^Done/ })).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('keeps the focus in Reviews when the focused review becomes done, and when Clear stops it', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
+    const sessions = [session({ state: 'idle' }), session({ id: 's2', review })];
+    const { client } = setup([], {
+      'sessions.list': () => [...sessions],
+      'sessions.clearDone': () => {
+        sessions[1] = { ...sessions[1]!, state: 'ended' };
+        return 1;
+      },
+    });
+    const row = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-session-id="s2"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    act(() => row.focus());
+    sessions[1] = { ...sessions[1]!, review: { ...review, ended: 'merged' } };
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Done 1' })).toHaveFocus());
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Clear the done reviews' }));
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stopped 1' })).toHaveFocus());
+  });
+
+  it('gives the focus to the Done heading of Reviews when a reopened review is done at once', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
+    const merged = { ...review, ended: 'merged' as const };
+    const stopped = session({ id: 's2', state: 'ended', review: merged });
+    const sessions = [session({ state: 'idle' }), stopped];
+    const { client } = setup([], {
+      'sessions.list': () => [...sessions],
+      'sessions.reopen': () => (sessions[1] = { ...stopped, state: 'idle' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Stopped 1' }));
+    await user.click(screen.getByRole('button', { name: 'Reopen #7 Renew the lease' }));
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Done 1' })).toHaveFocus());
+  });
+
+  it('gives the focus to Start a review after Clear archived the stopped reviews', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
+    const sessions = [session({ state: 'idle' }), session({ id: 's2', state: 'ended', review })];
+    const { client } = setup([], {
+      'sessions.list': () => [...sessions],
+      'sessions.archiveEnded': () => {
+        sessions.pop();
+        return 1;
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Clear the stopped reviews' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(() => client.invalidateQueries());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start a review' })).toHaveFocus(),
+    );
+  });
+
   it('keeps the focus on a child row when its parent becomes done', async () => {
     const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
     const sessions = [
