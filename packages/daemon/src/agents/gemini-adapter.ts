@@ -362,7 +362,7 @@ export class GeminiAdapter {
     const firstStatus = launch.activitySinceIdle === undefined;
     const newWork = launch.turn
       ? (launch.turn.afterIdle === 'submitted' && active) ||
-        (launch.turn.afterIdle === 'awaitingStop' && parentActive && !background)
+        (launch.turn.afterIdle === 'awaitingStop' && parentActive && !confirmsWork(launch))
       : active &&
         !continuesAfterStop &&
         (launch.submittedBetweenTurns ||
@@ -487,8 +487,8 @@ export class GeminiAdapter {
       launch.backgroundAt = this.latestBackgroundAt(launch);
       delete launch.nonIdleStop;
     }
+    if (launch.backgroundAt !== undefined && at > launch.backgroundAt) launch.backgroundAt = at;
     if (!launch.turn) {
-      if (launch.backgroundAt !== undefined && at > launch.backgroundAt) launch.backgroundAt = at;
       launch.submittedBetweenTurns = true;
       return;
     }

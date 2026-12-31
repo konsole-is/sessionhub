@@ -6818,6 +6818,46 @@ it.each(['pending', 'accepted'])(
 );
 
 it.each(finalReports)(
+  'keeps the $report.waiting_for report when a working parent stops listing its subagent',
+  async ({ report, expected }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', report);
+    await a.status('a');
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session().state).toBe('working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await stop('a');
+    expect(a.session()).toMatchObject(expected);
+  },
+);
+
+it.each(finalReports)(
+  'rejects a Stop older than new input while a subagent keeps the $report.waiting_for turn active',
+  async ({ report }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', report);
+    const running = () => a.status('a', { subagents: [{ status: 'running' }] });
+    await running();
+    const earlierStop = Date.now();
+    await waitFor(() => Date.now() > earlierStop);
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    await hook('a', 'Stop', { fullyIdle: true }, earlierStop);
+    expect(a.session()).toMatchObject({ state: 'working', attention: null, done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await running();
+    await call('a', 'end_turn', { ...completionReport, summary: 'Tests passed' });
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Tests passed' } });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(finalReports)(
   'keeps the $report.waiting_for report across an idle status and a non-idle Stop',
   async ({ report, expected }) => {
     const a = await start();
