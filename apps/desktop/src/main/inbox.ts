@@ -123,6 +123,12 @@ function legacyQuestion(notice: Notice): boolean {
   );
 }
 
+// Before the prompt flag, only the saved title and the missing tab identified a prompt.
+function isPrompt({ source, title }: Notice): boolean {
+  if (source.kind !== 'session') return false;
+  return source.prompt === true || (source.tab === undefined && title.endsWith(' needs you'));
+}
+
 function supersede(
   notice: Notice,
   source: Extract<NoticeSource, { kind: 'git' }>,
@@ -207,9 +213,7 @@ export class Inbox {
    */
   async syncPrompts(read: () => Promise<Array<Pick<Session, 'id' | 'state'>>>) {
     const before = new Set(
-      this.items.flatMap(({ id, source, read: isRead }) =>
-        !isRead && source.kind === 'session' && source.prompt ? id : [],
-      ),
+      this.items.flatMap((notice) => (!notice.read && isPrompt(notice) ? notice.id : [])),
     );
     if (!before.size) return;
     const waiting = new Set(
