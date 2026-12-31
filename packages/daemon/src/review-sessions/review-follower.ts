@@ -1,4 +1,5 @@
 import {
+  autoreviewLabel,
   reviewFollowMessage,
   reviewNewHeadMessage,
   RpcError,
@@ -33,11 +34,13 @@ import {
   authorComments,
   byOthers,
   commentKey,
+  isAutoreview,
   isFollowed,
   isOvertaken,
   keyedComment,
   laterAnswers,
   NO_ANSWER,
+  NO_ROUND,
   progressAtOf,
   sameState,
   type Following,
@@ -48,6 +51,7 @@ import { allConcerns, followed, namesOf, placeOf, type OpenConcern } from './fol
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
 import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
+import { atPins, dueRound, isEmptyRound, type UnsentRound } from './rounds.ts';
 import {
   heardAtReview,
   heardOf,
@@ -122,7 +126,8 @@ export class ReviewFollower {
       if (!review) return;
       const purpose = isFollowed(review) ? FOLLOW_PURPOSE : NEW_HEAD_PURPOSE;
       if (!sessions.takesMessage(sessionId, purpose)) return;
-      const message = await this.message(review);
+      const unsent = this.deps.reviews.unsentRound(review);
+      const message = await this.message(review, unsent);
       const { head, base, baseRefName } = review;
       await sessions.deliverToAgent(sessionId, message, {
         label: { from: 'sessionhub', purpose },
@@ -132,11 +137,13 @@ export class ReviewFollower {
             now?.head === head &&
             now.base === base &&
             now.baseRefName === baseRefName &&
+            isAutoreview(now.following) === isAutoreview(review.following) &&
+            !this.sendsRound(now) &&
             (!isFollowed(review) || now.coveredReview === review.coveredReview)
           );
         },
         // The agent can answer before the delivery ends.
-        onSubmitted: () => this.told(review),
+        onSubmitted: () => this.told(review, unsent),
       });
     } finally {
       this.telling.delete(sessionId);
@@ -144,11 +151,12 @@ export class ReviewFollower {
   }
 
   /** Stores that the agent got the message about `review`. */
-  private told(review: ReviewRecord): void {
+  private told(review: ReviewRecord, unsent: UnsentRound): void {
     const { store, notifier } = this.deps;
     const { sessionId, head } = review;
-    const now = store.review(sessionId);
-    if (!now) return;
+    if (!store.review(sessionId)) return;
+    this.deps.reviews.dropRound(sessionId, unsent);
+    const now = store.review(sessionId)!;
     store.updateReview(sessionId, {
       notifiedHead: head,
       ...(isFollowed(review)
@@ -158,6 +166,7 @@ export class ReviewFollower {
               heard: heardOf(review),
               askedAt: now.coveredReview === review.coveredReview ? Date.now() : null,
               message: review.following.message + 1,
+              round: NO_ROUND,
             },
           }
         : {}),
@@ -176,6 +185,7 @@ export class ReviewFollower {
     const found = this.openReview(sessionId);
     if (!found) return null;
     if (!isFollowed(found)) return found.notifiedHead === found.head ? null : found;
+    if (this.sendsRound(found)) return null;
     const before = found.following.heard;
     const heard = before && withSettledReplies(before, found);
     if (JSON.stringify(heard?.own) !== JSON.stringify(before?.own))
@@ -209,6 +219,12 @@ export class ReviewFollower {
     return this.openReview(sessionId);
   }
 
+  /** Whether comments of the agent go out now, so that the next message must come after them. */
+  private sendsRound(review: ReviewRecord): boolean {
+    const isOpen = review.following.rounds.some(({ reviewId }) => reviewId === null);
+    return isOpen || dueRound(review, this.deps.reviews.unsentRound(review)) !== null;
+  }
+
   private update(sessionId: string, patch: Partial<Following>): void {
     const { store, notifier } = this.deps;
     const review = store.review(sessionId);
@@ -217,10 +233,12 @@ export class ReviewFollower {
     notifier.changed('reviews', sessionId);
   }
 
-  private async message(review: ReviewRecord): Promise<string> {
+  private async message(review: ReviewRecord, unsent: UnsentRound): Promise<string> {
     const { notifiedHead, head, base, following } = review;
     const pullRequest = pullRequestOf(review);
     if (!isFollowed(review)) return reviewNewHeadMessage(pullRequest, notifiedHead, head);
+    const { follow } = this.deps.config().reviews;
+    const runs = isAutoreview(following);
     const changed = await changesSinceReview(review);
     const events = reviewEvents(following.heard, review);
     const fresh = new Set(events.flatMap((event) => (event.kind === 'comment' ? event.id : [])));
@@ -241,8 +259,23 @@ export class ReviewFollower {
           .filter(({ id }) => fresh.has(id))
           .map(({ id, author, body }) => ({ id, author: author.login, body })),
         ...lastUpdate(review),
+        ...(runs
+          ? {
+              autoreview: {
+                label: autoreviewLabel(this.deps.store.getSession(review.sessionId)!.agent),
+                started: review.reviewedHead !== null || following.rounds.length > 0,
+                unsent: [
+                  ...unsent.comments.map(({ path, toLine, body }) => ({
+                    place: `${path}:${toLine}`,
+                    body,
+                  })),
+                  ...(unsent.overall ? [{ place: null, body: unsent.overall.body }] : []),
+                ],
+              },
+            }
+          : {}),
       },
-      this.deps.config().reviews.follow.instructions,
+      runs ? follow.autoreviewInstructions : follow.instructions,
     );
   }
 
@@ -265,6 +298,12 @@ export class ReviewFollower {
       if (!isFollowed(review))
         throw new RpcError('The owner did not submit a review yet.', 'invalid');
       const { head, base, baseRefName, following } = review;
+      const runs = isAutoreview(following);
+      if (runs && input.outcome === 'review_again')
+        throw new RpcError(
+          'You run this review, so the owner does not review it again. Use wait when the author must act, or ask_owner for what only the owner can know.',
+          'invalid',
+        );
       if (isOvertaken(following.heard, review)) {
         // The next message is due only while something waits for an assessment.
         if (following.owedSince === null) this.update(sessionId, { owedSince: Date.now() });
@@ -336,6 +375,20 @@ export class ReviewFollower {
           `The outcome cannot be "approve" while a concern is not settled: ${unsettled.map(({ id, point }) => (point ? `${id} (${point.text})` : id)).join(', ')}.`,
           'invalid',
         );
+      if (runs && input.outcome === 'approve' && this.deps.reviews.hasOpenRound(sessionId))
+        throw new RpcError(
+          'The outcome cannot be "approve" now, because it is not known yet if your last comments went out. Use wait.',
+          'invalid',
+        );
+      if (
+        runs &&
+        input.outcome === 'approve' &&
+        !isEmptyRound(atPins(this.deps.reviews.unsentRound(review), review))
+      )
+        throw new RpcError(
+          'The outcome cannot be "approve" while you propose comments, because they go out for the author to answer. Use wait.',
+          'invalid',
+        );
       checkAnswers(review, heard, decisions.values());
       const matched = await matchesOf(
         review,
@@ -394,6 +447,7 @@ export class ReviewFollower {
         owedSince: null,
         askedAt: null,
         concerns,
+        round: runs ? { ...following.round, assessedAt: at } : following.round,
         points: points.map((point) => ({ ...point, since: matched.get(point.id) ?? point.since })),
         read,
         assessment: {
@@ -603,6 +657,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
   const { hostThreads, hostData, author, reviewedHead } = review;
   switch (event.kind) {
     case 'first':
+      if (isAutoreview(review.following))
+        return 'The owner gives this review to you: comment, follow the fixes and approve.';
       if (reviewedHead === null) return 'The owner lets you approve it when you find nothing.';
       return `This is the first message about it. The owner reviewed the commit ${reviewedHead}.`;
     case 'review':

@@ -1084,6 +1084,59 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       await client.request('projects.delete', { projectId });
     });
 
+    it('asks what an answer that the owner gave in the app changed for the project', async () => {
+      await daemon.stop();
+      await startDaemon({ hosts: new HostRegistry([new FakeCodeHost()]) });
+      ciNotes(null);
+      const { session } = await startSession();
+      const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+      const env = { sessionEnv: session.id };
+      daemon.projects.request(
+        projectId,
+        { kind: 'joinSession', sessionId: session.id },
+        { sessionId: null, confirmed: [] },
+      );
+      const read = prRead();
+      const key = 'github:acme/widgets#2';
+      const url = 'https://github.com/acme/widgets/pull/2';
+      daemon.store.addArtifact(session.id, { kind: 'pr', title: '#2', url });
+      daemon.store.saveHostItem(key, {
+        kind: 'pr',
+        title: read.title,
+        detail: read.detail,
+        fetchedAt: Date.now(),
+        final: false,
+      });
+      const call = (tool: string, args: unknown) =>
+        client.request('mcp.call', { caller: { ...env, parentPid: 0 }, tool, args });
+      const hook = (event: string, payload = {}) =>
+        client.request('hooks.event', hookEvent(event, payload, env));
+      const send = (body: string) =>
+        client.request('git.ask', {
+          key,
+          sessionId: session.id,
+          entry: { kind: 'comment', id: read.detail.comments.at(-1)!.id },
+          body,
+          fix: true,
+        });
+      await call('publish_project', {
+        request_id: 'first',
+        summary: 'Export',
+        sections: [{ id: 'format', title: 'File format', body: 'CSV' }],
+      });
+      const { id: commentId } = await send('Fix it.');
+      await hook('UserPromptSubmit', { prompt: 'Fix it' });
+      await call('ask_owner', { comment_id: commentId, question: 'CSV or JSON?' });
+      await hook('Stop', { stop_hook_active: true });
+      await send('JSON.');
+      await hook('UserPromptSubmit', { prompt: 'JSON' });
+      await snapshotTime();
+      writeFileSync(join(repo, 'backup.sh'), 'echo json\n');
+      expect((await hook('Stop'))?.stdout).toContain('Does the answer of the owner change a rule');
+      // The files of a published project are read-only, so the cleanup of the tests cannot delete them.
+      await client.request('projects.delete', { projectId });
+    });
+
     it('announces the working state of a blocked Stop to the list of sessions', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };

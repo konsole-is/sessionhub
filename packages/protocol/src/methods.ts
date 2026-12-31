@@ -498,9 +498,15 @@ export interface Methods {
    * Starts a review session for the pull request `number` of the main checkout `repo`, or
    * returns the live one. Fails with the code `not_cloned` when `repo` is not a main checkout.
    * With `approveWithoutReview`, sessionhub can approve a new review when the agent finds nothing.
+   * With `autoreview`, the agent runs a new review, except on the owner's own pull request.
    */
   'reviews.start': {
-    params: { repo: string; number: number; approveWithoutReview?: boolean };
+    params: {
+      repo: string;
+      number: number;
+      approveWithoutReview?: boolean;
+      autoreview?: boolean;
+    };
     result: Session;
   };
   /** Fails with the code `invalid` for a session that is not a review session. */
@@ -704,7 +710,10 @@ export interface Methods {
    * proposed one, and the private discussions about them. A rejection can no longer be undone.
    */
   'reviews.discard': { params: { sessionId: string }; result: null };
-  /** Changes what sessionhub can do on the code host on its own in the review. */
+  /**
+   * Changes what sessionhub can do on the code host on its own in the review. Fails with the code
+   * `invalid` for `autoreview` on the owner's own pull request.
+   */
   'reviews.setPermission': {
     params: { sessionId: string; permission: ReviewPermission };
     result: null;
@@ -727,7 +736,9 @@ export interface Methods {
    * the review with the code `outdated`, and sends nothing, when `head` is not the pinned head.
    * It refuses with the code `invalid`, and sends nothing, `approve` and `request_changes` on
    * the owner's own pull request, a merged or closed pull request, and a Submit while another
-   * Submit of the review runs. A failure leaves every draft a draft.
+   * Submit of the review runs. It refuses with the code `unavailable`, and sends nothing, while
+   * GitHub does not tell whether the last review of the agent arrived. A failure leaves every
+   * draft a draft.
    */
   'reviews.submit': {
     /**

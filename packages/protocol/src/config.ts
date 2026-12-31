@@ -7,6 +7,7 @@ import {
 } from './agent-instructions.ts';
 import { ALERT_SOUNDS, DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
 import {
+  DEFAULT_AUTOREVIEW_INSTRUCTIONS,
   DEFAULT_FOLLOW_INSTRUCTIONS,
   DEFAULT_REMINDER,
   FOLLOW_INSTRUCTIONS_LIMIT,
@@ -139,25 +140,32 @@ const defaultFollow = {
   instructions: DEFAULT_FOLLOW_INSTRUCTIONS,
   approve: true,
   approveWithoutReview: false,
+  autoreview: false,
+  autoreviewInstructions: DEFAULT_AUTOREVIEW_INSTRUCTIONS,
   remind: true,
   reminder: DEFAULT_REMINDER,
 };
+
+const followInstructions = z
+  .string()
+  .max(
+    FOLLOW_INSTRUCTIONS_LIMIT,
+    `the instructions must not be longer than ${FOLLOW_INSTRUCTIONS_LIMIT} characters`,
+  );
 
 /** What a review session does after the owner submitted a review. */
 const followSchema = z
   .object({
     /** The end of each message about a change of the pull request. */
-    instructions: z
-      .string()
-      .max(
-        FOLLOW_INSTRUCTIONS_LIMIT,
-        `the instructions must not be longer than ${FOLLOW_INSTRUCTIONS_LIMIT} characters`,
-      )
-      .default(DEFAULT_FOLLOW_INSTRUCTIONS),
+    instructions: followInstructions.default(DEFAULT_FOLLOW_INSTRUCTIONS),
     /** Submit starts with the choice to approve when the concerns are settled. */
     approve: z.boolean().default(true),
     /** A new review starts with the choice to approve when the agent finds nothing. */
     approveWithoutReview: z.boolean().default(false),
+    /** A new review starts with the choice to let the agent run it. */
+    autoreview: z.boolean().default(false),
+    /** The end of each message in place of `instructions` while the agent runs the review. */
+    autoreviewInstructions: followInstructions.default(DEFAULT_AUTOREVIEW_INSTRUCTIONS),
     /** Submit starts with the choice to remind the author of open concerns. */
     remind: z.boolean().default(true),
     /** The text of that reminder, as `reminderText` takes it. */

@@ -75,6 +75,7 @@ const settledText = (agent: string): Record<ReviewPermission, string> => ({
   ask: 'You get a notification',
   after_review: `${agent} approves for you`,
   without_review: `${agent} approves for you, also without your review`,
+  autoreview: `${agent} runs the review`,
 });
 
 /** A choice of the review, as a row that opens to `children`, where the owner changes it. */
