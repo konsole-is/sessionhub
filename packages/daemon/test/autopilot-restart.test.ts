@@ -226,14 +226,22 @@ describe('dependency waits across a daemon restart', () => {
       });
       vi.spyOn(daemon.sessions, 'refreshAgents').mockResolvedValue();
       const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
+      await setImmediate();
+      await setImmediate();
+      expect(delivery).not.toHaveBeenCalled();
       complete();
       set(true);
-      await setImmediate();
+      await waitFor(() => delivery.mock.results.length > 0);
       expect(await delivery.mock.results[0]!.value).toBe(false);
       expect(received).toHaveLength(result === 'refused' ? 0 : 1);
       set(true);
+      if (result === 'refused') {
+        await waitFor(() => delivery.mock.results.length > 1);
+        expect(await delivery.mock.results[1]!.value).toBe(true);
+      }
       await setImmediate();
       await setImmediate();
+      expect(delivery).toHaveBeenCalledTimes(result === 'refused' ? 2 : 1);
       expect(received).toHaveLength(1);
       expect(received[0]).toContain(docs);
       const quiet = await restart();
