@@ -3545,6 +3545,29 @@ describe('project design across sessions', () => {
   };
   const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'project-done-')));
 
+  it('refuses done when the session moved to another project while the check ran', async () => {
+    let move = async () => {};
+    const { call, projects, store } = projectSetup(undefined, folder(), {
+      pullRequestStates: async () => {
+        await move();
+        return new Map();
+      },
+    });
+    await call('api', 'publish_project', first);
+    const other = projects.create({ name: 'Other' }).id;
+    move = async () => {
+      await projects.removeSession('docs');
+      projects.addSession(other, 'docs');
+      move = async () => {};
+    };
+    await expect(call('docs', 'end_turn', finished)).rejects.toThrow(
+      'the project of the session changed while the check ran. Call end_turn again',
+    );
+    expect(store.getSession('docs')!.done).toBeNull();
+    await call('docs', 'end_turn', finished);
+    expect(store.getSession('docs')!.done).not.toBeNull();
+  });
+
   it('names the open work and the project items of done in one refusal', async () => {
     const { call, store } = projectSetup();
     await call('api', 'publish_project', first);

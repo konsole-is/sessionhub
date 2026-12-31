@@ -496,6 +496,7 @@ export class McpTools {
     const folders = (record: SessionRecord | null) =>
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const leftOut = args.left_out ?? [];
+    const projectId = this.projects.projectOf(session.id);
     const check = this.blockersOf(session).then(({ blockers, documents, current }) => ({
       blockers,
       documents,
@@ -525,8 +526,12 @@ export class McpTools {
         'the folders of the session changed while the check ran. Call end_turn again',
         'invalid',
       );
+    if (this.projects.projectOf(session.id) !== projectId)
+      throw new RpcError(
+        'the project of the session changed while the check ran. Call end_turn again',
+        'invalid',
+      );
     const open = unexcused(blockers, leftOut.flatMap(refersTo));
-    const projectId = this.projects.projectOf(session.id);
     const { missing, answers } =
       projectId === null
         ? { missing: [], answers: [] }
