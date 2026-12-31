@@ -27,6 +27,7 @@ import {
   GitTimeout,
   headCommit,
   headCommitOrFail,
+  oldestFirst,
   uncommittedFiles,
   uncommittedFilesOrFail,
   filesOnRef,
@@ -166,6 +167,44 @@ describe('headCommitOrFail', () => {
     writeFileSync(join(dir, '.git', 'refs', 'heads', 'main'), 'broken\n');
     await expect(headCommitOrFail(dir)).rejects.toThrow();
     expect(await headCommit(dir)).toBeNull();
+  });
+});
+
+describe('oldestFirst', () => {
+  /** A repository, and a commit with the committer time `minute` on top of `parent`. */
+  const history = () => {
+    const { dir, git } = repo();
+    const at = (minute: number, parent = 'main') => {
+      git('checkout', '-q', '--detach', parent);
+      vi.stubEnv('GIT_COMMITTER_DATE', `2026-01-01T00:${minute}:00Z`);
+      git('commit', '-q', '--allow-empty', '-m', `${minute}`);
+      vi.unstubAllEnvs();
+      return git('rev-parse', 'HEAD');
+    };
+    return { dir, at };
+  };
+
+  it('puts a commit after its ancestors, also when its time is earlier', async () => {
+    const { dir, at } = history();
+    const first = at(50);
+    const second = at(40, at(45, first));
+    const third = at(30, second);
+    expect(await oldestFirst(dir, [second, third, first])).toEqual([first, second, third]);
+    expect(await oldestFirst(dir, [third, second])).toEqual([second, third]);
+  });
+
+  it('puts commits without a common line in the order of their time', async () => {
+    const { dir, at } = history();
+    const [late, early] = [at(50), at(20)];
+    expect(await oldestFirst(dir, [late, early])).toEqual([early, late]);
+  });
+
+  it('gives one commit as it is, and nothing for no commits or an unknown commit', async () => {
+    const { dir, at } = history();
+    const only = at(20);
+    expect(await oldestFirst(dir, [only])).toEqual([only]);
+    expect(await oldestFirst(dir, [])).toEqual([]);
+    expect(await oldestFirst(dir, [only, 'a'.repeat(40)])).toEqual([]);
   });
 });
 

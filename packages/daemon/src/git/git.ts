@@ -1763,11 +1763,19 @@ export async function hasCommit(root: string, commit: string): Promise<boolean> 
   return (await tryGit(root, ['cat-file', '-e', `${commit}^{commit}`])) !== null;
 }
 
-/** The commits `commits`, the oldest first by commit time. Empty when git fails. */
+/**
+ * The commits `commits`, full commit ids, each one after its ancestors. Commits that are not
+ * related go by commit time, the oldest first. Empty when git fails.
+ */
 export async function oldestFirst(root: string, commits: string[]): Promise<string[]> {
   if (commits.length === 0) return [];
-  const sorted = await tryGit(root, ['rev-list', '--no-walk=sorted', ...commits, '--']);
-  return sorted?.split('\n').reverse() ?? [];
+  // Without the history before the first of them, the walk stays short.
+  const base = await tryGit(root, ['merge-base', '--octopus', ...commits]);
+  const walk = ['rev-list', '--date-order', ...commits, ...(base ? [`^${base}`] : []), '--'];
+  const newestFirst = await tryGit(root, walk);
+  if (newestFirst === null) return [];
+  const wanted = new Set(commits);
+  return [...newestFirst.split('\n'), base ?? ''].filter((id) => wanted.has(id)).reverse();
 }
 
 /**
