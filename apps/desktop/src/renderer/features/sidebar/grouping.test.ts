@@ -93,7 +93,7 @@ describe('groupSessions', () => {
       [project('p1')],
     );
     expect(grouped).toEqual({
-      projects: [{ project: project('p1'), active: [], stopped: [] }],
+      projects: [{ project: project('p1'), active: [], done: [], stopped: [] }],
       active: [],
       done: [],
       ended: [],
@@ -321,7 +321,7 @@ describe('projects', () => {
     const grouped = groupSessions(
       [
         session('old', { projectId: 'p1', state: 'ended', endedAt: 1 }),
-        session('new', { projectId: 'p1', state: 'ended', endedAt: 2, done: doneReport() }),
+        session('new', { projectId: 'p1', state: 'ended', endedAt: 2 }),
       ],
       [project('p1')],
     );
@@ -331,13 +331,50 @@ describe('projects', () => {
     expect(grouped.done).toEqual([]);
   });
 
-  it('keeps an open session of a project that is done among its active sessions', () => {
+  it('lists the done sessions of a project, open or ended, only in its done group, the latest first', () => {
     const grouped = groupSessions(
-      [session('finished', { projectId: 'p1', done: doneReport() })],
+      [
+        session('ended', { projectId: 'p1', state: 'ended', endedAt: 9, done: doneReport() }),
+        session('open', { projectId: 'p1', done: { ...doneReport(), at: 2 } }),
+        session('elsewhere', { projectId: 'p2', done: doneReport() }),
+      ],
+      [project('p1', 1), project('p2', 2)],
+    );
+    expect(grouped.projects[0]).toMatchObject({ active: [], stopped: [] });
+    expect(grouped.projects[0]!.done.map((s) => s.id)).toEqual(['open', 'ended']);
+    expect(grouped.projects[1]!.done.map((s) => s.id)).toEqual(['elsewhere']);
+    expect(grouped.done).toEqual([]);
+    expect(navigationOrder(grouped)).toEqual([]);
+  });
+
+  it('stops a done session of a project once the owner cleared it', () => {
+    const grouped = groupSessions(
+      [
+        session('cleared', {
+          projectId: 'p1',
+          state: 'ended',
+          endedAt: 2,
+          done: { ...doneReport(), clearedAt: 3 },
+        }),
+      ],
       [project('p1')],
     );
-    expect(grouped.projects[0]!.active.map((group) => group.session.id)).toEqual(['finished']);
-    expect(grouped.done).toEqual([]);
+    expect(grouped.projects[0]!.done).toEqual([]);
+    expect(grouped.projects[0]!.stopped.map((s) => s.id)).toEqual(['cleared']);
+  });
+
+  it('keeps a done session under an active session of the same project, and not of another', () => {
+    const grouped = groupSessions(
+      [
+        session('parent', { projectId: 'p1' }),
+        session('same', { projectId: 'p1', parentId: 'parent', done: doneReport() }),
+        session('other', { projectId: 'p2', parentId: 'parent', done: doneReport() }),
+      ],
+      [project('p1', 1), project('p2', 2)],
+    );
+    expect(grouped.projects[0]!.active[0]!.children.map((s) => s.id)).toEqual(['same']);
+    expect(grouped.projects[0]!.done).toEqual([]);
+    expect(grouped.projects[1]!.done.map((s) => s.id)).toEqual(['other']);
   });
 
   it('keeps a session whose project is not known among the other sessions', () => {
