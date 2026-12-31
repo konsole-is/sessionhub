@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   addAgentArguments,
+  agentPrompt,
   agyCommand,
   bashCommands,
   claudeCommand,
@@ -2440,4 +2441,25 @@ it.each([
 ])('counts the prompt in %s without replaying a %s expansion', (command, shell) => {
   expect(codexHasPrompt(command, shell)).toBe(true);
   expect(codexPrompt(command, shell)).toBeNull();
+});
+
+it.each([
+  ['claude -- "Check the parser."', 'Check the parser.'],
+  ["exec env MODE=test claude --model opus 'Check the parser.'", 'Check the parser.'],
+  ['claude --verbose --dangerously-skip-permissions Check\\ this', 'Check this'],
+  ['claude --resume original "Check the parser."', 'Check the parser.'],
+  ['claude --continue "Check $HOME"', null],
+  ["claude -p 'Check $HOME'", 'Check $HOME'],
+  ["claude -p 'Summarize.'", 'Summarize.'],
+  ["claude 'Summarize.'", 'Summarize.'],
+  ['claude doctor', undefined],
+  ['claude --model "my model" --append-system-prompt "Help the owner."', undefined],
+  ['claude --resume "last session"', undefined],
+  ['claude --settings "$SETTINGS" --verbose', undefined],
+  ['claude --model=x', undefined],
+  ['claude', undefined],
+  ['node claude -- "Check the parser."', undefined],
+  ['codex -- "Check the parser."', 'Check the parser.'],
+])('extracts the profile task in %s', (command, expected) => {
+  expect(agentPrompt(command)).toBe(expected);
 });

@@ -99,6 +99,24 @@ const codexSwitches = new Set([
   '--yolo',
 ]);
 
+const claudeSwitches = new Set([
+  '-c',
+  '-p',
+  '--allow-dangerously-skip-permissions',
+  '--bare',
+  '--chrome',
+  '--continue',
+  '--dangerously-skip-permissions',
+  '--disable-slash-commands',
+  '--fork-session',
+  '--ide',
+  '--no-chrome',
+  '--no-session-persistence',
+  '--print',
+  '--strict-mcp-config',
+  '--verbose',
+]);
+
 /**
  * Whether Codex starts with a prompt, including one the shell expands. Without a leading
  * `--`, a single literal word can be a subcommand.
@@ -111,20 +129,34 @@ export function codexHasPrompt(command: string, shell = 'bash'): boolean {
 export function codexPrompt(command: string, shell = 'bash'): string | null | undefined {
   const start = codexCommand(command, shell).argumentsAt;
   if (start === undefined) return;
+  return promptArgument(command, shell, start, 'codex');
+}
+
+/** Like codexPrompt, also for Claude profiles. */
+export function agentPrompt(command: string, shell = 'bash'): string | null | undefined {
+  const start = claudeCommand(command, shell).argumentsAt;
+  return start === undefined
+    ? codexPrompt(command, shell)
+    : promptArgument(command, shell, start, 'claude');
+}
+
+function promptArgument(command: string, shell: string, start: number, agent: 'claude' | 'codex') {
   const { words, spans } = shellWords(command, shell, undefined, start);
   const end = words.includes('--') ? words.indexOf('--') : words.length;
   const options = words.slice(0, end);
   const args = words.map((word, i) => (spans[i]!.expands ? null : word));
   const after = args.slice(end + 1);
-  const takesValue = (word = '') => /^-[^=]*$/.test(word) && !codexSwitches.has(word);
+  const switches = agent === 'codex' ? codexSwitches : claudeSwitches;
+  const takesValue = (word = '') => /^-[^=]*$/.test(word) && !switches.has(word);
   const [first, ...rest] = args
     .slice(0, end)
     .filter((_, i) => !options[i]!.startsWith('-') && !takesValue(options[i - 1]));
-  if (first === 'resume' || first === 'fork')
+  if (agent === 'codex' && (first === 'resume' || first === 'fork'))
     // The id of the session comes before the prompt, and --last takes its place.
     return [...rest, ...after][options.includes('--last') ? 0 : 1];
   if (after.length) return after[0];
   if (first === null || (first && /\s/.test(first))) return first;
+  if (agent === 'claude' && first && !/^[a-z][a-z0-9-]*$/.test(first)) return first;
 }
 
 export function claudeCommand(command: string, shell = 'bash') {

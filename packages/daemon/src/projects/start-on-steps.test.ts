@@ -9,7 +9,7 @@ import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
 import { START_REPORT_MS } from '../sessions/session-service.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex } from '../../test/helpers.ts';
-import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
+import { fakeClaude, waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
 import { gitTestEnv } from '../worktrees/test-repo.ts';
 
 describe('a session that starts on steps of a project', () => {
@@ -109,6 +109,9 @@ describe('a session that starts on steps of a project', () => {
       ['automatic', 'claude', 'waiting'],
       ['manual steps', 'codex', 'Stop'],
       ['profile prompt', 'codex', 'Stop'],
+      ['profile prompt', 'claude', 'Stop'],
+      ['positional prompt', 'claude', 'Stop'],
+      ['option only', 'claude', 'SessionStart'],
       ['no prompt', 'codex', 'SessionStart'],
       ['manual prompt', 'claude', 'Interrupt'],
       ['manual prompt', 'claude', 'idle_prompt'],
@@ -119,10 +122,15 @@ describe('a session that starts on steps of a project', () => {
       async (kind, agent, end) => {
         initialize();
         register(folder);
-        if (agent === 'codex') {
+        const suffix: Record<string, string> = {
+          'profile prompt': ' -- "Check the parser."',
+          'positional prompt': ' --model opus "Check the parser."',
+          'option only': ' --append-system-prompt "Check the parser."',
+        };
+        if (agent === 'codex' || suffix[kind]) {
           const config = await client.request('config.get', {});
-          const prompt = kind === 'profile prompt' ? ' -- "Check the parser."' : '';
-          const command = fakeCodex(home) + ' ' + fakeAgent + prompt;
+          const program = agent === 'codex' ? fakeCodex(home) + ' ' + fakeAgent : fakeClaude(home);
+          const command = program + (suffix[kind] ?? '');
           await client.request('config.set', {
             config: { ...config, agents: { fake: { command, resume: null } } },
           });

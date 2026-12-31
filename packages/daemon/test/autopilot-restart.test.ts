@@ -18,7 +18,7 @@ import {
   useDaemon,
 } from './daemon-suite.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine } from './helpers.ts';
-import { waitFor, waitForAgentArgs, waitForAgentOutput } from './review-daemon.ts';
+import { fakeClaude, waitFor, waitForAgentArgs, waitForAgentOutput } from './review-daemon.ts';
 
 describe('dependency waits across a daemon restart', () => {
   useDaemon();
@@ -414,7 +414,7 @@ describe('restart before a project session begins its first turn', () => {
   };
 
   const start = async (prompt?: string) => {
-    const { id, view, hook, output, assignment, enable } = await launch(prompt);
+    const { id, projectId, view, hook, output, assignment, enable } = await launch(prompt);
     await hook('SessionStart');
     expect(daemon.sessions.get(id).state).toBe('idle');
     enable('Updated owner instructions');
@@ -436,7 +436,7 @@ describe('restart before a project session begins its first turn', () => {
       };
       return { send, settle };
     };
-    return { id, view, hook, assignment, restart };
+    return { id, projectId, view, hook, assignment, restart, enable };
   };
 
   it.each(['no event', 'SessionEnd'])(
@@ -762,6 +762,130 @@ describe('restart before a project session begins its first turn', () => {
     await waitFor(() => send.mock.calls.length > 1);
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
     expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+  });
+
+  it('backs off after an inbox fails to open and retries the original first assignment', async () => {
+    const { id, open, send, restart } = await startCodexProject();
+    const connection = Promise.withResolvers<never>();
+    open.mockImplementationOnce(() => connection.promise);
+    await restart();
+    await waitFor(() => open.mock.calls.length > 0);
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      connection.reject(new Error('Inbox temporarily unavailable'));
+      await setImmediate();
+      expect(daemon.sessions.hasPendingPrompt(id, true)).toBe(true);
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+      daemon.notifier.changed('projects');
+      await setImmediate();
+      await setImmediate();
+      expect(open).toHaveBeenCalledOnce();
+      expect(send).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => send.mock.calls.length > 0);
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the parser.'));
+    expect(oneLine(daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id))).not.toContain(
+      '[sessionhub restart]',
+    );
+    await restart();
+    await daemon.sessions.refreshAgents();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each(['before restart', 'while the inbox opens', 'after refusal'])(
+    'keeps the original automatic assignment when paused %s',
+    async (when) => {
+      const { id, view, projectId, hook, assignment, enable, restart } = await start();
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'remove', stepId: view().steps[1]!.id }],
+      });
+      const pause = () =>
+        daemon.projects.setAutopilot({ projectId, enabled: false, prompt: null, limit: 1 });
+      if (when === 'before restart') pause();
+      const { send, settle } = await restart();
+      const opening = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const open = vi.fn(async () => {
+        opening.resolve();
+        if (when === 'while the inbox opens') await release.promise;
+        return { send, close: () => {} };
+      });
+      daemon.sessions.setInbox(id, { open });
+      if (when === 'after refusal') send.mockResolvedValueOnce(false);
+      await hook('SessionStart');
+      if (when === 'while the inbox opens') {
+        await opening.promise;
+        pause();
+        release.resolve();
+      }
+      await settle();
+      if (when === 'after refusal') {
+        pause();
+        expect(send).toHaveBeenCalledOnce();
+        expect(oneLine(daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id))).not.toContain(
+          '[sessionhub restart]',
+        );
+        send.mockClear();
+      }
+      expect(send).not.toHaveBeenCalled();
+      expect(daemon.sessions.hasPendingPrompt(id, true)).toBe(true);
+      const next = await restart();
+      await hook('SessionStart');
+      await next.settle();
+      expect(next.send).not.toHaveBeenCalled();
+      enable('Different instructions');
+      await waitFor(() => next.send.mock.calls.length > 0);
+      expect(next.send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(assignment));
+    },
+  );
+
+  it('recovers a Claude profile task once when the resume command stops supplying it', async () => {
+    const program = fakeClaude(home);
+    const profile = (suffix: string) =>
+      setConfig({
+        agents: {
+          fake: {
+            command: program + ' -- "Check the parser."',
+            resume: program + ' --resume {id}' + suffix,
+          },
+        },
+      });
+    await profile(' "Check the parser."');
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    const { id } = await client.request('sessions.create', { cwd: repo, projectId });
+    const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
+    const checkIn = () =>
+      client.request(
+        'hooks.event',
+        hookEvent(
+          'SessionStart',
+          { session_id: 'original' },
+          { sessionEnv: id, ...agentChain(id) },
+        ),
+      );
+    expect(await waitForAgentArgs(output)).toContain('Check the parser.');
+    await checkIn();
+    const send = vi.fn(async (_text: string) => true);
+    for (const supplied of [true, false]) {
+      await restartDaemon();
+      await waitFor(() => !daemon.sessions.get(id).needsReopen);
+      const args = await waitForAgentArgs(output);
+      expect(args.includes('Check the parser.')).toBe(supplied);
+      daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+      const continuations = vi.spyOn(daemon.sessions, 'continueAfterRestart');
+      await checkIn();
+      await Promise.all(continuations.mock.results.map(({ value }) => value));
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+      if (supplied) {
+        expect(send).not.toHaveBeenCalled();
+        await profile('');
+      }
+    }
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the parser.'));
   });
 
   it('rechecks project capacity before retrying a refused first assignment after restart', async () => {
