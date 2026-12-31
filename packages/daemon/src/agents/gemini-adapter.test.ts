@@ -3005,6 +3005,64 @@ it.each(['approval', 'final Stop', 'idle status'])(
   },
 );
 
+it.each(['final Stop', 'idle report', 'working report', 'overlapping refresh', 'delayed Stop'])(
+  'restores a saved question after an approval without a task or subagent following a non-idle Stop (%s)',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    const at = Date.now();
+    const partial = () =>
+      hook('a', 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' }, at);
+    const approval = () => a.status('a', { task_count: 0, tool_confirmation_pending: true });
+    if (next === 'overlapping refresh') await delayRefresh(approval, partial);
+    else {
+      await partial();
+      if (next === 'delayed Stop') {
+        await waitFor(() => Date.now() > at + 1);
+        await delayRefresh(approval, () => hook('a', 'Stop', { fullyIdle: true }, at + 1));
+      } else await approval();
+    }
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+      attentionOptions: null,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    if (next === 'working report') {
+      await a.status('a', { agent_state: 'working' });
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    }
+    if (next === 'idle report') await a.status('a');
+    else await stop('a', { continuationActive: true });
+    expect(daemon.overview(a.id).session).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions,
+      questionId,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['invocation', 'terminal'])(
+  'drops the saved question when new input precedes an approval without a task or subagent (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    await stop('a', { fullyIdle: false });
+    if (source === 'invocation') await invoke('a');
+    else daemon.sessions.ownerTypes(a.terminal.id, 'Use main\r');
+    await a.status('a', { task_count: 0, tool_confirmation_pending: true });
+    expect(a.session().attentionKind).toBe('permission');
+    await stop('a', { continuationActive: true });
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+  },
+);
+
 it.each(['pending', 'shown', 'cleared'])(
   'restores the saved question after partial cancellation and a final Stop (approval %s)',
   async (approval) => {

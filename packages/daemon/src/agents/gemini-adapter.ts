@@ -291,7 +291,10 @@ export class GeminiAdapter {
       pending: true,
       parentIdle: agentState === 'idle',
       toolConfirmationPending,
-      backgroundAt: background ? reportedAt : undefined,
+      backgroundAt:
+        background || (toolConfirmationPending && launch.nonIdleStopAt !== undefined)
+          ? reportedAt
+          : undefined,
     };
     launch.claim = claim;
     if (
@@ -331,7 +334,6 @@ export class GeminiAdapter {
     const known = this.store.findSessionByAgentId('gemini', conversationId);
     if (known && known.id !== id) return null;
     launch.status = status;
-    launch.backgroundAt = claim.backgroundAt;
     const patch: Partial<SessionRecord> = {};
     if (!session.agentSessionId) patch.agentSessionId = conversationId;
     if (transcriptPath && session.transcriptPath !== transcriptPath) {
@@ -345,22 +347,30 @@ export class GeminiAdapter {
       toolConfirmationPending;
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active;
-    const surviving = !launch.turn && background && launch.nonIdleStopAt !== undefined;
-    if (!background && (parentActive || idle)) delete launch.nonIdleStopAt;
+    const savedReport = hasSavedReport(session);
+    const continuesAfterStop =
+      !launch.turn &&
+      !launch.submittedBetweenTurns &&
+      launch.nonIdleStopAt !== undefined &&
+      (background ||
+        toolConfirmationPending ||
+        (parentActive && (launch.savedAttention !== undefined || savedReport)));
+    launch.backgroundAt = continuesAfterStop ? reportedAt : claim.backgroundAt;
+    if (!background && !continuesAfterStop && (parentActive || idle)) delete launch.nonIdleStopAt;
     const backgroundInIdleSession = background && session.state === 'idle';
     const continuingBackground =
-      hasSavedReport(session) && background && (agentState === 'idle' || toolConfirmationPending);
+      savedReport && background && (agentState === 'idle' || toolConfirmationPending);
     const firstStatus = launch.activitySinceIdle === undefined;
     const newWork = launch.turn
       ? (launch.turn.afterIdle === 'submitted' && active) ||
         (launch.turn.afterIdle === 'awaitingStop' && parentActive && !background)
       : active &&
-        !surviving &&
+        !continuesAfterStop &&
         (launch.submittedBetweenTurns ||
           backgroundInIdleSession ||
           (!launch.activitySinceIdle && !continuingBackground));
     if (active) {
-      launch.activitySinceIdle = !surviving;
+      launch.activitySinceIdle = !continuesAfterStop;
       delete launch.submittedBetweenTurns;
     } else if (idle) {
       launch.idleAt = reportedAt;
@@ -382,7 +392,10 @@ export class GeminiAdapter {
       resetTurn(id, Date.now());
       patch.done = null;
     }
-    if (toolConfirmationPending && (launch.turn || background || launch.savedAttention)) {
+    if (
+      toolConfirmationPending &&
+      (launch.turn || background || continuesAfterStop || launch.savedAttention)
+    ) {
       saveAttention(launch, session);
       this.showPermission(session, patch);
     } else if (
