@@ -2569,6 +2569,29 @@ it.each(['bash', 'sh', 'zsh', 'ksh'])('does not replay brace expansions under %s
 });
 
 it.each([
+  ['claude --add-dir src "other project"', undefined],
+  ['claude --resume original --add-dir src "$DOCS"', undefined],
+  ['claude --add-dir src - docs tests', undefined],
+  ['claude --add-dir src --add-dir docs "other project"', undefined],
+  ['claude --add-dir=src summarize', 'summarize'],
+  ['claude summarize --add-dir src docs', 'summarize'],
+  ['claude --add-dir -p docs', undefined],
+  ['claude --add-dir -docs src --model opus summarize', 'summarize'],
+  ['claude --add-dir src docs -- doctor', 'doctor'],
+  ['claude --resume original --add-dir src docs -- --hello', '--hello'],
+  ['claude --add-dir src docs -p "$TASK"', null],
+  ['claude --allowedTools Read Edit --disallowed-tools Bash Write', undefined],
+  ['claude --allowed-tools Read Edit --disallowedTools Bash Write', undefined],
+  ['claude --betas beta1 beta2 --tools Read Edit', undefined],
+  ['claude --file id1:docs id2:code --mcp-config a.json b.json', undefined],
+  ['claude --mcp-config a.json b.json --strict-mcp-config summarize', 'summarize'],
+  ['claude --plugin-dir ./plugin summarize', 'summarize'],
+  ['codex --add-dir src "Check the parser."', 'Check the parser.'],
+])('distinguishes a task from Claude option values in %s', (command, expected) => {
+  expect(agentPrompt(command)).toBe(expected);
+});
+
+it.each([
   ['claude -- "Check the parser."', 'Check the parser.'],
   ["exec env MODE=test claude --model opus 'Check the parser.'", 'Check the parser.'],
   ['claude --verbose --dangerously-skip-permissions Check\\ this', 'Check this'],

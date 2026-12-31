@@ -141,25 +141,28 @@ const claudeSwitches = new Set([
 
 const claudeHyphenValues = new Set([
   '-n',
-  '--add-dir',
   '--agent',
   '--agents',
-  '--allowed-tools',
-  '--allowedTools',
   '--append-system-prompt',
-  '--betas',
   '--debug-file',
-  '--disallowed-tools',
-  '--disallowedTools',
   '--fallback-model',
-  '--file',
-  '--mcp-config',
   '--model',
   '--name',
   '--plugin-dir',
   '--remote-control-session-name-prefix',
   '--settings',
   '--system-prompt',
+]);
+
+const claudeVariadicOptions = new Set([
+  '--add-dir',
+  '--allowed-tools',
+  '--allowedTools',
+  '--betas',
+  '--disallowed-tools',
+  '--disallowedTools',
+  '--file',
+  '--mcp-config',
   '--tools',
 ]);
 
@@ -231,6 +234,13 @@ function promptArgument(command: string, shell: string, start: number, agent: 'c
       if (agent === 'codex') {
         const attached = word.length > 2 && !word.startsWith('--');
         if (!attached && next !== '--') i++;
+      } else if (claudeVariadicOptions.has(word)) {
+        i++;
+        while (i + 1 < words.length) {
+          const extra = words[i + 1]!;
+          if (extra.startsWith('-') && extra !== '-') break;
+          i++;
+        }
       } else if (claudeHyphenValues.has(word) || !next?.startsWith('-')) i++;
     }
   }
