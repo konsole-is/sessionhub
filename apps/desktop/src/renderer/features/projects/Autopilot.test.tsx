@@ -186,6 +186,19 @@ describe('Project autopilot', () => {
     expect(button('Save changes')).toBeEnabled();
   });
 
+  it('makes retry explicit when saving while enabled even before a failure arrives', async () => {
+    const { user, request } = show({ autopilot: { ...settings, enabled: true } });
+    await user.click(await options());
+    await user.click(screen.getByRole('checkbox', { name: 'Use default' }));
+    await user.click(button('Save and retry failed starts'));
+    expect(request).toHaveBeenCalledWith('projects.setAutopilot', {
+      projectId: 'p1',
+      enabled: true,
+      limit: 2,
+      prompt: '',
+    });
+  });
+
   it('names the failed steps and retries only when asked', async () => {
     const { user, request } = show({
       steps: [docs, projectStep({ id: 'tour', title: 'Tour' })],
@@ -245,6 +258,32 @@ describe('Step dependencies', () => {
       projectId: 'p1',
       changes: [{ kind: 'declare', stepId: 'docs', waitsFor: [], repository: widgets.path }],
     });
+  });
+
+  it('returns focus to the same toggle when the plan saves the first repository', async () => {
+    let updated = false;
+    const { user } = show(
+      {},
+      {
+        'projects.get': () =>
+          projectView({
+            autopilot: { ...settings, enabled: true },
+            repositories: [widgets],
+            steps: updated
+              ? [{ ...docs, dependenciesDeclared: true, repository: widgets.path }]
+              : [docs],
+          }),
+        'projects.changePlan': () => {
+          updated = true;
+          return { applied: true, skipped: [] };
+        },
+      },
+    );
+    const toggle = await dependencies();
+    await user.click(toggle);
+    await user.click(button('Confirm dependencies'));
+    await screen.findByText(/Confirmed · widgets/);
+    await waitFor(() => expect(toggle).toHaveFocus());
   });
 
   it('requires a new review if another session changes the waits during confirmation', async () => {

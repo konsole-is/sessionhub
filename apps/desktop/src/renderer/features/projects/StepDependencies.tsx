@@ -20,14 +20,15 @@ interface StepDependenciesProps {
 export function StepDependencies({ step, view, busy, onChange }: StepDependenciesProps) {
   const { steps, repositories } = view;
   const current = autopilotRepository(step, repositories);
-  const [picked, setPicked] = useState<string>();
-  const [open, setOpen] = useState(false);
+  const [review, setReview] = useState<{ version: string; picked?: string }>();
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const description = useId();
   const label = `Dependencies for "${step.title}"`;
   const waits = step.waits ?? [];
-  const selected = picked ?? current?.path;
+  const version = JSON.stringify([step.repository, waits.map((wait) => wait.on)]);
+  if (review && review.version !== version) setReview(undefined);
+  const selected = review?.picked ?? current?.path;
   const repository = repositories.find(({ path }) => path === selected);
   const confirm = async () => {
     if (!repository) return;
@@ -40,8 +41,7 @@ export function StepDependencies({ step, view, busy, onChange }: StepDependencie
       },
     ]);
     if (saved) {
-      setOpen(false);
-      setPicked(undefined);
+      setReview(undefined);
       const active = document.activeElement;
       if (active === document.body || panel.current?.contains(active)) toggle.current?.focus();
     }
@@ -53,13 +53,10 @@ export function StepDependencies({ step, view, busy, onChange }: StepDependencie
           ref={toggle}
           type="button"
           className={styles.toggle}
-          aria-expanded={open}
+          aria-expanded={!!review}
           aria-label={label}
           aria-describedby={description}
-          onClick={() => {
-            setOpen(!open);
-            setPicked(undefined);
-          }}
+          onClick={() => setReview(review ? undefined : { version })}
         >
           <Icon name="chevron" size={11} />
           Dependencies
@@ -69,7 +66,7 @@ export function StepDependencies({ step, view, busy, onChange }: StepDependencie
           {current?.name ?? (step.repository ? 'Repository unavailable' : 'No repository selected')}
         </span>
       </div>
-      {open && (
+      {review && (
         <div ref={panel} className={styles.details} role="group" aria-label={label}>
           {waits.length ? (
             <div>
@@ -100,7 +97,7 @@ export function StepDependencies({ step, view, busy, onChange }: StepDependencie
               <select
                 value={repository?.path ?? ''}
                 disabled={busy || !repositories.length}
-                onChange={(event) => setPicked(event.target.value)}
+                onChange={(event) => setReview({ version, picked: event.target.value })}
               >
                 <option disabled value="">
                   Choose a repository

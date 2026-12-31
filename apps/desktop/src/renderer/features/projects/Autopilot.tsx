@@ -160,7 +160,7 @@ export function Autopilot({ view, settings, open, onToggle, showStep }: Autopilo
                 disabled={action.busy || !changed || !valid}
                 onClick={() => save(enabled, true)}
               >
-                {enabled && failed ? 'Save and retry' : 'Save changes'}
+                {enabled ? 'Save and retry failed starts' : 'Save changes'}
               </Button>
             </div>
           </div>

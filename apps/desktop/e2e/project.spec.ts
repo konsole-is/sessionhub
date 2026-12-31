@@ -7,6 +7,7 @@ import {
   saveLogOnFailure,
   startScriptSession,
   startTestDaemon,
+  waitForScriptAgent,
   type TestDaemon,
 } from '../../../test/e2e/harness.ts';
 import { shellQuote } from '@sessionhub/protocol/node';
@@ -635,11 +636,13 @@ test('starts autopilot in the chosen repository and pauses it from the plan', as
   await view.getByRole('combobox', { name: 'Repository' }).selectOption(docs);
   await button('Confirm dependencies').click();
   await expect(button('Docs')).toBeVisible();
+  const sessionId = (await read()).steps[0]!.sessionId!;
+  await waitForScriptAgent(daemon, sessionId);
   await button('Pause autopilot').click();
   await expect(button('Start autopilot')).toBeVisible();
   const project = await read();
   expect(project.autopilot?.enabled).toBe(false);
-  expect(project.steps[0]).toMatchObject({ repository: docs, sessionId: expect.any(String) });
+  expect(project.steps[0]).toMatchObject({ repository: docs, sessionId });
   await button('Docs').click();
   await expect(view).toBeHidden();
   await openProject(app.window, 'Export');

@@ -89,4 +89,5 @@ expect(screen.getByRole('textbox', { name: 'Project prompt' })).toHaveValue('');
 
 - [x] Drive one project through `test/e2e/project-plan.e2e.test.ts` with `test/e2e/project-agent.mjs`. Show independent sessions working, one paused on a dependency and the original session resuming once while an owner question remains open.
 - [x] In `apps/desktop/e2e/project.spec.ts`, choose a repository, start and pause autopilot, then reopen the project and check its saved limit and prompt.
-- [ ] Run the project tests, lint, promise lint, type check and end-to-end checks. Inspect the complete diff and update the guide. Resolve any local findings before opening each PR. Request Copilot until clean and require green CI for the latest commit before each merge.
+- [x] Run the project tests, lint, promise lint, type check and end-to-end checks. Inspect the complete diff and update the guide.
+- [ ] Resolve any local findings before opening each PR. Request Copilot until clean and require green CI for the latest commit before each merge.

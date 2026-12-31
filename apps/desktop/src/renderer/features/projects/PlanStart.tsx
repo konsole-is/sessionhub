@@ -275,13 +275,7 @@ export function StartablePlan({
       note: (
         <>
           {manual.note}
-          <StepDependencies
-            key={JSON.stringify([step.repository, step.waits?.map((wait) => wait.on)])}
-            step={step}
-            view={view}
-            busy={!!plan.busy}
-            onChange={plan.onChange}
-          />
+          <StepDependencies step={step} view={view} busy={!!plan.busy} onChange={plan.onChange} />
         </>
       ),
     };
