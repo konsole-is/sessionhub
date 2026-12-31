@@ -1437,11 +1437,37 @@ describe('AutoFix', () => {
       expect(typed()).not.toContain('Renamed it.');
     });
 
-    it('does not send back a labelled answer that no session here has a record of', async () => {
+    it.each(['[Claude Autofix]', '[Claude]', '[Retired Autofix]'])(
+      'does not send back an answer with the label %s that no session here has a record of',
+      async (label) => {
+        const { submit, settings, typed } = await reviewed();
+        settings.agents = {};
+        const comments = [own('C_1', 'Rename this.'), own('C_2', `${label}\n\nRenamed it.`)];
+        await submit({ threads: [ownThread('T_own', 'R_own', comments)] });
+        expect(typed()).toBe('');
+      },
+    );
+
+    it('sends a reply that the owner drafted before the session answered and submitted after', async () => {
       const { submit, typed } = await reviewed();
-      const comments = [own('C_1', 'Rename this.'), own('C_2', '[Claude Autofix]\n\nRenamed it.')];
-      await submit({ threads: [ownThread('T_own', 'R_own', comments)] });
+      const first = own('C_1', 'Rename this.');
+      const at = first.createdAt;
+      const reply = { ...own('C_2', 'Use the old name.'), createdAt: at + 1000 };
+      const answer = {
+        ...own('C_3', '[Claude Autofix]\n\nRenamed it.'),
+        createdAt: at + 2000,
+      };
+      await submit({
+        threads: [ownThread('T_own', 'R_own', [first, { ...reply, pending: true }, answer])],
+      });
       expect(typed()).toBe('');
+      await submit({
+        threads: [
+          ownThread('T_own', 'R_own', [first, { ...reply, publishedAt: at + 3000 }, answer]),
+        ],
+      });
+      expect(typed()).toContain('Use the old name.');
+      expect(typed()).not.toContain('Rename');
     });
 
     it('gives the session each comment of the owner since its last answer', async () => {

@@ -190,14 +190,18 @@ export function ownReviewEntries(
       own: { text: review.body },
     });
   }
+  const submittedAt = (comment: HostComment) => comment.publishedAt ?? comment.createdAt;
   for (const thread of waits.threads ? detail.threads : []) {
-    const comments = thread.comments.filter((comment) => !comment.pending);
+    // The host can sort a comment by the start of its draft, so an answer of the session can
+    // come after a comment that the owner submitted later.
+    const comments = thread.comments
+      .filter((comment) => !comment.pending)
+      .sort((a, b) => submittedAt(a) - submittedAt(b));
     const [first] = comments;
     const last = comments.at(-1);
     if (thread.resolved || !first || !last || !own(first.author.login)) continue;
     const byOwner = (comment: HostComment) =>
       own(comment.author.login) && !bySession(thread.id, comment);
-    const submittedAt = (comment: HostComment) => comment.publishedAt ?? comment.createdAt;
     if (
       !byOwner(last) ||
       submittedAt(last) < from ||

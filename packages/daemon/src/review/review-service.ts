@@ -16,7 +16,7 @@ import type {
   AgentWaitingEntry,
 } from '@sessionhub/protocol';
 import {
-  AUTO_FIX_AUTHOR,
+  DEFAULT_AGENTS,
   isAutoFixNote,
   REVIEW_QUESTION_NOTICE,
   RpcError,
@@ -1172,7 +1172,7 @@ export class ReviewService {
     { waits, ownReviewsFrom }: StoredFeedback,
     marks: ReadMarks = new Map(),
   ): DueEntry[] {
-    const agents = Object.keys(this.config().agents);
+    const agents = Object.keys({ ...DEFAULT_AGENTS, ...this.config().agents });
     return ownReviewEntries(detail, viewer, marks, {
       waits,
       from: ownReviewsFrom,
@@ -1989,8 +1989,10 @@ function publicReply(thread: Thread, message: Message): string {
  */
 function hasReplyLabel(body: string, agents: string[]): boolean {
   const [first] = body.split(/\r?\n/, 1);
-  return agents.some((agent) =>
-    [null, AUTO_FIX_AUTHOR].some((by) => first === `[${agentLabel(agent, by)}]`),
+  // The label of auto-fix is clear without the name, so it counts for an agent that is gone too.
+  return (
+    /^\[.+ Autofix\]$/.test(first!) ||
+    agents.some((agent) => first === `[${agentLabel(agent, null)}]`)
   );
 }
 
