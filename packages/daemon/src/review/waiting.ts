@@ -24,7 +24,7 @@ function isRead(marks: ReadMarks, id: string, editedAt: number | null): boolean 
 export function entryIds(detail: PullRequestDetail | IssueDetail): string[] {
   const ids = detail.comments.map((comment) => comment.id);
   if ('threads' in detail) {
-    ids.push(...detail.reviews.map((review) => review.id));
+    ids.push(...detail.reviews.filter((r) => r.state !== 'pending').map((review) => review.id));
     for (const thread of detail.threads) {
       const last = thread.comments.findLast((comment) => !comment.pending);
       if (last) ids.push(last.id);
@@ -175,9 +175,10 @@ export function ownReviewEntries(
   for (const review of waits.comments ? detail.reviews : []) {
     if (
       review.retainedForDiscussion ||
+      review.state === 'pending' ||
       !own(review.author.login) ||
       review.submittedAt < from ||
-      isRead(marks, review.id, null)
+      isRead(marks, review.id, review.submittedAt)
     )
       continue;
     entries.push({
@@ -195,15 +196,16 @@ export function ownReviewEntries(
     if (thread.resolved || !first || !last || last.pending || !own(first.author.login)) continue;
     const byOwner = (comment: HostComment) =>
       own(comment.author.login) && !bySession(thread.id, comment);
+    const submittedAt = (comment: HostComment) => comment.publishedAt ?? comment.createdAt;
     if (
       !byOwner(last) ||
-      (last.publishedAt ?? last.createdAt) < from ||
-      isRead(marks, last.id, last.editedAt)
+      submittedAt(last) < from ||
+      isRead(marks, last.id, Math.max(submittedAt(last), last.editedAt ?? 0))
     )
       continue;
-    const since = thread.comments.slice(
-      thread.comments.findLastIndex((comment) => !byOwner(comment)) + 1,
-    );
+    const since = thread.comments
+      .slice(thread.comments.findLastIndex((comment) => !byOwner(comment)) + 1)
+      .filter((comment) => submittedAt(comment) >= from);
     entries.push({
       kind: 'thread',
       id: last.id,

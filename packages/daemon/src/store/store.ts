@@ -136,6 +136,8 @@ export interface PendingFix {
     attempt: number;
     at: number;
     answer?: string;
+    /** What the owner wrote in a review of their own pull request. */
+    own?: string;
     instructions?: { text: string; answers: boolean };
     quote: { author: string; text: string; at: number; hostId?: string };
   };

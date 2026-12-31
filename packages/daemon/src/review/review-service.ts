@@ -49,6 +49,7 @@ import {
   waitingEntries,
   withDiscussions,
   type DueEntry,
+  type ReadMarks,
   type WaitingOptions,
 } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
@@ -174,6 +175,7 @@ interface StoredFeedback extends Pick<WaitingOptions, 'waits' | 'waitingBots' | 
   discussions: ReturnType<Store['hostDiscussions']>;
   discussionWaits: ReturnType<Store['discussionWaits']>;
   questions: ReturnType<Store['hostQuestions']>;
+  ownReviewsFrom: number;
 }
 
 /**
@@ -482,7 +484,8 @@ export class ReviewService {
     }
     const viewer = this.viewers.get(host.id);
     const marks = new Map(this.store.hostItemMarks().get(member.key));
-    const feedback = waitingOptions(member.key, this.storedFeedback());
+    const stored = this.storedFeedback();
+    const feedback = waitingOptions(member.key, stored);
     const options = { ...feedback, sent: new Set(feedback.sent) };
     const waitingBefore =
       viewer && previous?.baselined && previous.detail
@@ -529,6 +532,12 @@ export class ReviewService {
           if (current && current.answer?.text !== old.answer?.text)
             this.store.removeHostSend(member.key, old.id);
         }
+      }
+      // An entry holds each comment since the last answer, and only the last one names it.
+      const latest = this.ownEntries(read.detail, viewer, stored);
+      for (const old of this.ownEntries(previous.detail, viewer, stored)) {
+        const current = latest.find((entry) => entry.id === old.id);
+        if (current && current.own?.text !== old.own?.text) edited(old.id);
       }
     }
     if (read.kind === 'pr' && read.detail.mergeable === 'clean') {
@@ -1078,6 +1087,7 @@ export class ReviewService {
       waits,
       waitingBots,
       botReviewsFrom: Number(this.store.value('botReviewsFrom')),
+      ownReviewsFrom: Number(this.store.value('ownReviewsFrom')),
     };
   }
 
@@ -1146,6 +1156,31 @@ export class ReviewService {
     );
   }
 
+  /** Whether `entry`, from a review of the owner, still has the same text on the item `key`. */
+  currentOwnReview(key: string, entry: DueEntry): boolean {
+    const detail = this.store.hostItems().get(key)?.detail;
+    if (!detail || !entry.author) return false;
+    return this.ownEntries(detail, entry.author.login, this.storedFeedback()).some(
+      (latest) => latest.id === entry.id && latest.own?.text === entry.own?.text,
+    );
+  }
+
+  /** `ownReviewEntries` with the settings and the replies of the sessions here. */
+  private ownEntries(
+    detail: PullRequestDetail | IssueDetail,
+    viewer: string,
+    { waits, ownReviewsFrom }: StoredFeedback,
+    marks: ReadMarks = new Map(),
+  ): DueEntry[] {
+    const agents = Object.keys(this.config().agents);
+    return ownReviewEntries(detail, viewer, marks, {
+      waits,
+      from: ownReviewsFrom,
+      bySession: (threadId, comment) =>
+        this.postedHere(threadId, comment) || hasReplyLabel(comment.body, agents),
+    });
+  }
+
   canRetryFeedback(sessionId: string, requests: PendingComment[]) {
     const session = this.store.getSession(sessionId);
     const settings = this.config().reviews;
@@ -1185,6 +1220,7 @@ export class ReviewService {
                   ('quote' in auto &&
                     entrySnapshot(detail, target.ref)?.body === auto.quote.text)) &&
                 entry.answer?.text === auto.answer &&
+                entry.own?.text === ('own' in auto ? auto.own : undefined) &&
                 (entry.answer?.askedAt ?? null) === target.askedAt &&
                 (entry.answer?.sessionId ?? member.ownerSessionId) === sessionId &&
                 (!!entry.answer || this.canAutoFixEntry(target.key, target.ref)),
@@ -1287,8 +1323,6 @@ export class ReviewService {
       this.hosts.parseItemUrl(url),
     );
     const questions = this.store.answerableQuestions();
-    const ownReviewsFrom = Number(this.store.value('ownReviewsFrom'));
-    const agents = Object.keys(this.config().agents);
     const found: Array<{
       member: ItemMember;
       entries: DueEntry[];
@@ -1309,12 +1343,7 @@ export class ReviewService {
       );
       const entries: DueEntry[] = [...waiting, ...answers];
       const known = new Set(entries.map((entry) => entry.id));
-      const own = ownReviewEntries(row.detail, viewer, marks, {
-        waits: stored.waits,
-        from: ownReviewsFrom,
-        bySession: (threadId, comment) =>
-          this.postedHere(threadId, comment) || hasReplyLabel(comment.body, agents),
-      });
+      const own = this.ownEntries(row.detail, viewer, stored, marks);
       entries.push(...own.filter((entry) => !known.has(entry.id)));
       if (entries.length > 0) found.push({ member, entries, detail: row.detail });
     }

@@ -1402,6 +1402,23 @@ describe('AutoFix', () => {
       expect(typed()).toContain('Rename this.');
     });
 
+    it('sends the text of a draft review only after the owner submits it', async () => {
+      const { reviews, autoFix, settings, addReviews, typed } = await setup({
+        author: 'owner',
+        read: false,
+      });
+      const submitted = ownReview('R_own', 'One remark.');
+      const draft: HostReview = { ...submitted, state: 'pending', submittedAt: Date.now() };
+      settings.reviews.autoFix = true;
+      await addReviews({ reviews: [draft] });
+      await autoFix.run();
+      await addReviews({ reviews: [draft] });
+      expect(reviews.autoFixDue().size).toBe(0);
+      await addReviews({ reviews: [submitted] });
+      await autoFix.run();
+      expect(typed()).toContain('One remark.');
+    });
+
     it('does not send back the answer of the session, and sends what the owner replies to it', async () => {
       const { submit, typed, threads, reviews, store, terminals, code } = await reviewed();
       const first = own('C_1', 'Rename this.');
@@ -1473,6 +1490,68 @@ describe('AutoFix', () => {
       });
       expect(typed()).toBe('');
     });
+
+    it('leaves out a comment from before the update in a thread that the owner wrote in again', async () => {
+      const { submit, store, typed } = await reviewed();
+      store.setValue('ownReviewsFrom', String(Date.now()));
+      const old = { ...own('C_1', 'Rename this.'), createdAt: Date.now() - 60_000 };
+      await submit({ threads: [ownThread('T_own', 'R_own', [old, own('C_2', 'Add a test.')])] });
+      expect(typed()).toContain('Add a test.');
+      expect(typed()).not.toContain('Rename this.');
+    });
+
+    it('sends the thread again after the owner edits an earlier comment of it', async () => {
+      const { submit, typed, terminals } = await reviewed();
+      const [first, last] = [own('C_1', 'Rename this.'), own('C_2', 'Add a test.')];
+      await submit({ threads: [ownThread('T_own', 'R_own', [first, last])] });
+      await vi.waitFor(() => expect(typed()).toMatch(/\r$/));
+      terminals.written.length = 0;
+      const edited = { ...first, body: 'Keep the name.', editedAt: first.createdAt + 100 };
+      await submit({ threads: [ownThread('T_own', 'R_own', [edited, last])] });
+      await vi.waitFor(() => expect(typed()).toContain('Keep the name.'));
+    });
+
+    it.each(['queued', 'uncertain'])(
+      'does not deliver a thread with an earlier comment that the owner edited while it was %s',
+      async (stage) => {
+        const { submit, sessions, store, reviews } = await reviewed();
+        const [first, last] = [own('C_1', 'Rename this.'), own('C_2', 'Add a test.')];
+        const opened = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const send = vi.fn(async () => {
+          throw new Error('lost acknowledgment');
+        });
+        sessions.setInbox('A', {
+          open: async () => {
+            opened.resolve();
+            await resume.promise;
+            return { send, close: vi.fn() };
+          },
+        });
+        const sending = submit({ threads: [ownThread('T_own', 'R_own', [first, last])] });
+        await opened.promise;
+        const id = store.findHostThread('A', 'T_own')!;
+        if (stage === 'uncertain') {
+          resume.resolve();
+          await sending;
+          expect(reviews.canRetryFeedback('A', [store.pendingComment(id)!])).toBe(true);
+        }
+        const old = store.pendingComment(id);
+        const edited = { ...first, body: 'Keep the name.', editedAt: first.createdAt + 100 };
+        const again = submit({ threads: [ownThread('T_own', 'R_own', [edited, last])] });
+        if (stage === 'queued') {
+          await vi.waitFor(() =>
+            expect(reviews.autoFixDue().get('A')![0]!.entries[0]!.own!.text).toContain('Keep'),
+          );
+          resume.resolve();
+          await Promise.all([sending, again]);
+          expect(JSON.stringify(send.mock.calls)).not.toContain('Rename this.');
+        } else {
+          await again;
+          expect(reviews.canRetryFeedback('A', [old!])).toBe(false);
+        }
+      },
+    );
 
     it('sends the answer to a question of the session as that answer only', async () => {
       const { submit, typed, threads, store, terminals } = await reviewed();

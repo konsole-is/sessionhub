@@ -39,7 +39,14 @@ type ReviewBlock = {
   staged?: StagedComment;
   block: string;
   target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
-  comment?: { text: string; at: number; review: boolean; threadId?: string | null };
+  comment?: {
+    text: string;
+    at: number;
+    review: boolean;
+    threadId?: string | null;
+    /** Set for a review of the owner: whether its whole text is still the same. */
+    current?: () => boolean;
+  };
   pending?: (attempt: number) => PendingComment;
 };
 
@@ -611,6 +618,9 @@ export class ThreadService {
                     at: entry.at,
                     review: entry.kind === 'review',
                     threadId: entry.threadId,
+                    ...(entry.own && {
+                      current: () => this.reviews.currentOwnReview(item.key, entry),
+                    }),
                   }
                 : undefined,
             block: answer
@@ -639,6 +649,7 @@ export class ThreadService {
                 at: entry.at,
                 quote,
                 ...(answer && { answer: answer.text }),
+                ...(entry.own && { own: entry.own.text }),
               },
             }),
           });
@@ -711,6 +722,7 @@ export class ThreadService {
               (detail.state === 'open' || detail.state === 'draft')
             );
           if (!comment) return true;
+          if (comment.current && !comment.current()) return false;
           if (comment.review) {
             const review =
               detail && 'reviews' in detail
