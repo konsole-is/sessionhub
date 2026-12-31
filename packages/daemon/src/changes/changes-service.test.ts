@@ -169,7 +169,7 @@ describe('ChangesService.unexplainedWork', () => {
 });
 
 describe('ChangesService.pullRequestFiles', () => {
-  it('gives the files of each pull request, with every name that one of them gave a file', async () => {
+  it('leaves out a version that a later pull request replaced, and keeps the names', async () => {
     const { dir, git } = repo();
     const { changes, store } = service(dir);
     const current = new Map<string, PullRequestHead>();
@@ -188,23 +188,28 @@ describe('ChangesService.pullRequestFiles', () => {
       writeFileSync(join(dir, file), 'A line that stays the same.\n'.repeat(10) + last);
     const first = land(() => {
       write('design.md', 'one');
+      write('kept.md', 'one');
       write('gone.md', 'one');
     });
-    const second = land(() => {
+    land(() => {
       git('mv', 'design.md', 'architecture.md');
       git('rm', '-q', 'gone.md');
     });
     const third = land(() => write('architecture.md', 'three'));
+    // Git cannot tell if this one, from before the others, is older or newer than they are.
+    git('checkout', '-q', '--detach', 'main~3');
+    const apart = land(() => write('architecture.md', 'apart'));
+    git('checkout', '-q', 'main');
     writeFileSync(join(dir, 'base.txt'), 'another session\n');
     git('commit', '-qam', 'other');
 
     const names = ['architecture.md', 'design.md'];
     const files = await changes.pullRequestFiles('s', dir, current);
     expect(files.map((file) => ({ ...file, names: file.names.toSorted() }))).toEqual([
-      { commit: first, path: 'design.md', names },
       { commit: first, path: 'gone.md', names: ['gone.md'] },
-      { commit: second, path: 'architecture.md', names },
+      { commit: first, path: 'kept.md', names: ['kept.md'] },
       { commit: third, path: 'architecture.md', names },
+      { commit: apart, path: 'architecture.md', names },
     ]);
     expect(await changes.pullRequestFiles('other', dir, current)).toEqual([]);
   });

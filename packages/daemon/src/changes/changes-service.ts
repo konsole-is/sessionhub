@@ -572,7 +572,8 @@ export class ChangesService {
 
   /**
    * The files that each pull request of the session changed, as that pull request left them,
-   * without deleted files and symlinks. A file that several of them changed comes once for each.
+   * without deleted files and symlinks. A version that a later one of them replaced is left out,
+   * but only when git shows which one is later. So one file can come more than once.
    * It also fetches the commits of a pull request from origin when the repository at `root` does
    * not have them. A pull request whose head and merge are both missing gives no file.
    */
@@ -617,7 +618,7 @@ export class ChangesService {
       }
       return null;
     };
-    const files: { commit: string; path: string }[] = [];
+    const files: { commit: string; path: string; oldPath: string }[] = [];
     const names = new Map<string, Set<string>>();
     for (const pr of pullRequests) {
       const head = await local(pr.head);
@@ -634,10 +635,20 @@ export class ChangesService {
         const group = new Set([path, oldPath ?? path].flatMap((n) => [n, ...(names.get(n) ?? [])]));
         for (const name of group) names.set(name, group);
         // The mode of a regular file after the change.
-        if (/^:\d{6} 100/.test(raw)) files.push({ commit, path });
+        if (/^:\d{6} 100/.test(raw)) files.push({ commit, path, oldPath: oldPath ?? path });
       }
     }
-    return files.map((file) => ({ ...file, names: [...names.get(file.path)!] }));
+    const newest: PullRequestFile[] = [];
+    for (const { commit, path } of files) {
+      const others = files.filter(
+        (file) => file.commit !== commit && (file.path === path || file.oldPath === path),
+      );
+      let replaced = false;
+      for (const other of others)
+        replaced ||= (await mergeBase(root, commit, other.commit)) === commit;
+      if (!replaced) newest.push({ commit, path, names: [...names.get(path)!] });
+    }
+    return newest;
   }
 
   private async comparison(
