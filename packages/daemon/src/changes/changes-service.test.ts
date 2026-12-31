@@ -15,6 +15,7 @@ import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { leadsToOtherShare, realPathOrNull } from '../fs/folders.ts';
 import { withGitSignal } from '../git/git.ts';
+import type { PullRequestHead } from '../hosts/code-host.ts';
 import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
@@ -164,6 +165,53 @@ describe('ChangesService.unexplainedWork', () => {
       { title: 'Retries', summary: 'x', files: [{ path: 'retry.ts' }, { path: 'backoff.ts' }] },
     ]);
     expect((await changes.unexplainedWork(session())).size).toBe(0);
+  });
+});
+
+describe('ChangesService.pullRequestFiles', () => {
+  it('leaves out a version that a later pull request replaced, and keeps the names', async () => {
+    const { dir, git } = repo();
+    const { changes, store } = service(dir);
+    const current = new Map<string, PullRequestHead>();
+    /** Lands a pull request as one commit. */
+    const land = (work: () => void) => {
+      work();
+      git('add', '.');
+      git('commit', '-qm', 'work');
+      const commit = git('rev-parse', 'HEAD');
+      const url = `https://github.com/acme/widgets/pull/${current.size + 1}`;
+      current.set(url, { state: 'merged', headRefOid: commit, mergeCommitOid: commit });
+      store.addArtifact('s', { kind: 'pr', title: 'PR', url });
+      return commit;
+    };
+    const write = (file: string, last: string) =>
+      writeFileSync(join(dir, file), 'A line that stays the same.\n'.repeat(10) + last);
+    const first = land(() => {
+      write('design.md', 'one');
+      write('kept.md', 'one');
+      write('gone.md', 'one');
+    });
+    land(() => {
+      git('mv', 'design.md', 'architecture.md');
+      git('rm', '-q', 'gone.md');
+    });
+    const third = land(() => write('architecture.md', 'three'));
+    // Git cannot tell if this one, from before the others, is older or newer than they are.
+    git('checkout', '-q', '--detach', 'main~3');
+    const apart = land(() => write('architecture.md', 'apart'));
+    git('checkout', '-q', 'main');
+    writeFileSync(join(dir, 'base.txt'), 'another session\n');
+    git('commit', '-qam', 'other');
+
+    const names = ['architecture.md', 'design.md'];
+    const files = await changes.pullRequestFiles('s', dir, current);
+    expect(files.map((file) => ({ ...file, names: file.names.toSorted() }))).toEqual([
+      { commit: first, path: 'gone.md', names: ['gone.md'] },
+      { commit: first, path: 'kept.md', names: ['kept.md'] },
+      { commit: third, path: 'architecture.md', names },
+      { commit: apart, path: 'architecture.md', names },
+    ]);
+    expect(await changes.pullRequestFiles('other', dir, current)).toEqual([]);
   });
 });
 

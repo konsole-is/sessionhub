@@ -1401,12 +1401,15 @@ describe('ReviewService.pullRequestStates', () => {
           new Map([
             [
               'github:acme/widgets#5',
-              { state: 'merged', headRefOid: 'c3', mergeCommitOid: 'landed' },
+              { state: 'merged', headRefOid: 'c3', baseRefOid: 'b2', mergeCommitOid: 'landed' },
             ],
           ]),
         );
       await reviews.pullRequestStates('s');
-      expect(store.trackedPullRequests()[0]!.pr?.mergeCommitOid).toBe('landed');
+      expect(store.trackedPullRequests()[0]!.pr).toMatchObject({
+        mergeCommitOid: 'landed',
+        baseRefOid: 'b2',
+      });
       host.fail = new Error('offline');
       expect(await reviews.pullRequestStates('s')).toEqual(new Map());
       expect(read).toHaveBeenCalledTimes(1);

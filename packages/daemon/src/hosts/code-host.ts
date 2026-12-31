@@ -8,7 +8,7 @@ import type {
 
 export type PullRequestState = PullRequestStatus['state'];
 export type PullRequestHead = Pick<PullRequestStatus, 'state' | 'headRefOid' | 'mergeCommitOid'> &
-  Partial<Pick<PullRequestStatus, 'headRefName' | 'baseRefName'>>;
+  Partial<Pick<PullRequestStatus, 'headRefName' | 'baseRefName' | 'baseRefOid'>>;
 
 /** A repository on a code host. `slug` is "owner/repo" in lower case. */
 export interface RepoRef {

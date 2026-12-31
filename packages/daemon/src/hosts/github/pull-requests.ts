@@ -529,6 +529,7 @@ export function toSnapshot(
       baseRefName: node.baseRefName,
       headRefName: node.headRefName,
       headRefOid: node.headRefOid ?? null,
+      baseRefOid: node.baseRefOid ?? null,
       mergeCommitOid: state === 'merged' ? (node.mergeCommit?.oid ?? null) : undefined,
     },
     detail: {

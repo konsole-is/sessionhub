@@ -27,15 +27,19 @@ import { mergeHostCopies, type AgentRunning } from './thread-copies.ts';
 import { worktreeMaker } from '../worktrees/git-worktrees.ts';
 import { parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
+  configuredOrigin,
   currentBranch,
   headCommit,
   mergeBase,
   diffCommitsText,
   diffAttributes,
   diffText,
+  fetchCommits,
+  filesBetween,
   filesOnRef,
   generatedByAttributes,
   filesAt,
+  hasCommit,
   remoteUrl,
   repoRoot,
   resolveBase,
@@ -43,7 +47,7 @@ import {
   type Base,
 } from '../git/git.ts';
 import { slugOf, type PullRequestHead } from '../hosts/code-host.ts';
-import { matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
+import { matchFetchUrl, matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
 import { limiter } from '../launcher/launcher.ts';
 import type {
   CoverageRecord,
@@ -74,7 +78,19 @@ const MAX_LOCATE_PATHS = 64;
  */
 const FOLDER_CONCURRENCY = 4;
 
-interface RootRef {
+/** How long a fetch of the commits of pull requests can take. */
+const COMMITS_FETCH_MS = 15_000;
+
+/** A file that a pull request changed. */
+export interface PullRequestFile {
+  /** The commit that holds the file as the pull request left it. */
+  commit: string;
+  path: string;
+  /** Each path that a pull request of the session gave the file, `path` included. */
+  names: string[];
+}
+
+export interface RootRef {
   root: string;
   isGit: boolean;
   sessionId: string;
@@ -552,6 +568,94 @@ export class ChangesService {
     if (!base.commit && !baseline) return 'no-head';
     if (!base.ref && !baseline) return 'unknown-base';
     return files.some((file) => !landed.has(file.path)) ? 'outstanding' : 'clear';
+  }
+
+  /**
+   * The files that each pull request of the session changed, as that pull request left them,
+   * without deleted files and symlinks. A version that a later one of them replaced is left out,
+   * but only when git shows which one is later. So one file can come more than once.
+   * It also fetches the commits of a pull request from origin when the repository at `root` does
+   * not have them. A pull request whose head and merge are both missing gives no file.
+   */
+  async pullRequestFiles(
+    sessionId: string,
+    root: string,
+    current: ReadonlyMap<string, PullRequestHead>,
+  ): Promise<PullRequestFile[]> {
+    const pullRequests = this.store
+      .trackedPullRequests()
+      .filter((tracked) => tracked.sessionId === sessionId)
+      .map(({ url, pr }) => ({
+        url,
+        head: current.get(url)?.headRefOid ?? pr?.headRefOid,
+        merge: current.get(url)?.mergeCommitOid ?? pr?.mergeCommitOid,
+        baseTip: current.get(url)?.baseRefOid ?? pr?.baseRefOid,
+        baseName: current.get(url)?.baseRefName ?? pr?.baseRefName,
+      }));
+    if (pullRequests.length === 0) return [];
+    const origin = await configuredOrigin(root);
+    const repo = origin ? matchFetchUrl(origin) : null;
+    const needed = pullRequests.flatMap(({ url, head, baseTip }) => {
+      const ref = parsePullRequestUrl(url);
+      return repo && ref?.host === repo.host && slugOf(ref) === repo.slug
+        ? [[head, baseTip].filter((commit) => commit != null)]
+        : [];
+    });
+    const deadline = Date.now() + COMMITS_FETCH_MS;
+    const fetch = (commits: string[]) =>
+      fetchCommits(root, commits, deadline - Date.now()).catch(() => false);
+    // One commit that origin does not have fails the whole fetch.
+    if (!(await fetch(needed.flat())))
+      for (const commits of needed) if (Date.now() < deadline) await fetch(commits);
+    const local = async (commit: string | null | undefined) =>
+      commit && (await hasCommit(root, commit)) ? commit : null;
+    /** The commit where the pull request started. */
+    const startOf = async (head: string, bases: (string | null)[]) => {
+      for (const base of bases) {
+        const start = base && (await mergeBase(root, head, base));
+        // A base that holds the head does not show where the pull request started.
+        if (start && start !== head) return start;
+      }
+      return null;
+    };
+    const files: { commit: string; path: string; oldPath: string }[] = [];
+    const names = new Map<string, Set<string>>();
+    for (const pr of pullRequests) {
+      const head = await local(pr.head);
+      const merge = await local(pr.merge);
+      const commit = merge ?? head;
+      if (!commit) continue;
+      // The first parent of a rebase merge can be a commit of the same pull request, so it only
+      // stands in for a base tip that is not here.
+      const parent = merge && `${merge}^1`;
+      const branch = pr.baseName ? `refs/remotes/origin/${pr.baseName}` : null;
+      const from = head ? await startOf(head, [await local(pr.baseTip), parent, branch]) : parent;
+      for (const change of from ? await filesBetween(root, from, head ?? commit) : []) {
+        const { path, oldPath, raw } = change;
+        const group = new Set([path, oldPath ?? path].flatMap((n) => [n, ...(names.get(n) ?? [])]));
+        for (const name of group) names.set(name, group);
+        // The mode of a regular file after the change.
+        if (/^:\d{6} 100/.test(raw)) files.push({ commit, path, oldPath: oldPath ?? path });
+      }
+    }
+    const ancestry = new Map<string, Promise<boolean>>();
+    const contains = (later: string, earlier: string) => {
+      const pair = `${later} ${earlier}`;
+      const known =
+        ancestry.get(pair) ?? mergeBase(root, earlier, later).then((base) => base === earlier);
+      ancestry.set(pair, known);
+      return known;
+    };
+    const newest: PullRequestFile[] = [];
+    for (const { commit, path } of files) {
+      const others = files.filter(
+        (file) => file.commit !== commit && (file.path === path || file.oldPath === path),
+      );
+      let replaced = false;
+      for (const other of others) replaced ||= await contains(other.commit, commit);
+      if (!replaced) newest.push({ commit, path, names: [...names.get(path)!] });
+    }
+    return newest;
   }
 
   private async comparison(

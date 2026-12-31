@@ -307,6 +307,7 @@ export class ReviewService {
       this.store.setPullRequest(artifact.id, artifact.title, {
         ...pr,
         headRefOid: fresh.headRefOid,
+        baseRefOid: fresh.baseRefOid ?? pr.baseRefOid,
         mergeCommitOid: fresh.mergeCommitOid,
         headRefName: fresh.headRefName ?? pr.headRefName,
         baseRefName: fresh.baseRefName ?? pr.baseRefName,

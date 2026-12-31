@@ -205,9 +205,9 @@ export function App({
   const [reviewTarget, setReviewTarget] = useState<(ReviewTarget & { sessionId: string }) | null>(
     null,
   );
-  // What the project page opens for a clicked notification.
+  // What the project page opens for a clicked notification or a link in a Done report.
   const [projectTarget, setProjectTarget] = useState<
-    (ProjectTarget & { projectId: string; noticeId: string }) | null
+    (ProjectTarget & { projectId: string; noticeId?: string }) | null
   >(null);
   const notices = useNotices();
   const alertedProjects = useMemo(
@@ -338,10 +338,11 @@ export function App({
     if (!start.review) setTab(null);
     select(starts.begin(start));
   };
-  const openProject = (id: string) => {
+  const openProject = (id: string, item?: ProjectAlertItem) => {
     if (view !== 'project' || projectId !== id) remember();
     setProjectId(id);
     setView('project');
+    if (item) setProjectTarget({ projectId: id, item });
   };
   useEffect(() => {
     if (selection && !isStartKey(selection)) localStorage.setItem(LAST_SESSION, selection);

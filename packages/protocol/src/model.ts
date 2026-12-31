@@ -91,10 +91,25 @@ export interface LeftOutItem {
   refersTo?: string[];
 }
 
+/** What a session said about one part of its project when its work was done. */
+export interface ProjectReviewAnswer {
+  item: string;
+  answer: 'unchanged' | 'updated';
+  note: string;
+  /** The decision that records the update. */
+  decisionId?: string;
+}
+
 /** The report of a session whose agent said with end_turn that the work is done. */
 export interface DoneReport {
   delivered: DoneItem[];
   leftOut: LeftOutItem[];
+  /** Only from a session that held steps of a project with a published design. */
+  projectReview?: {
+    /** The project of the answers. The session can be in another one now. */
+    projectId: string;
+    answers: ProjectReviewAnswer[];
+  };
   summary: string;
   /** When the agent said it, as milliseconds since the epoch. */
   at: number;
@@ -433,6 +448,8 @@ export interface PullRequestStatus {
   headRefName: string | null;
   /** The last commit of that branch. Missing in data from before 0.3. */
   headRefOid?: string | null | undefined;
+  /** The commit at the tip of the base branch. Missing from older snapshots. */
+  baseRefOid?: string | null | undefined;
   /** The commit that landed the pull request on its base. Missing from older snapshots. */
   mergeCommitOid?: string | null | undefined;
 }

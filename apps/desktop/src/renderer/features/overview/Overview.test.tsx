@@ -4,12 +4,22 @@ import type { SideChoice } from '../terminal/side.ts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { REVIEW_QUESTION_NOTICE, type Overview as OverviewData } from '@sessionhub/protocol';
+import {
+  REVIEW_QUESTION_NOTICE,
+  emptyProjectDesign,
+  type Overview as OverviewData,
+} from '@sessionhub/protocol';
 import { issueItem, prItem, waitingComment } from '../../test/git.ts';
 import { keys } from '../../api/queries.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
-import { pendingChange, projectView, session, touch } from '../../test/fixtures.ts';
+import {
+  pendingChange,
+  projectDecision,
+  projectView,
+  session,
+  touch,
+} from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { artifact, backupBriefing } from '../../stories/fixtures.ts';
 import { Overview } from './Overview.tsx';
@@ -470,6 +480,67 @@ describe('Overview', () => {
     expect(card).toHaveTextContent('Docs');
     expect(card).toHaveTextContent('Moved to issue #180');
     expect(card).toHaveTextContent('Restores retry now.');
+  });
+
+  it('shows what changed for the project, and links only a decision that still waits', async () => {
+    const waits = projectDecision({ id: '002', status: 'pending' });
+    installBridge({
+      // The session moved to p2 after its report. Both projects hold a decision 002.
+      'projects.get': () =>
+        projectView({
+          design: {
+            ...emptyProjectDesign(),
+            decisions: [projectDecision({ id: '001', status: 'accepted' }), waits],
+          },
+        }),
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'idle',
+            projectId: 'p2',
+            done: {
+              delivered: [],
+              leftOut: [],
+              projectReview: {
+                projectId: 'p1',
+                answers: [
+                  {
+                    item: 'Section "Format"',
+                    answer: 'updated',
+                    note: 'JSON now',
+                    decisionId: '002',
+                  },
+                  {
+                    item: 'Section "Limits"',
+                    answer: 'updated',
+                    note: 'No limit',
+                    decisionId: '001',
+                  },
+                  { item: 'Step "Guide"', answer: 'unchanged', note: 'Same command' },
+                ],
+              },
+              summary: 'Done.',
+              at: 1,
+              clearedAt: null,
+            },
+          }),
+        }),
+    });
+    const onOpenProject = vi.fn();
+    renderWithQueries(
+      <Overview sessionId="s1" onShowSession={vi.fn()} onOpenProject={onOpenProject} />,
+    );
+    const card = await screen.findByRole('region', { name: 'Done' });
+    const link = await within(card).findByRole('button', { name: 'Decision 002 waits for you' });
+    expect(card).toHaveTextContent('Section "Format"Updated · JSON now');
+    expect(card).toHaveTextContent('Step "Guide"Unchanged · Same command');
+    expect(within(card).getAllByRole('button')).toEqual([link]);
+    await userEvent.click(link);
+    expect(onOpenProject).toHaveBeenCalledWith('p1', {
+      kind: 'decision',
+      decisionId: '002',
+      revision: waits.revision,
+    });
   });
 
   it('shows no Done card while the session works on a new turn', async () => {
