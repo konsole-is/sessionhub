@@ -129,6 +129,30 @@ describe('change notes', () => {
     expect(projects.peekNote('b')).toBe(PROJECT_CHANGED_NOTE);
   });
 
+  it.each(['before typing', 'before submit', 'during review'])(
+    'defers typing when autopilot is enabled %s and sends the note on pause',
+    async (when) => {
+      const set = (enabled: boolean) =>
+        projects.setAutopilot({ projectId, enabled, limit: 1, prompt: null });
+      store.updateSession(
+        'b',
+        when === 'during review'
+          ? { state: 'needs_you', attention: 'Review', attentionKind: 'review' }
+          : { state: 'idle' },
+      );
+      changeByA();
+      if (when === 'before submit') beforeSubmit = () => set(true);
+      else set(true);
+      await notes.run();
+      expect(typed).toEqual([]);
+      expect(projects.peekNote('b')).toBe(PROJECT_CHANGED_NOTE);
+      beforeSubmit = undefined;
+      set(false);
+      await notes.run();
+      expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
+    },
+  );
+
   it.each([true, false])(
     'defers a project note during CI only with autopilot enabled (%s)',
     async (enabled) => {
@@ -194,27 +218,25 @@ describe('change notes', () => {
   });
 
   describe('noteDelivery', () => {
-    const session = (patch: Partial<SessionRecord>) =>
-      sessionRecord({ id: 's', hooksSeen: true, ...patch });
+    const delivery = (patch: Partial<SessionRecord>) =>
+      noteDelivery(sessionRecord({ id: 's', hooksSeen: true, ...patch }), store);
 
     it('sends to an idle or waiting session, and while a review shows', () => {
-      expect(noteDelivery(session({ state: 'idle' }))).toBe('send');
-      expect(noteDelivery(session({ state: 'waiting' }))).toBe('send');
-      expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'review' }))).toBe('send');
+      expect(delivery({ state: 'idle' })).toBe('send');
+      expect(delivery({ state: 'waiting' })).toBe('send');
+      expect(delivery({ state: 'needs_you', attentionKind: 'review' })).toBe('send');
     });
 
     it('keeps the note while a turn runs, or a question or a permission prompt waits', () => {
-      expect(noteDelivery(session({ state: 'working' }))).toBe('keep');
-      expect(noteDelivery(session({ state: 'starting' }))).toBe('keep');
-      expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'question' }))).toBe('keep');
-      expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'permission' }))).toBe(
-        'keep',
-      );
+      expect(delivery({ state: 'working' })).toBe('keep');
+      expect(delivery({ state: 'starting' })).toBe('keep');
+      expect(delivery({ state: 'needs_you', attentionKind: 'question' })).toBe('keep');
+      expect(delivery({ state: 'needs_you', attentionKind: 'permission' })).toBe('keep');
     });
 
     it('drops the note for an ended or archived session', () => {
-      expect(noteDelivery(session({ state: 'ended' }))).toBe('drop');
-      expect(noteDelivery(session({ state: 'archived' }))).toBe('drop');
+      expect(delivery({ state: 'ended' })).toBe('drop');
+      expect(delivery({ state: 'archived' })).toBe('drop');
     });
   });
 
@@ -335,7 +357,7 @@ describe('change notes', () => {
       },
     );
 
-    it.each(['retry', 'read', 'confirmed'])(
+    it.each(['retry', 'read', 'confirmed', 'autopilot'])(
       'rechecks a project update after restart (%s)',
       async (action) => {
         const { queue, status, send, open } = geminiQueue('original');
@@ -372,11 +394,19 @@ describe('change notes', () => {
         await reopened.settle();
         if (action !== 'confirmed') {
           expect(reopened.pending('b')?.state).toBe('uncertain');
+          if (action === 'autopilot') {
+            projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+            reopened.retry('b', reopened.pending('b')!.id);
+            await reopened.settle();
+            expect(send).toHaveBeenCalledOnce();
+            expect(projects.updates.unread('b')).toContain(update.changeId);
+            projects.setAutopilot({ projectId, enabled: false, limit: 1, prompt: null });
+          }
           reopened.retry('b', reopened.pending('b')!.id);
           await reopened.settle();
         }
         expect(reopened.pending('b')).toBeUndefined();
-        expect(send).toHaveBeenCalledTimes(action === 'retry' ? 2 : 1);
+        expect(send).toHaveBeenCalledTimes(action === 'retry' || action === 'autopilot' ? 2 : 1);
         expect(projects.updates.next('b')).toBeUndefined();
       },
     );

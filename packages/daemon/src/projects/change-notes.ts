@@ -11,9 +11,16 @@ const NOTE_PURPOSE = 'a note that the project changed';
  * follows the rule for CI results, but it also waits while a question to the owner
  * waits: the note is no reason to take the question off the screen of the owner.
  */
-export function noteDelivery(session: SessionRecord, queueOpen = false): 'send' | 'keep' | 'drop' {
+export function noteDelivery(
+  session: SessionRecord,
+  store: Store,
+  queueOpen = false,
+): 'send' | 'keep' | 'drop' {
   if (session.state === 'needs_you' && session.attentionKind === 'question') return 'keep';
-  return ciDelivery(session, 'idle', queueOpen);
+  const delivery = ciDelivery(session, 'idle', queueOpen);
+  if (delivery === 'send' && session.projectId && store.projectAutopilot(session.projectId).enabled)
+    return 'keep';
+  return delivery;
 }
 
 export interface ChangeNotesOptions {
@@ -184,12 +191,8 @@ export class ChangeNotes {
       !(session.state === 'idle' && this.options.sessions.hasPendingPrompt(sessionId)) &&
       !this.held.has(sessionId) &&
       !this.options.waitsForDependencies?.(sessionId) &&
-      !(
-        session.state === 'waiting' &&
-        session.projectId &&
-        this.options.store.projectAutopilot(session.projectId).enabled
-      ) &&
-      noteDelivery(session, this.options.sessions.queueOpen(sessionId)) === 'send'
+      noteDelivery(session, this.options.store, this.options.sessions.queueOpen(sessionId)) ===
+        'send'
     );
   }
 

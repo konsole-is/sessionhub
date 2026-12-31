@@ -680,7 +680,7 @@ export class GeminiQueue {
               sessionId,
               feedback.map((entry) => entry.pending),
             );
-          if (eligible === 'wait' || (note && noteDelivery(session, true) === 'keep')) {
+          if (eligible === 'wait' || (note && noteDelivery(session, this.store, true) === 'keep')) {
             message.deferred = true;
             this.write(sessionId, queue);
             retry = undefined;
