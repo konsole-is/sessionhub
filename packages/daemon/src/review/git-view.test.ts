@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Config, type Notifications } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { HostUnavailableError, RateLimitError } from '../hosts/code-host.ts';
@@ -98,6 +98,20 @@ describe('ReviewService items', () => {
   });
 
   describe('for a session archived while in a project', () => {
+    afterEach(() => vi.useRealTimers());
+
+    const comment = {
+      id: 'IC_old',
+      author: { login: 'erin', bot: false },
+      body: 'Any news?',
+      createdAt: 5,
+      editedAt: null,
+    };
+    const commented = () => {
+      const read = issueRead();
+      return { ...read, detail: { ...read.detail, comments: [comment] } };
+    };
+
     const inProject = async (url: string, kind: 'pr' | 'issue') => {
       const world = setup();
       const { store, reviews } = world;
@@ -155,19 +169,65 @@ describe('ReviewService items', () => {
 
     it('lets nothing old wait when another session tracks the item later', async () => {
       const { store, host, reviews } = await inProject(ISSUE, 'issue');
-      const read = issueRead();
-      const comment = {
-        id: 'IC_old',
-        author: { login: 'erin', bot: false },
-        body: 'Any news?',
-        createdAt: 5,
-        editedAt: null,
-      };
-      host.answer = () => ({ ...read, detail: { ...read.detail, comments: [comment] } });
+      host.answer = commented;
       await reviews.poll(true);
       store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
       await reviews.poll(true);
       expect(reviews.gitView('other').items[0]!.waiting).toEqual([]);
+    });
+
+    it('lets nothing old wait when another session tracks the item before the next poll', async () => {
+      const { store, host, reviews } = await inProject(ISSUE, 'issue');
+      reviews.sessionArchived();
+      store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
+      host.answer = commented;
+      await reviews.poll(true);
+      expect(reviews.gitView('other').items[0]!.waiting).toEqual([]);
+    });
+
+    it('lets nothing old wait when a live pull request names the item since before the archive', async () => {
+      const { store, host, reviews } = await inProject(ISSUE, 'issue');
+      const pr = prRead();
+      const issues = [{ ...pr.detail.issues[0]!, url: ISSUE }];
+      const named = { ...pr, detail: { ...pr.detail, issues } };
+      host.answer = (ref) => (ref.number === 5 ? named : issueRead());
+      store.updateSession('child', { state: 'idle' });
+      store.addArtifact('parent', { kind: 'pr', title: '#5', url: PR });
+      await reviews.poll(true);
+      store.updateSession('child', { state: 'archived' });
+      host.answer = (ref) => (ref.number === 5 ? named : commented());
+      await reviews.poll(true);
+      store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
+      await reviews.poll(true);
+      expect(reviews.gitView('other').items[0]).toMatchObject({ url: ISSUE, waiting: [] });
+    });
+
+    it('tells its project of a read that a session outside the project caused', async () => {
+      const { store, reviews, changed } = await inProject(PR, 'pr');
+      store.addArtifact('other', { kind: 'pr', title: '#5', url: PR });
+      const tick = () => new Promise((resolve) => setImmediate(resolve));
+      await tick();
+      changed.length = 0;
+      await reviews.poll(true);
+      await tick();
+      expect(changed).toContainEqual({ topic: 'git', sessionId: 'child' });
+    });
+
+    it('reads a pull request whose checks run at the idle interval', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const { host, reviews } = await inProject(PR, 'pr');
+      const read = prRead();
+      const checks = [{ name: 'test', state: 'running' as const, url: null, logId: null }];
+      host.answer = () => ({ ...read, detail: { ...read.detail, checks } });
+      await reviews.poll(true);
+      const { liveIntervalMinutes, idleIntervalMinutes } = defaultConfig().hosts.github;
+      const before = host.reads.length;
+      vi.advanceTimersByTime(liveIntervalMinutes * 60_000);
+      await reviews.poll(false);
+      expect(host.reads).toHaveLength(before);
+      vi.advanceTimersByTime(idleIntervalMinutes * 60_000);
+      await reviews.poll(false);
+      expect(host.reads).toHaveLength(before + 1);
     });
   });
 

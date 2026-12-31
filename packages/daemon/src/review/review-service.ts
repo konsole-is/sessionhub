@@ -33,7 +33,7 @@ import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { checkKey, checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
-import { isDue, isFinal, itemMembers, type ItemMember } from './items.ts';
+import { isDue, isFinal, itemMembers, type Intervals, type ItemMember } from './items.ts';
 import {
   discussionEntry,
   entryIds,
@@ -326,6 +326,45 @@ export class ReviewService {
     );
   }
 
+  /**
+   * The items that the poll reads. `tracked` are those of `itemMembers`. `archived` are those
+   * that only archived sessions of a project have: they are linked items, which raise no alert,
+   * because nobody answers their feedback. Deletes what the store keeps of any other item, and
+   * the feedback state of each item that no session registered itself.
+   */
+  private currentItems(rows: ReadonlyMap<string, HostItemRecord>) {
+    const { members: tracked, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const history = this.archivedMembers(rows);
+    const registered = new Set(
+      [...tracked.values()].filter((member) => !member.linkedOnly).map((member) => member.key),
+    );
+    for (const key of rows.keys()) {
+      if (registered.has(key)) continue;
+      this.store.setValue(newsVersionKey(key), null);
+      this.store.setValue(approvalVersionsKey(key), null);
+    }
+    this.store.keepHostItems(registered, new Set([...keep, ...history.keep]));
+    const archived = [...history.members.values()]
+      .filter((member) => !tracked.has(member.key))
+      .map((member) => ({ ...member, linkedOnly: true, artifacts: [] }));
+    // A project still shows the item for its archived sessions, so they get each change too.
+    const viewers = ({ key, sessions }: ItemMember) => [
+      ...sessions.keys(),
+      ...(history.members.get(key)?.sessions.keys() ?? []),
+    ];
+    return { tracked, archived, viewers };
+  }
+
+  /**
+   * Forgets the feedback of the items that no session tracks any more. A session that tracks
+   * one later starts with nothing that waits. Call it after a session is archived.
+   */
+  sessionArchived(): void {
+    this.currentItems(this.store.hostItems());
+  }
+
   /** The sessions that work on a pull request or an issue of the host. */
   private sessionsOn(hostId: string): Set<string> {
     const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
@@ -347,21 +386,7 @@ export class ReviewService {
     try {
       const now = Date.now();
       const rows = this.store.hostItems();
-      const { members, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
-        this.hosts.parseItemUrl(url),
-      );
-      for (const key of rows.keys()) {
-        if (keep.has(key)) continue;
-        this.store.setValue(newsVersionKey(key), null);
-        this.store.setValue(approvalVersionsKey(key), null);
-      }
-      // The project page still shows the items of its archived sessions. Nobody answers their
-      // feedback, so they are read as linked items, which raise no alert.
-      const archived = this.archivedMembers(rows);
-      this.store.keepHostItems(keep, archived.keep);
-      const shownOnly = [...archived.members.values()]
-        .filter((member) => !members.has(member.key))
-        .map((member) => ({ ...member, linkedOnly: true, artifacts: [] }));
+      const { tracked, archived, viewers } = this.currentItems(rows);
       for (const id of this.uncertain.keys()) {
         if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
       }
@@ -371,13 +396,17 @@ export class ReviewService {
       };
       const live = (id: string) => {
         const session = this.store.getSession(id);
-        return session !== null && session.state !== 'ended' && session.state !== 'archived';
+        return session !== null && session.state !== 'ended';
       };
-      const due = [...members.values(), ...shownOnly].filter(
-        (member) =>
-          (!sessionId || member.sessions.has(sessionId)) &&
-          (force || isDue(member, rows.get(member.key), now, intervals, live)),
-      );
+      const idle = { ...intervals, liveMinutes: intervals.idleMinutes };
+      const dueAt = (times: Intervals) => (member: ItemMember) =>
+        (!sessionId || member.sessions.has(sessionId)) &&
+        (force || isDue(member, rows.get(member.key), now, times, live));
+      // Nobody waits for the checks of an archived session, so they do not speed up its reads.
+      const due = [
+        ...[...tracked.values()].filter(dueAt(intervals)),
+        ...archived.filter(dueAt(idle)),
+      ];
       for (const [hostId, hostMembers] of Map.groupBy(due, (member) => member.ref.host)) {
         const host = this.hosts.get(hostId);
         const until = this.reach.get(hostId)?.rateLimitedUntil;
@@ -401,10 +430,10 @@ export class ReviewService {
           }
           try {
             if (await this.keepRead(host, member, read, start, fetches))
-              for (const id of member.sessions.keys()) touched.add(id);
+              for (const id of viewers(member)) touched.add(id);
           } catch (error) {
             if (rows.get(member.key)?.error !== (error as Error).message)
-              for (const id of member.sessions.keys()) touched.add(id);
+              for (const id of viewers(member)) touched.add(id);
             process.stderr.write(
               `${host.displayName} update of ${member.url} failed: ${(error as Error).message}\n`,
             );
@@ -424,9 +453,8 @@ export class ReviewService {
         }
         // A change of how the host is reached shows in the Git tab of each of its sessions.
         if (JSON.stringify({ ...this.reach.get(hostId), readAt: null }) !== before)
-          for (const member of members.values())
-            if (member.ref.host === hostId)
-              for (const id of member.sessions.keys()) touched.add(id);
+          for (const member of [...tracked.values(), ...archived])
+            if (member.ref.host === hostId) for (const id of viewers(member)) touched.add(id);
       }
     } catch (error) {
       process.stderr.write(`pull request poll failed: ${(error as Error).message}\n`);

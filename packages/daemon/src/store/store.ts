@@ -1288,7 +1288,7 @@ export class Store {
 
   /**
    * Deletes the reads, read marks, fixes, sends and questions of the items whose key is not
-   * in `keys`. An item in `readOnly` keeps its read alone. When a session tracks it again, the
+   * in `keys`. An item in `readOnly` keeps its read alone. When a session tracks it later, the
    * next read counts as its first.
    */
   keepHostItems(keys: Set<string>, readOnly: ReadonlySet<string> = new Set()): void {
