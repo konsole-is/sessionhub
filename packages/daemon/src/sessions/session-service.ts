@@ -31,6 +31,7 @@ import {
   claudeCommand,
   codexCommand,
   DEFAULT_AGENTS,
+  hasCompletedDependencies,
   isAgyCheck,
   isAgyCommand,
   isAgyExecutableName,
@@ -4700,7 +4701,12 @@ export class SessionService {
   }
 
   private promptEnabled(initial: SavedProjectPrompt | undefined): boolean {
-    return !initial?.automatic || this.store.projectAutopilot(initial.projectId).enabled;
+    if (!initial?.automatic) return true;
+    if (!this.store.projectAutopilot(initial.projectId).enabled) return false;
+    const steps = this.store.projectSteps(initial.projectId);
+    return initial.stepIds.every((id) =>
+      steps.some((step) => step.id === id && hasCompletedDependencies(step, steps)),
+    );
   }
 
   /** A paused or refused assignment can wait without holding a project slot. */

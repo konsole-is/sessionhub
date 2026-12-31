@@ -1,5 +1,6 @@
 import {
   autopilotRepository,
+  hasCompletedDependencies,
   isReadyForAutopilot,
   RpcError,
   type Config,
@@ -250,7 +251,6 @@ export class Autopilot {
       end.waitingFor !== 'external' ||
       end.dependencyStepId !== step.id ||
       step.sessionId !== sessionId ||
-      !step.dependenciesDeclared ||
       step.state === 'done' ||
       !view.sessionIds.includes(sessionId)
     )
@@ -271,9 +271,7 @@ export class Autopilot {
       !pendingStop(sessionId) &&
       !store.pendingQuestions(sessionId).length &&
       !view.pending.some((pending) => pending.requestedBy === sessionId) &&
-      (step.waits ?? []).every((wait) =>
-        view.steps.some((other) => other.id === wait.on && other.state === 'done'),
-      )
+      hasCompletedDependencies(step, view.steps)
     );
   }
 

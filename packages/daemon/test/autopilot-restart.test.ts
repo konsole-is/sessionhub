@@ -862,14 +862,14 @@ describe('restart before a project session begins its first turn', () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  const deferredProfile = async (duringLaunch: boolean) => {
+  const deferredProfile = async (block: 'pause' | 'late pause' | 'missing declaration') => {
     const task = await launch();
     const { id, view, hook, projectId, assignment } = task;
     await hook('SessionStart');
-    daemon.projects.changePlan({
-      projectId,
-      changes: [{ kind: 'remove', stepId: view().steps[1]!.id }],
-    });
+    const stepId = view().steps[0]!.id;
+    const on = view().steps[1]!.id;
+    if (block !== 'missing declaration')
+      daemon.projects.changePlan({ projectId, changes: [{ kind: 'remove', stepId: on }] });
     const command = slashed(join(home, 'claude'));
     writeFileSync(
       command,
@@ -885,6 +885,7 @@ describe('restart before a project session begins its first turn', () => {
     });
     const pause = () =>
       daemon.projects.setAutopilot({ projectId, enabled: false, prompt: null, limit: 1 });
+    const duringLaunch = block !== 'pause';
     const output = TerminalHost.prototype.waitForOutput;
     const ready = vi.spyOn(TerminalHost.prototype, 'waitForOutput');
     const resume = vi.spyOn(SessionService.prototype, 'resumeAfterStart');
@@ -894,7 +895,15 @@ describe('restart before a project session begins its first turn', () => {
       if (duringLaunch)
         ready.mockImplementationOnce(async function (this: TerminalHost, ...args) {
           await output.call(this, ...args);
-          pause();
+          if (block === 'missing declaration')
+            daemon.projects.changePlan({
+              projectId,
+              changes: [
+                { kind: 'wait', stepId, on, reason: 'Check the documentation' },
+                { kind: 'remove', stepId: on },
+              ],
+            });
+          else pause();
         });
       else pause();
       await restart();
@@ -913,14 +922,22 @@ describe('restart before a project session begins its first turn', () => {
     return { ...task, commands, restart };
   };
 
-  it.each([false, true])(
-    'defers a matching automatic resume task until enabled with a slot (late pause %s)',
-    async (late) => {
-      const { id, projectId, enable, output, assignment, commands, hook } =
-        await deferredProfile(late);
+  it.each(['pause', 'late pause', 'missing declaration'] as const)(
+    'defers a matching automatic resume task until ready with a slot (%s)',
+    async (block) => {
+      const { id, projectId, view, enable, output, assignment, commands, hook } =
+        await deferredProfile(block);
       const release = daemon.projects.reserveStart(projectId);
       const reopen = vi.spyOn(daemon.sessions, 'reopen');
-      enable('Changed instructions');
+      if (block === 'missing declaration')
+        daemon.projects.changePlan({
+          projectId,
+          sessionId: id,
+          changes: [
+            { kind: 'declare', stepId: view().steps[0]!.id, waitsFor: [], repository: null },
+          ],
+        });
+      else enable('Changed instructions');
       await setImmediate();
       await setImmediate();
       expect(reopen).not.toHaveBeenCalled();
@@ -942,7 +959,7 @@ describe('restart before a project session begins its first turn', () => {
   );
 
   it('drops a deferred automatic resume when the session loses its assignment', async () => {
-    const { view, projectId, enable, commands, restart } = await deferredProfile(false);
+    const { view, projectId, enable, commands, restart } = await deferredProfile('pause');
     const change = daemon.projects.changePlan({
       projectId,
       changes: [{ kind: 'remove', stepId: view().steps[0]!.id }],
@@ -963,6 +980,59 @@ describe('restart before a project session begins its first turn', () => {
     }
     expect(commands()).toHaveLength(0);
   });
+
+  it.each(['before restart', 'while the inbox opens'])(
+    'defers an automatic assignment when a prerequisite is added %s',
+    async (when) => {
+      const { id, view, projectId, hook, assignment, restart } = await start();
+      const stepId = view().steps[0]!.id;
+      const on = view().steps[1]!.id;
+      const block = () =>
+        daemon.projects.changePlan({
+          projectId,
+          sessionId: id,
+          changes: [
+            { kind: 'wait', stepId, on, reason: 'Check the documentation' },
+            { kind: 'declare', stepId, waitsFor: [on], repository: null },
+          ],
+        });
+      if (when === 'before restart') block();
+      const { send, settle } = await restart();
+      if (when === 'while the inbox opens') {
+        const inbox = { send, close: () => {} };
+        const open = vi
+          .fn(async () => inbox)
+          .mockImplementationOnce(async () => {
+            block();
+            return inbox;
+          });
+        daemon.sessions.setInbox(id, { open });
+      }
+      await hook('SessionStart');
+      await settle();
+      expect(send).not.toHaveBeenCalled();
+      await waitFor(() => !!view().steps[1]!.sessionId);
+      const docs = view().steps[1]!.sessionId!;
+      await waitFor(() => !!daemon.sessions.agentTerminal(docs));
+      await waitForAgentArgs(() => daemon.host.buffer(daemon.sessions.agentTerminal(docs)!.id));
+      await daemon.sessions.refreshAgents();
+      for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop'])
+        await client.request(
+          'hooks.event',
+          hookEvent(event, { session_id: 'docs' }, { sessionEnv: docs, ...agentChain(docs) }),
+        );
+      await settle();
+      expect(send).not.toHaveBeenCalled();
+      daemon.projects.request(
+        projectId,
+        { kind: 'reportStep', stepId: on, state: 'done', links: [] },
+        { sessionId: docs, confirmed: [] },
+      );
+      await waitFor(() => send.mock.calls.length > 0);
+      await settle();
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(assignment));
+    },
+  );
 
   it.each(['before restart', 'while the inbox opens', 'after refusal'])(
     'keeps the original automatic assignment when paused %s',
