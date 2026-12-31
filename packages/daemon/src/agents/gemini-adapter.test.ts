@@ -2871,6 +2871,33 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+it.skipIf(process.platform === 'win32').each(['accepted', 'failed', 'aborted'])(
+  'blocks restart during subagent work after a follow-up (%s)',
+  async (outcome) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    const id = crypto.randomUUID();
+    const accepted = await daemon.sessions.gemini.deliver({
+      id,
+      program: outcome === 'failed' ? join(home, 'missing-agy') : 'agy',
+      cwd: cwd(),
+      env: shellEnv,
+      conversationId: 'a',
+      transcriptPath: join(home, 'a.jsonl'),
+      text: labelled('Follow up', { from: 'owner', purpose: 'comment' }, null, id),
+      ...(outcome === 'aborted' ? { signal: AbortSignal.abort() } : {}),
+    });
+    expect(accepted).toBe(outcome === 'accepted');
+    expect(a.session().attention).toBe('Which branch?');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await a.status('a', { subagents: [{ status: 'completed' }] });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it('does not replay the previous question when a turn has only status updates', async () => {
   const a = await start();
   await a.status('a');

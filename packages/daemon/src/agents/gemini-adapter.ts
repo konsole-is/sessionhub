@@ -54,6 +54,7 @@ interface Launch {
   };
   status?: GeminiStatus;
   staleStatus?: GeminiStatus;
+  backgroundActive?: boolean;
   activitySinceIdle?: boolean;
   submittedBetweenTurns?: boolean;
   backgroundAfterCancelAt?: number;
@@ -294,6 +295,7 @@ export class GeminiAdapter {
     const known = this.store.findSessionByAgentId('gemini', conversationId);
     if (known && known.id !== id) return null;
     launch.status = status;
+    launch.backgroundActive = background;
     const patch: Partial<SessionRecord> = {};
     if (!session.agentSessionId) patch.agentSessionId = conversationId;
     if (transcriptPath && session.transcriptPath !== transcriptPath) {
@@ -418,13 +420,7 @@ export class GeminiAdapter {
     if (!session.agentSessionId) return false;
     const launch = this.soleClaim(session.agentSessionId);
     if (launch?.sessionId !== session.id) return false;
-    const { claim, status } = launch;
-    if (claim?.pending && claim.background) return true;
-    return (
-      !!status &&
-      (claim?.pending || status !== launch.staleStatus) &&
-      hasGeminiBackgroundWork(status)
-    );
+    return !!launch.backgroundActive || !!(launch.claim?.pending && launch.claim.background);
   }
 
   resumeReminder(launch: Launch) {
@@ -564,6 +560,7 @@ export class GeminiAdapter {
   }
 
   private advanceTurn(launch: Launch) {
+    delete launch.backgroundActive;
     delete launch.backgroundAfterCancelAt;
     delete launch.beforePermission;
     delete launch.submittedBetweenTurns;
