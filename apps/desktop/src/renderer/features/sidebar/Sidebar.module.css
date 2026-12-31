@@ -435,8 +435,9 @@ button.section {
   padding-left: 30px;
 }
 
-.stopped {
+.projectGroup {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 6px;
   padding: 6px var(--space-3);
@@ -447,7 +448,7 @@ button.section {
   cursor: pointer;
 }
 
-.stopped:hover,
-.stopped:focus-visible {
+.projectGroup:hover,
+.projectGroup:focus-visible {
   color: var(--text);
 }

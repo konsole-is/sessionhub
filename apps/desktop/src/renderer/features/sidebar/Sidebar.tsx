@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Project, Session } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -9,6 +9,7 @@ import { AskedDot } from '../../components/AskedDot.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
+import { isLive } from '../../../shared/session-state.ts';
 import { isDone, statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
@@ -134,7 +135,10 @@ function SessionLink({
  * owner. A failed start does not count.
  */
 function projectMeta(group: ProjectGroup, starts: Start[]): { text: string; waiting: boolean } {
-  const live = group.active.flatMap(({ session, children }) => [session, ...children]);
+  const live = [
+    ...group.active.flatMap(({ session, children }) => [session, ...children]),
+    ...group.done,
+  ].filter(isLive);
   const count = live.length + starts.filter((start) => start.error === null).length;
   const waiting = live.filter((session) => session.state === 'needs_you').length;
   const parts = [count === 0 ? 'No sessions' : count === 1 ? '1 session' : `${count} sessions`];
@@ -246,8 +250,8 @@ function ProjectRow({
 
 /**
  * A row with a button that shows on hover or focus: Stop on a done session, Reopen in the
- * Ended group. Like the rows, the button is no tab stop: the arrow keys reach it, and Alt+S
- * stops or reopens the selected session.
+ * Ended or Stopped group. Like the rows, the button is no tab stop: the arrow keys reach it,
+ * and Alt+S stops or reopens the selected session.
  */
 function ActionLink({
   action,
@@ -268,7 +272,11 @@ function ActionLink({
         className={styles.rowAction}
         tabIndex={-1}
         aria-label={`${label} ${props.session.title}`}
-        title={action === 'stop' ? 'Stop this session and move it to Ended' : 'Reopen this session'}
+        title={
+          action === 'stop'
+            ? `Stop this session and move it to ${props.inProject ? 'Stopped' : 'Ended'}`
+            : 'Reopen this session'
+        }
         aria-disabled={act.busy}
         onClick={(event) => {
           if (act.busy) return;
@@ -284,6 +292,95 @@ function ActionLink({
         {label}
       </button>
       <ErrorText error={act.error} />
+    </div>
+  );
+}
+
+/**
+ * The Done group of the project, which starts folded. Clear stops its sessions and moves them
+ * to the Stopped group.
+ */
+function ProjectDone({
+  group: { project, done },
+  folded,
+  onToggle,
+  onClear,
+  children,
+}: {
+  group: ProjectGroup;
+  folded: boolean;
+  onToggle: () => void;
+  /** Called with the Clear button when the owner clicks it. */
+  onClear: (button: HTMLElement) => void;
+  /** The rows of the group. */
+  children: ReactNode;
+}) {
+  const clear = useAction();
+  return (
+    <>
+      <ProjectGroupHeading
+        name="Done"
+        project={project}
+        count={done.length}
+        folded={folded}
+        onToggle={onToggle}
+        clearTitle="Stop every done session of this project and move it to Stopped"
+        busy={clear.busy}
+        onClear={(button) => {
+          onClear(button);
+          const sessionIds = done.map((session) => session.id);
+          void clear.run(() => request('sessions.clearDone', { sessionIds }));
+        }}
+      />
+      <ErrorText error={clear.error} />
+      {!folded && children}
+    </>
+  );
+}
+
+/** The heading of the Done or the Stopped group of a project, with its Clear button. */
+function ProjectGroupHeading({
+  name,
+  project,
+  count,
+  folded,
+  onToggle,
+  clearTitle,
+  busy = false,
+  onClear,
+}: {
+  name: 'Done' | 'Stopped';
+  project: Project;
+  count: number;
+  folded: boolean;
+  onToggle: () => void;
+  clearTitle: string;
+  busy?: boolean;
+  onClear: (button: HTMLElement) => void;
+}) {
+  return (
+    <div className={styles.sectionRow}>
+      <button
+        type="button"
+        className={styles.projectGroup}
+        data-group={name.toLowerCase()}
+        data-project-id={project.id}
+        aria-expanded={!folded}
+        onClick={onToggle}
+      >
+        <Icon name={folded ? 'chevron' : 'down'} size={11} />
+        {name} <span className={styles.count}>{count}</span>
+      </button>
+      <button
+        type="button"
+        className={styles.clear}
+        aria-label={`Clear the ${name.toLowerCase()} sessions of ${project.name}`}
+        title={clearTitle}
+        aria-disabled={busy}
+        onClick={(event) => !busy && onClear(event.currentTarget)}
+      >
+        Clear
+      </button>
     </div>
   );
 }
@@ -327,6 +424,22 @@ function StartLink({
   );
 }
 
+/** Where the row of a done session shows: under an active session, in a project, or neither. */
+interface DoneRowPlace {
+  child?: boolean;
+  project?: Project;
+}
+
+/** The selector of the fold button of a project, or of a group heading in it. */
+const projectControl = (group: 'project' | 'done' | 'stopped', { id }: Project) =>
+  `[data-group="${group}"][data-project-id="${CSS.escape(id)}"]`;
+
+/** Where the focus goes from a Stop or Clear button that the list removes, the best first. */
+const afterStop = (project?: Project) =>
+  project
+    ? [projectControl('stopped', project), projectControl('project', project)]
+    : ['[data-group="ended"]'];
+
 /** Every session, the launcher, the floating panel and whether a restart is safe. */
 export function Sidebar({
   grouped,
@@ -353,7 +466,11 @@ export function Sidebar({
   const [showDone, setShowDone] = useState(false);
   const clearDone = useAction();
   // The ended sessions that the dialog asked about, so a session that ends while it is open stays.
-  const [clearing, setClearing] = useState<string[] | null>(null);
+  const [clearing, setClearing] = useState<{ sessionIds: string[]; project?: Project } | null>(
+    null,
+  );
+  // The Clear button that opened the dialog, which gets the focus back when the dialog closes.
+  const clearButton = useRef<HTMLElement | null>(null);
   const restart = useRestartStatus().data;
   const shortcuts = useShortcuts();
   // The zone is the whole sidebar: the arrow keys step from the buttons at the top, through
@@ -368,14 +485,17 @@ export function Sidebar({
     return focusFirstInOrder(zone.current) || focusFirstInOrder(nav.current);
   });
   // A Clear or Reopen button that the list removes takes the focus with it. The focus then
-  // goes to the control that this selector names, unless the owner moved it.
-  const refocus = useRef<{ from: HTMLElement; selector: string } | null>(null);
+  // goes to the first of these selectors that names a control, unless the owner moved it.
+  const refocus = useRef<{ from: HTMLElement; selectors: string[] } | null>(null);
   useEffect(() => {
     const pending = refocus.current;
     if (!pending || (pending.from.isConnected && document.activeElement === pending.from)) return;
     refocus.current = null;
     if (document.activeElement && document.activeElement !== document.body) return;
-    zone.current?.querySelector<HTMLElement>(pending.selector)?.focus();
+    for (const selector of pending.selectors) {
+      const control = zone.current?.querySelector<HTMLElement>(selector);
+      if (control) return control.focus();
+    }
   });
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -395,17 +515,18 @@ export function Sidebar({
     else if (grouped.done.some((session) => session.id === last.id))
       zone.current?.querySelector<HTMLElement>('[data-group="done"]')?.focus();
     else {
-      const group = grouped.projects.find(({ active, stopped }) =>
-        [...active.flatMap(({ session, children }) => [session, ...children]), ...stopped].some(
-          (session) => session.id === last.id,
-        ),
+      const isLast = (session: Session) => session.id === last.id;
+      const group = grouped.projects.find(({ active, done, stopped }) =>
+        [
+          ...active.flatMap(({ session, children }) => [session, ...children]),
+          ...done,
+          ...stopped,
+        ].some(isLast),
       );
       if (group) {
-        const id = CSS.escape(group.project.id);
-        const heading = folds.projectFolded(group.project.id) ? 'project' : 'stopped';
-        zone.current
-          ?.querySelector<HTMLElement>(`[data-group="${heading}"][data-project-id="${id}"]`)
-          ?.focus();
+        const inGroup = group.done.some(isLast) ? 'done' : 'stopped';
+        const heading = folds.projectFolded(group.project.id) ? 'project' : inGroup;
+        zone.current?.querySelector<HTMLElement>(projectControl(heading, group.project))?.focus();
       }
     }
   });
@@ -418,7 +539,7 @@ export function Sidebar({
   const reviewStarts = starts.filter((start) => start.review);
   const { reviews } = grouped;
   const shown = [
-    ...grouped.projects.flatMap(({ project, active, stopped }) =>
+    ...grouped.projects.flatMap(({ project, active, done, stopped }) =>
       folds.projectFolded(project.id)
         ? []
         : [
@@ -426,6 +547,7 @@ export function Sidebar({
               .flatMap(({ session, children }) => [session, ...children])
               .map(({ id }) => id),
             ...startsOf(project.id).map((start) => start.key),
+            ...(folds.doneFolded(project.id) ? [] : done).map(({ id }) => id),
             ...(folds.stoppedFolded(project.id) ? [] : stopped).map(({ id }) => id),
           ],
     ),
@@ -464,18 +586,19 @@ export function Sidebar({
     },
     switchTarget: session.id === switchTargetId,
   });
-  const doneRow = (session: Session, child = false) =>
+  const doneRow = (session: Session, { child = false, project }: DoneRowPlace = {}) =>
     // sessionhub cannot stop a session that started in a terminal outside it.
     session.outside && session.state !== 'ended' ? (
-      <SessionLink key={session.id} child={child} {...row(session)} />
+      <SessionLink key={session.id} child={child} inProject={!!project} {...row(session)} />
     ) : (
       <ActionLink
         key={session.id}
         child={child}
+        inProject={!!project}
         {...row(session)}
         action="stop"
         onAct={(from) => {
-          refocus.current = { from, selector: '[data-group="ended"]' };
+          refocus.current = { from, selectors: afterStop(project) };
         }}
       />
     );
@@ -536,8 +659,9 @@ export function Sidebar({
             </div>
           )}
           {grouped.projects.map((group) => {
-            const { project, active, stopped } = group;
+            const { project, active, done, stopped } = group;
             const folded = folds.projectFolded(project.id);
+            const doneFolded = folds.doneFolded(project.id);
             const stoppedFolded = folds.stoppedFolded(project.id);
             return (
               <div key={project.id} role="group" aria-label={project.name}>
@@ -562,25 +686,42 @@ export function Sidebar({
                     {active.map(({ session, children }) => (
                       <div key={session.id}>
                         <SessionLink inProject {...row(session)} />
-                        {children.map((child) => (
-                          <SessionLink key={child.id} inProject child {...row(child)} />
-                        ))}
+                        {children.map((child) =>
+                          awaitsClear(child) ? (
+                            doneRow(child, { child: true, project })
+                          ) : (
+                            <SessionLink key={child.id} inProject child {...row(child)} />
+                          ),
+                        )}
                       </div>
                     ))}
                     {startsOf(project.id).map((start) => startRow(start, true))}
+                    {done.length > 0 && (
+                      <ProjectDone
+                        group={group}
+                        folded={doneFolded}
+                        onToggle={() => folds.toggleDone(project.id)}
+                        onClear={(from) => {
+                          refocus.current = { from, selectors: afterStop(project) };
+                        }}
+                      >
+                        {done.map((session) => doneRow(session, { project }))}
+                      </ProjectDone>
+                    )}
                     {stopped.length > 0 && (
                       <>
-                        <button
-                          type="button"
-                          className={styles.stopped}
-                          data-group="stopped"
-                          data-project-id={project.id}
-                          aria-expanded={!stoppedFolded}
-                          onClick={() => folds.toggleStopped(project.id)}
-                        >
-                          <Icon name={stoppedFolded ? 'chevron' : 'down'} size={11} />
-                          Stopped <span className={styles.count}>{stopped.length}</span>
-                        </button>
+                        <ProjectGroupHeading
+                          name="Stopped"
+                          project={project}
+                          count={stopped.length}
+                          folded={stoppedFolded}
+                          onToggle={() => folds.toggleStopped(project.id)}
+                          clearTitle="Archive every stopped session of this project"
+                          onClear={(button) => {
+                            clearButton.current = button;
+                            setClearing({ sessionIds: stopped.map(({ id }) => id), project });
+                          }}
+                        />
                         {!stoppedFolded &&
                           stopped.map((session) => (
                             <ActionLink
@@ -591,7 +732,7 @@ export function Sidebar({
                               onAct={(from) => {
                                 refocus.current = {
                                   from,
-                                  selector: `[data-session-id="${CSS.escape(session.id)}"]`,
+                                  selectors: [`[data-session-id="${CSS.escape(session.id)}"]`],
                                 };
                               }}
                             />
@@ -613,7 +754,7 @@ export function Sidebar({
               <SessionLink {...row(session)} />
               {children.map((child) =>
                 awaitsClear(child) ? (
-                  doneRow(child, true)
+                  doneRow(child, { child: true })
                 ) : (
                   <SessionLink key={child.id} child {...row(child)} />
                 ),
@@ -642,7 +783,7 @@ export function Sidebar({
                     if (clearDone.busy) return;
                     refocus.current = {
                       from: event.currentTarget,
-                      selector: '[data-group="ended"]',
+                      selectors: afterStop(),
                     };
                     void clearDone.run(() =>
                       request('sessions.clearDone', {
@@ -675,7 +816,9 @@ export function Sidebar({
                   className={styles.clear}
                   aria-label="Clear the ended sessions"
                   title="Archive every ended session"
-                  onClick={() => setClearing(grouped.ended.map((session) => session.id))}
+                  onClick={() =>
+                    setClearing({ sessionIds: grouped.ended.map((session) => session.id) })
+                  }
                 >
                   Clear
                 </button>
@@ -689,7 +832,7 @@ export function Sidebar({
                     onAct={(from) => {
                       refocus.current = {
                         from,
-                        selector: `[data-session-id="${CSS.escape(session.id)}"]`,
+                        selectors: [`[data-session-id="${CSS.escape(session.id)}"]`],
                       };
                     }}
                   />
@@ -752,7 +895,20 @@ export function Sidebar({
         </div>
       </div>
       {creatingProject && <NewProjectDialog onClose={() => setCreatingProject(false)} />}
-      {clearing && <ClearEndedDialog sessionIds={clearing} onClose={() => setClearing(null)} />}
+      {clearing && (
+        <ClearEndedDialog
+          sessionIds={clearing.sessionIds}
+          projectName={clearing.project?.name}
+          onClose={() => {
+            if (clearing.project && clearButton.current)
+              refocus.current = {
+                from: clearButton.current,
+                selectors: [projectControl('project', clearing.project)],
+              };
+            setClearing(null);
+          }}
+        />
+      )}
     </nav>
   );
 }
