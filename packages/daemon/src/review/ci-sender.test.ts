@@ -125,7 +125,7 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
     const sender = new CiSender({ store, reviews, sessions, notifier, config, hosts, autopilot });
     return { reviews, sessions, sender, projects, turns, autopilot };
   };
-  const { reviews, sessions, sender, projects } = reopen();
+  const { reviews, sessions, sender, projects, autopilot, turns } = reopen();
   await sender.run();
   /** Lets the host give `reads` by pull request number, and reads twice, so that the reads agree. */
   const settle = async (reads: Record<number, ReturnType<typeof ciRead>>) => {
@@ -146,6 +146,8 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
     sessions,
     sender,
     projects,
+    autopilot,
+    turns,
     settle,
     reopen,
     typed,
@@ -211,8 +213,9 @@ describe('CiSender', () => {
     expect(due()).toBe(false);
   });
 
-  it('sends a kept result when the owner pauses autopilot', async () => {
-    const { sender, store, typed, due, projects, projectId } = await waitingProject('CI');
+  it('sends a kept result during a pause and counts the wake when autopilot resumes', async () => {
+    const { sender, store, typed, due, projects, projectId, autopilot, turns } =
+      await waitingProject('CI');
     store.insertSession(sessionRecord({ id: 'B', state: 'working' }));
     projects.request(projectId, { kind: 'joinSession', sessionId: 'B' }, app);
     await sender.run();
@@ -221,6 +224,11 @@ describe('CiSender', () => {
     await sender.run();
     await vi.waitFor(() => expect(due()).toBe(false), 3000);
     expect(typed()).toContain('All 2 checks passed.');
+    store.updateSession('B', { state: 'idle' });
+    projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 1 });
+    expect(autopilot.canWake(store.getSession('B')!)).toBe(false);
+    await turns.start('A', 20);
+    expect(autopilot.canWake(store.getSession('B')!)).toBe(true);
   });
 
   it.each(['CI', 'news'])(

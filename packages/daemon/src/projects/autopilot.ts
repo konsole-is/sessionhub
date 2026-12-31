@@ -149,8 +149,7 @@ export class Autopilot {
 
   reserveWake(sessionId: string, feedbackBatch?: string): (() => void) | undefined {
     const session = this.options.store.getSession(sessionId);
-    if (!session?.projectId || session.state === 'working' || !this.enabled(session.projectId))
-      return;
+    if (!session?.projectId || session.state === 'working') return;
     if (this.options.turns.hasSubmittedWake(session)) return;
     const undo = this.options.turns.reserveWake(session, feedbackBatch);
     return () => {

@@ -151,7 +151,7 @@ async function setup({ read = true } = {}) {
     });
     return { autopilot, turns };
   };
-  const { autopilot } = reopen();
+  const { autopilot, turns } = reopen();
   const reviews = new ReviewService({
     store,
     notifier,
@@ -214,6 +214,7 @@ async function setup({ read = true } = {}) {
   return {
     projects,
     autopilot,
+    turns,
     open,
     reopen,
     pendingStops,
@@ -298,6 +299,22 @@ describe('AutoFix', () => {
       expect(canStart()).toBe(true);
     },
   );
+
+  it('counts feedback accepted during a pause when autopilot resumes', async () => {
+    const { autoFix, set, sessions, add, store, autopilot, turns } = await projectFeedback();
+    set(false);
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    const canStart = () => autopilot.canWake(store.getSession('B')!);
+    expect(canStart()).toBe(true);
+    set(true);
+    expect(canStart()).toBe(false);
+    await turns.start('A', 20);
+    expect(canStart()).toBe(true);
+  });
 
   it('sends waiting feedback after the last Stop check releases the project slot', async () => {
     const { autoFix, pendingStops, sessions, add, store } = await projectFeedback();
