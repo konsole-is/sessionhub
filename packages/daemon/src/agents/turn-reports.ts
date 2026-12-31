@@ -221,7 +221,8 @@ export class TurnReports {
 
   /**
    * Notes that the owner answered a question of the session on the comment `commentId`. The
-   * answer counts for the turn in which the agent answers that comment, or else for the next one.
+   * answer counts for the turn in which the agent replies or asks on that comment, or else for the
+   * next one.
    */
   ownerAnswered(sessionId: string, commentId: number): void {
     const unread = this.unread.get(sessionId) ?? new Set();
@@ -261,7 +262,8 @@ export class TurnReports {
     const input = (args ?? {}) as { coverage_file?: unknown; comment_id?: unknown };
     const read =
       tool === 'resolve_owner_question' ||
-      (tool === 'reply_to_comment' && this.unread.get(sessionId)?.delete(Number(input.comment_id)));
+      ((tool === 'reply_to_comment' || tool === 'ask_owner') &&
+        this.unread.get(sessionId)?.delete(Number(input.comment_id)));
     if (read && !recorded(turn)) this.answered.add(sessionId);
     if (tool === 'report_coverage' || (tool === 'link_tests' && input.coverage_file))
       turn.coverage = true;

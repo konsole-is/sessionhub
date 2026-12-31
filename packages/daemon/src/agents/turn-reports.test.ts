@@ -704,6 +704,16 @@ describe('the project part of a reminder', () => {
       expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
     });
 
+    it('counts for the turn that asks a new question on its comment', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      await turns.start('s1', Date.now());
+      turns.ownerAnswered('s1', 7);
+      turns.noteCall('s1', 'ask_owner', { comment_id: 7, question: 'Which name?' });
+      change(dir);
+      expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
+    });
+
     it('counts for the next turn when the agent did not read it in this one', async () => {
       const { dir } = repo();
       const turns = inProject(dir);
