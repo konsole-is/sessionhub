@@ -375,6 +375,11 @@ export class ReviewFollower {
           `The outcome cannot be "approve" while a concern is not settled: ${unsettled.map(({ id, point }) => (point ? `${id} (${point.text})` : id)).join(', ')}.`,
           'invalid',
         );
+      if (runs && input.outcome === 'approve' && this.deps.reviews.hasOpenRound(sessionId))
+        throw new RpcError(
+          'The outcome cannot be "approve" now, because it is not known yet if your last comments went out. Use wait.',
+          'invalid',
+        );
       if (
         runs &&
         input.outcome === 'approve' &&

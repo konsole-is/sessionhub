@@ -359,7 +359,7 @@ The approval and the reminder share `AutomaticReviewer` (`automatic-review.ts`),
 
 With the permission `autoreview`, the agent runs the review: nobody reads its comments before the author does. The agent keeps its tools. The message about the pull request tells it to propose comments first and then to call `assess_review` (`roundLines` in `review-messages.ts`). `RoundSender` (`round-sender.ts`) then posts one review with the verdict "Comment", at the assessed commit only. If the pull request changed before that, nothing goes out, and the next message gives the comments back to the agent. The message ends with `reviews.follow.autoreviewInstructions` in place of the other instructions. `withAutoreviewLabel` puts a line such as `[Claude Autoreview]` before each text, also before the approval.
 
-Each request of the owner that can change what goes out holds back a review that is not on its way yet (`inOwnerTurn`). The daemon looks again after that request.
+Each request of the owner that can change what goes out holds back a review that is not on its way yet (`holdBack`), also the start of a discussion. The daemon looks again after that request.
 
 Only comments that answer such a message go out. `storeProposals` keeps their ids in `Following.round`, and `dueRound` (`rounds.ts`) says when they can go. A suggestion that the owner asked for, changed or discusses stays with the owner, and holds the approval back. `assess_review` refuses `approve` while the agent proposes comments, and `review_again` always.
 

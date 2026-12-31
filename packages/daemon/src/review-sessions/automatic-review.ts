@@ -98,6 +98,7 @@ export abstract class AutomaticReviewer {
       if (baseTip === null) return;
       isHeldBack = await reviews.inTurn(sessionId, () => this.send(sessionId, baseTip));
       announce(sessionId);
+      if (isHeldBack) await reviews.ownerRequestsEnd(sessionId);
     }
   }
 
@@ -130,7 +131,7 @@ export abstract class AutomaticReviewer {
       // The host refuses no review because of the base branch, so this is the last thing to read.
       const now = await host.pullRequestForReview(slug, number);
       const due = this.dueNow(sessionId);
-      isHeldBack = reviews.hasOwnerTurn(sessionId);
+      isHeldBack = reviews.isHeldBack(sessionId);
       if (
         isHeldBack ||
         now?.state !== review.state ||

@@ -411,6 +411,50 @@ describe('autoreview', manyGitCommands, () => {
       expect(submitted()).toHaveLength(1);
     });
 
+    it.each(['comment', 'overall'] as const)(
+      'leaves out a text that the owner starts to discuss during the last read (%s)',
+      async (kind) => {
+        await propose('Why?', 'Please add a test.');
+        await propose('Name the limit.');
+        const [first] = (await view()).comments;
+        const { daemon, host, client } = world.env;
+        const read = host.pullRequestForReview.bind(host);
+        let discussed: Promise<unknown> | null = null;
+        host.pullRequestForReview = async (...params) => {
+          if (discussed === null) {
+            // The look at the terminals can take longer than the rest of the sending.
+            vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(
+              () => new Promise((resolve) => setTimeout(resolve, 300)),
+            );
+            discussed = client.request('threads.create', {
+              sessionId: world.session.id,
+              root: world.session.cwd,
+              path: '',
+              fromLine: null,
+              toLine: null,
+              body: 'Is this worth it?',
+              about: kind === 'comment' ? { kind, id: first!.id } : { kind },
+            });
+            await client.request('config.get', {});
+          }
+          return read(...params);
+        };
+        await assess(wait);
+        await settle();
+        expect(discussed).not.toBeNull();
+        await discussed;
+        const [sent, ...others] = submitted();
+        expect(others).toEqual([]);
+        const texts = [sent!.body, ...sent!.threads.map(({ body }) => body)];
+        expect(texts).toEqual(
+          (kind === 'comment'
+            ? ['Please add a test.', 'Name the limit.']
+            : ['I left 2 comments on the changes.', 'Why?', 'Name the limit.']
+          ).map((text) => `${LABEL}${text}`),
+        );
+      },
+    );
+
     it('sends nothing when its comments change while the host prepares the review', async () => {
       await propose('Why?');
       await propose('Name the limit.');
@@ -558,6 +602,20 @@ describe('autoreview', manyGitCommands, () => {
         { state: 'submitted', body: 'Name the limit.' },
       ]);
       expect(submitted()).toHaveLength(1);
+    });
+
+    it('takes no approval while the host did not tell if the comments went out', async () => {
+      const { host } = world.env;
+      vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      host.submitReview = async ({ beforeWrite }) => {
+        await beforeWrite?.();
+        throw new Error(MAY_HAVE_PUBLISHED_TEXT);
+      };
+      await propose('Why?');
+      await assess(wait);
+      await settle();
+      expect(record().following.rounds).toMatchObject([{ reviewId: null }]);
+      await expect(assess(approve)).rejects.toThrow('is not known yet');
     });
 
     describe('with a lost answer, after which the owner took over', () => {

@@ -184,8 +184,8 @@ export class ReviewSessionService {
   private readonly sinceReview = new Map<string, { commits: string; files: string[] }>();
   /** The first post of each public reply whose answer from the host is unknown. */
   private readonly unsure = new Map<string, FirstPost>();
-  /** How many requests of `inOwnerTurn` did not end yet, by session. */
-  private readonly ownerTurns = new Map<string, number>();
+  /** The requests of the owner that `holdBack` started and that did not end yet, by session. */
+  private readonly ownerRequests = new Map<string, Set<Promise<void>>>();
   private readonly finishedWrites = new Map<string, number>();
   /** The number of the last write that resolved or reopened a thread, by session and thread id. */
   private readonly resolveWrites = new Map<string, number>();
@@ -1497,7 +1497,7 @@ export class ReviewSessionService {
     threadId,
     resolved,
   }: ParamsOf<'reviews.resolveThread'>): Promise<ResultOf<'reviews.resolveThread'>> {
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const thread = review.hostThreads.find((each) => each.id === threadId);
       if (!thread) throw new RpcError(`the review has no host thread ${threadId}`, 'invalid');
@@ -2313,23 +2313,38 @@ export class ReviewSessionService {
 
   /**
    * As `inTurn`, for a request of the owner that can change what sessionhub sends on its own.
-   * What it sends at that moment waits for the request, as `hasOwnerTurn` says.
+   * What it sends at that moment waits for the request, as `holdBack` says.
    */
   private inOwnerTurn<T>(sessionId: string, change: () => Promise<T>): Promise<T> {
-    this.ownerTurns.set(sessionId, (this.ownerTurns.get(sessionId) ?? 0) + 1);
+    const end = this.holdBack(sessionId);
     const turn = this.inTurn(sessionId, change);
-    const end = () => {
-      const left = this.ownerTurns.get(sessionId)! - 1;
-      if (left > 0) this.ownerTurns.set(sessionId, left);
-      else this.ownerTurns.delete(sessionId);
-    };
     void turn.then(end, end);
     return turn;
   }
 
+  /**
+   * Keeps sessionhub from sending anything on its own for the session `sessionId` while a
+   * request of the owner changes the review. Call the result when the change is stored.
+   */
+  holdBack(sessionId: string): () => void {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const requests = this.ownerRequests.get(sessionId) ?? new Set();
+    this.ownerRequests.set(sessionId, requests.add(promise));
+    return () => {
+      requests.delete(promise);
+      if (requests.size === 0) this.ownerRequests.delete(sessionId);
+      resolve();
+    };
+  }
+
   /** Whether the owner asked for a change that the review does not have yet. */
-  hasOwnerTurn(sessionId: string): boolean {
-    return this.ownerTurns.has(sessionId);
+  isHeldBack(sessionId: string): boolean {
+    return this.ownerRequests.has(sessionId);
+  }
+
+  /** Resolves when the changes that the owner asked for until now are stored. */
+  async ownerRequestsEnd(sessionId: string): Promise<void> {
+    await Promise.all(this.ownerRequests.get(sessionId) ?? []);
   }
 
   private reviewOf(sessionId: string): ReviewRecord {

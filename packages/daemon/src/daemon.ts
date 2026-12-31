@@ -325,6 +325,7 @@ export class Daemon {
       sessions: this.sessions,
       reviews: this.reviews,
       notifier: this.notifier,
+      holdBack: (id) => this.reviewSessions.holdBack(id),
     });
     this.autoFix = new AutoFix({
       store: this.store,
