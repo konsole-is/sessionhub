@@ -250,6 +250,11 @@ const siblingCheckoutKey = (id: string) => `pendingSiblingCheckout:${id}`;
 const pendingTrustKey = (id: string) => `pendingWorktreeTrust:${id}`;
 const untrustedWorktreeKey = (path: string) => `untrustedWorktree:${path}`;
 
+function promptArgs(template = '{prompt}'): string {
+  // Keep the prompt out of the shell's line editor and history.
+  return ' ' + template.replaceAll(/(["']?)\{prompt\}\1/g, '"$SESSIONHUB_PROMPT"');
+}
+
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
 export const PROMPT_LIMIT_BYTES = 100 * 1024;
 
@@ -685,7 +690,8 @@ interface ProjectPrompt {
 }
 
 interface SavedProjectPrompt extends ProjectPrompt {
-  conversation: string;
+  conversation: string | null;
+  automatic?: true;
   submitted?: true;
   refused?: true;
 }
@@ -733,7 +739,6 @@ export class SessionService {
   private readonly launches = new Map<
     string,
     AgentLaunch & {
-      projectPrompt?: ProjectPrompt;
       group?: number | null;
       stateFile?: string | undefined;
       job?: ForegroundJob;
@@ -1082,11 +1087,13 @@ export class SessionService {
           'invalid',
         );
     }
-    if (params.prompt !== undefined)
-      rejectUnsafePrompt(
-        params.prompt,
-        /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
-      );
+    const usesCodex = agent === 'codex' || this.isCodexCommand(agentConfig.command);
+    const prompt = this.launchPrompt(
+      params.prompt,
+      agentConfig.prompt,
+      usesCodex,
+      params.projectId !== undefined,
+    );
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
     const parentId = params.parentId ?? null;
     const { siblingOf } = internal;
@@ -1114,16 +1121,6 @@ export class SessionService {
         model ? template : undefined,
         params.prompt ? agentConfig.prompt : undefined,
       );
-    const usesCodex = agent === 'codex' || this.isCodexCommand(agentConfig.command);
-    let prompt = params.prompt;
-    if (prompt && usesCodex) {
-      // Codex can leave installed hooks pending approval until after the first prompt.
-      const context = this.launchInstructions(params.projectId !== undefined, false);
-      if (context) {
-        prompt = codexLaunchPrompt(context, prompt);
-        rejectUnsafePrompt(prompt, false);
-      }
-    }
     const id = randomUUID();
     const releasePlace = this.reserveStart(key);
     const releaseProject =
@@ -1249,6 +1246,20 @@ export class SessionService {
         insertStarted = true;
         const inserted = this.store.transaction(() => {
           if (this.registrations.has(id)) this.saveRegistrations(id);
+          if (params.projectId) {
+            const instructions =
+              params.prompt || codexPrompt(agentConfig.command, this.shellName());
+            if (instructions) {
+              const task: SavedProjectPrompt = {
+                projectId: params.projectId,
+                stepIds: params.stepIds ?? [],
+                instructions,
+                conversation: null,
+                ...(internal.autopilot && { automatic: true }),
+              };
+              this.store.setValue(initialPromptKey(id), JSON.stringify(task));
+            }
+          }
           if (siblingOf) {
             this.store.setValue(pendingLaunchKey(id), '1');
             this.store.setValue(siblingCheckoutKey(id), identity && JSON.stringify(identity));
@@ -1361,17 +1372,11 @@ export class SessionService {
       if (!mayStart()) return cancelled();
       if (firstSnapshot && sibling && (!(await this.noOtherProcesses(sibling)) || !mayStart()))
         return cancelled();
-      // The shell expands the variable, so no character of the prompt reaches the
-      // shell's line editor or its history.
-      const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
-        /(["']?)\{prompt\}\1/g,
-        '"$SESSIONHUB_PROMPT"',
-      );
       const command = this.launchCommand(
         record.id,
         agentConfig.command,
         model !== null && template !== undefined ? modelArgs(template) : '',
-        prompt ? ` ${promptArgs}` : '',
+        prompt ? promptArgs(agentConfig.prompt) : '',
       );
       const { autopilot, steps } = internal;
       const launched = await this.startAgentTerminal(
@@ -1400,18 +1405,6 @@ export class SessionService {
       });
       this.notifier.changed('sessions');
       if (!launched) return cancelled();
-      if (projectId) {
-        const terminal = this.agentTerminal(record.id);
-        const launch = terminal && this.launches.get(terminal.id);
-        if (launch?.initialPromptPending) {
-          const instructions = params.prompt || codexPrompt(agentConfig.command, this.shellName());
-          launch.projectPrompt = {
-            projectId,
-            stepIds: params.stepIds ?? [],
-            ...(instructions && { instructions }),
-          };
-        }
-      }
       return publicSession(this.get(record.id));
     };
     // The start stays tracked until its agent launched, so that a stop waits for it.
@@ -2594,11 +2587,33 @@ export class SessionService {
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
     const codex = this.isCodex(session.agent) || this.isCodexCommand(resume);
+    const first =
+      session.needsReopen &&
+      !agentSessionId &&
+      typeof interrupted === 'object' &&
+      interrupted.conversation === null
+        ? interrupted
+        : undefined;
+    const configured = first && codexPrompt(resume, this.shellName());
+    if (first && (!agentConfig || (configured && configured !== first.instructions)))
+      throw new RpcError(
+        'Restore the original profile before retrying this assignment.',
+        'invalid',
+      );
+    const prompt =
+      first && !configured
+        ? this.launchPrompt(first.instructions, agentConfig?.prompt, codex, true)
+        : undefined;
     // A resumed agent does not keep the model that it started with.
     const template = agentConfig && modelTemplate(session.agent, agentConfig);
     const model = session.model ?? null;
     if (this.inUntrustedCode(session.cwd))
-      this.requireIsolatedLaunch(session.agent, resume, model ? template : undefined);
+      this.requireIsolatedLaunch(
+        session.agent,
+        resume,
+        model ? template : undefined,
+        prompt ? agentConfig?.prompt : undefined,
+      );
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
@@ -2697,13 +2712,21 @@ export class SessionService {
             sessionId,
             resume,
             model !== null && template !== undefined ? modelArgs(template) : '',
+            prompt ? promptArgs(agentConfig?.prompt) : '',
           ),
           {
+            ...(prompt ? this.promptEnv(prompt) : {}),
             ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
             ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
           },
           () => {
             verifyCheckout();
+            if (
+              first &&
+              (!this.store.value(initialPromptKey(sessionId)) ||
+                !this.currentProjectPrompt(this.get(sessionId), first))
+            )
+              throw new RpcError('The project assignment changed before launch.', 'cancelled');
             return this.mayLaunch(sessionId, 'reopen');
           },
         );
@@ -2779,8 +2802,8 @@ export class SessionService {
       const task = interrupted.get(session.id);
       if (
         task &&
-        (typeof task === 'string' || !task.refused) &&
-        this.agentConfig(session.agent)?.resume
+        ((typeof task === 'object' && task.conversation === null) ||
+          ((typeof task === 'string' || !task.refused) && this.agentConfig(session.agent)?.resume))
       )
         this.recovering.add(session.id);
     }
@@ -3050,20 +3073,14 @@ export class SessionService {
   }
 
   rememberInitialPrompt(session: SessionRecord, conversation: unknown): void {
-    const terminal = this.agentTerminal(session.id);
-    const launch = terminal && this.launches.get(terminal.id);
-    if (
-      !launch?.projectPrompt ||
-      session.state !== 'idle' ||
-      !conversation ||
-      conversation !== session.agentSessionId
-    )
+    if (session.state !== 'idle' || !conversation || conversation !== session.agentSessionId)
       return;
-    this.store.setValue(
-      initialPromptKey(session.id),
-      JSON.stringify({ ...launch.projectPrompt, conversation }),
-    );
-    delete launch.projectPrompt;
+    const key = initialPromptKey(session.id);
+    const saved = this.store.value(key);
+    if (!saved) return;
+    const initial = JSON.parse(saved) as SavedProjectPrompt;
+    if (initial.conversation === null)
+      this.store.setValue(key, JSON.stringify({ ...initial, conversation }));
   }
 
   clearInitialPrompt(sessionId: string): void {
@@ -3071,10 +3088,7 @@ export class SessionService {
     if (terminal && this.continuations.get(terminal.id)?.initial)
       this.clearContinuation(terminal.id);
     const launch = terminal && this.launches.get(terminal.id);
-    if (launch) {
-      launch.initialPromptPending = false;
-      delete launch.projectPrompt;
-    }
+    if (launch) launch.initialPromptPending = false;
     if (this.store.value(initialPromptKey(sessionId)))
       this.store.setValue(initialPromptKey(sessionId), null);
   }
@@ -4479,24 +4493,38 @@ export class SessionService {
     this.recoverRegistrations();
     const interrupted = new Map<string, Interrupted>();
     for (const session of this.store.listSessions()) {
+      if (this.store.value(pendingLaunchKey(session.id)) === '1') {
+        this.endPendingLaunch(session.id);
+        continue;
+      }
       const key = initialPromptKey(session.id);
       const saved = this.store.value(key);
       if (saved) {
         const initial = JSON.parse(saved) as SavedProjectPrompt;
+        const fresh =
+          initial.conversation === null &&
+          (session.state === 'starting' || session.state === 'idle');
+        const unconfirmed = fresh && !this.geminiConversation(session);
+        if (unconfirmed && initial.automatic && !session.outside && !session.done) {
+          this.failInterruptedStart(session, initial);
+          continue;
+        }
         if (
           !session.outside &&
           !session.done &&
-          session.state === 'idle' &&
-          initial.conversation === session.agentSessionId &&
-          this.agentConfig(session.agent)?.resume &&
+          (unconfirmed || initial.conversation === session.agentSessionId) &&
+          (fresh || (session.state === 'idle' && this.agentConfig(session.agent)?.resume)) &&
           this.currentProjectPrompt(session, initial)
-        )
+        ) {
+          // A spooled SessionEnd can name a conversation that never reported SessionStart.
+          if (unconfirmed && session.agentSessionId)
+            this.store.updateSession(session.id, {
+              agentSessionId: null,
+              transcriptPath: null,
+              hooksSeen: false,
+            });
           interrupted.set(session.id, initial);
-        else this.store.setValue(key, null);
-      }
-      if (this.store.value(pendingLaunchKey(session.id)) === '1') {
-        this.endPendingLaunch(session.id);
-        continue;
+        } else this.store.setValue(key, null);
       }
       if (session.outside || session.state === 'ended' || session.state === 'archived') {
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
@@ -4527,6 +4555,40 @@ export class SessionService {
       this.store.updateSession(session.id, { needsReopen: true, state: 'idle', attention: null });
     }
     return interrupted;
+  }
+
+  private failInterruptedStart(session: SessionRecord, initial: SavedProjectPrompt): void {
+    this.store.transaction(() => {
+      this.markStopped(session.id, 'Ended');
+      const { projectId } = initial;
+      if (!this.projects || session.projectId !== projectId) return;
+      const stepIds = this.store
+        .projectSteps(projectId)
+        .filter(
+          (step) =>
+            initial.stepIds.includes(step.id) &&
+            step.sessionId === session.id &&
+            step.state === 'next',
+        )
+        .map((step) => step.id);
+      if (!stepIds.length) return;
+      this.projects.changePlan({
+        projectId,
+        sessionId: session.id,
+        changes: stepIds.map((stepId) => ({ kind: 'assign', stepId, sessionId: null })),
+      });
+      if (this.store.projectAutopilot(projectId).enabled)
+        this.projects.request(
+          projectId,
+          {
+            kind: 'recordStartFailure',
+            stepIds,
+            message:
+              'Sessionhub restarted before the agent checked in. Check the original worktree, then retry.',
+          },
+          { sessionId: null, confirmed: [] },
+        );
+    });
   }
 
   private currentProjectPrompt(session: SessionRecord, initial: ProjectPrompt): boolean {
@@ -5033,6 +5095,23 @@ export class SessionService {
       return '';
     }
     return ` ${instructions.args(file).map(shellQuote).join(' ')}`;
+  }
+
+  private launchPrompt(
+    task: string | undefined,
+    template: string | undefined,
+    codex: boolean,
+    inProject: boolean,
+  ) {
+    if (task === undefined) return;
+    rejectUnsafePrompt(task, /(^|\s)--\s+(["']?)\{prompt\}\2/.test(template ?? ''));
+    if (!task || !codex) return task;
+    // Codex can leave installed hooks pending approval until after the first prompt.
+    const context = this.launchInstructions(inProject, false);
+    if (!context) return task;
+    const prompt = codexLaunchPrompt(context, task);
+    rejectUnsafePrompt(prompt, false);
+    return prompt;
   }
 
   private launchCommand(sessionId: string, command: string, model: string, prompt = '') {

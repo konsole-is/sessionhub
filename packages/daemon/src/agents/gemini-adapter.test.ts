@@ -365,6 +365,7 @@ it.each([
   'saved conversation',
   'uncertain status',
   'normal exit',
+  'restart before first check-in',
 ])(
   'releases an automatic Gemini start only on a confirmed failure before a conversation (%s)',
   async (exit) => {
@@ -409,6 +410,17 @@ it.each([
     await daemon.sessions.expireStarts(Date.now() + 60_000);
     expect(step().sessionId).toBe(first.id);
     expect(daemon.host.isAlive(first.terminal.id)).toBe(true);
+    if (exit === 'restart before first check-in') {
+      rpc.close();
+      await daemon.stop();
+      await boot();
+      expect(step().sessionId).toBe(first.id);
+      expect(view().autopilot!.failures).toEqual([]);
+      expect(first.session().needsReopen).toBe(true);
+      expect(daemon.sessions.agentRunning(first.id)).toBe(false);
+      expect(existsSync(join(first.session().cwd, '.git'))).toBe(true);
+      return;
+    }
     if (exit === 'saved conversation') await first.status('first', { agent_state: 'working' });
     if (exit === 'uncertain status') await first.status('');
     if (exit === 'paused')

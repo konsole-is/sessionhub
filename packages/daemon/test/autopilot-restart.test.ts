@@ -355,7 +355,7 @@ describe('dependency waits across a daemon restart', () => {
 describe('restart before a project session begins its first turn', () => {
   useDaemon();
 
-  const start = async (prompt?: string) => {
+  const launch = async (prompt?: string) => {
     await setConfig({
       agents: { fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` } },
       remindToReport: false,
@@ -410,6 +410,11 @@ describe('restart before a project session begins its first turn', () => {
           { sessionEnv: id, ...agentChain(id) },
         ),
       );
+    return { id, view, hook, output, assignment: assignment!, enable, projectId };
+  };
+
+  const start = async (prompt?: string) => {
+    const { id, view, hook, output, assignment, enable } = await launch(prompt);
     await hook('SessionStart');
     expect(daemon.sessions.get(id).state).toBe('idle');
     enable('Updated owner instructions');
@@ -431,8 +436,163 @@ describe('restart before a project session begins its first turn', () => {
       };
       return { send, settle };
     };
-    return { id, view, hook, assignment: assignment!, restart };
+    return { id, view, hook, assignment, restart };
   };
+
+  it.each(['no event', 'SessionEnd'])(
+    'requires explicit retry when an automatic start never checked in (%s)',
+    async (event) => {
+      const { id, projectId, view, enable } = await launch();
+      const stepId = view().steps[0]!.id;
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'remove', stepId: view().steps[1]!.id }],
+      });
+      const checkout = daemon.sessions.get(id).cwd;
+      await restartDaemon(() => {
+        if (event === 'SessionEnd') {
+          const closed = hookEvent('SessionEnd', { session_id: 'other' }, { sessionEnv: id });
+          writeFileSync(paths.spool, JSON.stringify(closed) + '\n');
+        }
+      });
+      expect(view().steps[0]!.sessionId).toBeNull();
+      expect(view().autopilot!.failures).toEqual([
+        { stepIds: [stepId], message: expect.stringMatching(/restart.*retry/i) },
+      ]);
+      expect(daemon.sessions.get(id).state).toBe('ended');
+      expect(existsSync(join(checkout, '.git'))).toBe(true);
+      await restartDaemon();
+      daemon.notifier.changed('projects');
+      await setImmediate();
+      await setImmediate();
+      expect(view().starting).toBeUndefined();
+      expect(view().steps[0]!.sessionId).toBeNull();
+      enable('Retry instructions');
+      await waitFor(() => !!view().steps[0]!.sessionId);
+      const retry = view().steps[0]!.sessionId!;
+      expect(retry).not.toBe(id);
+      await waitFor(() => !!daemon.sessions.agentTerminal(retry));
+      const args = await waitForAgentArgs(() =>
+        daemon.host.buffer(daemon.sessions.agentTerminal(retry)!.id),
+      );
+      expect(args[0]).toContain('Retry instructions');
+    },
+  );
+
+  it('honors a reassignment and a pause before the first check-in', async () => {
+    const { id, view, projectId } = await launch();
+    daemon.projects.setAutopilot({ projectId, enabled: false, prompt: null, limit: 1 });
+    const { id: other } = await client.request('sessions.create', { cwd: repo, projectId });
+    daemon.projects.changePlan({
+      projectId,
+      sessionId: id,
+      changes: [{ kind: 'assign', stepId: view().steps[0]!.id, sessionId: other }],
+    });
+    await restartDaemon();
+    expect(view().steps[0]!.sessionId).toBe(other);
+    expect(view().autopilot!.failures).toEqual([]);
+    expect(daemon.sessions.get(id).state).toBe('ended');
+    await waitFor(() => !daemon.sessions.get(other).needsReopen);
+  });
+
+  it('honors a spooled first check-in instead of failing the automatic start', async () => {
+    const { id, view, hook, output, assignment } = await launch();
+    await restartDaemon(() => {
+      const event = hookEvent('SessionStart', { session_id: 'original' }, { sessionEnv: id });
+      writeFileSync(paths.spool, JSON.stringify(event) + '\n');
+    });
+    await waitFor(() => !daemon.sessions.get(id).needsReopen);
+    expect(await waitForAgentArgs(output)).toEqual(['--resume', 'original']);
+    await daemon.sessions.refreshAgents();
+    const send = vi.fn(async (_text: string) => true);
+    daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+    await hook('SessionStart');
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    await waitFor(() => send.mock.calls.length > 0);
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(assignment));
+    expect(view().autopilot!.failures).toEqual([]);
+    expect(view().sessionIds).toEqual([id]);
+  });
+
+  it('keeps the original manual assignment out of the shell command before the first check-in', async () => {
+    const prompt = 'Check `examples` in the $PROJECT.';
+    const { id, output } = await launch(prompt);
+    for (let i = 0; i < 2; i++) {
+      await restartDaemon();
+      await waitFor(() => !daemon.sessions.get(id).needsReopen);
+      expect(await waitForAgentArgs(output)).toEqual([prompt]);
+      expect(daemon.sessions.launchOf(id)!.command).not.toContain(prompt);
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    }
+  });
+
+  it('keeps manual steps when only SessionEnd was spooled before the first check-in', async () => {
+    await setConfig({
+      agents: { fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` } },
+    });
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'add', title: 'Docs', sessionId: null, after: null }],
+    });
+    const step = () => daemon.projects.get(projectId).steps[0]!;
+    const { id } = await client.request('sessions.create', {
+      cwd: repo,
+      projectId,
+      stepIds: [step().id],
+    });
+    const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
+    const [task] = await waitForAgentArgs(output);
+    expect(task).toContain(step().id);
+    await restartDaemon(() => {
+      const closed = hookEvent('SessionEnd', { session_id: 'other' }, { sessionEnv: id });
+      writeFileSync(paths.spool, JSON.stringify(closed) + '\n');
+    });
+    await waitFor(() => !daemon.sessions.get(id).needsReopen);
+    expect(await waitForAgentArgs(output)).toEqual([task]);
+    expect(daemon.sessions.get(id).agentSessionId).toBeNull();
+    expect(step().sessionId).toBe(id);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+  });
+
+  it('passes a manual Codex profile task once before the first check-in', async () => {
+    const command = `${fakeCodex(home)} ${fakeAgent}`;
+    const profile = (suffix: string) =>
+      setConfig({
+        agents: { fake: { command: command + suffix, resume: command + ' --resume {id}' } },
+      });
+    await profile(' -- "Check the parser."');
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    const { id } = await client.request('sessions.create', { cwd: repo, projectId });
+    const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
+    await waitForAgentArgs(output);
+    for (let i = 0; i < 2; i++) {
+      await restartDaemon();
+      await waitFor(() => !daemon.sessions.get(id).needsReopen);
+      const tasks = (await waitForAgentArgs(output)).filter((arg) =>
+        arg.includes('Check the parser.'),
+      );
+      expect(tasks).toHaveLength(1);
+      if (i === 1) expect(tasks[0]).toContain('read_status');
+      await profile('');
+    }
+  });
+
+  it('refuses a profile task that could become an option before the first check-in', async () => {
+    const command = `${fakeCodex(home)} ${fakeAgent}`;
+    const profile = (suffix: string) =>
+      setConfig({ agents: { fake: { command: command + suffix, resume: null } } });
+    await profile(' -- "--unsafe"');
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    const { id } = await client.request('sessions.create', { cwd: repo, projectId });
+    await waitForAgentArgs(() => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id));
+    await profile('');
+    const reopen = vi.spyOn(SessionService.prototype, 'reopen');
+    onTestFinished(() => reopen.mockRestore());
+    await restartDaemon();
+    await expect(reopen.mock.results[0]!.value).rejects.toThrow(/must not start/);
+    expect(daemon.sessions.get(id).needsReopen).toBe(true);
+  });
 
   it('recovers the original manual project prompt without assigned steps', async () => {
     const prompt = 'Check all the API examples';

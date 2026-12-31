@@ -1122,8 +1122,9 @@ export class Daemon {
         (event.event === 'Notification' && event.payload.notification_type === 'idle_prompt')
       )
         this.sessions.clearInitialPrompt(session.id);
-      if (event.event === 'SessionStart' && (!spooled || event.at >= this.startedAt)) {
+      if (event.event === 'SessionStart' && (recovering || !spooled || event.at >= this.startedAt))
         this.sessions.rememberInitialPrompt(session, event.payload.session_id);
+      if (event.event === 'SessionStart' && (!spooled || event.at >= this.startedAt)) {
         this.turns.restoreDependencyWait(session.id, event.payload.session_id);
       }
       const { turn_id, tool_use_id } = event.payload;
