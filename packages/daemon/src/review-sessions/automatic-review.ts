@@ -91,12 +91,14 @@ export abstract class AutomaticReviewer {
   }
 
   protected async runNow(sessionId: string): Promise<void> {
-    if (!this.dueNow(sessionId)) return;
-    const baseTip = await this.deps.refresh(sessionId);
-    if (baseTip === null) return;
-    const { reviews, announce } = this.deps;
-    await reviews.inTurn(sessionId, () => this.send(sessionId, baseTip));
-    announce(sessionId);
+    const { reviews, refresh, announce } = this.deps;
+    let isHeldBack = true;
+    while (isHeldBack && !this.stopped && this.dueNow(sessionId)) {
+      const baseTip = await refresh(sessionId);
+      if (baseTip === null) return;
+      isHeldBack = await reviews.inTurn(sessionId, () => this.send(sessionId, baseTip));
+      announce(sessionId);
+    }
   }
 
   private dueNow(sessionId: string): Outgoing | null {
@@ -106,12 +108,13 @@ export abstract class AutomaticReviewer {
 
   /**
    * Sends what is due at the pinned head, unless something changed. `baseTip` is the tip of the
-   * base branch.
+   * base branch. Answers whether it sent nothing because a request of the owner waits, so that
+   * something can still be due after that request.
    */
-  private async send(sessionId: string, baseTip: string): Promise<void> {
+  private async send(sessionId: string, baseTip: string): Promise<boolean> {
     const { store, reviews, notifier } = this.deps;
     const outgoing = this.dueNow(sessionId);
-    if (!outgoing) return;
+    if (!outgoing) return false;
     const review = store.review(sessionId)!;
     const { slug, number, head, baseRefName, hostData } = review;
     const { event, state, body, threads = [] } = outgoing;
@@ -122,17 +125,19 @@ export abstract class AutomaticReviewer {
     };
     const known = hostData.sentReviews.map(({ id }) => id);
     let isStored = false;
+    let isHeldBack = false;
     const beforeWrite = async () => {
       // The host refuses no review because of the base branch, so this is the last thing to read.
       const now = await host.pullRequestForReview(slug, number);
       const due = this.dueNow(sessionId);
+      isHeldBack = reviews.hasOwnerTurn(sessionId);
       if (
+        isHeldBack ||
         now?.state !== review.state ||
         now.headRefOid !== head ||
         now.baseRefName !== baseRefName ||
         now.baseRefOid !== baseTip ||
         outgoing.allowedBy?.(now) === false ||
-        reviews.hasNewPermission(sessionId) ||
         // The owner can start to type, or to discuss a comment, during that read.
         due?.body !== body ||
         !isDeepStrictEqual(due.threads ?? [], threads)
@@ -174,7 +179,7 @@ export abstract class AutomaticReviewer {
       });
     } catch (error) {
       const { message } = error as Error;
-      if (message === CHANGED) return;
+      if (message === CHANGED) return isHeldBack;
       // The host did not refuse the review, because it did not get one.
       if (!isStored) throw error;
       // The next read of the host finds out.
@@ -189,6 +194,7 @@ export abstract class AutomaticReviewer {
         notifier.changed('reviews', sessionId);
       }
     }
+    return false;
   }
 }
 

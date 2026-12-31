@@ -4,6 +4,7 @@ import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { followedReview } from '../../test/followed-review.ts';
 import { reviewDaemon } from '../../test/review-daemon.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
+import { textId } from '../sessions/text-id.ts';
 import { afterReview, NOT_FOLLOWED } from './following.ts';
 
 const LABEL = '[Fake Autoreview]\n\n';
@@ -380,6 +381,36 @@ describe('autoreview', manyGitCommands, () => {
       expect(record().following.permission).toBe('ask');
     });
 
+    it.each([
+      ['rejects', { action: 'reject' as const, replaces: 'Why?' }],
+      [
+        'edits',
+        { action: 'edit' as const, body: 'Why not?', replaces: 'Why?', proposed: true as const },
+      ],
+    ])('leaves out a comment that the owner %s during the last read', async (_, change) => {
+      await propose('Why?');
+      await propose('Name the limit.');
+      const [first] = (await view()).comments;
+      const { host, client } = world.env;
+      const read = host.pullRequestForReview.bind(host);
+      let changed: Promise<unknown> | null = null;
+      host.pullRequestForReview = async (...params) => {
+        changed ??= client.request('reviews.updateComment', {
+          sessionId: world.session.id,
+          id: first!.id,
+          ...change,
+        });
+        await client.request('config.get', {});
+        return read(...params);
+      };
+      await assess(wait);
+      await settle();
+      expect(changed).not.toBeNull();
+      await changed;
+      expect(submitted()).toMatchObject([{ threads: [{ body: `${LABEL}Name the limit.` }] }]);
+      expect(submitted()).toHaveLength(1);
+    });
+
     it('sends nothing when its comments change while the host prepares the review', async () => {
       await propose('Why?');
       await propose('Name the limit.');
@@ -471,6 +502,64 @@ describe('autoreview', manyGitCommands, () => {
       expect(submitted()).toHaveLength(1);
     });
 
+    it.each([
+      [
+        'an edit of the owner',
+        (id: number) =>
+          world.env.client.request('reviews.updateComment', {
+            sessionId: world.session.id,
+            id,
+            action: 'edit',
+            body: 'Why not?',
+            replaces: 'Why?',
+            proposed: true,
+          }),
+      ],
+      [
+        'a discussion with the owner',
+        async (id: number) => {
+          const sessionId = world.session.id;
+          const { id: threadId } = await world.env.client.request('threads.create', {
+            sessionId,
+            root: world.session.cwd,
+            path: '',
+            fromLine: null,
+            toLine: null,
+            body: 'Is this worth it?',
+            about: { kind: 'comment', id },
+          });
+          await world.env.daemon.reviewSessions.updateDiscussed(
+            sessionId,
+            threadId,
+            textId('Why?'),
+            'Why not?',
+          );
+        },
+      ],
+    ])('keeps the text from %s after a comment went out with a lost answer', async (_, change) => {
+      const { host } = world.env;
+      const send = host.submitReview.bind(host);
+      vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      host.submitReview = async (input) => {
+        await send(input);
+        throw new Error(MAY_HAVE_PUBLISHED_TEXT);
+      };
+      await propose('Why?');
+      await propose('Name the limit.');
+      await assess(wait);
+      await settle();
+      const [first] = (await view()).comments;
+      await change(first!.id);
+      await pollSent();
+      await settle();
+      expect(record().following.rounds).toMatchObject([{ reviewId: 'PRR_1' }]);
+      expect(await comments()).toEqual([
+        { state: 'proposed', body: 'Why not?' },
+        { state: 'submitted', body: 'Name the limit.' },
+      ]);
+      expect(submitted()).toHaveLength(1);
+    });
+
     it('takes no review of the owner for one that the host never got', async () => {
       const { host } = world.env;
       vi.spyOn(process.stderr, 'write').mockReturnValue(true);
@@ -525,8 +614,10 @@ describe('autoreview', manyGitCommands, () => {
     it('tells the agent at once, and gives it the suggestions that wait', async () => {
       await propose('Name the limit.');
       await allow('autoreview');
-      await poll([]);
-      expect(sends().at(-1)).toContain('You run this review for the owner:');
+      // No read of the host comes first.
+      await vi.waitFor(() =>
+        expect(sends().at(-1)).toContain('You run this review for the owner:'),
+      );
       expect(sends().at(-1)).toContain('changed.txt:2: Name the limit.');
       expect(await comments()).toEqual([]);
     });

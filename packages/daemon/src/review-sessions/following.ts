@@ -239,7 +239,7 @@ export interface Following {
   round: { comments: number[]; overall: boolean; assessedAt: number | null };
   /** How often the host refused the review after the assessment of `assessedAt`. */
   roundRefused: { assessedAt: number; tries: number; error: string } | null;
-  /** The ids of the suggestions that the owner edited and did not accept yet. */
+  /** The ids of the suggestions that the owner had a say in, by an edit or in a discussion. */
   editedSuggestions: number[];
   update: UpdateDraft | null;
   /** The updates on their way to the host, and the ones for which its answer got lost. */

@@ -184,8 +184,8 @@ export class ReviewSessionService {
   private readonly sinceReview = new Map<string, { commits: string; files: string[] }>();
   /** The first post of each public reply whose answer from the host is unknown. */
   private readonly unsure = new Map<string, FirstPost>();
-  /** How many permissions of the owner wait for their turn, by session. */
-  private readonly newPermissions = new Map<string, number>();
+  /** How many requests of `inOwnerTurn` did not end yet, by session. */
+  private readonly ownerTurns = new Map<string, number>();
   private readonly finishedWrites = new Map<string, number>();
   /** The number of the last write that resolved or reopened a thread, by session and thread id. */
   private readonly resolveWrites = new Map<string, number>();
@@ -539,28 +539,11 @@ export class ReviewSessionService {
   }
 
   /** Changes what sessionhub can do on its own, as `reviews.setPermission` says. */
-  async setPermission({
+  setPermission({
     sessionId,
     permission,
   }: ParamsOf<'reviews.setPermission'>): Promise<ResultOf<'reviews.setPermission'>> {
-    const waiting = this.newPermissions.get(sessionId) ?? 0;
-    this.newPermissions.set(sessionId, waiting + 1);
-    try {
-      return await this.setPermissionInTurn(sessionId, permission);
-    } finally {
-      const left = this.newPermissions.get(sessionId)! - 1;
-      if (left > 0) this.newPermissions.set(sessionId, left);
-      else this.newPermissions.delete(sessionId);
-    }
-  }
-
-  /** Whether the owner chose a permission that the review does not have yet. */
-  hasNewPermission(sessionId: string): boolean {
-    return this.newPermissions.has(sessionId);
-  }
-
-  private setPermissionInTurn(sessionId: string, permission: ReviewPermission): Promise<null> {
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       if (!['ask', 'after_review', 'without_review', 'autoreview'].includes(permission))
         throw new RpcError(`unknown permission ${String(permission)}`, 'invalid');
       const review = this.reviewOf(sessionId);
@@ -646,6 +629,8 @@ export class ReviewSessionService {
     for (const { reviewId, comments } of sent)
       for (const id of comments) {
         if (this.store.reviewComment(id)?.state !== 'proposed') continue;
+        // The host has the text from before the edit.
+        if (following.editedSuggestions.includes(id)) continue;
         this.store.updateReviewComment(id, { state: 'submitted', hostReviewId: reviewId });
         changed = true;
       }
@@ -674,7 +659,7 @@ export class ReviewSessionService {
     sessionId,
     on,
   }: ParamsOf<'reviews.setReminder'>): Promise<ResultOf<'reviews.setReminder'>> {
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       const { following } = this.reviewOf(sessionId);
       this.store.updateReview(sessionId, { following: { ...following, remind: on === true } });
       this.notifier.changed('reviews', sessionId);
@@ -721,7 +706,7 @@ export class ReviewSessionService {
     replaces,
     proposed,
   }: ParamsOf<'reviews.setOverall'>): Promise<ResultOf<'reviews.setOverall'>> {
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const text = body.trim() === '' ? null : checkedBody(body);
       const changed = proposal !== undefined && review.proposedReview?.at === proposal;
@@ -762,7 +747,7 @@ export class ReviewSessionService {
     proposal,
     replaces,
   }: ParamsOf<'reviews.useProposedOverall'>): Promise<ResultOf<'reviews.useProposedOverall'>> {
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const proposed = review.proposedReview;
       if (
@@ -1019,6 +1004,7 @@ export class ReviewSessionService {
           previous: line.state === 'proposed' ? (line.previous ?? line.body) : line.body,
           state: 'proposed',
         });
+      if (line) this.keepSuggestion(sessionId, line.id);
       else if (overall)
         this.store.updateReview(sessionId, {
           // The agent can still have the code of the earlier head, so the head stays.
@@ -1253,7 +1239,7 @@ export class ReviewSessionService {
     settle = false,
   }: ParamsOf<'reviews.reply'>): Promise<ResultOf<'reviews.reply'>> {
     const group = settle ? 'settled' : 'waiting';
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const text = checkedBody(body);
       const ref = this.hosts.parseUrl(review.url);
@@ -1413,7 +1399,7 @@ export class ReviewSessionService {
     action,
     commentId,
   }: ParamsOf<'reviews.editPoint'>): Promise<ResultOf<'reviews.editPoint'>> {
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const { following } = review;
       const point = pointsOf(review).find((each) => each.id === id);
@@ -1445,7 +1431,7 @@ export class ReviewSessionService {
     sessionId,
     commentId,
   }: ParamsOf<'reviews.markConcern'>): Promise<ResultOf<'reviews.markConcern'>> {
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const comment = ownerComments(review).find(({ id }) => id === commentId);
       if (!comment) throw new RpcError(`the owner has no comment ${commentId}`, 'invalid');
@@ -1557,7 +1543,7 @@ export class ReviewSessionService {
     id,
     settled,
   }: ParamsOf<'reviews.settle'>): Promise<ResultOf<'reviews.settle'>> {
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const thread = review.hostThreads.find((each) => each.id === id);
       if (thread && isConcern(thread, review.hostData.viewer)) {
@@ -1608,7 +1594,7 @@ export class ReviewSessionService {
    * `invalid`, and a session that is no review session.
    */
   addDraft(params: ParamsOf<'reviews.addDraft'>): Promise<ResultOf<'reviews.addDraft'>> {
-    return this.inTurn(params.sessionId, () => this.addDraftNow(params));
+    return this.inOwnerTurn(params.sessionId, () => this.addDraftNow(params));
   }
 
   private async addDraftNow(
@@ -1660,7 +1646,7 @@ export class ReviewSessionService {
   updateComment(
     params: ParamsOf<'reviews.updateComment'>,
   ): Promise<ResultOf<'reviews.updateComment'>> {
-    return this.inTurn(params.sessionId, () => this.updateCommentNow(params));
+    return this.inOwnerTurn(params.sessionId, () => this.updateCommentNow(params));
   }
 
   private async updateCommentNow(
@@ -1740,7 +1726,7 @@ export class ReviewSessionService {
     return publicComment(updated);
   }
 
-  /** Keeps the suggestion `id`, which the owner edited, out of the reviews of the agent. */
+  /** Leaves the suggestion `id`, which the owner had a say in, to the owner. */
   private keepSuggestion(sessionId: string, id: number): void {
     const { following } = this.reviewOf(sessionId);
     const editedSuggestions = [...new Set([...following.editedSuggestions, id])];
@@ -1940,7 +1926,7 @@ export class ReviewSessionService {
       throw new RpcError('a Submit of this review runs now', 'invalid');
     this.submitting.add(params.sessionId);
     try {
-      return await this.inTurn(params.sessionId, async () => {
+      return await this.inOwnerTurn(params.sessionId, async () => {
         try {
           return await this.submitNow(params);
         } finally {
@@ -1954,7 +1940,7 @@ export class ReviewSessionService {
 
   /** Deletes the review in progress, as `reviews.discard` says. */
   discard(sessionId: string): Promise<ResultOf<'reviews.discard'>> {
-    return this.inTurn(sessionId, async () => {
+    return this.inOwnerTurn(sessionId, async () => {
       const { suggestions } = this.reviewOf(sessionId);
       for (const { id, state } of this.store.reviewComments(sessionId))
         if (state === 'draft' || state === 'proposed') this.store.deleteReviewComment(id);
@@ -2308,6 +2294,27 @@ export class ReviewSessionService {
       if (this.turns.get(sessionId) === settled) this.turns.delete(sessionId);
     });
     return turn;
+  }
+
+  /**
+   * As `inTurn`, for a request of the owner that can change what sessionhub sends on its own.
+   * What it sends at that moment waits for the request, as `hasOwnerTurn` says.
+   */
+  private inOwnerTurn<T>(sessionId: string, change: () => Promise<T>): Promise<T> {
+    this.ownerTurns.set(sessionId, (this.ownerTurns.get(sessionId) ?? 0) + 1);
+    const turn = this.inTurn(sessionId, change);
+    const end = () => {
+      const left = this.ownerTurns.get(sessionId)! - 1;
+      if (left > 0) this.ownerTurns.set(sessionId, left);
+      else this.ownerTurns.delete(sessionId);
+    };
+    void turn.then(end, end);
+    return turn;
+  }
+
+  /** Whether the owner asked for a change that the review does not have yet. */
+  hasOwnerTurn(sessionId: string): boolean {
+    return this.ownerTurns.has(sessionId);
   }
 
   private reviewOf(sessionId: string): ReviewRecord {

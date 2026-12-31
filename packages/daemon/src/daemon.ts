@@ -1372,7 +1372,13 @@ export class Daemon {
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
       'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
-      'reviews.setPermission': (params) => this.reviewSessions.setPermission(params),
+      'reviews.setPermission': async (params) => {
+        const result = await this.reviewSessions.setPermission(params);
+        // The next poll tries again when the agent does not take the message now.
+        if (params.permission === 'autoreview')
+          void this.reviewFollower.tell(params.sessionId).catch(() => {});
+        return result;
+      },
       'reviews.setReminder': (params) => this.reviewSessions.setReminder(params),
       'reviews.setWriting': (params) => this.reviewSessions.setWriting(params),
       'reviews.submit': async (params) => {
