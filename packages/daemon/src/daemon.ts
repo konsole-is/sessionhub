@@ -1382,6 +1382,9 @@ export class Daemon {
       'reviews.setReminder': (params) => this.reviewSessions.setReminder(params),
       'reviews.setWriting': (params) => this.reviewSessions.setWriting(params),
       'reviews.submit': async (params) => {
+        // What the agent sent already must not go out again with the comments of the owner.
+        if (this.reviewSessions.hasOpenRound(params.sessionId))
+          await this.reviewPoller.refresh(params.sessionId);
         const sent = await this.reviewSessions.submit(params);
         this.keepSubmitChoices(params);
         // The owner allows it with an approval of their own.

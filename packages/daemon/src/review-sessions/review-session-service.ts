@@ -620,15 +620,22 @@ export class ReviewSessionService {
       this.store.updateReview(sessionId, { proposedReview: null });
   }
 
+  /** Whether a review of the agent went to the host, and no answer or read says that it arrived. */
+  hasOpenRound(sessionId: string): boolean {
+    return this.reviewOf(sessionId).following.rounds.some(({ reviewId }) => reviewId === null);
+  }
+
   /** Marks as submitted what went out in the reviews of the agent that the host has. */
   closeRounds(sessionId: string): void {
-    const { following, proposedReview } = this.reviewOf(sessionId);
+    const { following, proposedReview, overall: accepted } = this.reviewOf(sessionId);
     const { round } = following;
     const sent = following.rounds.filter(({ reviewId }) => reviewId !== null);
     let changed = false;
     for (const { reviewId, comments } of sent)
       for (const id of comments) {
-        if (this.store.reviewComment(id)?.state !== 'proposed') continue;
+        const state = this.store.reviewComment(id)?.state;
+        // The owner can accept a comment while the answer of the host is missing.
+        if (state !== 'proposed' && state !== 'draft') continue;
         // The host has the text from before the edit.
         if (following.editedSuggestions.includes(id)) continue;
         this.store.updateReviewComment(id, { state: 'submitted', hostReviewId: reviewId });
@@ -636,9 +643,13 @@ export class ReviewSessionService {
       }
     const ids = new Set(sent.flatMap(({ comments }) => comments));
     const comments = round.comments.filter((id) => !ids.has(id));
-    const overall = sent.some(({ overallAt }) => overallAt === proposedReview?.at)
-      ? null
-      : proposedReview;
+    const isSent = (text: { at: number } | null) =>
+      text !== null && sent.some(({ overallAt }) => overallAt === text.at);
+    const overall = isSent(proposedReview) ? null : proposedReview;
+    if (isSent(accepted)) {
+      this.store.updateReview(sessionId, { overall: null });
+      changed = true;
+    }
     const isOverallOpen = round.overall && overall !== null;
     if (
       overall !== proposedReview ||
@@ -1714,8 +1725,7 @@ export class ReviewSessionService {
         throw new RpcError(`unknown action ${String(params.action)}`, 'invalid');
     }
     this.store.updateReviewComment(comment.id, patch);
-    if (params.action === 'edit' && patch.state === 'proposed')
-      this.keepSuggestion(params.sessionId, comment.id);
+    if (params.action === 'edit') this.keepSuggestion(params.sessionId, comment.id);
     // The head and the base can have moved while the comment was rejected.
     if (params.action === 'undo') {
       if (this.behindHead(review)) await this.moveNow(review);
@@ -1991,6 +2001,11 @@ export class ReviewSessionService {
     approveWhenSettled,
     remindEarly,
   }: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
+    if (this.hasOpenRound(sessionId))
+      throw new RpcError(
+        "it is not known yet if the agent's last review went out, so try again in a moment",
+        'unavailable',
+      );
     const review = this.reviewOf(sessionId);
     // A draft written at an earlier head goes out only at the lines of the same code now.
     if (this.behindHead(review)) await this.moveNow(review);

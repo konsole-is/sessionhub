@@ -560,6 +560,101 @@ describe('autoreview', manyGitCommands, () => {
       expect(submitted()).toHaveLength(1);
     });
 
+    describe('with a lost answer, after which the owner took over', () => {
+      beforeEach(async () => {
+        const { host } = world.env;
+        const send = host.submitReview.bind(host);
+        vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        host.submitReview = async (input) => {
+          await send(input);
+          host.submitReview = send;
+          throw new Error(MAY_HAVE_PUBLISHED_TEXT);
+        };
+        await propose('Why?', 'Please add a test.');
+        await assess(wait);
+        await settle();
+        await allow('ask');
+      });
+
+      const accept = async () => {
+        const [first] = (await view()).comments;
+        const { sessionId } = record();
+        await world.env.client.request('reviews.updateComment', {
+          sessionId,
+          id: first!.id,
+          action: 'accept',
+          replaces: 'Why?',
+        });
+        await world.env.client.request('reviews.useProposedOverall', {
+          sessionId,
+          proposal: record().proposedReview!.at,
+          replaces: '',
+        });
+        return first!.id;
+      };
+      const submit = () =>
+        world.env.client.request('reviews.submit', {
+          sessionId: world.session.id,
+          event: 'comment',
+          body: 'Please add a test.',
+          head: record().head,
+          overall: 'Please add a test.',
+        });
+
+      it('marks what the owner accepted as sent', async () => {
+        await accept();
+        await pollSent();
+        expect(await comments()).toEqual([{ state: 'submitted', body: 'Why?' }]);
+        expect(record()).toMatchObject({ overall: null, proposedReview: null });
+      });
+
+      it('keeps what the owner accepted and then changed', async () => {
+        const id = await accept();
+        const { sessionId } = record();
+        await world.env.client.request('reviews.updateComment', {
+          sessionId,
+          id,
+          action: 'edit',
+          body: 'Why not?',
+          replaces: 'Why?',
+        });
+        await world.env.client.request('reviews.setOverall', {
+          sessionId,
+          body: 'Please add two tests.',
+          head: record().head,
+          replaces: 'Please add a test.',
+        });
+        await pollSent();
+        expect(await comments()).toEqual([{ state: 'draft', body: 'Why not?' }]);
+        expect(record().overall).toMatchObject({ body: 'Please add two tests.' });
+      });
+
+      it('sends nothing a second time with the review of the owner', async () => {
+        await accept();
+        answer([], { reviews: { nodes: sentReviews() } });
+        await expect(submit()).rejects.toThrow('the overall comment changed');
+        expect(submitted()).toHaveLength(1);
+        expect(await comments()).toEqual([{ state: 'submitted', body: 'Why?' }]);
+      });
+
+      it('refuses the review of the owner while the host does not tell what it has', async () => {
+        await accept();
+        vi.spyOn(world.env.daemon.reviewPoller, 'refresh').mockResolvedValue(null);
+        await expect(submit()).rejects.toThrow('is not known yet');
+        expect(submitted()).toHaveLength(1);
+      });
+
+      it('sends what the owner accepted when the host never got it', async () => {
+        await accept();
+        world.env.host.submitted.length = 0;
+        answer([], { reviews: { nodes: [] } });
+        await submit();
+        expect(submitted()).toMatchObject([
+          { body: 'Please add a test.', threads: [{ body: 'Why?' }] },
+        ]);
+      });
+    });
+
     it('takes no review of the owner for one that the host never got', async () => {
       const { host } = world.env;
       vi.spyOn(process.stderr, 'write').mockReturnValue(true);

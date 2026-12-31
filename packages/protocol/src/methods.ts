@@ -736,7 +736,9 @@ export interface Methods {
    * the review with the code `outdated`, and sends nothing, when `head` is not the pinned head.
    * It refuses with the code `invalid`, and sends nothing, `approve` and `request_changes` on
    * the owner's own pull request, a merged or closed pull request, and a Submit while another
-   * Submit of the review runs. A failure leaves every draft a draft.
+   * Submit of the review runs. It refuses with the code `unavailable`, and sends nothing, while
+   * GitHub does not tell whether the last review of the agent arrived. A failure leaves every
+   * draft a draft.
    */
   'reviews.submit': {
     /**
