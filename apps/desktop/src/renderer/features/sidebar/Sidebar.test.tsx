@@ -165,16 +165,23 @@ describe('Sidebar reviews', () => {
       expect(request).not.toHaveBeenCalledWith('sessions.stop', expect.anything());
     });
 
-    it('marks the folded Stopped heading while the switcher is on a review in it', async () => {
-      installBridge();
-      show([review, stopped], vi.fn(), { switchTargetId: 'r4' });
-      const heading = section().getByRole('button', { name: 'Stopped 1' });
-      expect(heading).toHaveAttribute('data-switch-target', 'true');
-      await userEvent.setup().click(heading);
-      expect(heading).not.toHaveAttribute('data-switch-target');
-      const row = section().getByText('#10 Old login').closest('button');
-      expect(row).toHaveAttribute('data-switch-target', 'true');
-    });
+    it.each([
+      { group: 'Done', target: merged, title: '#8 Dark theme' },
+      { group: 'Stopped', target: stopped, title: '#10 Old login' },
+    ])(
+      'marks the folded $group heading while the switcher is on a review in it',
+      async ({ group, target, title }) => {
+        installBridge();
+        show([review, merged, stopped], vi.fn(), { switchTargetId: target.id });
+        const heading = section().getByRole('button', { name: `${group} 1` });
+        expect(heading).toHaveAttribute('data-switch-target', 'true');
+        expect(document.querySelectorAll('[data-switch-target]')).toHaveLength(1);
+        await userEvent.setup().click(heading);
+        expect(heading).not.toHaveAttribute('data-switch-target');
+        const row = section().getByText(title).closest('button');
+        expect(row).toHaveAttribute('data-switch-target', 'true');
+      },
+    );
 
     it('asks before it archives only the stopped reviews, and names what is lost', async () => {
       const { request } = installBridge({ 'sessions.archiveEnded': () => 1 });

@@ -587,6 +587,7 @@ export function Sidebar({
       !start.review && !grouped.projects.some(({ project }) => project.id === start.projectId),
   );
   const reviewStarts = starts.filter((start) => start.review);
+  const isSwitchTarget = ({ id }: Session) => id === switchTargetId;
   const noReviews = Object.values(reviews).every((group) => group.length === 0);
   const shown = [
     ...grouped.projects.flatMap(({ project, active, done, stopped }) =>
@@ -638,7 +639,7 @@ export function Sidebar({
       setFocusedId(session.id);
       lastFocused.current = { id: session.id, row: element };
     },
-    switchTarget: session.id === switchTargetId,
+    switchTarget: isSwitchTarget(session),
   });
   const doneRow = (session: Session, { child = false, project }: DoneRowPlace = {}) =>
     // sessionhub cannot stop a session that started in a terminal outside it.
@@ -744,7 +745,7 @@ export function Sidebar({
                   switchTarget={
                     folded &&
                     active.some(({ session, children }) =>
-                      [session, ...children].some(({ id }) => id === switchTargetId),
+                      [session, ...children].some(isSwitchTarget),
                     )
                   }
                   onOpen={(opened) => onOpenProject(opened.id)}
@@ -888,6 +889,7 @@ export function Sidebar({
                 sessions={reviews.done}
                 folded={!showDoneReviews}
                 onToggle={() => setShowDoneReviews(!showDoneReviews)}
+                switchTarget={!showDoneReviews && reviews.done.some(isSwitchTarget)}
                 clearLabel="Clear the done reviews"
                 clearTitle="Stop every done review and move it to Stopped"
                 onClear={(from) => {
@@ -906,9 +908,7 @@ export function Sidebar({
                   folded={!showStoppedReviews}
                   onToggle={() => setShowStoppedReviews(!showStoppedReviews)}
                   alert={reviews.stopped.some(needsYou) && 'A stopped review needs you'}
-                  switchTarget={
-                    !showStoppedReviews && reviews.stopped.some(({ id }) => id === switchTargetId)
-                  }
+                  switchTarget={!showStoppedReviews && reviews.stopped.some(isSwitchTarget)}
                   clearLabel="Clear the stopped reviews"
                   clearTitle="Archive every stopped review"
                   onClear={(button) => {
