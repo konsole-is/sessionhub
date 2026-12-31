@@ -17,7 +17,7 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import { sendToGemini, type GeminiDelivery } from './gemini-inbox.ts';
 import { geminiIdle, hasGeminiBackgroundWork } from './gemini-stop.ts';
-import { geminiDeliveryId } from './transcript.ts';
+import { geminiDeliveryId, geminiTurnsFromEnd } from './transcript.ts';
 import type { TurnReports } from './turn-reports.ts';
 
 const transcriptKey = (id: string) => 'gemini-transcript:' + id;
@@ -114,6 +114,12 @@ function emptyTranscript(path: string | null) {
   } catch {
     return false;
   }
+}
+
+function transcriptHasLaterPrompt(path: string | null, at: number) {
+  if (!path) return false;
+  const [latest] = geminiTurnsFromEnd(path);
+  return latest !== undefined && at < latest.prompt.at;
 }
 
 function unfinishedGeminiRequest(path: string | null) {
@@ -685,11 +691,6 @@ export class GeminiAdapter {
     const canceled =
       event.event === 'Stop' &&
       (payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR');
-    if (canceled) {
-      const session = this.store.findSessionByAgentId('gemini', rootConversationId);
-      if (session && (!session.transcriptPath || this.ownsTranscript(session)))
-        cancelReply(session, at);
-    }
     const revision = ++this.revision;
     const visible = await this.waitFor(rootConversationId, conversationId);
     const original =
@@ -702,7 +703,19 @@ export class GeminiAdapter {
       launch && !beforePrompt && event.event === 'Stop'
         ? this.latestBackgroundAt(launch)
         : undefined;
-    if (payload.fullyIdle === true && backgroundAt !== undefined && at < backgroundAt) return;
+    const newerBackground =
+      payload.fullyIdle === true && backgroundAt !== undefined && at < backgroundAt;
+    if (canceled) {
+      const session = visible ? this.store.getSession(visible.sessionId) : original;
+      if (
+        session &&
+        (!session.transcriptPath || this.ownsTranscript(session)) &&
+        (!newerBackground ||
+          (!launch?.turn?.prompt && transcriptHasLaterPrompt(session.transcriptPath, at)))
+      )
+        cancelReply(session, at);
+    }
+    if (newerBackground) return;
     const stale =
       !launch ||
       launch.turnRevision > revision ||

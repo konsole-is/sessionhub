@@ -6212,9 +6212,19 @@ it.each(['live', 'restart', 'detached', 'fork'])(
   },
 );
 
-it.each(['refresh', 'checkout', 'saved question', 'fork'])(
-  'keeps a request open when newer background work invalidates Stop (%s)',
-  async (timing) => {
+it.each([
+  ['NO_TOOL_CALL', 'refresh'],
+  ['NO_TOOL_CALL', 'checkout'],
+  ['NO_TOOL_CALL', 'saved question'],
+  ['NO_TOOL_CALL', 'fork'],
+  ['USER_CANCELED', 'refresh'],
+  ['USER_CANCELED', 'pending report'],
+  ['ERROR', 'running'],
+  ['ERROR', 'status only'],
+  ['ERROR', 'fork'],
+])(
+  'keeps a request open when newer background work invalidates Stop (%s, %s)',
+  async (terminationReason, timing) => {
     const a = await start();
     await a.status('a');
     if (timing === 'saved question') await askWhichBranch();
@@ -6223,13 +6233,13 @@ it.each(['refresh', 'checkout', 'saved question', 'fork'])(
     const started = Date.now() + 1;
     const at = started + 2;
     await waitFor(() => Date.now() > at);
-    if (timing !== 'saved question')
+    if (timing !== 'saved question' && timing !== 'status only')
       await hook('a', 'PreInvocation', { lastUserInput: text }, started);
     writeGeminiTurns(file, [prompt, progress], started);
-    const delayed = () =>
-      hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, at);
+    const delayed = () => hook('a', 'Stop', { fullyIdle: true, terminationReason }, at);
     const running = () => a.status('a', { subagents: [{ status: 'running' }] });
     if (timing === 'refresh') await delayRefresh(delayed, running);
+    else if (timing === 'pending report') await delayRefresh(running, delayed);
     else if (timing === 'checkout') {
       vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
         await running();
@@ -6249,6 +6259,34 @@ it.each(['refresh', 'checkout', 'saved question', 'fork'])(
     await stop('a', { continuationActive: true });
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
     expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(0);
+    expect(daemon.store.geminiCancellations(a.id)).not.toContain(at);
+  },
+);
+
+it.each(['invocation', 'status only'])(
+  'reconciles an earlier cancellation while a newer prompt runs a subagent (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    const first = pendingGeminiComment(a.id);
+    const second = pendingGeminiComment(a.id);
+    const file = join(home, 'a.jsonl');
+    writeGeminiTurns(file, [first.prompt, progress]);
+    await a.status('fork');
+    await a.status('a');
+    expect(first.messages()).toEqual(['Explain.', 'Investigating.']);
+    const rows = [first.prompt, progress, { ...second.prompt, at: 1200 }];
+    writeGeminiTurns(file, rows);
+    if (source === 'invocation')
+      await hook('a', 'PreInvocation', { lastUserInput: second.text }, 1200);
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    await hook('a', 'Stop', { fullyIdle: true, terminationReason: 'USER_CANCELED' }, 1150);
+    expect(first.messages()).toEqual(['Explain.']);
+    expect(a.session().state).toBe('working');
+    writeGeminiTurns(file, [...rows, { ...finalAnswer, at: 1300 }]);
+    await stop('a', { continuationActive: true });
+    expect(second.messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(first.messages()).toEqual(['Explain.']);
   },
 );
 
