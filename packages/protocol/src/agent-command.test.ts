@@ -1,11 +1,13 @@
 import { expect, it } from 'vitest';
 import {
   addAgentArguments,
+  agentPrompt,
   agyCommand,
   bashCommands,
   claudeCommand,
   codexCommand,
   codexHasPrompt,
+  codexPrompt,
   isAgyCommand,
   profileCommands,
   startsMoreThanAgent,
@@ -2290,6 +2292,7 @@ it.each([
   ["codex $'\\x2d\\055' --remote", "codex --new $'\\x2d\\055' --remote"],
   ['codex $(echo hi # )\n); echo', 'codex $(echo hi # )\n) --new ; echo'],
   ['codex $(echo hi\\ #word); echo', 'codex $(echo hi\\ #word) --new ; echo'],
+  ['codex "$\\\n(printf " -- ")"; echo', 'codex "$\\\n(printf " -- ")" --new ; echo'],
   ['codex $(echo $(echo hi)#tag); echo next', 'codex $(echo $(echo hi)#tag) --new ; echo next'],
   ['codex $(echo $(echo hi) # )\n); echo', 'codex $(echo $(echo hi) # )\n) --new ; echo'],
   ['codex $(case x in x) echo ok;; esac)', 'codex $(case x in x) echo ok;; esac) --new'],
@@ -2394,4 +2397,340 @@ it.each([
   ["claude -- 'Review the changes'", false],
 ])('finds a prompt in the Codex command %s: %s', (command, expected) => {
   expect(codexHasPrompt(command)).toBe(expected);
+});
+
+it.each([
+  ['codex -- "Check the parser."', 'Check the parser.'],
+  ['codex summarize', 'summarize'],
+  ["codex 'Check'", 'Check'],
+  ['codex --model fast summarize', 'summarize'],
+  ['codex review', undefined],
+  ['codex -- review', 'review'],
+  ['codex exec "Check the parser."', undefined],
+  ['codex e -- review', undefined],
+  ['codex mcp list', undefined],
+  ['codex help review', undefined],
+  ["exec env MODE=test codex --model fast 'Check the parser.' > log", 'Check the parser.'],
+  ["codex -c 'model = x' --no-alt-screen Check\\ this # later", 'Check this'],
+  ["codex -- 'Read $(id) and $USER literally.' && echo done", 'Read $(id) and $USER literally.'],
+  ['codex -- "Check the \\$TARGET parser."', 'Check the $TARGET parser.'],
+  ['codex -- \\$TARGET', '$TARGET'],
+  ['codex resume 0199 -- "\\$\\\nTARGET"', '$TARGET'],
+  ["codex -- '$\\\nTARGET'", '$\\\nTARGET'],
+  ['codex -- "$\\\n."', '$.'],
+  ['codex -- "Read *.ts"', 'Read *.ts'],
+  ['codex -- \\*.ts', '*.ts'],
+  ["codex --model $MODEL -- 'Check the parser.'", 'Check the parser.'],
+  ["codex resume $ID -- 'Read $ID'", 'Read $ID'],
+  ['codex --model "$MODEL"', undefined],
+  ['codex -mfoo -- review', 'review'],
+  ['codex -pwork "Review the parser."', 'Review the parser.'],
+  ['codex resume -mfoo --last continue', 'continue'],
+  ['codex --future-switch -- review', 'review'],
+  ['codex --add-dir - "Review the parser."', 'Review the parser.'],
+  ['codex --add-dir - resume 0199 "Review the parser."', 'Review the parser.'],
+  ['codex resume --last --add-dir - continue', 'continue'],
+  ['codex resume --add-dir --last 0199', undefined],
+  ['codex fork --add-dir=--last 0199 -- continue', 'continue'],
+  ['codex resume --add-dir=-docs --last -- --search', '--search'],
+  ['codex resume "$ID"', undefined],
+  ['codex resume -m x 0199 -- continue', 'continue'],
+  ['codex resume -- 0199 continue', 'continue'],
+  ['codex fork --last continue', 'continue'],
+  ['codex fork -- 0199', undefined],
+  ["codex resume --last --add-dir '/work/my project'", undefined],
+  ["codex -c 'model = x' --model 'two words'", undefined],
+  ["claude -- 'Check the parser.'", undefined],
+])('extracts only the Codex prompt from %s', (command, expected) => {
+  expect(codexPrompt(command)).toBe(expected);
+});
+
+it.each([
+  ['codex -- "Check the $TARGET parser."', 'bash'],
+  ['codex --add-dir - "Check the $TARGET parser."', 'bash'],
+  ['codex "$TARGET"', 'sh'],
+  ['codex -- $TARGET', 'sh'],
+  ['codex -- $\\\nTARGET', 'bash'],
+  ['codex -- "$\\\n\\\n{TARGET}"', 'bash'],
+  ['codex resume --last -- "Read $\\\n(printf alpha)"', 'bash'],
+  ['codex resume 0199 -- "$\\\n((1+2))"', 'bash'],
+  ['codex -- "$\\\nTARGET"', 'dash'],
+  ['codex -- "Check "${TARGET}', 'bash'],
+  ['codex -- "Read $(cat task)"', 'bash'],
+  ['codex -- "Check `hostname`"', 'sh'],
+  ['codex -- $((1+2))', 'bash'],
+  ['codex -- "Check $=TARGET"', 'zsh'],
+  ['codex -- "Check $^TARGET"', 'zsh'],
+  ['codex -- TASK=~/repo', 'bash'],
+  ['codex -- TASK+=~/repo', 'bash'],
+  ['codex -- TA\\\nSK=\\\n~/repo', 'bash'],
+  ['codex -- TASK=~\\\n/repo', 'bash'],
+  ['codex -- TASK=~"literal":~/repo', 'bash'],
+  ['codex -- TASK=src:~/repo', 'bash'],
+  ['codex -- TASK=~/"my repo"', 'bash'],
+  ['codex resume 0199 -- TASK="src":~/repo', 'bash'],
+  ['codex resume --last _TASK2+=src:~+/repo', 'bash'],
+  ['codex -- ~/task', 'zsh'],
+  ['codex -- =ls', 'zsh'],
+  ['codex -- ""=ls', 'zsh'],
+  ['codex resume 0199 -- ="ls"', 'zsh'],
+  ['codex -- *.ts', 'sh'],
+  ['codex -- {a,b}', 'bash'],
+  ['codex -- (cat task)', 'fish'],
+  ['codex resume 0199 -- "$TASK"', 'bash'],
+  ['codex fork --last "$TASK"', 'bash'],
+])('counts the prompt in %s without replaying a %s expansion', (command, shell) => {
+  expect(codexHasPrompt(command, shell)).toBe(true);
+  expect(codexPrompt(command, shell)).toBeNull();
+});
+
+it.each([
+  ['"TASK=~/repo"', 'TASK=~/repo'],
+  ['TASK="~/repo"', 'TASK=~/repo'],
+  ['TASK=\\~/repo', 'TASK=~/repo'],
+  ['TASK=~"/repo"', 'TASK=~/repo'],
+  ['TASK=~\\/repo', 'TASK=~/repo'],
+  ['TASK"="~/repo', 'TASK=~/repo'],
+  ['TASK\\=~/repo', 'TASK=~/repo'],
+  ['TASK=src":"~/repo', 'TASK=src:~/repo'],
+  ['TASK=src\\:~/repo', 'TASK=src:~/repo'],
+  ['TASK=src=~/repo', 'TASK=src=~/repo'],
+  ['TASK-NAME=~/repo', 'TASK-NAME=~/repo'],
+  ['src:~/repo', 'src:~/repo'],
+])('keeps the tilde literal in the Bash argument %s', (argument, expected) => {
+  expect(agentPrompt('codex -- ' + argument)).toBe(expected);
+});
+
+it.each(['sh', 'dash', 'zsh', 'fish'])('keeps assignment arguments literal in %s', (shell) => {
+  expect(agentPrompt('codex -- TASK=~/repo', shell)).toBe('TASK=~/repo');
+  expect(agentPrompt('codex resume 0199 -- TASK=src:~/repo', shell)).toBe('TASK=src:~/repo');
+});
+
+it.each([
+  'claude -- "Review !!"',
+  'claude --resume original "Review !$"',
+  'codex -- !!',
+  'codex resume 0199 -- "Review !-2"',
+  'claude -- !echo',
+  'codex -- "Review !?parser?"',
+  'claude -- !#',
+])('counts the task in %s without replaying Bash or Zsh history', (command) => {
+  expect(agentPrompt(command, 'bash')).toBeNull();
+  expect(agentPrompt(command, 'zsh')).toBeNull();
+});
+
+it.each([
+  ["claude -- 'Review !!'", 'Review !!'],
+  ['codex -- \\!\\!', '!!'],
+  ['claude -- "Review \\!\\!"', 'Review \\!\\!'],
+  ['codex resume 0199 -- "Done!"', 'Done!'],
+  ['claude -- "Check! A!=B"', 'Check! A!=B'],
+])('keeps literal exclamation marks in the Bash task %s', (command, expected) => {
+  expect(agentPrompt(command, 'bash')).toBe(expected);
+});
+
+it('keeps history references literal under dash', () => {
+  expect(agentPrompt('claude -- "Review !!"', 'dash')).toBe('Review !!');
+  expect(agentPrompt('codex resume 0199 -- !$', 'dash')).toBe('!$');
+});
+
+it.each([
+  ['claude -- "Review !{echo}"', null],
+  ['codex resume 0199 -- "Review !:1"', null],
+  ['codex -- "Done!"', null],
+  ['codex -- Done!', 'Done!'],
+  ['codex -- "Review \\!\\!"', null],
+  ['claude --resume original "Review \\!\\!"', null],
+  ["claude -- 'Review !!'", 'Review !!'],
+  ["claude -- 'Review \\!\\!'", 'Review \\!\\!'],
+  ['codex -- \\!\\!', '!!'],
+  ['claude -- "Check! A!=B !(note)"', 'Check! A!=B !(note)'],
+])('respects Zsh history quoting in %s', (command, expected) => {
+  expect(agentPrompt(command, 'zsh')).toBe(expected);
+});
+
+it.each([
+  ['claude --resume original -- =ls', null],
+  ['claude -- "=ls"', '=ls'],
+  ["codex -- '='ls", '=ls'],
+  ['codex resume 0199 -- \\=ls', '=ls'],
+  ['claude -- task=ls', 'task=ls'],
+  ['codex -- =', '='],
+  ['codex -- =""', '='],
+])('respects leading equals quoting in the Zsh task %s', (command, expected) => {
+  expect(agentPrompt(command, 'zsh')).toBe(expected);
+});
+
+it.each(['bash', 'dash', 'sh', 'fish'])('keeps a leading equals sign literal in %s', (shell) => {
+  expect(agentPrompt('codex -- =ls', shell)).toBe('=ls');
+});
+
+it('keeps literal brace arguments under dash', () => {
+  const shell = 'dash';
+  expect(agentPrompt('codex -- TASK={1..3}', shell)).toBe('TASK={1..3}');
+  expect(agentPrompt('claude --resume original -- {one,two}', shell)).toBe('{one,two}');
+  expect(agentPrompt('claude --model {opus,summarize}', shell)).toBeUndefined();
+  expect(agentPrompt('codex resume 0199 -m model*', shell)).toBeNull();
+  expect(agentPrompt('codex -- {a,b}*', shell)).toBeNull();
+});
+
+it.each(['bash', 'sh', 'zsh', 'ksh'])('does not replay brace expansions under %s', (shell) => {
+  expect(agentPrompt('codex -- TASK={1..3}', shell)).toBeNull();
+  expect(agentPrompt('claude -- {one,two}', shell)).toBeNull();
+});
+
+it.each([
+  'claude --model $MODEL',
+  'claude --model $MODEL --',
+  'claude --model $MODEL -- summarize',
+  'claude --resume original --model $MODEL -- summarize',
+  'claude --model $MODEL summarize',
+  'claude --resume original --model=${MODEL}',
+  'claude --model "prefix-"$MODEL',
+  'claude --model "$@"',
+  'claude --model "${@}"',
+  'claude --model "${!MODEL_@}"',
+  'claude --model "${UNSET_VAR:-${MODELS[@]}}"',
+  'codex resume 0199 -m"${UNSET_VAR:-$@}"',
+  'claude --resume original --model "${MODELS[@]}"',
+  'codex --model="${MODELS[@]:1}"',
+  'codex resume 0199 -m"$@"',
+  'codex fork --last --model "${!MODELS[@]}"',
+  'claude --model {opus,summarize}',
+  'claude --model {{opus},summarize}',
+  'codex --model }{opus,summarize}',
+  'claude --resume original --model model* -- summarize',
+  'claude --model model?',
+  'codex --model model[12]',
+  'codex resume 0199 -m model{1..2}',
+  'codex fork --last --model=model*',
+  'codex --model $MODEL',
+  'codex --model=$MODEL',
+  'codex resume 0199 -m$MODEL',
+  'codex resume -m $MODEL -- 0199',
+  'codex fork -m $MODEL -- 0199',
+  'codex resume 0199 --model $MODEL continue',
+  'codex resume --last --model ${MODEL}',
+  'codex -m $(cat model)',
+])('reserves a possible task when the shell can split the option in %s', (command) => {
+  expect(agentPrompt(command)).toBeNull();
+});
+
+it('counts explicit Zsh field splitting in an option value', () => {
+  expect(agentPrompt('claude --model $=MODEL', 'zsh')).toBeNull();
+  expect(agentPrompt('codex resume -m$=MODEL --last', 'zsh')).toBeNull();
+  expect(agentPrompt('claude --model $=MODEL', 'bash')).toBeUndefined();
+});
+
+it.each([
+  ['claude --model "$MODEL"', undefined],
+  ['claude --model "$MODEL" summarize', 'summarize'],
+  ['claude --resume original --model="${MODEL}"', undefined],
+  ['claude --model "$SESSIONHUB_MODEL"', undefined],
+  ['claude --model "$*"', undefined],
+  ['claude --model "${MODELS[*]}"', undefined],
+  ['claude --model "${MODELS[0]}"', undefined],
+  ['claude --model "${#MODELS[@]}"', undefined],
+  ['claude --model "\\$@"', undefined],
+  ["codex --model '${MODELS[@]}'", undefined],
+  ['codex resume 0199 -m"\\${MODELS[@]}"', undefined],
+  ['codex --model "$(printf %s "$@")"', undefined],
+  ['claude --model "${UNSET_VAR:-$(printf %s "$@")}"', undefined],
+  ['claude --model "${UNSET_VAR:-${#MODELS[@]}}"', undefined],
+  ['claude --add-dir "${DIRS[@]}"', undefined],
+  ['claude --model \\$MODEL', undefined],
+  ['claude --model "$MODEL" -- summarize', 'summarize'],
+  ['claude summarize --model $MODEL', 'summarize'],
+  ['claude --add-dir $DIRS', undefined],
+  ['claude --add-dir src/* docs/{a,b}', undefined],
+  ['claude --model "{opus,summarize}"', undefined],
+  ['claude --resume original --model model\\*', undefined],
+  ['claude summarize --model model?', 'summarize'],
+  ["codex --model 'model[12]'", undefined],
+  ['codex resume 0199 -m model\\? -- continue', 'continue'],
+  ['codex --model model* -- review', 'review'],
+  ['codex --model=\\$MODEL', undefined],
+  ['codex resume 0199 -m"$MODEL"', undefined],
+  ['codex --model "$(cat model)"', undefined],
+  ['codex --model $((1+2))', undefined],
+  ["codex -m '$MODEL'", undefined],
+  ['codex resume 0199 --model $MODEL -- continue', 'continue'],
+  ['codex fork --model $MODEL -- 0199 continue', 'continue'],
+  ['codex resume --model $MODEL --last -- continue', 'continue'],
+])('preserves explicit prompts and single option values in %s', (command, expected) => {
+  expect(agentPrompt(command)).toBe(expected);
+});
+
+it.each([
+  ['claude --add-dir src "other project"', undefined],
+  ['claude --resume original --add-dir src "$DOCS"', undefined],
+  ['claude --add-dir src - docs tests', undefined],
+  ['claude --add-dir src --add-dir docs "other project"', undefined],
+  ['claude --add-dir=src summarize', 'summarize'],
+  ['claude summarize --add-dir src docs', 'summarize'],
+  ['claude --add-dir -p docs', undefined],
+  ['claude --add-dir -docs src --model opus summarize', 'summarize'],
+  ['claude --add-dir src docs -- doctor', 'doctor'],
+  ['claude --resume original --add-dir src docs -- --hello', '--hello'],
+  ['claude --add-dir src docs -p "$TASK"', null],
+  ['claude --allowedTools Read Edit --disallowed-tools Bash Write', undefined],
+  ['claude --allowed-tools Read Edit --disallowedTools Bash Write', undefined],
+  ['claude --betas beta1 beta2 --tools Read Edit', undefined],
+  ['claude --file id1:docs id2:code --mcp-config a.json b.json', undefined],
+  ['claude --mcp-config a.json b.json --strict-mcp-config summarize', 'summarize'],
+  ['claude --plugin-dir ./plugin summarize', 'summarize'],
+  ['codex --add-dir src "Check the parser."', 'Check the parser.'],
+])('distinguishes a task from Claude option values in %s', (command, expected) => {
+  expect(agentPrompt(command)).toBe(expected);
+});
+
+it.each([
+  ['claude -- "Check the parser."', 'Check the parser.'],
+  ["exec env MODE=test claude --model opus 'Check the parser.'", 'Check the parser.'],
+  ['claude --verbose --dangerously-skip-permissions Check\\ this', 'Check this'],
+  ['claude --resume original "Check the parser."', 'Check the parser.'],
+  ['claude --resume original "Check the $\\\nTARGET parser."', null],
+  ["claude -- $\\\n'Review\\tparser'", 'Review\tparser'],
+  ['claude --system-prompt "- Be brief" "Check the parser."', 'Check the parser.'],
+  ["claude --resume original --append-system-prompt '- Be brief' summarize", 'summarize'],
+  ['claude --system-prompt "- Be brief" "$TASK"', null],
+  ['claude --debug --model opus', undefined],
+  ['claude --brief --model opus summarize', 'summarize'],
+  ['claude --brief -- doctor', 'doctor'],
+  ['claude --brief summarize', 'summarize'],
+  ['claude --restricted --safe-mode --desktop "Check the parser."', 'Check the parser.'],
+  ['claude --name -docs "Check the parser."', 'Check the parser.'],
+  ['claude -n --brief --settings -docs.json --debug-file -debug.log summarize', 'summarize'],
+  ['claude --system-prompt "--model" summarize', 'summarize'],
+  ['claude --system-prompt "--" doctor', undefined],
+  ['claude --future-option -- doctor', 'doctor'],
+  ['claude --future-option --model opus', undefined],
+  ['claude --future-option "two words"', undefined],
+  ['claude -r --model opus summarize', 'summarize'],
+  ['claude --worktree docs --resume -- "Check the parser."', 'Check the parser.'],
+  ['claude --continue "Check $HOME"', null],
+  ['claude --resume original -- TASK=src:~/repo', null],
+  ["claude -p 'Check $HOME'", 'Check $HOME'],
+  ["claude -p 'Summarize.'", 'Summarize.'],
+  ["claude 'Summarize.'", 'Summarize.'],
+  ['claude summarize', 'summarize'],
+  ['claude -p summarize', 'summarize'],
+  ['claude --model opus summarize', 'summarize'],
+  ['claude --resume original summarize', 'summarize'],
+  ['claude -- doctor', 'doctor'],
+  ['claude --model opus', undefined],
+  ['claude help', undefined],
+  ['claude plugins list', undefined],
+  ['claude mcp add example -- node server.js', undefined],
+  ['claude upgrade', undefined],
+  ['claude doctor', undefined],
+  ['claude --model "my model" --append-system-prompt "Help the owner."', undefined],
+  ['claude --resume "last session"', undefined],
+  ['claude --settings "$SETTINGS" --verbose', undefined],
+  ['claude --model=x', undefined],
+  ['claude', undefined],
+  ['node claude -- "Check the parser."', undefined],
+  ['codex -- "Check the parser."', 'Check the parser.'],
+])('extracts the profile task in %s', (command, expected) => {
+  expect(agentPrompt(command)).toBe(expected);
 });

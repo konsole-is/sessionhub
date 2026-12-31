@@ -11,6 +11,7 @@ import {
 import { slugOf, type PullRequestRef } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
+import type { Autopilot } from '../projects/autopilot.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
@@ -79,6 +80,7 @@ const turnRuns = (session: SessionRecord) =>
   (session.state === 'needs_you' && session.attentionKind === 'permission');
 
 export interface CiSenderOptions {
+  autopilot: Autopilot;
   store: Store;
   reviews: ReviewService;
   sessions: SessionService;
@@ -129,7 +131,7 @@ export class CiSender {
   /** Starts to watch the changes of the daemon. */
   start(): void {
     this.options.notifier.on('changed', ({ topic }) => {
-      if (topic === 'git' || topic === 'sessions') this.schedule();
+      if (topic === 'git' || topic === 'sessions' || topic === 'projects') this.schedule();
     });
     this.schedule();
   }
@@ -242,15 +244,42 @@ export class CiSender {
    * Whether the owning agent can hear `entry` now, later, or not at all. An approval waits
    * until the agent waits on outside work. While CI results are off, so does an end.
    */
-  private newsDelivery({ sessionId, event }: PullRequestNews): 'send' | 'keep' | 'drop' {
-    const { store, sessions, config } = this.options;
+  private newsDelivery(entry: PullRequestNews): 'send' | 'keep' | 'drop' {
+    const { sessionId, event } = entry;
+    const { store, sessions, config, autopilot } = this.options;
     const session = store.getSession(sessionId);
     if (!session || !hearsOfMerges(store, sessions, session)) return 'drop';
     if (session.state === 'ended' || session.state === 'archived') return 'drop';
     // The state of a held session is not final yet.
     if (this.stopped || this.held.has(sessionId)) return 'keep';
     if (session.state !== 'waiting' && !(isEnd(event) && config().reviews.ciResults)) return 'keep';
+    if (
+      !autopilot.canWake(
+        session,
+        sessions.gemini.ownsSession(sessionId) && !!sessions.geminiMessages.newsGroup(entry),
+      )
+    )
+      return 'keep';
     return ciDelivery(session, 'idle', sessions.queueOpen(sessionId));
+  }
+
+  private wakeOptions(sessionId: string, release?: () => void) {
+    const { sessions, store, autopilot } = this.options;
+    let undo: (() => void) | undefined;
+    const projectId = store.projectOfSession(sessionId);
+    return {
+      ...(projectId && {
+        returnOnInboxRejection:
+          store.projectAutopilot(projectId).enabled && sessions.queueOpen(sessionId),
+        beforeSubmit: (viaInbox?: boolean) => {
+          undo = autopilot.reserveWake(sessionId, undefined, viaInbox);
+        },
+      }),
+      onInboxRejected: () => {
+        undo?.();
+        release?.();
+      },
+    };
   }
 
   /** Tells the owning agents that their pull requests merged, closed or got an approval. */
@@ -302,6 +331,7 @@ export class CiSender {
         .deliverToAgent(sessionId, text, {
           label: { from: 'sessionhub', purpose: NEWS_PURPOSE },
           prNews: all,
+          ...this.wakeOptions(sessionId),
           ready,
           canSubmit: ready,
           onSubmitted: () => {
@@ -420,19 +450,27 @@ export class CiSender {
     if (due.length === 0 || !this.options.config().reviews.ciResults) return;
     for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
     const gemini = sessions.gemini.ownsSession(session.id);
-    if (gemini) {
-      // Each PR refreshes independently after a restart.
+    const pending = () => {
       const previous = sessions.geminiMessages.pendingCi(session.id);
-      const replay = due.find(
+      return due.find(
         (entry) =>
           entry.key === previous?.key &&
           entry.version === previous.version &&
           entry.record.foundAt === previous.foundAt,
       );
+    };
+    if (gemini) {
+      // Each PR refreshes independently after a restart.
+      const replay = pending();
       due = replay ? [replay] : due.slice(0, 1);
     }
+    const canWake = () => {
+      const current = store.getSession(session.id);
+      return !!current && this.options.autopilot.canWake(current, gemini && !!pending());
+    };
     if (
       this.held.has(session.id) ||
+      !canWake() ||
       ciDelivery(now, settings.sendWhen, sessions.queueOpen(session.id)) !== 'send' ||
       !sessions.agentRunning(session.id) ||
       this.viaHook(now) ||
@@ -464,6 +502,7 @@ export class CiSender {
         !!latest &&
         config.ciResults &&
         !this.held.has(session.id) &&
+        canWake() &&
         ciDelivery(latest, config.sendWhen, sessions.queueOpen(session.id)) === 'send' &&
         !this.viaHook(latest) &&
         withOpenQuestion(config.ciInstructions, latest) === instructions &&
@@ -483,8 +522,8 @@ export class CiSender {
           for (const entry of batch) this.sending.add(entry.key);
           return true;
         },
-        onInboxRejected: release,
-        canSubmit: () => !this.stopped,
+        ...this.wakeOptions(session.id, release),
+        canSubmit: () => !this.stopped && canWake(),
         onSubmitted: () => this.markSent(session.id, this.stillDue(batch, 'acknowledge')),
       })
       .then((delivered) => {

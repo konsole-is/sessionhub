@@ -241,6 +241,48 @@ describe('McpTools.call', () => {
       });
   });
 
+  it('accepts a dependency wait only for an external wait on a step held by the caller', async () => {
+    const { store, tools, projects } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.insertSession(sessionRecord({ id: 'b' }));
+    const { id: projectId } = projects.create({ name: 'Export' });
+    const wait = { waiting_for: 'external', waiting_on: 'Parser', dependency_step_id: 'gone' };
+    const end = (args: object) => tools.call(caller, 'end_turn', args);
+    await expect(end(wait)).rejects.toMatchObject({ code: 'invalid' });
+    for (const sessionId of ['a', 'b']) projects.addSession(projectId, sessionId);
+    projects.changePlan({
+      projectId,
+      changes: [
+        { kind: 'add', title: 'Parser', after: null, sessionId: 'b' },
+        { kind: 'add', title: 'Docs', after: null, sessionId: 'a' },
+      ],
+    });
+    const [docs, parser] = projects.get(projectId).steps;
+    const dependency_step_id = docs!.id;
+    await expect(end({ ...wait, dependency_step_id: parser!.id })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    await expect(end({ ...wait, dependency_step_id })).rejects.toMatchObject({ code: 'invalid' });
+    projects.changePlan({
+      projectId,
+      sessionId: 'a',
+      changes: [{ kind: 'declare', stepId: dependency_step_id, waitsFor: [], repository: null }],
+    });
+    await expect(end({ ...wait, dependency_step_id })).rejects.toMatchObject({ code: 'invalid' });
+    projects.changePlan({
+      projectId,
+      sessionId: 'a',
+      changes: [
+        { kind: 'wait', stepId: dependency_step_id, on: parser!.id, reason: 'Names the formats' },
+        { kind: 'declare', stepId: dependency_step_id, waitsFor: [parser!.id], repository: null },
+      ],
+    });
+    await expect(
+      end({ waiting_for: 'answer', question: 'Ready?', dependency_step_id }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    await expect(end({ ...wait, dependency_step_id })).resolves.toContain('Parser');
+  });
+
   describe('a wait on a merge', () => {
     const wait = { waiting_for: 'external', waiting_on: 'your merge of #120' };
     const warning = 'cannot tell this session when a pull request merges';

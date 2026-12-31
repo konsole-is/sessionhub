@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PullRequestDetail } from '@sessionhub/protocol';
 import { githubLinks } from '../hosts/github/links.ts';
-import type { HostItemRecord } from '../store/store.ts';
-import { isDue, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
+import type { HostItemRecord, TrackedItem } from '../store/store.ts';
+import { isDue, itemMembers, type ItemMember } from './items.ts';
 
 const MINUTE = 60_000;
 const PR = 'https://github.com/acme/widgets/pull/5';

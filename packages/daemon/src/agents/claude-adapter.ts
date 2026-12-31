@@ -487,7 +487,8 @@ export class ClaudeAdapter {
       const shell = this.agentShellPid(session.id);
       if (shell !== null && !event.ancestors.includes(shell)) return null;
     }
-    if (!session.outside && spooled && event.at <= this.startedAt()) {
+    const fromPreviousDaemon = !session.outside && spooled && event.at <= this.startedAt();
+    if (fromPreviousDaemon) {
       if (this.agentShellPid(session.id) !== null) return null;
       if (codex && session.state === 'starting' && event.event !== 'SessionStart') return null;
     }
@@ -618,7 +619,12 @@ export class ClaudeAdapter {
       const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
       this.turnComments.set(session.id, { commentId, at: event.at });
     }
-    if (event.event === 'SessionEnd') this.turns?.forget(session.id);
+    if (
+      event.event === 'SessionEnd' &&
+      !this.stale &&
+      (!fromPreviousDaemon || payload.reason === 'clear')
+    )
+      this.turns?.forget(session.id);
     if (closing) {
       if (closing === 'Stopped' && !session.outside && event.event === 'UserPromptSubmit') {
         // A replay after restart no longer knows that Stop protected the report.
@@ -667,6 +673,7 @@ export class ClaudeAdapter {
         if (session.outside) this.store.setValue(`outsideRefused:${session.id}`, null);
         this.setState(session, 'working');
         if (!spooled) void this.turns?.start(session.id, event.at);
+        else if (this.turnUpdated) this.turns?.clearEnd(session.id);
         break;
       }
       case 'PreToolUse': {
@@ -796,7 +803,7 @@ export class ClaudeAdapter {
         if (session.state === 'archived' || this.stale || payload.reason === 'clear') break;
         // A hosted terminal does not outlive the daemon that ran it. So the earlier daemon
         // ended this agent when it stopped, and the session resumes.
-        if (spooled && !session.outside && event.at <= this.startedAt()) break;
+        if (fromPreviousDaemon) break;
         this.store.updateSession(session.id, {
           state: 'ended',
           endedAt: event.at,

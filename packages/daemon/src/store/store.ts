@@ -20,6 +20,7 @@ import type {
   PhaseLink,
   PhaseState,
   Project,
+  ProjectAutopilot,
   ProjectDesign,
   ProjectRepository,
   ProjectStep,
@@ -136,6 +137,8 @@ export interface PendingFix {
     attempt: number;
     at: number;
     answer?: string;
+    /** What the owner wrote in a review of their own pull request. */
+    own?: string;
     instructions?: { text: string; answers: boolean };
     quote: { author: string; text: string; at: number; hostId?: string };
   };
@@ -162,6 +165,16 @@ export interface AnswerableQuestion {
   from: number;
   /** When the owner closed the question in the app, or null while it is open. */
   closedAt: number | null;
+}
+
+/** An artifact of a session that is a pull request or an issue with a link. */
+export interface TrackedItem {
+  id: number;
+  sessionId: string;
+  kind: 'pr' | 'issue';
+  url: string;
+  createdAt: number;
+  pr: PullRequestStatus | null;
 }
 
 export interface HostItemRecord {
@@ -1111,20 +1124,25 @@ export class Store {
   }
 
   /** Pull request and issue artifacts with a link, of sessions that are not archived. */
-  trackedItems(): Array<{
-    id: number;
-    sessionId: string;
-    kind: 'pr' | 'issue';
-    url: string;
-    createdAt: number;
-    pr: PullRequestStatus | null;
-  }> {
+  trackedItems(): TrackedItem[] {
+    return this.itemArtifacts("s.state != 'archived'");
+  }
+
+  /** Pull request and issue artifacts with a link, of sessions archived while in a project. */
+  archivedProjectItems(): TrackedItem[] {
+    return this.itemArtifacts(
+      `s.state = 'archived' AND s.id IN
+         (SELECT archived.value FROM projects p, json_each(p.archived_sessions) archived)`,
+    );
+  }
+
+  private itemArtifacts(where: string): TrackedItem[] {
     return (
       this.db
         .prepare(
           `SELECT a.id, a.session_id, a.kind, a.url, a.created_at, a.pr FROM artifacts a
            JOIN sessions s ON s.id = a.session_id
-           WHERE a.kind IN ('pr', 'issue') AND a.url IS NOT NULL AND s.state != 'archived'`,
+           WHERE a.kind IN ('pr', 'issue') AND a.url IS NOT NULL AND ${where}`,
         )
         .all() as Row[]
     ).map((row) => ({
@@ -1273,12 +1291,12 @@ export class Store {
 
   /**
    * Deletes the reads, read marks, fixes, sends and questions of the items whose key is not
-   * in `keys`.
+   * in `keys`. An item in `readOnly` keeps its read alone. When a session tracks it later, the
+   * next read counts as its first.
    */
-  keepHostItems(keys: Set<string>): void {
+  keepHostItems(keys: Set<string>, readOnly: ReadonlySet<string> = new Set()): void {
     const stale = [...this.hostItems().keys()].filter((key) => !keys.has(key));
     const tables = [
-      'host_items',
       'host_item_marks',
       'host_fixes',
       'host_sends',
@@ -1289,8 +1307,15 @@ export class Store {
       'told_reviews',
     ];
     const removes = tables.map((table) => this.db.prepare(`DELETE FROM ${table} WHERE key = ?`));
+    const removeRead = this.db.prepare('DELETE FROM host_items WHERE key = ?');
+    const forgetFirstRead = this.db.prepare(
+      'UPDATE host_items SET baselined = 0 WHERE key = ? AND baselined = 1',
+    );
     this.transaction(() => {
-      for (const key of stale) for (const remove of removes) remove.run(key);
+      for (const key of stale) {
+        for (const remove of removes) remove.run(key);
+        (readOnly.has(key) ? forgetFirstRead : removeRead).run(key);
+      }
     });
   }
 
@@ -2630,6 +2655,16 @@ export class Store {
     return row && (JSON.parse(row.body as string) as ProjectDesign);
   }
 
+  projectAutopilot(projectId: string): ProjectAutopilot {
+    const row = this.db.prepare('SELECT autopilot FROM projects WHERE id = ?').get(projectId);
+    return json<ProjectAutopilot>(row?.autopilot, {
+      enabled: false,
+      limit: 2,
+      prompt: null,
+      failures: [],
+    });
+  }
+
   /** In plan order. */
   projectSteps(projectId: string): ProjectStep[] {
     return (
@@ -2673,6 +2708,14 @@ export class Store {
     ).map((row) => row.session_id as string);
   }
 
+  /** The ids of the sessions that were archived while in the project, the first archived first. */
+  archivedSessionsOfProject(projectId: string): string[] {
+    const row = this.db
+      .prepare('SELECT archived_sessions FROM projects WHERE id = ?')
+      .get(projectId);
+    return json<string[]>(row?.archived_sessions, []);
+  }
+
   /** In the order they were added. */
   projectRepositories(projectId: string): ProjectRepository[] {
     return (
@@ -2698,11 +2741,13 @@ export class Store {
         .run(project.id, JSON.stringify(state.design));
     this.db
       .prepare(
-        `INSERT INTO projects (id, name, summary, owner_id, created_at, updated_at, recommended)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO projects (id, name, summary, owner_id, created_at, updated_at, recommended,
+           archived_sessions, autopilot)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, summary = excluded.summary,
            owner_id = excluded.owner_id, updated_at = excluded.updated_at,
-           recommended = excluded.recommended`,
+           recommended = excluded.recommended, archived_sessions = excluded.archived_sessions,
+           autopilot = excluded.autopilot`,
       )
       .run(
         project.id,
@@ -2712,6 +2757,8 @@ export class Store {
         project.createdAt,
         project.updatedAt,
         state.recommended?.length ? JSON.stringify(state.recommended) : null,
+        state.archivedSessionIds?.length ? JSON.stringify(state.archivedSessionIds) : null,
+        state.autopilot ? JSON.stringify(state.autopilot) : null,
       );
     this.db.prepare('DELETE FROM project_steps WHERE project_id = ?').run(project.id);
     const insertStep = this.db.prepare(

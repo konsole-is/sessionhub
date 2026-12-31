@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs';
+import { lstatSync, rmSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { z } from 'zod';
@@ -83,6 +83,20 @@ export function injectGeminiInstructions(text: string) {
   return text
     ? { stdout: JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) }
     : null;
+}
+
+/** The empty file's identity, undefined before it exists, or false if a first send is unsafe. */
+function emptyTranscript(path: string | null) {
+  if (!path) return;
+  try {
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!stat) return;
+    if (stat.isFile() && stat.size === 0n && readRegularFile(path, 1)?.bytes.length === 0)
+      return String(stat.dev) + '/' + String(stat.ino);
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function unfinishedGeminiRequest(path: string | null) {
@@ -181,6 +195,11 @@ export class GeminiAdapter {
 
   has(terminalId: string) {
     return this.launches.has(terminalId);
+  }
+
+  /** Even an incomplete status or owner input can mean the server started work. */
+  untouched(terminalId: string): boolean {
+    return this.launches.get(terminalId)?.generation === 0;
   }
 
   /** A fork can request permission without changing the original session's attention. */
@@ -353,7 +372,9 @@ export class GeminiAdapter {
       patch.attention = null;
     }
     if (Object.keys(patch).length) this.update(id, patch);
-    void this.sessions.continueAfterRestart(this.store.getSession(id)!).catch((error: Error) => {
+    const current = this.store.getSession(id)!;
+    if (idle) this.sessions.rememberInitialPrompt(current, conversationId);
+    void this.sessions.continueAfterRestart(current).catch((error: Error) => {
       process.stderr.write('Could not resume Gemini. ' + error.message + '\n');
     });
     return status;
@@ -448,23 +469,39 @@ export class GeminiAdapter {
     }
   }
 
-  restartCheck(session: SessionRecord) {
+  restartCheck(session: SessionRecord, initial = false) {
     const { id, agentSessionId, transcriptPath } = session;
-    const input = unfinishedGeminiRequest(transcriptPath);
+    const input = initial ? undefined : unfinishedGeminiRequest(transcriptPath);
+    let path = transcriptPath;
+    let file = initial ? emptyTranscript(path) : undefined;
     const revision = this.revision;
-    return () => {
+    return (): boolean | 'wait' => {
       const launch = this.current(id);
       const status = launch?.status;
-      return (
-        !!input &&
-        !!launch &&
-        launch.turnRevision <= revision &&
-        !launch.turn &&
-        status !== launch.staleStatus &&
-        geminiIdle(status, agentSessionId) &&
-        status?.transcriptPath === transcriptPath &&
-        unfinishedGeminiRequest(transcriptPath) === input
-      );
+      if (
+        !launch ||
+        launch.turnRevision > revision ||
+        launch.turn ||
+        !status ||
+        status === launch.staleStatus ||
+        !geminiIdle(status, agentSessionId)
+      )
+        return false;
+      if (!initial)
+        return (
+          !!input &&
+          status.transcriptPath === transcriptPath &&
+          unfinishedGeminiRequest(transcriptPath) === input
+        );
+      if (file === false) return false;
+      if (!status.transcriptPath) return 'wait';
+      path ??= status.transcriptPath;
+      if (path !== status.transcriptPath) return false;
+      const current = emptyTranscript(path);
+      if (current === false || (file && current !== file)) return false;
+      if (!current) return 'wait';
+      file = current;
+      return true;
     };
   }
 
@@ -630,10 +667,8 @@ export class GeminiAdapter {
           patch.attention = null;
         }
         const tool = payload.toolCall as { name?: unknown; args?: unknown } | undefined;
-        if (event.event === 'PreToolUse' && typeof tool?.name === 'string') {
-          this.store.addActivity(id, tool.name, 'info', at);
+        if (event.event === 'PreToolUse' && typeof tool?.name === 'string')
           turns.noteTool(id, tool.name, tool.args);
-        }
         break;
       }
       case 'Stop': {

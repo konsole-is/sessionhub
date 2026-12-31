@@ -15,7 +15,12 @@ import type {
   WaitingEntry,
   AgentWaitingEntry,
 } from '@sessionhub/protocol';
-import { isAutoFixNote, REVIEW_QUESTION_NOTICE, RpcError } from '@sessionhub/protocol';
+import {
+  DEFAULT_AGENTS,
+  isAutoFixNote,
+  REVIEW_QUESTION_NOTICE,
+  RpcError,
+} from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import {
   CommentRefusedError,
@@ -33,16 +38,18 @@ import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { checkKey, checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
-import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
+import { isDue, isFinal, itemMembers, type Intervals, type ItemMember } from './items.ts';
 import {
   discussionEntry,
   entryIds,
   entrySnapshot,
   hostAnswers,
   mergeStatus,
+  ownReviewEntries,
   waitingEntries,
   withDiscussions,
   type DueEntry,
+  type ReadMarks,
   type WaitingOptions,
 } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
@@ -53,6 +60,7 @@ import type {
   PendingComment,
   Store,
   ToldReview,
+  TrackedItem,
 } from '../store/store.ts';
 
 /** How many base branches the poll fetches at the same time. */
@@ -168,6 +176,7 @@ interface StoredFeedback extends Pick<WaitingOptions, 'waits' | 'waitingBots' | 
   discussions: ReturnType<Store['hostDiscussions']>;
   discussionWaits: ReturnType<Store['discussionWaits']>;
   questions: ReturnType<Store['hostQuestions']>;
+  ownReviewsFrom: number;
 }
 
 /**
@@ -231,6 +240,9 @@ export class ReviewService {
     // would send them all.
     if (this.store.value('botReviewsFrom') === null)
       this.store.setValue('botReviewsFrom', String(Date.now()));
+    // Likewise for the reviews of the owner, which auto-fix left out before this value existed.
+    if (this.store.value('ownReviewsFrom') === null)
+      this.store.setValue('ownReviewsFrom', String(Date.now()));
     this.getsCiResults = options.getsCiResults ?? (() => false);
     this.getsAutoFix = options.getsAutoFix ?? (() => false);
   }
@@ -318,12 +330,83 @@ export class ReviewService {
     return states;
   }
 
-  /** The sessions that work on a pull request or an issue of the host. */
-  private sessionsOn(hostId: string): Set<string> {
-    const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
+  /** The items of the archived sessions that a project still names. */
+  private archivedMembers(rows: ReadonlyMap<string, HostItemRecord>) {
+    return itemMembers(this.store.archivedProjectItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
-    const onHost = [...members.values()].filter((member) => member.ref.host === hostId);
+  }
+
+  /**
+   * The items that the poll reads. `tracked` are those of `itemMembers`. `archived` are those
+   * that only archived sessions of a project have: they are linked items, which raise no alert,
+   * because nobody answers their feedback. Deletes what the store keeps of any other item, and
+   * the feedback state from before the archive.
+   */
+  private currentItems(rows: ReadonlyMap<string, HostItemRecord>) {
+    const { members: tracked, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const history = this.archivedMembers(rows);
+    // Only a session that registers an item sets baselined, and the reset clears it. So the
+    // owner can discuss an item that a live pull request still names, and the next poll keeps it.
+    const leftByArchive = (key: string) =>
+      rows.get(key)?.baselined === true &&
+      history.members.get(key)?.linkedOnly === false &&
+      tracked.get(key)?.linkedOnly !== false;
+    const kept = new Set([...keep].filter((key) => !leftByArchive(key)));
+    for (const key of rows.keys()) {
+      if (kept.has(key)) continue;
+      this.store.setValue(newsVersionKey(key), null);
+      this.store.setValue(approvalVersionsKey(key), null);
+    }
+    this.store.keepHostItems(kept, history.keep);
+    const archived = [...history.members.values()]
+      .filter((member) => !tracked.has(member.key))
+      .map((member) => ({ ...member, linkedOnly: true, artifacts: [] }));
+    return { tracked, archived, viewers: (member: ItemMember) => this.viewersOf(member, history) };
+  }
+
+  /**
+   * The sessions whose Git view shows the item. A project still shows it for its archived
+   * sessions, so they are among them.
+   */
+  private viewersOf(
+    { key, sessions }: ItemMember,
+    history = this.archivedMembers(this.store.hostItems()),
+  ): string[] {
+    return [...sessions.keys(), ...(history.members.get(key)?.sessions.keys() ?? [])];
+  }
+
+  /**
+   * Forgets the feedback of the items that no session tracks any more. A session that tracks
+   * one later starts with nothing that waits. Call it after a session is archived.
+   */
+  sessionArchived(): void {
+    this.currentItems(this.store.hostItems());
+  }
+
+  /**
+   * The item as it is now, when a session that registered it was archived after `member` was
+   * made. Null when no session has it any more.
+   */
+  private afterArchives(member: ItemMember): ItemMember | null {
+    const archived = (id: string) => this.store.getSession(id)?.state === 'archived';
+    if (member.linkedOnly || ![...member.sessions.keys()].some(archived)) return member;
+    const items = this.currentItems(this.store.hostItems());
+    return (
+      items.tracked.get(member.key) ?? items.archived.find(({ key }) => key === member.key) ?? null
+    );
+  }
+
+  /** The sessions whose Git view shows a pull request or an issue of the host. */
+  private sessionsOn(hostId: string): Set<string> {
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const all = [...members.values(), ...this.archivedMembers(rows).members.values()];
+    const onHost = all.filter((member) => member.ref.host === hostId);
     return new Set(onHost.flatMap((member) => [...member.sessions.keys()]));
   }
 
@@ -339,15 +422,7 @@ export class ReviewService {
     try {
       const now = Date.now();
       const rows = this.store.hostItems();
-      const { members, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
-        this.hosts.parseItemUrl(url),
-      );
-      for (const key of rows.keys()) {
-        if (keep.has(key)) continue;
-        this.store.setValue(newsVersionKey(key), null);
-        this.store.setValue(approvalVersionsKey(key), null);
-      }
-      this.store.keepHostItems(keep);
+      const { tracked, archived, viewers } = this.currentItems(rows);
       for (const id of this.uncertain.keys()) {
         if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
       }
@@ -359,11 +434,15 @@ export class ReviewService {
         const session = this.store.getSession(id);
         return session !== null && session.state !== 'ended';
       };
-      const due = [...members.values()].filter(
-        (member) =>
-          (!sessionId || member.sessions.has(sessionId)) &&
-          (force || isDue(member, rows.get(member.key), now, intervals, live)),
-      );
+      const idle = { ...intervals, liveMinutes: intervals.idleMinutes };
+      const dueAt = (times: Intervals) => (member: ItemMember) =>
+        (!sessionId || member.sessions.has(sessionId)) &&
+        (force || isDue(member, rows.get(member.key), now, times, live));
+      // Nobody waits for the checks of an archived session, so they do not speed up its reads.
+      const due = [
+        ...[...tracked.values()].filter(dueAt(intervals)),
+        ...archived.filter(dueAt(idle)),
+      ];
       for (const [hostId, hostMembers] of Map.groupBy(due, (member) => member.ref.host)) {
         const host = this.hosts.get(hostId);
         const until = this.reach.get(hostId)?.rateLimitedUntil;
@@ -387,10 +466,10 @@ export class ReviewService {
           }
           try {
             if (await this.keepRead(host, member, read, start, fetches))
-              for (const id of member.sessions.keys()) touched.add(id);
+              for (const id of viewers(member)) touched.add(id);
           } catch (error) {
             if (rows.get(member.key)?.error !== (error as Error).message)
-              for (const id of member.sessions.keys()) touched.add(id);
+              for (const id of viewers(member)) touched.add(id);
             process.stderr.write(
               `${host.displayName} update of ${member.url} failed: ${(error as Error).message}\n`,
             );
@@ -410,9 +489,8 @@ export class ReviewService {
         }
         // A change of how the host is reached shows in the Git tab of each of its sessions.
         if (JSON.stringify({ ...this.reach.get(hostId), readAt: null }) !== before)
-          for (const member of members.values())
-            if (member.ref.host === hostId)
-              for (const id of member.sessions.keys()) touched.add(id);
+          for (const member of [...tracked.values(), ...archived])
+            if (member.ref.host === hostId) for (const id of viewers(member)) touched.add(id);
       }
     } catch (error) {
       process.stderr.write(`pull request poll failed: ${(error as Error).message}\n`);
@@ -453,11 +531,14 @@ export class ReviewService {
    */
   private async keepRead(
     host: CodeHost,
-    member: ItemMember,
+    asked: ItemMember,
     read: ItemRead | undefined,
     start: ReadStart,
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
+    // A session can be archived while the host answers.
+    const member = this.afterArchives(asked);
+    if (!member) return false;
     // Reads can overlap, and one that started earlier can end later.
     if (start.order < (this.readThisRun.get(member.key)?.order ?? 0)) return false;
     const previous = this.store.hostItems().get(member.key);
@@ -473,7 +554,8 @@ export class ReviewService {
     }
     const viewer = this.viewers.get(host.id);
     const marks = new Map(this.store.hostItemMarks().get(member.key));
-    const feedback = waitingOptions(member.key, this.storedFeedback());
+    const stored = this.storedFeedback();
+    const feedback = waitingOptions(member.key, stored);
     const options = { ...feedback, sent: new Set(feedback.sent) };
     const waitingBefore =
       viewer && previous?.baselined && previous.detail
@@ -520,6 +602,12 @@ export class ReviewService {
           if (current && current.answer?.text !== old.answer?.text)
             this.store.removeHostSend(member.key, old.id);
         }
+      }
+      // An entry holds each comment since the last answer, and only the last one names it.
+      const latest = this.ownEntries(read.detail, viewer, stored);
+      for (const old of this.ownEntries(previous.detail, viewer, stored)) {
+        const current = latest.find((entry) => entry.id === old.id);
+        if (current && current.own?.text !== old.own?.text) edited(old.id);
       }
     }
     if (read.kind === 'pr' && read.detail.mergeable === 'clean') {
@@ -585,14 +673,15 @@ export class ReviewService {
    * and how the daemon reaches their code hosts.
    */
   gitView(sessionId: string): GitView {
-    if (!this.store.getSession(sessionId))
-      throw new RpcError(`no session ${sessionId}`, 'not_found');
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new RpcError(`no session ${sessionId}`, 'not_found');
+    const archived = session.state === 'archived';
     const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
     const rows = this.store.hostItems();
     const stored = this.storedFeedback();
-    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
-      this.hosts.parseItemUrl(url),
-    );
+    const { members } = archived
+      ? this.archivedMembers(rows)
+      : itemMembers(this.store.trackedItems(), rows, (url) => this.hosts.parseItemUrl(url));
     const items: HostItem[] = [];
     for (const member of members.values()) {
       const sessionIds = [...member.sessions.keys()].filter((id) => tree.has(id));
@@ -600,7 +689,9 @@ export class ReviewService {
       const row = rows.get(member.key);
       if (row?.kind === 'pr' && member.linkedOnly) continue;
       const kind = row?.kind ?? (member.ref.kind === 'pr' ? 'pr' : 'issue');
-      const { waiting, withAgent } = this.openEntries(member, row, stored);
+      const { waiting, withAgent } = archived
+        ? { waiting: [], withAgent: [] }
+        : this.openEntries(member, row, stored);
       items.push({
         key: member.key,
         url: member.url,
@@ -1069,6 +1160,7 @@ export class ReviewService {
       waits,
       waitingBots,
       botReviewsFrom: Number(this.store.value('botReviewsFrom')),
+      ownReviewsFrom: Number(this.store.value('ownReviewsFrom')),
     };
   }
 
@@ -1137,6 +1229,31 @@ export class ReviewService {
     );
   }
 
+  /** Whether `entry`, from a review of the owner, still has the same text on the item `key`. */
+  currentOwnReview(key: string, entry: DueEntry): boolean {
+    const detail = this.store.hostItems().get(key)?.detail;
+    if (!detail || !entry.author) return false;
+    return this.ownEntries(detail, entry.author.login, this.storedFeedback()).some(
+      (latest) => latest.id === entry.id && latest.own?.text === entry.own?.text,
+    );
+  }
+
+  /** `ownReviewEntries` with the settings and the replies of the sessions here. */
+  private ownEntries(
+    detail: PullRequestDetail | IssueDetail,
+    viewer: string,
+    { waits, ownReviewsFrom }: StoredFeedback,
+    marks: ReadMarks = new Map(),
+  ): DueEntry[] {
+    const agents = Object.keys({ ...DEFAULT_AGENTS, ...this.config().agents });
+    return ownReviewEntries(detail, viewer, marks, {
+      waits,
+      from: ownReviewsFrom,
+      bySession: (threadId, comment) =>
+        this.postedHere(threadId, comment) || hasReplyLabel(comment.body, agents),
+    });
+  }
+
   canRetryFeedback(sessionId: string, requests: PendingComment[]) {
     const session = this.store.getSession(sessionId);
     const settings = this.config().reviews;
@@ -1172,10 +1289,12 @@ export class ReviewService {
                 entry.id === auto.id &&
                 entry.at === auto.at &&
                 (entry.answer ||
+                  entry.own ||
                   entry.kind === 'conflict' ||
                   ('quote' in auto &&
                     entrySnapshot(detail, target.ref)?.body === auto.quote.text)) &&
                 entry.answer?.text === auto.answer &&
+                entry.own?.text === ('own' in auto ? auto.own : undefined) &&
                 (entry.answer?.askedAt ?? null) === target.askedAt &&
                 (entry.answer?.sessionId ?? member.ownerSessionId) === sessionId &&
                 (!!entry.answer || this.canAutoFixEntry(target.key, target.ref)),
@@ -1186,9 +1305,10 @@ export class ReviewService {
   }
 
   /**
-   * The entries that auto-fix can send, by owning session: those that wait for the owner, and
-   * the owner's answers on the code host, each for the session that asked. Leaves out what auto-fix
-   * sent or found waiting when it was turned on, and items whose review threads are not copied yet.
+   * The entries that auto-fix can send, by owning session: those that wait for the owner, the
+   * owner's reviews of their own pull requests, and the owner's answers on the code host, each
+   * for the session that asked. Leaves out what auto-fix sent or found waiting when it was turned
+   * on, and items whose review threads are not copied yet.
    */
   autoFixDue(): Map<string, Array<{ key: string; entries: DueEntry[] }>> {
     const due = new Map<string, Array<{ key: string; entries: DueEntry[] }>>();
@@ -1267,8 +1387,8 @@ export class ReviewService {
   }
 
   /**
-   * The entries of each owned item that would wait for the owner if auto-fix sent nothing, and
-   * the owner's answers on the code host.
+   * The entries of each owned item that would wait for the owner if auto-fix sent nothing, the
+   * owner's reviews of their own pull requests, and the owner's answers on the code host.
    */
   private candidates() {
     const rows = this.store.hostItems();
@@ -1287,12 +1407,8 @@ export class ReviewService {
       const viewer = this.viewers.get(member.ref.host);
       if (member.linkedOnly || !viewer || !row?.detail || row.missingAt !== null || !row.baselined)
         continue;
-      const waiting = waitingEntries(
-        row.detail,
-        viewer,
-        stored.marks.get(member.key) ?? new Map(),
-        waitingRules(member.key, stored),
-      );
+      const marks = stored.marks.get(member.key) ?? new Map();
+      const waiting = waitingEntries(row.detail, viewer, marks, waitingRules(member.key, stored));
       const answers = hostAnswers(
         row.detail,
         viewer,
@@ -1300,6 +1416,9 @@ export class ReviewService {
         (threadId, comment) => this.postedHere(threadId, comment),
       );
       const entries: DueEntry[] = [...waiting, ...answers];
+      const known = new Set(entries.map((entry) => entry.id));
+      const own = this.ownEntries(row.detail, viewer, stored, marks);
+      entries.push(...own.filter((entry) => !known.has(entry.id)));
       if (entries.length > 0) found.push({ member, entries, detail: row.detail });
     }
     return found;
@@ -1521,7 +1640,7 @@ export class ReviewService {
    * owning session any more, the session stops showing review feedback as wanting the owner.
    */
   private settle(member: ItemMember): void {
-    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+    for (const id of this.viewersOf(member)) gitChanged(this.notifier, this.store, id);
     this.notifier.changed('sessions');
     const owner = this.store.getSession(member.ownerSessionId);
     if (owner?.attentionKind !== 'review') return;
@@ -1642,7 +1761,7 @@ export class ReviewService {
     const { member, host } = this.listed(key);
     await host.updateDescription(member.ref, body, expectedBody);
     this.store.setHostItemBody(key, body);
-    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+    for (const id of this.viewersOf(member)) gitChanged(this.notifier, this.store, id);
   }
 
   /** Finds the folder of the session whose remote is the pull request's repository. */
@@ -1935,6 +2054,19 @@ function publicReply(thread: Thread, message: Message): string {
     message.privateReplyPending === undefined ? request?.authorName : null,
   );
   return `[${label}]\n\n${body}`;
+}
+
+/**
+ * Whether `body` starts with the label of a reply that a session posted. It tells such a reply
+ * from the owner's text after the session is deleted here.
+ */
+function hasReplyLabel(body: string, agents: string[]): boolean {
+  const [first] = body.split(/\r?\n/, 1);
+  // The label of auto-fix is clear without the name, so it counts for an agent that is gone too.
+  return (
+    /^\[.+ Autofix\]$/.test(first!) ||
+    agents.some((agent) => first === `[${agentLabel(agent, null)}]`)
+  );
 }
 
 function agentLabel(agent: string, requestedBy: string | null | undefined): string {

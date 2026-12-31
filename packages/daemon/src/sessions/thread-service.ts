@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   AUTO_FIX_AUTHOR,
   AUTO_FIX_MESSAGE_LIMIT,
@@ -39,7 +40,14 @@ type ReviewBlock = {
   staged?: StagedComment;
   block: string;
   target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
-  comment?: { text: string; at: number; review: boolean; threadId?: string | null };
+  comment?: {
+    text: string;
+    at: number;
+    review: boolean;
+    threadId?: string | null;
+    /** Set for a review of the owner: whether its whole text is still the same. */
+    current?: () => boolean;
+  };
   pending?: (attempt: number) => PendingComment;
 };
 
@@ -611,6 +619,9 @@ export class ThreadService {
                     at: entry.at,
                     review: entry.kind === 'review',
                     threadId: entry.threadId,
+                    ...(entry.own && {
+                      current: () => this.reviews.currentOwnReview(item.key, entry),
+                    }),
                   }
                 : undefined,
             block: answer
@@ -620,7 +631,13 @@ export class ThreadService {
                   { author: `${quote.author}, the owner`, text: answer.text },
                   `Your pending question: ${answer.question}\n${hostReplyInstruction(item.hostName)}`,
                 )
-              : formatComment(thread, '', quote),
+              : formatComment(
+                  thread,
+                  '',
+                  entry.own
+                    ? { author: `${quote.author}, the owner`, text: entry.own.text }
+                    : quote,
+                ),
             pending: (attempt) => ({
               key: item.key,
               ref: target.ref,
@@ -633,6 +650,7 @@ export class ThreadService {
                 at: entry.at,
                 quote,
                 ...(answer && { answer: answer.text }),
+                ...(entry.own && { own: entry.own.text }),
               },
             }),
           });
@@ -674,8 +692,13 @@ export class ThreadService {
         gitChanged(this.notifier, this.store, sessionId);
       }
       if (!texts.length) return { delivery: null };
+      const wakes = this.sessions.projectWakes?.();
+      const feedbackBatch = randomUUID();
+      const projectId = this.store.projectOfSession(sessionId);
+      let undo: (() => void) | undefined;
       const current = () => {
         if (!enabled()) return false;
+        if (wakes && !wakes.canWake(this.sessions.get(sessionId), feedbackBatch)) return false;
         const batch = parts[0]!;
         const dueNow =
           gemini && !batch.some((part) => part.staged)
@@ -705,6 +728,7 @@ export class ThreadService {
               (detail.state === 'open' || detail.state === 'draft')
             );
           if (!comment) return true;
+          if (comment.current) return comment.current();
           if (comment.review) {
             const review =
               detail && 'reviews' in detail
@@ -746,13 +770,19 @@ export class ThreadService {
       };
       const delivery = this.sessions.sendBatchToAgent(sessionId, texts, {
         label,
+        feedbackBatch,
+        returnOnInboxRejection:
+          !!projectId &&
+          this.store.projectAutopilot(projectId).enabled &&
+          this.sessions.queueOpen(sessionId),
         autoFixRequests: () => requests,
         ready: current,
         canSubmit: current,
-        beforeSubmit: () => {
+        beforeSubmit: (viaInbox) => {
           attempt = Date.now();
           requests = [];
           this.store.transaction(() => {
+            undo = wakes?.reserveWake(sessionId, feedbackBatch, viaInbox);
             for (const { target } of parts[0]!) {
               if (target) this.store.reserveHostSend(target.key, target.id, attempt);
             }
@@ -769,7 +799,10 @@ export class ThreadService {
             }
           });
         },
-        onInboxRejected: () => finish(false),
+        onInboxRejected: () => {
+          undo?.();
+          finish(false);
+        },
         onSubmitted: () => {
           finish(true);
           parts.shift();

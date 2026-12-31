@@ -1,11 +1,12 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
 /*
- * The fold state of each project group and of its Stopped group, kept in localStorage so that
- * it survives a restart of the app. A project starts open and its Stopped group folded.
+ * The fold state of each project group and of its Done and Stopped groups, kept in localStorage
+ * so that it survives a restart of the app. A project starts open, and the two groups folded.
  */
 
 const projectKey = (projectId: string) => `sidebar.project.${projectId}`;
+const doneKey = (projectId: string) => `sidebar.project.${projectId}.done`;
 const stoppedKey = (projectId: string) => `sidebar.project.${projectId}.stopped`;
 
 const listeners = new Set<() => void>();
@@ -31,8 +32,10 @@ function toggle(key: string, byDefault: boolean) {
 
 export interface ProjectFolds {
   projectFolded: (projectId: string) => boolean;
+  doneFolded: (projectId: string) => boolean;
   stoppedFolded: (projectId: string) => boolean;
   toggleProject: (projectId: string) => void;
+  toggleDone: (projectId: string) => void;
   toggleStopped: (projectId: string) => void;
 }
 
@@ -42,8 +45,10 @@ export function useProjectFolds(): ProjectFolds {
   return useMemo(
     () => ({
       projectFolded: (projectId) => current.folded(projectKey(projectId), false),
+      doneFolded: (projectId) => current.folded(doneKey(projectId), true),
       stoppedFolded: (projectId) => current.folded(stoppedKey(projectId), true),
       toggleProject: (projectId) => toggle(projectKey(projectId), false),
+      toggleDone: (projectId) => toggle(doneKey(projectId), true),
       toggleStopped: (projectId) => toggle(stoppedKey(projectId), true),
     }),
     [current],

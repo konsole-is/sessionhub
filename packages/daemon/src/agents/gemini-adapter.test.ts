@@ -1,5 +1,14 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,12 +26,14 @@ import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, isAlive, reviewRecord, testDaemonPaths } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
-import { testRepo } from '../worktrees/test-repo.ts';
+import { gitTestEnv, testRepo } from '../worktrees/test-repo.ts';
 import * as geminiInbox from './gemini-inbox.ts';
+import * as geminiExit from './gemini-exit.ts';
 import { GeminiQueue } from './gemini-queue.ts';
 import { labelled } from './message-label.ts';
 import { geminiSettings } from './gemini-status.ts';
 import { transcriptEntries } from './transcript.ts';
+import { TurnReports } from './turn-reports.ts';
 import { Daemon } from '../daemon.ts';
 
 let home: string;
@@ -40,6 +51,11 @@ const env = () => ({
 });
 const settings = () => join(home, '.gemini', 'antigravity-cli', 'settings.json');
 const cwd = () => join(home, 'work');
+function spyNoteTool() {
+  const spy = vi.spyOn(TurnReports.prototype, 'noteTool');
+  onTestFinished(() => spy.mockRestore());
+  return spy;
+}
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'sh-agy-'));
@@ -250,9 +266,11 @@ it('waits briefly for status and gives instructions once to the first confirmed 
   );
   expect(a.session().state).toBe('working');
   expect(await hook('a', 'PreInvocation', { invocationNum: 1 })).toBeNull();
+  const noteTool = spyNoteTool();
   await hook('a', 'PreToolUse', { toolCall: { name: 'run_command', id: '1', args: {} } });
+  expect(noteTool).toHaveBeenCalledWith(a.id, 'run_command', {});
   expect(daemon.store.activityOf([a.id]).some((row) => row.text.includes('run_command'))).toBe(
-    true,
+    false,
   );
   await hook('child', 'Stop', { rootConversationId: 'a', fullyIdle: true });
   expect(a.session().state).toBe('working');
@@ -552,6 +570,180 @@ it.each(['terminal', 'saved prompt', ...(process.platform === 'win32' ? [] : ['f
     expect(a.session()).toMatchObject({ state: 'idle', attention: null, done: null });
   },
 );
+
+it.each([
+  'failed',
+  'paused',
+  'reassigned',
+  'live client',
+  'unknown client',
+  'saved conversation',
+  'uncertain status',
+  'normal exit',
+  'restart before first check-in',
+])(
+  'releases an automatic Gemini start only on a confirmed failure before a conversation (%s)',
+  async (exit) => {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: cwd(), env: gitTestEnv });
+    git('init', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'Initial commit');
+    const program = join(home, 'agy');
+    const original = readFileSync(program, 'utf8');
+    if (exit !== 'normal exit')
+      writeFileSync(
+        program,
+        original.replace('exec ' + fakeAgentCommand, fakeAgentCommand) + '\nexit 1\n',
+      );
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    daemon.projects.request(
+      projectId,
+      { kind: 'addRepository', path: realpathSync(cwd()), name: 'parser' },
+      { sessionId: null, confirmed: [] },
+    );
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: null }],
+    });
+    const view = () => daemon.projects.get(projectId);
+    const step = () => view().steps[0]!;
+    const stepId = step().id;
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'declare', stepId, waitsFor: [], repository: null }],
+    });
+    const enable = () =>
+      daemon.projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 1 });
+    const starts = vi.spyOn(daemon.sessions, 'create');
+    const watch = vi.spyOn(geminiExit, 'watchGeminiExit');
+    onTestFinished(() => watch.mockRestore());
+    const agent = async () => {
+      await waitFor(
+        () =>
+          !!view().autopilot?.failures.length ||
+          (!!step().sessionId && !!daemon.sessions.agentTerminal(step().sessionId!)),
+      );
+      expect(view().autopilot!.failures).toEqual([]);
+      return waitForLaunch(step().sessionId!);
+    };
+    enable();
+    const first = await agent();
+    await daemon.sessions.expireStarts(Date.now() + 60_000);
+    expect(step().sessionId).toBe(first.id);
+    expect(daemon.host.isAlive(first.terminal.id)).toBe(true);
+    if (exit === 'restart before first check-in') {
+      rpc.close();
+      await daemon.stop();
+      await boot();
+      expect(step().sessionId).toBe(first.id);
+      expect(view().autopilot!.failures).toEqual([]);
+      expect(first.session().needsReopen).toBe(true);
+      expect(daemon.sessions.agentRunning(first.id)).toBe(false);
+      expect(existsSync(join(first.session().cwd, '.git'))).toBe(true);
+      const restarted = vi.spyOn(daemon.sessions, 'create');
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'add', title: 'Independent', after: stepId, sessionId: null }],
+      });
+      const other = view().steps[1]!.id;
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'declare', stepId: other, waitsFor: [], repository: null }],
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(restarted).not.toHaveBeenCalled();
+      expect(daemon.sessions.hasPendingPrompt(first.id)).toBe(true);
+      const cancel = daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'remove', stepId }],
+      });
+      if (!cancel.applied) await daemon.projects.confirmChange(cancel.pending.id, 'Cancel Docs');
+      await waitFor(() => !!step().sessionId && step().id === other);
+      expect(daemon.sessions.hasPendingPrompt(first.id)).toBe(false);
+      expect(restarted).toHaveBeenCalledOnce();
+      expect(existsSync(join(first.session().cwd, '.git'))).toBe(true);
+      return;
+    }
+    if (exit === 'saved conversation') await first.status('first', { agent_state: 'working' });
+    if (exit === 'uncertain status') await first.status('');
+    if (exit === 'paused')
+      daemon.projects.setAutopilot({ projectId, enabled: false, prompt: null, limit: 1 });
+    if (exit === 'reassigned') {
+      const { id } = await rpc.request('sessions.create', { cwd: cwd(), projectId });
+      const change = daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'assign', stepId, sessionId: id }],
+      });
+      if (!change.applied) await daemon.projects.confirmChange(change.pending.id, 'Reassign Docs');
+      expect(step().sessionId).toBe(id);
+    }
+    const holder = step().sessionId;
+    if (exit === 'live client' || exit === 'unknown client') {
+      if (exit === 'unknown client') vi.spyOn(daemon.host, 'runsJob').mockReturnValue(null);
+      writeFileSync(join(watch.mock.calls[0]![0], first.terminal.id + '.agy'), 'failed\n');
+    } else daemon.host.write(first.terminal.id, 'quit\r');
+    await waitFor(() => first.session().needsReopen);
+    await daemon.sessions.settleStops();
+    if (exit !== 'failed' && exit !== 'paused') {
+      expect(step().sessionId).toBe(holder);
+      expect(view().autopilot!.failures).toEqual([]);
+      return;
+    }
+    expect(step().sessionId).toBeNull();
+    expect(first.session().state).toBe('idle');
+    expect(daemon.sessions.hasPendingPrompt(first.id)).toBe(false);
+    expect(existsSync(join(first.session().cwd, '.git'))).toBe(true);
+    expect(view().autopilot!.failures).toEqual(
+      exit === 'paused'
+        ? []
+        : [{ stepIds: [stepId], message: expect.stringMatching(/gemini.*command/i) }],
+    );
+    writeFileSync(program, original);
+    daemon.notifier.changed('projects');
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(starts).toHaveBeenCalledOnce();
+    enable();
+    expect((await agent()).id).not.toBe(first.id);
+    expect(view().autopilot!.failures).toEqual([]);
+  },
+);
+
+it('counts a Gemini launch prompt until the first turn reaches idle', async () => {
+  const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+  const { id } = await rpc.request('sessions.create', {
+    cwd: cwd(),
+    projectId,
+    prompt: 'Check the parser.',
+  });
+  const agent = await waitForLaunch(id);
+  await agent.status('first');
+  expect(agent.session().state).toBe('idle');
+  daemon.projects.request(
+    projectId,
+    { kind: 'addRepository', path: cwd(), name: 'parser' },
+    { sessionId: null, confirmed: [] },
+  );
+  daemon.projects.changePlan({
+    projectId,
+    changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: null }],
+  });
+  const stepId = daemon.projects.get(projectId).steps[0]!.id;
+  daemon.projects.changePlan({
+    projectId,
+    changes: [{ kind: 'declare', stepId, waitsFor: [], repository: null }],
+  });
+  const starts = vi.spyOn(daemon.sessions, 'create').mockRejectedValue(new Error('No terminal'));
+  daemon.projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(starts).not.toHaveBeenCalled();
+  await agent.status('first', { agent_state: 'working' });
+  expect(agent.session().state).toBe('working');
+  expect(starts).not.toHaveBeenCalled();
+  await agent.status('first');
+  await waitFor(() => starts.mock.calls.length > 0);
+  expect(starts.mock.calls[0]![0].stepIds).toEqual([stepId]);
+});
 
 it('keeps a report for a delayed Stop but drops it if another turn starts first', async () => {
   const a = await start();
@@ -2203,6 +2395,102 @@ it('keeps a detached Gemini conversation available for reconnect', async () => {
   expect(args).not.toContain('--prompt-interactive');
 });
 
+it('waits for a surviving subagent before recovering the first Gemini assignment', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false });
+  writeFileSync(join(home, 'a.jsonl'), '');
+  await a.status('a', { subagents: [{ status: 'running' }] });
+  const ready = daemon.sessions.gemini.restartCheck(a.session(), true);
+  expect(ready()).toBe(false);
+  await a.status('a', { subagents: [{ status: 'completed' }] });
+  expect(ready()).toBe(true);
+});
+
+it.skipIf(process.platform === 'win32').each(['empty', 'late', 'input', 'changed', 'replaced'])(
+  'recovers the first Gemini assignment only with a safe transcript (%s)',
+  async (mode) => {
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: null }],
+    });
+    const step = daemon.projects.get(projectId).steps[0]!;
+    const { id } = await rpc.request('sessions.create', {
+      cwd: cwd(),
+      projectId,
+      stepIds: [step.id],
+    });
+    const first = await waitForLaunch(id);
+    const file = join(home, 'first.jsonl');
+    const input =
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        content: 'Owner message',
+      }) + '\n';
+    if (mode !== 'late') writeFileSync(file, mode === 'input' ? input : '');
+    await first.status('first', mode === 'late' ? { transcript_path: null } : {});
+    expect(first.session().state).toBe('idle');
+    const restart = async () => {
+      rpc.close();
+      await daemon.stop();
+      await boot();
+      await waitFor(() => !first.session().needsReopen);
+      const resumed = await waitForLaunch(id);
+      expect(resumed.args).toContain('first');
+      return async (transcriptPath: string | null, agentState = 'idle') => {
+        await rpc.request('gemini.status', {
+          sessionId: id,
+          launchId: resumed.terminal.id,
+          conversationId: 'first',
+          transcriptPath,
+          agentState,
+          taskCount: 0,
+          toolConfirmationPending: false,
+          searchPath: env().PATH,
+        });
+        await daemon.sessions.geminiMessages.settle();
+      };
+    };
+    const status = await restart();
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    if (mode === 'late') {
+      await status(null);
+      await status(file);
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+      expect(existsSync(file)).toBe(false);
+      writeFileSync(file, '');
+    }
+    if (mode === 'changed') writeFileSync(file, input);
+    if (mode === 'replaced') {
+      renameSync(file, file + '.old');
+      writeFileSync(file, '');
+    }
+    await status(file);
+    if (mode === 'changed' || mode === 'input' || mode === 'replaced') {
+      expect(readFileSync(file, 'utf8')).toBe(mode === 'replaced' ? '' : input);
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+      return;
+    }
+    const receipt = readFileSync(file, 'utf8');
+    expect(receipt.match(/\[sessionhub restart\]/g)).toHaveLength(1);
+    expect(receipt).toContain(step.id);
+    await status(file);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    const again = await restart();
+    await again(file);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    if (mode === 'late') await again(file, 'working');
+    else await invoke('first');
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+    await again(file);
+    expect(readFileSync(file, 'utf8')).toBe(receipt);
+  },
+);
+
 it
   .skipIf(process.platform === 'win32')
   .each([
@@ -3515,6 +3803,7 @@ it.each(['PreInvocation', 'PreToolUse', 'PostToolUse'])(
     await a.status('a');
     await hook('a', 'PreInvocation', { lastUserInput: taggedPrompt }, 1200);
     await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+    const noteTool = spyNoteTool();
     await hook(
       'a',
       event,
@@ -3523,6 +3812,7 @@ it.each(['PreInvocation', 'PreToolUse', 'PostToolUse'])(
     );
     await stop('a');
     expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+    expect(noteTool).not.toHaveBeenCalled();
     const activity = daemon.store.activityOf([a.id]).map((row) => row.text);
     expect(activity).not.toContain('stale_tool');
     expect(activity).not.toContain('Old request');
@@ -3657,12 +3947,14 @@ it('ignores a delayed tool hook after cancellation', async () => {
   const a = await start();
   await a.status('a');
   await invoke('a');
+  const noteTool = spyNoteTool();
   await delayRefresh(
     () => hook('a', 'PreToolUse', { toolCall: { name: 'stale_tool' } }),
     () => stop('a', { terminationReason: 'USER_CANCELED' }),
   );
   expect(a.session().state).toBe('idle');
   expect(daemon.sessions.gemini.activeTurn(a.id)).toBeUndefined();
+  expect(noteTool).not.toHaveBeenCalled();
   expect(daemon.store.activityOf([a.id]).some((item) => item.text === 'stale_tool')).toBe(false);
 });
 
@@ -3671,10 +3963,12 @@ it.each(['PreToolUse', 'PostToolUse'])(
   async (event) => {
     const a = await start();
     await a.status('a');
+    const noteTool = spyNoteTool();
     await delayRefresh(
       () => hook('a', event, { lastUserInput: 'Old request', toolCall: { name: 'stale_tool' } }),
       () => a.status('a', { agent_state: 'working' }),
     );
+    expect(noteTool).not.toHaveBeenCalled();
     const activity = daemon.store.activityOf([a.id]).map((row) => row.text);
     expect(activity).not.toContain('stale_tool');
     expect(activity).not.toContain('Old request');
@@ -3691,6 +3985,7 @@ it.each(['startup', 'same turn'])(
       await a.status('a');
       await invoke('a');
     }
+    const noteTool = spyNoteTool();
     await delayRefresh(
       () =>
         hook('a', 'PreToolUse', {
@@ -3699,8 +3994,9 @@ it.each(['startup', 'same turn'])(
         }),
       () => a.status('a', { agent_state: 'working' }),
     );
+    expect(noteTool).toHaveBeenCalledWith(a.id, 'current_tool', undefined);
     const activity = daemon.store.activityOf([a.id]).map((row) => row.text);
-    expect(activity).toContain('current_tool');
+    expect(activity).not.toContain('current_tool');
     expect(activity.filter((text) => text === 'Inspect this folder')).toHaveLength(1);
   },
 );

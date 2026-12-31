@@ -479,6 +479,9 @@ const migrations: string[] = [
     due TEXT, told INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (project_id, session_id, decision_id)
   );`,
+  // The ids of the sessions that were archived while in the project, as JSON. Built from project_events.
+  `ALTER TABLE projects ADD COLUMN archived_sessions TEXT;`,
+  `ALTER TABLE projects ADD COLUMN autopilot TEXT;`,
 ];
 
 export type Database = DatabaseSync;
@@ -519,6 +522,12 @@ function missingReviewFollowing(db: Database, version: number): boolean {
     .get();
 }
 
+function autopilotPreview(db: Database, version: number): boolean {
+  // Previews counted autopilot in versions 50–52, so they lack one migration from main.
+  if (version < 50 || version > 52) return false;
+  return !!db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name = 'autopilot'").get();
+}
+
 function migrate(db: Database): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
   if (row.user_version > migrations.length) {
@@ -530,7 +539,9 @@ function migrate(db: Database): void {
   for (let version = row.user_version; version < migrations.length; version++) {
     db.exec('BEGIN');
     try {
-      db.exec(missingReviewFollowing(db, version) ? addReviewFollowing : migrations[version]!);
+      if (missingReviewFollowing(db, version)) db.exec(addReviewFollowing);
+      else if (autopilotPreview(db, version)) db.exec(migrations[version - 1]!);
+      else db.exec(migrations[version]!);
       db.exec(`PRAGMA user_version = ${version + 1}`);
       db.exec('COMMIT');
     } catch (error) {

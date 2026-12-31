@@ -1,5 +1,6 @@
 import type {
   HostComment,
+  HostReviewThread,
   IssueDetail,
   MergeStatus,
   PullRequestDetail,
@@ -16,20 +17,36 @@ function isRead(marks: ReadMarks, id: string, editedAt: number | null): boolean 
   return readAt !== undefined && (editedAt === null || editedAt <= readAt);
 }
 
+const submittedAt = (comment: HostComment) => comment.publishedAt ?? comment.createdAt;
+
 /**
- * The ids of everything on an item that `waitingEntries` can name, so that a first read
- * can mark them all as read: comments, review texts and the last comment of each thread.
+ * The comments of a review thread without drafts, by the time of submission. The host can sort a
+ * comment by the start of its draft, before a comment that was submitted earlier.
+ */
+function submittedComments(thread: HostReviewThread): HostComment[] {
+  return thread.comments
+    .filter((comment) => !comment.pending)
+    .sort((a, b) => submittedAt(a) - submittedAt(b));
+}
+
+/**
+ * The ids of everything on an item that `waitingEntries` or `ownReviewEntries` can name, so that
+ * a first read can mark them all as read. A draft of the owner is not one of them, because it is
+ * new when the owner submits it.
  */
 export function entryIds(detail: PullRequestDetail | IssueDetail): string[] {
   const ids = detail.comments.map((comment) => comment.id);
   if ('threads' in detail) {
-    ids.push(...detail.reviews.map((review) => review.id));
+    ids.push(...detail.reviews.filter((r) => r.state !== 'pending').map((review) => review.id));
     for (const thread of detail.threads) {
-      const last = thread.comments.at(-1);
-      if (last) ids.push(last.id);
+      const last = [
+        thread.comments.findLast((comment) => !comment.pending),
+        submittedComments(thread).at(-1),
+      ];
+      ids.push(...last.flatMap((comment) => comment?.id ?? []));
     }
   }
-  return ids;
+  return [...new Set(ids)];
 }
 
 export function entryRevision(
@@ -100,6 +117,8 @@ export interface DueEntry extends WaitingEntry {
     /** The private message that the question is about, by its negative id. */
     privateId: number | null;
   };
+  /** Set when the owner wrote the entry in a review: what they wrote since the last answer. */
+  own?: { text: string };
 }
 
 /**
@@ -144,6 +163,75 @@ export function hostAnswers(
       },
     ];
   });
+}
+
+/** Which reviews of the owner `ownReviewEntries` leaves out. */
+export interface OwnReviewRules {
+  waits?: { threads: boolean; comments: boolean };
+  /** What the owner submitted before this time is left out. */
+  from: number;
+  /** Whether a session wrote a comment of a review thread. It has the login of the owner too. */
+  bySession: (threadId: string, comment: HostComment) => boolean;
+}
+
+/**
+ * What the owner, `viewer`, wrote in reviews of their own pull request for the session that works
+ * on it: each review text, and each open review thread that the owner started and in which they
+ * wrote last. A draft counts only after the owner submits it.
+ */
+export function ownReviewEntries(
+  detail: PullRequestDetail | IssueDetail,
+  viewer: string,
+  marks: ReadMarks,
+  { waits = { threads: true, comments: true }, from, bySession }: OwnReviewRules,
+): DueEntry[] {
+  const own = (login: string) => login.toLowerCase() === viewer.toLowerCase();
+  if (!('threads' in detail) || !own(detail.author.login)) return [];
+  const entries: DueEntry[] = [];
+  for (const review of waits.comments ? detail.reviews : []) {
+    if (
+      review.retainedForDiscussion ||
+      review.state === 'pending' ||
+      !own(review.author.login) ||
+      review.submittedAt < from ||
+      isRead(marks, review.id, review.submittedAt)
+    )
+      continue;
+    entries.push({
+      kind: 'review',
+      id: review.id,
+      threadId: null,
+      author: review.author,
+      at: review.submittedAt,
+      own: { text: review.body },
+    });
+  }
+  for (const thread of waits.threads ? detail.threads : []) {
+    const comments = submittedComments(thread);
+    const [first] = comments;
+    const last = comments.at(-1);
+    if (thread.resolved || !first || !last || !own(first.author.login)) continue;
+    const byOwner = (comment: HostComment) =>
+      own(comment.author.login) && !bySession(thread.id, comment);
+    if (
+      !byOwner(last) ||
+      submittedAt(last) < from ||
+      isRead(marks, last.id, Math.max(submittedAt(last), last.editedAt ?? 0))
+    )
+      continue;
+    const since = comments
+      .slice(comments.findLastIndex((comment) => !byOwner(comment)) + 1)
+      .filter((comment) => submittedAt(comment) >= from);
+    entries.push({
+      kind: 'thread',
+      id: last.id,
+      threadId: thread.id,
+      author: last.author,
+      at: last.editedAt ?? last.createdAt,
+      own: { text: since.map((comment) => comment.body).join('\n\n') },
+    });
+  }
+  return entries;
 }
 
 /**

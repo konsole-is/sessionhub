@@ -173,6 +173,7 @@ export function Repositories({
 }) {
   const { data: sessions } = useSessions();
   const titles = new Map(sessions?.map((s) => [s.id, s.title]));
+  const openable = new Set(sessions?.filter((s) => s.state !== 'archived').map((s) => s.id));
   const [selection, choose] = useRepositoryChoices();
   const query = selection.query?.trim() ?? '';
   const narrow = (next: Pick<RepositorySelection, 'filter' | 'chosen'> | { query: string }) =>
@@ -273,7 +274,7 @@ export function Repositories({
     const requested = records.find((record) => asked?.artifactIds.includes(record.id));
     const number = item.number ? ' #' + item.number : '';
     const session = titleOf(item);
-    const openSession = item.source !== sessionId && titles.has(item.source) && showSession;
+    const openSession = item.source !== sessionId && openable.has(item.source) && showSession;
     const mark = () => {
       if (requested) markOpened(...records.map((record) => record.id));
     };

@@ -6,6 +6,7 @@ import {
   type PlanChange,
   type PlanChangeTouch,
   type PlanEdit,
+  type ProjectAutopilot,
   type ProjectDesign,
   type StepDeclaration,
 } from '@sessionhub/protocol';
@@ -23,10 +24,12 @@ export interface Actor {
 
 /** One change that a member asks for. An allowed request becomes one event of the log. */
 export type ProjectRequest =
+  | ({ kind: 'setAutopilot' } & Omit<ProjectAutopilot, 'failures'>)
+  | { kind: 'recordStartFailure'; stepIds: string[]; message: string }
   // reason and touches go into the `plan.changed` event as they are. touches: of a confirmed stop, else empty.
   | { kind: 'changePlan'; changes: PlanChange[]; reason: string | null; touches: PlanChangeTouch[] }
   | { kind: 'joinSession'; sessionId: string }
-  | { kind: 'leaveSession'; sessionId: string }
+  | { kind: 'leaveSession'; sessionId: string; archived?: true }
   | { kind: 'addRepository'; name: string; path: string; replaces?: string }
   | { kind: 'reportStep'; stepId: string; state: PhaseState; links: PhaseLink[] };
 
@@ -49,6 +52,25 @@ export function decide(state: ProjectState, request: ProjectRequest, actor: Acto
   if (actor.memberId !== state.project.ownerId)
     return refuse('not_owner', 'Only the owner of the project can change it.');
   switch (request.kind) {
+    case 'recordStartFailure':
+      if (actor.sessionId !== null)
+        return refuse('not_owner', 'Only the daemon can record an automatic start failure.');
+      if (!state.autopilot?.enabled) return refuse('invalid', 'Autopilot is off for this project.');
+      return { kind: 'allow' };
+    case 'setAutopilot':
+      if (actor.sessionId !== null)
+        return refuse('not_owner', 'Only the owner can change autopilot.');
+      if (
+        typeof request.enabled !== 'boolean' ||
+        !Number.isSafeInteger(request.limit) ||
+        request.limit < 1 ||
+        (request.prompt !== null && typeof request.prompt !== 'string')
+      )
+        return refuse(
+          'invalid',
+          'Set enabled to true or false, a positive whole number for the limit and a prompt or null.',
+        );
+      return { kind: 'allow' };
     case 'changePlan':
       return decidePlan(state, request.changes, actor);
     case 'reportStep': {
@@ -64,7 +86,13 @@ export function decide(state: ProjectState, request: ProjectRequest, actor: Acto
 }
 
 function decidePlan(state: ProjectState, changes: PlanChange[], actor: Actor): Decision {
-  const holders = new Map(state.steps.map((step) => [step.id, step.sessionId]));
+  // An archived session does no more work, so a change to a step that names it needs no answer.
+  const holders = new Map(
+    state.steps.map(({ id, sessionId }) => [
+      id,
+      sessionId !== null && state.sessionIds.includes(sessionId) ? sessionId : null,
+    ]),
+  );
   const advice = new AdviceRules(state);
   const stopped = new Set<string>();
   for (const change of changes) {

@@ -310,13 +310,30 @@ export interface PendingPlanChange {
   at: number;
 }
 
+export interface ProjectAutopilot {
+  enabled: boolean;
+  /** Maximum number of starting or working sessions, including manual starts. */
+  limit: number;
+  /** Null inherits Settings. An empty string adds no instructions. */
+  prompt: string | null;
+  /** These steps wait for the owner to retry. Other steps can still start. */
+  failures: { stepIds: string[]; message: string }[];
+}
+
 export interface ProjectView {
   design?: ProjectDesign;
+  /** An older daemon leaves this out. */
+  autopilot?: ProjectAutopilot;
   project: Project;
   /** In plan order. */
   steps: ProjectStep[];
   /** The sessions that are not archived, oldest first. */
   sessionIds: string[];
+  /**
+   * The sessions that were archived while they were in the project, the first archived first.
+   * A done step can still name one as its session. An older daemon leaves it out.
+   */
+  archivedSessionIds?: string[];
   repositories: ProjectRepository[];
   pending: PendingPlanChange[];
   /** Oldest first. A step is in one at most. An older daemon leaves it out. */

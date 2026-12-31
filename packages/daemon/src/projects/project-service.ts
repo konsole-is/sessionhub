@@ -90,6 +90,7 @@ export class ProjectService {
   private readonly deliveries = new Map<string, { at: number }>();
   /** The free steps on which a session starts now. A restart of the daemon ends each start. */
   private readonly startingSteps = new Set<string>();
+  private readonly reservations = new Map<string, number>();
 
   readonly mirror?: ProjectMirror;
   readonly updates: ProjectUpdates;
@@ -312,6 +313,27 @@ export class ProjectService {
     return this.store.projects();
   }
 
+  autopilotProjects(): string[] {
+    return this.list()
+      .filter(
+        (project) =>
+          project.ownerId === this.identity.memberId &&
+          this.store.projectAutopilot(project.id).enabled,
+      )
+      .map((project) => project.id);
+  }
+
+  /** Saves the owner’s settings. Enabling autopilot also retries failed starts. */
+  setAutopilot({
+    projectId,
+    enabled,
+    limit,
+    prompt,
+  }: ParamsOf<'projects.setAutopilot'>): ProjectView {
+    allowed(this.request(projectId, { kind: 'setAutopilot', enabled, limit, prompt }, APP));
+    return this.get(projectId);
+  }
+
   publication(projectId: string): ProjectView {
     let state: ProjectState | null = null;
     for (const event of this.store.projectEvents(projectId)) {
@@ -321,7 +343,7 @@ export class ProjectService {
     throw new RpcError('No published design.', 'not_found');
   }
 
-  /** Fails with `not_found` for an unknown project. `sessionIds` leaves out archived sessions. */
+  /** Fails with `not_found` for an unknown project. */
   get(projectId: string): ProjectView {
     const state = this.loadState(projectId);
     // An archive takes a session out of its project. A session archived before that rule can
@@ -340,27 +362,53 @@ export class ProjectService {
     };
   }
 
+  /** One slot per session until it joins the project, even for a start without steps. */
+  reserveStart(projectId: string): () => void {
+    this.reservations.set(projectId, this.startingSessions(projectId) + 1);
+    this.notify('projects');
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      const left = this.startingSessions(projectId) - 1;
+      if (left) this.reservations.set(projectId, left);
+      else this.reservations.delete(projectId);
+      this.notify('projects');
+    };
+  }
+
+  startingSessions(projectId: string): number {
+    return this.reservations.get(projectId) ?? 0;
+  }
+
   /**
    * Holds the steps for a session that starts, so that no other session takes them. Only the
    * steps are held, and the rest of their phase stays open. Fails as `chooseSteps` does, and
    * with `not_found` for an unknown project. The caller calls `take` or `cancel`.
    */
-  reserveSteps(projectId: string, stepIds: string[], ignoreWaits: boolean): StepReservation {
+  reserveSteps(
+    projectId: string,
+    stepIds: string[],
+    ignoreWaits: boolean,
+    autopilotPrompt?: string,
+  ): StepReservation {
     const { steps, title, prompt, skipped } = chooseSteps(
       this.get(projectId),
       stepIds,
       ignoreWaits,
       (sessionId) => this.store.getSession(sessionId)?.title ?? sessionId,
+      autopilotPrompt,
     );
     const ids = steps.map((step) => step.id);
     for (const id of ids) this.startingSteps.add(id);
-    this.notify('projects');
+    const release = this.reserveStart(projectId);
     let held = true;
     let takenBy: string | null = null;
     const end = () => {
       if (!held) return;
       held = false;
       for (const id of ids) this.startingSteps.delete(id);
+      release();
     };
     const assign = (stepIds: string[], sessionId: string | null, by: string) =>
       allowed(
@@ -397,10 +445,7 @@ export class ProjectService {
         takenBy = sessionId;
       },
       cancel: () => {
-        if (held) {
-          end();
-          this.notify('projects');
-        }
+        end();
         if (takenBy === null) return;
         const taken = this.store
           .projectSteps(projectId)
@@ -470,14 +515,15 @@ export class ProjectService {
   }
 
   /**
-   * Takes an archived session out of its project, as `removeSession` does. The store
-   * changes before this returns, and the promise settles when the answers are sent.
+   * Takes an archived session out of its project, as `removeSession` does, but its done steps
+   * keep it and the view names it in `archivedSessionIds`. The store changes before this
+   * returns, and the promise settles when the answers are sent.
    */
   sessionArchived(sessionId: string): Promise<void> {
     this.discussionEnded(sessionId, true);
     const projectId = this.store.projectOfSession(sessionId);
     if (projectId === null) return Promise.resolve();
-    return this.tellDropped(this.leave(projectId, sessionId));
+    return this.tellDropped(this.leave(projectId, sessionId, true));
   }
 
   /**
@@ -781,9 +827,15 @@ export class ProjectService {
    * Takes the session out of the project, and drops each pending change that touches only its
    * steps. Returns the dropped changes.
    */
-  private leave(projectId: string, sessionId: string): PendingPlanChange[] {
+  private leave(projectId: string, sessionId: string, archived = false): PendingPlanChange[] {
     return this.store.transaction(() => {
-      allowed(this.request(projectId, { kind: 'leaveSession', sessionId }, APP));
+      allowed(
+        this.request(
+          projectId,
+          { kind: 'leaveSession', sessionId, ...(archived && { archived }) },
+          APP,
+        ),
+      );
       const dropped = this.store
         .pendingChanges(projectId)
         .filter(
@@ -879,8 +931,10 @@ export class ProjectService {
       project,
       steps: this.store.projectSteps(projectId),
       sessionIds: this.store.sessionsOfProject(projectId),
+      archivedSessionIds: this.store.archivedSessionsOfProject(projectId),
       repositories: this.store.projectRepositories(projectId),
       design: this.store.projectDesign(projectId),
+      autopilot: this.store.projectAutopilot(projectId),
       recommended: this.store.projectRecommendations(projectId),
     };
   }
@@ -926,6 +980,15 @@ function inOtherProject(store: Store, projectId: string, request: ProjectRequest
 /** The event of an allowed request. Each `add` gets the id of its new step here. */
 function eventBody(request: ProjectRequest): ProjectEventBody {
   switch (request.kind) {
+    case 'recordStartFailure':
+      return {
+        kind: 'autopilot.failed',
+        failure: { stepIds: request.stepIds, message: request.message },
+      };
+    case 'setAutopilot': {
+      const { enabled, limit, prompt } = request;
+      return { kind: 'autopilot.changed', settings: { enabled, limit, prompt } };
+    }
     case 'changePlan':
       return {
         kind: 'plan.changed',
@@ -938,7 +1001,11 @@ function eventBody(request: ProjectRequest): ProjectEventBody {
     case 'joinSession':
       return { kind: 'session.joined', sessionId: request.sessionId };
     case 'leaveSession':
-      return { kind: 'session.left', sessionId: request.sessionId };
+      return {
+        kind: 'session.left',
+        sessionId: request.sessionId,
+        ...(request.archived && { archived: true }),
+      };
     case 'addRepository':
       return { ...request, kind: 'repository.added' };
     case 'reportStep':

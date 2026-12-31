@@ -68,6 +68,7 @@ import { HostRegistry } from './hosts/registry.ts';
 import { loadIdentity } from './projects/identity.ts';
 import { ChangeNotes } from './projects/change-notes.ts';
 import { ProjectService } from './projects/project-service.ts';
+import { Autopilot } from './projects/autopilot.ts';
 import { ReviewService } from './review/review-service.ts';
 import type { AutomaticReviewDeps } from './review-sessions/automatic-review.ts';
 import { isReviewSession } from './review-sessions/is-review-session.ts';
@@ -85,7 +86,12 @@ import {
   managedCodexHomes,
   uninstallCodex,
 } from './install/codex-install.ts';
-import { geminiAvailability, geminiSearchPath, geminiSetup } from './install/gemini-install.ts';
+import {
+  geminiAvailability,
+  geminiInstallKey,
+  geminiSearchPath,
+  geminiSetup,
+} from './install/gemini-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
@@ -186,6 +192,7 @@ export class Daemon {
   readonly roundSender: RoundSender;
   readonly projects: ProjectService;
   private readonly changeNotes: ChangeNotes;
+  private readonly autopilot: Autopilot;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   private readonly hostedMcp = new HostedMcp(
@@ -258,6 +265,7 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
+      codexReconnected: (id, threadId) => this.turns.restoreDependencyWait(id, threadId),
       confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
       geminiCommentAccepted: (id) => this.recoverReplies(id),
       hasReadItem: (key) => this.reviews.hasReadItem(key),
@@ -266,6 +274,7 @@ export class Daemon {
         confirm: (news) => this.ciSender.confirmNews(news),
       },
       canRetryFeedback: (id, requests) => this.reviews.canRetryFeedback(id, requests),
+      projectWakes: () => this.autopilot,
       mcpUrl: () => this.hostedMcp.url,
       recordPermissionAnswer: (session, allow) =>
         this.claude.recordPermissionAnswer(session, allow),
@@ -278,6 +287,7 @@ export class Daemon {
       seeMainCheckout: this.seeMainCheckout,
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
+      forgetFeedback: () => this.reviews.sessionArchived(),
       claimWorktrees: (session) => this.worktrees.claim(session),
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
@@ -297,6 +307,7 @@ export class Daemon {
       },
     });
     this.changeNotes = new ChangeNotes({
+      waitsForDependencies: (id) => this.turns.waitsForDependencies(id),
       store: this.store,
       projects: this.projects,
       sessions: this.sessions,
@@ -336,14 +347,6 @@ export class Daemon {
       sessions: this.sessions,
       notifier: this.notifier,
       config: () => this.config,
-    });
-    this.ciSender = new CiSender({
-      store: this.store,
-      reviews: this.reviews,
-      sessions: this.sessions,
-      notifier: this.notifier,
-      config: () => this.config,
-      hosts,
     });
     this.alerts = new Alerts({
       store: this.store,
@@ -409,6 +412,7 @@ export class Daemon {
       pullRequestStates: (sessionId) => this.reviews.pullRequestStates(sessionId),
     });
     this.turns = new TurnReports({
+      store: this.store,
       roots: async (sessionId) => {
         const session = this.store.getSession(sessionId);
         if (!session) return [];
@@ -442,6 +446,24 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       ...(options.readMainCheckout ? { readMainCheckout: options.readMainCheckout } : {}),
+    });
+    this.autopilot = new Autopilot({
+      sessions: this.sessions,
+      projects: this.projects,
+      store: this.store,
+      notifier: this.notifier,
+      turns: this.turns,
+      config,
+      pendingStop: (id) => this.pendingStops.has(id),
+    });
+    this.ciSender = new CiSender({
+      store: this.store,
+      reviews: this.reviews,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      config,
+      hosts,
+      autopilot: this.autopilot,
     });
     this.claude = new ClaudeAdapter({
       turns: this.turns,
@@ -578,6 +600,7 @@ export class Daemon {
     this.answerTimer = setInterval(() => this.claude.checkAnsweredPermissions(), ANSWER_CHECK_MS);
     this.answerTimer.unref();
     this.projects.start();
+    this.autopilot.start();
     this.changeNotes.start();
     if (this.pollHosts) {
       this.reviews.start();
@@ -670,6 +693,7 @@ export class Daemon {
         this.ciSender.stop();
         this.reviews.stop();
         const polling = Promise.all([
+          this.autopilot.stop(),
           this.reviewPoller.stop(),
           this.roundSender.stop(),
           this.reviewApprover.stop(),
@@ -680,8 +704,7 @@ export class Daemon {
         await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
-        await polling;
-        await this.sessions.shutdownTerminals();
+        await this.sessions.shutdownTerminals(polling);
         await this.server.close();
         await this.projects.stop();
         this.store.db.close();
@@ -839,6 +862,7 @@ export class Daemon {
   }
 
   private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
+    this.sessions.clearInitialPrompt(id);
     this.pendingStops.delete(id);
     this.mcp.newTurn(id);
     if (startedAt === 'canceled') this.turns.forget(id);
@@ -1011,6 +1035,7 @@ export class Daemon {
           this.sessions.gemini.finish(session.id, this.turns, event.at);
           this.recoverReplies(session.id, event.at);
         }
+        this.turns.saveDependencyWait(session.id);
         this.projects.discussionEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
         this.threads.turnEnded(session.id);
@@ -1045,6 +1070,8 @@ export class Daemon {
       if (!this.pendingStops.has(session.id)) {
         this.ciSender.release(session.id);
         this.changeNotes.release(session.id);
+        if (!this.stopping) this.autoFix.wake();
+        this.autopilot.wake();
       }
     }
   }
@@ -1100,6 +1127,38 @@ export class Daemon {
     }
     const session = this.claude.handle(event, spooled, recovering);
     if (session && !session.outside) {
+      if (
+        event.event === 'Notification' &&
+        event.payload.notification_type === 'idle_prompt' &&
+        session.state === 'idle' &&
+        this.sessions.hasUnsentContinuation(session)
+      )
+        return session;
+      const keepPrompt =
+        event.event === 'SessionStart' &&
+        (recovering || !spooled || event.at >= this.startedAt) &&
+        this.sessions.rememberInitialPrompt(session, event.payload.session_id);
+      if (
+        !spooled &&
+        event.agent === 'claude' &&
+        event.event === 'SessionEnd' &&
+        event.payload.reason === 'other' &&
+        event.payload.session_id === session.agentSessionId &&
+        session.state === 'ended'
+      )
+        this.sessions.failUnsentReopen(session);
+      if (
+        ['UserPromptSubmit', 'Stop', 'Interrupt'].includes(event.event) ||
+        (event.event === 'SessionEnd' &&
+          (!spooled || event.at > this.startedAt || event.payload.reason === 'clear')) ||
+        (event.event === 'PreToolUse' && session.state === 'working') ||
+        (session.state === 'needs_you' && event.event !== 'SessionEnd' && !keepPrompt) ||
+        (event.event === 'Notification' && event.payload.notification_type === 'idle_prompt')
+      )
+        this.sessions.clearInitialPrompt(session.id);
+      if (event.event === 'SessionStart' && (!spooled || event.at >= this.startedAt)) {
+        this.turns.restoreDependencyWait(session.id, event.payload.session_id);
+      }
       const { turn_id, tool_use_id } = event.payload;
       if (event.event === 'UserPromptSubmit') {
         this.toolTurns.set(session.id, {
@@ -1406,6 +1465,7 @@ export class Daemon {
       'projects.file': (params) => this.projects.readFile(params),
       'projects.list': () => this.projects.list(),
       'projects.get': ({ projectId }) => this.projects.get(projectId),
+      'projects.setAutopilot': (params) => this.projects.setAutopilot(params),
       'projects.waiting': ({ projectIds }) => this.projects.waiting(projectIds),
       'projects.create': (params) => this.projects.create(params),
       'projects.changePlan': (params) => this.projects.changePlan(params),
@@ -1518,6 +1578,8 @@ export class Daemon {
         const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
         const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
         if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
+        if (this.turns.restoreDependencyWait(sessionId, status.conversationId))
+          this.autopilot.wake();
         if (status.transcriptPath && status.transcriptPath !== previous)
           this.recoverReplies(sessionId);
         else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, 'status');
@@ -1629,18 +1691,28 @@ export class Daemon {
     const base = resolve(expandHome(dir ?? '~/.gemini/config', geminiHome(this.env)));
     const folderKey = (folder: string) =>
       process.platform === 'win32' ? folder.toLowerCase() : folder;
-    const byFolder = Map.groupBy(
-      profiles.filter((profile) => profile !== null),
-      (profile) => folderKey(realPathOrSame(profile.configDir)),
+    const installKey = (folder: string) => geminiInstallKey(folder, this.env);
+    const configured = profiles.filter((profile) => profile !== null);
+    const byInstall = Map.groupBy(configured, (profile) => installKey(profile.configDir));
+    const byFolder = Map.groupBy(configured, (profile) =>
+      folderKey(realPathOrSame(profile.configDir)),
     );
-    const folders = new Map([[folderKey(realPathOrSame(base)), base]]);
+    const folders = new Map([[installKey(base), base]]);
     if (dir === undefined)
-      for (const [key, matches] of byFolder) folders.set(key, matches[0]!.configDir);
+      for (const [key, matches] of byInstall) folders.set(key, matches[0]!.configDir);
     const statuses = [];
     for (const [key, configDir] of folders) {
       const status = geminiSetup(configDir, this.geminiCallback, 'status', { env: this.env });
-      const matches = byFolder.get(key);
-      if (dir === undefined && profiles.length && !matches && !status.managed && !status.problem)
+      const configKey = folderKey(realPathOrSame(configDir));
+      const matches =
+        byInstall.get(key) ?? (dir === undefined ? undefined : byFolder.get(configKey));
+      if (
+        dir === undefined &&
+        profiles.length &&
+        !matches &&
+        (!status.managed || byFolder.has(configKey)) &&
+        !status.problem
+      )
         continue;
       const first = matches?.[0];
       const ambiguous =

@@ -16,6 +16,7 @@ export interface InboxFields {
 export interface AgentLaunch {
   command: string;
   shell?: string;
+  initialPromptPending?: boolean;
   /** The system prompt of the agent has the text of `messageRule`. */
   hasMessageRule: boolean;
 }

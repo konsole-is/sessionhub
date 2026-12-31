@@ -173,8 +173,24 @@ describe('Gemini setup', () => {
         { ...target, ...login },
       ]);
       await setConfig({ agents: { gemini: { command: 'agy', resume: null }, work: profile } });
-      expect(await list()).toHaveLength(1);
-      expect((await list())[0]!.auth).toBeUndefined();
+      expect(await list()).toMatchObject([
+        { configDir: shared, auth: 'signed-in', mcp: false },
+        { configDir: linked, ...login, mcp: false },
+      ]);
+      expect(
+        await client.request('install.run', { agent: 'gemini', configDir: shared }),
+      ).toMatchObject({ configDir: shared, hooks: true, mcp: true, skills: true });
+      expect(await list()).toMatchObject([
+        { configDir: shared, auth: 'signed-in', mcp: true },
+        { configDir: linked, ...login, mcp: false },
+      ]);
+      expect(
+        await client.request('install.run', { agent: 'gemini', configDir: linked }),
+      ).toMatchObject({ configDir: linked, hooks: true, mcp: true, skills: true });
+      expect(await list()).toMatchObject([
+        { configDir: shared, auth: 'signed-in', mcp: true },
+        { configDir: linked, ...login, mcp: true },
+      ]);
       expect(await client.request('install.status', { profile: 'work' })).toMatchObject([login]);
       expect(await client.request('install.status', { profile: 'gemini' })).toMatchObject([
         { auth: 'signed-in' },

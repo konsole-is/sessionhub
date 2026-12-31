@@ -15,7 +15,10 @@ import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { ClaudeAdapter } from '../agents/claude-adapter.ts';
+import { TurnReports } from '../agents/turn-reports.ts';
 import { HostRegistry } from '../hosts/registry.ts';
+import { Autopilot } from '../projects/autopilot.ts';
+import { ProjectService } from '../projects/project-service.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
@@ -93,31 +96,64 @@ const comment = (id: string, login: string, body: string): HostComment => ({
 });
 
 /**
- * The session A, whose agent runs, with the pull request PR read once unless `read` is false,
- * and auto-fix off. The
+ * The session A, whose agent runs, with the pull request PR of the user `author` read once
+ * unless `read` is false, and auto-fix off. The
  * read has a merge conflict, the comments IC_1 and IC_2, and the review thread T1.
  */
-async function setup({ read = true } = {}) {
+async function setup({ read = true, author = 'alice' } = {}) {
+  const prOf = () => prRead({ author: { login: author, __typename: 'User' } });
   const store = memoryStore();
   store.insertSession(sessionRecord({ id: 'A', cwd: '/nowhere', state: 'idle', hooksSeen: true }));
   store.insertTerminal({ id: 'term-A', sessionId: 'A', kind: 'agent', title: '', cwd: '/r' });
   store.addArtifact('A', { kind: 'pr', title: '#5', url: PR });
   const terminals = new FakeTerminals();
   const code = new FakeCodeHost();
+  code.answer = () => prOf();
   const notifier = quietNotifier();
   const settings: Config = defaultConfig();
   const config = () => settings;
-  const sessions = new SessionService({
+  const open = (): SessionService =>
+    new SessionService({
+      store,
+      projectWakes: () => autopilot,
+      confirmComment: (id, request) => threads.confirmComment(id, request),
+      canRetryFeedback: (id, requests) => reviews.canRetryFeedback(id, requests),
+      host: terminals as unknown as TerminalHost,
+      readProcesses: async () => [
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'custom' },
+        { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: terminals.processName() },
+      ],
+      notifier,
+      config,
+    });
+  const sessions = open();
+  const projects = new ProjectService({
     store,
-    host: terminals as unknown as TerminalHost,
-    readProcesses: async () => [
-      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
-      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'custom' },
-      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: terminals.processName() },
-    ],
-    notifier,
-    config,
+    sessions,
+    identity: { memberId: 'owner', deviceSeed: Buffer.alloc(32), devicePublicKey: '00' },
+    notify: (topic) => notifier.changed(topic),
   });
+  const pendingStops = new Set<string>();
+  const reopen = () => {
+    const turns = new TurnReports({
+      store,
+      roots: async () => [],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+    });
+    const autopilot = new Autopilot({
+      store,
+      sessions,
+      projects,
+      notifier,
+      turns,
+      config,
+      pendingStop: (id) => pendingStops.has(id),
+    });
+    return { autopilot, turns };
+  };
+  const { autopilot, turns } = reopen();
   const reviews = new ReviewService({
     store,
     notifier,
@@ -131,7 +167,7 @@ async function setup({ read = true } = {}) {
   if (read) await reviews.poll(false);
   /** Lets the host answer with the read of PR plus `comments`, and reads it again. */
   const add = async (...comments: HostComment[]) => {
-    const read = prRead();
+    const read = prOf();
     code.answer = () => ({
       ...read,
       detail: { ...read.detail, comments: [...read.detail.comments, ...comments] },
@@ -164,7 +200,7 @@ async function setup({ read = true } = {}) {
         },
       });
     }
-    const read = prRead();
+    const read = prOf();
     code.answer = () => ({
       ...read,
       detail: {
@@ -178,6 +214,12 @@ async function setup({ read = true } = {}) {
   const typed = () => terminals.written.join('');
   const waiting = () => reviews.gitView('A').items[0]!.waiting;
   return {
+    projects,
+    autopilot,
+    turns,
+    open,
+    reopen,
+    pendingStops,
     store,
     sessions,
     terminals,
@@ -196,6 +238,233 @@ async function setup({ read = true } = {}) {
 }
 
 describe('AutoFix', () => {
+  async function projectFeedback() {
+    const ctx = await setup();
+    const { projects, store, settings, autoFix } = ctx;
+    const { id: projectId } = projects.create({ name: 'Parser', fromSessionId: 'A' });
+    const set = (enabled: boolean, limit = 1) =>
+      projects.setAutopilot({ projectId, enabled, prompt: null, limit });
+    set(true);
+    store.insertSession(sessionRecord({ id: 'B', state: 'idle' }));
+    projects.request(
+      projectId,
+      { kind: 'joinSession', sessionId: 'B' },
+      { sessionId: null, confirmed: [] },
+    );
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    return { ...ctx, set };
+  }
+
+  it('keeps auto-fix due while the project is full and checks again before Enter', async () => {
+    const { autoFix, store, add, typed, terminals, reviews, set } = await projectFeedback();
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    store.updateSession('B', { state: 'working' });
+    await autoFix.run();
+    expect(typed()).toBe('');
+    store.updateSession('B', { state: 'idle' });
+    vi.spyOn(terminals, 'refreshForeground').mockImplementation(async () => {
+      if (typed().includes('Rename it.')) store.updateSession('B', { state: 'starting' });
+    });
+    await autoFix.run();
+    expectCleared(terminals.written);
+    expect(reviews.autoFixDue().has('A')).toBe(true);
+    autoFix.start();
+    await autoFix.run();
+    set(false);
+    await vi.waitFor(
+      () => expect(terminals.written.filter((text) => text === '\r')).toHaveLength(1),
+      3000,
+    );
+    expect(reviews.autoFixDue().has('A')).toBe(false);
+  });
+
+  it.each(['accepted', 'uncertain', 'refused'])(
+    'counts an auto-fix wake across restart when the queue is %s',
+    async (result) => {
+      const { autoFix, store, add, sessions, reviews, reopen, typed } = await projectFeedback();
+      store.updateSession('A', { agent: 'codex', hooksSeen: false, usesCodex: true });
+      const send = vi.fn(async () => {
+        if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+        return result === 'accepted';
+      });
+      sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+      await add(comment('IC_new', 'erin', 'Rename it.'));
+      await autoFix.run();
+      expect(send).toHaveBeenCalledOnce();
+      expect(typed()).toBe('');
+      expect(reviews.autoFixDue().has('A')).toBe(result === 'refused');
+      const next = reopen();
+      const canStart = () => next.autopilot.canWake(store.getSession('B')!);
+      expect(canStart()).toBe(result === 'refused');
+      await next.turns.start('A', 20);
+      expect(canStart()).toBe(true);
+    },
+  );
+
+  async function feedbackDuringTurn(result: string) {
+    const ctx = await projectFeedback();
+    const { settings, store, sessions, add, autoFix, turns } = ctx;
+    settings.reviews.sendWhen = 'now';
+    store.updateSession('A', {
+      state: 'working',
+      agentSessionId: 'original',
+      usesCodex: result !== 'Claude',
+      hooksSeen: result !== 'refused',
+    });
+    await turns.start('A', 10);
+    const send = vi.fn(async () => {
+      if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+      return result !== 'refused' && result !== 'fallback';
+    });
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    expect(ctx.typed().includes('Rename it.')).toBe(result === 'fallback');
+    return ctx;
+  }
+
+  it.each(['accepted', 'uncertain'])(
+    'counts feedback queued during a Codex turn once across Stop and restart (%s)',
+    async (result) => {
+      const { autopilot, store, turns, set, reopen } = await feedbackDuringTurn(result);
+      const other = store.getSession('B')!;
+      expect(autopilot.canWake(other)).toBe(false);
+      set(true, 2);
+      expect(autopilot.canWake(other)).toBe(true);
+      set(true);
+      turns.noteCall('A', 'end_turn', { waiting_for: 'external', waiting_on: 'CI' });
+      store.updateSession('A', { state: 'waiting', waitingSince: 20 });
+      const next = reopen();
+      expect(next.autopilot.canWake(other)).toBe(false);
+      await next.turns.start('A', 30);
+      store.updateSession('A', { state: 'idle' });
+      expect(next.autopilot.canWake(other)).toBe(true);
+    },
+  );
+
+  it.each(['interrupt', 'new conversation'])(
+    'releases feedback queued during a Codex turn on %s',
+    async (change) => {
+      const { store, reopen } = await feedbackDuringTurn('accepted');
+      store.updateSession('A', { state: 'idle' });
+      const { autopilot, turns } = reopen();
+      const other = store.getSession('B')!;
+      expect(autopilot.canWake(other)).toBe(false);
+      if (change === 'interrupt') turns.forget('A');
+      else store.updateSession('A', { agentSessionId: 'replacement' });
+      expect(autopilot.canWake(other)).toBe(true);
+    },
+  );
+
+  it.each(['Claude', 'refused', 'fallback'])(
+    'releases the slot at Stop when no next turn was queued (%s)',
+    async (result) => {
+      const { store, autopilot } = await feedbackDuringTurn(result);
+      store.updateSession('A', { state: 'idle' });
+      expect(autopilot.canWake(store.getSession('B')!)).toBe(true);
+    },
+  );
+
+  it('counts feedback accepted during a pause when autopilot resumes', async () => {
+    const { autoFix, set, sessions, add, store, autopilot, turns } = await projectFeedback();
+    set(false);
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    const canStart = () => autopilot.canWake(store.getSession('B')!);
+    expect(canStart()).toBe(true);
+    set(true);
+    expect(canStart()).toBe(false);
+    await turns.start('A', 20);
+    expect(canStart()).toBe(true);
+  });
+
+  it('sends waiting feedback after the last Stop check releases the project slot', async () => {
+    const { autoFix, pendingStops, sessions, add, store } = await projectFeedback();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    pendingStops.add('B');
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    autoFix.start();
+    const run = vi.spyOn(autoFix, 'run');
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
+    await run.mock.results[0]!.value;
+    expect(send).not.toHaveBeenCalled();
+    pendingStops.delete('B');
+    autoFix.wake();
+    await vi.waitFor(() => expect(store.hostSends().get(KEY)).toContain('IC_new'));
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('shares one slot between auto-fix parts and keeps it if the second part is refused', async () => {
+    const { autoFix, store, addReviews, sessions, autopilot } = await projectFeedback();
+    store.updateSession('A', { agent: 'codex', hooksSeen: false, usesCodex: true });
+    const send = vi.fn(async () => false).mockResolvedValueOnce(true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await addReviews({
+      reviews: [review('R', 'copilot', 'Two findings.')],
+      threads: ['first', 'second'].map((id) =>
+        reviewThread(id, 'R', 'copilot', id + 'x'.repeat(5000)),
+      ),
+    });
+    await autoFix.run();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(store.hostSends().get(KEY)).toContain('first_C');
+    expect(store.hostSends().get(KEY)).not.toContain('second_C');
+    expect(autopilot.canWake(store.getSession('B')!)).toBe(false);
+  });
+
+  it.each([false, true])(
+    'checks the project slot on explicit Gemini auto-fix Retry (restart %s)',
+    async (restart) => {
+      const { autoFix, store, add, sessions, autopilot, open } = await projectFeedback();
+      const transcriptPath = join(mkdtempSync(join(tmpdir(), 'feedback-')), 'transcript.jsonl');
+      writeFileSync(transcriptPath, '');
+      store.updateSession('A', { agent: 'gemini', agentSessionId: 'original' });
+      const send = vi.fn(async () => true).mockResolvedValueOnce(false);
+      const connect = (service: SessionService) => {
+        vi.spyOn(service.gemini, 'has').mockReturnValue(true);
+        vi.spyOn(service.gemini, 'ownsSession').mockReturnValue(true);
+        vi.spyOn(service, 'geminiDeliveryStatus').mockReturnValue({
+          conversationId: 'original',
+          transcriptPath,
+          searchPath: '',
+          agentState: 'idle',
+          taskCount: 0,
+          toolConfirmationPending: false,
+        });
+        vi.spyOn(service.gemini, 'deliver').mockImplementation(send);
+        return service.geminiMessages;
+      };
+      let queue = connect(sessions);
+      await add(comment('IC_new', 'erin', 'Rename it.'));
+      const delivery = autoFix.run();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      await queue.settle();
+      const { id } = queue.pending('A')!;
+      if (restart) {
+        await queue.stop();
+        queue = connect(open());
+      }
+      store.updateSession('B', { state: 'working' });
+      queue.retry('A', id);
+      await queue.settle();
+      expect(send).toHaveBeenCalledOnce();
+      expect(queue.pending('A')?.id).toBe(id);
+      store.updateSession('B', { state: 'idle' });
+      queue.retry('A', id);
+      await queue.settle();
+      await delivery;
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(store.hostSends().get(KEY)).toContain('IC_new');
+      expect(autopilot.canWake(store.getSession('B')!)).toBe(false);
+    },
+  );
+
   it('sends feedback to a hookless agent once it reopens', async () => {
     const { autoFix, settings, add, typed, store } = await setup();
     settings.reviews.autoFix = true;
@@ -1308,6 +1577,334 @@ describe('AutoFix', () => {
     );
     reviews.resolveDiscussion(KEY, 'T_a');
     expect(waiting().map((entry) => entry.threadId)).not.toContain('T_a');
+  });
+
+  describe('a review of the owner on their own pull request', () => {
+    const own = (id: string, body: string): HostComment => comment(id, 'Owner', body);
+    const ownReview = (id: string, body: string): HostReview => ({
+      ...review(id, 'Owner', body),
+      author: { login: 'Owner', bot: false },
+    });
+    const ownThread = (
+      id: string,
+      reviewId: string,
+      comments: HostComment[],
+    ): HostReviewThread => ({
+      ...reviewThread(id, reviewId, 'Owner', ''),
+      comments,
+    });
+    /** `texts` as lines of a message that is typed to the agent. */
+    const lines = (...texts: string[]) => texts.join('\x1b\r');
+    /** Auto-fix is on, and nothing waits on the pull request of the user `author`. */
+    const reviewed = async (author = 'owner') => {
+      const context = await setup({ author });
+      context.settings.reviews.autoFix = true;
+      await context.autoFix.run();
+      const submit = async (added: Parameters<typeof context.addReviews>[0]) => {
+        await context.addReviews(added);
+        await context.autoFix.run();
+      };
+      return { ...context, submit };
+    };
+
+    it('reaches the session with its threads as one block that names the owner', async () => {
+      const { submit, typed } = await reviewed();
+      await submit({
+        reviews: [ownReview('R_own', 'Two remarks.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      });
+      expect(typed()).toContain(lines('GitHub review by Owner, the owner:', '> Two remarks.'));
+      expect(typed()).toContain('Its threads:');
+      expect(typed()).toContain(
+        lines('GitHub review comment by Owner, the owner:', '> Rename this.'),
+      );
+    });
+
+    it('reaches the session once', async () => {
+      const { submit, typed } = await reviewed();
+      const added = {
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      };
+      await submit(added);
+      await submit(added);
+      expect(typed().match(/One remark\./g)).toHaveLength(1);
+      expect(typed().match(/Rename this\./g)).toHaveLength(1);
+    });
+
+    it('does not wait for the owner, also while auto-fix is off', async () => {
+      const { submit, settings, waiting, typed } = await reviewed();
+      settings.reviews.autoFix = false;
+      await submit({
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      });
+      expect(waiting().map(({ id }) => id)).not.toEqual(
+        expect.arrayContaining([expect.stringMatching(/^(R_own|C_1)$/)]),
+      );
+      expect(typed()).toBe('');
+    });
+
+    it('is not a draft, and reaches the session after the owner submits it', async () => {
+      const { submit, typed } = await reviewed();
+      const draft = own('C_1', 'Rename this.');
+      await submit({ threads: [ownThread('T_own', 'R_own', [{ ...draft, pending: true }])] });
+      expect(typed()).toBe('');
+      await submit({ threads: [ownThread('T_own', 'R_own', [draft])] });
+      expect(typed()).toContain('Rename this.');
+    });
+
+    it('reaches the session after the owner submits a draft from before the first read', async () => {
+      const { reviews, autoFix, settings, addReviews, typed } = await setup({
+        author: 'owner',
+        read: false,
+      });
+      const draft = { ...own('C_1', 'Rename this.'), pending: true };
+      await addReviews({ threads: [ownThread('T_own', 'R_own', [draft])] });
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      expect(reviews.autoFixDue().size).toBe(0);
+      await addReviews({ threads: [ownThread('T_own', 'R_own', [{ ...draft, pending: false }])] });
+      await autoFix.run();
+      expect(typed()).toContain('Rename this.');
+    });
+
+    it('sends the text of a draft review only after the owner submits it', async () => {
+      const { reviews, autoFix, settings, addReviews, typed } = await setup({
+        author: 'owner',
+        read: false,
+      });
+      const submitted = ownReview('R_own', 'One remark.');
+      const draft: HostReview = { ...submitted, state: 'pending', submittedAt: Date.now() };
+      settings.reviews.autoFix = true;
+      await addReviews({ reviews: [draft] });
+      await autoFix.run();
+      await addReviews({ reviews: [draft] });
+      expect(reviews.autoFixDue().size).toBe(0);
+      await addReviews({ reviews: [submitted] });
+      await autoFix.run();
+      expect(typed()).toContain('One remark.');
+    });
+
+    it('does not send back the answer of the session, and sends what the owner replies to it', async () => {
+      const { submit, typed, threads, reviews, store, terminals, code } = await reviewed();
+      const first = own('C_1', 'Rename this.');
+      await submit({ threads: [ownThread('T_own', 'R_own', [first])] });
+      const threadId = store.findHostThread('A', 'T_own')!;
+      await threads.agentReply('A', threadId, 'Renamed it.', false);
+      const body = code.writes.at(-1)!.replace('reply T_own: ', '');
+      const answer = own('C_posted', body);
+      terminals.written.length = 0;
+      await submit({ threads: [ownThread('T_own', 'R_own', [first, answer])] });
+      expect(reviews.autoFixDue().size).toBe(0);
+      await submit({
+        threads: [ownThread('T_own', 'R_own', [first, answer, own('C_2', 'Not that name.')])],
+      });
+      await vi.waitFor(() => expect(typed()).toContain('Not that name.'));
+      expect(typed()).not.toContain('Renamed it.');
+    });
+
+    it.each(['[Claude Autofix]', '[Claude]', '[Retired Autofix]'])(
+      'does not send back an answer with the label %s that no session here has a record of',
+      async (label) => {
+        const { submit, settings, typed } = await reviewed();
+        settings.agents = {};
+        const comments = [own('C_1', 'Rename this.'), own('C_2', `${label}\n\nRenamed it.`)];
+        await submit({ threads: [ownThread('T_own', 'R_own', comments)] });
+        expect(typed()).toBe('');
+      },
+    );
+
+    it('sends a reply that the owner drafted before the session answered and submitted after', async () => {
+      const { submit, typed } = await reviewed();
+      const first = own('C_1', 'Rename this.');
+      const at = first.createdAt;
+      const reply = { ...own('C_2', 'Use the old name.'), createdAt: at + 1000 };
+      const answer = {
+        ...own('C_3', '[Claude Autofix]\n\nRenamed it.'),
+        createdAt: at + 2000,
+      };
+      await submit({
+        threads: [ownThread('T_own', 'R_own', [first, { ...reply, pending: true }, answer])],
+      });
+      expect(typed()).toBe('');
+      await submit({
+        threads: [
+          ownThread('T_own', 'R_own', [first, { ...reply, publishedAt: at + 3000 }, answer]),
+        ],
+      });
+      expect(typed()).toContain('Use the old name.');
+      expect(typed()).not.toContain('Rename');
+    });
+
+    it('leaves out a reply from before the first read that the owner submitted after the answer', async () => {
+      const { reviews, addReviews } = await setup({ author: 'owner', read: false });
+      const first = own('C_1', 'Rename this.');
+      const at = first.createdAt;
+      const comments = [
+        first,
+        { ...own('C_2', 'Use the old name.'), createdAt: at + 1000, publishedAt: at + 3000 },
+        { ...own('C_3', '[Claude Autofix]\n\nRenamed it.'), createdAt: at + 2000 },
+      ];
+      // The marks of a first read count from now, so the comments are older than that.
+      vi.spyOn(Date, 'now').mockReturnValue(at + 60_000);
+      onTestFinished(() => void vi.restoreAllMocks());
+      await addReviews({ threads: [ownThread('T_own', 'R_own', comments)] });
+      const due = reviews
+        .autoFixDue()
+        .get('A')!
+        .flatMap(({ entries }) => entries);
+      expect(due.map(({ id }) => id)).toEqual(['conflict']);
+    });
+
+    it('gives the session each comment of the owner since its last answer', async () => {
+      const { submit, typed } = await reviewed();
+      const comments = [own('C_1', 'Rename this.'), own('C_2', 'And add a test.')];
+      await submit({ threads: [ownThread('T_own', 'R_own', comments)] });
+      expect(typed()).toContain(lines('> Rename this.', '> ', '> And add a test.'));
+    });
+
+    it('leaves out a resolved thread and a kind that the owner switched off', async () => {
+      const { submit, settings, typed } = await reviewed();
+      settings.reviews.waits.comments = false;
+      await submit({
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [{ ...ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')]), resolved: true }],
+      });
+      expect(typed()).toBe('');
+    });
+
+    it('leaves out a plain comment and a reply in the thread of another reviewer', async () => {
+      const { submit, add, autoFix, typed } = await reviewed();
+      const thread = reviewThread('T_bot', 'R_bot', 'erin', 'Add a metric?');
+      await submit({
+        threads: [{ ...thread, comments: [...thread.comments, own('C_1', 'No.')] }],
+      });
+      await add(own('IC_own', 'Looks good.'));
+      await autoFix.run();
+      expect(typed()).toBe('');
+    });
+
+    it('leaves out a review on the pull request of someone else', async () => {
+      const { submit, typed } = await reviewed('alice');
+      await submit({
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      });
+      expect(typed()).toBe('');
+    });
+
+    it('leaves out a review from before the update that sends the reviews of the owner', async () => {
+      const { submit, store, typed } = await reviewed();
+      store.setValue('ownReviewsFrom', String(Date.now() + 60_000));
+      await submit({
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      });
+      expect(typed()).toBe('');
+    });
+
+    it('leaves out a comment from before the update in a thread that the owner wrote in again', async () => {
+      const { submit, store, typed } = await reviewed();
+      store.setValue('ownReviewsFrom', String(Date.now()));
+      const old = { ...own('C_1', 'Rename this.'), createdAt: Date.now() - 60_000 };
+      await submit({ threads: [ownThread('T_own', 'R_own', [old, own('C_2', 'Add a test.')])] });
+      expect(typed()).toContain('Add a test.');
+      expect(typed()).not.toContain('Rename this.');
+    });
+
+    it('sends what the owner submitted while they write a draft in the same thread', async () => {
+      const { submit, sessions, store, reviews } = await reviewed();
+      const send = vi.fn(async () => {
+        throw new Error('lost acknowledgment');
+      });
+      sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+      const draft = { ...own('C_2', 'Maybe drop it?'), pending: true };
+      await submit({
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.'), draft])],
+      });
+      const sent = JSON.stringify(send.mock.calls);
+      expect(sent).toContain('Rename this.');
+      expect(sent).not.toContain('Maybe drop it?');
+      const pending = store.pendingComment(store.findHostThread('A', 'T_own')!)!;
+      expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+    });
+
+    it('leaves a draft out of the text when a submitted comment follows it', async () => {
+      const { submit, typed } = await reviewed();
+      const draft = { ...own('C_2', 'Maybe drop it?'), pending: true };
+      const comments = [own('C_1', 'Rename this.'), draft, own('C_3', 'Add a test.')];
+      await submit({ threads: [ownThread('T_own', 'R_own', comments)] });
+      expect(typed()).toContain(lines('> Rename this.', '> ', '> Add a test.'));
+      expect(typed()).not.toContain('Maybe drop it?');
+    });
+
+    it('sends the thread again after the owner edits an earlier comment of it', async () => {
+      const { submit, typed, terminals } = await reviewed();
+      const [first, last] = [own('C_1', 'Rename this.'), own('C_2', 'Add a test.')];
+      await submit({ threads: [ownThread('T_own', 'R_own', [first, last])] });
+      await vi.waitFor(() => expect(typed()).toMatch(/\r$/));
+      terminals.written.length = 0;
+      const edited = { ...first, body: 'Keep the name.', editedAt: first.createdAt + 100 };
+      await submit({ threads: [ownThread('T_own', 'R_own', [edited, last])] });
+      await vi.waitFor(() => expect(typed()).toContain('Keep the name.'));
+    });
+
+    it.each(['queued', 'uncertain'])(
+      'does not deliver a thread with an earlier comment that the owner edited while it was %s',
+      async (stage) => {
+        const { submit, sessions, store, reviews } = await reviewed();
+        const [first, last] = [own('C_1', 'Rename this.'), own('C_2', 'Add a test.')];
+        const opened = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const send = vi.fn(async () => {
+          throw new Error('lost acknowledgment');
+        });
+        sessions.setInbox('A', {
+          open: async () => {
+            opened.resolve();
+            await resume.promise;
+            return { send, close: vi.fn() };
+          },
+        });
+        const sending = submit({ threads: [ownThread('T_own', 'R_own', [first, last])] });
+        await opened.promise;
+        const id = store.findHostThread('A', 'T_own')!;
+        if (stage === 'uncertain') {
+          resume.resolve();
+          await sending;
+          expect(reviews.canRetryFeedback('A', [store.pendingComment(id)!])).toBe(true);
+        }
+        const old = store.pendingComment(id);
+        const edited = { ...first, body: 'Keep the name.', editedAt: first.createdAt + 100 };
+        const again = submit({ threads: [ownThread('T_own', 'R_own', [edited, last])] });
+        if (stage === 'queued') {
+          await vi.waitFor(() =>
+            expect(reviews.autoFixDue().get('A')![0]!.entries[0]!.own!.text).toContain('Keep'),
+          );
+          resume.resolve();
+          await Promise.all([sending, again]);
+          expect(JSON.stringify(send.mock.calls)).not.toContain('Rename this.');
+        } else {
+          await again;
+          expect(reviews.canRetryFeedback('A', [old!])).toBe(false);
+        }
+      },
+    );
+
+    it('sends the answer to a question of the session as that answer only', async () => {
+      const { submit, typed, threads, store, terminals } = await reviewed();
+      const first = own('C_1', 'Add a metric?');
+      await submit({ threads: [ownThread('T_own', 'R_own', [first])] });
+      threads.askOwner('A', store.findHostThread('A', 'T_own')!, 'A metric, or log only?');
+      await vi.waitFor(() => expect(typed()).toMatch(/\r$/));
+      terminals.written.length = 0;
+      const answer = { ...own('C_2', 'Log only.'), createdAt: Date.now() + 2000 };
+      await submit({ threads: [ownThread('T_own', 'R_own', [first, answer])] });
+      await vi.waitFor(() => expect(typed()).toContain('Log only.'));
+      expect(typed().match(/Log only\./g)).toHaveLength(1);
+      expect(typed()).toContain('Your pending question: A metric, or log only?');
+    });
   });
 
   describe('a reply of the owner on the code host to a question of the session', () => {

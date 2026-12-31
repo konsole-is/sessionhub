@@ -11,9 +11,16 @@ const NOTE_PURPOSE = 'a note that the project changed';
  * follows the rule for CI results, but it also waits while a question to the owner
  * waits: the note is no reason to take the question off the screen of the owner.
  */
-export function noteDelivery(session: SessionRecord, queueOpen = false): 'send' | 'keep' | 'drop' {
+export function noteDelivery(
+  session: SessionRecord,
+  store: Store,
+  queueOpen = false,
+): 'send' | 'keep' | 'drop' {
   if (session.state === 'needs_you' && session.attentionKind === 'question') return 'keep';
-  return ciDelivery(session, 'idle', queueOpen);
+  const delivery = ciDelivery(session, 'idle', queueOpen);
+  if (delivery === 'send' && session.projectId && store.projectAutopilot(session.projectId).enabled)
+    return 'keep';
+  return delivery;
 }
 
 export interface ChangeNotesOptions {
@@ -21,6 +28,7 @@ export interface ChangeNotesOptions {
   projects: ProjectService;
   sessions: SessionService;
   notifier: Notifier;
+  waitsForDependencies?: (sessionId: string) => boolean;
 }
 
 /**
@@ -135,6 +143,7 @@ export class ChangeNotes {
       const sameNote = () =>
         projects.projectOf(sessionId) === projectId && projects.peekNote(sessionId) === note;
       let delivery: ReturnType<ProjectService['claimNote']> = null;
+      let undo: (() => void) | undefined;
       let pending = false;
       const current = () => !this.stopped && !!delivery?.current();
       const take = () => {
@@ -148,6 +157,10 @@ export class ChangeNotes {
       void sessions
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
+          beforeSubmit: () => {
+            undo = sessions.projectWakes?.().reserveWake(sessionId);
+          },
+          onInboxRejected: () => undo?.(),
           onUnconfirmed: () => {
             pending = true;
           },
@@ -157,7 +170,7 @@ export class ChangeNotes {
               : undefined,
           ready: () => !this.stopped && this.mayType(sessionId) && take(),
           canSubmit: () => {
-            if (!delivery || !current()) return false;
+            if (!delivery || !current() || !this.mayType(sessionId)) return false;
             this.unsubmitted.delete(delivery.retry);
             return true;
           },
@@ -180,8 +193,11 @@ export class ChangeNotes {
     return (
       !!session &&
       !session.outside &&
+      !(session.state === 'idle' && this.options.sessions.hasPendingPrompt(sessionId, true)) &&
       !this.held.has(sessionId) &&
-      noteDelivery(session, this.options.sessions.queueOpen(sessionId)) === 'send'
+      !this.options.waitsForDependencies?.(sessionId) &&
+      noteDelivery(session, this.options.store, this.options.sessions.queueOpen(sessionId)) ===
+        'send'
     );
   }
 

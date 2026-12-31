@@ -407,6 +407,53 @@ describe('ProjectView', () => {
   });
 });
 
+it('keeps the title and the items of an archived session, and opens its items in the browser', async () => {
+  const pr = prItem(71, { pullRequest: pullRequestDetail({ state: 'merged' }) });
+  const { url, number, kind } = pr;
+  const onOpenGitItem = vi.fn();
+  const { openUrl } = installBridge({
+    'projects.get': () =>
+      heldPlan({
+        steps: [
+          projectStep({
+            id: 'git',
+            title: 'Export command',
+            state: 'done',
+            sessionId: 's2',
+            links: [{ url, number, kind }],
+          }),
+        ],
+        sessionIds: ['s1'],
+        archivedSessionIds: ['s2'],
+      }),
+    'git.get': ({ sessionId }) => ({
+      items: sessionId === 's2' ? [{ ...pr, ownerSessionId: 's2', sessionIds: ['s2'] }] : [],
+      hosts: [],
+      threads: [],
+    }),
+  });
+  renderWithQueries(
+    <ProjectView
+      projectId="p1"
+      sessions={sessions.map((one) =>
+        one.id === 's2' ? { ...one, state: 'archived' as const } : one,
+      )}
+      onOpenSession={vi.fn()}
+      onOpenGitItem={onOpenGitItem}
+    />,
+  );
+  const plan = within(await screen.findByRole('region', { name: 'Plan' }));
+  expect(plan.getByText(/Export \(Sam\) \(archived\)/, { selector: 'span' })).toBeVisible();
+  expect(plan.queryByRole('button', { name: 'Export (Sam)' })).toBeNull();
+  const link = plan.getByRole('link', { name: /#71/ });
+  await waitFor(() => expect(link).toHaveAttribute('data-pr-state', 'merged'));
+  await userEvent.click(link);
+  expect(openUrl).toHaveBeenCalledWith(url);
+  await userEvent.click(screen.getByRole('link', { name: /^PR #71/ }));
+  expect(openUrl).toHaveBeenCalledTimes(2);
+  expect(onOpenGitItem).not.toHaveBeenCalled();
+});
+
 it('tracks live Git states for project phase links even when another session owns the item', async () => {
   const pr = prItem(71, { pullRequest: pullRequestDetail({ state: 'draft' }) });
   const issue = issueItem(73, {

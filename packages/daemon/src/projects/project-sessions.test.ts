@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PendingPlanChange, Phase, RpcClient, Session } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { FakeCodeHost, issueRead } from '../../test/fake-code-host.ts';
 import { fakeAgentCommand } from '../../test/helpers.ts';
 import { waitFor } from '../../test/review-daemon.ts';
 
@@ -47,6 +49,7 @@ describe('sessions in a project', () => {
       paths,
       env: { PATH: process.env.PATH, HOME: home, SHELL: '/bin/sh' },
       pollHosts: false,
+      hosts: new HostRegistry([new FakeCodeHost()]),
     });
     await daemon.start();
     client = await connectToDaemon(paths, 2000);
@@ -446,7 +449,7 @@ describe('sessions in a project', () => {
     expect((await client.request('projects.list', {})).map(({ id }) => id)).toEqual([other.id]);
   });
 
-  it('frees the steps of an archived session and drops the pending changes that named only it', async () => {
+  it('keeps an archived session on its done steps, frees the others and drops the pending changes that named only it', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     daemon.store.setStatus(session.id, 'Export work', phases, null);
     const project = await client.request('projects.create', {
@@ -482,13 +485,35 @@ describe('sessions in a project', () => {
 
     const view = await client.request('projects.get', { projectId: project.id });
     expect(view.steps.map(({ title, state, sessionId }) => ({ title, state, sessionId }))).toEqual([
-      { title: 'A', state: 'done', sessionId: null },
+      { title: 'A', state: 'done', sessionId: session.id },
       { title: 'B', state: 'doing', sessionId: null },
     ]);
     expect(view.sessionIds).toEqual([other.id]);
+    expect(view.archivedSessionIds).toEqual([session.id]);
     expect(kinds(project.id).at(-1)).toBe('session.left');
     expect(view.pending.map((change) => change.id)).toEqual(['shared']);
   });
+
+  it.each(['sessions.archive', 'sessions.archiveEnded'] as const)(
+    'forgets the feedback of the items of a session at %s, and keeps their read',
+    async (method) => {
+      const project = await client.request('projects.create', { name: 'Export' });
+      const { id } = await client.request('sessions.create', { cwd: repo, projectId: project.id });
+      const key = 'github:acme/widgets#12';
+      const url = 'https://github.com/acme/widgets/issues/12';
+      daemon.store.addArtifact(id, { kind: 'issue', title: '#12', url });
+      daemon.store.saveHostItem(key, { ...issueRead(), fetchedAt: 1, final: false });
+      daemon.store.baselineHostItem(key, ['IC_1'], 1);
+      if (method === 'sessions.archive')
+        await client.request(method, { sessionId: id, running: 'archive' });
+      else {
+        await client.request('sessions.stop', { sessionId: id });
+        await client.request(method, { sessionIds: [id] });
+      }
+      expect(daemon.store.hostItems().get(key)).toMatchObject({ fetchedAt: 1, baselined: false });
+      expect(daemon.store.hostItemMarks().get(key)).toBeUndefined();
+    },
+  );
 
   it('tells the session that asked for a change when the removal of the holder drops it', async () => {
     const project = await client.request('projects.create', { name: 'Export' });
