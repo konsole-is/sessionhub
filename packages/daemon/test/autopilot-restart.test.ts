@@ -607,6 +607,18 @@ describe('restart before a project session begins its first turn', () => {
     expect(message).not.toContain(fakeAgentCommand);
   });
 
+  const blockedRestart = async (id: string) => {
+    const reopen = vi.spyOn(SessionService.prototype, 'reopen');
+    try {
+      await restartDaemon();
+      await expect(reopen.mock.results[0]!.value).rejects.toThrow(/profile.*assignment/i);
+    } finally {
+      reopen.mockRestore();
+    }
+    expect(daemon.sessions.get(id).needsReopen).toBe(true);
+    expect(daemon.sessions.launchOf(id)).toBeUndefined();
+  };
+
   const startCodexProject = async (prompt?: string, task = '"Check the parser."') => {
     const command = `${fakeCodex(home)} ${fakeAgent}`;
     const resume = `${command} --resume {id}`;
@@ -637,8 +649,10 @@ describe('restart before a project session begins its first turn', () => {
       .spyOn(CodexInbox.prototype, 'open')
       .mockResolvedValue({ send, close: () => {} });
     onTestFinished(() => open.mockRestore());
+    const profile = (task = '') =>
+      setConfig({ agents: { fake: { command, resume: resume + task } } });
     const restart = async (task = '') => {
-      await setConfig({ agents: { fake: { command, resume: resume + task } } });
+      await profile(task);
       await restartDaemon();
       await waitFor(() => daemon.sessions.queueOpen(id));
     };
@@ -657,7 +671,7 @@ describe('restart before a project session begins its first turn', () => {
         vi.useRealTimers();
       }
     };
-    return { id, projectId, open, send, restart, refuse };
+    return { id, projectId, open, send, restart, refuse, profile };
   };
 
   it.each(['SessionEnd', 'SessionStart'])(
@@ -705,25 +719,74 @@ describe('restart before a project session begins its first turn', () => {
     [undefined, '"Check \\$HOME for changes."'],
     ['Check $HOME for changes.', '"Check $HOME for changes."'],
   ])('keeps the literal task %j from profile %s when resume expands it', async (prompt, task) => {
-    const { send, restart } = await startCodexProject(prompt, task);
-    await restart(' -- "Check $HOME for changes."');
+    const { id, open, send, restart, profile } = await startCodexProject(prompt, task);
+    await profile(' -- "Check $HOME for changes."');
+    await blockedRestart(id);
+    expect(open).not.toHaveBeenCalled();
+    await restart();
     await waitFor(() => send.mock.calls.length > 0);
     expect(send).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining('Check $HOME for changes.'),
     );
   });
 
-  it.each(['', ' -- "Welcome back"'])(
-    'recovers the original Codex profile prompt alone after the profile changes to %j',
-    async (task) => {
-      const { send, restart } = await startCodexProject();
-      await restart(task);
+  it.each(['sessions.reopen', 'sessions.reopenAll'] as const)(
+    'blocks a different Codex task until the owner corrects the profile and retries with %s',
+    async (method) => {
+      const { id, open, send, profile } = await startCodexProject();
+      await profile(' -- "Welcome back"');
+      await blockedRestart(id);
+      const retry = () =>
+        method === 'sessions.reopen'
+          ? client.request(method, { sessionId: id })
+          : client.request(method, {});
+      await expect(retry()).rejects.toThrow(/profile.*assignment/i);
+      expect(open).not.toHaveBeenCalled();
+      expect(daemon.sessions.launchOf(id)).toBeUndefined();
+      await profile();
+      await retry();
       await waitFor(() => send.mock.calls.length > 0);
       expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the parser.'));
       expect(send.mock.calls[0]![0]).not.toContain('model = fast');
       expect(send.mock.calls[0]![0]).not.toContain(fakeAgent);
     },
   );
+
+  it('blocks even a matching Codex task after an inbox submission', async () => {
+    const { id, send, restart, profile } = await startCodexProject();
+    await restart();
+    await waitFor(() => send.mock.calls.length > 0);
+    await profile(' -- "Check the parser."');
+    await blockedRestart(id);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    await profile();
+    await client.request('sessions.reopen', { sessionId: id });
+    await waitFor(() => daemon.sessions.queueOpen(id));
+    await daemon.sessions.refreshAgents();
+    expect(send).toHaveBeenCalledOnce();
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+  });
+
+  it('checks ownership of the original steps again after a blocked restart', async () => {
+    const { id, projectId, hook, view } = await launch();
+    await hook('SessionStart');
+    daemon.projects.setAutopilot({ projectId, enabled: false, prompt: null, limit: 1 });
+    const command = fakeClaude(home);
+    const profile = (task: string) =>
+      setConfig({ agents: { fake: { command, resume: command + ' --resume {id}' + task } } });
+    await profile(' "Welcome back"');
+    await blockedRestart(id);
+    const change = daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'assign', stepId: view().steps[0]!.id, sessionId: null }],
+    });
+    if (!change.applied) await daemon.projects.confirmChange(change.pending.id, 'Unassign Parser');
+    await profile('');
+    await expect(client.request('sessions.reopen', { sessionId: id })).rejects.toThrow(
+      /assignment changed/i,
+    );
+    expect(daemon.sessions.launchOf(id)).toBeUndefined();
+  });
 
   it('keeps the slot without repeating a Codex profile prompt supplied by the resume command', async () => {
     const { id, send, restart } = await startCodexProject();
@@ -854,7 +917,7 @@ describe('restart before a project session begins its first turn', () => {
           },
         },
       });
-    await profile(' "Check the parser."');
+    await profile(' "Welcome back"');
     const { id: projectId } = daemon.projects.create({ name: 'Parser' });
     const { id } = await client.request('sessions.create', { cwd: repo, projectId });
     const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
@@ -869,6 +932,8 @@ describe('restart before a project session begins its first turn', () => {
       );
     expect(await waitForAgentArgs(output)).toContain('Check the parser.');
     await checkIn();
+    await blockedRestart(id);
+    await profile(' "Check the parser."');
     const send = vi.fn(async (_text: string) => true);
     for (const supplied of [true, false]) {
       await restartDaemon();

@@ -2587,22 +2587,34 @@ export class SessionService {
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
     const codex = this.isCodex(session.agent) || this.isCodexCommand(resume);
-    const first =
-      session.needsReopen &&
-      !agentSessionId &&
-      typeof interrupted === 'object' &&
-      interrupted.conversation === null
-        ? interrupted
-        : undefined;
-    const configured = first && agentPrompt(resume, this.shellName());
-    if (first && (!agentConfig || (configured !== undefined && configured !== first.instructions)))
+    if (session.needsReopen && !interrupted) interrupted = this.savedInitialPrompt(sessionId);
+    const initial =
+      session.needsReopen && typeof interrupted === 'object' ? interrupted : undefined;
+    const checkAssignment = () => {
+      if (!initial) return;
+      const current = this.get(sessionId);
+      if (
+        initial.conversation !== current.agentSessionId ||
+        !isDeepStrictEqual(initial, this.savedInitialPrompt(sessionId)) ||
+        !this.currentProjectPrompt(current, initial)
+      )
+        throw new RpcError('The project assignment changed before launch.', 'cancelled');
+    };
+    checkAssignment();
+    const configured = initial && agentPrompt(resume, this.shellName());
+    if (
+      initial &&
+      (!agentConfig ||
+        (initial.conversation && !agentConfig.resume) ||
+        (configured !== undefined && (configured === null || configured !== initial.instructions)))
+    )
       throw new RpcError(
         'Restore the original profile before retrying this assignment.',
         'invalid',
       );
     const prompt =
-      first?.instructions && !configured
-        ? this.launchPrompt(first.instructions, agentConfig?.prompt, codex, true)
+      !agentSessionId && initial?.instructions && configured === undefined
+        ? this.launchPrompt(initial.instructions, agentConfig?.prompt, codex, true)
         : undefined;
     // A resumed agent does not keep the model that it started with.
     const template = agentConfig && modelTemplate(session.agent, agentConfig);
@@ -2721,12 +2733,7 @@ export class SessionService {
           },
           () => {
             verifyCheckout();
-            if (
-              first &&
-              (!this.store.value(initialPromptKey(sessionId)) ||
-                !this.currentProjectPrompt(this.get(sessionId), first))
-            )
-              throw new RpcError('The project assignment changed before launch.', 'cancelled');
+            checkAssignment();
             return this.mayLaunch(sessionId, 'reopen');
           },
         );
@@ -2746,16 +2753,12 @@ export class SessionService {
       agentConfig?.resume
     ) {
       const terminal = this.agentTerminal(sessionId);
-      const initial = typeof interrupted === 'object' ? interrupted : undefined;
       if (terminal && terminal.id !== agentTerminal?.id)
         this.continuations.set(terminal.id, {
           conversation,
           ...(initial && { initial }),
           ...(initial?.refused && { retry: { delay: 0 } }),
-          queued:
-            !!initial?.submitted ||
-            (!!initial?.instructions &&
-              agentPrompt(resume, this.shellName()) === initial.instructions),
+          queued: !!initial?.submitted || configured !== undefined,
           ...(this.gemini.has(terminal.id) && {
             geminiReady: this.gemini.restartCheck(session, !!initial),
           }),
@@ -3066,22 +3069,37 @@ export class SessionService {
     if (this.recovering.has(sessionId)) return true;
     const terminal = this.agentTerminal(sessionId);
     const pending = terminal && this.continuations.get(terminal.id);
-    return (
+    if (
       !!terminal &&
       ((!!pending && (includeRefused || !pending.retry)) ||
         !!this.launches.get(terminal.id)?.initialPromptPending)
+    )
+      return true;
+    const session = this.store.getSession(sessionId);
+    if (!session?.needsReopen) return false;
+    const saved = this.savedInitialPrompt(sessionId);
+    return (
+      !!saved &&
+      saved.conversation === session.agentSessionId &&
+      (!!saved.submitted || this.unconfirmedGemini(session)) &&
+      this.currentProjectPrompt(session, saved)
     );
+  }
+
+  private savedInitialPrompt(sessionId: string): SavedProjectPrompt | undefined {
+    const saved = this.store.value(initialPromptKey(sessionId));
+    if (saved) return JSON.parse(saved) as SavedProjectPrompt;
   }
 
   rememberInitialPrompt(session: SessionRecord, conversation: unknown): void {
     if (session.state !== 'idle' || !conversation || conversation !== session.agentSessionId)
       return;
-    const key = initialPromptKey(session.id);
-    const saved = this.store.value(key);
-    if (!saved) return;
-    const initial = JSON.parse(saved) as SavedProjectPrompt;
-    if (initial.conversation === null)
-      this.store.setValue(key, JSON.stringify({ ...initial, conversation }));
+    const initial = this.savedInitialPrompt(session.id);
+    if (initial?.conversation === null)
+      this.store.setValue(
+        initialPromptKey(session.id),
+        JSON.stringify({ ...initial, conversation }),
+      );
   }
 
   clearInitialPrompt(sessionId: string): void {
@@ -4500,10 +4518,8 @@ export class SessionService {
         this.endPendingLaunch(session.id);
         continue;
       }
-      const key = initialPromptKey(session.id);
-      const saved = this.store.value(key);
-      if (saved) {
-        const initial = JSON.parse(saved) as SavedProjectPrompt;
+      const initial = this.savedInitialPrompt(session.id);
+      if (initial) {
         const fresh =
           initial.conversation === null &&
           (session.state === 'starting' || session.state === 'idle');
@@ -4516,9 +4532,7 @@ export class SessionService {
           !session.outside &&
           !session.done &&
           (unconfirmed || initial.conversation === session.agentSessionId) &&
-          (fresh ||
-            (session.state === 'idle' &&
-              (initial.instructions === null || this.agentConfig(session.agent)?.resume))) &&
+          (fresh || session.state === 'idle') &&
           this.currentProjectPrompt(session, initial)
         ) {
           // A spooled SessionEnd can name a conversation that never reported SessionStart.
@@ -4538,7 +4552,7 @@ export class SessionService {
             continue;
           }
           interrupted.set(session.id, initial);
-        } else this.store.setValue(key, null);
+        } else this.store.setValue(initialPromptKey(session.id), null);
       }
       if (session.outside || session.state === 'ended' || session.state === 'archived') {
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });

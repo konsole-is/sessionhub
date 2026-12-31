@@ -419,6 +419,29 @@ it.each([
       expect(first.session().needsReopen).toBe(true);
       expect(daemon.sessions.agentRunning(first.id)).toBe(false);
       expect(existsSync(join(first.session().cwd, '.git'))).toBe(true);
+      const restarted = vi.spyOn(daemon.sessions, 'create');
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'add', title: 'Independent', after: stepId, sessionId: null }],
+      });
+      const other = view().steps[1]!.id;
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'declare', stepId: other, waitsFor: [], repository: null }],
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(restarted).not.toHaveBeenCalled();
+      expect(daemon.sessions.hasPendingPrompt(first.id)).toBe(true);
+      const cancel = daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'remove', stepId }],
+      });
+      if (!cancel.applied) await daemon.projects.confirmChange(cancel.pending.id, 'Cancel Docs');
+      await waitFor(() => !!step().sessionId && step().id === other);
+      expect(daemon.sessions.hasPendingPrompt(first.id)).toBe(false);
+      expect(restarted).toHaveBeenCalledOnce();
+      expect(existsSync(join(first.session().cwd, '.git'))).toBe(true);
       return;
     }
     if (exit === 'saved conversation') await first.status('first', { agent_state: 'working' });
