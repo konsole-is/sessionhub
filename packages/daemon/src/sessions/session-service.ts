@@ -690,13 +690,10 @@ const RESUME_CHECKS = 100;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
-interface ProjectPrompt {
+interface SavedProjectPrompt {
   projectId: string;
   stepIds: string[];
   instructions?: string | null;
-}
-
-interface SavedProjectPrompt extends ProjectPrompt {
   conversation: string | null;
   automatic?: true;
   submitted?: true;
@@ -3146,6 +3143,11 @@ export class SessionService {
     if (saved) return JSON.parse(saved) as SavedProjectPrompt;
   }
 
+  hasSubmittedPrompt(session: SessionRecord): boolean {
+    const saved = this.savedInitialPrompt(session.id);
+    return !!saved?.submitted && this.currentProjectPrompt(session, saved);
+  }
+
   rememberInitialPrompt(session: SessionRecord, conversation: unknown): void {
     if (session.state !== 'idle' || !conversation || conversation !== session.agentSessionId)
       return;
@@ -4588,7 +4590,11 @@ export class SessionService {
           !session.outside &&
           !session.done &&
           (unconfirmed || initial.conversation === session.agentSessionId) &&
-          (fresh || session.state === 'idle') &&
+          (fresh ||
+            session.state === 'idle' ||
+            (initial.submitted &&
+              session.state === 'needs_you' &&
+              session.attentionKind === 'review')) &&
           (this.currentProjectPrompt(session, initial) ||
             (initial.automatic &&
               agentPrompt(this.agentConfig(session.agent)?.resume ?? '', this.shellName()) !==
@@ -4678,9 +4684,11 @@ export class SessionService {
     });
   }
 
-  private currentProjectPrompt(session: SessionRecord, initial: ProjectPrompt): boolean {
+  private currentProjectPrompt(session: SessionRecord, initial: SavedProjectPrompt): boolean {
+    if (initial.projectId !== session.projectId) return false;
+    if (initial.submitted)
+      return !!initial.conversation && initial.conversation === session.agentSessionId;
     if (
-      initial.projectId !== session.projectId ||
       this.store.pendingQuestions(session.id).length ||
       this.store
         .pendingChanges(initial.projectId)

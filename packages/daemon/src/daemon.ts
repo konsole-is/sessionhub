@@ -1121,13 +1121,19 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    const keepSubmission =
+      session?.state === 'needs_you' &&
+      session.attentionKind === 'review' &&
+      event.event === 'SessionStart' &&
+      event.payload.session_id === session.agentSessionId &&
+      this.sessions.hasSubmittedPrompt(session);
     if (session && !session.outside) {
       if (
         ['UserPromptSubmit', 'Stop', 'Interrupt'].includes(event.event) ||
         (event.event === 'SessionEnd' &&
           (!spooled || event.at > this.startedAt || event.payload.reason === 'clear')) ||
         (event.event === 'PreToolUse' && session.state === 'working') ||
-        session.state === 'needs_you' ||
+        (session.state === 'needs_you' && !keepSubmission) ||
         (event.event === 'Notification' && event.payload.notification_type === 'idle_prompt')
       )
         this.sessions.clearInitialPrompt(session.id);
@@ -1186,7 +1192,7 @@ export class Daemon {
       const shell = this.sessions.agentShellPid(session.id);
       if (recovering || shell === null || !event.ancestors.includes(shell)) return session;
     }
-    if (session && (!spooled || event.at >= this.startedAt))
+    if (session && !keepSubmission && (!spooled || event.at >= this.startedAt))
       void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
         process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
       });

@@ -118,7 +118,8 @@ export class Autopilot {
       state === 'starting' ||
       (state === 'needs_you' && session.attentionKind === 'permission') ||
       // SessionStart can report idle before the agent begins its first turn.
-      (state === 'idle' && sessions.hasPendingPrompt(id)) ||
+      ((state === 'idle' || (state === 'needs_you' && session.attentionKind === 'review')) &&
+        sessions.hasPendingPrompt(id)) ||
       (state === 'waiting' && ((!!end && this.resuming.has(end)) || turns.hasSubmittedResume(id)))
     );
   }

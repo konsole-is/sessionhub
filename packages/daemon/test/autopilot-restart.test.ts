@@ -757,11 +757,20 @@ describe('restart before a project session begins its first turn', () => {
   );
 
   it('blocks even a matching Codex task after an inbox submission', async () => {
-    const { id, send, restart, profile } = await startCodexProject();
+    const { id, projectId, send, restart, profile } = await startCodexProject();
     await restart();
     await waitFor(() => send.mock.calls.length > 0);
     await profile(' -- "Check the parser."');
     await blockedRestart(id);
+    daemon.store.insertPendingChange({
+      id: 'change',
+      projectId,
+      changes: [{ kind: 'remove', stepId: 'old-step' }],
+      reason: 'Obsolete',
+      touches: [],
+      requestedBy: id,
+      at: Date.now(),
+    });
     expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
     await profile();
     await client.request('sessions.reopen', { sessionId: id });
@@ -1227,7 +1236,7 @@ describe('restart before a project session begins its first turn', () => {
   it.each(['accepted', 'uncertain'])(
     'holds the slot across restarts after one %s assignment',
     async (result) => {
-      const { id, view, hook, assignment, restart } = await start();
+      const { id, projectId, view, hook, assignment, restart } = await start();
       const first = await restart();
       await first.settle();
       expect(first.send).not.toHaveBeenCalled();
@@ -1243,6 +1252,12 @@ describe('restart before a project session begins its first turn', () => {
       expect(message).toContain(assignment);
       expect(message).not.toContain('Updated owner instructions');
       expect(view().sessionIds).toEqual([id]);
+      if (result === 'uncertain')
+        daemon.projects.changePlan({
+          projectId,
+          sessionId: id,
+          changes: [{ kind: 'remove', stepId: view().steps[0]!.id }],
+        });
       const third = await restart();
       await hook('SessionStart');
       await third.settle();
@@ -1254,7 +1269,7 @@ describe('restart before a project session begins its first turn', () => {
       expect(view().sessionIds).toEqual([id]);
       expect(view().starting).toBeUndefined();
       await hook('Interrupt');
-      await waitFor(() => !!view().steps[1]?.sessionId);
+      await waitFor(() => !!view().steps.find((step) => step.title === 'Docs')?.sessionId);
     },
   );
 
@@ -1354,6 +1369,11 @@ describe('project capacity during interrupted turn recovery', () => {
       await hook('UserPromptSubmit');
       expect(daemon.sessions.get(id).state).toBe('working');
       const { id: projectId } = daemon.projects.create({ name: 'Parser', fromSessionId: id });
+      if (result === 'accepted' || result === 'uncertain')
+        daemon.store.setHostQuestion('pr', 'thread', 'Keep the old parser?', Date.now(), {
+          sessionId: id,
+          commentId: 1,
+        });
       const view = () => daemon.projects.get(projectId);
       daemon.projects.request(
         projectId,
@@ -1416,9 +1436,24 @@ describe('project capacity during interrupted turn recovery', () => {
             (await client.request('sessions.list', {})).find((session) => session.id === id)!;
           await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
           expect((await shown()).state).toBe('idle');
+          if (result === 'uncertain')
+            daemon.store.updateSession(id, {
+              state: 'needs_you',
+              attentionKind: 'review',
+              attention: 'Keep the old parser?',
+            });
           await held();
+          if (result === 'uncertain') {
+            await hook('SessionStart');
+            expect(daemon.sessions.get(id).attentionKind).toBe('review');
+            await held();
+          }
           await restartDaemon();
           await waitFor(() => daemon.sessions.queueOpen(id));
+          expect(daemon.store.pendingQuestions(id)).toHaveLength(1);
+          if (result === 'uncertain') await hook('SessionStart');
+          await held();
+          daemon.store.clearHostQuestion('pr', 'thread');
           const alerts: string[] = [];
           client.on('session.alert', (alert) => alerts.push(alert.body));
           expect((await shown()).state).toBe('idle');
