@@ -975,6 +975,53 @@ describe('Store projects', () => {
     expect(store.pendingChanges('p2')).toHaveLength(1);
   });
 
+  it.each([
+    [50, 'main'],
+    [50, 'autopilot preview'],
+    [51, 'main'],
+    [51, 'autopilot preview'],
+    [52, 'main'],
+    [52, 'autopilot preview'],
+  ] as const)('keeps data from schema %i on %s', (version, source) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    const autopilot = { enabled: true, limit: 3, prompt: 'Run lint', failures: [] };
+    const told = { sessionId: 'a', checks: ['lint https://ci/1'] };
+    old.saveProjectState({ ...state, autopilot, archivedSessionIds: ['archived'] }, () => 1);
+    old.recordCiResult('pr', 'c1', 'failed', 'due', 10);
+    old.setCiResultStatus('pr', 'sent', { commit: 'c1', outcome: 'failed' }, told);
+    const hasTold = source === 'main' || version >= 51;
+    const hasNotes = version >= 52 || (source === 'main' && version === 51);
+    const hasArchived = source === 'main' && version === 52;
+    if (source === 'main') old.db.exec('ALTER TABLE projects DROP COLUMN autopilot');
+    if (!hasArchived) old.db.exec('ALTER TABLE projects DROP COLUMN archived_sessions');
+    if (!hasTold) old.db.exec('ALTER TABLE ci_results DROP COLUMN told');
+    if (hasNotes)
+      old.db.exec("INSERT INTO project_proposal_notes VALUES ('p1','a','d1','rejected',1)");
+    else old.db.exec('DROP TABLE project_proposal_notes');
+    old.db.exec(`PRAGMA user_version = ${version}`);
+    old.db.close();
+
+    const store = new Store(openDatabase(file));
+    expect(store.project('p1')).toEqual(state.project);
+    expect(store.archivedSessionsOfProject('p1')).toEqual(hasArchived ? ['archived'] : []);
+    expect(store.projectAutopilot('p1')).toEqual(
+      source === 'main' ? { enabled: false, limit: 2, prompt: null, failures: [] } : autopilot,
+    );
+    expect(store.ciResult('pr')).toMatchObject({
+      commit: 'c1',
+      told: hasTold ? told : null,
+    });
+    expect(store.db.prepare('SELECT * FROM project_proposal_notes').all()).toEqual(
+      hasNotes
+        ? [{ project_id: 'p1', session_id: 'a', decision_id: 'd1', due: 'rejected', told: 1 }]
+        : [],
+    );
+    store.setCiResultStatus('pr', 'sent', { commit: 'c1', outcome: 'failed' }, told);
+    expect(store.ciResult('pr')?.told).toEqual(told);
+    store.db.close();
+  });
+
   it('keeps older steps and their waits without treating them as declared', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const old = new Store(openDatabase(file));

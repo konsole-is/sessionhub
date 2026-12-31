@@ -14,6 +14,8 @@ export function fillTemplate(template: string, values: Record<string, string>): 
 /** Where a word is in its line. */
 interface Span {
   pattern: boolean;
+  expands: boolean;
+  maySplit: boolean;
   start: number;
   end: number;
 }
@@ -81,12 +83,15 @@ export function codexArguments(command: string, shell = 'bash'): string[] | null
 
 /** The options of Codex that take no value. */
 const codexSwitches = new Set([
+  '-h',
+  '-V',
   '--all',
   '--approve-for-me',
   '--cloud',
   '--dangerously-bypass-approvals-and-sandbox',
   '--dangerously-bypass-hook-trust',
   '--full-auto',
+  '--help',
   '--include-non-interactive',
   '--last',
   '--no-alt-screen',
@@ -94,30 +99,199 @@ const codexSwitches = new Set([
   '--oss',
   '--search',
   '--strict-config',
+  '--version',
   '--worktree',
   '--yolo',
 ]);
 
+const claudeSwitches = new Set([
+  '-c',
+  '-h',
+  '-p',
+  '-v',
+  '--allow-account-switch',
+  '--allow-dangerously-skip-permissions',
+  '--ax-screen-reader',
+  '--background',
+  '--bare',
+  '--bg',
+  '--brief',
+  '--chrome',
+  '--continue',
+  '--dangerously-skip-permissions',
+  '--desktop',
+  '--disable-slash-commands',
+  '--exclude-dynamic-system-prompt-sections',
+  '--fork-session',
+  '--forward-subagent-text',
+  '--help',
+  '--ide',
+  '--include-hook-events',
+  '--include-partial-messages',
+  '--no-chrome',
+  '--no-session-persistence',
+  '--print',
+  '--replay-user-messages',
+  '--restricted',
+  '--safe-mode',
+  '--strict-mcp-config',
+  '--tmux',
+  '--verbose',
+  '--version',
+]);
+
+const claudeHyphenValues = new Set([
+  '-n',
+  '--agent',
+  '--agents',
+  '--append-system-prompt',
+  '--debug-file',
+  '--fallback-model',
+  '--model',
+  '--name',
+  '--plugin-dir',
+  '--remote-control-session-name-prefix',
+  '--settings',
+  '--system-prompt',
+]);
+
+const claudeVariadicOptions = new Set([
+  '--add-dir',
+  '--allowed-tools',
+  '--allowedTools',
+  '--betas',
+  '--disallowed-tools',
+  '--disallowedTools',
+  '--file',
+  '--mcp-config',
+  '--tools',
+]);
+
+const codexSubcommands = new Set([
+  'agents',
+  'app-server',
+  'archive',
+  'completion',
+  'debug',
+  'delete',
+  'doctor',
+  'e',
+  'exec',
+  'exec-server',
+  'features',
+  'help',
+  'login',
+  'logout',
+  'mcp',
+  'migrate-nfs-db',
+  'migrate-rollouts',
+  'plugin',
+  'queue',
+  'remote-control',
+  'review',
+  'sandbox',
+  'unarchive',
+  'update',
+]);
+
+const claudeSubcommands = new Set([
+  'accept-program',
+  'agents',
+  'attach',
+  'auth',
+  'auto-mode',
+  'doctor',
+  'gateway',
+  'help',
+  'import',
+  'install',
+  'kill',
+  'logs',
+  'mcp',
+  'plugin',
+  'plugins',
+  'purge',
+  'respawn',
+  'rm',
+  'setup-token',
+  'stop',
+  'ultrareview',
+  'update',
+  'upgrade',
+]);
+
 /**
- * Whether `command` starts Codex with a prompt of its own. Without a `--` before it, a prompt
- * counts only when it has a space and is not the value of an option, because one word can be a
- * subcommand.
+ * Whether Codex starts with a prompt, including one the shell expands. Without a leading
+ * `--`, a single literal word can be a subcommand.
  */
 export function codexHasPrompt(command: string, shell = 'bash'): boolean {
+  return codexPrompt(command, shell) !== undefined;
+}
+
+/** The literal Codex task, null if the shell can expand it, or undefined without a task. */
+export function codexPrompt(command: string, shell = 'bash'): string | null | undefined {
   const start = codexCommand(command, shell).argumentsAt;
-  if (start === undefined) return false;
-  const { words } = shellWords(command, shell, undefined, start);
-  const end = words.includes('--') ? words.indexOf('--') : words.length;
-  const options = words.slice(0, end);
-  const literal = words.slice(end + 1);
-  const takesValue = (word = '') => /^-[^=]*$/.test(word) && !codexSwitches.has(word);
-  const [first, ...rest] = options.filter(
-    (word, i) => !word.startsWith('-') && !takesValue(options[i - 1]),
-  );
-  if (first === 'resume' || first === 'fork')
+  if (start === undefined) return;
+  return promptArgument(command, shell, start, 'codex');
+}
+
+/** Like codexPrompt, also for Claude profiles. */
+export function agentPrompt(command: string, shell = 'bash'): string | null | undefined {
+  const start = claudeCommand(command, shell).argumentsAt;
+  return start === undefined
+    ? codexPrompt(command, shell)
+    : promptArgument(command, shell, start, 'claude');
+}
+
+function promptArgument(command: string, shell: string, start: number, agent: 'claude' | 'codex') {
+  const { words, spans } = shellWords(command, shell, undefined, start);
+  const switches = agent === 'codex' ? codexSwitches : claudeSwitches;
+  const positional: Array<string | null> = [];
+  const after: Array<string | null> = [];
+  let last = false;
+  let splitAt: number | undefined;
+  let afterDelimiter = false;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    const value = spans[i]!.expands ? null : word;
+    if (afterDelimiter) after.push(value);
+    else if (word === '--') afterDelimiter = true;
+    else if (!word.startsWith('-')) positional.push(value);
+    else if (agent === 'codex' && word === '--last') last = true;
+    else if (!switches.has(word)) {
+      const next = words[i + 1];
+      if (agent === 'claude' && claudeVariadicOptions.has(word)) {
+        i++;
+        while (i + 1 < words.length) {
+          const extra = words[i + 1]!;
+          if (extra.startsWith('-') && extra !== '-') break;
+          i++;
+        }
+        continue;
+      }
+      if (!word.includes('=')) {
+        if (agent === 'codex') {
+          const attached = word.length > 2 && !word.startsWith('--');
+          if (!attached && next !== '--') i++;
+        } else if (claudeHyphenValues.has(word) || !next?.startsWith('-')) i++;
+      }
+      if (spans[i]?.maySplit) splitAt ??= positional.length;
+    }
+  }
+  const [first] = positional;
+  if (agent === 'codex' && (first === 'resume' || first === 'fork')) {
     // The id of the session comes before the prompt, and --last takes its place.
-    return rest.length + literal.length > (options.includes('--last') ? 0 : 1);
-  return literal.length > 0 || (first !== undefined && /\s/.test(first));
+    const index = last ? 1 : 2;
+    const task = [...positional, ...after][index];
+    if (splitAt !== undefined && splitAt <= index && (!after.length || task === undefined))
+      return null;
+    return task;
+  }
+  if (splitAt === 0 && (agent === 'claude' || !after.length)) return null;
+  const subcommands = agent === 'codex' ? codexSubcommands : claudeSubcommands;
+  if (first && subcommands.has(first)) return;
+  if (after.length) return after[0];
+  if (first !== '') return first;
 }
 
 export function claudeCommand(command: string, shell = 'bash') {
@@ -1303,6 +1477,18 @@ interface ParameterWrite {
   literal: string | null;
 }
 
+function bashAssignmentTilde(line: string, start: number): boolean {
+  while (line.startsWith('\\\n', start)) start += 2;
+  if (line[start] !== '~') return false;
+  for (let i = start + 1; i < line.length; i++) {
+    const c = line[i]!;
+    if (':/ \t\n;|&<>'.includes(c)) break;
+    if (c === '\\' && line[i + 1] === '\n') i++;
+    else if (/['"\\]/.test(c)) return false;
+  }
+  return true;
+}
+
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
 function shellWord(
   line: string,
@@ -1320,7 +1506,11 @@ function shellWord(
   let testStart = start;
   let numericTest = false;
   let pattern = false;
-  let brace = false;
+  let expands = false;
+  let maySplit = false;
+  let bashAssignment: boolean | undefined;
+  let zshEquals = false;
+  let braceDepth = 0;
   let i = start;
   if (mode === 'command' && bashOrZsh(shell) && /^\[\[(?=\s)/.test(line.slice(start))) {
     closers.push(']]');
@@ -1329,13 +1519,30 @@ function shellWord(
   }
   for (; i < line.length; i++) {
     const c = line[i]!;
-    const next = line[i + 1];
     const close = closers.at(-1);
+    if (c === '$' && close !== "'") {
+      while (line.startsWith('\\\n', i + 1)) i += 2;
+    }
+    const next = line[i + 1];
     if (!close && (/[ \t\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;
-    if (!close && shell === 'bash') {
-      if (c === '{' || c === '}') brace = c === '{';
-      if ('*?['.includes(c) || (brace && (c === ',' || (c === '.' && next === '.'))))
-        pattern = true;
+    if (!close) {
+      if (c === '{' && shell !== 'dash') braceDepth++;
+      if (c === '}' && braceDepth > 0) braceDepth--;
+      if ('*?['.includes(c) || (braceDepth > 0 && (c === ',' || (c === '.' && next === '.')))) {
+        expands = true;
+        maySplit = true;
+        if (shell === 'bash') pattern = true;
+      }
+      if ((c === '~' && i === start) || c === '(') expands = true;
+      if (c === '=' && shell === 'zsh' && !word) zshEquals = true;
+      if (
+        !expands &&
+        shell === 'bash' &&
+        ((c === '=' && bashAssignment === undefined) || (c === ':' && bashAssignment))
+      ) {
+        bashAssignment ??= /^[A-Za-z_]\w*\+?$/.test(line.slice(start, i).replaceAll('\\\n', ''));
+        expands = bashAssignment && bashAssignmentTilde(line, i + 1);
+      }
     }
     if (close === '))' && c === ')') {
       if (next !== ')') return { word: '', end: start };
@@ -1403,6 +1610,12 @@ function shellWord(
       i = quoted.end - 1;
       continue;
     }
+    if (bashOrZsh(shell) && close === '"' && c === '\\' && next === '!') {
+      if (shell === 'zsh') expands = true;
+      word += '\\!';
+      i++;
+      continue;
+    }
     if (c === '\\' && next && close !== "'" && (close !== '"' || '\\"$`\n'.includes(next))) {
       if (next !== '\n') word += next;
       i++;
@@ -1423,6 +1636,33 @@ function shellWord(
       position = 'inside';
       if (!closers.length && (c === '"' || c === "'")) continue;
     } else if (close !== "'") {
+      if (
+        (c === '$' &&
+          next &&
+          (/[-\w@*#?$!{[(]/.test(next) ||
+            (!close && next === '"') ||
+            (shell === 'zsh' && '=^~'.includes(next)))) ||
+        (c === '`' && shell !== 'fish') ||
+        (c === '!' &&
+          next &&
+          !/[ \t\r\n=]/.test(next) &&
+          ((shell === 'bash' && !(close === '"' && next === '"')) ||
+            (shell === 'zsh' && next !== '(')))
+      ) {
+        expands = true;
+        if (!close && c === '$' && next && /[\w@*{(=]/.test(next))
+          maySplit ||= next !== '(' || line[i + 2] !== '(';
+        if (!close && c === '`') maySplit = true;
+        if (
+          c === '$' &&
+          closers[0] === '"' &&
+          (next === '@' ||
+            (next === '{' &&
+              /^(?:@|!?[A-Za-z_]\w*\[@\]|![A-Za-z_]\w*@)/.test(line.slice(i + 2)))) &&
+          closers.every((end) => end === '"' || end === '}')
+        )
+          maySplit = true;
+      }
       if (c === '$' && (next === '(' || next === '{' || (shell === 'bash' && next === '['))) {
         if (next === '{' && shell !== 'fish' && !expansion && !closers.includes('`')) {
           const write = /^([a-zA-Z_]\w*)(:?)=([^}]*)}/.exec(line.slice(i + 2));
@@ -1467,7 +1707,8 @@ function shellWord(
     }
     word += c;
   }
-  return { word, end: i, pattern };
+  if (zshEquals && word.length > 1) expands = true;
+  return { word, end: i, pattern, expands, maySplit };
 }
 
 /** Simple Bash commands with redirects and separators kept apart from arguments. Omit heredoc bodies first. */
@@ -1977,6 +2218,8 @@ function shellWords(
       word,
       end,
       pattern = false,
+      expands = false,
+      maySplit = false,
     } = shellWord(
       command,
       start,
@@ -2031,7 +2274,7 @@ function shellWords(
         }
       }
       if (argumentsAt !== undefined && word === '--') break;
-      spans.push({ start, end, pattern });
+      spans.push({ start, end, pattern, expands, maySplit });
       words.push(word);
     }
     insertion = end;

@@ -21,7 +21,7 @@ describe('the project skill', () => {
     const arguments_ = new Set([
       'step_id',
       'session_id',
-      'waiting_for',
+      ...Object.keys(toolSchemas.end_turn.shape),
       'change_id',
       'reply_to',
       'file_id',

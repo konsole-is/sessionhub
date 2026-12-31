@@ -33,9 +33,13 @@ export function isReadyStep(step: ProjectStep, steps: ProjectStep[]): boolean {
  * The caller must also resolve the repository and exclude starts already in progress.
  */
 export function isReadyForAutopilot(step: ProjectStep, steps: ProjectStep[]): boolean {
+  return isFreeStep(step) && hasCompletedDependencies(step, steps);
+}
+
+/** The step declares all its prerequisites and each one is present and done. */
+export function hasCompletedDependencies(step: ProjectStep, steps: ProjectStep[]): boolean {
   return (
     step.dependenciesDeclared === true &&
-    isFreeStep(step) &&
     (step.waits ?? []).every((wait) =>
       steps.some((other) => other.id === wait.on && other.state === 'done'),
     )

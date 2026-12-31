@@ -41,6 +41,7 @@ export interface AutoFixOptions {
  */
 export class AutoFix {
   private readonly options: AutoFixOptions;
+  private started = false;
   private scheduled = false;
   private readonly sending = new Set<string>();
   private running = false;
@@ -56,14 +57,15 @@ export class AutoFix {
 
   /** Starts to watch the changes of the daemon. */
   start(): void {
+    this.started = true;
     this.options.notifier.on('changed', ({ topic }) => {
-      if (topic === 'git' || topic === 'sessions') this.schedule();
+      if (topic === 'git' || topic === 'sessions' || topic === 'projects') this.wake();
     });
-    this.schedule();
+    this.wake();
   }
 
-  private schedule(): void {
-    if (this.scheduled) return;
+  wake(): void {
+    if (!this.started || this.scheduled) return;
     this.scheduled = true;
     setImmediate(() => {
       this.scheduled = false;
@@ -116,6 +118,7 @@ export class AutoFix {
       takesAutoFix(store, sessions, sessionId) &&
       !awaitingAgent(session, awaitsFirstHook(sessions, session)) &&
       takesInput(session, config().reviews.sendWhen) &&
+      sessions.projectWakes?.().canWake(session) !== false &&
       sessions.takesMessage(sessionId, AUTO_FIX_PURPOSE)
     );
   }

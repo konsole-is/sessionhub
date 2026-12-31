@@ -15,7 +15,10 @@ import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { ClaudeAdapter } from '../agents/claude-adapter.ts';
+import { TurnReports } from '../agents/turn-reports.ts';
 import { HostRegistry } from '../hosts/registry.ts';
+import { Autopilot } from '../projects/autopilot.ts';
+import { ProjectService } from '../projects/project-service.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
@@ -109,17 +112,48 @@ async function setup({ read = true, author = 'alice' } = {}) {
   const notifier = quietNotifier();
   const settings: Config = defaultConfig();
   const config = () => settings;
-  const sessions = new SessionService({
+  const open = (): SessionService =>
+    new SessionService({
+      store,
+      projectWakes: () => autopilot,
+      confirmComment: (id, request) => threads.confirmComment(id, request),
+      canRetryFeedback: (id, requests) => reviews.canRetryFeedback(id, requests),
+      host: terminals as unknown as TerminalHost,
+      readProcesses: async () => [
+        { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+        { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'custom' },
+        { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: terminals.processName() },
+      ],
+      notifier,
+      config,
+    });
+  const sessions = open();
+  const projects = new ProjectService({
     store,
-    host: terminals as unknown as TerminalHost,
-    readProcesses: async () => [
-      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
-      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'custom' },
-      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: terminals.processName() },
-    ],
-    notifier,
-    config,
+    sessions,
+    identity: { memberId: 'owner', deviceSeed: Buffer.alloc(32), devicePublicKey: '00' },
+    notify: (topic) => notifier.changed(topic),
   });
+  const pendingStops = new Set<string>();
+  const reopen = () => {
+    const turns = new TurnReports({
+      store,
+      roots: async () => [],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+    });
+    const autopilot = new Autopilot({
+      store,
+      sessions,
+      projects,
+      notifier,
+      turns,
+      config,
+      pendingStop: (id) => pendingStops.has(id),
+    });
+    return { autopilot, turns };
+  };
+  const { autopilot, turns } = reopen();
   const reviews = new ReviewService({
     store,
     notifier,
@@ -180,6 +214,12 @@ async function setup({ read = true, author = 'alice' } = {}) {
   const typed = () => terminals.written.join('');
   const waiting = () => reviews.gitView('A').items[0]!.waiting;
   return {
+    projects,
+    autopilot,
+    turns,
+    open,
+    reopen,
+    pendingStops,
     store,
     sessions,
     terminals,
@@ -198,6 +238,233 @@ async function setup({ read = true, author = 'alice' } = {}) {
 }
 
 describe('AutoFix', () => {
+  async function projectFeedback() {
+    const ctx = await setup();
+    const { projects, store, settings, autoFix } = ctx;
+    const { id: projectId } = projects.create({ name: 'Parser', fromSessionId: 'A' });
+    const set = (enabled: boolean, limit = 1) =>
+      projects.setAutopilot({ projectId, enabled, prompt: null, limit });
+    set(true);
+    store.insertSession(sessionRecord({ id: 'B', state: 'idle' }));
+    projects.request(
+      projectId,
+      { kind: 'joinSession', sessionId: 'B' },
+      { sessionId: null, confirmed: [] },
+    );
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    return { ...ctx, set };
+  }
+
+  it('keeps auto-fix due while the project is full and checks again before Enter', async () => {
+    const { autoFix, store, add, typed, terminals, reviews, set } = await projectFeedback();
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    store.updateSession('B', { state: 'working' });
+    await autoFix.run();
+    expect(typed()).toBe('');
+    store.updateSession('B', { state: 'idle' });
+    vi.spyOn(terminals, 'refreshForeground').mockImplementation(async () => {
+      if (typed().includes('Rename it.')) store.updateSession('B', { state: 'starting' });
+    });
+    await autoFix.run();
+    expectCleared(terminals.written);
+    expect(reviews.autoFixDue().has('A')).toBe(true);
+    autoFix.start();
+    await autoFix.run();
+    set(false);
+    await vi.waitFor(
+      () => expect(terminals.written.filter((text) => text === '\r')).toHaveLength(1),
+      3000,
+    );
+    expect(reviews.autoFixDue().has('A')).toBe(false);
+  });
+
+  it.each(['accepted', 'uncertain', 'refused'])(
+    'counts an auto-fix wake across restart when the queue is %s',
+    async (result) => {
+      const { autoFix, store, add, sessions, reviews, reopen, typed } = await projectFeedback();
+      store.updateSession('A', { agent: 'codex', hooksSeen: false, usesCodex: true });
+      const send = vi.fn(async () => {
+        if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+        return result === 'accepted';
+      });
+      sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+      await add(comment('IC_new', 'erin', 'Rename it.'));
+      await autoFix.run();
+      expect(send).toHaveBeenCalledOnce();
+      expect(typed()).toBe('');
+      expect(reviews.autoFixDue().has('A')).toBe(result === 'refused');
+      const next = reopen();
+      const canStart = () => next.autopilot.canWake(store.getSession('B')!);
+      expect(canStart()).toBe(result === 'refused');
+      await next.turns.start('A', 20);
+      expect(canStart()).toBe(true);
+    },
+  );
+
+  async function feedbackDuringTurn(result: string) {
+    const ctx = await projectFeedback();
+    const { settings, store, sessions, add, autoFix, turns } = ctx;
+    settings.reviews.sendWhen = 'now';
+    store.updateSession('A', {
+      state: 'working',
+      agentSessionId: 'original',
+      usesCodex: result !== 'Claude',
+      hooksSeen: result !== 'refused',
+    });
+    await turns.start('A', 10);
+    const send = vi.fn(async () => {
+      if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+      return result !== 'refused' && result !== 'fallback';
+    });
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    expect(ctx.typed().includes('Rename it.')).toBe(result === 'fallback');
+    return ctx;
+  }
+
+  it.each(['accepted', 'uncertain'])(
+    'counts feedback queued during a Codex turn once across Stop and restart (%s)',
+    async (result) => {
+      const { autopilot, store, turns, set, reopen } = await feedbackDuringTurn(result);
+      const other = store.getSession('B')!;
+      expect(autopilot.canWake(other)).toBe(false);
+      set(true, 2);
+      expect(autopilot.canWake(other)).toBe(true);
+      set(true);
+      turns.noteCall('A', 'end_turn', { waiting_for: 'external', waiting_on: 'CI' });
+      store.updateSession('A', { state: 'waiting', waitingSince: 20 });
+      const next = reopen();
+      expect(next.autopilot.canWake(other)).toBe(false);
+      await next.turns.start('A', 30);
+      store.updateSession('A', { state: 'idle' });
+      expect(next.autopilot.canWake(other)).toBe(true);
+    },
+  );
+
+  it.each(['interrupt', 'new conversation'])(
+    'releases feedback queued during a Codex turn on %s',
+    async (change) => {
+      const { store, reopen } = await feedbackDuringTurn('accepted');
+      store.updateSession('A', { state: 'idle' });
+      const { autopilot, turns } = reopen();
+      const other = store.getSession('B')!;
+      expect(autopilot.canWake(other)).toBe(false);
+      if (change === 'interrupt') turns.forget('A');
+      else store.updateSession('A', { agentSessionId: 'replacement' });
+      expect(autopilot.canWake(other)).toBe(true);
+    },
+  );
+
+  it.each(['Claude', 'refused', 'fallback'])(
+    'releases the slot at Stop when no next turn was queued (%s)',
+    async (result) => {
+      const { store, autopilot } = await feedbackDuringTurn(result);
+      store.updateSession('A', { state: 'idle' });
+      expect(autopilot.canWake(store.getSession('B')!)).toBe(true);
+    },
+  );
+
+  it('counts feedback accepted during a pause when autopilot resumes', async () => {
+    const { autoFix, set, sessions, add, store, autopilot, turns } = await projectFeedback();
+    set(false);
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    const canStart = () => autopilot.canWake(store.getSession('B')!);
+    expect(canStart()).toBe(true);
+    set(true);
+    expect(canStart()).toBe(false);
+    await turns.start('A', 20);
+    expect(canStart()).toBe(true);
+  });
+
+  it('sends waiting feedback after the last Stop check releases the project slot', async () => {
+    const { autoFix, pendingStops, sessions, add, store } = await projectFeedback();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    pendingStops.add('B');
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    autoFix.start();
+    const run = vi.spyOn(autoFix, 'run');
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
+    await run.mock.results[0]!.value;
+    expect(send).not.toHaveBeenCalled();
+    pendingStops.delete('B');
+    autoFix.wake();
+    await vi.waitFor(() => expect(store.hostSends().get(KEY)).toContain('IC_new'));
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('shares one slot between auto-fix parts and keeps it if the second part is refused', async () => {
+    const { autoFix, store, addReviews, sessions, autopilot } = await projectFeedback();
+    store.updateSession('A', { agent: 'codex', hooksSeen: false, usesCodex: true });
+    const send = vi.fn(async () => false).mockResolvedValueOnce(true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await addReviews({
+      reviews: [review('R', 'copilot', 'Two findings.')],
+      threads: ['first', 'second'].map((id) =>
+        reviewThread(id, 'R', 'copilot', id + 'x'.repeat(5000)),
+      ),
+    });
+    await autoFix.run();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(store.hostSends().get(KEY)).toContain('first_C');
+    expect(store.hostSends().get(KEY)).not.toContain('second_C');
+    expect(autopilot.canWake(store.getSession('B')!)).toBe(false);
+  });
+
+  it.each([false, true])(
+    'checks the project slot on explicit Gemini auto-fix Retry (restart %s)',
+    async (restart) => {
+      const { autoFix, store, add, sessions, autopilot, open } = await projectFeedback();
+      const transcriptPath = join(mkdtempSync(join(tmpdir(), 'feedback-')), 'transcript.jsonl');
+      writeFileSync(transcriptPath, '');
+      store.updateSession('A', { agent: 'gemini', agentSessionId: 'original' });
+      const send = vi.fn(async () => true).mockResolvedValueOnce(false);
+      const connect = (service: SessionService) => {
+        vi.spyOn(service.gemini, 'has').mockReturnValue(true);
+        vi.spyOn(service.gemini, 'ownsSession').mockReturnValue(true);
+        vi.spyOn(service, 'geminiDeliveryStatus').mockReturnValue({
+          conversationId: 'original',
+          transcriptPath,
+          searchPath: '',
+          agentState: 'idle',
+          taskCount: 0,
+          toolConfirmationPending: false,
+        });
+        vi.spyOn(service.gemini, 'deliver').mockImplementation(send);
+        return service.geminiMessages;
+      };
+      let queue = connect(sessions);
+      await add(comment('IC_new', 'erin', 'Rename it.'));
+      const delivery = autoFix.run();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      await queue.settle();
+      const { id } = queue.pending('A')!;
+      if (restart) {
+        await queue.stop();
+        queue = connect(open());
+      }
+      store.updateSession('B', { state: 'working' });
+      queue.retry('A', id);
+      await queue.settle();
+      expect(send).toHaveBeenCalledOnce();
+      expect(queue.pending('A')?.id).toBe(id);
+      store.updateSession('B', { state: 'idle' });
+      queue.retry('A', id);
+      await queue.settle();
+      await delivery;
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(store.hostSends().get(KEY)).toContain('IC_new');
+      expect(autopilot.canWake(store.getSession('B')!)).toBe(false);
+    },
+  );
+
   it('sends feedback to a hookless agent once it reopens', async () => {
     const { autoFix, settings, add, typed, store } = await setup();
     settings.reviews.autoFix = true;

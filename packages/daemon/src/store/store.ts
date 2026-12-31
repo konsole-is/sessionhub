@@ -20,6 +20,7 @@ import type {
   PhaseLink,
   PhaseState,
   Project,
+  ProjectAutopilot,
   ProjectDesign,
   ProjectRepository,
   ProjectStep,
@@ -2654,6 +2655,16 @@ export class Store {
     return row && (JSON.parse(row.body as string) as ProjectDesign);
   }
 
+  projectAutopilot(projectId: string): ProjectAutopilot {
+    const row = this.db.prepare('SELECT autopilot FROM projects WHERE id = ?').get(projectId);
+    return json<ProjectAutopilot>(row?.autopilot, {
+      enabled: false,
+      limit: 2,
+      prompt: null,
+      failures: [],
+    });
+  }
+
   /** In plan order. */
   projectSteps(projectId: string): ProjectStep[] {
     return (
@@ -2731,11 +2742,12 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO projects (id, name, summary, owner_id, created_at, updated_at, recommended,
-           archived_sessions)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           archived_sessions, autopilot)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, summary = excluded.summary,
            owner_id = excluded.owner_id, updated_at = excluded.updated_at,
-           recommended = excluded.recommended, archived_sessions = excluded.archived_sessions`,
+           recommended = excluded.recommended, archived_sessions = excluded.archived_sessions,
+           autopilot = excluded.autopilot`,
       )
       .run(
         project.id,
@@ -2746,6 +2758,7 @@ export class Store {
         project.updatedAt,
         state.recommended?.length ? JSON.stringify(state.recommended) : null,
         state.archivedSessionIds?.length ? JSON.stringify(state.archivedSessionIds) : null,
+        state.autopilot ? JSON.stringify(state.autopilot) : null,
       );
     this.db.prepare('DELETE FROM project_steps WHERE project_id = ?').run(project.id);
     const insertStep = this.db.prepare(

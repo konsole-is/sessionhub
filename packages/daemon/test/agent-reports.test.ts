@@ -12,8 +12,8 @@ import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { manyGitCommands, waitTimeout } from '../../../test/timeouts.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
-import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
-import { fakeClaude, waitFor, waitForAgentArgs } from './review-daemon.ts';
+import { fakeAgentCommand, oneLine, sessionRecord } from './helpers.ts';
+import { fakeClaude, fakeCodexAgent, waitFor, waitForAgentArgs } from './review-daemon.ts';
 import { START_REPORT_MS } from '../src/sessions/session-service.ts';
 import {
   client,
@@ -1431,7 +1431,7 @@ describe('hooks and reports of agents', manyGitCommands, () => {
     });
 
     it('needs the owner for a Codex with a prompt, but not for one that waits for a prompt', async () => {
-      const waiting = await start(`${fakeCodex(home)} ${fakeAgent}`);
+      const waiting = await start(fakeCodexAgent(home));
       const prompted = await client.request('sessions.create', { cwd: repo, prompt: 'Ship it.' });
       await timeRunsOut(waiting.id, prompted.id);
       expect((await shown(prompted.id)).state).toBe('needs_you');
@@ -1439,7 +1439,7 @@ describe('hooks and reports of agents', manyGitCommands, () => {
     });
 
     it('needs the owner for a Codex whose profile has the prompt', async () => {
-      const session = await start(`${fakeCodex(home)} ${fakeAgent} -- 'Review the changes'`);
+      const session = await start(`${fakeCodexAgent(home)} -- 'Review the changes'`);
       await timeRunsOut(session.id);
       expect((await shown(session.id)).state).toBe('needs_you');
     });

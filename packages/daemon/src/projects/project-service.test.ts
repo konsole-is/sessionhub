@@ -238,8 +238,54 @@ describe('ProjectService', () => {
       repositories: [],
       pending: [],
       recommended: [],
+      autopilot: { enabled: false, limit: 2, prompt: null, failures: [] },
     });
     expect(topics).toEqual(['projects']);
+  });
+
+  it('refuses an agent that tries to enable autopilot', () => {
+    const { projectId } = projectWithHeldStep();
+    const before = service.get(projectId);
+    expect(
+      service.request(
+        projectId,
+        { kind: 'setAutopilot', enabled: true, limit: 3, prompt: 'Ship' },
+        { sessionId: 'b', confirmed: [] },
+      ),
+    ).toMatchObject({ kind: 'refuse', code: 'not_owner' });
+    expect(service.get(projectId)).toEqual(before);
+  });
+
+  it('refuses an agent that tries to record a failed automatic start', () => {
+    const { projectId, stepId } = projectWithHeldStep();
+    service.changePlan({
+      projectId,
+      sessionId: 'b',
+      changes: [{ kind: 'assign', stepId, sessionId: null }],
+    });
+    const before = service.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+    expect(
+      service.request(
+        projectId,
+        { kind: 'recordStartFailure', stepIds: [stepId], message: 'No terminal' },
+        { sessionId: 'b', confirmed: [] },
+      ),
+    ).toMatchObject({ kind: 'refuse', code: 'not_owner' });
+    expect(service.get(projectId)).toEqual(before);
+  });
+
+  it('ignores a late failure after the owner pauses autopilot', () => {
+    const { projectId, stepId } = projectWithHeldStep();
+    service.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+    const paused = service.setAutopilot({ projectId, enabled: false, limit: 1, prompt: null });
+    expect(
+      service.request(
+        projectId,
+        { kind: 'recordStartFailure', stepIds: [stepId], message: 'No terminal' },
+        app,
+      ),
+    ).toMatchObject({ kind: 'refuse', code: 'invalid' });
+    expect(service.get(projectId)).toEqual(paused);
   });
 
   it.each(['', '   ', 'x'.repeat(201)])('refuses the project name %j', (name) => {
@@ -491,6 +537,37 @@ describe('projects requests through the daemon', () => {
     await daemon.stop();
     rmSync(home, { recursive: true, force: true });
     rmSync(paths.runtimeDir, { recursive: true, force: true });
+  });
+
+  it('keeps the owner’s autopilot settings on replay and distinguishes a blank prompt from inheritance', async () => {
+    const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+    const hello = await client.request('hello', { client: 'test' });
+    expect(hello.features).toContain('project-autopilot');
+    const config = await client.request('config.get', {});
+    expect(config.autopilotPrompt).toBe('');
+    for (const prompt of ['Run tests', '', null]) {
+      const settings = { enabled: true, limit: 1, prompt };
+      const view = await client.request('projects.setAutopilot', { projectId, ...settings });
+      expect(view.autopilot).toEqual({ ...settings, failures: [] });
+      daemon.projects.rebuild(projectId);
+      expect(daemon.projects.get(projectId).autopilot).toEqual(view.autopilot);
+    }
+  });
+
+  it('rejects invalid autopilot settings without enabling the project', async () => {
+    const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+    for (const change of [{ limit: 0 }, { limit: 1.5 }, { enabled: 'yes' }, { prompt: false }]) {
+      await expect(
+        client.request('projects.setAutopilot', {
+          projectId,
+          enabled: true,
+          limit: 1,
+          prompt: null,
+          ...(change as object),
+        }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+    }
+    expect(daemon.projects.get(projectId).autopilot?.enabled).toBe(false);
   });
 
   it('keeps a project, its log and its owner across a restart', async () => {

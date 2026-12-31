@@ -288,6 +288,22 @@ export class McpTools {
         'waiting_for "external" needs waiting_on, and only it takes one',
         'invalid',
       );
+    if (args.dependency_step_id !== undefined) {
+      const step = this.projects
+        .get(this.projectIdOf(session))
+        .steps.find((step) => step.id === args.dependency_step_id);
+      if (
+        args.waiting_for !== 'external' ||
+        step?.sessionId !== session.id ||
+        step.state === 'done' ||
+        !step.dependenciesDeclared ||
+        !step.waits?.length
+      )
+        throw new RpcError(
+          'Use dependency_step_id with an external wait on an unfinished step you hold. Declare its prerequisites first.',
+          'invalid',
+        );
+    }
     const options = args.options ?? [];
     if (options.length > 0 && args.waiting_for !== 'answer')
       throw new RpcError('only waiting_for "answer" takes options', 'invalid');

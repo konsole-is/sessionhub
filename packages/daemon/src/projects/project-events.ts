@@ -8,6 +8,7 @@ import type {
   PlanChangeTouch,
   PlanEdit,
   Project,
+  ProjectAutopilot,
   ProjectDesign,
   ProjectFile,
   ProjectRepository,
@@ -23,6 +24,8 @@ export type ProjectEventBody =
   | { kind: 'discussion.changed'; decisionId: string; comments: DecisionComment[] }
   | { kind: 'file.shared'; file: ProjectFile }
   | { kind: 'project.made'; name: string; ownerId: string }
+  | { kind: 'autopilot.changed'; settings: Omit<ProjectAutopilot, 'failures'> }
+  | { kind: 'autopilot.failed'; failure: ProjectAutopilot['failures'][number] }
   | { kind: 'session.joined'; sessionId: string }
   // archived: the session left because it was archived, so its finished work stays its own.
   | { kind: 'session.left'; sessionId: string; archived?: true }
@@ -58,6 +61,7 @@ export interface ProjectEvent {
 /** A project as its log builds it, without the pending changes, which are not in the log. */
 export interface ProjectState {
   design?: ProjectDesign;
+  autopilot?: ProjectAutopilot;
   project: Project;
   /** In plan order. */
   steps: ProjectStep[];
@@ -101,6 +105,23 @@ export function applyEvent(state: ProjectState | null, event: ProjectEvent): Pro
 /** The state after the body, or the same object when the body changes nothing it knows. */
 function applyBody(state: ProjectState, body: ProjectEventBody, by: string | null): ProjectState {
   switch (body.kind) {
+    case 'autopilot.changed':
+      return {
+        ...state,
+        autopilot: {
+          ...body.settings,
+          failures: body.settings.enabled ? [] : (state.autopilot?.failures ?? []),
+        },
+      };
+    case 'autopilot.failed':
+      if (!state.autopilot) return state;
+      return {
+        ...state,
+        autopilot: {
+          ...state.autopilot,
+          failures: [...state.autopilot.failures, body.failure],
+        },
+      };
     case 'design.changed': {
       const current = state.design ?? emptyProjectDesign();
       const design = { ...current, ...body.patch };
