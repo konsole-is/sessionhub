@@ -1036,9 +1036,9 @@ export class ReviewService {
 
   /**
    * The pull requests of the session `sessionId`, such as `acme/widgets #5`, that did not merge
-   * or close yet and whose news goes to another session that added them later.
+   * or close yet and whose news goes to another session, with the id of that session.
    */
-  toldToOthers(sessionId: string): string[] {
+  toldToOthers(sessionId: string): Array<{ label: string; sessionId: string }> {
     const rows = this.store.hostItems();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
@@ -1052,7 +1052,19 @@ export class ReviewService {
           ownerSessionId !== sessionId &&
           !isFinal(rows.get(key)?.detail ?? null),
       )
-      .map(({ ref }) => `${ref.owner}/${ref.repo} #${ref.number}`);
+      .map(({ ref, ownerSessionId }) => ({
+        label: `${ref.owner}/${ref.repo} #${ref.number}`,
+        sessionId: ownerSessionId,
+      }));
+  }
+
+  /** Whether the parent of the session that owns the item `key` lists it too, and did not end. */
+  parentHas(key: string): boolean {
+    const member = this.memberOf(key);
+    const parent = member && this.store.getSession(member.ownerSessionId)?.parentId;
+    return (
+      !!parent && member.sessions.has(parent) && this.store.getSession(parent)?.state !== 'ended'
+    );
   }
 
   markTold({ key, told }: PullRequestNews): void {
@@ -1638,11 +1650,17 @@ export class ReviewService {
   /**
    * Tells the Git tabs of the item's sessions that it changed. When nothing waits for its
    * owning session any more, the session stops showing review feedback as wanting the owner.
+   * So does a session that owned the item before.
    */
   private settle(member: ItemMember): void {
     for (const id of this.viewersOf(member)) gitChanged(this.notifier, this.store, id);
     this.notifier.changed('sessions');
-    const owner = this.store.getSession(member.ownerSessionId);
+    for (const id of new Set([member.ownerSessionId, ...member.sessions.keys()]))
+      this.settleLook(id);
+  }
+
+  private settleLook(sessionId: string): void {
+    const owner = this.store.getSession(sessionId);
     if (owner?.attentionKind !== 'review') return;
     const attention = this.looksOf(new Map([[owner.id, owner]])).get(owner.id);
     if (attention) {

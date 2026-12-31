@@ -463,6 +463,23 @@ describe('ReviewService items', () => {
     expect(store.getSession('child')).toMatchObject({ state: 'idle', attention: null });
   });
 
+  it('stops asking the owner in a parent whose reopened child settles the item', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });
+    store.addArtifact('parent', { kind: 'issue', title: '#12', url: ISSUE });
+    await reviews.poll(false);
+    store.updateSession('child', { state: 'ended' });
+    const read = issueRead();
+    const author = { login: 'erin', bot: false };
+    const comment = { id: 'IC_new', author, body: 'Any news?', createdAt: 5, editedAt: null };
+    host.answer = () => ({ ...read, detail: { ...read.detail, comments: [comment] } });
+    await reviews.poll(true);
+    expect(store.getSession('parent')).toMatchObject({ state: 'needs_you' });
+    store.updateSession('child', { state: 'idle' });
+    reviews.markRead('github:acme/widgets#12', ['IC_new']);
+    expect(store.getSession('parent')).toMatchObject({ state: 'idle', attention: null });
+  });
+
   it('lets nothing wait on an issue that a pull request only names', async () => {
     const { store, host, reviews } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });

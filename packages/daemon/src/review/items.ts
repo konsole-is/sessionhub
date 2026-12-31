@@ -13,12 +13,30 @@ export interface ItemMember {
   sessions: Map<string, number>;
   /** The pull request artifacts that keep its status, empty for an issue or a linked item. */
   artifacts: TrackedItem[];
-  /** The newest session that added it; for a linked item, the owner of the first pull request that names it. */
+  /**
+   * The session that hears of it: the last one that added it, but a child session comes before
+   * its ancestors until it ends. For a linked item, the owner of the first pull request that names it.
+   */
   ownerSessionId: string;
   /** When the owner added it, which orders the list. */
   addedAt: number;
   /** True when no session added it, and a pull request of a session names it. */
   linkedOnly: boolean;
+}
+
+/** Whether `entry` leaves the item that both list to `other`, a session of the same tree. */
+const yieldsTo = (entry: TrackedItem, other: TrackedItem): boolean =>
+  !other.ended &&
+  (other.ancestorIds.includes(entry.sessionId) ||
+    (entry.ended && entry.ancestorIds.includes(other.sessionId)));
+
+/** The entry of the session that owns the item that all of `entries` list. */
+function ownerOf(entries: TrackedItem[]): TrackedItem {
+  const own = entries.filter((entry) => !entries.some((other) => yieldsTo(entry, other)));
+  // A cycle in the parent links leaves no entry.
+  return (own.length > 0 ? own : entries).reduce((last, entry) =>
+    entry.createdAt > last.createdAt ? entry : last,
+  );
 }
 
 /**
@@ -33,6 +51,7 @@ export function itemMembers(
   parseItemUrl: (url: string) => ItemRef | null,
 ): { members: Map<string, ItemMember>; keep: Set<string> } {
   const members = new Map<string, ItemMember>();
+  const entriesOf = new Map<string, TrackedItem[]>();
   for (const entry of tracked) {
     const ref = parseItemUrl(entry.url);
     if (!ref) continue;
@@ -52,11 +71,14 @@ export function itemMembers(
       Math.max(member.sessions.get(entry.sessionId) ?? 0, entry.createdAt),
     );
     if (ref.kind === 'pr') member.artifacts.push(entry);
-    if (entry.createdAt > member.addedAt) {
-      member.ownerSessionId = entry.sessionId;
-      member.addedAt = entry.createdAt;
-    }
     members.set(key, member);
+    entriesOf.set(key, [...(entriesOf.get(key) ?? []), entry]);
+  }
+  for (const [key, entries] of entriesOf) {
+    const owner = ownerOf(entries);
+    const member = members.get(key)!;
+    member.ownerSessionId = owner.sessionId;
+    member.addedAt = owner.createdAt;
   }
   const keep = new Set(members.keys());
   for (const member of [...members.values()]) {

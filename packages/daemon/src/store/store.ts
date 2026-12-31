@@ -175,6 +175,10 @@ export interface TrackedItem {
   url: string;
   createdAt: number;
   pr: PullRequestStatus | null;
+  /** The parent of the session, its parent, and so on, nearest first. */
+  ancestorIds: string[];
+  /** Whether the session ended. */
+  ended: boolean;
 }
 
 export interface HostItemRecord {
@@ -1140,7 +1144,8 @@ export class Store {
     return (
       this.db
         .prepare(
-          `SELECT a.id, a.session_id, a.kind, a.url, a.created_at, a.pr FROM artifacts a
+          `SELECT a.id, a.session_id, a.kind, a.url, a.created_at, a.pr, s.parent_id, s.state
+           FROM artifacts a
            JOIN sessions s ON s.id = a.session_id
            WHERE a.kind IN ('pr', 'issue') AND a.url IS NOT NULL AND ${where}`,
         )
@@ -1152,6 +1157,8 @@ export class Store {
       url: row.url as string,
       createdAt: row.created_at as number,
       pr: pullRequestStatus(row.pr),
+      ancestorIds: row.parent_id === null ? [] : this.ancestorsOf(row.session_id as string),
+      ended: row.state === 'ended',
     }));
   }
 
