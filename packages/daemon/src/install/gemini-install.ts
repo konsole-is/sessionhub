@@ -10,10 +10,13 @@ import { expandHome, literalFolder, nativeShellPath } from '../config.ts';
 import { run } from '../processes/command.ts';
 import { hash, read, skills, update } from './install-files.ts';
 
+const MCP_PERMISSION = 'mcp(sessionhub/*)';
+
 const registry = z.strictObject({
   hooks: z.record(z.string(), z.array(z.unknown())),
   skills: z.record(z.string(), z.string()),
   mcp: z.record(z.string(), z.unknown()).optional(),
+  permission: z.string().optional(),
 });
 
 const nativeJSON = JSON as JSON & {
@@ -109,7 +112,12 @@ export function geminiSetup(
     return { ...status, problem: manifest + ' could not be read. Correct the file and retry.' };
   }
   const managed = () =>
-    Boolean(owned.mcp || Object.keys(owned.hooks).length || Object.keys(owned.skills).length);
+    Boolean(
+      owned.mcp ||
+      owned.permission ||
+      Object.keys(owned.hooks).length ||
+      Object.keys(owned.skills).length,
+    );
   status.managed = managed();
   const problems: string[] = [];
   const changes: { file: string; before: string | undefined; after: string | undefined }[] = [];
@@ -198,6 +206,46 @@ export function geminiSetup(
     return action === 'install';
   });
 
+  const root = geminiRoot(configDir, platform);
+  const permission = !root
+    ? true
+    : inspect(join(root, 'antigravity-cli', 'settings.json'), (raw) => {
+        if (raw === undefined && action !== 'install') {
+          if (action === 'remove') delete owned.permission;
+          return false;
+        }
+        const data = parseSettings(raw || '{}');
+        const permissions = data.permissions === undefined ? {} : object(data.permissions);
+        if (permissions.allow !== undefined && !Array.isArray(permissions.allow))
+          throw new Error('Expected permissions.allow to be an array.');
+        const allow = permissions.allow ? [...permissions.allow] : [];
+        const has = allow.includes(MCP_PERMISSION);
+        if (action === 'status') return has;
+        if (action === 'install') {
+          if (has) return true;
+          allow.push(MCP_PERMISSION);
+          permissions.allow = allow;
+          data.permissions = permissions;
+          owned.permission = MCP_PERMISSION;
+        } else {
+          const ours = owned.permission === MCP_PERMISSION;
+          delete owned.permission;
+          if (!ours || !has) return false;
+          const kept = allow.filter((entry) => entry !== MCP_PERMISSION);
+          if (kept.length) permissions.allow = kept;
+          else delete permissions.allow;
+          if (Object.keys(permissions).length) data.permissions = permissions;
+          else delete data.permissions;
+        }
+        changes.push({
+          file: join(root, 'antigravity-cli', 'settings.json'),
+          before: raw,
+          after: format(data),
+        });
+        return action === 'install';
+      });
+  status.mcp &&= permission;
+
   const installed = skills.map(([name, markdown]) => {
     const file = join(skillRoot, name, 'SKILL.md');
     return inspect(file, (raw) => {
@@ -213,10 +261,10 @@ export function geminiSetup(
   });
   status.skills = installed.every(Boolean);
   if (action !== 'remove') {
-    const root = geminiRoot(configDir, platform) ?? join(home, '.gemini');
+    const skillOverrideRoot = root ?? join(home, '.gemini');
     for (const folder of ['antigravity-cli/skills', 'skills']) {
       for (const [name, markdown] of skills) {
-        const file = join(root, folder, name, 'SKILL.md');
+        const file = join(skillOverrideRoot, folder, name, 'SKILL.md');
         const compatible = inspect(file, (raw) => {
           if (raw !== undefined && raw !== markdown)
             throw new Error('Antigravity loads this skill instead of the Sessionhub copy.');
