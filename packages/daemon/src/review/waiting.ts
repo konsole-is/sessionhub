@@ -1,5 +1,6 @@
 import type {
   HostComment,
+  HostReviewThread,
   IssueDetail,
   MergeStatus,
   PullRequestDetail,
@@ -16,21 +17,36 @@ function isRead(marks: ReadMarks, id: string, editedAt: number | null): boolean 
   return readAt !== undefined && (editedAt === null || editedAt <= readAt);
 }
 
+const submittedAt = (comment: HostComment) => comment.publishedAt ?? comment.createdAt;
+
 /**
- * The ids of everything on an item that `waitingEntries` can name, so that a first read
- * can mark them all as read: comments, review texts and the last comment of each thread.
- * A draft of the owner is not one of them, because it is new when the owner submits it.
+ * The comments of a review thread without drafts, by the time of submission. The host can sort a
+ * comment by the start of its draft, before a comment that was submitted earlier.
+ */
+function submittedComments(thread: HostReviewThread): HostComment[] {
+  return thread.comments
+    .filter((comment) => !comment.pending)
+    .sort((a, b) => submittedAt(a) - submittedAt(b));
+}
+
+/**
+ * The ids of everything on an item that `waitingEntries` or `ownReviewEntries` can name, so that
+ * a first read can mark them all as read. A draft of the owner is not one of them, because it is
+ * new when the owner submits it.
  */
 export function entryIds(detail: PullRequestDetail | IssueDetail): string[] {
   const ids = detail.comments.map((comment) => comment.id);
   if ('threads' in detail) {
     ids.push(...detail.reviews.filter((r) => r.state !== 'pending').map((review) => review.id));
     for (const thread of detail.threads) {
-      const last = thread.comments.findLast((comment) => !comment.pending);
-      if (last) ids.push(last.id);
+      const last = [
+        thread.comments.findLast((comment) => !comment.pending),
+        submittedComments(thread).at(-1),
+      ];
+      ids.push(...last.flatMap((comment) => comment?.id ?? []));
     }
   }
-  return ids;
+  return [...new Set(ids)];
 }
 
 export function entryRevision(
@@ -190,13 +206,8 @@ export function ownReviewEntries(
       own: { text: review.body },
     });
   }
-  const submittedAt = (comment: HostComment) => comment.publishedAt ?? comment.createdAt;
   for (const thread of waits.threads ? detail.threads : []) {
-    // The host can sort a comment by the start of its draft, so an answer of the session can
-    // come after a comment that the owner submitted later.
-    const comments = thread.comments
-      .filter((comment) => !comment.pending)
-      .sort((a, b) => submittedAt(a) - submittedAt(b));
+    const comments = submittedComments(thread);
     const [first] = comments;
     const last = comments.at(-1);
     if (thread.resolved || !first || !last || !own(first.author.login)) continue;

@@ -1470,6 +1470,26 @@ describe('AutoFix', () => {
       expect(typed()).not.toContain('Rename');
     });
 
+    it('leaves out a reply from before the first read that the owner submitted after the answer', async () => {
+      const { reviews, addReviews } = await setup({ author: 'owner', read: false });
+      const first = own('C_1', 'Rename this.');
+      const at = first.createdAt;
+      const comments = [
+        first,
+        { ...own('C_2', 'Use the old name.'), createdAt: at + 1000, publishedAt: at + 3000 },
+        { ...own('C_3', '[Claude Autofix]\n\nRenamed it.'), createdAt: at + 2000 },
+      ];
+      // The marks of a first read count from now, so the comments are older than that.
+      vi.spyOn(Date, 'now').mockReturnValue(at + 60_000);
+      onTestFinished(() => void vi.restoreAllMocks());
+      await addReviews({ threads: [ownThread('T_own', 'R_own', comments)] });
+      const due = reviews
+        .autoFixDue()
+        .get('A')!
+        .flatMap(({ entries }) => entries);
+      expect(due.map(({ id }) => id)).toEqual(['conflict']);
+    });
+
     it('gives the session each comment of the owner since its last answer', async () => {
       const { submit, typed } = await reviewed();
       const comments = [own('C_1', 'Rename this.'), own('C_2', 'And add a test.')];
