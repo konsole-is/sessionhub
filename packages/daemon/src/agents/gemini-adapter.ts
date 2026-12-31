@@ -269,13 +269,14 @@ export class GeminiAdapter {
       toolConfirmationPending;
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active;
-    if (active || idle) delete launch.backgroundAfterCancelAt;
+    const surviving = background && launch.backgroundAfterCancelAt !== undefined;
+    if (!background && (parentActive || idle)) delete launch.backgroundAfterCancelAt;
     const backgroundInIdleSession = background && session.state === 'idle' && !session.done;
     const firstStatus = launch.activitySinceIdle === undefined;
     const newWork = launch.turn
       ? parentActive && launch.turn.sawIdle
-      : active && (!launch.activitySinceIdle || backgroundInIdleSession);
-    if (active) launch.activitySinceIdle = true;
+      : active && !surviving && (!launch.activitySinceIdle || backgroundInIdleSession);
+    if (active) launch.activitySinceIdle = !surviving;
     else if (idle) {
       if (launch.turn) launch.turn.sawIdle = true;
       else launch.activitySinceIdle = false;
@@ -294,7 +295,7 @@ export class GeminiAdapter {
       resetTurn(id, Date.now());
       patch.done = null;
     }
-    if (toolConfirmationPending && launch.turn) {
+    if (toolConfirmationPending && (launch.turn || surviving)) {
       if (session.attentionKind !== 'permission') {
         patch.state = 'needs_you';
         patch.attentionKind = 'permission';
