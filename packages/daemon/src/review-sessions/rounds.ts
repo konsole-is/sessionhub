@@ -1,4 +1,5 @@
 import type { HostReview, HostReviewThread, ProposedReview } from '@sessionhub/protocol';
+import { isSameText } from '../hosts/code-host.ts';
 import { quoteStart } from '../review/review-service.ts';
 import type { ReviewCommentRecord, ReviewRecord } from '../store/store.ts';
 import { confirmed, MAX_TRIES } from './approval.ts';
@@ -10,7 +11,6 @@ import {
   isAbout,
   isAboutPoint,
   isAutoreview,
-  isSameText,
   keyedComment,
   lastReviewAt,
   shownAt,

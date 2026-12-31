@@ -1,7 +1,7 @@
 import { withAutoreviewLabel } from '@sessionhub/protocol';
+import { isSameText } from '../hosts/code-host.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import { answered, AutomaticReviewer, withoutOpen, type Outgoing } from './automatic-review.ts';
-import { isSameText } from './following.ts';
 import { withRoundPoints } from './points.ts';
 import { dueRound, problemOf, requestsChanges, roundText } from './rounds.ts';
 

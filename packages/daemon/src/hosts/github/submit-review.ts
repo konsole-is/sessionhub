@@ -1,6 +1,7 @@
 import { RpcError, type ReviewEvent } from '@sessionhub/protocol';
 import {
   HostUnavailableError,
+  isSameText,
   MAY_HAVE_PUBLISHED_TEXT,
   PENDING_LEFT_TEXT,
   PENDING_REVIEW_TEXT,
@@ -105,6 +106,9 @@ export async function submitReview(
         { review: reviewId, thread: reply.threadId, body: reply.body },
       );
     await input.beforePublish?.();
+    // The owner has the same account, so a comment that they start now is in this review too.
+    const held = await readReview(graphql, reviewId);
+    if (held && !isOnlyOurs(held, input)) throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
     return await publish(
       async () => {
         await graphql(
@@ -114,31 +118,18 @@ export async function submitReview(
         return reviewId;
       },
       async () => {
-        const data = (await graphql(
-          `
-            query ($review: ID!) {
-              node(id: $review) {
-                ... on PullRequestReview {
-                  state
-                }
-              }
-            }
-          `,
-          { review: reviewId },
-        )) as { node: { state: string } | null };
-        return data.node?.state === state ? reviewId : undefined;
+        const review = await readReview(graphql, reviewId);
+        return review?.state === state ? reviewId : undefined;
       },
     );
   } catch (error) {
-    // GitHub deletes only a pending review, so a review that it published stays.
-    const deleted = await deleteReview(graphql, reviewId).then(
-      () => true,
-      () => false,
-    );
+    const left = await deleteOurs(graphql, reviewId, input).catch(() => 'unknown' as const);
     // After a lost final answer, the review may be published or still pending: the text for
     // that case tells the owner to look on GitHub, which covers both.
     const mayHavePublished = error instanceof RpcError && error.message === MAY_HAVE_PUBLISHED_TEXT;
-    if (!deleted && !mayHavePublished) throw new RpcError(PENDING_LEFT_TEXT, 'unavailable');
+    if (mayHavePublished) throw error;
+    if (left === 'unknown') throw new RpcError(PENDING_LEFT_TEXT, 'unavailable');
+    if (left === 'kept') throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
     throw error;
   }
 }
@@ -150,6 +141,63 @@ function refused(error: unknown): boolean {
     error instanceof RateLimitError ||
     error instanceof HostUnavailableError
   );
+}
+
+/** What a review holds on GitHub, with the texts of its first 100 comments. */
+interface HeldReview {
+  state: string;
+  body: string;
+  comments: { totalCount: number; nodes: Array<{ body: string }> };
+}
+
+/** Null when GitHub does not have the review `reviewId`. */
+async function readReview(graphql: GraphqlRunner, reviewId: string): Promise<HeldReview | null> {
+  const data = (await graphql(
+    `
+      query ($review: ID!) {
+        node(id: $review) {
+          ... on PullRequestReview {
+            state
+            body
+            comments(first: 100) {
+              totalCount
+              nodes {
+                body
+              }
+            }
+          }
+        }
+      }
+    `,
+    { review: reviewId },
+  )) as { node: HeldReview | null };
+  return data.node;
+}
+
+/** Whether a pending review holds no more than the threads and replies of `input`. */
+function isOnlyOurs({ body, comments }: HeldReview, { threads, replies }: SubmitReviewInput) {
+  const ours = [...threads, ...replies];
+  return (
+    body === '' &&
+    comments.totalCount <= ours.length &&
+    comments.nodes.every((held) => ours.some((each) => isSameText(each.body, held.body)))
+  );
+}
+
+/**
+ * Deletes the review `reviewId` if it is still pending. It is `kept` when it holds a text that is
+ * not from `input`.
+ */
+async function deleteOurs(
+  graphql: GraphqlRunner,
+  reviewId: string,
+  input: SubmitReviewInput,
+): Promise<'gone' | 'kept'> {
+  const review = await readReview(graphql, reviewId);
+  if (review?.state !== 'PENDING') return 'gone';
+  if (!isOnlyOurs(review, input)) return 'kept';
+  await deleteReview(graphql, reviewId);
+  return 'gone';
 }
 
 async function deleteReview(graphql: GraphqlRunner, reviewId: string): Promise<void> {
@@ -169,20 +217,23 @@ async function deleteReview(graphql: GraphqlRunner, reviewId: string): Promise<v
 
 /**
  * Deletes each pending review of the owner whose id is not in `before`. Rejects with the code
- * `unavailable` and the text `PENDING_LEFT_TEXT` when the read or a delete fails.
+ * `unavailable` and the text `PENDING_LEFT_TEXT` when the read or a delete fails, and with
+ * `pending_review` when one holds a text that is not from `input`.
  */
 async function deleteNewPending(
   graphql: GraphqlRunner,
   input: SubmitReviewInput,
   before: Set<string>,
 ): Promise<void> {
+  let isKept = false;
   try {
     for (const review of await ownReviews(graphql, input))
       if (review.state === 'PENDING' && !before.has(review.id))
-        await deleteReview(graphql, review.id);
+        isKept = (await deleteOurs(graphql, review.id, input)) === 'kept';
   } catch {
     throw new RpcError(PENDING_LEFT_TEXT, 'unavailable');
   }
+  if (isKept) throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
 }
 
 /** Deletes the pending review of the owner, as `CodeHost.discardPending` says. */

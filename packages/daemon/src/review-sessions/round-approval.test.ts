@@ -151,11 +151,14 @@ describe('autoreview after an interrupted write', manyGitCommands, () => {
       throw error;
     });
   /** The reply of the agent stays on the host in a review that nobody submitted. */
-  const interrupt = async (texts: string[]) => {
+  const interrupt = async (
+    texts: string[],
+    error = new RpcError(PENDING_LEFT_TEXT, 'unavailable'),
+  ) => {
     await pr.propose('Why?');
     await pr.assess(wait);
     await pr.say('T_1', 'mona', 'Because.');
-    failWith(new RpcError(PENDING_LEFT_TEXT, 'unavailable'), texts);
+    failWith(error, texts);
     await pr.assess({
       ...wait,
       concerns: [decide('T_1', { decision: 'waiting', suggested_reply: 'That is no reason.' })],
@@ -171,8 +174,11 @@ describe('autoreview after an interrupted write', manyGitCommands, () => {
     expect(pr.world.alerts).toEqual([]);
   });
 
-  it('keeps a review that has another text, and tells the owner', async () => {
-    await interrupt([`${LABEL}That is no reason.`, 'My own words.']);
+  it.each([
+    ['after an interrupted write', new RpcError(PENDING_LEFT_TEXT, 'unavailable')],
+    ['before it was published', new RpcError(PENDING_REVIEW_TEXT, 'pending_review')],
+  ])('keeps a review that got another text %s, and tells the owner', async (_, error) => {
+    await interrupt([`${LABEL}That is no reason.`, 'My own words.'], error);
     expect(host().pendingTexts).toHaveLength(2);
     expect(pr.submitted()).toHaveLength(1);
     expect(pr.world.alerts).toHaveLength(1);

@@ -9,6 +9,7 @@ import {
   RateLimitError,
   MAY_HAVE_PUBLISHED_TEXT,
   PENDING_LEFT_TEXT,
+  PENDING_REVIEW_TEXT,
   type PullRequestSnapshot,
   type ItemRef,
   type SubmitReviewInput,
@@ -615,12 +616,30 @@ describe('GithubHost.submitReview', () => {
     ...patch,
   });
 
-  /** A host whose GraphQL answers each call by its operation, and records each call. */
+  /** What a review holds on GitHub: its overall comment and its other comments. */
+  interface Held {
+    body?: string;
+    comments: string[];
+    total?: number;
+  }
+  /**
+   * A host whose GraphQL answers each call by its operation, and records each call. `held` gives
+   * what the review of this call holds on GitHub, from the texts that the call sent.
+   */
   function recordingHost(
     fail: (query: string) => Error | null = () => null,
     reviews: (read: number) => unknown[] = () => [],
     reviewState = 'PENDING',
+    held: (sent: string[]) => Held = (comments) => ({ comments }),
   ) {
+    const sentTexts = () =>
+      calls.flatMap(({ query, variables }) =>
+        /addPullRequestReview(ThreadReply)?\(/.test(query)
+          ? Object.entries(variables).flatMap(([name, text]) =>
+              name.startsWith('body') ? text : [],
+            )
+          : [],
+      );
     let reads = 0;
     const calls: Array<{ query: string; variables: Record<string, string> }> = [];
     const host = new GithubHost(async (query, variables = {}) => {
@@ -632,7 +651,11 @@ describe('GithubHost.submitReview', () => {
           viewer: { login: 'owner' },
           repository: { pullRequest: { reviews: { nodes: reviews(reads++) } } },
         };
-      if (query.includes('node(id:')) return { node: { state: reviewState } };
+      if (query.includes('node(id:')) {
+        const { body = '', comments, total = comments.length } = held(sentTexts());
+        const nodes = comments.map((text) => ({ body: text }));
+        return { node: { state: reviewState, body, comments: { totalCount: total, nodes } } };
+      }
       if (query.includes('pullRequest(number: 7)'))
         return { repository: { pullRequest: { id: 'PR_7' } } };
       if (query.includes('addPullRequestReview('))
@@ -737,6 +760,54 @@ describe('GithubHost.submitReview', () => {
       'addPullRequestReviewThreadReply',
       'deletePullRequestReview',
     ]);
+  });
+
+  describe('with a text of the owner in the pending review of replies', () => {
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    const isSent = (calls: Array<{ query: string }>, mutation: string) =>
+      calls.some(({ query }) => query.includes(mutation));
+
+    it.each<[string, (sent: string[]) => Held]>([
+      ['a new comment', (sent) => ({ comments: [...sent, 'My draft.'] })],
+      ['an edited comment', (sent) => ({ comments: ['My edit.', ...sent.slice(1)] })],
+      ['an overall comment', (sent) => ({ comments: sent, body: 'My draft.' })],
+      ['a copy of a comment', (sent) => ({ comments: [...sent, sent[0]!] })],
+      ['a comment that the read leaves out', (sent) => ({ comments: sent, total: 101 })],
+    ])('publishes and deletes nothing: %s', async (_, held) => {
+      const { host, calls } = recordingHost(undefined, undefined, 'PENDING', held);
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'pending_review',
+        message: PENDING_REVIEW_TEXT,
+      });
+      expect(isSent(calls, 'submitPullRequestReview')).toBe(false);
+      expect(isSent(calls, 'deletePullRequestReview')).toBe(false);
+    });
+
+    it.each([
+      ['a reply failed', 'addPullRequestReviewThreadReply', () => []],
+      [
+        'the answer was lost',
+        'addPullRequestReview(',
+        (read: number) => (read ? [review({ state: 'PENDING' })] : []),
+      ],
+    ])('deletes nothing after %s', async (_, match, reviews) => {
+      const { host, calls } = recordingHost(lost(match), reviews, 'PENDING', (sent) => ({
+        comments: [...sent, 'My draft.'],
+      }));
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'pending_review',
+      });
+      expect(isSent(calls, 'deletePullRequestReview')).toBe(false);
+    });
+  });
+
+  it('publishes a review with replies when GitHub changed only the line ends', async () => {
+    const { host, calls } = recordingHost(undefined, undefined, 'PENDING', (sent) => ({
+      comments: sent.map((text) => text.trim().replaceAll('\n', '\r\n')),
+    }));
+    const replies = [{ threadId: 'PRRT_1', body: 'One.\n\nTwo.\n' }];
+    await host.submitReview(input({ replies }));
+    expect(calls.at(-1)!.query).toContain('submitPullRequestReview');
   });
 
   it('rejects with pending_review while the owner has a pending review, and deletes nothing', async () => {
@@ -956,9 +1027,11 @@ describe('GithubHost.submitReview', () => {
     });
 
     it('says that GitHub may have published the review when the final answer, the check and the delete fail', async () => {
-      const { host } = recordingHost(
-        failing('submitPullRequestReview', 'node(id:', 'deletePullRequestReview'),
-      );
+      let isSubmitted = false;
+      const { host } = recordingHost((query) => {
+        isSubmitted ||= query.includes('submitPullRequestReview');
+        return isSubmitted ? new Error('gh: connection reset') : null;
+      });
       await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
         code: 'unavailable',
         message: MAY_HAVE_PUBLISHED_TEXT,

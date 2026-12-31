@@ -8,6 +8,7 @@ import type {
   ReviewPermission,
   ReviewPoint,
 } from '@sessionhub/protocol';
+import { isSameText } from '../hosts/code-host.ts';
 import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import type { ConcernMark } from './concerns.ts';
@@ -423,11 +424,6 @@ export function authorComments({ author, hostData }: Pick<ReviewRecord, 'author'
   if (author === viewer) return [];
   return [...comments, ...reviews].filter((each) => each.author.login === author);
 }
-
-const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
-
-/** Whether two texts are the same on the host, which can change the line ends of one. */
-export const isSameText = (a: string, b: string) => plain(a) === plain(b);
 
 /** Whether the reply that the agent gave for the concern `id` in the assessment of `at` went out. */
 export const isReplySent = ({ rounds }: Following, id: string, at: number) =>

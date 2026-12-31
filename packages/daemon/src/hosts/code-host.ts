@@ -166,6 +166,11 @@ export const MAY_HAVE_PUBLISHED_TEXT =
 export const PENDING_LEFT_TEXT =
   'GitHub may hold a pending review from this Submit. Delete it on GitHub before you submit again.';
 
+const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
+
+/** Whether two texts are the same on the host, which can change the line ends of one. */
+export const isSameText = (a: string, b: string) => plain(a) === plain(b);
+
 /** One review of a pull request, as `submitReview` sends it. */
 export interface SubmitReviewInput {
   /** "owner/repo". */
@@ -326,7 +331,9 @@ export interface CodeHost extends HostLinks {
    * Unless it rejects with `MAY_HAVE_PUBLISHED_TEXT`, a rejection means that the host did not
    * publish the review.
    * Rejects with an `RpcError` of the code `pending_review` and the text `PENDING_REVIEW_TEXT`
-   * while the owner has a review on the pull request that is not submitted. It resolves when
+   * while the owner has a review on the pull request that is not submitted. That includes a
+   * review with replies into which the owner wrote before it was published: it stays on the
+   * host, with what this call added. It resolves when
    * the answer of the host was lost but the host has the review. It rejects with the code
    * `unavailable` and the text `MAY_HAVE_PUBLISHED_TEXT` when it cannot find out. It rejects
    * with `unavailable` and `PENDING_LEFT_TEXT` when a review with replies fails and it cannot
