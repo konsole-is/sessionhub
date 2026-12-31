@@ -111,6 +111,7 @@ export class Autopilot {
     const { id, state } = session;
     const end = turns.turnEnd(id);
     return (
+      this.options.pendingStop(id) ||
       turns.hasSubmittedWake(session) ||
       state === 'working' ||
       state === 'starting' ||

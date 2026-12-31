@@ -150,6 +150,41 @@ describe('project autopilot', () => {
     manual.cancel();
   });
 
+  it('holds a slot while a Stop can still return a session to work', async () => {
+    const {
+      sessions,
+      store,
+      projects,
+      projectId,
+      stopping,
+      repo,
+      set,
+      plan,
+      declare,
+      parser,
+      autopilot,
+    } = context;
+    store.insertSession(sessionRecord({ id: 's', state: 'idle' }));
+    projects.request(projectId, { kind: 'joinSession', sessionId: 's' }, app);
+    const starts = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('No terminal'));
+    repo('/a');
+    plan(declare(parser));
+    set(true, 1);
+    stopping.add('s');
+    autopilot.start();
+    await settle();
+    expect(starts).not.toHaveBeenCalled();
+    store.updateSession('s', { state: 'working' });
+    stopping.delete('s');
+    autopilot.wake();
+    await settle();
+    expect(starts).not.toHaveBeenCalled();
+    store.updateSession('s', { state: 'idle' });
+    autopilot.wake();
+    await settle();
+    expect(starts).toHaveBeenCalledOnce();
+  });
+
   it('groups only ready steps with the same destination in plan order', () => {
     const {
       projects,
