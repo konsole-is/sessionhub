@@ -6152,44 +6152,120 @@ it.each(['live', 'restart', 'detached', 'fork'])(
   },
 );
 
-it.each(['working', 'invocation', 'checkout'])(
-  'keeps a delayed Stop boundary when a newer turn starts during a check (%s)',
-  async (change) => {
+it.each(['refresh', 'checkout', 'saved question', 'fork'])(
+  'keeps a request open when newer background work invalidates Stop (%s)',
+  async (timing) => {
     const a = await start();
     await a.status('a');
-    const { prompt, messages } = pendingGeminiComment(a.id);
+    if (timing === 'saved question') await askWhichBranch();
+    const { text, prompt, messages } = pendingGeminiComment(a.id);
     const file = join(home, 'a.jsonl');
-    writeGeminiTurns(file, [prompt, finalAnswer]);
-    await a.status('fork');
-    await a.status('a');
-    expect(messages()).toEqual(['Explain.', 'Final answer.']);
-    const finish = () =>
-      hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
-    if (change === 'checkout') {
-      await hook('a', 'PreInvocation', { lastUserInput: 'Inspect this folder' }, 1100);
-      const pending = Promise.withResolvers<string | null>();
-      const check = vi.spyOn(daemon['checkoutWatch'], 'check').mockReturnValueOnce(pending.promise);
-      const old = finish();
-      await waitFor(() => check.mock.calls.length > 0);
-      await hook('a', 'PreInvocation', { lastUserInput: 'Second request', invocationNum: 0 });
-      pending.resolve(null);
-      await old;
-    } else {
-      await delayRefresh(finish, async () => {
-        if (change === 'working') await a.status('a', { agent_state: 'working' });
-        else await invoke('a');
+    const started = Date.now() + 1;
+    const at = started + 2;
+    await waitFor(() => Date.now() > at);
+    if (timing !== 'saved question')
+      await hook('a', 'PreInvocation', { lastUserInput: text }, started);
+    writeGeminiTurns(file, [prompt, progress], started);
+    const delayed = () =>
+      hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, at);
+    const running = () => a.status('a', { subagents: [{ status: 'running' }] });
+    if (timing === 'refresh') await delayRefresh(delayed, running);
+    else if (timing === 'checkout') {
+      vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
+        await running();
+        return null;
       });
+      await delayed();
+    } else {
+      await running();
+      if (timing === 'fork') await a.status('fork');
+      await delayed();
     }
-    expect(a.session().state).toBe('working');
-    writeGeminiTurns(file, [
-      prompt,
-      finalAnswer,
-      { ...finalAnswer, content: 'Unrelated answer.', at: 1300 },
-    ]);
-    await a.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+    expect(daemon.store.geminiStops(a.id)).not.toContain(at);
+    writeGeminiTurns(file, [prompt, progress, { ...finalAnswer, at: at + 1 }], started);
+    if (timing === 'fork') await running();
+    await stop('a', { continuationActive: true });
     expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(0);
   },
 );
+
+it.each(['accepted', 'pending'])(
+  'preserves a newer running report across delayed partial cancellation (%s)',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const canceledAt = Date.now();
+    const delayedAt = canceledAt + 1;
+    await waitFor(() => Date.now() > delayedAt);
+    const running = () => a.status('a', { subagents: [{ status: 'running' }] });
+    const cancel = () =>
+      hook('a', 'Stop', { terminationReason: 'USER_CANCELED', fullyIdle: false }, canceledAt);
+    if (timing === 'pending') await delayRefresh(running, cancel);
+    else {
+      await running();
+      await cancel();
+    }
+    await hook('a', 'Stop', { fullyIdle: true }, delayedAt);
+    expect(a.session().state).toBe('working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    expect(daemon.store.geminiStops(a.id)).not.toContain(delayedAt);
+    await stop('a');
+    expect(a.session().state).toBe('idle');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each([
+  'working',
+  'invocation',
+  'checkout',
+  'invocation with subagent',
+  'checkout with subagent',
+])('keeps a delayed Stop boundary when a newer turn starts during a check (%s)', async (change) => {
+  const a = await start();
+  await a.status('a');
+  const { prompt, messages } = pendingGeminiComment(a.id);
+  const file = join(home, 'a.jsonl');
+  writeGeminiTurns(file, [prompt, finalAnswer]);
+  await a.status('fork');
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+  const finish = () =>
+    hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, 1150);
+  const reportSubagent = async () => {
+    if (change.endsWith('with subagent'))
+      await a.status('a', { subagents: [{ status: 'running' }] });
+  };
+  if (change.startsWith('checkout')) {
+    await hook('a', 'PreInvocation', { lastUserInput: 'Inspect this folder' }, 1100);
+    const pending = Promise.withResolvers<string | null>();
+    const check = vi.spyOn(daemon['checkoutWatch'], 'check').mockReturnValueOnce(pending.promise);
+    const old = finish();
+    await waitFor(() => check.mock.calls.length > 0);
+    await hook('a', 'PreInvocation', { lastUserInput: 'Second request', invocationNum: 0 });
+    await reportSubagent();
+    pending.resolve(null);
+    await old;
+  } else {
+    await delayRefresh(finish, async () => {
+      if (change === 'working') await a.status('a', { agent_state: 'working' });
+      else await invoke('a');
+      await reportSubagent();
+    });
+  }
+  expect(a.session().state).toBe('working');
+  writeGeminiTurns(file, [
+    prompt,
+    finalAnswer,
+    { ...finalAnswer, content: 'Unrelated answer.', at: 1300 },
+  ]);
+  await a.status('a');
+  expect(messages()).toEqual(['Explain.', 'Final answer.']);
+});
 
 it.skipIf(process.platform === 'win32')(
   'keeps one direct answer when the receipt for a local follow-up arrives late',

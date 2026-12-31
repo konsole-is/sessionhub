@@ -579,11 +579,12 @@ export class GeminiAdapter {
     return this.running(id)?.turn;
   }
 
-  canFinish(id: string, turn: Launch['turn'], at: number) {
+  stopStatus(id: string, turn: Launch['turn'], at: number) {
     const launch = this.running(id);
-    if (!launch?.turn || launch.turn !== turn) return false;
+    if (!launch || (launch.turn?.prompt && at < launch.turn.prompt.at)) return 'turnChanged';
     const backgroundAt = this.latestBackgroundAt(launch);
-    return backgroundAt === undefined || at >= backgroundAt;
+    if (backgroundAt !== undefined && at < backgroundAt) return 'newerBackground';
+    return launch.turn && launch.turn === turn ? 'current' : 'turnChanged';
   }
 
   private update(id: string, patch: Partial<SessionRecord>) {
@@ -661,15 +662,16 @@ export class GeminiAdapter {
         ? this.store.findSessionByAgentId('gemini', rootConversationId)
         : undefined;
     const launch = visible ?? (original && this.running(original.id));
+    const beforePrompt = launch?.turn?.prompt && at < launch.turn.prompt.at;
     const backgroundAt =
-      launch && event.event === 'Stop' && payload.fullyIdle === true
+      launch && !beforePrompt && event.event === 'Stop'
         ? this.latestBackgroundAt(launch)
         : undefined;
+    if (payload.fullyIdle === true && backgroundAt !== undefined && at < backgroundAt) return;
     const stale =
       !launch ||
       launch.turnRevision > revision ||
-      (backgroundAt !== undefined && at < backgroundAt) ||
-      (launch.turn?.prompt && at < launch.turn.prompt.at) ||
+      beforePrompt ||
       (event.event !== 'SessionStart' &&
         event.event !== 'PreInvocation' &&
         (launch.turn?.statusStartRevision ?? 0) > revision);
@@ -741,7 +743,8 @@ export class GeminiAdapter {
         if (!canceled && payload.fullyIdle !== true) return;
         if (stale || !launch.turn) {
           if (this.current(id) !== launch) return;
-          if (!stale && backgroundAt !== undefined) this.finishBackground(launch);
+          if (!stale && payload.fullyIdle === true && backgroundAt !== undefined)
+            this.finishBackground(launch);
           if (canceled) return;
           return {
             session: this.store.getSession(id)!,
@@ -760,6 +763,7 @@ export class GeminiAdapter {
             delete launch.turn;
           }
           if (stillWorking) {
+            launch.backgroundAt = backgroundAt;
             launch.backgroundAfterCancelAt = at;
             launch.activitySinceIdle = false;
           }

@@ -1007,16 +1007,19 @@ export class Daemon {
           new Promise<null>((done) => setTimeout(done, this.reminderTimeoutMs, null).unref()),
         ]).catch(() => null),
       ]);
+      const geminiStop =
+        gemini && this.sessions.gemini.stopStatus(session.id, gemini.turn, event.at);
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (
         this.pendingStops.get(session.id) !== event ||
-        (gemini && !this.sessions.gemini.canFinish(session.id, gemini.turn, event.at)) ||
+        (gemini && geminiStop !== 'current') ||
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
       ) {
         if (warning) this.checkoutWatch.takeBack(session.id, warning);
         if (
           gemini &&
+          geminiStop !== 'newerBackground' &&
           !this.stopping &&
           this.store.getSession(session.id)?.agentSessionId === session.agentSessionId
         )
