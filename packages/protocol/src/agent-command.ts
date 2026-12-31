@@ -1493,7 +1493,8 @@ function shellWord(
       i = quoted.end - 1;
       continue;
     }
-    if (shell === 'bash' && close === '"' && c === '\\' && next === '!') {
+    if (bashOrZsh(shell) && close === '"' && c === '\\' && next === '!') {
+      if (shell === 'zsh') expands = true;
       word += '\\!';
       i++;
       continue;
@@ -1525,11 +1526,11 @@ function shellWord(
             (!close && next === '"') ||
             (shell === 'zsh' && '=^~'.includes(next)))) ||
         (c === '`' && shell !== 'fish') ||
-        (shell === 'bash' &&
-          c === '!' &&
+        (c === '!' &&
           next &&
           !/[ \t\r\n=]/.test(next) &&
-          !(close === '"' && next === '"'))
+          ((shell === 'bash' && !(close === '"' && next === '"')) ||
+            (shell === 'zsh' && next !== '(')))
       )
         expands = true;
       if (c === '$' && (next === '(' || next === '{' || (shell === 'bash' && next === '['))) {

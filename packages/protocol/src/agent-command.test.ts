@@ -2482,8 +2482,9 @@ it.each([
   'claude -- !echo',
   'codex -- "Review !?parser?"',
   'claude -- !#',
-])('counts the task in %s without replaying Bash history', (command) => {
+])('counts the task in %s without replaying Bash or Zsh history', (command) => {
   expect(agentPrompt(command, 'bash')).toBeNull();
+  expect(agentPrompt(command, 'zsh')).toBeNull();
 });
 
 it.each([
@@ -2499,6 +2500,21 @@ it.each([
 it('keeps history references literal under dash', () => {
   expect(agentPrompt('claude -- "Review !!"', 'dash')).toBe('Review !!');
   expect(agentPrompt('codex resume 0199 -- !$', 'dash')).toBe('!$');
+});
+
+it.each([
+  ['claude -- "Review !{echo}"', null],
+  ['codex resume 0199 -- "Review !:1"', null],
+  ['codex -- "Done!"', null],
+  ['codex -- Done!', 'Done!'],
+  ['codex -- "Review \\!\\!"', null],
+  ['claude --resume original "Review \\!\\!"', null],
+  ["claude -- 'Review !!'", 'Review !!'],
+  ["claude -- 'Review \\!\\!'", 'Review \\!\\!'],
+  ['codex -- \\!\\!', '!!'],
+  ['claude -- "Check! A!=B !(note)"', 'Check! A!=B !(note)'],
+])('respects Zsh history quoting in %s', (command, expected) => {
+  expect(agentPrompt(command, 'zsh')).toBe(expected);
 });
 
 it('keeps literal brace arguments under dash', () => {
