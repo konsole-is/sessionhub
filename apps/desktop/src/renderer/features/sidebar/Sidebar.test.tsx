@@ -380,18 +380,178 @@ describe('Sidebar projects', () => {
     expect(request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 'old' });
   });
 
-  it('keeps the fold of a project and of its Stopped group after a restart', async () => {
+  const report = { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };
+  const doneSession = session({
+    id: 'finished',
+    title: 'Export docs',
+    projectId: 'p1',
+    done: report,
+  });
+  const otherProject: Project = { ...exportProject, id: 'p2', name: 'Themes', createdAt: 2 };
+
+  it('shows no Done or Stopped group while a project has no such session', () => {
     installBridge();
-    const first = show(projectSessions, vi.fn(), { projects: [exportProject] });
+    show([projectSessions[0]!], vi.fn(), { projects: [exportProject] });
+    const group = screen.getByRole('group', { name: 'Session export' });
+    expect(within(group).queryByRole('button', { name: /^(Done|Stopped|Clear)/ })).toBeNull();
+  });
+
+  it('starts the Done group folded and opens it on click, with Stop on each row', async () => {
+    const { request } = installBridge({ 'sessions.stop': () => null });
+    show([...projectSessions, doneSession], vi.fn(), { projects: [exportProject] });
+    const group = screen.getByRole('group', { name: 'Session export' });
+    const heading = within(group).getByRole('button', { name: /^Done 1/ });
+    expect(heading).toHaveAttribute('aria-expanded', 'false');
+    expect(within(group).queryByText('Export docs')).not.toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: /Stopped/ }));
+    await user.click(heading);
+    await user.click(within(group).getByRole('button', { name: 'Stop Export docs' }));
+    expect(request).toHaveBeenCalledWith('sessions.stop', { sessionId: 'finished' });
+  });
+
+  it('clears the done sessions of one project without asking', async () => {
+    const { request } = installBridge({ 'sessions.clearDone': () => 1 });
+    const elsewhere = session({ id: 'theme', title: 'Dark', projectId: 'p2', done: report });
+    const plain = session({ id: 'alone', title: 'Alone', done: report });
+    show([...projectSessions, doneSession, elsewhere, plain], vi.fn(), {
+      projects: [exportProject, otherProject],
+    });
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Clear the done sessions of Session export' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(request).toHaveBeenCalledWith('sessions.clearDone', { sessionIds: ['finished'] });
+  });
+
+  it('shows the error of a Clear that failed in the project', async () => {
+    installBridge({
+      'sessions.clearDone': () => {
+        throw new Error('the daemon stops');
+      },
+    });
+    show([doneSession], vi.fn(), { projects: [exportProject] });
+    const group = screen.getByRole('group', { name: 'Session export' });
+    await userEvent.setup().click(within(group).getByRole('button', { name: /^Clear the done/ }));
+    expect(await within(group).findByText('the daemon stops')).toBeInTheDocument();
+  });
+
+  it('asks before it archives the stopped sessions of one project', async () => {
+    const { request } = installBridge({ 'sessions.archiveEnded': () => 1 });
+    const elsewhere = session({ id: 'theme', title: 'Dark', projectId: 'p2', state: 'ended' });
+    const plain = session({ id: 'alone', title: 'Alone', state: 'ended' });
+    show([...projectSessions, elsewhere, plain], vi.fn(), {
+      projects: [exportProject, otherProject],
+    });
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', { name: 'Clear the stopped sessions of Session export' }),
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Clear 1 stopped session?' });
+    expect(dialog).toHaveTextContent('Session export');
+    expect(request).not.toHaveBeenCalledWith('sessions.archiveEnded', expect.anything());
+    await user.click(within(dialog).getByRole('button', { name: 'Clear' }));
+    expect(request).toHaveBeenCalledWith('sessions.archiveEnded', { sessionIds: ['old'] });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it.each([
+    ['Stopped', 'Clear the done sessions of Session export', /^Stopped 1/],
+    ['fold button', 'Clear the stopped sessions of Session export', 'Fold Session export'],
+  ])('gives the focus to the %s after "%s" removed its group', async (_, clear, next) => {
+    installBridge({ 'sessions.clearDone': () => 1, 'sessions.archiveEnded': () => 1 });
+    const props = {
+      selectedId: null,
+      onSelect: vi.fn(),
+      onOpenProject: vi.fn(),
+      onOpenLauncher: vi.fn(),
+      onOpenRestart: vi.fn(),
+      onOpenSettings: vi.fn(),
+      width: 280,
+    };
+    const isDoneClear = clear.includes('done');
+    const before = isDoneClear ? [doneSession] : [projectSessions[2]!];
+    const after = isDoneClear
+      ? [{ ...doneSession, state: 'ended' as const, done: { ...report, clearedAt: 2 } }]
+      : [];
+    const view = renderWithQueries(
+      <Sidebar grouped={groupSessions(before, [exportProject])} {...props} />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: clear }));
+    if (!isDoneClear) {
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    view.rerender(<Sidebar grouped={groupSessions(after, [exportProject])} {...props} />);
+    expect(screen.getByRole('button', { name: next })).toHaveFocus();
+  });
+
+  it('gives the focus to the Done group when the focused project session is done', () => {
+    installBridge();
+    const props = {
+      selectedId: null,
+      onSelect: vi.fn(),
+      onOpenProject: vi.fn(),
+      onOpenLauncher: vi.fn(),
+      onOpenRestart: vi.fn(),
+      onOpenSettings: vi.fn(),
+      width: 280,
+    };
+    const { done: _done, ...working } = doneSession;
+    const view = renderWithQueries(
+      <Sidebar grouped={groupSessions([working], [exportProject])} {...props} />,
+    );
+    act(() => screen.getByRole('button', { name: /Export docs/ }).focus());
+    view.rerender(<Sidebar grouped={groupSessions([doneSession], [exportProject])} {...props} />);
+    expect(screen.getByRole('button', { name: /^Done 1/ })).toHaveFocus();
+  });
+
+  it('gives the focus to the Done group outside the projects when the focused session is in none', () => {
+    installBridge();
+    const props = {
+      selectedId: null,
+      onSelect: vi.fn(),
+      onOpenProject: vi.fn(),
+      onOpenLauncher: vi.fn(),
+      onOpenRestart: vi.fn(),
+      onOpenSettings: vi.fn(),
+      width: 280,
+    };
+    const alone = { ...doneSession, id: 'alone', title: 'Fix typos', projectId: null };
+    const { done: _done, ...working } = alone;
+    const view = renderWithQueries(
+      <Sidebar grouped={groupSessions([doneSession, working], [exportProject])} {...props} />,
+    );
+    act(() => screen.getByRole('button', { name: /Fix typos/ }).focus());
+    view.rerender(
+      <Sidebar grouped={groupSessions([doneSession, alone], [exportProject])} {...props} />,
+    );
+    const project = screen.getByRole('group', { name: exportProject.name });
+    expect(within(project).getByRole('button', { name: /^Done 1/ })).not.toHaveFocus();
+    expect(screen.getAllByRole('button', { name: /^Done 1/ }).at(-1)).toHaveFocus();
+  });
+
+  it('still counts an open done session in the line of its project', () => {
+    installBridge();
+    show([...projectSessions, doneSession], vi.fn(), { projects: [exportProject] });
+    expect(screen.getByRole('button', { name: /^Session export/ })).toHaveTextContent('2 sessions');
+  });
+
+  it('keeps the fold of a project and of its groups after a restart', async () => {
+    installBridge();
+    const sessions = [...projectSessions, doneSession];
+    const first = show(sessions, vi.fn(), { projects: [exportProject] });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^Done/ }));
+    await user.click(screen.getByRole('button', { name: /^Stopped/ }));
     await user.click(screen.getByRole('button', { name: 'Fold Session export' }));
     expect(screen.queryByText('Export API')).not.toBeInTheDocument();
     first.unmount();
-    show(projectSessions, vi.fn(), { projects: [exportProject] });
+    show(sessions, vi.fn(), { projects: [exportProject] });
     expect(screen.queryByText('Export API')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Unfold Session export' }));
     expect(screen.getByText('Export API')).toBeInTheDocument();
+    expect(screen.getByText('Export docs')).toBeInTheDocument();
     expect(screen.getByText('Large export test')).toBeInTheDocument();
   });
 

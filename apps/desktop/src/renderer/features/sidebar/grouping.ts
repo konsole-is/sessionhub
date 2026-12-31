@@ -9,12 +9,12 @@ export interface SessionGroup {
   children: Session[];
 }
 
-/** A project with its sessions. */
+/** A project with its sessions, grouped as in `GroupedSessions`. */
 export interface ProjectGroup {
   project: Project;
-  /** The live sessions of the project, grouped as in `GroupedSessions.active`. */
   active: SessionGroup[];
-  /** The ended sessions of the project, the latest ended first. */
+  done: Session[];
+  /** The other ended sessions of the project, the latest ended first. */
   stopped: Session[];
 }
 
@@ -101,6 +101,21 @@ function treeGroups(
 const byStart = (a: Session, b: Session) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
 const latestEndFirst = (a: Session, b: Session) => (b.endedAt ?? 0) - (a.endedAt ?? 0);
 
+/** The `active`, `done` and `ended` groups of `GroupedSessions` for `sessions`. */
+function stateGroups(sessions: Session[]): Pick<GroupedSessions, 'active' | 'done' | 'ended'> {
+  const active = treeGroups(sessions, isActive, awaitsClear);
+  const nested = new Set(active.flatMap((group) => group.children.map((child) => child.id)));
+  return {
+    active,
+    done: sessions
+      .filter((session) => awaitsClear(session) && !nested.has(session.id))
+      .sort((a, b) => b.done!.at - a.done!.at || (b.endedAt ?? 0) - (a.endedAt ?? 0)),
+    ended: sessions
+      .filter((session) => session.state === 'ended' && !awaitsClear(session))
+      .sort(latestEndFirst),
+  };
+}
+
 /**
  * Groups sessions for the sidebar. Active sessions come first, the oldest at the top. A
  * change of state does not move a session within Active, so each row keeps its place and
@@ -112,10 +127,10 @@ const latestEndFirst = (a: Session, b: Session) => (b.endedAt ?? 0) - (a.endedAt
  * session with no active ancestor stands alone. A review session is only in `reviews`, and a
  * session that it started stands alone. Archived sessions are left out.
  *
- * A session of one of `projects` is only in the group of its project: there a live session
- * is active, also when it is done, and an ended one is stopped. A session nests only under a
- * session of its own project. A review session stays in `reviews`, and a session whose
- * project is not in `projects` is grouped as if it had none.
+ * A session of one of `projects` is only in the group of its project, which has its own active,
+ * done and stopped sessions. A session nests only under a session of its own project. A review
+ * session stays in `reviews`, and a session whose project is not in `projects` is grouped as if
+ * it had none.
  */
 export function groupSessions(all: Session[], projects: Project[] = []): GroupedSessions {
   const known = new Set(projects.map((project) => project.id));
@@ -123,12 +138,6 @@ export function groupSessions(all: Session[], projects: Project[] = []): Grouped
     !session.review && !!session.projectId && known.has(session.projectId);
   const sessions = all.filter((session) => !session.review && !inProject(session));
   const reviews = all.filter((session) => session.review);
-  const ended = sessions.filter((session) => session.state === 'ended').sort(latestEndFirst);
-  const active = treeGroups(sessions, isActive, awaitsClear);
-  const nested = new Set(active.flatMap((group) => group.children.map((child) => child.id)));
-  const done = sessions
-    .filter((session) => awaitsClear(session) && !nested.has(session.id))
-    .sort((a, b) => b.done!.at - a.done!.at || (b.endedAt ?? 0) - (a.endedAt ?? 0));
   return {
     projects: [...projects]
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
@@ -136,15 +145,10 @@ export function groupSessions(all: Session[], projects: Project[] = []): Grouped
         const members = all.filter(
           (session) => inProject(session) && session.projectId === project.id,
         );
-        return {
-          project,
-          active: treeGroups(members, isLive),
-          stopped: members.filter((session) => session.state === 'ended').sort(latestEndFirst),
-        };
+        const { active, done, ended } = stateGroups(members);
+        return { project, active, done, stopped: ended };
       }),
-    active,
-    done,
-    ended: ended.filter((session) => !awaitsClear(session)),
+    ...stateGroups(sessions),
     reviews: {
       active: reviews.filter(isActive).sort(byStart),
       done: reviews.filter(awaitsClear).sort(byStart),

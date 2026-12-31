@@ -256,26 +256,36 @@ const projectSessions: Session[] = [
     repository: { name: 'sessionhub-site', worktree: null },
     createdAt: 5,
   }),
-  session({ id: 'plain', title: 'Update the README', state: 'idle', createdAt: 6 }),
+  session({
+    id: 'p-schema',
+    title: 'Export schema',
+    state: 'idle',
+    projectId: exportProject.id,
+    repository: { name: 'sessionhub', worktree: null },
+    createdAt: 6,
+    done: report(),
+  }),
+  session({ id: 'plain', title: 'Update the README', state: 'idle', createdAt: 7 }),
 ];
 
 /**
- * A project with running and stopped sessions, its Stopped group open. Each row of the project
- * names its repository, and the project name opens the project.
+ * A project with running, done and stopped sessions, its Done and Stopped groups open. Each row
+ * of the project names its repository, and the project name opens the project.
  */
-export const ProjectWithRunningAndStoppedSessions: Story = {
-  name: 'Project with running and stopped sessions',
+export const ProjectWithDoneAndStoppedSessions: Story = {
+  name: 'Project with done and stopped sessions',
   args: {
     grouped: groupSessions(projectSessions, [exportProject]),
     selectedId: 'p-ui',
   },
   beforeEach: () => {
-    const key = `sidebar.project.${exportProject.id}.stopped`;
-    const before = localStorage.getItem(key);
-    localStorage.setItem(key, 'open');
+    const keys = ['done', 'stopped'].map((group) => `sidebar.project.${exportProject.id}.${group}`);
+    const before = keys.map((key) => [key, localStorage.getItem(key)] as const);
+    for (const key of keys) localStorage.setItem(key, 'open');
     return () => {
-      if (before === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, before);
+      for (const [key, value] of before)
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
     };
   },
 };
@@ -305,7 +315,7 @@ export const StartingInProject: Story = {
 /** A decision, a stopped plan change or an answer in the project has an unread alert. */
 export const ProjectWithUnreadAlert: Story = {
   args: {
-    ...ProjectWithRunningAndStoppedSessions.args,
+    ...ProjectWithDoneAndStoppedSessions.args,
     alertedProjects: new Set([exportProject.id]),
   },
 };

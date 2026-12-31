@@ -624,6 +624,26 @@ describe('App session actions', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Stopped 1' })).toHaveFocus());
   });
 
+  it('gives the focus to Start a review after Clear archived the stopped reviews', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
+    const sessions = [session({ state: 'idle' }), session({ id: 's2', state: 'ended', review })];
+    const { client } = setup([], {
+      'sessions.list': () => [...sessions],
+      'sessions.archiveEnded': () => {
+        sessions.pop();
+        return 1;
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Clear the stopped reviews' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(() => client.invalidateQueries());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start a review' })).toHaveFocus(),
+    );
+  });
+
   it('keeps the focus on a child row when its parent becomes done', async () => {
     const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
     const sessions = [
