@@ -67,6 +67,7 @@ interface ProjectViewProps {
   projectId: string;
   /** Every session that the app knows. The view shows those of the project. */
   sessions: Session[];
+  onRenameProject?: (project: Project) => void;
   onDeleteProject?: (project: Project) => void;
   onOpenSession: (sessionId: string) => void;
   onOpenGitItem?: (sessionId: string, url: string) => void;
@@ -116,6 +117,7 @@ export function ProjectView({
   sessions,
   onOpenSession,
   onOpenGitItem,
+  onRenameProject,
   onDeleteProject,
   starts,
   target = null,
@@ -375,11 +377,17 @@ export function ProjectView({
           </span>
           <div className={styles.headingRow}>
             <h1 className={styles.name}>{project.name}</h1>
-            {onDeleteProject && (
+            {onRenameProject && onDeleteProject && (
               <MoreMenu
                 open={menuOpen}
                 onOpenChange={setMenuOpen}
                 items={[
+                  {
+                    id: 'rename',
+                    label: 'Rename project',
+                    keys: '',
+                    onSelect: () => onRenameProject(project),
+                  },
                   {
                     id: 'delete',
                     label: 'Delete project',

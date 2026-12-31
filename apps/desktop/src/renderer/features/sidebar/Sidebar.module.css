@@ -335,12 +335,18 @@ button.section {
     var(--glow);
 }
 .projectMenu button {
+  display: block;
+  width: 100%;
   padding: 6px var(--space-3);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--danger-text);
+  color: var(--text);
+  text-align: left;
   cursor: pointer;
+}
+.projectMenu button[data-danger] {
+  color: var(--danger-text);
 }
 .projectMenu button:hover {
   background: var(--accent-tint);

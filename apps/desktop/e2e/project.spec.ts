@@ -126,6 +126,31 @@ test('confirm a stopped change and see the step leave the plan', async () => {
   );
 });
 
+test('renames a project from its page and from the sidebar', async () => {
+  await daemon.client.request('projects.create', { name: 'Export' });
+  app = await launchApp(daemon);
+  const { window } = app;
+  const sessions = window.getByRole('navigation', { name: 'Sessions' });
+  const dialog = window.getByRole('dialog', { name: 'Rename project' });
+
+  const view = await openProject(window, 'Export');
+  await view.getByRole('button', { name: 'More', exact: true }).click();
+  await view.getByRole('menuitem', { name: 'Rename project' }).click();
+  await window.keyboard.type('Backup');
+  await window.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(window.getByRole('heading', { name: 'Backup', level: 1 })).toBeVisible();
+
+  await sessions.getByRole('button', { name: /^Backup/ }).click({ button: 'right' });
+  await window.getByRole('menuitem', { name: 'Rename project' }).click();
+  await dialog.getByRole('textbox', { name: 'Project name' }).fill('Restore');
+  await dialog.getByRole('button', { name: 'Rename' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(sessions.getByRole('group', { name: 'Restore' })).toBeVisible();
+  await expect(window.getByRole('heading', { name: 'Restore', level: 1 })).toBeVisible();
+  expect(await daemon.client.request('projects.list', {})).toMatchObject([{ name: 'Restore' }]);
+});
+
 test('launches into a project and deletes the project without losing its session', async () => {
   const { client } = daemon;
   const repo = gitRepo(daemon, 'widgets');

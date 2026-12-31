@@ -5,7 +5,12 @@ import { RpcError, type Project, type RestartStatus } from '@sessionhub/protocol
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { AddToProjectDialog, DeleteProjectDialog, NewProjectDialog } from './ProjectDialogs.tsx';
+import {
+  AddToProjectDialog,
+  DeleteProjectDialog,
+  NewProjectDialog,
+  RenameProjectDialog,
+} from './ProjectDialogs.tsx';
 
 const unknown = () => {
   throw new RpcError('unknown method projects.create', 'unknown_method');
@@ -25,6 +30,56 @@ const project: Project = {
   createdAt: 1,
   updatedAt: 1,
 };
+
+describe('RenameProjectDialog', () => {
+  const open = (rename: () => null) => {
+    const { request } = installBridge({
+      'projects.rename': rename,
+      'restart.status': () => restart,
+    });
+    const onClose = vi.fn();
+    renderWithQueries(<RenameProjectDialog project={project} onClose={onClose} />);
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Project name' });
+    return { request, onClose, field, user: userEvent.setup() };
+  };
+
+  it('replaces the selected name with the typed one on Enter, then closes', async () => {
+    const { request, onClose, field, user } = open(() => null);
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue('Session export');
+    await user.keyboard(' Backup {Enter}');
+    expect(request).toHaveBeenCalledWith('projects.rename', { projectId: 'p1', name: 'Backup' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('closes without a request when the name stays the same', async () => {
+    const { request, onClose, user } = open(() => null);
+    await user.click(screen.getByRole('button', { name: 'Rename' }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(request).not.toHaveBeenCalledWith('projects.rename', expect.anything());
+  });
+
+  it('does not accept an empty name', async () => {
+    const { request, onClose, field, user } = open(() => null);
+    await user.clear(field);
+    await user.type(field, '  {Enter}');
+    expect(screen.getByRole('button', { name: 'Rename' })).toHaveAttribute('aria-disabled', 'true');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalledWith('projects.rename', expect.anything());
+  });
+
+  it('stays open with the typed name when the daemon does not know the request', async () => {
+    const { onClose, field, user } = open(() => {
+      throw new RpcError('unknown method projects.rename', 'unknown_method');
+    });
+    await user.keyboard('Backup{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This daemon cannot rename projects yet. Restart the daemon',
+    );
+    expect(field).toHaveValue('Backup');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
 
 describe('project dialogs on a daemon without projects', () => {
   it('points at the restart button when New project fails', async () => {

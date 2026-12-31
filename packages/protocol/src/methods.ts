@@ -806,6 +806,8 @@ export interface Methods {
   };
   /** With `fromSessionId`, that session joins, and each of its phases becomes a step that it holds. */
   'projects.create': { params: { name: string; fromSessionId?: string }; result: Project };
+  /** Only the owner can rename a project. The name follows the rules of `projects.create`. */
+  'projects.rename': { params: { projectId: string; name: string }; result: null };
   /** `sessionId` is the asking session, absent for the app. */
   'projects.changePlan': {
     params: { projectId: string; changes: PlanChange[]; reason?: string; sessionId?: string };

@@ -63,6 +63,15 @@ describe('applyEvent', () => {
     expect(state?.project).toMatchObject({ name: 'Export', ownerId: 'm1', updatedAt: 11 });
   });
 
+  it('gives the project its new name and keeps the rest', () => {
+    const before = fold(made, add('a', null))!;
+    const after = applyEvent(before, event({ kind: 'project.renamed', name: 'Backup' }, 50));
+    expect(after).toEqual({
+      ...before,
+      project: { ...before.project, name: 'Backup', updatedAt: 50 },
+    });
+  });
+
   it('puts an added step after the step it names, or first for null', () => {
     expect(ids(fold(made, add('a', null), add('b', 'a'), add('c', null), add('d', 'a')))).toEqual([
       'c',
