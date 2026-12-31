@@ -73,6 +73,7 @@ export function memoryStore(): Store {
 export function toVersion48(db: Database): void {
   db.exec(`ALTER TABLE project_steps DROP COLUMN dependencies_declared;
     ALTER TABLE project_steps DROP COLUMN repository;
+    ALTER TABLE projects DROP COLUMN autopilot;
     PRAGMA user_version = 48;`);
 }
 

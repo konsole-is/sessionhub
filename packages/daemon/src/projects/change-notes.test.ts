@@ -23,6 +23,7 @@ describe('change notes', () => {
   let projectId: string;
   let typed: Array<[string, string]>;
   let tracking: Set<string>;
+  let dependencies: Set<string>;
   /** The sessions whose owner writes a draft. */
   let drafting: Set<string>;
   /** Whether a note reaches the agent. */
@@ -46,6 +47,7 @@ describe('change notes', () => {
     notifier = quietNotifier();
     typed = [];
     tracking = new Set(['a', 'b']);
+    dependencies = new Set();
     drafting = new Set();
     queues = new Set();
     reached = true;
@@ -79,7 +81,13 @@ describe('change notes', () => {
       sessions,
       notify: (topic) => notifier.changed(topic),
     });
-    notes = new ChangeNotes({ store, projects, sessions, notifier });
+    notes = new ChangeNotes({
+      store,
+      projects,
+      sessions,
+      notifier,
+      waitsForDependencies: (id) => dependencies.has(id),
+    });
     for (const [id, title] of [
       ['a', 'Plan (Ana)'],
       ['b', 'Export (Sam)'],
@@ -95,6 +103,27 @@ describe('change notes', () => {
     notes.stop();
     vi.useRealTimers();
   });
+
+  it('keeps a change note for the next read while the session waits for dependencies', async () => {
+    dependencies.add('b');
+    store.updateSession('b', { state: 'waiting' });
+    changeByA();
+    await notes.run();
+    expect(typed).toEqual([]);
+    expect(projects.peekNote('b')).toBe(PROJECT_CHANGED_NOTE);
+  });
+
+  it.each([true, false])(
+    'defers a project note during CI only with autopilot enabled (%s)',
+    async (enabled) => {
+      projects.setAutopilot({ projectId, enabled, limit: 2, prompt: null });
+      store.updateSession('b', { state: 'waiting', attention: 'CI' });
+      changeByA();
+      await notes.run();
+      expect(typed).toEqual(enabled ? [] : [['b', PROJECT_CHANGED_NOTE]]);
+      expect(projects.peekNote('b')).toBe(enabled ? PROJECT_CHANGED_NOTE : null);
+    },
+  );
 
   /** A plan change that session `a` asks for: it adds a step named `title`. */
   function changeByA(title = 'Export command') {

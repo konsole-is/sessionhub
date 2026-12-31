@@ -8,7 +8,7 @@ feature_worktree: ../sessionhub-502f2063
 sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: main
-status: foundational-wave
+status: scheduling
 ---
 
 # Project autopilot
@@ -23,13 +23,13 @@ status: foundational-wave
 
 | Issue | Branch                                       | Worktree               | Pull request | Status      |
 | ----- | -------------------------------------------- | ---------------------- | ------------ | ----------- |
-| #663  | feat/project-autopilot--declare-dependencies | ../sessionhub-502f2063 | main         | in-progress |
-| #666  | feat/project-autopilot--schedule-sessions    | After #663             | main         | not-started |
+| #663  | feat/project-autopilot--declare-dependencies | ../sessionhub-502f2063 | #674 → main  | self-merged |
+| #666  | feat/project-autopilot--schedule-sessions    | ../sessionhub-502f2063 | main         | in-progress |
 | #667  | feat/project-autopilot--owner-controls       | After #666             | main         | not-started |
 
 ## Contracts
 
-The first two changes each supply the next change with a tested protocol. The plan lists the types. Merge each producer before branching its consumer.
+PR #674 supplied the declaration and repository selectors in 74592c38. The scheduler uses that contract. Merge the scheduler before branching the desktop controls.
 
 ## Decisions and review
 
@@ -39,18 +39,27 @@ The first two changes each supply the next change with a tested protocol. The pl
 
 ## Local review
 
-Rounds so far: 2
+Rounds so far: 3
 
-The first review of #663 started at 9d408873. A request without a step ID raised an internal error. The second pass verified that the daemon rejects the request and leaves the plan intact. The implementation and tests are in c5c6dd27.
+The local review of #666 started at 74592c38. A provider could change the spacing in a wait message. A refused resume could take the only free slot. Cleanup after a failed launch could start the same steps again. The scheduler now recognizes both displays of the same wait, gives other work the free slot and holds the steps through cleanup. A further pass checked that the daemon records launch failures through the project rules.
+
+The first review of #663 found a request without a step ID that raised an internal error. The second pass verified that the daemon rejects the request and leaves the plan intact. Copilot found no issues on 8522874e. All 15 checks passed after an Ubuntu rerun.
 
 No declined findings.
+
+## Bubble-up log
+
+- 2026-12-31. A session with a draft cannot always receive a resume message. The scheduler leaves the draft alone and offers the slot to other ready work. A regression test covers this case.
+- 2026-12-30. A project change note could wake a session during a dependency wait. Keep the note for the next read. Wait until the Stop hook returns before resuming the session. The scheduler author added tests for both cases.
 
 ## Pending snapshot
 
 - [x] File #658 and link #663, #666 and #667.
 - [x] Implement #663, exercise declaration and replay, run verification and review locally.
-- [ ] Open the PR for #663. Follow Sessionhub for checks and comments.
-- [ ] Repeat for #666, then #667. Verify the complete flow with scripted agents.
+- [x] Open and merge #674 for #663.
+- [x] Implement and review #666. Verify starts and resumes with scripted agents.
+- [ ] Open the PR for #666 and wait for Copilot and CI before merging it.
+- [ ] Repeat for #667. Verify the complete flow.
 
 ## Resume checklist
 

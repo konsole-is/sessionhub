@@ -67,6 +67,7 @@ import { HostRegistry } from './hosts/registry.ts';
 import { loadIdentity } from './projects/identity.ts';
 import { ChangeNotes } from './projects/change-notes.ts';
 import { ProjectService } from './projects/project-service.ts';
+import { Autopilot } from './projects/autopilot.ts';
 import { ReviewService } from './review/review-service.ts';
 import type { AutomaticReviewDeps } from './review-sessions/automatic-review.ts';
 import { isReviewSession } from './review-sessions/is-review-session.ts';
@@ -183,6 +184,7 @@ export class Daemon {
   readonly reviewReminder: ReviewReminder;
   readonly projects: ProjectService;
   private readonly changeNotes: ChangeNotes;
+  private readonly autopilot: Autopilot;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   private readonly hostedMcp = new HostedMcp(
@@ -294,6 +296,7 @@ export class Daemon {
       },
     });
     this.changeNotes = new ChangeNotes({
+      waitsForDependencies: (id) => !!this.turns.turnEnd(id)?.dependencyStepId,
       store: this.store,
       projects: this.projects,
       sessions: this.sessions,
@@ -437,6 +440,15 @@ export class Daemon {
       notifier: this.notifier,
       ...(options.readMainCheckout ? { readMainCheckout: options.readMainCheckout } : {}),
     });
+    this.autopilot = new Autopilot({
+      sessions: this.sessions,
+      projects: this.projects,
+      store: this.store,
+      notifier: this.notifier,
+      turns: this.turns,
+      config,
+      pendingStop: (id) => this.pendingStops.has(id),
+    });
     this.claude = new ClaudeAdapter({
       turns: this.turns,
       store: this.store,
@@ -570,6 +582,7 @@ export class Daemon {
     this.answerTimer = setInterval(() => this.claude.checkAnsweredPermissions(), ANSWER_CHECK_MS);
     this.answerTimer.unref();
     this.projects.start();
+    this.autopilot.start();
     this.changeNotes.start();
     if (this.pollHosts) {
       this.reviews.start();
@@ -662,6 +675,7 @@ export class Daemon {
         this.ciSender.stop();
         this.reviews.stop();
         const polling = Promise.all([
+          this.autopilot.stop(),
           this.reviewPoller.stop(),
           this.reviewApprover.stop(),
           this.reviewReminder.stop(),
@@ -1035,6 +1049,7 @@ export class Daemon {
       if (!this.pendingStops.has(session.id)) {
         this.ciSender.release(session.id);
         this.changeNotes.release(session.id);
+        this.autopilot.wake();
       }
     }
   }
@@ -1387,6 +1402,7 @@ export class Daemon {
       'projects.file': (params) => this.projects.readFile(params),
       'projects.list': () => this.projects.list(),
       'projects.get': ({ projectId }) => this.projects.get(projectId),
+      'projects.setAutopilot': (params) => this.projects.setAutopilot(params),
       'projects.waiting': ({ projectIds }) => this.projects.waiting(projectIds),
       'projects.create': (params) => this.projects.create(params),
       'projects.changePlan': (params) => this.projects.changePlan(params),

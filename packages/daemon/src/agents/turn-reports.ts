@@ -78,6 +78,8 @@ export interface TurnEnd {
   waitingFor: 'answer' | 'nothing' | 'external' | 'done';
   question: string | null;
   waitingOn: string | null;
+  /** The held step whose prerequisites alone delay this turn. */
+  dependencyStepId?: string;
   /** The short answers that the owner can pick with a button, or null for none. */
   options: string[] | null;
 }
@@ -202,6 +204,7 @@ export class TurnReports {
         waiting_for?: unknown;
         question?: unknown;
         waiting_on?: unknown;
+        dependency_step_id?: unknown;
         options?: unknown;
       };
       const waitingFor =
@@ -214,6 +217,9 @@ export class TurnReports {
         waitingFor,
         question: typeof said.question === 'string' ? said.question.trim() : null,
         waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
+        ...(waitingFor === 'external' && typeof said.dependency_step_id === 'string'
+          ? { dependencyStepId: said.dependency_step_id.trim() }
+          : {}),
         options:
           Array.isArray(said.options) && said.options.length > 0
             ? said.options.map((option) => String(option).trim())

@@ -275,6 +275,7 @@ export const configSchema = z.preprocess(
         ),
       ),
     defaultAgent: z.string().default('claude'),
+    autopilotPrompt: z.string().default(''),
     /**
      * The instructions that each agent session gets in its system prompt when sessionhub starts
      * or reopens it, for agents that can take them.

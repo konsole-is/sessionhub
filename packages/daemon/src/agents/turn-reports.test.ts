@@ -39,6 +39,22 @@ function endSaid(turns: TurnReports): Promise<string | null> {
 }
 
 describe('TurnReports', () => {
+  it('remembers a dependency wait only until the next report or turn', async () => {
+    const turns = new TurnReports({
+      roots: async () => [],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+    });
+    const wait = { waiting_for: 'external', waiting_on: 'Parser', dependency_step_id: 'docs' };
+    turns.noteCall('s1', 'end_turn', wait);
+    expect(turns.turnEnd('s1')?.dependencyStepId).toBe('docs');
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'external', waiting_on: 'CI' });
+    expect(turns.turnEnd('s1')?.dependencyStepId).toBeUndefined();
+    turns.noteCall('s1', 'end_turn', wait);
+    await turns.start('s1', Date.now());
+    expect(turns.turnEnd('s1')).toBeNull();
+  });
+
   it('asks for end_turn when the turn did not call it', async () => {
     const { dir } = repo();
     const turns = setup(dir);

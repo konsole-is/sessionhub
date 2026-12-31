@@ -21,6 +21,7 @@ export interface ChangeNotesOptions {
   projects: ProjectService;
   sessions: SessionService;
   notifier: Notifier;
+  waitsForDependencies?: (sessionId: string) => boolean;
 }
 
 /**
@@ -157,7 +158,7 @@ export class ChangeNotes {
               : undefined,
           ready: () => !this.stopped && this.mayType(sessionId) && take(),
           canSubmit: () => {
-            if (!delivery || !current()) return false;
+            if (!delivery || !current() || !this.mayType(sessionId)) return false;
             this.unsubmitted.delete(delivery.retry);
             return true;
           },
@@ -181,6 +182,12 @@ export class ChangeNotes {
       !!session &&
       !session.outside &&
       !this.held.has(sessionId) &&
+      !this.options.waitsForDependencies?.(sessionId) &&
+      !(
+        session.state === 'waiting' &&
+        session.projectId &&
+        this.options.store.projectAutopilot(session.projectId).enabled
+      ) &&
       noteDelivery(session, this.options.sessions.queueOpen(sessionId)) === 'send'
     );
   }

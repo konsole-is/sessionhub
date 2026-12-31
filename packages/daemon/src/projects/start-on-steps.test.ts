@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,8 @@ import type { CreateSessionParams, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
 import { fakeAgentCommand } from '../../test/helpers.ts';
-import { waitFor } from '../../test/review-daemon.ts';
+import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
+import { gitTestEnv } from '../worktrees/test-repo.ts';
 
 describe('a session that starts on steps of a project', () => {
   let home: string;
@@ -72,6 +74,203 @@ describe('a session that starts on steps of a project', () => {
       projectId,
       changes: [{ kind: 'wait', stepId: docs, on: parser, reason: 'Names the formats' }],
     });
+
+  describe('automatic starts', () => {
+    const set = (enabled: boolean, prompt: string | null = null, limit = 2) =>
+      daemon.projects.setAutopilot({ projectId, enabled, prompt, limit });
+    const register = (path: string) =>
+      daemon.projects.request(
+        projectId,
+        { kind: 'addRepository', path, name: 'widgets' },
+        { sessionId: null, confirmed: [] },
+      );
+    const declare = (...ids: string[]) =>
+      daemon.projects.changePlan({
+        projectId,
+        changes: ids.map((stepId) => ({ kind: 'declare', stepId, waitsFor: [], repository: null })),
+      });
+    const initialize = () => {
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: folder, env: gitTestEnv });
+      git('init', '-q', '-b', 'main');
+      git('commit', '-q', '--allow-empty', '-m', 'Initial commit');
+    };
+    const promptFor = async (title: string) => {
+      await waitFor(() => !!holders()[title] && !!daemon.sessions.agentTerminal(holders()[title]!));
+      const terminal = daemon.sessions.agentTerminal(holders()[title]!)!;
+      return (await waitForAgentArgs(() => daemon.host.buffer(terminal.id))).join(' ');
+    };
+    const failures = () => view().autopilot!.failures;
+
+    it('uses separate worktrees and the effective prompt at each start, including a blank override', async () => {
+      initialize();
+      register(folder);
+      const config = await client.request('config.get', {});
+      await client.request('config.set', { config: { ...config, autopilotPrompt: 'Run lint' } });
+      declare(parser);
+      set(true);
+      const parserPrompt = await promptFor('Parser');
+      expect(parserPrompt).toContain(parser);
+      expect(parserPrompt).toContain('Run lint');
+      expect(parserPrompt).not.toContain(docs);
+      const first = daemon.sessions.get(holders().Parser!);
+      expect(first.agent).toBe('fake');
+      expect(first.cwd).not.toBe(folder);
+      expect(first.createdWorktree?.path).toBe(first.cwd);
+      set(true, '');
+      declare(docs);
+      const docsPrompt = await promptFor('Docs');
+      expect(docsPrompt).toContain(docs);
+      expect(docsPrompt).not.toContain('Run lint');
+      expect(daemon.sessions.get(holders().Docs!).cwd).not.toBe(first.cwd);
+      expect(failures()).toEqual([]);
+    });
+
+    it('leaves room for manual reservations, even across repeated changes', async () => {
+      initialize();
+      register(folder);
+      declare(parser, docs);
+      const manual = daemon.projects.reserveSteps(projectId, [docs], false);
+      set(true, 'Follow the guide', 1);
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(view().starting).toEqual([docs]);
+      manual.cancel();
+      expect(await promptFor('Parser')).toContain('Follow the guide');
+      expect(holders().Docs).toBeNull();
+      expect(view().starting).toBeUndefined();
+    });
+
+    it('counts a manual session without steps from placement through startup', async () => {
+      initialize();
+      register(folder);
+      declare(parser);
+      const manual = daemon.sessions.create({ projectId, cwd: folder });
+      set(true, null, 1);
+      const session = await manual;
+      expect(view().starting).toBeUndefined();
+      expect(view().sessionIds).toEqual([session.id]);
+      daemon.store.updateSession(session.id, { state: 'waiting' });
+      daemon.notifier.changed('sessions');
+      await promptFor('Parser');
+      expect(view().sessionIds).toHaveLength(2);
+    });
+
+    it('starts independent groups in parallel without duplicating a manual or automatic start', async () => {
+      initialize();
+      register(folder);
+      declare(parser, docs);
+      const release = Promise.withResolvers<void>();
+      const opened = new Set<string>();
+      const delay = async (id: string) => {
+        opened.add(id);
+        await release.promise;
+      };
+      vi.spyOn(daemon.host, 'waitForOutput')
+        .mockImplementationOnce(delay)
+        .mockImplementationOnce(delay);
+      set(true);
+      try {
+        await waitFor(() => opened.size === 2);
+        await expect(start([parser])).rejects.toMatchObject({ code: 'step_taken' });
+        expect(view().sessionIds).toHaveLength(2);
+        expect(holders().Parser).not.toBe(holders().Docs);
+      } finally {
+        release.resolve();
+      }
+      await Promise.all(['Parser', 'Docs'].map(promptFor));
+      expect(view().sessionIds).toHaveLength(2);
+    });
+
+    it('prevents a paused launch even after the shell opens', async () => {
+      initialize();
+      register(folder);
+      declare(parser);
+      const opened = Promise.withResolvers<void>();
+      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+        set(false);
+        opened.resolve();
+      });
+      const writes = vi.spyOn(daemon.host, 'write');
+      set(true);
+      await opened.promise;
+      await waitFor(() => !holders().Parser && !view().starting);
+      expect(writes).not.toHaveBeenCalled();
+      expect(failures()).toEqual([]);
+    });
+
+    it('cancels a start when another step becomes a prerequisite before launch', async () => {
+      initialize();
+      register(folder);
+      declare(docs);
+      const writes = vi.spyOn(daemon.host, 'write');
+      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+        docsWaits();
+      });
+      set(true);
+      await waitFor(() => !!steps()[1]?.waits && !holders().Docs && !view().starting);
+      expect(writes).not.toHaveBeenCalled();
+      expect(failures()).toEqual([]);
+    });
+
+    it('keeps a failed launch visible until the owner retries it', async () => {
+      register(folder);
+      declare(parser);
+      set(true);
+      await waitFor(() => failures().length === 1);
+      expect(failures()[0]).toMatchObject({
+        stepIds: [parser],
+        message: expect.stringContaining(folder),
+      });
+      expect(view().starting).toBeUndefined();
+      expect(holders().Parser).toBeNull();
+      expect(view().sessionIds).toEqual([]);
+      initialize();
+      daemon.projects.rebuild(projectId);
+      declare(docs);
+      await promptFor('Docs');
+      expect(holders().Parser).toBeNull();
+      expect(failures()).toHaveLength(1);
+      set(true);
+      await promptFor('Parser');
+      expect(failures()).toEqual([]);
+    });
+
+    it('refuses a stale path that now points inside a different checkout', async () => {
+      initialize();
+      const nested = join(folder, 'nested');
+      mkdirSync(nested);
+      register(nested);
+      declare(parser);
+      set(true);
+      await waitFor(() => failures().length === 1);
+      expect(holders().Parser).toBeNull();
+      expect(view().sessionIds).toEqual([]);
+    });
+
+    it('frees every step in a group after the terminal fails', async () => {
+      initialize();
+      register(folder);
+      declare(parser, docs);
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'recommend', stepIds: [docs, parser], reason: 'One feature' }],
+      });
+      vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(() => {
+        throw new Error('No terminal');
+      });
+      set(true);
+      await waitFor(() => failures().length === 1);
+      expect(failures()[0]).toMatchObject({
+        stepIds: [parser, docs],
+        message: expect.stringContaining('No terminal'),
+      });
+      expect(holders()).toEqual({ Parser: null, Docs: null });
+      set(true);
+      await promptFor('Docs');
+      expect(holders().Docs).toBe(holders().Parser);
+    });
+  });
 
   it('gives the steps to the session, with a title and a prompt that names them', async () => {
     const session = await start([parser]);

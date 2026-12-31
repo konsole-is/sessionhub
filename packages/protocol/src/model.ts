@@ -295,8 +295,20 @@ export interface PendingPlanChange {
   at: number;
 }
 
+export interface ProjectAutopilot {
+  enabled: boolean;
+  /** Maximum number of starting or working sessions, including manual starts. */
+  limit: number;
+  /** Null inherits Settings. An empty string adds no instructions. */
+  prompt: string | null;
+  /** These steps wait for the owner to retry. Other steps can still start. */
+  failures: { stepIds: string[]; message: string }[];
+}
+
 export interface ProjectView {
   design?: ProjectDesign;
+  /** An older daemon leaves this out. */
+  autopilot?: ProjectAutopilot;
   project: Project;
   /** In plan order. */
   steps: ProjectStep[];

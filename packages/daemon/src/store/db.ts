@@ -471,6 +471,7 @@ const migrations: string[] = [
   `ALTER TABLE sessions ADD COLUMN title_settled INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE project_steps ADD COLUMN dependencies_declared INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE project_steps ADD COLUMN repository TEXT;`,
+  `ALTER TABLE projects ADD COLUMN autopilot TEXT;`,
 ];
 
 export type Database = DatabaseSync;

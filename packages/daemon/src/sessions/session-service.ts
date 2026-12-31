@@ -581,6 +581,8 @@ export interface InternalCreateOptions {
   beforeLaunch?: (session: SessionRecord) => Promise<void>;
   /** The project steps that the session takes when it joins `projectId`. */
   steps?: StepReservation;
+  /** Check again just before placement and launch. Only the daemon can authorize an automatic start. */
+  autopilot?: { prompt: string; current: (sessionId?: string) => boolean };
 }
 
 export interface SendOptions {
@@ -993,7 +995,8 @@ export class SessionService {
     const steps = this.projects.reserveSteps(
       params.projectId,
       stepIds,
-      params.ignoreWaits === true,
+      !internal.autopilot && params.ignoreWaits === true,
+      internal.autopilot?.prompt,
     );
     try {
       return await this.createNow(
@@ -1084,6 +1087,10 @@ export class SessionService {
     }
     const id = randomUUID();
     const releasePlace = this.reserveStart(key);
+    const releaseProject =
+      params.projectId && !internal.steps
+        ? this.projects?.reserveStart(params.projectId)
+        : undefined;
     let insertStarted = false;
     const placing = (async () => {
       const originalFolder = siblingOf ? captureFolder(folder) : undefined;
@@ -1091,6 +1098,14 @@ export class SessionService {
       if (agent === 'gemini' && agentConfig.command === DEFAULT_AGENTS.gemini!.command)
         await this.geminiServer.ensure(this.env, { restart: params.restartServer });
       const repo = await this.repositoryOf(folder);
+      if (
+        internal.autopilot &&
+        (folder !== params.cwd || !repo || repo.worktree || realPath(repo.main) !== params.cwd)
+      )
+        throw new RpcError(
+          `The project repository at ${params.cwd} is no longer a main checkout.`,
+          'worktree_failed',
+        );
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // A sibling reserves the checkout at insertion and transfers the marker at launch.
       return this.inAdmission(linked, async () => {
@@ -1098,6 +1113,8 @@ export class SessionService {
         if (parentId) this.requireUnarchivedParent(parentId);
         // A queued start's Git lookup can hold the folder open during the sibling's Windows launch.
         this.rejectReservedWorktree(folder);
+        if (internal.autopilot && !internal.autopilot.current())
+          throw new RpcError('Autopilot cancelled this start.', 'cancelled');
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: StartingSibling['claim'];
         let identity: ReturnType<typeof siblingIdentity> = null;
@@ -1146,6 +1163,8 @@ export class SessionService {
                 : !existsSync(placed.cwd)
                   ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
                   : (internal.steps?.problem() ?? null);
+          if (internal.autopilot && !internal.autopilot.current())
+            throw new RpcError('Autopilot cancelled this start.', 'cancelled');
           if (refusal) throw refusal;
           if (siblingOf) this.requireLiveCaller(siblingOf);
           this.rejectReservedWorktree(realPathOrSame(placed.cwd), id);
@@ -1219,6 +1238,7 @@ export class SessionService {
           });
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         internal.steps?.take(id);
+        releaseProject?.();
         releasePlace();
         const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
         if (!siblingOf) claim?.();
@@ -1264,6 +1284,7 @@ export class SessionService {
       const projectId = params.projectId ?? null;
       const mayStart = () => {
         if (!this.mayLaunch(record.id)) return false;
+        if (internal.autopilot && !internal.autopilot.current(record.id)) return false;
         if (!sibling) return unchanged();
         return (
           sibling.unchanged() &&
@@ -1272,6 +1293,14 @@ export class SessionService {
         );
       };
       const cancelled = async () => {
+        if (
+          internal.autopilot &&
+          this.mayLaunch(record.id) &&
+          !internal.autopilot.current(record.id)
+        ) {
+          await this.archiveNow(record.id, 'failedStart');
+          throw new RpcError('Autopilot cancelled this start.', 'cancelled');
+        }
         if (siblingOf && this.mayLaunch(record.id)) await this.archive(record.id, 'archive');
         if (siblingOf)
           throw new RpcError('The launch of the independent session was cancelled.', 'invalid');
@@ -1317,7 +1346,7 @@ export class SessionService {
       ).catch(async (error: unknown) => {
         // The owner sees the failure where they started the session. The start of an agent has
         // no such place, so its ended session stays in the list.
-        if (titleBy === 'agent') throw error;
+        if (titleBy === 'agent' && !internal.autopilot) throw error;
         await this.archiveFailedLaunch(record.id);
         throw error instanceof RpcError
           ? error
@@ -1335,6 +1364,7 @@ export class SessionService {
       try {
         return await launch(await placing);
       } finally {
+        releaseProject?.();
         releasePlace();
         try {
           const sibling = this.startingSiblings.get(id);

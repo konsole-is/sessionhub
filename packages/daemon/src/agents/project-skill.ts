@@ -145,7 +145,7 @@ start button for the step.
   a call of their own when another change of the call stops for the owner.
 - A wait ends when the other step is done. Do not remove it for that.
 - When you write or change a plan, record the waits that you know. If you find a new one
-  while you work, record it then. If your own step has to wait, also tell the owner.
+  while you work, record it then.
 - Once you know all the prerequisites of a step, confirm them with
   \`{"kind": "declare", "step_id": "...", "waits_for": ["..."], "repository": null}\`.
   List every prerequisite ID once, even if the step is done. Use \`[]\` for none.
@@ -153,10 +153,16 @@ start button for the step.
 - For a project with several repositories, copy the exact repository path from
   \`read_project\` into \`repository\`. A null value clears the choice. Autopilot can use
   an unspecified destination only when the project has one repository.
+- If you wait only for the declared prerequisites of a step you hold, call \`end_turn\`
+  with \`waiting_for: "external"\`. Give the reason in \`waiting_on\` and your own step ID
+  in \`dependency_step_id\`. When the prerequisites are done, enabled autopilot can resume
+  this session. A new turn cancels that wait. Omit \`dependency_step_id\` for CI or a
+  question. If you need a decision, use \`waiting_for: "answer"\` and ask the owner.
 - If two or more free steps of a phase belong in one session, such as two that change the
   same files, record it with
-  \`{"kind": "recommend", "step_ids": ["...", "..."]}\` and the reason. The owner then starts
-  one session on them. \`{"kind": "unrecommend", "step_id": "..."}\` removes it.
+  \`{"kind": "recommend", "step_ids": ["...", "..."]}\` and the reason. Autopilot groups
+  ready steps in the same repository. The owner can also start a session manually.
+  \`{"kind": "unrecommend", "step_id": "..."}\` removes the recommendation.
 
 The answer of a call that adds steps names their ids, for the waits that you record next.
 
