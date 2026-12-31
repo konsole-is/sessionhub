@@ -108,6 +108,8 @@ describe('a session that starts on steps of a project', () => {
       ['automatic', 'claude', 'Stop'],
       ['automatic', 'claude', 'waiting'],
       ['manual steps', 'codex', 'Stop'],
+      ['profile prompt', 'codex', 'Stop'],
+      ['no prompt', 'codex', 'SessionStart'],
       ['manual prompt', 'claude', 'Interrupt'],
       ['manual prompt', 'claude', 'idle_prompt'],
       ['manual prompt', 'claude', 'reopen'],
@@ -119,7 +121,8 @@ describe('a session that starts on steps of a project', () => {
         register(folder);
         if (agent === 'codex') {
           const config = await client.request('config.get', {});
-          const command = fakeCodex(home) + ' ' + fakeAgent;
+          const prompt = kind === 'profile prompt' ? ' -- "Check the parser."' : '';
+          const command = fakeCodex(home) + ' ' + fakeAgent + prompt;
           await client.request('config.set', {
             config: { ...config, agents: { fake: { command, resume: null } } },
           });
@@ -158,6 +161,7 @@ describe('a session that starts on steps of a project', () => {
         declare(docs);
         await hook('SessionStart');
         expect(daemon.sessions.get(id).state).toBe('idle');
+        await afterScheduling();
         await afterScheduling();
         if (end !== 'SessionStart') {
           expect(starts).not.toHaveBeenCalled();
@@ -343,6 +347,39 @@ describe('a session that starts on steps of a project', () => {
       set(true);
       expect(await promptFor('Docs')).toContain(parser);
       expect(failures()).toEqual([]);
+    });
+
+    it('tracks an automatic launch across foreground jobs until the last command exits', async () => {
+      initialize();
+      register(folder);
+      declare(parser);
+      const config = await client.request('config.get', {});
+      const command = `${fakeAgentCommand} --preflight && ${fakeAgentCommand}`;
+      await client.request('config.set', {
+        config: { ...config, agents: { fake: { command, resume: null } } },
+      });
+      set(true);
+      await promptFor('Parser');
+      const id = holders().Parser!;
+      const terminal = daemon.sessions.agentTerminal(id)!;
+      await daemon.sessions.expireStarts(Date.now());
+      daemon.host.write(terminal.id, 'quit\r');
+      await waitFor(() => daemon.host.buffer(terminal.id).split('fake agent ready').length === 3);
+      await daemon.sessions.expireStarts(Date.now());
+      expect(holders().Parser).toBe(id);
+      expect(daemon.host.runsJob(terminal.id)).toBe(true);
+      daemon.host.write(terminal.id, 'quit\r');
+      await vi.waitFor(async () => {
+        await daemon.host.refreshForeground();
+        if (daemon.host.isAlive(terminal.id)) expect(daemon.host.runsJob(terminal.id)).toBe(false);
+      }, 5000);
+      await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+      await daemon.sessions.settleStops();
+      expect(holders().Parser).toBeNull();
+      expect(failures()).toMatchObject([{ stepIds: [parser] }]);
+      await client.request('config.set', { config });
+      set(true);
+      expect(await promptFor('Parser')).toContain(parser);
     });
 
     it('does not archive a quiet automatic agent that replaced its shell', async () => {

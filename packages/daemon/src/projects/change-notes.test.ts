@@ -24,6 +24,7 @@ describe('change notes', () => {
   let typed: Array<[string, string]>;
   let tracking: Set<string>;
   let dependencies: Set<string>;
+  let starting: Set<string>;
   /** The sessions whose owner writes a draft. */
   let drafting: Set<string>;
   /** Whether a note reaches the agent. */
@@ -48,11 +49,13 @@ describe('change notes', () => {
     typed = [];
     tracking = new Set(['a', 'b']);
     dependencies = new Set();
+    starting = new Set();
     drafting = new Set();
     queues = new Set();
     reached = true;
     const sessions = {
       tracksTurns: (id: string) => tracking.has(id),
+      hasPendingPrompt: (id: string) => starting.has(id),
       agentRunning: () => true,
       refreshAgents: async () => {},
       takesMessage: (id: string) => !drafting.has(id),
@@ -102,6 +105,19 @@ describe('change notes', () => {
   afterEach(() => {
     notes.stop();
     vi.useRealTimers();
+  });
+
+  it('defers a project note while the first prompt waits for its turn', async () => {
+    store.updateSession('b', { state: 'idle', hooksSeen: false });
+    queues.add('b');
+    starting.add('b');
+    changeByA();
+    await notes.run();
+    expect(typed).toEqual([]);
+    expect(projects.peekNote('b')).toBe(PROJECT_CHANGED_NOTE);
+    starting.delete('b');
+    await notes.run();
+    expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
   });
 
   it('keeps a change note for the next read while the session waits for dependencies', async () => {
@@ -224,6 +240,7 @@ describe('change notes', () => {
         refreshAgents: async () => {},
         agentRunning: () => true,
         queueOpen: () => true,
+        hasPendingPrompt: () => false,
         takesMessage: () => true,
         deliverToAgent: queue.enqueue.bind(queue),
       } as unknown as SessionService;

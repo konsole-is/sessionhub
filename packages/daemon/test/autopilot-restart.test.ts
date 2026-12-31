@@ -275,6 +275,180 @@ describe('dependency waits across a daemon restart', () => {
   );
 });
 
+describe('restart before a project session begins its first turn', () => {
+  useDaemon();
+
+  const start = async () => {
+    await setConfig({
+      agents: { fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` } },
+      remindToReport: false,
+    });
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    const view = () => daemon.projects.get(projectId);
+    daemon.projects.request(
+      projectId,
+      { kind: 'addRepository', path: repo, name: 'repo' },
+      { sessionId: null, confirmed: [] },
+    );
+    daemon.projects.changePlan({
+      projectId,
+      changes: ['Docs', 'Parser'].map((title) => ({
+        kind: 'add',
+        title,
+        sessionId: null,
+        after: null,
+      })),
+    });
+    const [parser, docs] = view().steps.map((step) => step.id);
+    daemon.projects.changePlan({
+      projectId,
+      changes: [parser!, docs!].map((stepId) => ({
+        kind: 'declare',
+        stepId,
+        waitsFor: [],
+        repository: null,
+      })),
+    });
+    const enable = (prompt: string) =>
+      daemon.projects.setAutopilot({ projectId, enabled: true, prompt, limit: 1 });
+    enable('Original owner instructions');
+    await waitFor(() => !!view().steps[0]?.sessionId);
+    const id = view().steps[0]!.sessionId!;
+    const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
+    await waitFor(() => !!daemon.sessions.agentTerminal(id));
+    const [assignment] = await waitForAgentArgs(output);
+    expect(assignment).toContain(parser);
+    expect(assignment).toContain('Original owner instructions');
+    const hook = (event: string, conversation = 'original') =>
+      client.request(
+        'hooks.event',
+        hookEvent(
+          event,
+          { session_id: conversation, source: 'resume' },
+          { sessionEnv: id, ...agentChain(id) },
+        ),
+      );
+    await hook('SessionStart');
+    expect(daemon.sessions.get(id).state).toBe('idle');
+    enable('Updated owner instructions');
+    const restart = async () => {
+      await restartDaemon(() => {
+        const closed = hookEvent('SessionEnd', { session_id: 'original' }, { sessionEnv: id });
+        writeFileSync(paths.spool, JSON.stringify(closed) + '\n');
+      });
+      await waitFor(() => !daemon.sessions.get(id).needsReopen);
+      expect(await waitForAgentArgs(output)).toEqual(['--resume', 'original']);
+      await daemon.sessions.refreshAgents();
+      const send = vi.fn(async (_text: string) => true);
+      daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+      const continuations = vi.spyOn(daemon.sessions, 'continueAfterRestart');
+      const settle = async () => {
+        await Promise.all(continuations.mock.results.map(({ value }) => value));
+        await setImmediate();
+        await setImmediate();
+      };
+      return { send, settle };
+    };
+    return { id, view, hook, assignment: assignment!, restart };
+  };
+
+  it.each(['accepted', 'uncertain'])(
+    'holds the slot across restarts after one %s assignment',
+    async (result) => {
+      const { id, view, hook, assignment, restart } = await start();
+      const first = await restart();
+      await first.settle();
+      expect(first.send).not.toHaveBeenCalled();
+      expect(view().sessionIds).toEqual([id]);
+      expect(view().starting).toBeUndefined();
+      const second = await restart();
+      if (result === 'uncertain') second.send.mockRejectedValueOnce(new Error('Lost inbox reply'));
+      await hook('SessionStart');
+      await hook('SessionStart');
+      await second.settle();
+      expect(second.send).toHaveBeenCalledOnce();
+      const [message] = second.send.mock.calls[0]!;
+      expect(message).toContain(assignment);
+      expect(message).not.toContain('Updated owner instructions');
+      expect(view().sessionIds).toEqual([id]);
+      const third = await restart();
+      await hook('SessionStart');
+      await third.settle();
+      expect(third.send).not.toHaveBeenCalled();
+      const terminal = daemon.sessions.agentTerminal(id)!;
+      daemon.sessions.ownerTypes(terminal.id, 'owner input\r');
+      await waitForAgentOutput(() => daemon.host.buffer(terminal.id), 'got: owner input');
+      await third.settle();
+      expect(view().sessionIds).toEqual([id]);
+      expect(view().starting).toBeUndefined();
+      await hook('Interrupt');
+      await waitFor(() => !!view().steps[1]?.sessionId);
+    },
+  );
+
+  it('lets the reporting hook exit before choosing the terminal recipient', async () => {
+    const { id, hook, restart } = await start();
+    const { settle } = await restart();
+    daemon.sessions.setInbox(id, null);
+    vi.spyOn(daemon.sessions, 'refreshAgents').mockResolvedValue();
+    const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      await hook('SessionStart');
+      await setImmediate();
+      expect(delivery).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await settle();
+    expect(delivery).toHaveBeenCalledOnce();
+    const terminal = daemon.sessions.agentTerminal(id)!;
+    await waitForAgentOutput(() => daemon.host.buffer(terminal.id), 'got: [sessionhub restart]');
+  });
+
+  it('withdraws the assignment when the first user prompt arrives while the inbox opens', async () => {
+    const { id, hook, restart, view } = await start();
+    const { send, settle } = await restart();
+    const opening = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    daemon.sessions.setInbox(id, {
+      open: async () => {
+        opening.resolve();
+        await release.promise;
+        return { send, close: () => {} };
+      },
+    });
+    try {
+      await hook('SessionStart');
+      await opening.promise;
+      await hook('UserPromptSubmit');
+    } finally {
+      release.resolve();
+    }
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(view().sessionIds).toEqual([id]);
+    await hook('Stop');
+    await waitFor(() => !!view().steps[1]?.sessionId);
+  });
+
+  it.each(['new turn', 'other conversation', 'interrupted'])(
+    'drops an obsolete assignment after %s',
+    async (change) => {
+      const { hook, restart, view } = await start();
+      const { send, settle } = await restart();
+      if (change === 'new turn') await hook('UserPromptSubmit');
+      if (change === 'interrupted') await hook('Interrupt');
+      await hook('SessionStart', change === 'other conversation' ? 'other' : 'original');
+      await settle();
+      expect(send).not.toHaveBeenCalled();
+      if (change === 'new turn') await hook('Stop');
+      await waitFor(() => !!view().steps[1]?.sessionId);
+    },
+  );
+});
+
 describe('project capacity during interrupted turn recovery', () => {
   useDaemon();
 

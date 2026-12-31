@@ -181,6 +181,7 @@ export class ChangeNotes {
     return (
       !!session &&
       !session.outside &&
+      !(session.state === 'idle' && this.options.sessions.hasPendingPrompt(sessionId)) &&
       !this.held.has(sessionId) &&
       !this.options.waitsForDependencies?.(sessionId) &&
       !(

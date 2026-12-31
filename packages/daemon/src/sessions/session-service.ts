@@ -242,6 +242,7 @@ const PROCESSES_FRESH_MS = 2000;
 
 const geminiKey = (id: string) => 'gemini-conversation:' + id;
 const pendingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
+const initialPromptKey = (id: string) => `projectInitialPrompt:${id}`;
 /** The PATH that the hooks of the last Codex in the session gave. */
 const codexPathKey = (id: string) => `codexPath:${id}`;
 const siblingCheckoutKey = (id: string) => `pendingSiblingCheckout:${id}`;
@@ -674,9 +675,23 @@ const RESUME_CHECKS = 100;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
+interface ProjectPrompt {
+  projectId: string;
+  stepIds: string[];
+  instructions?: string;
+}
+
+interface SavedProjectPrompt extends ProjectPrompt {
+  conversation: string;
+  submitted?: true;
+}
+
+type Interrupted = string | SavedProjectPrompt;
+
 interface Continuation {
   conversation: string;
   queued: boolean;
+  initial?: SavedProjectPrompt;
   geminiReady?: () => boolean;
 }
 
@@ -713,6 +728,7 @@ export class SessionService {
   private readonly launches = new Map<
     string,
     AgentLaunch & {
+      projectPrompt?: ProjectPrompt;
       group?: number | null;
       stateFile?: string | undefined;
       job?: ForegroundJob;
@@ -957,6 +973,8 @@ export class SessionService {
     if (runs === null) return false;
     if (!runs) return !this.shellReplaced(start) && (due || start.ran);
     start.ran = true;
+    // An automatic profile can run several commands before its first hook.
+    if (start.onFailure) return false;
     const group = this.host.foregroundGroup(start.terminalId);
     start.group ??= group;
     return group !== null && group !== start.group;
@@ -1371,6 +1389,16 @@ export class SessionService {
       });
       this.notifier.changed('sessions');
       if (!launched) return cancelled();
+      if (projectId) {
+        const terminal = this.agentTerminal(record.id);
+        const launch = terminal && this.launches.get(terminal.id);
+        if (launch?.initialPromptPending)
+          launch.projectPrompt = {
+            projectId,
+            stepIds: params.stepIds ?? [],
+            ...(internal.steps && { instructions: internal.steps.prompt }),
+          };
+      }
       return publicSession(this.get(record.id));
     };
     // The start stays tracked until its agent launched, so that a stop waits for it.
@@ -1574,6 +1602,7 @@ export class SessionService {
     needsReopen = false,
   ): void {
     const session = this.get(sessionId);
+    this.clearInitialPrompt(sessionId);
     if (session.state !== 'ended' && session.state !== 'archived') {
       this.store.updateSession(sessionId, {
         state: 'ended',
@@ -2434,13 +2463,17 @@ export class SessionService {
    * for a missing folder or a worktree reserved by a launch, or if restarting would
    * exceed the independent session limit or need a model the agent can no longer pass.
    */
-  reopen(sessionId: string, interrupted?: string, restartServer?: ServerRestart): Promise<Session> {
+  reopen(
+    sessionId: string,
+    interrupted?: Interrupted,
+    restartServer?: ServerRestart,
+  ): Promise<Session> {
     return this.whileOpening(() => this.reopenInTurn(sessionId, interrupted, restartServer));
   }
 
   private async reopenInTurn(
     sessionId: string,
-    interrupted?: string,
+    interrupted?: Interrupted,
     restartServer?: ServerRestart,
   ): Promise<Session> {
     if (this.archiving.has(sessionId))
@@ -2459,7 +2492,7 @@ export class SessionService {
 
   private async reopenNow(
     sessionId: string,
-    interrupted?: string,
+    interrupted?: Interrupted,
     restartServer?: ServerRestart,
   ): Promise<Session> {
     const session = this.get(sessionId);
@@ -2628,17 +2661,20 @@ export class SessionService {
       if (terminal.kind === 'shell' && !this.host.isAlive(terminal.id)) this.spawnShell(terminal);
     }
     this.store.updateSession(sessionId, { needsReopen: false });
+    const conversation = typeof interrupted === 'string' ? interrupted : interrupted?.conversation;
     if (
       session.needsReopen &&
-      interrupted &&
-      interrupted === agentSessionId &&
+      conversation &&
+      conversation === agentSessionId &&
       agentConfig?.resume
     ) {
       const terminal = this.agentTerminal(sessionId);
+      const initial = typeof interrupted === 'object' ? interrupted : undefined;
       if (terminal && terminal.id !== agentTerminal?.id)
         this.continuations.set(terminal.id, {
-          conversation: interrupted,
-          queued: false,
+          conversation,
+          ...(initial && { initial }),
+          queued: !!initial?.submitted,
           ...(this.gemini.has(terminal.id) && { geminiReady: this.gemini.restartCheck(session) }),
         });
     }
@@ -2678,7 +2714,7 @@ export class SessionService {
    * Reopens each session that the last stop of the daemon cut off. It does not reject: a
    * session that cannot reopen keeps needsReopen, and the error goes to stderr.
    */
-  async resumeAfterStart(interrupted = new Map<string, string>()): Promise<void> {
+  async resumeAfterStart(interrupted = new Map<string, Interrupted>()): Promise<void> {
     const waiting = this.store.listSessions().filter(this.canReopen);
     for (const session of waiting)
       if (interrupted.has(session.id) && this.agentConfig(session.agent)?.resume)
@@ -2947,9 +2983,32 @@ export class SessionService {
     );
   }
 
+  rememberInitialPrompt(session: SessionRecord, conversation: unknown): void {
+    const terminal = this.agentTerminal(session.id);
+    const launch = terminal && this.launches.get(terminal.id);
+    if (
+      !launch?.projectPrompt ||
+      session.state !== 'idle' ||
+      !conversation ||
+      conversation !== session.agentSessionId
+    )
+      return;
+    this.store.setValue(
+      initialPromptKey(session.id),
+      JSON.stringify({ ...launch.projectPrompt, conversation }),
+    );
+    delete launch.projectPrompt;
+  }
+
   clearInitialPrompt(sessionId: string): void {
-    const launch = this.launchOf(sessionId);
-    if (launch) launch.initialPromptPending = false;
+    const terminal = this.agentTerminal(sessionId);
+    const launch = terminal && this.launches.get(terminal.id);
+    if (launch) {
+      launch.initialPromptPending = false;
+      delete launch.projectPrompt;
+    }
+    if (this.store.value(initialPromptKey(sessionId)))
+      this.store.setValue(initialPromptKey(sessionId), null);
   }
 
   /** Undefined after a switch, a duplicate claim or a detach. */
@@ -3129,11 +3188,18 @@ export class SessionService {
   }
 
   private clearContinuation(terminalId: string): void {
-    if (this.continuations.delete(terminalId)) this.notifier.changed('sessions');
+    const pending = this.continuations.get(terminalId);
+    if (!pending) return;
+    this.continuations.delete(terminalId);
+    if (pending.initial && !this.stopping) {
+      const sessionId = this.store.getTerminal(terminalId)?.sessionId;
+      if (sessionId) this.store.setValue(initialPromptKey(sessionId), null);
+    }
+    this.notifier.changed('sessions');
   }
 
   private ownerSubmitted(terminalId: string, questionId?: string) {
-    this.clearContinuation(terminalId);
+    if (!this.continuations.get(terminalId)?.initial?.submitted) this.clearContinuation(terminalId);
     this.gemini.ownerSubmitted(terminalId, questionId);
   }
 
@@ -4338,11 +4404,26 @@ export class SessionService {
    * Marks unfinished hosted sessions for reopening and returns the interrupted conversations.
    * A completed session keeps its report until the owner starts another turn.
    */
-  recoverAfterStart(): Map<string, string> {
+  recoverAfterStart(): Map<string, Interrupted> {
     removeOldMcpLaunches(this.shellStateDir);
     this.recoverRegistrations();
-    const interrupted = new Map<string, string>();
+    const interrupted = new Map<string, Interrupted>();
     for (const session of this.store.listSessions()) {
+      const key = initialPromptKey(session.id);
+      const saved = this.store.value(key);
+      if (saved) {
+        const initial = JSON.parse(saved) as SavedProjectPrompt;
+        if (
+          !session.outside &&
+          !session.done &&
+          session.state === 'idle' &&
+          initial.conversation === session.agentSessionId &&
+          this.agentConfig(session.agent)?.resume &&
+          this.currentProjectPrompt(session, initial)
+        )
+          interrupted.set(session.id, initial);
+        else this.store.setValue(key, null);
+      }
       if (this.store.value(pendingLaunchKey(session.id)) === '1') {
         this.endPendingLaunch(session.id);
         continue;
@@ -4378,6 +4459,23 @@ export class SessionService {
     return interrupted;
   }
 
+  private currentProjectPrompt(session: SessionRecord, initial: ProjectPrompt): boolean {
+    if (
+      initial.projectId !== session.projectId ||
+      this.store.pendingQuestions(session.id).length ||
+      this.store
+        .pendingChanges(initial.projectId)
+        .some((change) => change.requestedBy === session.id)
+    )
+      return false;
+    const steps = this.store.projectSteps(initial.projectId);
+    return initial.stepIds.every((id) =>
+      steps.some(
+        (step) => step.id === id && step.sessionId === session.id && step.state !== 'done',
+      ),
+    );
+  }
+
   /** Queues one message when the client confirms that the interrupted conversation resumed. */
   async continueAfterRestart(session: SessionRecord, event?: HookEventParams): Promise<void> {
     if (!this.continuations.size || session.outside) return;
@@ -4387,6 +4485,7 @@ export class SessionService {
     if (!pending) return;
     if (
       event?.event === 'Notification' &&
+      (!pending.initial || event.payload.notification_type !== 'idle_prompt') &&
       (session.state === 'idle' || session.state === 'starting')
     )
       return;
@@ -4409,39 +4508,63 @@ export class SessionService {
     pending: Continuation,
   ): Promise<void> {
     pending.queued = true;
+    const { initial } = pending;
     const submitted = () => {
       const launch = this.launches.get(terminalId);
-      if (launch && this.continuations.get(terminalId) === pending)
+      if (!initial && launch && this.continuations.get(terminalId) === pending)
         launch.initialPromptPending = true;
     };
     const ready = () => {
+      if (this.stopping) return false;
       const current = this.store.getSession(sessionId);
       return (
-        !this.stopping &&
         this.continuations.get(terminalId) === pending &&
         pending.geminiReady?.() !== false &&
         current?.state === 'idle' &&
         current.agentSessionId === pending.conversation &&
+        (!initial ||
+          (!!this.store.value(initialPromptKey(sessionId)) &&
+            this.currentProjectPrompt(current, initial))) &&
         this.agentTerminal(sessionId)?.id === terminalId
       );
     };
     try {
+      // The hook can still be in the terminal's foreground job until it gets our reply.
+      if (initial && !pending.geminiReady && !this.inboxes.has(terminalId)) {
+        await pause(RESUME_CHECK_MS);
+        if (!ready()) return;
+      }
       if (!pending.geminiReady) await this.refreshAgents();
       if (ready())
         await this.deliverToAgent(
           sessionId,
-          '[sessionhub restart] Sessionhub restarted and interrupted your turn. Check what already finished, then continue where you left off. Ask the owner if you need approval.',
+          initial?.instructions
+            ? `[sessionhub restart] Sessionhub restarted before your first turn. Here is your original assignment.\n\n${initial.instructions}`
+            : '[sessionhub restart] Sessionhub restarted and interrupted your turn. Check what already finished, then continue where you left off. Ask the owner if you need approval.',
           {
             label: { from: 'sessionhub', purpose: 'resume interrupted work' },
             expireOnRestart: true,
             ready,
             canSubmit: ready,
+            ...(initial && {
+              beforeSubmit: () => {
+                const { projectId, stepIds, conversation } = initial;
+                pending.initial = { projectId, stepIds, conversation, submitted: true };
+                this.store.setValue(initialPromptKey(sessionId), JSON.stringify(pending.initial));
+              },
+              onInboxRejected: () => {
+                if (this.continuations.get(terminalId) === pending) {
+                  pending.initial = initial;
+                  this.store.setValue(initialPromptKey(sessionId), JSON.stringify(initial));
+                }
+              },
+            }),
             onSubmitted: submitted,
             onUnconfirmed: submitted,
           },
         );
     } finally {
-      this.clearContinuation(terminalId);
+      if (!pending.initial?.submitted) this.clearContinuation(terminalId);
     }
   }
 
@@ -5027,13 +5150,16 @@ export class SessionService {
     if (enterAfterCheck && sibling.worktrees.some(({ path }) => isHeldOpen(path))) return false;
     const shell = this.shellCommand(record.id, enterAfterCheck ? record.cwd : undefined);
     const launchedCommand = command;
+    const codex = this.isCodexSession(this.get(record.sessionId));
+    const initialPromptPending =
+      'SESSIONHUB_PROMPT' in extraEnv || (codex && codexHasPrompt(command, this.shellName()));
     if (gemini)
       command +=
         ' --settings ' + shellQuote(geminiSettings(this.geminiCallback, record.id, this.env));
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
-      initialPromptPending: 'SESSIONHUB_PROMPT' in extraEnv,
+      initialPromptPending,
       stateFile: shell.stateFile,
       shell: this.shellName(),
       hasMessageRule: this.messageCodes.has(record.sessionId),
@@ -5159,8 +5285,8 @@ export class SessionService {
       } else if (trust || this.store.value(pendingTrustKey(record.sessionId)))
         this.store.setValue(pendingTrustKey(record.sessionId), null);
       // Codex runs its first hook with the first prompt, so without one it has nothing to report.
-      const reports = this.isCodexSession(this.get(record.sessionId))
-        ? 'SESSIONHUB_PROMPT' in extraEnv || codexHasPrompt(launchedCommand, this.shellName())
+      const reports = codex
+        ? initialPromptPending
         : instructionsFor(launchedCommand, this.shellName())?.tracksTurns;
       if (reports || onFailure)
         this.unreported.set(record.sessionId, {
