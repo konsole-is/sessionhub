@@ -1521,10 +1521,59 @@ describe('CiSender', () => {
     vi.setSystemTime(Date.now() + 1000);
     onTestFinished(() => void vi.useRealTimers());
     store.addArtifact('B', { kind: 'pr', title: '#5', url: url(5) });
-    expect(reviews.toldToOthers('A')).toEqual(['acme/widgets #5']);
+    expect(reviews.toldToOthers('A')).toEqual([
+      { label: 'acme/widgets #5', sessionId: 'B', hears: true },
+    ]);
     expect(reviews.toldToOthers('B')).toEqual([]);
     await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED'), 6: ciRead(passing) });
     expect(reviews.toldToOthers('A')).toEqual([]);
+  });
+
+  it('tells the child session of a merge when its parent added the pull request later', async () => {
+    const { store, reviews, sender, settle, typed, activity } = await setup([5], {
+      ...wait,
+      parentId: 'B',
+    });
+    store.insertSession(sessionRecord({ id: 'B', ...wait }));
+    vi.setSystemTime(Date.now() + 1000);
+    onTestFinished(() => void vi.useRealTimers());
+    store.addArtifact('B', { kind: 'pr', title: '#5', url: url(5) });
+    expect(reviews.toldToOthers('A')).toEqual([]);
+    const told = { label: 'acme/widgets #5', sessionId: 'A', hears: true };
+    expect(reviews.toldToOthers('B')).toEqual([told]);
+    await settle({ 5: ciRead(passing) });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+    expect(typed()).toContain('Your parent session also has acme/widgets #5');
+    await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
+    expect(store.activityOf(['B']).map((entry) => entry.text)).not.toContain(
+      'Told the agent: #5 was merged',
+    );
+  });
+
+  it.each([
+    ['idle', false],
+    ['waiting', true],
+  ] as const)(
+    'with CI results off, says whether a merge reaches a child that is %s',
+    async (state, hears) => {
+      const { store, settings, reviews } = await setup([5], { state, parentId: 'B' });
+      store.insertSession(sessionRecord({ id: 'B' }));
+      store.addArtifact('B', { kind: 'pr', title: '#5', url: url(5) });
+      settings.reviews.ciResults = false;
+      expect(reviews.toldToOthers('B')).toMatchObject([{ sessionId: 'A', hears }]);
+    },
+  );
+
+  it('names no parent session that does not have the pull request', async () => {
+    const { store, sender, settle, typed } = await setup([5], { ...wait, parentId: 'B' });
+    store.insertSession(sessionRecord({ id: 'B', ...wait }));
+    await settle({ 5: ciRead(passing) });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+    expect(typed()).not.toContain('parent session');
   });
 
   it('tells only of the merge when the pull request merges after an approval', async () => {
