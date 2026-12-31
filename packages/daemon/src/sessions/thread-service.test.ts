@@ -5399,27 +5399,21 @@ describe('ThreadService.ask from the Git tab', () => {
       expect(ownerAnswered).toHaveBeenCalledTimes(1);
     });
 
-    it('comes for a private answer when the agent settles it', async () => {
-      const { threads, ownerAnswered, store } = asked();
-      const { messages } = await threads.ask({ ...entry, body: 'Go ahead.', fix: false });
-      const id = -messages.findLast((m) => m.privateReplyPending)!.id;
-      expect(ownerAnswered).not.toHaveBeenCalled();
-      await threads.agentReply('A', id, 'Added.', true);
-      expect(store.openHostQuestion(KEY, 'T1')).toBeNull();
-      expect(ownerAnswered.mock.calls).toEqual([['A', id]]);
-    });
-
-    it('comes once for the message that answers, while another message still waits', async () => {
+    it('comes when a private answer reaches the agent, once for each message', async () => {
       const { threads, ownerAnswered } = asked();
-      const ids: number[] = [];
-      for (const body of ['Go ahead.', 'Rename it too.']) {
+      const send = async (body: string) => {
         const { messages } = await threads.ask({ ...entry, body, fix: false });
-        ids.push(-messages.findLast((m) => m.privateReplyPending)!.id);
-      }
-      await threads.agentReply('A', ids[0]!, 'Added.', true);
-      expect(ownerAnswered.mock.calls).toEqual([['A', ids[0]]]);
-      await threads.agentReply('A', ids[1]!, 'Renamed.', true);
-      expect(ownerAnswered).toHaveBeenCalledTimes(1);
+        return -messages.findLast((m) => m.privateReplyPending)!.id;
+      };
+      const first = await send('What does it cost?');
+      expect(ownerAnswered.mock.calls).toEqual([['A', first]]);
+      await threads.agentReply('A', first, 'One more test.', false);
+      const second = await send('Go ahead.');
+      await threads.agentReply('A', second, 'Added.', true);
+      expect(ownerAnswered.mock.calls).toEqual([
+        ['A', first],
+        ['A', second],
+      ]);
     });
 
     it('does not come for a message from before the question', async () => {
@@ -5427,7 +5421,6 @@ describe('ThreadService.ask from the Git tab', () => {
       reopen('A');
       const { messages } = await threads.ask({ ...entry, body: 'Why this name?', fix: false });
       const id = -messages.findLast((m) => m.privateReplyPending)!.id;
-      await new Promise((resolve) => setTimeout(resolve, 5));
       threads.askOwner('A', copyOf['A']!, 'Add a test?');
       await threads.agentReply('A', id, 'It is short.', true);
       expect(ownerAnswered).not.toHaveBeenCalled();

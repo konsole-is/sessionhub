@@ -1523,6 +1523,9 @@ describe('AutoFix', () => {
         const { messages } = await threads.reply(threadId, 'Explain the cost.');
         id = -messages.findLast((m) => m.privateReplyPending)!.id;
         threads.askOwner('A', id, 'Proceed?');
+        // The first question was open when the owner wrote the private message.
+        expect(ownerAnswered.mock.calls).toEqual([['A', id]]);
+        ownerAnswered.mockClear();
       }
       expect(ownerAnswered).not.toHaveBeenCalled();
       await reply([own('C_1', 'Log only.')]);
