@@ -44,6 +44,8 @@ interface Transition {
   design: ProjectDesign;
   changes: AppliedPlanChange[];
   alerts: Record<string, FocusedChange>;
+  /** After a proposal: the other sessions whose open steps it can affect. */
+  concerned?: string[];
 }
 
 /** Refuses an edit that starts from old content. `what` names the content by its title. */
@@ -602,7 +604,7 @@ export function applyDesignCommand(
       }
       invalid(`Step ${stepId} has no changes. Omit it from the proposal.`);
     }
-    return save({
+    const decision: ProjectDecision = {
       id,
       kind: correction ? 'correction' : 'decision',
       status: 'pending',
@@ -617,7 +619,19 @@ export function applyDesignCommand(
       affected: Object.keys(alerts),
       history: previous ? [...previous.history, revisionOf(previous)] : [],
       comments: previous?.comments ?? [],
-    });
+    };
+    const concerned = Object.entries(alerts).flatMap(([sessionId, alert]) =>
+      sessionId !== actor.sessionId &&
+      view.steps.some(
+        (step) =>
+          step.sessionId === sessionId &&
+          step.state !== 'done' &&
+          (alert.endsGlobalScope || alert.summary || alert.stepIds.includes(step.id)),
+      )
+        ? [sessionId]
+        : [],
+    );
+    return save(decision, { design, changes: [], alerts: {}, concerned });
   }
 
   if (actor.sessionId !== null)

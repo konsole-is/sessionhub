@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { GeminiQueue } from '../agents/gemini-queue.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PROJECT_CHANGED_NOTE } from '@sessionhub/protocol';
+import { PROJECT_CHANGED_NOTE, proposalNote, type ReviewProposal } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
@@ -111,6 +111,127 @@ describe('change notes', () => {
   };
 
   const setState = (id: string, patch: Partial<SessionRecord>) => store.updateSession(id, patch);
+
+  describe('the note about a proposal', () => {
+    let proposal: ReviewProposal;
+    const minutes = (count: number) => Date.now() + count * 60_000;
+    const early = proposalNote('001', 'proposed');
+    const decide = (kind: 'accept' | 'reject', revision = 1) =>
+      projects.review(projectId, { kind, decisionId: '001', revision });
+    const revise = () =>
+      projects.review(
+        projectId,
+        {
+          kind: 'revise',
+          decisionId: '001',
+          revision: 1,
+          proposal: { ...proposal, reason: 'Fewer restarts' },
+        },
+        'a',
+      );
+
+    /** Session `a` proposes to change the section that the step of `b` depends on. */
+    beforeEach(() => {
+      projects.review(projectId, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'Export',
+        sections: [{ id: 'api', title: 'API', notes: '', body: 'Rolling', global: false }],
+        links: [
+          {
+            stepId: 'guide',
+            links: { sectionIds: ['api'], decisionIds: [], files: [] },
+            reason: 'Write the guide',
+          },
+        ],
+        steps: [{ id: 'guide', title: 'Guide', sessionId: 'b' }],
+        phases: [],
+      });
+      const { id: sectionId } = projects.get(projectId).design!.sections[0]!;
+      proposal = {
+        title: 'Secret title',
+        reason: 'Secret reason',
+        alternatives: '',
+        consequences: '',
+        sections: [
+          { sectionId, baseRevision: 1, title: 'API', notes: '', body: 'Manual', global: false },
+        ],
+        plan: [],
+        links: [],
+      };
+      expect(projects.takeNote('b', Date.now())).toContain('read_change');
+      projects.review(projectId, { kind: 'propose', proposal }, 'a');
+    });
+
+    it('goes once to the session with the affected step, with ids only', () => {
+      expect(projects.takeNote('a', minutes(1))).toBeNull();
+      expect(projects.takeNote('b', minutes(1))).toBe(early);
+      expect(early).not.toContain('Secret');
+      expect(projects.takeNote('b', minutes(2))).toBeNull();
+    });
+
+    it('waits for the minute between two notes', () => {
+      expect(projects.takeNote('b', Date.now() + 59_000)).toBeNull();
+      expect(projects.takeNote('b', minutes(1))).toBe(early);
+    });
+
+    it('is not typed into an idle session', async () => {
+      setState('b', { state: 'idle' });
+      vi.setSystemTime(minutes(1));
+      expect(projects.changedSessions()).toEqual([]);
+      await notes.run();
+      await flush();
+      expect(typed).toEqual([]);
+      expect(projects.takeNote('b', Date.now())).toBe(early);
+    });
+
+    it('goes once when a new revision comes before the delivery', () => {
+      revise();
+      expect(projects.takeNote('b', minutes(1))).toBe(early);
+      expect(projects.takeNote('b', minutes(2))).toBeNull();
+    });
+
+    it('goes again when a new revision follows the delivery', () => {
+      projects.takeNote('b', minutes(1));
+      revise();
+      expect(projects.takeNote('b', minutes(2))).toBe(early);
+    });
+
+    it.each([false, true])(
+      'gives way to the change note when the owner accepts, delivered before: %s',
+      (delivered) => {
+        if (delivered) projects.takeNote('b', minutes(1));
+        decide('accept');
+        expect(projects.takeNote('b', minutes(2))).toContain('Decision 001 affects your work');
+        expect(projects.takeNote('b', minutes(3))).toBeNull();
+      },
+    );
+
+    it('is followed by the rejection', () => {
+      projects.takeNote('b', minutes(1));
+      decide('reject');
+      expect(projects.takeNote('b', minutes(2))).toBe(proposalNote('001', 'rejected'));
+      expect(projects.takeNote('b', minutes(3))).toBeNull();
+    });
+
+    it('is dropped without a word when the owner rejects before the delivery', () => {
+      decide('reject');
+      expect(projects.takeNote('b', minutes(1))).toBeNull();
+    });
+
+    it('does not follow a session that left the project', () => {
+      projects.request(projectId, { kind: 'leaveSession', sessionId: 'b' }, app);
+      expect(projects.takeNote('b', minutes(1))).toBeNull();
+    });
+
+    it('does not stop the retry of a typed note', () => {
+      changeByA();
+      const delivery = projects.claimNote('b', minutes(1))!;
+      expect(projects.takeNote('b', minutes(2))).toBe(early);
+      delivery.retry();
+      expect(projects.peekNote('b')).toBe(delivery.text);
+    });
+  });
 
   describe('takeNote', () => {
     it('gives the note once to each other session of the project', () => {

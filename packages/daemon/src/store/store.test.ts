@@ -51,6 +51,7 @@ function toVersion3(db: Database): void {
 function dropProjectTables(db: Database): void {
   db.exec(`
     DROP TABLE project_designs; DROP TABLE project_updates; DROP TABLE project_discussions;
+    DROP TABLE IF EXISTS project_proposal_notes;
     DROP TABLE projects;
     DROP TABLE project_events;
     DROP TABLE project_steps;

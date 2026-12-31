@@ -171,9 +171,15 @@ When the owner accepts a decision, the daemon finds the sessions that hold affec
 
 > Decision 017 affects step 07. Call `read_change({change_id: "42"})` before continuing.
 
-`read_change` returns only that change for that session: the id of the decision, the exact edits that matter to the session, and the ids of later changes that supersede it. For the whole decision, the agent calls `read_decision`. A proposal or a rejection sends no note.
+`read_change` returns only that change for that session: the id of the decision, the exact edits that matter to the session, and the ids of later changes that supersede it. For the whole decision, the agent calls `read_decision`.
 
-The note goes out once, through the first channel that takes it: the hook after a tool call, the next sessionhub tool result, or the terminal after the turn ends. The daemon types no note into the terminal while a question or a permission prompt is open. A session gets at most one note per minute.
+A proposal sends an early note, so that a session does not build work that the proposal replaces. It goes to each session that holds an affected step that is not done, but not to the session that made the proposal:
+
+> Decision 017 is proposed and can affect your work. The owner did not decide yet. Keep to the current design, and avoid work that conflicts with the proposal. Read it with `read_decision({decision_id: "017"})`.
+
+A new revision sends the note again. If the owner accepts, the change note above replaces it. If the owner rejects, each session that got the early note gets one line that the current design stays. Both go out only after a tool call or with the next sessionhub tool result, so they never wake an idle session.
+
+The change note goes out once, through the first channel that takes it: the hook after a tool call, the next sessionhub tool result, or the terminal after the turn ends. The daemon types no note into the terminal while a question or a permission prompt is open. A session gets at most one note per minute.
 
 ## Shared files
 

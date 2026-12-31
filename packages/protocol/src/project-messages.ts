@@ -4,6 +4,13 @@ import type { PendingPlanChange, PlanChangeTouch } from './model.ts';
 export const PROJECT_CHANGED_NOTE =
   'The project changed since you last read it. Call read_project.';
 
+/** The note to an agent about a proposal that can affect its work. It holds no text of the proposal. */
+export function proposalNote(decisionId: string, state: 'proposed' | 'rejected'): string {
+  if (state === 'rejected')
+    return `The owner rejected decision ${decisionId}. The current design stays.`;
+  return `Decision ${decisionId} is proposed and can affect your work. The owner did not decide yet. Keep to the current design, and avoid work that conflicts with the proposal. Read it with read_decision({decision_id: "${decisionId}"}).`;
+}
+
 /** The short rule for the agent of a project session. */
 export const PROJECT_RULE =
   'This session is part of a project. Call read_project before you plan the work. ' +

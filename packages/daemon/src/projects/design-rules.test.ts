@@ -212,6 +212,61 @@ describe('review', () => {
     expect(alerts.guide?.sections.map((edit) => edit.after.title)).toEqual(['Controller']);
   });
 
+  describe('the sessions that a proposal concerns', () => {
+    const concerned = (
+      patch: Partial<ReviewProposal>,
+      change: (current: ProjectView) => void = () => {},
+    ) => {
+      const { design, proposal } = published();
+      const current = structuredClone(view);
+      change(current);
+      return applyDesignCommand(
+        current,
+        design,
+        { kind: 'propose', proposal: { ...proposal, ...patch } },
+        author,
+      ).concerned?.toSorted();
+    };
+
+    it('are those with an open step that it affects', () => {
+      expect(concerned({})).toEqual(['controller', 'guide']);
+    });
+
+    it('leave out a session whose affected step is done', () => {
+      expect(concerned({}, (current) => (current.steps[1]!.state = 'done'))).toEqual([
+        'controller',
+      ]);
+    });
+
+    it('leave out the session that makes the proposal', () => {
+      expect(concerned({}, (current) => (current.steps[1]!.sessionId = 'planning'))).toEqual([
+        'controller',
+      ]);
+    });
+
+    it('are all sessions with an open step for a project-wide decision', () => {
+      expect(concerned({ global: true })).toEqual(['controller', 'guide', 'upgrade']);
+    });
+
+    it('are all sessions with an open step when only the summary changes', () => {
+      const summary = {
+        sections: [],
+        links: [],
+        plan: [{ kind: 'summary' as const, text: 'Run each controller in every region.' }],
+      };
+      expect(concerned(summary)).toEqual(['controller', 'guide', 'upgrade']);
+      expect(concerned(summary, (current) => (current.steps[1]!.state = 'done'))).toEqual([
+        'controller',
+        'upgrade',
+      ]);
+    });
+
+    it('are given for a proposal only', () => {
+      const { design } = pending();
+      expect(applyDesignCommand(view, design, accept, owner).concerned).toBeUndefined();
+    });
+  });
+
   it('requires an amendment when the proposal keeps part of the old decision', () => {
     const { design, proposal } = pending();
     const initial = applyDesignCommand(view, design, accept, owner).design;
