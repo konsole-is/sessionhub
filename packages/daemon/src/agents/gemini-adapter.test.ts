@@ -3099,6 +3099,39 @@ it.each(['final Stop', 'idle report', 'working report', 'overlapping refresh', '
   },
 );
 
+it.each(['before partial Stop', 'after partial Stop', 'pending working report'])(
+  'rejects a delayed final Stop after a partial Stop and a working parent report (%s)',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    const before = Date.now();
+    await waitFor(() => Date.now() > before);
+    await stop('a', { fullyIdle: false });
+    const delayedAt = timing === 'before partial Stop' ? before : Date.now() + 1;
+    await waitFor(() => Date.now() > delayedAt);
+    const working = () => a.status('a', { agent_state: 'working', task_count: 0 });
+    const delayed = () => hook('a', 'Stop', { fullyIdle: true }, delayedAt);
+    if (timing === 'pending working report') await delayRefresh(working, delayed);
+    else {
+      await working();
+      await delayed();
+    }
+    expect(a.session()).toMatchObject({ state: 'working', done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    expect(daemon.store.geminiStops(a.id)).not.toContain(delayedAt);
+    if (timing === 'after partial Stop') {
+      await a.status('a');
+      expect(a.session()).toMatchObject({ state: 'idle', done: null });
+      expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    }
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it.each(['accepted', 'pending', 'overlapping Stop'])(
   'keeps repeated approvals after a non-idle Stop when an older final Stop arrives (%s)',
   async (timing) => {

@@ -285,22 +285,24 @@ export class GeminiAdapter {
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (launch.status?.conversationId !== conversationId) delete launch.status;
     const listedWork = hasGeminiBackgroundWork(status);
+    const parentActive =
+      agentState === 'working' ||
+      agentState === 'tool_use' ||
+      agentState === 'reviewing' ||
+      toolConfirmationPending;
     const owner =
-      listedWork || toolConfirmationPending
-        ? this.store.findSessionByAgentId('gemini', conversationId)
-        : null;
+      listedWork || parentActive ? this.store.findSessionByAgentId('gemini', conversationId) : null;
     const ownerLaunch = owner && (owner.id === id ? launch : this.running(owner.id));
     const workInProgress = (client: Launch) =>
       client.nonIdleStopAt !== undefined || client.backgroundAt !== undefined;
-    const reportsBackground = (client: Launch) =>
-      listedWork || (toolConfirmationPending && workInProgress(client));
+    const confirmsWork = (client: Launch) => listedWork || (parentActive && workInProgress(client));
     const reportedAt = Date.now();
     const claim = {
       conversationId,
       pending: true,
       parentIdle: agentState === 'idle',
       toolConfirmationPending,
-      backgroundAt: reportsBackground(ownerLaunch ?? launch) ? reportedAt : undefined,
+      backgroundAt: confirmsWork(ownerLaunch ?? launch) ? reportedAt : undefined,
     };
     launch.claim = claim;
     if (ownerLaunch && claim.backgroundAt !== undefined && this.live(launchId, id))
@@ -320,7 +322,7 @@ export class GeminiAdapter {
     } finally {
       claim.pending = false;
     }
-    const background = reportsBackground(launch);
+    const background = listedWork || (toolConfirmationPending && workInProgress(launch));
     if (
       this.launches.get(launchId) !== launch ||
       generation !== launch.generation ||
@@ -343,11 +345,6 @@ export class GeminiAdapter {
       this.store.setValue(transcriptKey(id), transcriptPath);
       patch.transcriptPath = transcriptPath;
     }
-    const parentActive =
-      agentState === 'working' ||
-      agentState === 'tool_use' ||
-      agentState === 'reviewing' ||
-      toolConfirmationPending;
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active;
     const savedReport = hasSavedReport(session);
@@ -356,9 +353,6 @@ export class GeminiAdapter {
       !launch.submittedBetweenTurns &&
       ((launch.nonIdleStopAt !== undefined && background) ||
         (active && workInProgress(launch) && (launch.savedAttention !== undefined || savedReport)));
-    if (background || continuesAfterStop) launch.backgroundAt = reportedAt;
-    else if (idle) delete launch.backgroundAt;
-    if (!background && !continuesAfterStop && (parentActive || idle)) delete launch.nonIdleStopAt;
     const backgroundInIdleSession = background && session.state === 'idle';
     const continuingBackground =
       savedReport && background && (agentState === 'idle' || toolConfirmationPending);
@@ -372,9 +366,12 @@ export class GeminiAdapter {
           backgroundInIdleSession ||
           (!launch.activitySinceIdle && !continuingBackground));
     if (active) {
+      if (confirmsWork(launch)) launch.backgroundAt = reportedAt;
       launch.activitySinceIdle = !continuesAfterStop;
       delete launch.submittedBetweenTurns;
     } else if (idle) {
+      delete launch.backgroundAt;
+      delete launch.nonIdleStopAt;
       launch.idleAt = reportedAt;
       if (launch.turn) launch.turn.afterIdle ??= 'awaitingStop';
       else launch.activitySinceIdle = false;
