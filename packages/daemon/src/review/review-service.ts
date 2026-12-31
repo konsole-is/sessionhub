@@ -720,12 +720,12 @@ export class ReviewService {
         this.endedCi.push({ sessionId: member.ownerSessionId, ref: member.ref });
       return;
     }
-    if (!this.config().reviews.ciResults) return;
-    if (known?.status === 'due' && known.commit !== detail.headRefOid)
-      this.store.setCiResultStatus(member.key, 'dropped');
     // A rerun on the same commit is news also when it ends the same way.
     const reran = !!known && known.commit === detail.headRefOid && checksReran(before, detail);
     if (reran) this.store.removeCiResult(member.key);
+    if (!this.config().reviews.ciResults) return;
+    if (known?.status === 'due' && known.commit !== detail.headRefOid)
+      this.store.setCiResultStatus(member.key, 'dropped');
     // The next read confirms the result of the rerun.
     const result = reran ? null : ciResultOf(before, detail);
     if (result)
@@ -1397,13 +1397,12 @@ export class ReviewService {
     // miss that fix, also when the read ended later.
     const readAt = this.readThisRun.get(member.key)?.at ?? row.fetchedAt ?? 0;
     if (readAt <= since) return null;
-    if (this.tellsCi(session.id, detail)) {
-      const result = this.store.ciResult(member.key);
-      if (result?.commit !== detail.headRefOid || result.status === 'due') return null;
-      // Once told, the agent can wait again before it pushes a fix, such as for a local test run.
-      const told = result.toldSessionId ?? session.id;
-      if (result.status === 'sent' && told === session.id) return null;
-    }
+    const last = this.store.ciResult(member.key);
+    const result = last?.commit === detail.headRefOid && last.outcome === 'failed' ? last : null;
+    const told = result?.status === 'sent' && (result.toldSessionId ?? session.id) === session.id;
+    // Once told, the agent can wait again before it pushes a fix, such as for a local test run.
+    if (told) return null;
+    if (this.tellsCi(session.id, detail) && (!result || result.status === 'due')) return null;
     const what = failed.length === 1 ? failed[0]!.name : `${failed.length} checks`;
     return `${member.ref.repo} #${member.ref.number}: ${what} failed`;
   }

@@ -1003,6 +1003,7 @@ describe('ReviewService CI results', () => {
     // Without a login, no review feedback waits, so only checks can ask for the owner.
     host.login = null;
     const agents = new Set<string>();
+    const settings = { ...defaultConfig().reviews, ciResults };
     /** A review service of a new daemon run on the same store. */
     const restart = () =>
       new ReviewService({
@@ -1011,7 +1012,7 @@ describe('ReviewService CI results', () => {
         config: () => ({
           ...defaultConfig(),
           hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
-          reviews: { ...defaultConfig().reviews, ciResults },
+          reviews: settings,
         }),
         hosts: new HostRegistry([host]),
         getsCiResults: (id) => agents.has(id),
@@ -1025,7 +1026,7 @@ describe('ReviewService CI results', () => {
       host.answer = (ref) => (ref.kind === 'pr' ? read : issueRead());
       await reviews.poll(true);
     };
-    return { store, reviews, host, agents, poll, restart };
+    return { store, reviews, host, agents, settings, poll, restart };
   }
 
   it('records a failure as due for the owning session once two reads agree', async () => {
@@ -1233,6 +1234,22 @@ describe('ReviewService CI results', () => {
     await poll(ciRead(failing));
     store.setCiResultStatus(KEY, 'sent');
     expect(shownWaiting(context, 1).state).toBe('waiting');
+  });
+
+  it.each([
+    { told: failing, reads: [failing], state: 'waiting', name: 'a failure that the agent got' },
+    { told: failing, reads: [running, failing], state: 'needs_you', name: 'a failed rerun' },
+    { told: passing, reads: [failing], state: 'needs_you', name: 'a failure after a pass' },
+  ])('shows $state for $name before CI results were turned off', async ({ told, reads, state }) => {
+    const context = ciSetup();
+    const { agents, settings, store, poll } = context;
+    agents.add('own');
+    await poll(ciRead(told));
+    await poll(ciRead(told));
+    store.setCiResultStatus(KEY, 'sent', undefined, 'own');
+    settings.ciResults = false;
+    for (const read of reads) await poll(ciRead(read));
+    expect(shownWaiting(context, 1).state).toBe(state);
   });
 
   it('asks the owner about a failed check from before CI results were turned on', async () => {
