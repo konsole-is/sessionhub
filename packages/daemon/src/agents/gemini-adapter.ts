@@ -576,18 +576,21 @@ export class GeminiAdapter {
           };
         }
         if (canceled) {
+          const status = visible?.status;
           const background =
             payload.fullyIdle === false &&
-            visible?.status &&
-            visible.status !== visible.staleIdle &&
-            hasGeminiBackgroundWork(visible.status);
+            status &&
+            status !== visible.staleIdle &&
+            hasGeminiBackgroundWork(status);
           resetTurn(id, 'canceled');
           this.advanceTurn(launch);
           delete launch.turn;
           if (background) launch.activitySinceIdle = false;
-          patch.state = background ? 'working' : 'idle';
+          if (!background || !status.toolConfirmationPending) {
+            patch.state = background ? 'working' : 'idle';
+            patch.attention = null;
+          }
           patch.done = null;
-          patch.attention = null;
           this.store.addActivity(
             id,
             payload.terminationReason === 'ERROR' ? 'Gemini stopped with an error' : 'Canceled',

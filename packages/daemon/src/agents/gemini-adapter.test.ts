@@ -402,6 +402,19 @@ it.each([
   },
 );
 
+it('keeps a subagent permission prompt when only the parent stops', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  const subagents = [{ status: 'running' }];
+  await a.status('a', { subagents, tool_confirmation_pending: true });
+  await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false });
+  expect(daemon.sessions.gemini.awaitsPermission(a.terminal.id)).toBe(true);
+  expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+  await a.status('a', { subagents });
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+});
+
 it('clears an old Done report when a reconnect finds a running subagent', async () => {
   const a = await start();
   await a.status('a');
