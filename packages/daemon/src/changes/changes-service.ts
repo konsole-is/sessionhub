@@ -638,14 +638,21 @@ export class ChangesService {
         if (/^:\d{6} 100/.test(raw)) files.push({ commit, path, oldPath: oldPath ?? path });
       }
     }
+    const ancestry = new Map<string, Promise<boolean>>();
+    const contains = (later: string, earlier: string) => {
+      const pair = `${later} ${earlier}`;
+      const known =
+        ancestry.get(pair) ?? mergeBase(root, earlier, later).then((base) => base === earlier);
+      ancestry.set(pair, known);
+      return known;
+    };
     const newest: PullRequestFile[] = [];
     for (const { commit, path } of files) {
       const others = files.filter(
         (file) => file.commit !== commit && (file.path === path || file.oldPath === path),
       );
       let replaced = false;
-      for (const other of others)
-        replaced ||= (await mergeBase(root, commit, other.commit)) === commit;
+      for (const other of others) replaced ||= await contains(other.commit, commit);
       if (!replaced) newest.push({ commit, path, names: [...names.get(path)!] });
     }
     return newest;
