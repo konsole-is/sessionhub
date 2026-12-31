@@ -93,6 +93,7 @@ export interface GeminiStatus {
   agentState: string;
   toolConfirmationPending: boolean;
   taskCount: number;
+  subagents?: { status: string }[];
   searchPath: string;
 }
 

@@ -51,6 +51,7 @@ import {
 } from './agents/claude-adapter.ts';
 import { geminiHome } from './agents/gemini-command.ts';
 import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
+import { geminiIdle } from './agents/gemini-stop.ts';
 import { inboxOf } from './agents/inbox-of.ts';
 import { listAgentModels } from './agents/agent-models.ts';
 import { HostedMcp } from './agents/hosted-mcp.ts';
@@ -780,10 +781,8 @@ export class Daemon {
     if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
     const status = this.sessions.gemini.stopCheck(id)();
     const idle =
-      status?.agentState === 'idle' &&
-      status.taskCount === 0 &&
-      !status.toolConfirmationPending &&
-      status.transcriptPath === session.transcriptPath;
+      geminiIdle(status, session.agentSessionId) &&
+      status?.transcriptPath === session.transcriptPath;
     let snapshot;
     let maxBytes;
     if (session.transcriptPath && typeof trigger !== 'number') {

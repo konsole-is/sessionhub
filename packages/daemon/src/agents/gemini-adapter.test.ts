@@ -347,6 +347,37 @@ it.each(['working', 'permission', 'missed Stop'])(
   },
 );
 
+it.each([
+  ['subagent', { subagents: [{ status: 'running' }] }],
+  ['background task', { task_count: 1 }],
+] as const)('keeps the turn active while a %s runs for an idle parent', async (_, background) => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'external', waiting_on: 'the build' });
+  await stop('a', { fullyIdle: false });
+  await a.status('a', background);
+  const listed = await rpc.request('sessions.list', {});
+  expect(listed.find((s) => s.id === a.id)?.state).toBe('working');
+
+  await a.status('a', { agent_state: 'working' });
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build' });
+});
+
+it('shows work until the last Gemini subagent finishes, even without hooks', async () => {
+  const a = await start();
+  const subagents = [{ status: 'completed' }, { status: 'running' }];
+  await a.status('a', { subagents });
+  expect(a.session().state).toBe('working');
+  await a.status('a', { subagents, tool_confirmation_pending: true });
+  expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+  await a.status('a', { subagents });
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  await a.status('a', { subagents: [{ status: 'completed' }] });
+  expect(a.session().state).toBe('idle');
+});
+
 it('keeps a report for a delayed Stop but drops it if another turn starts first', async () => {
   const a = await start();
   await a.status('a');
@@ -1617,7 +1648,7 @@ it('falls back to the first confirmed invocation after a missed startup hook', a
   expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build' });
 });
 
-it.each([{ task_count: null }, { tool_confirmation_pending: null }])(
+it.each([{ task_count: null }, { tool_confirmation_pending: null }, { subagents: null }])(
   'requires fresh shutdown evidence after an explicit null in %j',
   async (invalid) => {
     const a = await start();
@@ -1919,15 +1950,18 @@ it('discards a canceled turn while another client shows the same conversation', 
   expect(a.session()).toMatchObject({ state: 'idle', agentSessionId: 'a' });
 });
 
-it('keeps the session and checkout when Gemini has a background task', async () => {
-  const a = await start();
-  await a.status('a', { task_count: 1 });
-  await expect(
-    rpc.request('sessions.archive', { sessionId: a.id, running: 'archive' }),
-  ).rejects.toThrow(/Antigravity/);
-  expect(a.session().state).not.toBe('archived');
-  expect(daemon.sessions.agentRunning(a.id)).toBe(true);
-});
+it.each([{ task_count: 1 }, { subagents: [{ status: 'running' }] }])(
+  'keeps the session and checkout while Gemini has background work (%j)',
+  async (background) => {
+    const a = await start();
+    await a.status('a', background);
+    await expect(
+      rpc.request('sessions.archive', { sessionId: a.id, running: 'archive' }),
+    ).rejects.toThrow(/Antigravity/);
+    expect(a.session().state).not.toBe('archived');
+    expect(daemon.sessions.agentRunning(a.id)).toBe(true);
+  },
+);
 
 it('refuses to archive on an idle sample from before a new Gemini invocation', async () => {
   const a = await start();

@@ -3,6 +3,7 @@ import { mkdtempDisposableSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { GeminiStatus } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { z } from 'zod';
 import { readRegularFile } from '../fs/regular-file.ts';
@@ -18,18 +19,20 @@ interface StopOptions {
   timeoutMs?: number;
 }
 
-interface Conversation {
-  conversationId: string;
-  agentState: string;
-  taskCount: number;
-  toolConfirmationPending: boolean;
+type Conversation = Pick<
+  GeminiStatus,
+  'conversationId' | 'agentState' | 'taskCount' | 'subagents' | 'toolConfirmationPending'
+>;
+
+export function hasGeminiBackgroundWork(state: Conversation) {
+  return state.taskCount > 0 || !!state.subagents?.some((agent) => agent.status !== 'completed');
 }
 
-export function geminiIdle(state: Conversation | undefined, conversationId: string) {
+export function geminiIdle(state: Conversation | undefined, conversationId: string | null) {
   return (
     state?.conversationId === conversationId &&
     state.agentState === 'idle' &&
-    state.taskCount === 0 &&
+    !hasGeminiBackgroundWork(state) &&
     !state.toolConfirmationPending
   );
 }

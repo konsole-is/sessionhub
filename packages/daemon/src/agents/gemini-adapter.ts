@@ -15,6 +15,7 @@ import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import { sendToGemini, type GeminiDelivery } from './gemini-inbox.ts';
+import { geminiIdle, hasGeminiBackgroundWork } from './gemini-stop.ts';
 import { geminiDeliveryId } from './transcript.ts';
 import type { TurnReports } from './turn-reports.ts';
 
@@ -29,6 +30,7 @@ const statusSchema = launchSchema.extend({
   transcriptPath: z.string().refine(isAbsolute).nullable(),
   agentState: z.string().trim().min(1),
   taskCount: z.number().int().nonnegative(),
+  subagents: z.array(z.object({ status: z.string().trim().min(1) })).optional(),
   toolConfirmationPending: z.boolean(),
   searchPath: z.string(),
 });
@@ -199,7 +201,10 @@ export class GeminiAdapter {
     );
   }
 
-  /** A conversation switch suspends the original binding until the owner returns to it. */
+  /**
+   * An idle parent can still have running subagents or tasks. They keep the turn active.
+   * A conversation switch suspends the original binding until the owner returns to it.
+   */
   async report(params: unknown, resetTurn: ResetTurn) {
     const identity = launchSchema.safeParse(params);
     if (!identity.success) return null;
@@ -256,12 +261,16 @@ export class GeminiAdapter {
       patch.transcriptPath = transcriptPath;
     }
     const working =
-      agentState === 'working' || agentState === 'tool_use' || agentState === 'reviewing';
+      agentState === 'working' ||
+      agentState === 'tool_use' ||
+      agentState === 'reviewing' ||
+      hasGeminiBackgroundWork(status);
     const active = working || toolConfirmationPending;
+    const idle = agentState === 'idle' && !active;
     const firstStatus = launch.activitySinceIdle === undefined;
     const newWork = active && (launch.turn ? launch.turn.sawIdle : !launch.activitySinceIdle);
     if (active) launch.activitySinceIdle = true;
-    else if (agentState === 'idle') {
+    else if (idle) {
       if (launch.turn) launch.turn.sawIdle = true;
       else launch.activitySinceIdle = false;
     }
@@ -286,10 +295,7 @@ export class GeminiAdapter {
         patch.attention = 'Answer the permission request in Antigravity.';
         this.store.addActivity(id, patch.attention, 'attention');
       }
-    } else if (
-      agentState === 'idle' &&
-      (session.state === 'working' || session.attentionKind === 'permission')
-    ) {
+    } else if (idle && (session.state === 'working' || session.attentionKind === 'permission')) {
       patch.state = 'idle';
       patch.attention = null;
     } else if (newWork || session.state === 'starting' || session.attentionKind === 'permission') {
@@ -386,11 +392,8 @@ export class GeminiAdapter {
         launch.turnRevision <= revision &&
         !launch.turn &&
         status !== launch.staleIdle &&
-        status?.conversationId === agentSessionId &&
-        status.agentState === 'idle' &&
-        status.taskCount === 0 &&
-        !status.toolConfirmationPending &&
-        status.transcriptPath === transcriptPath &&
+        geminiIdle(status, agentSessionId) &&
+        status?.transcriptPath === transcriptPath &&
         unfinishedGeminiRequest(transcriptPath) === input
       );
     };
