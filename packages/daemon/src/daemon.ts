@@ -296,7 +296,7 @@ export class Daemon {
       },
     });
     this.changeNotes = new ChangeNotes({
-      waitsForDependencies: (id) => !!this.turns.turnEnd(id)?.dependencyStepId,
+      waitsForDependencies: (id) => this.turns.waitsForDependencies(id),
       store: this.store,
       projects: this.projects,
       sessions: this.sessions,
@@ -407,6 +407,7 @@ export class Daemon {
       pullRequestStates: (sessionId) => this.reviews.pullRequestStates(sessionId),
     });
     this.turns = new TurnReports({
+      store: this.store,
       roots: async (sessionId) => {
         const session = this.store.getSession(sessionId);
         if (!session) return [];
@@ -685,8 +686,7 @@ export class Daemon {
         await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
-        await polling;
-        await this.sessions.shutdownTerminals();
+        await this.sessions.shutdownTerminals(polling);
         await this.server.close();
         await this.projects.stop();
         this.store.db.close();
@@ -1018,6 +1018,7 @@ export class Daemon {
           this.sessions.gemini.finish(session.id, this.turns, event.at);
           this.recoverReplies(session.id, event.at);
         }
+        this.turns.saveDependencyWait(session.id);
         this.projects.discussionEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
         this.threads.turnEnded(session.id);
@@ -1105,6 +1106,8 @@ export class Daemon {
     }
     const session = this.claude.handle(event, spooled, recovering);
     if (session && !session.outside) {
+      if (event.event === 'SessionStart' && (!spooled || event.at >= this.startedAt))
+        this.turns.restoreDependencyWait(session.id, event.payload.session_id);
       const { turn_id, tool_use_id } = event.payload;
       if (event.event === 'UserPromptSubmit') {
         this.toolTurns.set(session.id, {
@@ -1515,6 +1518,8 @@ export class Daemon {
         const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
         const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
         if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
+        if (this.turns.restoreDependencyWait(sessionId, status.conversationId))
+          this.autopilot.wake();
         if (status.transcriptPath && status.transcriptPath !== previous)
           this.recoverReplies(sessionId);
         else if (this.pendingGeminiReplies.has(sessionId)) this.recoverReplies(sessionId, 'status');

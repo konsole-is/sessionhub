@@ -59,6 +59,7 @@ function setup() {
     waitsFor: string[] = [],
   ): PlanChange => ({ kind: 'declare', stepId, repository, waitsFor });
   const turns = new TurnReports({
+    store,
     roots: async () => [],
     covered: () => new Set(),
     linkedTests: () => new Set(),
@@ -323,45 +324,59 @@ describe('project autopilot', () => {
       expect(messages).toEqual([]);
     });
 
-    it.each(['pause', 'new turn', 'owner question', 'Git question', 'unassign', 'another wait'])(
-      'checks for a change before submitting the resume message (%s)',
-      async (change) => {
-        const { turns, projects, store, projectId, set, docs, tests, plan, autopilot } = context;
-        complete();
-        await settle();
-        let attempted = false;
-        beforeSubmit = () => {
-          attempted = true;
-          switch (change) {
-            case 'pause':
-              set(false);
-              break;
-            case 'new turn':
-              void turns.start('s', Date.now());
-              break;
-            case 'owner question':
-              store.updateSession('s', { state: 'needs_you', attentionKind: 'question' });
-              break;
-            case 'Git question':
-              store.setHostQuestion('pr', 't', 'Ready?', 1, { sessionId: 's', commentId: 5 });
-              break;
-            case 'unassign':
-              projects.changePlan({
-                projectId,
-                sessionId: 's',
-                changes: [{ kind: 'assign', stepId: docs, sessionId: null }],
-              });
-              break;
-            case 'another wait':
-              plan({ kind: 'wait', stepId: docs, on: tests, reason: 'Needs passing tests' });
-              break;
-          }
-        };
-        autopilot.start();
-        await settle();
-        expect(attempted).toBe(true);
-        expect(messages).toEqual([]);
-      },
-    );
+    it.each([
+      'pause',
+      'new turn',
+      'owner question',
+      'Git question',
+      'unassign',
+      'another wait',
+      'new conversation',
+      'later wait',
+    ])('checks for a change before submitting the resume message (%s)', async (change) => {
+      const { turns, projects, store, projectId, set, docs, tests, plan, autopilot } = context;
+      store.updateSession('s', { agentSessionId: 'original', waitingSince: 7 });
+      turns.saveDependencyWait('s');
+      complete();
+      await settle();
+      let attempted = false;
+      beforeSubmit = () => {
+        attempted = true;
+        switch (change) {
+          case 'pause':
+            set(false);
+            break;
+          case 'new turn':
+            void turns.start('s', Date.now());
+            break;
+          case 'new conversation':
+            store.updateSession('s', { agentSessionId: 'other' });
+            break;
+          case 'later wait':
+            store.updateSession('s', { waitingSince: 8 });
+            break;
+          case 'owner question':
+            store.updateSession('s', { state: 'needs_you', attentionKind: 'question' });
+            break;
+          case 'Git question':
+            store.setHostQuestion('pr', 't', 'Ready?', 1, { sessionId: 's', commentId: 5 });
+            break;
+          case 'unassign':
+            projects.changePlan({
+              projectId,
+              sessionId: 's',
+              changes: [{ kind: 'assign', stepId: docs, sessionId: null }],
+            });
+            break;
+          case 'another wait':
+            plan({ kind: 'wait', stepId: docs, on: tests, reason: 'Needs passing tests' });
+            break;
+        }
+      };
+      autopilot.start();
+      await settle();
+      expect(attempted).toBe(true);
+      expect(messages).toEqual([]);
+    });
   });
 });

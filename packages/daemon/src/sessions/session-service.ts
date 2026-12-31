@@ -1590,9 +1590,11 @@ export class SessionService {
   }
 
   /** After beginStop, clean up once and leave live sessions eligible to resume even on failure. */
-  async shutdownTerminals(): Promise<void> {
+  async shutdownTerminals(senders?: Promise<unknown>): Promise<void> {
     await this.settleStops();
+    // A sender can be waiting for Gemini to release an attempted delivery.
     await this.geminiMessages.stop();
+    await senders;
     await Promise.allSettled(this.inboxSubmissions);
     // Closing a terminal can discard the shell identity needed if the first scan fails.
     const remaining = Array.from(this.remainingPrograms, ([id, family]) => {

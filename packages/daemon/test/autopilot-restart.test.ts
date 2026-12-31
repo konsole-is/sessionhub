@@ -1,0 +1,204 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  agentChain,
+  client,
+  daemon,
+  home,
+  hookEvent,
+  paths,
+  restartDaemon,
+  setConfig,
+  startSession,
+  useDaemon,
+} from './daemon-suite.ts';
+import { fakeAgentCommand, oneLine } from './helpers.ts';
+import { waitFor, waitForAgentArgs, waitForAgentOutput } from './review-daemon.ts';
+
+describe('dependency waits across a daemon restart', () => {
+  useDaemon();
+
+  async function waiting() {
+    await setConfig({
+      agents: { fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` } },
+      remindToReport: false,
+    });
+    const {
+      session: { id },
+    } = await startSession();
+    const hook = (event: string) =>
+      client.request(
+        'hooks.event',
+        hookEvent(event, { session_id: 'original' }, { sessionEnv: id }),
+      );
+    await hook('SessionStart');
+    await hook('UserPromptSubmit');
+    const { id: projectId } = daemon.projects.create({ name: 'Parser', fromSessionId: id });
+    daemon.projects.changePlan({
+      projectId,
+      changes: ['Docs', 'Parser'].map((title) => ({
+        kind: 'add',
+        title,
+        sessionId: id,
+        after: null,
+      })),
+    });
+    const [parser, docs] = daemon.projects.get(projectId).steps.map((step) => step.id);
+    daemon.projects.changePlan({
+      projectId,
+      sessionId: id,
+      changes: [
+        { kind: 'wait', stepId: docs!, on: parser!, reason: 'Names' },
+        { kind: 'declare', stepId: docs!, waitsFor: [parser!], repository: null },
+      ],
+    });
+    const end = (dependency: boolean) =>
+      client.request('mcp.call', {
+        caller: { sessionEnv: id, parentPid: 0 },
+        tool: 'end_turn',
+        args: {
+          waiting_for: 'external',
+          waiting_on: 'Parser',
+          ...(dependency && { dependency_step_id: docs }),
+        },
+      });
+    await end(true);
+    await hook('Stop');
+    expect(daemon.sessions.get(id)).toMatchObject({ state: 'waiting', attention: 'Parser' });
+    const complete = () =>
+      daemon.projects.request(
+        projectId,
+        { kind: 'reportStep', stepId: parser!, state: 'done', links: [] },
+        { sessionId: id, confirmed: [] },
+      );
+    const set = (enabled: boolean) =>
+      daemon.projects.setAutopilot({ projectId, enabled, prompt: null, limit: 1 });
+    const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
+    const restart = async () => {
+      await restartDaemon(() => {
+        const closed = hookEvent('SessionEnd', { session_id: 'original' }, { sessionEnv: id });
+        writeFileSync(paths.spool, JSON.stringify(closed) + '\n');
+      });
+      await waitFor(() => !daemon.sessions.get(id).needsReopen);
+      expect(await waitForAgentArgs(output)).toEqual(['--resume', 'original']);
+      await daemon.sessions.refreshAgents();
+      expect(daemon.sessions.agentRunning(id)).toBe(true);
+      expect(daemon.sessions.get(id).state).toBe('waiting');
+      vi.spyOn(daemon.sessions, 'refreshAgents').mockResolvedValue();
+      const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
+      return async () => {
+        daemon.notifier.changed('sessions');
+        await setImmediate();
+        await setImmediate();
+        expect(delivery).not.toHaveBeenCalled();
+        expect(oneLine(output())).not.toContain(docs);
+      };
+    };
+    return { id, docs: docs!, hook, end, complete, set, output, restart };
+  }
+
+  it('resumes once after the same conversation reconnects and the owner enables autopilot', async () => {
+    const { docs, hook, complete, set, output, restart } = await waiting();
+    complete();
+    const quiet = await restart();
+    set(true);
+    await quiet();
+    set(false);
+    await hook('SessionStart');
+    await quiet();
+    set(true);
+    await waitForAgentOutput(output, 'got: [sessionhub project]');
+    expect(oneLine(output())).toContain(docs);
+    const afterDelivery = await restart();
+    await hook('SessionStart');
+    await afterDelivery();
+  });
+
+  it('keeps project notes out of an open inbox while a paused dependency wait reconnects', async () => {
+    const { id, restart } = await waiting();
+    const quiet = await restart();
+    vi.spyOn(daemon.sessions, 'tracksTurns').mockReturnValue(true);
+    vi.spyOn(daemon.sessions, 'queueOpen').mockReturnValue(true);
+    vi.mocked(daemon.sessions.deliverToAgent).mockResolvedValue(false);
+    daemon.projects.changePlan({
+      projectId: daemon.projects.projectOf(id)!,
+      changes: [{ kind: 'add', title: 'Release', after: null, sessionId: null }],
+    });
+    expect(daemon.projects.peekNote(id)).not.toBeNull();
+    await quiet();
+    daemon.store.updateSession(id, { waitingSince: 12 });
+    daemon.notifier.changed('sessions');
+    await waitFor(() => vi.mocked(daemon.sessions.deliverToAgent).mock.calls.length > 0);
+  });
+
+  it.each(['new turn', 'interrupt', 'ordinary wait', 'different conversation', 'later wait'])(
+    'does not restore an outdated dependency wait (%s)',
+    async (change) => {
+      const { id, end, complete, set, restart, hook } = await waiting();
+      if (change === 'ordinary wait') await end(false);
+      if (change === 'new turn' || change === 'interrupt') {
+        await hook(change === 'new turn' ? 'UserPromptSubmit' : 'Interrupt');
+        await end(false);
+        await hook('Stop');
+      }
+      if (change === 'later wait') daemon.store.updateSession(id, { waitingSince: 12 });
+      const quiet = await restart();
+      if (change === 'different conversation') {
+        await client.request(
+          'hooks.event',
+          hookEvent(
+            'SessionStart',
+            { session_id: 'other', source: 'resume' },
+            { sessionEnv: id, ...agentChain(id) },
+          ),
+        );
+        expect(daemon.sessions.get(id).agentSessionId).toBe('other');
+      } else await hook('SessionStart');
+      complete();
+      set(true);
+      await quiet();
+    },
+  );
+
+  it('shuts down with an uncertain Gemini resume and never submits it a second time', async () => {
+    const { id, complete, hook, restart, set } = await waiting();
+    const transcriptPath = join(home, 'original.jsonl');
+    writeFileSync(transcriptPath, '{}\n');
+    const { sessions } = daemon;
+    vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue({
+      conversationId: 'original',
+      transcriptPath,
+      agentState: 'idle',
+      taskCount: 0,
+      toolConfirmationPending: false,
+      searchPath: '',
+    });
+    vi.spyOn(sessions.gemini, 'deliver').mockResolvedValue(false);
+    vi.spyOn(sessions, 'deliverToAgent').mockImplementation((sessionId, message, options) =>
+      sessions.geminiMessages.enqueue(sessionId, message, options)!,
+    );
+    complete();
+    set(true);
+    await waitFor(() => sessions.geminiMessages.pending(id)?.state === 'uncertain');
+    client.close();
+    let stopped = false;
+    const shutdown = daemon.stop().then(() => {
+      stopped = true;
+    });
+    try {
+      await waitFor(
+        () => stopped,
+        3000,
+        () => 'shutdown with an attempted delivery',
+      );
+    } finally {
+      if (!stopped) await sessions.geminiMessages.stop();
+      await shutdown;
+    }
+    const quiet = await restart();
+    await hook('SessionStart');
+    await quiet();
+  });
+});

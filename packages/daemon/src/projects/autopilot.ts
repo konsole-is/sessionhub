@@ -216,6 +216,9 @@ export class Autopilot {
       session?.state === 'waiting' &&
       !session.outside &&
       !session.needsReopen &&
+      (!end.dependencyWait ||
+        (session.agentSessionId === end.dependencyWait.conversationId &&
+          session.waitingSince === end.dependencyWait.waitingSince)) &&
       !!end.waitingOn &&
       (session.attention === end.waitingOn ||
         session.attention === end.waitingOn.replace(/\s+/g, ' ')) &&
@@ -262,6 +265,8 @@ export class Autopilot {
         expireOnRestart: true,
         ready: current,
         canSubmit: current,
+        beforeSubmit: () => turns.persistDependencyWait(sessionId, end, false),
+        onInboxRejected: () => turns.persistDependencyWait(sessionId, end, true),
         onSubmitted: submitted,
         onUnconfirmed: submitted,
       });

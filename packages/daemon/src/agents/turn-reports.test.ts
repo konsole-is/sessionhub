@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { git } from '../git/git.ts';
 import { END_TURN_CHOICES, TurnReports } from './turn-reports.ts';
 
@@ -39,6 +40,42 @@ function endSaid(turns: TurnReports): Promise<string | null> {
 }
 
 describe('TurnReports', () => {
+  it.each(['new turn', 'interrupt', 'ordinary wait'])(
+    'cancels a saved dependency wait before the conversation reconnects (%s)',
+    async (change) => {
+      const store = memoryStore();
+      const reports = () =>
+        new TurnReports({
+          store,
+          roots: async () => [],
+          covered: () => new Set(),
+          linkedTests: () => new Set(),
+        });
+      try {
+        store.insertSession(
+          sessionRecord({
+            id: 's1',
+            state: 'waiting',
+            agentSessionId: 'original',
+            attention: 'Parser',
+            waitingSince: 7,
+          }),
+        );
+        const first = reports();
+        const wait = { waiting_for: 'external', waiting_on: 'Parser' };
+        first.noteCall('s1', 'end_turn', { ...wait, dependency_step_id: 'docs' });
+        first.saveDependencyWait('s1');
+        const restarted = reports();
+        if (change === 'new turn') await restarted.start('s1', 10);
+        else if (change === 'interrupt') restarted.forget('s1');
+        else restarted.noteCall('s1', 'end_turn', wait);
+        expect(reports().restoreDependencyWait('s1', 'original')).toBe(false);
+      } finally {
+        store.db.close();
+      }
+    },
+  );
+
   it('remembers a dependency wait only until the next report or turn', async () => {
     const turns = new TurnReports({
       roots: async () => [],
