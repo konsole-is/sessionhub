@@ -6220,6 +6220,77 @@ it.each(['pending', 'accepted'])(
   },
 );
 
+it.each([
+  ['USER_CANCELED', 'idle'],
+  ['ERROR', 'idle'],
+  ['USER_CANCELED', 'done'],
+  ['ERROR', 'done'],
+])(
+  'blocks restart on the first partial %s Stop without an active turn after %s',
+  async (terminationReason, previous) => {
+    const a = await start();
+    await a.status('a');
+    if (previous === 'done') {
+      await invoke('a');
+      await call('a', 'end_turn', completionReport);
+      await stop('a');
+      expect(a.session().done?.summary).toBe('Finished');
+    }
+    expect(daemon.sessions.gemini.activeTurn(a.id)).toBeUndefined();
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    const check = daemon.sessions.gemini.stopCheck(a.id);
+    const at = Date.now();
+    await hook('a', 'Stop', { terminationReason, fullyIdle: false }, at);
+    expect(a.session()).toMatchObject({ state: 'working', attention: null, done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    expect(check()).toBeUndefined();
+    await hook('a', 'Stop', { fullyIdle: true }, at - 1);
+    expect(a.session().state).toBe('working');
+    if (previous === 'idle') await stop('a');
+    else await a.status('a');
+    expect(a.session().state).toBe('idle');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it('shows a pending approval on the first partial Stop without an active turn', async () => {
+  const a = await start();
+  await a.status('a');
+  await delayRefresh(
+    () => a.status('a', { subagents: [{ status: 'running' }], tool_confirmation_pending: true }),
+    async () => {
+      await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false });
+      expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    },
+  );
+  expect(a.session().attentionKind).toBe('permission');
+  await a.status('a', { subagents: [{ status: 'running' }] });
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  await stop('a');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+});
+
+it.each(['idle status', 'final Stop'])(
+  'ignores a first partial cancellation older than the latest %s',
+  async (latest) => {
+    const a = await start();
+    await a.status('a');
+    const at = Date.now();
+    await waitFor(() => Date.now() > at);
+    if (latest === 'idle status') await a.status('a');
+    else {
+      await invoke('a');
+      await call('a', 'end_turn', completionReport);
+      await stop('a');
+    }
+    await hook('a', 'Stop', { terminationReason: 'USER_CANCELED', fullyIdle: false }, at);
+    expect(a.session().state).toBe('idle');
+    if (latest === 'final Stop') expect(a.session().done?.summary).toBe('Finished');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it.each(['repeated', 'out of order', 'fork'])(
   'keeps the newest partial cancellation after the turn ends (%s)',
   async (timing) => {

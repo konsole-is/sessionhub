@@ -56,6 +56,7 @@ interface Launch {
   status?: GeminiStatus;
   staleStatus?: GeminiStatus;
   backgroundAt?: number;
+  idleAt?: number;
   activitySinceIdle?: boolean;
   submittedBetweenTurns?: boolean;
   backgroundAfterCancelAt?: number;
@@ -346,7 +347,10 @@ export class GeminiAdapter {
       delete launch.submittedBetweenTurns;
     } else if (idle) {
       if (launch.turn) launch.turn.afterIdle ??= 'awaitingStop';
-      else launch.activitySinceIdle = false;
+      else {
+        launch.idleAt = reportedAt;
+        launch.activitySinceIdle = false;
+      }
     }
     if (active && launch.turn?.reminder === 'pending') {
       launch.turn.reminder = 'continued';
@@ -610,13 +614,31 @@ export class GeminiAdapter {
 
   private advanceTurn(launch: Launch, backgroundAt?: number) {
     launch.backgroundAt = backgroundAt;
+    delete launch.idleAt;
     delete launch.backgroundAfterCancelAt;
     delete launch.beforePermission;
     launch.turnRevision = ++this.revision;
     invalidateStatus(launch);
   }
 
-  private finishIdle(launch: Launch) {
+  private partialCancellation(
+    launch: Launch,
+    at: number,
+    patch: Partial<SessionRecord>,
+    permissionPending: boolean,
+  ) {
+    launch.backgroundAfterCancelAt = Math.max(launch.backgroundAfterCancelAt ?? at, at);
+    launch.activitySinceIdle = false;
+    if (launch.status) launch.staleStatus = launch.status;
+    patch.done = null;
+    if (permissionPending) this.showPermission(this.store.getSession(launch.sessionId)!, patch);
+    else {
+      patch.state = 'working';
+      patch.attention = null;
+    }
+  }
+
+  private finishIdle(launch: Launch, at: number) {
     const { sessionId, claim } = launch;
     if (claim && claim.conversationId === this.store.getSession(sessionId)?.agentSessionId) {
       claim.pending = false;
@@ -626,12 +648,13 @@ export class GeminiAdapter {
     if (launch.status?.toolConfirmationPending)
       launch.status = { ...launch.status, toolConfirmationPending: false };
     this.advanceTurn(launch);
+    launch.idleAt = at;
     delete launch.turn;
   }
 
-  private finishBackground(launch: Launch) {
+  private finishBackground(launch: Launch, at: number) {
     const { sessionId, backgroundAfterCancelAt, beforePermission } = launch;
-    this.finishIdle(launch);
+    this.finishIdle(launch, at);
     launch.activitySinceIdle = true;
     if (backgroundAfterCancelAt !== undefined)
       this.update(sessionId, { state: 'idle', attention: null });
@@ -749,18 +772,24 @@ export class GeminiAdapter {
       case 'Stop': {
         if (!canceled && payload.fullyIdle !== true) return;
         if (stale || !launch.turn) {
-          if (
-            !stale &&
-            canceled &&
-            payload.fullyIdle === false &&
-            launch.backgroundAfterCancelAt !== undefined
-          ) {
-            launch.backgroundAfterCancelAt = Math.max(launch.backgroundAfterCancelAt, at);
+          if (!stale && canceled && payload.fullyIdle === false) {
+            if (launch.idleAt !== undefined && at < launch.idleAt) return;
+            const claim = visible?.claim ?? this.pendingClaim(launch);
+            this.partialCancellation(
+              launch,
+              at,
+              patch,
+              !!claim?.toolConfirmationPending ||
+                this.store.getSession(id)?.attentionKind === 'permission',
+            );
+            this.update(id, patch);
             return;
           }
           if (this.current(id) !== launch) return;
-          if (!stale && payload.fullyIdle === true && backgroundAt !== undefined)
-            this.finishBackground(launch);
+          if (!stale && payload.fullyIdle === true) {
+            if (backgroundAt !== undefined) this.finishBackground(launch, at);
+            else launch.idleAt = Math.max(launch.idleAt ?? at, at);
+          }
           if (canceled) return;
           return {
             session: this.store.getSession(id)!,
@@ -773,22 +802,23 @@ export class GeminiAdapter {
           const claim = visible?.claim;
           const stillWorking = payload.fullyIdle === false;
           resetTurn(id, 'canceled');
-          if (payload.fullyIdle === true) this.finishIdle(launch);
+          if (payload.fullyIdle === true) this.finishIdle(launch, at);
           else {
             this.advanceTurn(launch, stillWorking ? backgroundAt : undefined);
             delete launch.turn;
           }
           if (stillWorking) {
-            launch.backgroundAfterCancelAt = at;
-            launch.activitySinceIdle = false;
-          }
-          if (stillWorking && claim?.backgroundAt !== undefined && claim.toolConfirmationPending) {
-            this.showPermission(this.store.getSession(id)!, patch);
+            this.partialCancellation(
+              launch,
+              at,
+              patch,
+              claim?.backgroundAt !== undefined && claim.toolConfirmationPending,
+            );
           } else {
-            patch.state = stillWorking ? 'working' : 'idle';
+            patch.state = 'idle';
             patch.attention = null;
+            patch.done = null;
           }
-          patch.done = null;
           this.store.addActivity(
             id,
             payload.terminationReason === 'ERROR' ? 'Gemini stopped with an error' : 'Canceled',
@@ -827,7 +857,7 @@ export class GeminiAdapter {
       patch.attention = said.waitingOn.slice(0, 160);
       patch.attentionKind = null;
     }
-    this.finishIdle(launch);
+    this.finishIdle(launch, at);
     this.update(id, patch);
   }
 }
