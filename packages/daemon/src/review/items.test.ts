@@ -8,13 +8,21 @@ const MINUTE = 60_000;
 const PR = 'https://github.com/acme/widgets/pull/5';
 const ISSUE = 'https://github.com/acme/widgets/issues/7';
 
-const tracked = (sessionId: string, url: string, createdAt: number): TrackedItem => ({
+const tracked = (
+  sessionId: string,
+  url: string,
+  createdAt: number,
+  patch: Partial<TrackedItem> = {},
+): TrackedItem => ({
   id: createdAt,
   sessionId,
   kind: url.includes('/pull/') ? 'pr' : 'issue',
   url,
   createdAt,
   pr: null,
+  ancestorIds: [],
+  ended: false,
+  ...patch,
 });
 
 function row(key: string, patch: Partial<HostItemRecord> = {}): HostItemRecord {
@@ -54,6 +62,43 @@ describe('itemMembers', () => {
     expect(member.ownerSessionId).toBe('b');
     expect([...member.sessions.keys()]).toEqual(['a', 'b']);
     expect(member.artifacts).toHaveLength(2);
+  });
+
+  it.each([
+    ['its parent', ['parent']],
+    ['a session further up', ['between', 'parent']],
+  ])('keeps an item with the child session that %s also added later', (_who, ancestorIds) => {
+    const { members: found } = members([
+      tracked('child', PR, 1, { ancestorIds }),
+      tracked('parent', PR, 2),
+    ]);
+    expect(found.get('github:acme/widgets#5')).toMatchObject({
+      ownerSessionId: 'child',
+      addedAt: 1,
+    });
+  });
+
+  it('gives an item to the child session that added it last when two children have it', () => {
+    const child = { ancestorIds: ['parent'] };
+    const { members: found } = members([
+      tracked('a', PR, 1, child),
+      tracked('b', PR, 2, child),
+      tracked('parent', PR, 3),
+    ]);
+    expect(found.get('github:acme/widgets#5')!.ownerSessionId).toBe('b');
+  });
+
+  it('gives the item of an ended child session to its parent that also has it', () => {
+    const { members: found } = members([
+      tracked('parent', PR, 1),
+      tracked('child', PR, 2, { ancestorIds: ['parent'], ended: true }),
+    ]);
+    expect(found.get('github:acme/widgets#5')!.ownerSessionId).toBe('parent');
+  });
+
+  it('leaves an item with an ended session when no other session has it', () => {
+    const { members: found } = members([tracked('a', PR, 1, { ended: true })]);
+    expect(found.get('github:acme/widgets#5')!.ownerSessionId).toBe('a');
   });
 
   it('adds the issues that a read pull request names, owned by the owner of the pull request', () => {

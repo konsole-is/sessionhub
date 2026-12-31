@@ -307,12 +307,20 @@ export class CiSender {
       const lines = all.map(newsLine);
       const next =
         'If you waited for this, go on with the work. If you still wait for other work, such as the merge of another pull request, end the turn with end_turn, waiting_for "external", again.';
-      const message = () =>
-        withOpenQuestion(
-          [...lines, next].join('\n'),
+      const message = () => {
+        const shared = all
+          .filter(({ key, event }) => isEnd(event) && reviews.parentHas(key))
+          .map(({ ref }) => labelOf(ref));
+        const report =
+          shared.length > 0
+            ? `Your parent session also has ${shared.join(', ')} and gets no such message. When your work on it is finished, tell your parent with send_to_session, also if you reported to it before.`
+            : null;
+        return withOpenQuestion(
+          [...lines, next, ...(report ? [report] : [])].join('\n'),
           store.getSession(sessionId)!,
           'news of a pull request',
         );
+      };
       const text = message();
       // The message can wait behind other typed text, during which a turn can start, a prompt
       // can open or the review can change. One that does not reach the agent stays due.

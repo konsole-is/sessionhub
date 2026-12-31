@@ -463,6 +463,75 @@ describe('ReviewService items', () => {
     expect(store.getSession('child')).toMatchObject({ state: 'idle', attention: null });
   });
 
+  it('does not ask the owner in a parent when a check of its child fails', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    store.addArtifact('parent', { kind: 'pr', title: '#5', url: PR });
+    const lint = (conclusion: string) => {
+      const node = { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion };
+      const commit = { oid: 'c1', statusCheckRollup: { contexts: { nodes: [node] } } };
+      return prRead({ commits: { nodes: [{ commit }] } } as never);
+    };
+    host.answer = (ref) => (ref.kind === 'pr' ? lint('SUCCESS') : issueRead());
+    await reviews.poll(false);
+    host.answer = (ref) => (ref.kind === 'pr' ? lint('FAILURE') : issueRead());
+    await reviews.poll(true);
+    expect(store.getSession('child')).toMatchObject({ state: 'needs_you' });
+    expect(store.getSession('parent')).toMatchObject({ state: 'idle', attention: null });
+  });
+
+  it('stops asking the owner in a parent whose reopened child settles the item', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });
+    store.addArtifact('parent', { kind: 'issue', title: '#12', url: ISSUE });
+    await reviews.poll(false);
+    store.updateSession('child', { state: 'ended' });
+    const read = issueRead();
+    const author = { login: 'erin', bot: false };
+    const comment = { id: 'IC_new', author, body: 'Any news?', createdAt: 5, editedAt: null };
+    host.answer = () => ({ ...read, detail: { ...read.detail, comments: [comment] } });
+    await reviews.poll(true);
+    expect(store.getSession('parent')).toMatchObject({ state: 'needs_you' });
+    store.updateSession('child', { state: 'idle' });
+    reviews.markRead('github:acme/widgets#12', ['IC_new']);
+    expect(store.getSession('parent')).toMatchObject({ state: 'idle', attention: null });
+  });
+
+  it('stops asking the owner in a parent for changes that its reopened child settles', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    store.addArtifact('parent', { kind: 'pr', title: '#5', url: PR });
+    const read = (reviewDecision: string | null) => (ref: { kind: string | null }) =>
+      ref.kind === 'pr' ? prRead({ reviewDecision } as never) : issueRead();
+    host.answer = read(null);
+    await reviews.poll(false);
+    store.updateSession('child', { state: 'ended' });
+    host.answer = read('CHANGES_REQUESTED');
+    await reviews.poll(true);
+    expect(store.getSession('parent')).toMatchObject({
+      state: 'needs_you',
+      attention: 'widgets #5: a reviewer requested changes',
+    });
+    store.updateSession('child', { state: 'idle' });
+    reviews.markRead('github:acme/widgets#5', []);
+    expect(store.getSession('parent')).toMatchObject({ state: 'idle', attention: null });
+  });
+
+  it('keeps asking the owner in a parent for a failed check of another pull request', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });
+    store.addArtifact('parent', { kind: 'issue', title: '#12', url: ISSUE });
+    await reviews.poll(false);
+    const notice = {
+      state: 'needs_you',
+      attention: 'widgets #6: lint failed',
+      attentionKind: 'review',
+    } as const;
+    store.updateSession('parent', notice);
+    reviews.markRead('github:acme/widgets#12', []);
+    expect(store.getSession('parent')).toMatchObject(notice);
+  });
+
   it('lets nothing wait on an issue that a pull request only names', async () => {
     const { store, host, reviews } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
