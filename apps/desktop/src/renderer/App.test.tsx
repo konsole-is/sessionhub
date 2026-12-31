@@ -624,6 +624,22 @@ describe('App session actions', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Stopped 1' })).toHaveFocus());
   });
 
+  it('gives the focus to the Done heading of Reviews when a reopened review is done at once', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
+    const merged = { ...review, ended: 'merged' as const };
+    const stopped = session({ id: 's2', state: 'ended', review: merged });
+    const sessions = [session({ state: 'idle' }), stopped];
+    const { client } = setup([], {
+      'sessions.list': () => [...sessions],
+      'sessions.reopen': () => (sessions[1] = { ...stopped, state: 'idle' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Stopped 1' }));
+    await user.click(screen.getByRole('button', { name: 'Reopen #7 Renew the lease' }));
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Done 1' })).toHaveFocus());
+  });
+
   it('gives the focus to Start a review after Clear archived the stopped reviews', async () => {
     const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
     const sessions = [session({ state: 'idle' }), session({ id: 's2', state: 'ended', review })];

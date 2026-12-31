@@ -666,7 +666,9 @@ export function Sidebar({
       {...row(session)}
       action="reopen"
       onAct={(from) => {
-        refocus.current = { from, selectors: [`[data-session-id="${CSS.escape(session.id)}"]`] };
+        const reopened = `[data-session-id="${CSS.escape(session.id)}"]`;
+        const inFold = session.review ? ['[data-group="done-reviews"]'] : [];
+        refocus.current = { from, selectors: [reopened, ...inFold] };
       }}
     />
   );
