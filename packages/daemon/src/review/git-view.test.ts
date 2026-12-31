@@ -497,6 +497,21 @@ describe('ReviewService items', () => {
     expect(store.getSession('parent')).toMatchObject({ state: 'idle', attention: null });
   });
 
+  it('keeps asking the owner in a parent for a failed check of another pull request', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });
+    store.addArtifact('parent', { kind: 'issue', title: '#12', url: ISSUE });
+    await reviews.poll(false);
+    const notice = {
+      state: 'needs_you',
+      attention: 'widgets #6: lint failed',
+      attentionKind: 'review',
+    } as const;
+    store.updateSession('parent', notice);
+    reviews.markRead('github:acme/widgets#12', []);
+    expect(store.getSession('parent')).toMatchObject(notice);
+  });
+
   it('lets nothing wait on an issue that a pull request only names', async () => {
     const { store, host, reviews } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });

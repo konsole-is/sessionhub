@@ -84,6 +84,10 @@ const MINUTE = 60_000;
 
 const waitingLook = (count: number) =>
   `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you in the Git tab`;
+/** Whether `attention` tells of waiting feedback, and not of another event such as a failed check. */
+const isFeedbackLook = (attention: string | null) =>
+  attention === REVIEW_QUESTION_NOTICE ||
+  attention === waitingLook(Number.parseInt(attention ?? '', 10));
 
 /** How the daemon last reached a code host. */
 type HostReach = Omit<HostState, 'host' | 'hostName'>;
@@ -1657,13 +1661,18 @@ export class ReviewService {
   /**
    * Tells the Git tabs of the item's sessions that it changed. When nothing waits for its
    * owning session any more, the session stops showing review feedback as wanting the owner.
-   * So does a session that owned the item before.
+   * So does a session that owned the item before, unless its notice is about something else.
    */
   private settle(member: ItemMember): void {
     for (const id of this.viewersOf(member)) gitChanged(this.notifier, this.store, id);
     this.notifier.changed('sessions');
-    for (const id of new Set([member.ownerSessionId, ...member.sessions.keys()]))
-      this.settleLook(id);
+    this.settleLook(member.ownerSessionId);
+    for (const id of member.sessions.keys())
+      if (
+        id !== member.ownerSessionId &&
+        isFeedbackLook(this.store.getSession(id)?.attention ?? null)
+      )
+        this.settleLook(id);
   }
 
   private settleLook(sessionId: string): void {
