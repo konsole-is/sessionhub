@@ -223,7 +223,10 @@ it('uses the Windows profile for Gemini setup and leaves explicit paths alone', 
   expect(geminiSetup(dir, cli, 'install', options).hooks).toBe(true);
   expect(geminiSetup(config, cli, 'status', options).hooks).toBe(true);
   const explicit = join(options.env.HOME, 'custom');
-  expect(geminiSetup(explicit, cli, 'install', options).configDir).toBe(explicit);
+  const explicitResult = geminiSetup(explicit, cli, 'install', options);
+  expect(explicitResult.configDir).toBe(explicit);
+  expect(explicitResult.mcp).toBe(false);
+  expect(explicitResult.problem).toContain('antigravity-cli/settings.json');
   expect(geminiSetup(dir, cli, 'remove', options).managed).toBe(false);
   expect(json(hooks).sessionhub).toBeUndefined();
   expect(json(settings)).toEqual({});
@@ -605,6 +608,7 @@ it('accepts an existing user-configured MCP permission without taking ownership'
 });
 
 it.each([
+  '',
   '{',
   '[]',
   '{"permissions":null}',
@@ -620,3 +624,77 @@ it.each([
     expect(status.problem).toContain('settings.json');
   }
 });
+
+it('does not add MCP permission when mcp_config.json has a conflicting sessionhub server', () => {
+  mkdirSync(config, { recursive: true });
+  writeFileSync(
+    mcp,
+    JSON.stringify({ mcpServers: { sessionhub: { command: 'other', args: [] } } }),
+  );
+  const result = geminiSetup(config, cli, 'install');
+  expect(result.mcp).toBe(false);
+  expect(result.problem).toContain('mcp_config.json');
+  expect(existsSync(settings)).toBe(false);
+});
+
+it('still removes an owned MCP permission when mcp_config.json was later edited', () => {
+  geminiSetup(config, cli, 'install');
+  const edited = json(mcp);
+  edited.mcpServers.sessionhub.command = 'other';
+  writeFileSync(mcp, JSON.stringify(edited));
+  const result = geminiSetup(config, cli, 'remove');
+  expect(result.problem).toContain('mcp_config.json');
+  expect(json(settings)).toEqual({});
+});
+
+it.skipIf(process.platform === 'win32')(
+  'resolves Antigravity CLI settings when --config-dir targets a symlinked ~/.gemini/config',
+  () => {
+    const shared = join(home, 'shared-gemini-config');
+    mkdirSync(shared, { recursive: true });
+    mkdirSync(join(home, '.gemini'), { recursive: true });
+    symlinkSync(shared, config);
+    expect(geminiSetup(shared, cli, 'status')).toMatchObject({ mcp: false });
+    expect(geminiSetup(shared, cli, 'install')).toMatchObject({
+      managed: true,
+      hooks: true,
+      mcp: true,
+      skills: true,
+    });
+    expect(json(settings)).toEqual({ permissions: { allow: ['mcp(sessionhub/*)'] } });
+    expect(geminiSetup(shared, cli, 'remove')).toMatchObject({ managed: false, mcp: false });
+    expect(json(settings)).toEqual({});
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'tracks MCP permission ownership per settings file when profiles share a linked config folder',
+  () => {
+    const shared = join(home, 'shared-config');
+    const homeA = join(home, 'profile-a');
+    const homeB = join(home, 'profile-b');
+    const configA = join(homeA, '.gemini', 'config');
+    const configB = join(homeB, '.gemini', 'config');
+    const settingsA = join(homeA, '.gemini', 'antigravity-cli', 'settings.json');
+    const settingsB = join(homeB, '.gemini', 'antigravity-cli', 'settings.json');
+    mkdirSync(shared, { recursive: true });
+    mkdirSync(join(homeA, '.gemini'), { recursive: true });
+    mkdirSync(join(homeB, '.gemini', 'antigravity-cli'), { recursive: true });
+    symlinkSync(shared, configA);
+    symlinkSync(shared, configB);
+    const userSettingsB = JSON.stringify({ permissions: { allow: ['mcp(sessionhub/*)'] } });
+    writeFileSync(settingsB, userSettingsB);
+
+    expect(geminiSetup(configA, cli, 'install')).toMatchObject({ mcp: true });
+    expect(json(settingsA)).toEqual({ permissions: { allow: ['mcp(sessionhub/*)'] } });
+    expect(geminiSetup(configB, cli, 'install')).toMatchObject({ mcp: true });
+    expect(read(settingsB)).toBe(userSettingsB);
+
+    geminiSetup(configB, cli, 'remove');
+    expect(read(settingsB)).toBe(userSettingsB);
+    expect(json(settingsA)).toEqual({ permissions: { allow: ['mcp(sessionhub/*)'] } });
+
+    expect(geminiSetup(configA, cli, 'remove')).toMatchObject({ managed: false });
+    expect(json(settingsA)).toEqual({});
+  },
+);

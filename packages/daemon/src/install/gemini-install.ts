@@ -7,6 +7,7 @@ import { windowsPathEntries } from '@sessionhub/protocol/windows';
 import { z } from 'zod';
 import { geminiCommand, geminiHome } from '../agents/gemini-command.ts';
 import { expandHome, literalFolder, nativeShellPath } from '../config.ts';
+import { realPathOrNull } from '../fs/folders.ts';
 import { run } from '../processes/command.ts';
 import { hash, read, skills, update } from './install-files.ts';
 
@@ -16,7 +17,7 @@ const registry = z.strictObject({
   hooks: z.record(z.string(), z.array(z.unknown())),
   skills: z.record(z.string(), z.string()),
   mcp: z.record(z.string(), z.unknown()).optional(),
-  permission: z.string().optional(),
+  permissions: z.record(z.string(), z.string()).optional(),
 });
 
 const nativeJSON = JSON as JSON & {
@@ -74,6 +75,30 @@ function geminiRoot(configDir: string, platform = process.platform) {
   if (name(configDir) === 'config' && name(root) === '.gemini') return root;
 }
 
+function canonicalPath(file: string, platform: NodeJS.Platform) {
+  const tail: string[] = [];
+  let current = resolve(file);
+  while (true) {
+    const real = realPathOrNull(current);
+    if (real) {
+      const full = tail.length ? join(real, ...tail.reverse()) : real;
+      return platform === 'win32' ? full.toLowerCase() : full;
+    }
+    const parent = dirname(current);
+    if (parent === current) return platform === 'win32' ? file.toLowerCase() : file;
+    tail.push(basename(current));
+    current = parent;
+  }
+}
+
+function geminiSettingsRoot(configDir: string, home: string, platform: NodeJS.Platform) {
+  const root = geminiRoot(configDir, platform);
+  if (root) return root;
+  const defaultRoot = join(home, '.gemini');
+  if (canonicalPath(configDir, platform) === canonicalPath(join(defaultRoot, 'config'), platform))
+    return defaultRoot;
+}
+
 const format = (data: unknown) => JSON.stringify(data, null, 2) + '\n';
 
 /** Repairs or removes only entries that still match the last install. Conflicts appear in problem. */
@@ -114,7 +139,7 @@ export function geminiSetup(
   const managed = () =>
     Boolean(
       owned.mcp ||
-      owned.permission ||
+      Object.keys(owned.permissions ?? {}).length ||
       Object.keys(owned.hooks).length ||
       Object.keys(owned.skills).length,
     );
@@ -206,44 +231,60 @@ export function geminiSetup(
     return action === 'install';
   });
 
-  const root = geminiRoot(configDir, platform);
-  const permission = !root
-    ? true
-    : inspect(join(root, 'antigravity-cli', 'settings.json'), (raw) => {
-        if (raw === undefined && action !== 'install') {
-          if (action === 'remove') delete owned.permission;
-          return false;
-        }
-        const data = parseSettings(raw || '{}');
-        const permissions = data.permissions === undefined ? {} : object(data.permissions);
-        if (permissions.allow !== undefined && !Array.isArray(permissions.allow))
-          throw new Error('Expected permissions.allow to be an array.');
-        const allow = permissions.allow ? [...permissions.allow] : [];
-        const has = allow.includes(MCP_PERMISSION);
-        if (action === 'status') return has;
-        if (action === 'install') {
-          if (has) return true;
-          allow.push(MCP_PERMISSION);
-          permissions.allow = allow;
-          data.permissions = permissions;
-          owned.permission = MCP_PERMISSION;
-        } else {
-          const ours = owned.permission === MCP_PERMISSION;
-          delete owned.permission;
-          if (!ours || !has) return false;
-          const kept = allow.filter((entry) => entry !== MCP_PERMISSION);
-          if (kept.length) permissions.allow = kept;
-          else delete permissions.allow;
-          if (Object.keys(permissions).length) data.permissions = permissions;
-          else delete data.permissions;
-        }
-        changes.push({
-          file: join(root, 'antigravity-cli', 'settings.json'),
-          before: raw,
-          after: format(data),
-        });
-        return action === 'install';
+  const root = geminiSettingsRoot(configDir, home, platform);
+  let permission = false;
+  if (!root) {
+    if (action !== 'remove')
+      problems.push(
+        configDir +
+          ': Cannot locate antigravity-cli/settings.json. Allow ' +
+          MCP_PERMISSION +
+          ' in Antigravity CLI settings.',
+      );
+  } else if (action !== 'install' || status.mcp) {
+    const settingsFile = join(root, 'antigravity-cli', 'settings.json');
+    const key = canonicalPath(settingsFile, platform);
+    const clearOwnedPermission = () => {
+      if (!owned.permissions) return;
+      delete owned.permissions[key];
+      if (!Object.keys(owned.permissions).length) delete owned.permissions;
+    };
+    permission = inspect(settingsFile, (raw) => {
+      if (raw === undefined && action !== 'install') {
+        if (action === 'remove') clearOwnedPermission();
+        return false;
+      }
+      const data = parseSettings(raw ?? '{}');
+      const permissions = data.permissions === undefined ? {} : object(data.permissions);
+      if (permissions.allow !== undefined && !Array.isArray(permissions.allow))
+        throw new Error('Expected permissions.allow to be an array.');
+      const allow = permissions.allow ? [...permissions.allow] : [];
+      const has = allow.includes(MCP_PERMISSION);
+      if (action === 'status') return has;
+      if (action === 'install') {
+        if (has) return true;
+        allow.push(MCP_PERMISSION);
+        permissions.allow = allow;
+        data.permissions = permissions;
+        owned.permissions = { ...owned.permissions, [key]: MCP_PERMISSION };
+      } else {
+        const ours = owned.permissions?.[key] === MCP_PERMISSION;
+        clearOwnedPermission();
+        if (!ours || !has) return false;
+        const kept = allow.filter((entry) => entry !== MCP_PERMISSION);
+        if (kept.length) permissions.allow = kept;
+        else delete permissions.allow;
+        if (Object.keys(permissions).length) data.permissions = permissions;
+        else delete data.permissions;
+      }
+      changes.push({
+        file: settingsFile,
+        before: raw,
+        after: format(data),
       });
+      return action === 'install';
+    });
+  }
   status.mcp &&= permission;
 
   const installed = skills.map(([name, markdown]) => {
