@@ -1,5 +1,13 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2121,6 +2129,89 @@ it('keeps a detached Gemini conversation available for reconnect', async () => {
   expect(args[args.indexOf('--conversation') + 1]).toBe('a');
   expect(args).not.toContain('--prompt-interactive');
 });
+
+it.skipIf(process.platform === 'win32').each(['empty', 'late', 'input', 'changed', 'replaced'])(
+  'recovers the first Gemini assignment only with a safe transcript (%s)',
+  async (mode) => {
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: null }],
+    });
+    const step = daemon.projects.get(projectId).steps[0]!;
+    const { id } = await rpc.request('sessions.create', {
+      cwd: cwd(),
+      projectId,
+      stepIds: [step.id],
+    });
+    const first = await waitForLaunch(id);
+    const file = join(home, 'first.jsonl');
+    const input =
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        content: 'Owner message',
+      }) + '\n';
+    if (mode !== 'late') writeFileSync(file, mode === 'input' ? input : '');
+    await first.status('first', mode === 'late' ? { transcript_path: null } : {});
+    expect(first.session().state).toBe('idle');
+    const restart = async () => {
+      rpc.close();
+      await daemon.stop();
+      await boot();
+      await waitFor(() => !first.session().needsReopen);
+      const resumed = await waitForLaunch(id);
+      expect(resumed.args).toContain('first');
+      return async (transcriptPath: string | null, agentState = 'idle') => {
+        await rpc.request('gemini.status', {
+          sessionId: id,
+          launchId: resumed.terminal.id,
+          conversationId: 'first',
+          transcriptPath,
+          agentState,
+          taskCount: 0,
+          toolConfirmationPending: false,
+          searchPath: env().PATH,
+        });
+        await daemon.sessions.geminiMessages.settle();
+      };
+    };
+    const status = await restart();
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    if (mode === 'late') {
+      await status(null);
+      await status(file);
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+      expect(existsSync(file)).toBe(false);
+      writeFileSync(file, '');
+    }
+    if (mode === 'changed') writeFileSync(file, input);
+    if (mode === 'replaced') {
+      renameSync(file, file + '.old');
+      writeFileSync(file, '');
+    }
+    await status(file);
+    if (mode === 'changed' || mode === 'input' || mode === 'replaced') {
+      expect(readFileSync(file, 'utf8')).toBe(mode === 'replaced' ? '' : input);
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+      return;
+    }
+    const receipt = readFileSync(file, 'utf8');
+    expect(receipt.match(/\[sessionhub restart\]/g)).toHaveLength(1);
+    expect(receipt).toContain(step.id);
+    await status(file);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    const again = await restart();
+    await again(file);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    if (mode === 'late') await again(file, 'working');
+    else await invoke('first');
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+    await again(file);
+    expect(readFileSync(file, 'utf8')).toBe(receipt);
+  },
+);
 
 it
   .skipIf(process.platform === 'win32')

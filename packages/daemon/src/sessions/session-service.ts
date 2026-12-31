@@ -694,7 +694,7 @@ interface Continuation {
   conversation: string;
   queued: boolean;
   initial?: SavedProjectPrompt;
-  geminiReady?: () => boolean;
+  geminiReady?: () => boolean | 'wait';
 }
 
 type StopScan = 'closing' | 'skipped' | 'failed';
@@ -2724,7 +2724,9 @@ export class SessionService {
           conversation,
           ...(initial && { initial }),
           queued: !!initial?.submitted,
-          ...(this.gemini.has(terminal.id) && { geminiReady: this.gemini.restartCheck(session) }),
+          ...(this.gemini.has(terminal.id) && {
+            geminiReady: this.gemini.restartCheck(session, !!initial),
+          }),
         });
     }
     const resumed = this.agentTerminal(sessionId);
@@ -3051,6 +3053,8 @@ export class SessionService {
 
   clearInitialPrompt(sessionId: string): void {
     const terminal = this.agentTerminal(sessionId);
+    if (terminal && this.continuations.get(terminal.id)?.initial)
+      this.clearContinuation(terminal.id);
     const launch = terminal && this.launches.get(terminal.id);
     if (launch) {
       launch.initialPromptPending = false;
@@ -4539,17 +4543,20 @@ export class SessionService {
       (session.state === 'idle' || session.state === 'starting')
     )
       return;
+    if (!event && session.state === 'idle' && pending.initial?.submitted) return;
+    const ready = event
+      ? event.event === 'SessionStart' && event.payload.session_id === pending.conversation
+      : pending.geminiReady?.();
     if (
       session.state !== 'idle' ||
-      (event
-        ? event.event !== 'SessionStart' || event.payload.session_id !== pending.conversation
-        : !pending.geminiReady?.() ||
-          (!pending.queued && !!this.geminiMessages.pending(session.id)))
+      !ready ||
+      (!event && !pending.queued && !!this.geminiMessages.pending(session.id))
     ) {
       this.clearContinuation(terminal.id);
       return;
     }
-    if (!pending.queued) await this.sendContinuation(session.id, terminal.id, pending);
+    if (ready !== 'wait' && !pending.queued)
+      await this.sendContinuation(session.id, terminal.id, pending);
   }
 
   private async sendContinuation(
@@ -4569,7 +4576,7 @@ export class SessionService {
       const current = this.store.getSession(sessionId);
       return (
         this.continuations.get(terminalId) === pending &&
-        pending.geminiReady?.() !== false &&
+        (!pending.geminiReady || pending.geminiReady() === true) &&
         current?.state === 'idle' &&
         current.agentSessionId === pending.conversation &&
         (!initial ||
