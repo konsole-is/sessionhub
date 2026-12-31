@@ -69,6 +69,19 @@ describe('useStarts', () => {
     });
   });
 
+  it('says that the agent runs the review', async () => {
+    const { request } = installBridge({ 'reviews.start': () => session() });
+    const { result } = setup();
+    await act(async () => {
+      result.current.begin({ ...review, review: { ...review.review, autoreview: true } });
+    });
+    expect(request).toHaveBeenLastCalledWith('reviews.start', {
+      repo: '/work/api',
+      number: 9,
+      autoreview: true,
+    });
+  });
+
   it('refreshes an unknown session list without replacing it with just the review', async () => {
     installBridge({ 'reviews.start': () => session({ id: 'r1' }) });
     const { client, result } = setup();

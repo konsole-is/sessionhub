@@ -1,7 +1,12 @@
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { ApprovalWait, ReviewView as View } from '@sessionhub/protocol';
+import {
+  FEATURES,
+  type ApprovalWait,
+  type Feature,
+  type ReviewView as View,
+} from '@sessionhub/protocol';
 import { keys } from '../../api/queries.ts';
 import { when } from '../../components/format.ts';
 import { installBridge } from '../../test/bridge.ts';
@@ -23,7 +28,9 @@ type Handlers = Parameters<typeof installBridge>[0];
 
 const host = { viewer: 'owner', comments: [], reviews: [], sentReviews: [sentReview()] };
 
-const show = (view: View, handlers: Handlers = {}) => {
+const asksFeatures = vi.fn();
+
+const show = (view: View, handlers: Handlers = {}, features: Feature[] = [...FEATURES]) => {
   const { request } = installBridge({
     'reviews.get': () => view,
     'reviews.setPermission': () => null,
@@ -31,6 +38,9 @@ const show = (view: View, handlers: Handlers = {}) => {
     'reviews.submit': () => ({ submitted: 0, reviewId: 'PRR_9' }),
     ...handlers,
   });
+  asksFeatures.mockReset();
+  asksFeatures.mockResolvedValue({ app: '0.2.0', daemon: '0.1.0', features });
+  window.sessionhub!.daemonInfo = asksFeatures;
   const onWrite = vi.fn();
   const { client } = renderWithQueries(
     <ReviewsView sessionId="s1" agent="Claude" onOpenFile={() => {}} onWrite={onWrite} />,
@@ -105,6 +115,28 @@ describe('the approval of a review', () => {
       sessionId: 's1',
       permission: 'ask',
     });
+  });
+
+  it('has a fourth level, which hands the whole review to the agent', async () => {
+    const { request, user } = show(reviewView({ host, approval: approval() }));
+    await user.click(await rowOf('When settled'));
+    await user.click(
+      await screen.findByRole('radio', {
+        name: /^Run the whole review.*marked \[Claude Autoreview\]/,
+      }),
+    );
+    expect(request).toHaveBeenCalledWith('reviews.setPermission', {
+      sessionId: 's1',
+      permission: 'autoreview',
+    });
+  });
+
+  it('leaves the fourth level out when the daemon cannot run a review', async () => {
+    const { user } = show(reviewView({ host, approval: approval() }), {}, ['review-approval']);
+    await user.click(await rowOf('When settled'));
+    await waitFor(() => expect(asksFeatures).toHaveBeenCalled());
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
+    expect(screen.queryByRole('radio', { name: /^Run the whole/ })).not.toBeInTheDocument();
   });
 
   it('says why a level did not change', async () => {

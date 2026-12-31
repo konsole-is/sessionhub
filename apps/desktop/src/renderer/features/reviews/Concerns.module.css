@@ -6,6 +6,20 @@
 .pane > * + * {
   margin-top: var(--space-4);
 }
+.autoreview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) var(--border-style) var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--accent-tint);
+}
+.autoreview p {
+  flex: 1;
+  margin: 0;
+}
 .tabRow {
   display: flex;
   flex-wrap: wrap;

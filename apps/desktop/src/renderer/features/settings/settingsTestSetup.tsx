@@ -1,18 +1,25 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { defaultConfig, type Config } from '@sessionhub/protocol';
+import { vi } from 'vitest';
+import { defaultConfig, FEATURES, type Config, type Feature } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView, type SectionId } from './SettingsView.tsx';
 
 /**
- * Opens Settings on the tab `section`, with the reviews settings `reviews` over the defaults.
- * `saved` gives the configuration of the last save.
+ * Opens Settings on the tab `section`, with the reviews settings `reviews` over the defaults, and
+ * a daemon that names `features`. `saved` gives the configuration of the last save.
  */
-export async function openSettings(section: SectionId, reviews: Partial<Config['reviews']> = {}) {
+export async function openSettings(
+  section: SectionId,
+  reviews: Partial<Config['reviews']> = {},
+  features: Feature[] = [...FEATURES],
+) {
   const current = defaultConfig();
   current.reviews = { ...current.reviews, ...reviews };
-  const bridge = installBridge({ 'config.get': () => current });
+  const daemonInfo = vi.fn(async () => ({ app: '0.0.0', daemon: '0.0.0', features }));
+  const bridge = { ...installBridge({ 'config.get': () => current }), daemonInfo };
+  window.sessionhub!.daemonInfo = daemonInfo;
   renderWithQueries(<SettingsView onClose={() => {}} initialSection={section} />);
   const user = userEvent.setup();
   await screen.findAllByRole('heading', { level: 3 });

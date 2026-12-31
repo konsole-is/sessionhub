@@ -6,11 +6,13 @@ import type {
   ReviewView,
 } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
+import { useFeature } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural, when } from '../../components/format.ts';
 import changes from '../changes/Changes.module.css';
 import git from '../git/Git.module.css';
+import { autoreviewHint } from './review.ts';
 import { useReviewState } from './reviewState.ts';
 import styles from './Concerns.module.css';
 
@@ -69,6 +71,7 @@ const levels = (agent: string): Array<[ReviewPermission, label: string, hint: st
     'Also without my review',
     `${agent} goes through the pull request, and sessionhub can approve before you review it.`,
   ],
+  ['autoreview', 'Run the whole review', autoreviewHint(agent)],
 ];
 
 const settledText = (agent: string): Record<ReviewPermission, string> => ({
@@ -153,10 +156,12 @@ function ReminderRow({ view, reminder }: { view: ReviewView; reminder: ReviewRem
 export function ApprovalRows() {
   const { view, agent } = useReviewState();
   const action = useAction();
+  const canAutoreview = useFeature('autoreview') ?? false;
   const { approval, reminder, pullRequest, sessionId } = view;
   const isEnded = pullRequest.state === 'merged' || pullRequest.state === 'closed';
   if (!approval || pullRequest.isOwn || isEnded) return null;
   const { waitsOn, permission } = approval;
+  const choices = levels(agent).filter(([level]) => level !== 'autoreview' || canAutoreview);
   const tone = needsOwner.has(waitsOn)
     ? 'waiting'
     : waitsOn === null || waitsOn === 'approved' || waitsOn === 'permission'
@@ -173,7 +178,7 @@ export function ApprovalRows() {
       <ChoiceRow label="When settled" value={settledText(agent)[permission]}>
         {(id) => (
           <div id={id} role="radiogroup" aria-label="Who approves" className={styles.levels}>
-            {levels(agent).map(([level, label, hint]) => (
+            {choices.map(([level, label, hint]) => (
               <label key={level}>
                 <input
                   type="radio"

@@ -12,6 +12,7 @@ sessionhub is not another code editor. It is mission control for your agents.
 - Hand off review feedback. Comments on GitHub go straight to the agent, which answers and resolves them.
 - Review the pull requests of others in the app. An agent groups the files, answers your questions and proposes comments. You write the review beside the code, and nothing goes to GitHub before you submit it.
 - Follow a review until it is settled. The agent checks each change against what you asked for, and tells you only what needs you. When nothing is open any more, sessionhub approves for you, if you allow it.
+- Hand over a whole review. The agent comments on the pull request, follows the fixes, resolves the discussions and approves. A label such as `[Claude Autoreview]` marks each comment, and you can take over at any time.
 - Talk instead of type. Hold a key and speak your next instruction.
 - Close the window, and your agents keep working. sessionhub stays in the system tray and tells you when an agent needs you.
 - Nothing gets lost. After a restart of your computer, open sessionhub, and your agents pick up where they left off.
