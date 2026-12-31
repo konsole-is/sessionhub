@@ -6192,6 +6192,84 @@ it.each(['refresh', 'checkout', 'saved question', 'fork'])(
   },
 );
 
+it.each(['pending', 'accepted'])(
+  'preserves newer background work across a delayed PreInvocation (%s report)',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    if (timing === 'accepted') await invoke('a');
+    const promptAt = Date.now();
+    const stopAt = promptAt + 1;
+    await waitFor(() => Date.now() > stopAt);
+    const running = () => a.status('a', { subagents: [{ status: 'running' }] });
+    const prompt = () =>
+      hook('a', 'PreInvocation', { lastUserInput: 'Run tests', invocationNum: 0 }, promptAt);
+    if (timing === 'pending') await delayRefresh(running, prompt);
+    else {
+      await running();
+      await prompt();
+    }
+    await call('a', 'end_turn', completionReport);
+    await hook('a', 'Stop', { fullyIdle: true }, stopAt);
+    expect(a.session()).toMatchObject({ state: 'working', done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    expect(daemon.store.geminiStops(a.id)).not.toContain(stopAt);
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['repeated', 'out of order', 'fork'])(
+  'keeps the newest partial cancellation after the turn ends (%s)',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    await hook('a', 'PreInvocation', { lastUserInput: 'Run tests' }, 50);
+    const cancel = (at: number) =>
+      hook('a', 'Stop', { terminationReason: 'USER_CANCELED', fullyIdle: false }, at);
+    await cancel(100);
+    if (timing === 'fork') await a.status('fork');
+    await cancel(300);
+    if (timing === 'out of order') await cancel(150);
+    if (timing === 'fork') await a.status('a', { agent_state: 'unknown' });
+    await hook('a', 'Stop', { fullyIdle: true }, 200);
+    expect(a.session().state).toBe('working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    expect(daemon.store.geminiStops(a.id)).not.toContain(200);
+    await hook('a', 'Stop', { fullyIdle: true }, 400);
+    expect(a.session().state).toBe('idle');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['before', 'after'])(
+  'orders an idle report received %s a repeated partial cancellation during refresh',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const cancel = (at: number) =>
+      hook('a', 'Stop', { terminationReason: 'USER_CANCELED', fullyIdle: false }, at);
+    const firstAt = Date.now();
+    await cancel(firstAt);
+    const earlier = firstAt + 1;
+    await waitFor(() => Date.now() > earlier);
+    await delayRefresh(
+      () => a.status('a'),
+      async () => {
+        const received = Date.now();
+        await waitFor(() => Date.now() > received);
+        await cancel(timing === 'before' ? Date.now() : earlier);
+      },
+    );
+    expect(a.session().state).toBe(timing === 'before' ? 'working' : 'idle');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(timing === 'after');
+    await a.status('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it.each(['accepted', 'pending'])(
   'preserves a newer running report across delayed partial cancellation (%s)',
   async (timing) => {

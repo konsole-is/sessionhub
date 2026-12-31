@@ -264,12 +264,13 @@ export class GeminiAdapter {
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (launch.status?.conversationId !== conversationId) delete launch.status;
     const background = hasGeminiBackgroundWork(status);
+    const reportedAt = Date.now();
     const claim = {
       conversationId,
       pending: true,
       parentIdle: agentState === 'idle',
       toolConfirmationPending,
-      backgroundAt: background ? Date.now() : undefined,
+      backgroundAt: background ? reportedAt : undefined,
     };
     launch.claim = claim;
     if (
@@ -296,6 +297,9 @@ export class GeminiAdapter {
     if (
       this.launches.get(launchId) !== launch ||
       generation !== launch.generation ||
+      (!background &&
+        launch.backgroundAfterCancelAt !== undefined &&
+        reportedAt < launch.backgroundAfterCancelAt) ||
       !this.live(launchId, id)
     )
       return null;
@@ -457,7 +461,10 @@ export class GeminiAdapter {
   }
 
   private submitted(launch: Launch) {
-    delete launch.backgroundAfterCancelAt;
+    if (launch.backgroundAfterCancelAt !== undefined) {
+      launch.backgroundAt = this.latestBackgroundAt(launch);
+      delete launch.backgroundAfterCancelAt;
+    }
     if (!launch.turn) {
       launch.submittedBetweenTurns = true;
       return;
@@ -601,8 +608,8 @@ export class GeminiAdapter {
     this.store.addActivity(session.id, patch.attention, 'attention');
   }
 
-  private advanceTurn(launch: Launch) {
-    delete launch.backgroundAt;
+  private advanceTurn(launch: Launch, backgroundAt?: number) {
+    launch.backgroundAt = backgroundAt;
     delete launch.backgroundAfterCancelAt;
     delete launch.beforePermission;
     launch.turnRevision = ++this.revision;
@@ -712,7 +719,7 @@ export class GeminiAdapter {
             (input && previous && input !== previous.text));
         if (!launch.turn || newPrompt) {
           if (!launch.turn && event.event === 'PostToolUse') return;
-          this.advanceTurn(launch);
+          this.advanceTurn(launch, this.latestBackgroundAt(launch));
           delete launch.submittedBetweenTurns;
           launch.activitySinceIdle = true;
           launch.turn = { hooksSeen: true };
@@ -742,6 +749,15 @@ export class GeminiAdapter {
       case 'Stop': {
         if (!canceled && payload.fullyIdle !== true) return;
         if (stale || !launch.turn) {
+          if (
+            !stale &&
+            canceled &&
+            payload.fullyIdle === false &&
+            launch.backgroundAfterCancelAt !== undefined
+          ) {
+            launch.backgroundAfterCancelAt = Math.max(launch.backgroundAfterCancelAt, at);
+            return;
+          }
           if (this.current(id) !== launch) return;
           if (!stale && payload.fullyIdle === true && backgroundAt !== undefined)
             this.finishBackground(launch);
@@ -759,11 +775,10 @@ export class GeminiAdapter {
           resetTurn(id, 'canceled');
           if (payload.fullyIdle === true) this.finishIdle(launch);
           else {
-            this.advanceTurn(launch);
+            this.advanceTurn(launch, stillWorking ? backgroundAt : undefined);
             delete launch.turn;
           }
           if (stillWorking) {
-            launch.backgroundAt = backgroundAt;
             launch.backgroundAfterCancelAt = at;
             launch.activitySinceIdle = false;
           }
