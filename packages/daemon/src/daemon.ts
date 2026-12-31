@@ -257,6 +257,7 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
+      codexReconnected: (id, threadId) => this.turns.restoreDependencyWait(id, threadId),
       confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
       geminiCommentAccepted: (id) => this.recoverReplies(id),
       hasReadItem: (key) => this.reviews.hasReadItem(key),

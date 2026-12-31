@@ -1,7 +1,8 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { SessionService } from '../src/sessions/session-service.ts';
 import {
   agentChain,
   client,
@@ -9,20 +10,22 @@ import {
   home,
   hookEvent,
   paths,
+  repo,
   restartDaemon,
   setConfig,
   startSession,
   useDaemon,
 } from './daemon-suite.ts';
-import { fakeAgentCommand, oneLine } from './helpers.ts';
+import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine } from './helpers.ts';
 import { waitFor, waitForAgentArgs, waitForAgentOutput } from './review-daemon.ts';
 
 describe('dependency waits across a daemon restart', () => {
   useDaemon();
 
-  async function waiting() {
+  async function waiting(agent = 'claude') {
+    const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
     await setConfig({
-      agents: { fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` } },
+      agents: { fake: { command, resume: `${command} --resume {id}` } },
       remindToReport: false,
     });
     const {
@@ -31,7 +34,11 @@ describe('dependency waits across a daemon restart', () => {
     const hook = (event: string) =>
       client.request(
         'hooks.event',
-        hookEvent(event, { session_id: 'original' }, { sessionEnv: id }),
+        hookEvent(
+          event,
+          { session_id: 'original' },
+          { sessionEnv: id, agent, searchPath: process.env.PATH },
+        ),
       );
     await hook('SessionStart');
     await hook('UserPromptSubmit');
@@ -98,6 +105,23 @@ describe('dependency waits across a daemon restart', () => {
     };
     return { id, docs: docs!, hook, end, complete, set, output, restart };
   }
+
+  it('resumes through the original Codex queue without another hook', async () => {
+    const log = join(home, 'queue.log');
+    writeFileSync(
+      join(repo, 'queue'),
+      `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n');`,
+    );
+    const { id, docs, complete, set } = await waiting('codex');
+    set(true);
+    await restartDaemon();
+    complete();
+    await waitFor(() => daemon.sessions.queueOpen(id));
+    const queued = () => (existsSync(log) ? readFileSync(log, 'utf8') : '');
+    await waitFor(() => queued().includes(`prerequisites of your step ${docs}`));
+    expect(queued()).toContain('--thread=original --message=[sessionhub project]');
+    expect(daemon.sessions.get(id)).toMatchObject({ state: 'waiting', hooksSeen: false });
+  });
 
   it('resumes once after the same conversation reconnects and the owner enables autopilot', async () => {
     const { docs, hook, complete, set, output, restart } = await waiting();
@@ -247,6 +271,99 @@ describe('dependency waits across a daemon restart', () => {
       const quiet = await restart();
       await hook('SessionStart');
       await quiet();
+    },
+  );
+});
+
+describe('project capacity during interrupted turn recovery', () => {
+  useDaemon();
+
+  it.each(['accepted', 'uncertain', 'refused', 'cancelled'])(
+    'keeps one slot until the continuation ends or is cancelled (%s)',
+    async (result) => {
+      await setConfig({
+        agents: {
+          fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` },
+        },
+        remindToReport: false,
+      });
+      const {
+        session: { id },
+      } = await startSession();
+      const hook = (event: string) =>
+        client.request(
+          'hooks.event',
+          hookEvent(event, { session_id: 'original' }, { sessionEnv: id }),
+        );
+      await hook('UserPromptSubmit');
+      expect(daemon.sessions.get(id).state).toBe('working');
+      const { id: projectId } = daemon.projects.create({ name: 'Parser', fromSessionId: id });
+      const view = () => daemon.projects.get(projectId);
+      daemon.projects.request(
+        projectId,
+        { kind: 'addRepository', path: repo, name: 'repo' },
+        { sessionId: null, confirmed: [] },
+      );
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'add', title: 'Docs', sessionId: null, after: null }],
+      });
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'declare', stepId: view().steps[0]!.id, waitsFor: [], repository: null }],
+      });
+      daemon.projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 1 });
+      const release = Promise.withResolvers<void>();
+      const original = SessionService.prototype.reopen;
+      const reopen = vi
+        .spyOn(SessionService.prototype, 'reopen')
+        .mockImplementationOnce(async function (this: SessionService, ...args) {
+          await release.promise;
+          return original.apply(this, args);
+        });
+      const starts = vi.spyOn(SessionService.prototype, 'create');
+      onTestFinished(() => starts.mockRestore());
+      const held = async () => {
+        daemon.notifier.changed('sessions');
+        await setImmediate();
+        await setImmediate();
+        expect(starts).not.toHaveBeenCalled();
+      };
+      try {
+        await restartDaemon();
+        expect(reopen).toHaveBeenCalledWith(id, 'original');
+        await held();
+      } finally {
+        release.resolve();
+        reopen.mockRestore();
+      }
+      await waitFor(() => !daemon.sessions.get(id).needsReopen);
+      const terminal = daemon.sessions.agentTerminal(id)!;
+      await waitForAgentOutput(() => daemon.host.buffer(terminal.id), 'fake agent ready');
+      await held();
+      if (result === 'cancelled') {
+        daemon.sessions.ownerTypes(terminal.id, 'own prompt\r');
+      } else {
+        const send = async () => {
+          if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+          return true;
+        };
+        daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+        const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
+        if (result === 'refused') delivery.mockResolvedValue(false);
+        const recovery = vi.spyOn(daemon.sessions, 'continueAfterRestart');
+        await hook('SessionStart');
+        await recovery.mock.results[0]!.value;
+        expect(delivery).toHaveBeenCalledOnce();
+        if (result !== 'refused') {
+          await held();
+          await hook('UserPromptSubmit');
+          await held();
+          await hook('Stop');
+        }
+      }
+      await waitFor(() => !!view().steps[0]?.sessionId);
+      expect(starts).toHaveBeenCalledOnce();
     },
   );
 });

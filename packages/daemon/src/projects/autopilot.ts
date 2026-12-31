@@ -116,7 +116,7 @@ export class Autopilot {
         state === 'working' ||
         state === 'starting' ||
         // SessionStart can report idle before the agent begins its first turn.
-        (state === 'idle' && sessions.launchOf(id)?.initialPromptPending) ||
+        (state === 'idle' && sessions.hasPendingPrompt(id)) ||
         (state === 'waiting' && end && (this.resuming.has(end) || this.submitted.has(end)))
       )
         slots--;
@@ -153,16 +153,15 @@ export class Autopilot {
     const { store, projects } = this.options;
     if (this.stopping.signal.aborted || !store.project(projectId)) return;
     const view = projects.get(projectId);
-    if (view.autopilot?.enabled && this.capacity(view) >= 0) return view;
+    if (view.autopilot?.enabled) return view;
   }
 
   private async launch(view: ProjectView, { path, stepIds }: Group): Promise<void> {
     const { sessions, projects, config } = this.options;
     const projectId = view.project.id;
     const prompt = view.autopilot!.prompt ?? config().autopilotPrompt;
-    const current = (sessionId?: string) => {
-      const now = this.enabled(projectId);
-      if (!now || (sessionId && !now.sessionIds.includes(sessionId))) return false;
+    const sameSteps = (now: ProjectView, sessionId?: string) => {
+      if (sessionId && !now.sessionIds.includes(sessionId)) return false;
       return stepIds.every((id) => {
         const step = now.steps.find((one) => one.id === id);
         return (
@@ -173,23 +172,28 @@ export class Autopilot {
         );
       });
     };
+    const current = (sessionId?: string) => {
+      const now = this.enabled(projectId);
+      return !!now && this.capacity(now) >= 0 && sameSteps(now, sessionId);
+    };
+    const onFailure = (message: string) => {
+      const now = this.enabled(projectId);
+      if (!now || !sameSteps(now)) return;
+      projects.request(
+        projectId,
+        { kind: 'recordStartFailure', stepIds, message },
+        { sessionId: null, confirmed: [] },
+      );
+    };
     for (const id of stepIds) this.launching.add(id);
     try {
       await sessions.create({ cwd: path, projectId, stepIds }, 'agent', {
         alwaysWorktree: true,
-        autopilot: { prompt, current },
+        autopilot: { prompt, current, onFailure },
       });
     } catch (error) {
-      if ((error instanceof RpcError && error.code === 'cancelled') || !current()) return;
-      projects.request(
-        projectId,
-        {
-          kind: 'recordStartFailure',
-          stepIds,
-          message: error instanceof Error ? error.message : String(error),
-        },
-        { sessionId: null, confirmed: [] },
-      );
+      if (error instanceof RpcError && error.code === 'cancelled') return;
+      onFailure(error instanceof Error ? error.message : String(error));
     } finally {
       for (const id of stepIds) this.launching.delete(id);
       this.wake();
@@ -246,6 +250,7 @@ export class Autopilot {
       return (
         !!now &&
         !!step &&
+        this.capacity(now) >= 0 &&
         turns.turnEnd(sessionId) === end &&
         this.canResume(now, step, sessionId, end)
       );

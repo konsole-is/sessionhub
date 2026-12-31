@@ -144,6 +144,7 @@ import type { IgnoredFileSelection } from '../worktrees/copy-ignored-files.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
+  codexReconnected?: (sessionId: string, threadId: string) => void;
   confirmComment?: (id: number, pending: PendingComment) => void;
   geminiCommentAccepted?: (sessionId: string) => void;
   hasReadItem?: (key: string) => boolean;
@@ -213,6 +214,7 @@ const awaitsReport = ({ hooksSeen, state, attentionKind }: Session): boolean =>
 /** An agent that must report after its start. */
 interface UnreportedStart {
   terminalId: string;
+  onFailure: ((message: string) => void) | undefined;
   at: number;
   overdue: boolean;
   /** The command starts the agent with `exec`, which can replace the shell. */
@@ -582,7 +584,11 @@ export interface InternalCreateOptions {
   /** The project steps that the session takes when it joins `projectId`. */
   steps?: StepReservation;
   /** Check again just before placement and launch. Only the daemon can authorize an automatic start. */
-  autopilot?: { prompt: string; current: (sessionId?: string) => boolean };
+  autopilot?: {
+    prompt: string;
+    current: (sessionId?: string) => boolean;
+    onFailure: (message: string) => void;
+  };
 }
 
 export interface SendOptions {
@@ -698,7 +704,9 @@ export class SessionService {
   private readonly wakes = new Set<() => void>();
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
+  private readonly recovering = new Set<string>();
   private readonly continuations = new Map<string, Continuation>();
+  private readonly codexReconnected: SessionServiceOptions['codexReconnected'];
   readonly gemini: GeminiAdapter;
   readonly geminiMessages: GeminiQueue;
   /** How the agent of each agent terminal was started, by terminal id. */
@@ -793,6 +801,7 @@ export class SessionService {
   }
 
   constructor(options: SessionServiceOptions) {
+    this.codexReconnected = options.codexReconnected;
     this.recordPermissionAnswer =
       options.recordPermissionAnswer ??
       ((_, allow) => ({ state: allow ? 'working' : 'idle', attention: null }));
@@ -910,9 +919,8 @@ export class SessionService {
   }
 
   /**
-   * Shows each session whose agent started START_REPORT_MS or more before `now` and did not
-   * report since as needing the owner, while that agent runs. Call it often during that time,
-   * because only an earlier call can tell the agent from a later job in its terminal.
+   * Alerts the owner when a live agent has not reported after START_REPORT_MS. Can archive
+   * failed automatic starts. Call often to tell the agent from a later job in its terminal.
    */
   async expireStarts(now: number): Promise<void> {
     if (this.stopping) return;
@@ -924,18 +932,23 @@ export class SessionService {
     if (this.stopping || !this.unreported.size) return;
     await this.refreshAgents();
     if (this.stopping) return;
+    const failures: Promise<void>[] = [];
     for (const [sessionId, start] of this.unreported) {
       const session = this.store.getSession(sessionId);
       const due = now - start.at >= START_REPORT_MS;
       const ended = !session || session.hooksSeen || this.agentExited(start, due);
-      if (ended) this.unreported.delete(sessionId);
-      else if (start.overdue || !due || !awaitsReport(session)) continue;
+      if (ended) {
+        this.unreported.delete(sessionId);
+        const failure = session && this.archiveFailedAutomaticStart(session, start);
+        if (failure) failures.push(failure);
+      } else if (start.overdue || !due || !awaitsReport(session)) continue;
       else this.store.addActivity(sessionId, START_NOTICE, 'attention', now);
       if (ended && !start.overdue) continue;
       start.overdue = true;
       this.notifier.changed('sessions');
       this.statusChanged(sessionId);
     }
+    await Promise.all(failures);
   }
 
   /** Whether the agent of `start` left its terminal. A shell without a job yet can still be starting it. */
@@ -949,12 +962,15 @@ export class SessionService {
     return group !== null && group !== start.group;
   }
 
-  /** Whether an `exec` put the agent in the place of the shell. A failed one leaves the shell. */
-  private shellReplaced({ execs, terminalId }: UnreportedStart): boolean {
+  /** A failed `exec` leaves the shell. Treat an unreadable automatic launch as still running. */
+  private shellReplaced({ execs, terminalId, onFailure }: UnreportedStart): boolean {
     // On Windows the shell itself tells that it is idle.
-    if (!execs || process.platform === 'win32') return false;
+    if ((!execs && !onFailure) || process.platform === 'win32') return false;
     const program = this.observeForeground(terminalId).name;
-    return program !== null && programName(program) !== programName(this.ownShell());
+    if (!program) return !!onFailure;
+    const shell = programName(this.ownShell());
+    const name = programName(program);
+    return name !== shell && !(shell === 'sh' && (name === 'dash' || name === 'bash'));
   }
 
   get(sessionId: string): SessionRecord {
@@ -1343,6 +1359,7 @@ export class SessionService {
         },
         mayStart,
         trust,
+        internal.autopilot?.onFailure,
       ).catch(async (error: unknown) => {
         // The owner sees the failure where they started the session. The start of an agent has
         // no such place, so its ended session stays in the list.
@@ -1893,9 +1910,45 @@ export class SessionService {
     }
   }
 
+  private archiveFailedAutomaticStart(
+    session: SessionRecord,
+    start: UnreportedStart,
+  ): Promise<void> | undefined {
+    const { id } = session;
+    if (!start.onFailure || this.queues.has(id) || !this.canArchiveStart(session, start)) return;
+    return this.trackStop(() => this.archiveNow(id, 'failedStart', start)).catch((error: Error) => {
+      process.stderr.write(
+        `could not archive session ${id} after its launch failed: ${error.message}\n`,
+      );
+    });
+  }
+
+  private canArchiveStart(session: SessionRecord, start: UnreportedStart): boolean {
+    if (
+      this.stopping ||
+      session.hooksSeen ||
+      session.state !== 'starting' ||
+      this.geminiConversation(session)
+    )
+      return false;
+    const terminals = this.store.terminalsOf(session.id);
+    return (
+      terminals.length === 1 &&
+      terminals[0]?.id === start.terminalId &&
+      !this.store.descendantsOf(session.id).length &&
+      (!this.host.isAlive(start.terminalId) ||
+        (this.host.runsJob(start.terminalId) === false &&
+          (process.platform !== 'darwin' ||
+            this.host.foregroundGroup(start.terminalId, true) ===
+              this.host.pid(start.terminalId)) &&
+          !this.shellReplaced(start)))
+    );
+  }
+
   private async archiveNow(
     sessionId: string,
     running: 'keep' | 'archive' | 'failedStart',
+    failedStart?: UnreportedStart,
   ): Promise<void> {
     const starting = new Map(this.startingSiblings);
     const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
@@ -1917,7 +1970,14 @@ export class SessionService {
             const session = this.get(id);
             const before = session.state;
             if (before === 'archived' && this.geminiConversation(session)) return;
-            if (running === 'keep' && id !== sessionId) {
+            if (failedStart) {
+              if (
+                !(await this.stopNow(id, 'Stopped', (current) =>
+                  this.canArchiveStart(current, failedStart),
+                ))
+              )
+                return;
+            } else if (running === 'keep' && id !== sessionId) {
               if (before !== 'ended') return;
               if (!this.archiving.has(id)) {
                 marked.push(id);
@@ -1935,6 +1995,9 @@ export class SessionService {
             if (this.startsClosed) return;
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
+            failedStart?.onFailure?.(
+              `${session.agent} exited before checking in. Check its command and arguments in Settings, then retry.`,
+            );
             this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
             archived.push(id);
@@ -2617,6 +2680,9 @@ export class SessionService {
    */
   async resumeAfterStart(interrupted = new Map<string, string>()): Promise<void> {
     const waiting = this.store.listSessions().filter(this.canReopen);
+    for (const session of waiting)
+      if (interrupted.has(session.id) && this.agentConfig(session.agent)?.resume)
+        this.recovering.add(session.id);
     for (const session of waiting) {
       if (this.stopping) return;
       try {
@@ -2625,6 +2691,8 @@ export class SessionService {
         process.stderr.write(
           `could not resume session ${session.id}: ${(error as Error).message}\n`,
         );
+      } finally {
+        if (this.recovering.delete(session.id)) this.notifier.changed('sessions');
       }
     }
   }
@@ -2869,6 +2937,16 @@ export class SessionService {
     return this.launches.get(this.agentTerminal(sessionId)?.id ?? '');
   }
 
+  hasPendingPrompt(sessionId: string): boolean {
+    if (this.recovering.has(sessionId)) return true;
+    const terminal = this.agentTerminal(sessionId);
+    return (
+      !!terminal &&
+      (this.continuations.has(terminal.id) ||
+        !!this.launches.get(terminal.id)?.initialPromptPending)
+    );
+  }
+
   clearInitialPrompt(sessionId: string): void {
     const launch = this.launchOf(sessionId);
     if (launch) launch.initialPromptPending = false;
@@ -3023,7 +3101,13 @@ export class SessionService {
       await this.refreshAgents();
       if (this.stopping) return;
       const session = this.store.getSession(sessionId);
-      if (!session || session.hooksSeen || this.agentTerminal(sessionId)?.id !== terminalId) return;
+      if (
+        !session ||
+        session.hooksSeen ||
+        session.agentSessionId !== threadId ||
+        this.agentTerminal(sessionId)?.id !== terminalId
+      )
+        return;
       if (!this.agentRunning(sessionId)) {
         await pause(RESUME_CHECK_MS);
         continue;
@@ -3036,6 +3120,7 @@ export class SessionService {
       this.inboxes.set(terminalId, inbox);
       if (session.state === 'starting')
         this.store.updateSession(sessionId, { state: 'idle', attention: null });
+      this.codexReconnected?.(sessionId, threadId);
       this.notifier.changed('sessions');
       const pending = this.continuations.get(terminalId);
       if (pending && !pending.queued) await this.sendContinuation(sessionId, terminalId, pending);
@@ -3043,8 +3128,12 @@ export class SessionService {
     }
   }
 
+  private clearContinuation(terminalId: string): void {
+    if (this.continuations.delete(terminalId)) this.notifier.changed('sessions');
+  }
+
   private ownerSubmitted(terminalId: string, questionId?: string) {
-    this.continuations.delete(terminalId);
+    this.clearContinuation(terminalId);
     this.gemini.ownerSubmitted(terminalId, questionId);
   }
 
@@ -4308,7 +4397,7 @@ export class SessionService {
         : !pending.geminiReady?.() ||
           (!pending.queued && !!this.geminiMessages.pending(session.id)))
     ) {
-      this.continuations.delete(terminal.id);
+      this.clearContinuation(terminal.id);
       return;
     }
     if (!pending.queued) await this.sendContinuation(session.id, terminal.id, pending);
@@ -4320,6 +4409,11 @@ export class SessionService {
     pending: Continuation,
   ): Promise<void> {
     pending.queued = true;
+    const submitted = () => {
+      const launch = this.launches.get(terminalId);
+      if (launch && this.continuations.get(terminalId) === pending)
+        launch.initialPromptPending = true;
+    };
     const ready = () => {
       const current = this.store.getSession(sessionId);
       return (
@@ -4342,10 +4436,12 @@ export class SessionService {
             expireOnRestart: true,
             ready,
             canSubmit: ready,
+            onSubmitted: submitted,
+            onUnconfirmed: submitted,
           },
         );
     } finally {
-      this.continuations.delete(terminalId);
+      this.clearContinuation(terminalId);
     }
   }
 
@@ -4852,6 +4948,7 @@ export class SessionService {
     extraEnv: Record<string, string> = {},
     mayStart = () => this.mayLaunch(session.id),
     trust?: SessionWorktree['trust'],
+    onFailure?: (message: string) => void,
   ): Promise<boolean> {
     const record: TerminalRecord = {
       id: randomUUID(),
@@ -4862,7 +4959,7 @@ export class SessionService {
     };
     let launched: boolean;
     try {
-      launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
+      launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust, onFailure);
       if (launched && !launch.gemini) {
         const agy = isAgyCommand(launch.command, this.shellName());
         const key = geminiKey(session.id);
@@ -4920,6 +5017,7 @@ export class SessionService {
     extraEnv: Record<string, string>,
     mayStart: () => boolean,
     trust?: SessionWorktree['trust'],
+    onFailure?: (message: string) => void,
   ): Promise<boolean> {
     const sibling = this.startingSiblings.get(record.sessionId);
     if (sibling) rejectControlCharacters(record.cwd, 'folder');
@@ -5064,9 +5162,10 @@ export class SessionService {
       const reports = this.isCodexSession(this.get(record.sessionId))
         ? 'SESSIONHUB_PROMPT' in extraEnv || codexHasPrompt(launchedCommand, this.shellName())
         : instructionsFor(launchedCommand, this.shellName())?.tracksTurns;
-      if (reports)
+      if (reports || onFailure)
         this.unreported.set(record.sessionId, {
           terminalId: record.id,
+          onFailure,
           at: Date.now(),
           overdue: false,
           execs: claudeCommand(launchedCommand, this.shellName()).exec,
@@ -5100,8 +5199,12 @@ export class SessionService {
     this.launches.delete(terminalId);
     this.uncheckedLaunches.delete(terminalId);
     this.gemini.forget(terminalId);
+    let unreported: UnreportedStart | undefined;
     for (const [sessionId, start] of this.unreported)
-      if (start.terminalId === terminalId) this.unreported.delete(sessionId);
+      if (start.terminalId === terminalId) {
+        unreported = start;
+        this.unreported.delete(sessionId);
+      }
     this.continuations.delete(terminalId);
     this.inboxes.delete(terminalId);
     this.drafts.forget(terminalId);
@@ -5125,12 +5228,16 @@ export class SessionService {
         typeof scan !== 'string' &&
         session.state !== 'archived'
       ) {
-        void this.queueStop(session.id, async () => {
-          if (scan && (await scan) === 'closing') return;
-          // A reopen can replace the agent while its old terminal closes.
-          if (this.agentTerminal(session.id)?.id !== terminalId) return;
-          await this.stopNow(session.id, 'Ended');
-        }).catch((error: Error) => {
+        const archive = unreported && this.archiveFailedAutomaticStart(session, unreported);
+        void (
+          archive ??
+          this.queueStop(session.id, async () => {
+            if (scan && (await scan) === 'closing') return;
+            // A reopen can replace the agent while its old terminal closes.
+            if (this.agentTerminal(session.id)?.id !== terminalId) return;
+            await this.stopNow(session.id, 'Ended');
+          })
+        ).catch((error: Error) => {
           process.stderr.write(`could not end session ${session.id}: ${error.message}\n`);
         });
       }

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreateSessionParams, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
+import { START_REPORT_MS } from '../sessions/session-service.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
 import { gitTestEnv } from '../worktrees/test-repo.ts';
@@ -300,6 +301,118 @@ describe('a session that starts on steps of a project', () => {
       expect(writes).not.toHaveBeenCalled();
       expect(failures()).toEqual([]);
     });
+
+    it('archives an automatic start that fails in the shell and holds the steps for an explicit retry', async () => {
+      initialize();
+      register(folder);
+      declare(parser, docs);
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'recommend', stepIds: [docs, parser], reason: 'One feature' }],
+      });
+      const config = await client.request('config.get', {});
+      await client.request('config.set', {
+        config: {
+          ...config,
+          agents: { fake: { command: 'node --sessionhub-invalid-option', resume: null } },
+        },
+      });
+      const starts = vi.spyOn(daemon.sessions, 'create');
+      set(true);
+      await waitFor(() => starts.mock.results.length > 0);
+      const { id } = await starts.mock.results[0]!.value;
+      const terminal = daemon.sessions.agentTerminal(id)!;
+      await waitFor(() => daemon.host.buffer(terminal.id).includes('bad option'));
+      await vi.waitFor(async () => {
+        await daemon.host.refreshForeground();
+        expect(daemon.host.runsJob(terminal.id)).toBe(false);
+      }, 5000);
+      await Promise.all(
+        [1, 2].map(() => daemon.sessions.expireStarts(Date.now() + START_REPORT_MS)),
+      );
+      expect(daemon.sessions.get(id).state).toBe('archived');
+      expect(view().sessionIds).toEqual([]);
+      expect(holders()).toEqual({ Parser: null, Docs: null });
+      expect(failures()).toEqual([
+        { stepIds: [parser, docs], message: expect.stringMatching(/fake.*command/i) },
+      ]);
+      await client.request('config.set', { config });
+      await afterScheduling();
+      await afterScheduling();
+      expect(starts).toHaveBeenCalledOnce();
+      set(true);
+      expect(await promptFor('Docs')).toContain(parser);
+      expect(failures()).toEqual([]);
+    });
+
+    it('does not archive a quiet automatic agent that replaced its shell', async () => {
+      initialize();
+      register(folder);
+      declare(parser);
+      const config = await client.request('config.get', {});
+      await client.request('config.set', {
+        config: {
+          ...config,
+          agents: { fake: { command: `exec ${fakeAgentCommand}`, resume: null } },
+        },
+      });
+      set(true);
+      await promptFor('Parser');
+      const id = holders().Parser!;
+      const terminal = daemon.sessions.agentTerminal(id)!;
+      await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+      expect(daemon.host.isAlive(terminal.id)).toBe(true);
+      expect(holders().Parser).toBe(id);
+      expect(failures()).toEqual([]);
+    });
+
+    it.each(['exit', 'over limit', 'stop', 'hook', 'manual'])(
+      'leaves a quiet agent alone until its terminal exits before a hook (%s)',
+      async (end) => {
+        initialize();
+        register(folder);
+        declare(parser);
+        if (end === 'manual') await start([parser]);
+        set(true);
+        await promptFor('Parser');
+        const id = holders().Parser!;
+        const terminal = daemon.sessions.agentTerminal(id)!;
+        await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+        expect(daemon.sessions.get(id).state).toBe('starting');
+        expect(failures()).toEqual([]);
+        if (end === 'over limit') {
+          await daemon.sessions.create({ cwd: folder, projectId });
+          await daemon.sessions.create({ cwd: folder, projectId });
+          set(true, null, 1);
+        }
+        if (end === 'hook') {
+          await client.request('hooks.event', {
+            agent: 'claude',
+            event: 'SessionStart',
+            sessionEnv: id,
+            ancestors: [],
+            configDir: null,
+            at: Date.now(),
+            payload: { session_id: 'started' },
+          });
+        }
+        if (end === 'stop') await daemon.sessions.stop(id);
+        else {
+          daemon.host.kill(terminal.id);
+          await daemon.host.waitForExit(terminal.id, 5000);
+          await daemon.sessions.settleStops();
+        }
+        if (end === 'exit' || end === 'over limit') {
+          expect(daemon.sessions.get(id).state).toBe('archived');
+          expect(holders().Parser).toBeNull();
+          expect(failures()).toHaveLength(1);
+        } else {
+          expect(daemon.sessions.get(id).state).toBe('ended');
+          expect(holders().Parser).toBe(id);
+          expect(failures()).toEqual([]);
+        }
+      },
+    );
 
     it('keeps a failed launch visible until the owner retries it', async () => {
       register(folder);
