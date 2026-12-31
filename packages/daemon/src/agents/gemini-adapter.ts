@@ -7,6 +7,7 @@ import {
   type DoneReport,
   type GeminiStatus,
   type HookEventParams,
+  type Session,
 } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { readRegularFile } from '../fs/regular-file.ts';
@@ -52,7 +53,7 @@ interface Launch {
     background: boolean;
   };
   status?: GeminiStatus;
-  staleIdle?: GeminiStatus;
+  staleStatus?: GeminiStatus;
   activitySinceIdle?: boolean;
   submittedBetweenTurns?: boolean;
   backgroundAfterCancelAt?: number;
@@ -73,9 +74,9 @@ interface Launch {
   };
 }
 
-function invalidateIdle(launch: Launch) {
+function invalidateStatus(launch: Launch) {
   launch.generation++;
-  if (launch.status?.agentState === 'idle') launch.staleIdle = launch.status;
+  if (launch.status) launch.staleStatus = launch.status;
 }
 
 export function injectGeminiInstructions(text: string) {
@@ -230,7 +231,7 @@ export class GeminiAdapter {
     const { sessionId: id, launchId } = identity.data;
     const launch = this.launches.get(launchId);
     if (!launch?.matches || launch.sessionId !== id) return null;
-    invalidateIdle(launch);
+    invalidateStatus(launch);
     const generation = launch.generation;
     const parsed = statusSchema.safeParse(params);
     if (!parsed.success) {
@@ -250,8 +251,8 @@ export class GeminiAdapter {
         other.claim?.conversationId === conversationId &&
         (other.claim.pending || this.live(terminalId, other.sessionId))
       ) {
-        invalidateIdle(other);
-        invalidateIdle(launch);
+        invalidateStatus(other);
+        invalidateStatus(launch);
       }
     }
     try {
@@ -289,7 +290,7 @@ export class GeminiAdapter {
     const idle = agentState === 'idle' && !active;
     const surviving = background && launch.backgroundAfterCancelAt !== undefined;
     if (!background && (parentActive || idle)) delete launch.backgroundAfterCancelAt;
-    const backgroundInIdleSession = background && session.state === 'idle' && !session.done;
+    const backgroundInIdleSession = background && session.state === 'idle';
     const savedReport = session.attentionKind === 'question' || session.state === 'waiting';
     const continuingBackground =
       savedReport && background && (agentState === 'idle' || toolConfirmationPending);
@@ -392,19 +393,24 @@ export class GeminiAdapter {
     return launch?.sessionId === id ? launch : undefined;
   }
 
-  hasBackgroundWork(id: string) {
-    const launch = this.current(id);
-    if (!launch?.status) return false;
-    if (launch.claim?.pending)
-      return launch.claim.background || hasGeminiBackgroundWork(launch.status);
-    return launch.status !== launch.staleIdle && hasGeminiBackgroundWork(launch.status);
+  hasBackgroundWork(session: Session) {
+    if (!session.agentSessionId) return false;
+    const launch = this.soleClaim(session.agentSessionId);
+    if (launch?.sessionId !== session.id) return false;
+    const { claim, status } = launch;
+    if (claim?.pending && claim.background) return true;
+    return (
+      !!status &&
+      (claim?.pending || status !== launch.staleStatus) &&
+      hasGeminiBackgroundWork(status)
+    );
   }
 
   resumeReminder(launch: Launch) {
     if (launch.turn?.reminder !== 'pending') return;
     launch.turn.reminder = 'continued';
     delete launch.turn.afterIdle;
-    invalidateIdle(launch);
+    invalidateStatus(launch);
   }
 
   private submitted(launch: Launch) {
@@ -418,7 +424,7 @@ export class GeminiAdapter {
     const launch = this.launches.get(terminalId);
     if (!launch) return;
     this.submitted(launch);
-    invalidateIdle(launch);
+    invalidateStatus(launch);
     const { sessionId } = launch;
     if (
       this.store.getSession(sessionId)?.attentionKind === 'question' &&
@@ -438,7 +444,7 @@ export class GeminiAdapter {
       return accepted;
     } finally {
       for (const client of this.launches.values())
-        if (client.sessionId === launch.sessionId) invalidateIdle(client);
+        if (client.sessionId === launch.sessionId) invalidateStatus(client);
     }
   }
 
@@ -454,7 +460,7 @@ export class GeminiAdapter {
         !!launch &&
         launch.turnRevision <= revision &&
         !launch.turn &&
-        status !== launch.staleIdle &&
+        status !== launch.staleStatus &&
         geminiIdle(status, agentSessionId) &&
         status?.transcriptPath === transcriptPath &&
         unfinishedGeminiRequest(transcriptPath) === input
@@ -468,7 +474,7 @@ export class GeminiAdapter {
     return () => {
       const launch = this.current(id);
       if (!launch || launch !== original || (launch.turn && launch.turn !== turn)) return;
-      if (launch.status === launch.staleIdle) return;
+      if (launch.status === launch.staleStatus) return;
       if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.afterIdle) return;
       return launch.status;
     };
@@ -525,7 +531,7 @@ export class GeminiAdapter {
     delete launch.beforePermission;
     delete launch.submittedBetweenTurns;
     launch.turnRevision = ++this.revision;
-    invalidateIdle(launch);
+    invalidateStatus(launch);
   }
 
   async handle(
@@ -608,7 +614,7 @@ export class GeminiAdapter {
           resetTurn(id, at);
           patch.done = null;
         } else launch.turn.hooksSeen = true;
-        if (launch.turn.afterIdle) invalidateIdle(launch);
+        if (launch.turn.afterIdle) invalidateStatus(launch);
         delete launch.turn.afterIdle;
         if (launch.turn.reminder === 'pending' && (!initial || !invocation))
           launch.turn.reminder = 'continued';

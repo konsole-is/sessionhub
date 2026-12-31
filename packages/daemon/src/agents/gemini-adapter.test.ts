@@ -458,19 +458,58 @@ it('accepts a new prompt without hooks while a canceled turn’s subagent still 
   expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Where next?' });
 });
 
-it('clears an old Done report when a reconnect finds a running subagent', async () => {
+it.each(['same launch', 'reconnect'])(
+  'clears an old Done report when a subagent runs after the final Stop (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    await a.status('a', { agent_state: 'working', subagents: [{ status: 'running' }] });
+    await stop('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    let client = a;
+    if (mode === 'reconnect') {
+      await detachGemini(a);
+      await daemon.sessions.reopen(a.id);
+      client = await waitForLaunch(a.id);
+    }
+    expect(client.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+    await delayRefresh(
+      () => client.status('a', { subagents: [{ status: 'running' }] }),
+      async () => expect.soft((await daemon.sessions.restartStatus()).safe).toBe(false),
+    );
+    expect(client.session()).toMatchObject({ state: 'working', done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await client.status('a', { subagents: [{ status: 'completed' }] });
+    expect(client.session()).toMatchObject({ state: 'idle', done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it('checks the first pending background claim after reconnecting to a saved question', async () => {
   const a = await start();
   await a.status('a');
-  await invoke('a');
-  await call('a', 'end_turn', completionReport);
-  await stop('a');
+  await askWhichBranch();
   await detachGemini(a);
   await daemon.sessions.reopen(a.id);
   const resumed = await waitForLaunch(a.id);
-  expect(resumed.session().done?.summary).toBe('Finished');
-  await resumed.status('a', { subagents: [{ status: 'running' }] });
-  expect(resumed.session()).toMatchObject({ state: 'working', done: null });
+  await delayRefresh(
+    () => resumed.status('a', { subagents: [{ status: 'running' }] }),
+    async () => {
+      expect(resumed.session().attentionKind).toBe('question');
+      expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    },
+  );
   expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+  await resumed.status('a');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  await delayRefresh(
+    () => resumed.status('fork', { subagents: [{ status: 'running' }] }),
+    async () => expect((await daemon.sessions.restartStatus()).safe).toBe(true),
+  );
+  expect(resumed.session().attention).toBe('Which branch?');
 });
 
 it('keeps a final question when a delayed working update includes a subagent', async () => {
