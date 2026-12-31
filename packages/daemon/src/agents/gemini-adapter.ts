@@ -680,14 +680,12 @@ export class GeminiAdapter {
   }
 
   private finishBackground(launch: Launch, at: number) {
-    const { sessionId, nonIdleStopAt, savedAttention } = launch;
+    const { sessionId, savedAttention } = launch;
     const session = this.store.getSession(sessionId);
     this.finishIdle(launch, at);
     launch.activitySinceIdle = true;
-    if (!showsActivity(session)) return;
-    if (savedAttention) this.update(sessionId, savedAttention);
-    else if (nonIdleStopAt !== undefined || session?.attentionKind === 'permission')
-      this.update(sessionId, { state: 'idle', attention: null });
+    if (showsActivity(session))
+      this.update(sessionId, savedAttention ?? { state: 'idle', attention: null });
   }
 
   async handle(

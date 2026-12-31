@@ -3212,6 +3212,23 @@ it.each(['stale sample', 'idle report', 'final Stop', 'working report', 'running
   },
 );
 
+it.each(['terminal', 'saved prompt'])(
+  'settles a hidden question answered before the final Stop without another status (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    await stop('a', { fullyIdle: false });
+    if (source === 'terminal') daemon.sessions.ownerTypes(a.terminal.id, 'Use main\r');
+    else expect(await daemon.sessions.sendPrompt(a.id, 'Use main', true)).toBe(true);
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null, attentionOptions: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it.each(['terminal', 'saved prompt', 'draft', 'fork'])(
   'restores only unanswered questions on idle before the first active update (%s)',
   async (source) => {
