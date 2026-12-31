@@ -687,6 +687,7 @@ interface ProjectPrompt {
 interface SavedProjectPrompt extends ProjectPrompt {
   conversation: string;
   submitted?: true;
+  refused?: true;
 }
 
 type Interrupted = string | SavedProjectPrompt;
@@ -695,6 +696,7 @@ interface Continuation {
   conversation: string;
   queued: boolean;
   initial?: SavedProjectPrompt;
+  retryDelay?: number;
   geminiReady?: () => boolean | 'wait';
 }
 
@@ -2773,9 +2775,15 @@ export class SessionService {
    */
   async resumeAfterStart(interrupted = new Map<string, Interrupted>()): Promise<void> {
     const waiting = this.store.listSessions().filter(this.canReopen);
-    for (const session of waiting)
-      if (interrupted.has(session.id) && this.agentConfig(session.agent)?.resume)
+    for (const session of waiting) {
+      const task = interrupted.get(session.id);
+      if (
+        task &&
+        (typeof task === 'string' || !task.refused) &&
+        this.agentConfig(session.agent)?.resume
+      )
         this.recovering.add(session.id);
+    }
     for (const session of waiting) {
       if (this.stopping) return;
       try {
@@ -3030,12 +3038,13 @@ export class SessionService {
     return this.launches.get(this.agentTerminal(sessionId)?.id ?? '');
   }
 
-  hasPendingPrompt(sessionId: string): boolean {
+  hasPendingPrompt(sessionId: string, includeRefused = false): boolean {
     if (this.recovering.has(sessionId)) return true;
     const terminal = this.agentTerminal(sessionId);
+    const pending = terminal && this.continuations.get(terminal.id);
     return (
       !!terminal &&
-      (this.continuations.has(terminal.id) ||
+      ((!!pending && (includeRefused || !pending.initial?.refused)) ||
         !!this.launches.get(terminal.id)?.initialPromptPending)
     );
   }
@@ -3241,7 +3250,8 @@ export class SessionService {
       this.codexReconnected?.(sessionId, threadId);
       this.notifier.changed('sessions');
       const pending = this.continuations.get(terminalId);
-      if (pending && !pending.queued) await this.sendContinuation(sessionId, terminalId, pending);
+      if (pending && !pending.queued && !pending.initial?.refused)
+        await this.sendContinuation(sessionId, terminalId, pending);
       return;
     }
   }
@@ -4561,17 +4571,41 @@ export class SessionService {
       this.clearContinuation(terminal.id);
       return;
     }
-    if (ready !== 'wait' && !pending.queued)
+    if (ready !== 'wait' && !pending.queued && !pending.initial?.refused)
       await this.sendContinuation(session.id, terminal.id, pending);
+  }
+
+  /** A refused assignment can wait without holding a project slot. */
+  retryProjectPrompts(canWake: (session: SessionRecord) => boolean): void {
+    for (const [terminalId, pending] of this.continuations) {
+      if (pending.queued || !pending.initial?.refused || !this.inboxes.has(terminalId)) continue;
+      const terminal = this.store.getTerminal(terminalId);
+      const session = terminal && this.store.getSession(terminal.sessionId);
+      if (
+        !session ||
+        session.state !== 'idle' ||
+        session.agentSessionId !== pending.conversation ||
+        !this.currentProjectPrompt(session, pending.initial)
+      ) {
+        this.clearContinuation(terminalId);
+        continue;
+      }
+      if (!canWake(session)) continue;
+      void this.sendContinuation(session.id, terminalId, pending, canWake).catch((error: Error) => {
+        process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
+      });
+    }
   }
 
   private async sendContinuation(
     sessionId: string,
     terminalId: string,
     pending: Continuation,
+    canWake?: (session: SessionRecord) => boolean,
   ): Promise<void> {
     pending.queued = true;
     const { initial } = pending;
+    let refused = false;
     const projectId = initial?.projectId ?? this.get(sessionId).projectId;
     const submitted = () => {
       const launch = this.launches.get(terminalId);
@@ -4586,6 +4620,7 @@ export class SessionService {
         (!pending.geminiReady || pending.geminiReady() === true) &&
         current?.state === 'idle' &&
         current.agentSessionId === pending.conversation &&
+        (!canWake || (this.inboxes.has(terminalId) && canWake(current))) &&
         (!initial ||
           (!!this.store.value(initialPromptKey(sessionId)) &&
             this.currentProjectPrompt(current, initial))) &&
@@ -4599,7 +4634,8 @@ export class SessionService {
         if (!ready()) return;
       }
       if (!pending.geminiReady) await this.refreshAgents();
-      if (ready())
+      if (ready()) {
+        const queueOnly = !!initial?.refused || (!!projectId && this.queueOpen(sessionId));
         await this.deliverToAgent(
           sessionId,
           initial?.instructions
@@ -4611,7 +4647,7 @@ export class SessionService {
             ready,
             canSubmit: ready,
             ...(projectId && {
-              returnOnInboxRejection: this.queueOpen(sessionId),
+              returnOnInboxRejection: queueOnly,
               beforeSubmit: () => {
                 const marker: SavedProjectPrompt = {
                   projectId,
@@ -4624,11 +4660,12 @@ export class SessionService {
               },
               onInboxRejected: () => {
                 if (this.continuations.get(terminalId) === pending) {
-                  if (initial) pending.initial = initial;
+                  refused = queueOnly && !!initial?.instructions;
+                  if (initial) pending.initial = refused ? { ...initial, refused: true } : initial;
                   else delete pending.initial;
                   this.store.setValue(
                     initialPromptKey(sessionId),
-                    initial ? JSON.stringify(initial) : null,
+                    pending.initial ? JSON.stringify(pending.initial) : null,
                   );
                 }
               },
@@ -4637,8 +4674,20 @@ export class SessionService {
             onUnconfirmed: submitted,
           },
         );
+      }
     } finally {
-      if (!pending.initial?.submitted) this.clearContinuation(terminalId);
+      if (pending.initial?.refused) {
+        pending.queued = refused;
+        if (refused && !this.stopping) {
+          this.notifier.changed('sessions');
+          pending.retryDelay = Math.min((pending.retryDelay ?? 500) * 2, 30_000);
+          setTimeout(() => {
+            if (this.stopping || this.continuations.get(terminalId) !== pending) return;
+            pending.queued = false;
+            this.notifier.changed('sessions');
+          }, pending.retryDelay).unref();
+        }
+      } else if (!pending.initial?.submitted) this.clearContinuation(terminalId);
     }
   }
 

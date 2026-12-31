@@ -482,7 +482,22 @@ describe('restart before a project session begins its first turn', () => {
       await restartDaemon();
       await waitFor(() => daemon.sessions.queueOpen(id));
     };
-    return { id, send, restart };
+    const refuse = async (after: () => Promise<void>) => {
+      const reply = Promise.withResolvers<boolean>();
+      send.mockReturnValueOnce(reply.promise);
+      await restart();
+      await waitFor(() => send.mock.calls.length > 0);
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      try {
+        reply.resolve(false);
+        await setImmediate();
+        await after();
+        vi.advanceTimersByTime(60_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    return { id, projectId, open, send, restart, refuse };
   };
 
   it.each(['', ' -- "Welcome back"'])(
@@ -513,19 +528,80 @@ describe('restart before a project session begins its first turn', () => {
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the parser.'));
   });
 
-  it('releases an initial project prompt refused by the reconnected Codex queue', async () => {
-    const { id, send } = await startCodexProject('Check the examples');
-    send.mockResolvedValue(false);
-    await restartDaemon();
-    await waitFor(() => send.mock.calls.length > 0);
-    expect(daemon.sessions.queueOpen(id)).toBe(true);
-    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the examples'));
-    expect(send.mock.calls[0]![0]).not.toContain('Check the parser.');
-    await setImmediate();
+  it('releases a refused first assignment and retries it in a manual project', async () => {
+    const { id, projectId, send, refuse } = await startCodexProject('Check the examples');
+    await refuse(async () => {
+      expect(daemon.sessions.queueOpen(id)).toBe(true);
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the examples'));
+      expect(send.mock.calls[0]![0]).not.toContain('Check the parser.');
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+      expect(oneLine(daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id))).not.toContain(
+        'Check the examples',
+      );
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'add', title: 'Docs', sessionId: null, after: null }],
+      });
+      await setImmediate();
+      await setImmediate();
+      expect(send).toHaveBeenCalledOnce();
+    });
+    await waitFor(() => send.mock.calls.length > 1);
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+  });
+
+  it('rechecks project capacity before retrying a refused first assignment after restart', async () => {
+    const { id, projectId, send, open, restart } = await startCodexProject();
+    daemon.projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 1 });
+    send.mockResolvedValueOnce(false);
+    await restart();
+    await waitFor(() => send.mock.calls.length > 0 && !daemon.sessions.hasPendingPrompt(id));
+    const release = Promise.withResolvers<void>();
+    open.mockImplementationOnce(async () => {
+      await release.promise;
+      return { send, close: () => {} };
+    });
+    const delivery = vi.spyOn(SessionService.prototype, 'deliverToAgent');
+    onTestFinished(() => delivery.mockRestore());
+    await restart();
+    await waitFor(() => open.mock.calls.length > 1);
+    const started = daemon.projects.reserveStart(projectId);
+    release.resolve();
+    expect(await delivery.mock.results[0]!.value).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
     expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
-    expect(oneLine(daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id))).not.toContain(
-      'Check the examples',
-    );
+    send.mockRejectedValueOnce(new Error('Lost inbox reply'));
+    started();
+    await waitFor(() => send.mock.calls.length > 1);
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    await restart();
+    await daemon.sessions.refreshAgents();
+    await setImmediate();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+  });
+
+  it('withdraws a refused first assignment on an owner interruption', async () => {
+    const { id, send, refuse } = await startCodexProject();
+    await refuse(async () => {
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'Interrupt',
+          { session_id: 'original' },
+          {
+            sessionEnv: id,
+            agent: 'codex',
+            searchPath: process.env.PATH,
+          },
+        ),
+      );
+    });
+    await setImmediate();
+    await setImmediate();
+    expect(send).toHaveBeenCalledOnce();
+    expect(daemon.sessions.hasPendingPrompt(id, true)).toBe(false);
   });
 
   it.each(['accepted', 'uncertain'])(

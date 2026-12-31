@@ -91,7 +91,8 @@ export class Autopilot {
     setImmediate(() => {
       this.scheduled = false;
       if (this.stopping.signal.aborted) return;
-      const { projects } = this.options;
+      const { projects, sessions } = this.options;
+      sessions.retryProjectPrompts((session) => this.canWake(session));
       for (const id of projects.autopilotProjects()) this.reconcile(projects.get(id));
     });
   }
