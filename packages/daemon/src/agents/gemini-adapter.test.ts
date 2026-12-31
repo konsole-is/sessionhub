@@ -3229,6 +3229,48 @@ it.each(['terminal', 'saved prompt'])(
   },
 );
 
+it.each(['terminal', 'saved prompt'])(
+  'keeps the original question when background work follows input in a fork (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    await stop('a', { fullyIdle: false });
+    await a.status('fork');
+    if (source === 'terminal') daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    else expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(true);
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await stop('a');
+    expect(daemon.overview(a.id).session).toMatchObject({
+      state: 'needs_you',
+      attention: 'Which branch?',
+      attentionOptions,
+      questionId,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it('counts input while the first report after returning from a fork is pending', async () => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  await stop('a', { fullyIdle: false });
+  await a.status('fork');
+  const running = () => a.status('a', { subagents: [{ status: 'running' }] });
+  await delayRefresh(running, async () => daemon.sessions.ownerTypes(a.terminal.id, 'Use main\r'));
+  await running();
+  await call('a', 'end_turn', completionReport);
+  await stop('a');
+  expect(a.session()).toMatchObject({
+    state: 'idle',
+    attention: null,
+    done: { summary: 'Finished' },
+  });
+});
+
 it.each(['terminal', 'saved prompt', 'draft', 'fork'])(
   'restores only unanswered questions on idle before the first active update (%s)',
   async (source) => {
@@ -6682,6 +6724,39 @@ it.each([
     else await a.status('a');
     expect(a.session().state).toBe('idle');
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each([{ subagents: [{ status: 'running' }] }, { task_count: 1 }])(
+  'accepts end_turn when a partial Stop precedes the first background report without hooks (%j)',
+  async (work) => {
+    const a = await start();
+    await a.status('a');
+    await stop('a', { fullyIdle: false });
+    await a.status('a', work);
+    await call('a', 'end_turn', completionReport);
+    expect(a.session()).toMatchObject({ state: 'working', done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['USER_CANCELED', 'ERROR'])(
+  'does not reopen a canceled turn for a surviving subagent after %s',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await stop('a', { fullyIdle: false, terminationReason });
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: null });
   },
 );
 

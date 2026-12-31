@@ -39,6 +39,7 @@ const statusSchema = launchSchema.extend({
 type ResetTurn = (id: string, startedAt: number | 'canceled') => void;
 
 type Prompt = { text: string; revision: number; at: number };
+type NonIdleStop = { at: number; canceled: boolean };
 
 interface Launch {
   sessionId: string;
@@ -59,7 +60,7 @@ interface Launch {
   idleAt?: number;
   activitySinceIdle?: boolean;
   submittedBetweenTurns?: boolean;
-  nonIdleStopAt?: number;
+  nonIdleStop?: NonIdleStop;
   savedAttention?: Pick<
     SessionRecord,
     'state' | 'attention' | 'attentionKind' | 'attentionOptions' | 'waitingSince'
@@ -294,7 +295,7 @@ export class GeminiAdapter {
       listedWork || parentActive ? this.store.findSessionByAgentId('gemini', conversationId) : null;
     const ownerLaunch = owner && (owner.id === id ? launch : this.running(owner.id));
     const workInProgress = (client: Launch) =>
-      client.nonIdleStopAt !== undefined || client.backgroundAt !== undefined;
+      client.nonIdleStop !== undefined || client.backgroundAt !== undefined;
     const confirmsWork = (client: Launch) => listedWork || (parentActive && workInProgress(client));
     const reportedAt = Date.now();
     const claim = {
@@ -326,7 +327,7 @@ export class GeminiAdapter {
     if (
       this.launches.get(launchId) !== launch ||
       generation !== launch.generation ||
-      (!background && launch.nonIdleStopAt !== undefined && reportedAt < launch.nonIdleStopAt) ||
+      (!background && launch.nonIdleStop && reportedAt < launch.nonIdleStop.at) ||
       !this.live(launchId, id)
     )
       return null;
@@ -351,7 +352,7 @@ export class GeminiAdapter {
     const continuesAfterStop =
       !launch.turn &&
       !launch.submittedBetweenTurns &&
-      ((launch.nonIdleStopAt !== undefined && background) ||
+      ((launch.nonIdleStop?.canceled && background) ||
         (active && workInProgress(launch) && (launch.savedAttention !== undefined || savedReport)));
     const backgroundInIdleSession = background && session.state === 'idle';
     const continuingBackground =
@@ -371,7 +372,7 @@ export class GeminiAdapter {
       delete launch.submittedBetweenTurns;
     } else if (idle) {
       delete launch.backgroundAt;
-      delete launch.nonIdleStopAt;
+      delete launch.nonIdleStop;
       launch.idleAt = reportedAt;
       if (launch.turn) launch.turn.afterIdle ??= 'awaitingStop';
       else launch.activitySinceIdle = false;
@@ -460,7 +461,7 @@ export class GeminiAdapter {
 
   private latestBackgroundAt(launch: Launch) {
     const pendingAt = this.pendingClaim(launch)?.backgroundAt;
-    const timestamps = [launch.nonIdleStopAt, launch.backgroundAt, pendingAt].filter(
+    const timestamps = [launch.nonIdleStop?.at, launch.backgroundAt, pendingAt].filter(
       (time) => time !== undefined,
     );
     return timestamps.length ? Math.max(...timestamps) : undefined;
@@ -480,9 +481,9 @@ export class GeminiAdapter {
   }
 
   private submitted(launch: Launch) {
-    if (launch.nonIdleStopAt !== undefined) {
+    if (launch.nonIdleStop) {
       launch.backgroundAt = this.latestBackgroundAt(launch);
-      delete launch.nonIdleStopAt;
+      delete launch.nonIdleStop;
     }
     if (!launch.turn) {
       launch.submittedBetweenTurns = true;
@@ -498,17 +499,19 @@ export class GeminiAdapter {
   ownerSubmitted(terminalId: string, questionId?: string) {
     const launch = this.launches.get(terminalId);
     if (!launch) return;
-    this.submitted(launch);
     invalidateStatus(launch);
     const { sessionId } = launch;
+    const session = this.store.getSession(sessionId);
     if (
+      !session?.agentSessionId ||
+      this.soleClaim(session.agentSessionId) !== launch ||
       (questionId !== undefined &&
-        this.sessions.geminiMessages.questionId(sessionId) !== questionId) ||
-      this.current(sessionId) !== launch
+        this.sessions.geminiMessages.questionId(sessionId) !== questionId)
     )
       return;
+    this.submitted(launch);
     this.clearSavedQuestion(sessionId);
-    if (this.store.getSession(sessionId)?.attentionKind === 'question')
+    if (session.attentionKind === 'question')
       this.update(sessionId, { state: 'working', attention: null });
   }
 
@@ -638,7 +641,7 @@ export class GeminiAdapter {
   private advanceTurn(launch: Launch, backgroundAt?: number) {
     launch.backgroundAt = backgroundAt;
     delete launch.idleAt;
-    delete launch.nonIdleStopAt;
+    delete launch.nonIdleStop;
     delete launch.savedAttention;
     launch.turnRevision = ++this.revision;
     invalidateStatus(launch);
@@ -646,11 +649,14 @@ export class GeminiAdapter {
 
   private recordNonIdleStop(
     launch: Launch,
-    at: number,
+    { at, canceled }: NonIdleStop,
     patch: Partial<SessionRecord>,
     permissionPending: boolean,
   ) {
-    launch.nonIdleStopAt = Math.max(launch.nonIdleStopAt ?? at, at);
+    launch.nonIdleStop = {
+      at: Math.max(launch.nonIdleStop?.at ?? at, at),
+      canceled: canceled || launch.nonIdleStop?.canceled === true,
+    };
     if (!launch.turn) launch.activitySinceIdle = false;
     else if (launch.turn.afterIdle === 'awaitingStop') delete launch.turn.afterIdle;
     if (launch.status) launch.staleStatus = launch.status;
@@ -810,7 +816,12 @@ export class GeminiAdapter {
           if (newerIdle && (!canceled || launch.turn?.afterIdle !== 'awaitingStop')) return;
           if (!newerIdle) {
             const claim = visible?.claim ?? this.pendingClaim(launch);
-            this.recordNonIdleStop(launch, at, patch, !!claim?.toolConfirmationPending);
+            this.recordNonIdleStop(
+              launch,
+              { at, canceled },
+              patch,
+              !!claim?.toolConfirmationPending,
+            );
           }
           if (!canceled || !launch.turn) {
             this.update(id, patch);
