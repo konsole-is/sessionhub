@@ -41,6 +41,11 @@ const env = () => ({
 });
 const settings = () => join(home, '.gemini', 'antigravity-cli', 'settings.json');
 const cwd = () => join(home, 'work');
+function spyNoteTool() {
+  const spy = vi.spyOn(TurnReports.prototype, 'noteTool');
+  onTestFinished(() => spy.mockRestore());
+  return spy;
+}
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'sh-agy-'));
@@ -251,7 +256,7 @@ it('waits briefly for status and gives instructions once to the first confirmed 
   );
   expect(a.session().state).toBe('working');
   expect(await hook('a', 'PreInvocation', { invocationNum: 1 })).toBeNull();
-  const noteTool = vi.spyOn(TurnReports.prototype, 'noteTool');
+  const noteTool = spyNoteTool();
   await hook('a', 'PreToolUse', { toolCall: { name: 'run_command', id: '1', args: {} } });
   expect(noteTool).toHaveBeenCalledWith(a.id, 'run_command', {});
   expect(daemon.store.activityOf([a.id]).some((row) => row.text.includes('run_command'))).toBe(
@@ -3220,7 +3225,7 @@ it.each(['PreInvocation', 'PreToolUse', 'PostToolUse'])(
     await a.status('a');
     await hook('a', 'PreInvocation', { lastUserInput: taggedPrompt }, 1200);
     await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
-    const noteTool = vi.spyOn(TurnReports.prototype, 'noteTool');
+    const noteTool = spyNoteTool();
     await hook(
       'a',
       event,
@@ -3364,7 +3369,7 @@ it('ignores a delayed tool hook after cancellation', async () => {
   const a = await start();
   await a.status('a');
   await invoke('a');
-  const noteTool = vi.spyOn(TurnReports.prototype, 'noteTool');
+  const noteTool = spyNoteTool();
   await delayRefresh(
     () => hook('a', 'PreToolUse', { toolCall: { name: 'stale_tool' } }),
     () => stop('a', { terminationReason: 'USER_CANCELED' }),
@@ -3380,7 +3385,7 @@ it.each(['PreToolUse', 'PostToolUse'])(
   async (event) => {
     const a = await start();
     await a.status('a');
-    const noteTool = vi.spyOn(TurnReports.prototype, 'noteTool');
+    const noteTool = spyNoteTool();
     await delayRefresh(
       () => hook('a', event, { lastUserInput: 'Old request', toolCall: { name: 'stale_tool' } }),
       () => a.status('a', { agent_state: 'working' }),
@@ -3402,7 +3407,7 @@ it.each(['startup', 'same turn'])(
       await a.status('a');
       await invoke('a');
     }
-    const noteTool = vi.spyOn(TurnReports.prototype, 'noteTool');
+    const noteTool = spyNoteTool();
     await delayRefresh(
       () =>
         hook('a', 'PreToolUse', {

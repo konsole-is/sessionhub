@@ -576,6 +576,19 @@ it('reports missing MCP permission on status and repairs it without touching unr
   expect(json(settings)).toEqual({ permissions: { allow: ['mcp(sessionhub/*)'] } });
 });
 
+it('removes Gemini setup cleanly when Antigravity CLI settings were deleted', () => {
+  geminiSetup(config, cli, 'install');
+  unlinkSync(settings);
+  expect(geminiSetup(config, cli, 'remove')).toMatchObject({
+    managed: false,
+    hooks: false,
+    mcp: false,
+    skills: false,
+  });
+  expect(existsSync(settings)).toBe(false);
+  expect(existsSync(join(config, '.sessionhub.json'))).toBe(false);
+});
+
 it('accepts an existing user-configured MCP permission without taking ownership', () => {
   mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
   const original = JSON.stringify({ permissions: { allow: ['mcp(sessionhub/*)'] } });
