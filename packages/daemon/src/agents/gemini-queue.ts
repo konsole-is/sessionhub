@@ -97,7 +97,7 @@ export class GeminiQueue {
   private readonly hasReadItem: ((key: string) => boolean) | undefined;
   private readonly news: GeminiNews | undefined;
   private readonly projectWakes: SessionServiceOptions['projectWakes'];
-  private readonly questionAnswered: (() => void) | undefined;
+  private readonly questionAnswered: ((sessionId: string) => void) | undefined;
   private readonly commentAccepted: ((sessionId: string) => void) | undefined;
   private readonly submit: typeof sendToGemini;
   private readonly listeners = new Map<string, Listener>();
@@ -117,7 +117,7 @@ export class GeminiQueue {
     confirmComment?: (id: number, pending: PendingComment) => void,
     canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait',
     hasReadItem?: (key: string) => boolean,
-    questionAnswered?: () => void,
+    questionAnswered?: (sessionId: string) => void,
     commentAccepted?: (sessionId: string) => void,
     news?: GeminiNews,
     projectWakes?: SessionServiceOptions['projectWakes'],
@@ -145,26 +145,28 @@ export class GeminiQueue {
     return this.store.value('gemini-question:' + sessionId) ?? sessionId;
   }
 
-  private sessionAwaitingAnswer(sessionId: string, message: Message) {
+  private matchingQuestion(sessionId: string, message: Message) {
     const session = this.store.getSession(sessionId);
     if (
-      session?.state !== 'needs_you' ||
-      session.attentionKind !== 'question' ||
-      session.agentSessionId !== message.conversationId ||
+      session?.agentSessionId !== message.conversationId ||
       this.questionId(sessionId) !== message.questionId
     )
       return;
-    return session;
+    return {
+      session,
+      visible: session.state === 'needs_you' && session.attentionKind === 'question',
+    };
   }
 
   private confirmAnswer(sessionId: string, message: Message) {
-    const session = this.sessionAwaitingAnswer(sessionId, message);
-    if (!session) return;
-    this.store.updateSession(sessionId, {
-      state: session.needsReopen ? 'idle' : 'working',
-      attention: null,
-    });
-    this.questionAnswered?.();
+    const match = this.matchingQuestion(sessionId, message);
+    if (!match) return;
+    if (match.visible)
+      this.store.updateSession(sessionId, {
+        state: match.session.needsReopen ? 'idle' : 'working',
+        attention: null,
+      });
+    this.questionAnswered?.(sessionId);
   }
 
   hasQueuedLocal(sessionId: string, threadId: number) {
@@ -704,7 +706,7 @@ export class GeminiQueue {
             if (
               this.expired(message) ||
               signal.aborted ||
-              (message.questionId && !this.sessionAwaitingAnswer(sessionId, message)) ||
+              (message.questionId && !this.matchingQuestion(sessionId, message)?.visible) ||
               options?.ready?.() === false ||
               options?.canSubmit?.() === false
             )

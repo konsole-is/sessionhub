@@ -881,7 +881,10 @@ export class SessionService {
       options.confirmComment,
       options.canRetryFeedback,
       options.hasReadItem,
-      () => this.notifier.changed('sessions'),
+      (id) => {
+        this.gemini.clearSavedQuestion(id);
+        this.notifier.changed('sessions');
+      },
       options.geminiCommentAccepted,
       options.geminiNews,
       options.projectWakes,

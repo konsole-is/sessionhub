@@ -3179,6 +3179,74 @@ it.each(['stale sample', 'idle report', 'final Stop', 'working report', 'running
   },
 );
 
+it.each(['terminal', 'saved prompt', 'draft', 'fork'])(
+  'restores only unanswered questions on idle before the first active update (%s)',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    await stop('a', { fullyIdle: false });
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+    if (source === 'fork') await a.status('fork');
+    if (source === 'saved prompt') {
+      expect(await daemon.sessions.sendPrompt(a.id, 'Use main', true)).toBe(true);
+    } else
+      daemon.sessions.ownerTypes(a.terminal.id, source === 'draft' ? 'Use main' : 'Use main\r');
+    await a.status('a');
+    if (source === 'draft' || source === 'fork') {
+      expect(daemon.overview(a.id).session).toMatchObject({
+        attention: 'Which branch?',
+        attentionOptions,
+        questionId,
+      });
+    } else {
+      expect(a.session()).toMatchObject({ attention: null, attentionOptions: null });
+      expect(await daemon.sessions.chooseOption(a.id, 0, questionId)).toBe(false);
+    }
+  },
+);
+
+it.each(['accepted', 'failed', 'replaced', 'approval'])(
+  'checks the choice receipt before restoring a hidden question on idle (%s)',
+  async (outcome) => {
+    const a = await start();
+    await a.status('a');
+    const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+    const receipt = Promise.withResolvers<boolean>();
+    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockReturnValueOnce(receipt.promise);
+    try {
+      await askWhichBranch();
+      expect(await chooseOption(a.id, 0)).toBe(true);
+      await waitFor(() => send.mock.calls.length > 0);
+      if (outcome === 'replaced') await askWhichBranch();
+      const { questionId, attentionOptions } = daemon.overview(a.id).session;
+      await stop('a', { fullyIdle: false });
+      if (outcome === 'approval') await a.status('a', { tool_confirmation_pending: true });
+      receipt.resolve(outcome !== 'failed');
+      await daemon.sessions.geminiMessages.settle();
+      if (outcome === 'approval') {
+        expect(a.session().attentionKind).toBe('permission');
+        await stop('a');
+      } else await a.status('a');
+      if (outcome === 'accepted' || outcome === 'approval') {
+        expect(a.session()).toMatchObject({ attention: null, attentionOptions: null });
+        expect(await daemon.sessions.chooseOption(a.id, 1, questionId)).toBe(false);
+      } else {
+        expect(daemon.overview(a.id).session).toMatchObject({
+          attention: 'Which branch?',
+          attentionOptions,
+          questionId,
+        });
+      }
+    } finally {
+      receipt.resolve(false);
+      send.mockRestore();
+      support.mockRestore();
+    }
+  },
+);
+
 it.each(['invocation', 'terminal'])(
   'drops the saved question when new input precedes an approval without a task or subagent (%s)',
   async (source) => {
@@ -4910,8 +4978,9 @@ ${readFileSync(join(home, 'agy'), 'utf8')}`,
 
 it.skipIf(process.platform === 'win32').each([
   { question: 'the original question', repeated: false },
+  { question: 'a hidden question', repeated: false, hidden: true },
   { question: 'a new identical question', repeated: true },
-])('reconciles an uncertain answer after restart with $question', async ({ repeated }) => {
+])('reconciles an uncertain answer after restart with $question', async ({ repeated, hidden }) => {
   const a = await start();
   await a.status('a');
   await askWhichBranch();
@@ -4932,6 +5001,7 @@ it.skipIf(process.platform === 'win32').each([
   expect(a.session().attention).toBe('Which branch?');
   expect(await chooseOption(a.id, 1)).toBe(false);
   if (repeated) await askWhichBranch();
+  if (hidden) await stop('a', { fullyIdle: false });
 
   writeFileSync(
     transcriptPath,
@@ -4942,7 +5012,7 @@ it.skipIf(process.platform === 'win32').each([
       content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
     }) + '\n',
   );
-  await resumed.status('a');
+  await resumed.status('a', hidden ? { agent_state: 'unknown' } : {});
   await daemon.sessions.geminiMessages.settle();
   expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
   expect(a.session()).toMatchObject(

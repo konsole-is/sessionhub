@@ -505,12 +505,20 @@ export class GeminiAdapter {
     invalidateStatus(launch);
     const { sessionId } = launch;
     if (
-      this.store.getSession(sessionId)?.attentionKind === 'question' &&
-      (questionId === undefined ||
-        this.sessions.geminiMessages.questionId(sessionId) === questionId) &&
-      this.current(sessionId) === launch
+      (questionId !== undefined &&
+        this.sessions.geminiMessages.questionId(sessionId) !== questionId) ||
+      this.current(sessionId) !== launch
     )
+      return;
+    this.clearSavedQuestion(sessionId);
+    if (this.store.getSession(sessionId)?.attentionKind === 'question')
       this.update(sessionId, { state: 'working', attention: null });
+  }
+
+  clearSavedQuestion(sessionId: string) {
+    for (const launch of this.launches.values())
+      if (launch.sessionId === sessionId && launch.savedAttention?.attentionKind === 'question')
+        delete launch.savedAttention;
   }
 
   async deliver(delivery: GeminiDelivery) {
@@ -681,7 +689,7 @@ export class GeminiAdapter {
     launch.activitySinceIdle = true;
     if (!showsActivity(session)) return;
     if (savedAttention) this.update(sessionId, savedAttention);
-    else if (nonIdleStopAt !== undefined)
+    else if (nonIdleStopAt !== undefined || session?.attentionKind === 'permission')
       this.update(sessionId, { state: 'idle', attention: null });
   }
 
