@@ -21,7 +21,7 @@ Sequential: #655, then #656, then #657.
 
 | Issue | Branch                 | PR (→ base) | Status      |
 | ----- | ---------------------- | ----------- | ----------- |
-| #655  | feat/autoreview        | → main      | in-progress |
+| #655  | feat/autoreview        | → main      | in-review   |
 | #656  | feat/autoreview-follow | → main      | not-started |
 | #657  | feat/autoreview-app    | → main      | not-started |
 
@@ -31,4 +31,4 @@ Sequential: #655, then #656, then #657.
 
 ## Pending snapshot
 
-- Implement Tasks 1 to 4 on `feat/autoreview`, then open the PR for #655.
+- PR of #655: Copilot until clean, then merge on green CI. Then Tasks 5 to 7 on `feat/autoreview-follow`, off the new `main`.
