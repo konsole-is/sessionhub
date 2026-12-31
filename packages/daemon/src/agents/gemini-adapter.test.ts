@@ -2326,7 +2326,8 @@ it('ignores a duplicate claim from a detached Gemini client', async () => {
   await a.status('a');
   await b.status('b');
   daemon.sessions.gemini.detach(b.terminal.id);
-  await b.status('a', { agent_state: 'working' });
+  await b.status('a', { agent_state: 'working', subagents: [{ status: 'running' }] });
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   const current = daemon.sessions.gemini.stopCheck(a.id);
   expect(current()?.agentState).toBe('idle');
 });
@@ -2926,6 +2927,57 @@ it.skipIf(process.platform === 'win32').each(['accepted', 'failed', 'aborted'])(
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
+
+it.each(['idle', 'saved question'])(
+  'blocks restart when a competing client first reports background work (%s)',
+  async (state) => {
+    const a = await start();
+    const b = await start();
+    await a.status('a');
+    await b.status('b');
+    if (state === 'saved question') await askWhichBranch();
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+
+    const blocked = async () => {
+      const { safe, midTurn } = await daemon.sessions.restartStatus();
+      expect(safe).toBe(false);
+      expect(midTurn.map((session) => session.id)).toEqual([a.id]);
+    };
+    const before = Date.now();
+    await delayRefresh(() => b.status('a', { subagents: [{ status: 'running' }] }), blocked);
+    await blocked();
+    expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+    expect(daemon.sessions.geminiStatus(b.id)).toBeUndefined();
+    await a.status('a');
+    await b.status('b');
+    await blocked();
+    await hook('a', 'Stop', { fullyIdle: true }, before);
+    await blocked();
+    await a.status('a', { agent_state: 'unknown' });
+    await blocked();
+    if (state === 'idle') await a.status('a');
+    else await stop('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    if (state === 'saved question') expect(a.session().attention).toBe('Which branch?');
+  },
+);
+
+it('keeps work reported by a competing client while an older idle report finishes', async () => {
+  const a = await start();
+  const b = await start();
+  await a.status('a');
+  await b.status('b');
+  await delayRefresh(
+    () => a.status('a'),
+    async () => {
+      await b.status('a', { task_count: 1 });
+      await b.status('b');
+    },
+  );
+  expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+  await a.status('a');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+});
 
 it.each(['fork', 'duplicate', 'invalid'])(
   'keeps restart blocked when routing hides confirmed background work (%s)',

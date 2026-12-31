@@ -285,24 +285,26 @@ export class GeminiAdapter {
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (launch.status?.conversationId !== conversationId) delete launch.status;
     const listedWork = hasGeminiBackgroundWork(status);
-    const workInProgress = () =>
-      launch.nonIdleStopAt !== undefined || launch.backgroundAt !== undefined;
-    const reportsBackground = () => listedWork || (toolConfirmationPending && workInProgress());
+    const owner =
+      listedWork || toolConfirmationPending
+        ? this.store.findSessionByAgentId('gemini', conversationId)
+        : null;
+    const ownerLaunch = owner && (owner.id === id ? launch : this.running(owner.id));
+    const workInProgress = (client: Launch) =>
+      client.nonIdleStopAt !== undefined || client.backgroundAt !== undefined;
+    const reportsBackground = (client: Launch) =>
+      listedWork || (toolConfirmationPending && workInProgress(client));
     const reportedAt = Date.now();
     const claim = {
       conversationId,
       pending: true,
       parentIdle: agentState === 'idle',
       toolConfirmationPending,
-      backgroundAt: reportsBackground() ? reportedAt : undefined,
+      backgroundAt: reportsBackground(ownerLaunch ?? launch) ? reportedAt : undefined,
     };
     launch.claim = claim;
-    if (
-      claim.backgroundAt !== undefined &&
-      this.store.getSession(id)?.agentSessionId === conversationId &&
-      this.live(launchId, id)
-    )
-      launch.backgroundAt = claim.backgroundAt;
+    if (ownerLaunch && claim.backgroundAt !== undefined && this.live(launchId, id))
+      ownerLaunch.backgroundAt = claim.backgroundAt;
     for (const [terminalId, other] of this.launches) {
       if (
         other !== launch &&
@@ -318,7 +320,7 @@ export class GeminiAdapter {
     } finally {
       claim.pending = false;
     }
-    const background = reportsBackground();
+    const background = reportsBackground(launch);
     if (
       this.launches.get(launchId) !== launch ||
       generation !== launch.generation ||
@@ -353,8 +355,9 @@ export class GeminiAdapter {
       !launch.turn &&
       !launch.submittedBetweenTurns &&
       ((launch.nonIdleStopAt !== undefined && background) ||
-        (active && workInProgress() && (launch.savedAttention !== undefined || savedReport)));
-    launch.backgroundAt = background || continuesAfterStop ? reportedAt : undefined;
+        (active && workInProgress(launch) && (launch.savedAttention !== undefined || savedReport)));
+    if (background || continuesAfterStop) launch.backgroundAt = reportedAt;
+    else if (idle) delete launch.backgroundAt;
     if (!background && !continuesAfterStop && (parentActive || idle)) delete launch.nonIdleStopAt;
     const backgroundInIdleSession = background && session.state === 'idle';
     const continuingBackground =
