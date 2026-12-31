@@ -85,6 +85,11 @@
   cursor: pointer;
 }
 
+.approves:has(input:disabled) {
+  color: var(--text-dim);
+  cursor: default;
+}
+
 .approves small {
   display: block;
   color: var(--text-dim);

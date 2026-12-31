@@ -1,18 +1,19 @@
-import type {
-  ConcernGroup,
-  HostComment,
-  HostReview,
-  HostReviewThread,
-  HostUser,
-  ProposedReview,
-  ReviewAdvice,
-  ReviewConcern,
-  ReviewComment,
-  ReviewOverall,
-  ReviewPoint,
-  ReviewView,
-  Thread,
-  ThreadAbout,
+import {
+  autoreviewLabel,
+  type ConcernGroup,
+  type HostComment,
+  type HostReview,
+  type HostReviewThread,
+  type HostUser,
+  type ProposedReview,
+  type ReviewAdvice,
+  type ReviewConcern,
+  type ReviewComment,
+  type ReviewOverall,
+  type ReviewPoint,
+  type ReviewView,
+  type Thread,
+  type ThreadAbout,
 } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
 
@@ -198,6 +199,10 @@ export const adviceName: Record<ReviewAdvice['outcome'], string> = {
   ask_owner: 'Your decision',
   finish_review: 'Finish your review',
 };
+
+/** What the agent called `agent` does in a review that it runs, for the choice to let it. */
+export const autoreviewHint = (agent: string) =>
+  `${agent} comments, follows the fixes and approves. Each comment is marked ${autoreviewLabel(agent)}.`;
 
 /** Such as "line 5" or "lines 5-7". */
 export const linesText = (from: number, to: number) =>

@@ -103,6 +103,20 @@ describe('a concern from a comment on the whole pull request', () => {
     expect(article).not.toHaveTextContent('Nice work.');
   });
 
+  it('shows the answer that went out in the text of a review', async () => {
+    const reply = sentReview({ id: 'PRR_2', body: '[Claude Autoreview]\n\nThe delay is missing.' });
+    const host = { viewer: 'owner', comments: [own, answer], reviews: [] };
+    const { article } = await opened(
+      viewOf({
+        host: { ...host, sentReviews: [sentReview({ body: BODY }), reply] },
+        points: [point({ since: [{ kind: 'comment', id: 'PRR_2' }] })],
+      }),
+    );
+    const since = within(article).getByRole('list', { name: 'Since then' });
+    expect(since).toHaveTextContent('[Claude Autoreview]');
+    expect(since).toHaveTextContent('The delay is missing.');
+  });
+
   it('lists what the author did since then, and undoes a wrong match', async () => {
     const { article, request, press: click } = await opened();
     const since = within(article).getByRole('list', { name: 'Since then' });

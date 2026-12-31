@@ -1,6 +1,8 @@
 import { useId } from 'react';
 import {
+  autoreviewLabel,
   CONCERNS_PLACEHOLDER,
+  DEFAULT_AUTOREVIEW_INSTRUCTIONS,
   DEFAULT_FOLLOW_INSTRUCTIONS,
   DEFAULT_REMINDER,
   reminderText,
@@ -56,6 +58,12 @@ const followExample: FollowUp = {
   approved: null,
 };
 
+/** The same message while the agent called `agent` runs the review. */
+const autoreviewExample = (agent: string): FollowUp => ({
+  ...followExample,
+  autoreview: { label: autoreviewLabel(agent), started: true, unsent: [] },
+});
+
 /** A concern that nobody answered, for the preview. */
 const openExample: OpenPoint = {
   path: 'src/export.ts',
@@ -66,9 +74,18 @@ const openExample: OpenPoint = {
 };
 
 /** The Reviews tab of Settings: what a review session is told at its start and after Submit. */
-export function ReviewsSection({ config, save, errors }: SectionProps) {
+export function ReviewsSection({
+  config,
+  save,
+  errors,
+  canAutoreview,
+}: SectionProps & {
+  /** Whether the daemon can let the agent run a review. */
+  canAutoreview: boolean;
+}) {
   const previewId = useId();
   const followId = useId();
+  const autoreviewId = useId();
   const reminderId = useId();
   const saveFollow = (
     name: keyof Config['reviews']['follow'],
@@ -141,6 +158,38 @@ export function ReviewsSection({ config, save, errors }: SectionProps) {
             saveFollow('approveWithoutReview', { approveWithoutReview })
           }
         />
+        {canAutoreview && (
+          <>
+            <CheckSetting
+              label="Let the agent run a new review"
+              hint="The choice that a new review starts with. The agent comments on the pull request, follows the fixes and approves. Nobody reads its comments before the author does."
+              checked={config.reviews.follow.autoreview}
+              error={errors['reviews.follow.autoreview']}
+              onSave={(autoreview) => saveFollow('autoreview', { autoreview })}
+            />
+            <TextAreaSetting
+              label="Your instructions for autoreview"
+              hint="They say what the agent comments on, when a concern is settled, and when it approves. While the agent runs a review, they end each message in place of your instructions after a review."
+              value={config.reviews.follow.autoreviewInstructions}
+              defaultValue={DEFAULT_AUTOREVIEW_INSTRUCTIONS}
+              error={errors['reviews.follow.autoreviewInstructions']}
+              onSave={(autoreviewInstructions) =>
+                saveFollow('autoreviewInstructions', { autoreviewInstructions })
+              }
+            >
+              {(text) => (
+                <>
+                  <span id={autoreviewId} className={styles.label}>
+                    A message while the agent runs the review
+                  </span>
+                  <pre aria-labelledby={autoreviewId} className={styles.preview}>
+                    {reviewFollowMessage(autoreviewExample(config.defaultAgent), text)}
+                  </pre>
+                </>
+              )}
+            </TextAreaSetting>
+          </>
+        )}
         <CheckSetting
           label="Remind the author when they ask too early"
           hint="The choice that Submit starts with. The author gets one reminder when they request your review again and did nothing about some of your concerns. It changes when you submit with another choice."

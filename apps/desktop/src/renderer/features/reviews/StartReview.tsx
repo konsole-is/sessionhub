@@ -24,6 +24,7 @@ import { LoadingDots } from '../../components/LoadingDots.tsx';
 import changes from '../changes/Changes.module.css';
 import launcher from '../launcher/Launcher.module.css';
 import { filterPullRequests, isLink, matchRepositories } from './pickerFilter.ts';
+import { autoreviewHint } from './review.ts';
 import styles from './StartReview.module.css';
 
 const REQUESTED = 'Requested from you';
@@ -84,12 +85,16 @@ export function StartReview({
   // The key and not the position, so that a list that loads again keeps the marked row.
   const [activeKey, setActiveKey] = useState<string | null>(null);
 
+  // What the owner chose here, or null while the settings decide.
   const [approves, setApproves] = useState<boolean | null>(null);
+  const [runs, setRuns] = useState<boolean | null>(null);
 
   const config = useConfig().data;
   const canApprove = useFeature('review-approval') ?? false;
   const approveWithoutReview =
     canApprove && (approves ?? config?.reviews.follow.approveWithoutReview ?? false);
+  const canAutoreview = useFeature('autoreview') ?? false;
+  const autoreview = canAutoreview && (runs ?? config?.reviews.follow.autoreview ?? false);
   const source = sourceOf(choice, query);
   const repositories = useReviewRepositories();
   const settled = useSettled(query, LINK_SETTLE_MS);
@@ -114,7 +119,12 @@ export function StartReview({
     onStart({
       cwd,
       name: `#${number} ${title}`,
-      review: { slug, number, ...(approveWithoutReview ? { approveWithoutReview } : {}) },
+      review: {
+        slug,
+        number,
+        // A review that the agent runs includes the approval.
+        ...(autoreview ? { autoreview } : approveWithoutReview ? { approveWithoutReview } : {}),
+      },
     });
   };
 
@@ -266,12 +276,27 @@ export function StartReview({
           <input
             type="checkbox"
             className={changes.checkbox}
-            checked={approveWithoutReview}
+            checked={approveWithoutReview || autoreview}
+            disabled={autoreview}
             onChange={(event) => setApproves(event.target.checked)}
           />
           <span>
             Let {agentLabel(config.defaultAgent)} approve if it finds nothing
             <small>You get a notification with the reason.</small>
+          </span>
+        </label>
+      )}
+      {source && config && canAutoreview && (
+        <label className={styles.approves} onMouseDown={(event) => event.preventDefault()}>
+          <input
+            type="checkbox"
+            className={changes.checkbox}
+            checked={autoreview}
+            onChange={(event) => setRuns(event.target.checked)}
+          />
+          <span>
+            Let {agentLabel(config.defaultAgent)} run the whole review
+            <small>{autoreviewHint(agentLabel(config.defaultAgent))}</small>
           </span>
         </label>
       )}
