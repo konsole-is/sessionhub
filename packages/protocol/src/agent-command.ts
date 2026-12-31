@@ -15,6 +15,7 @@ export function fillTemplate(template: string, values: Record<string, string>): 
 interface Span {
   pattern: boolean;
   expands: boolean;
+  maySplit: boolean;
   start: number;
   end: number;
 }
@@ -221,6 +222,7 @@ function promptArgument(command: string, shell: string, start: number, agent: 'c
   const positional: Array<string | null> = [];
   const after: Array<string | null> = [];
   let last = false;
+  let splitAt: number | undefined;
   let afterDelimiter = false;
   for (let i = 0; i < words.length; i++) {
     const word = words[i]!;
@@ -229,25 +231,36 @@ function promptArgument(command: string, shell: string, start: number, agent: 'c
     else if (word === '--') afterDelimiter = true;
     else if (!word.startsWith('-')) positional.push(value);
     else if (agent === 'codex' && word === '--last') last = true;
-    else if (!switches.has(word) && !word.includes('=')) {
+    else if (!switches.has(word)) {
       const next = words[i + 1];
-      if (agent === 'codex') {
-        const attached = word.length > 2 && !word.startsWith('--');
-        if (!attached && next !== '--') i++;
-      } else if (claudeVariadicOptions.has(word)) {
+      if (agent === 'claude' && claudeVariadicOptions.has(word)) {
         i++;
         while (i + 1 < words.length) {
           const extra = words[i + 1]!;
           if (extra.startsWith('-') && extra !== '-') break;
           i++;
         }
-      } else if (claudeHyphenValues.has(word) || !next?.startsWith('-')) i++;
+        continue;
+      }
+      if (!word.includes('=')) {
+        if (agent === 'codex') {
+          const attached = word.length > 2 && !word.startsWith('--');
+          if (!attached && next !== '--') i++;
+        } else if (claudeHyphenValues.has(word) || !next?.startsWith('-')) i++;
+      }
+      if (spans[i]?.maySplit) splitAt ??= positional.length;
     }
   }
-  const [first, ...rest] = positional;
-  if (agent === 'codex' && (first === 'resume' || first === 'fork'))
+  const [first] = positional;
+  if (agent === 'codex' && (first === 'resume' || first === 'fork')) {
     // The id of the session comes before the prompt, and --last takes its place.
-    return [...rest, ...after][last ? 0 : 1];
+    const index = last ? 1 : 2;
+    const task = [...positional, ...after][index];
+    if (splitAt !== undefined && splitAt <= index && (!after.length || task === undefined))
+      return null;
+    return task;
+  }
+  if (splitAt === 0 && (agent === 'claude' || !after.length)) return null;
   if (agent === 'claude' && first && claudeSubcommands.has(first)) return;
   if (after.length) return after[0];
   if (first === null || (first && (agent === 'claude' || /\s/.test(first)))) return first;
@@ -1466,6 +1479,7 @@ function shellWord(
   let numericTest = false;
   let pattern = false;
   let expands = false;
+  let maySplit = false;
   let bashAssignment: boolean | undefined;
   let zshEquals = false;
   let brace = false;
@@ -1604,8 +1618,12 @@ function shellWord(
           !/[ \t\r\n=]/.test(next) &&
           ((shell === 'bash' && !(close === '"' && next === '"')) ||
             (shell === 'zsh' && next !== '(')))
-      )
+      ) {
         expands = true;
+        if (!close && c === '$' && next && /[\w@*{(=]/.test(next))
+          maySplit ||= next !== '(' || line[i + 2] !== '(';
+        if (!close && c === '`') maySplit = true;
+      }
       if (c === '$' && (next === '(' || next === '{' || (shell === 'bash' && next === '['))) {
         if (next === '{' && shell !== 'fish' && !expansion && !closers.includes('`')) {
           const write = /^([a-zA-Z_]\w*)(:?)=([^}]*)}/.exec(line.slice(i + 2));
@@ -1651,7 +1669,7 @@ function shellWord(
     word += c;
   }
   if (zshEquals && word.length > 1) expands = true;
-  return { word, end: i, pattern, expands };
+  return { word, end: i, pattern, expands, maySplit };
 }
 
 /** Simple Bash commands with redirects and separators kept apart from arguments. Omit heredoc bodies first. */
@@ -2162,6 +2180,7 @@ function shellWords(
       end,
       pattern = false,
       expands = false,
+      maySplit = false,
     } = shellWord(
       command,
       start,
@@ -2216,7 +2235,7 @@ function shellWords(
         }
       }
       if (argumentsAt !== undefined && word === '--') break;
-      spans.push({ start, end, pattern, expands });
+      spans.push({ start, end, pattern, expands, maySplit });
       words.push(word);
     }
     insertion = end;

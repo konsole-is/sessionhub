@@ -204,6 +204,8 @@ export interface SessionServiceOptions {
 /** A slow start with many MCP servers takes seconds, and a prompt can wait forever. */
 export const START_REPORT_MS = 60_000;
 const START_NOTICE = 'The agent has not checked in. Its terminal can show a login or trust prompt.';
+const SHELL_PROMPT_NOTICE =
+  'The shell may have split an argument into a task. This session holds a project slot. Check the terminal. If the agent is idle with no queued work, stop the session. Quote variables such as "$MODEL" to pass a single value.';
 const resumeNotice = (agent: 'Claude' | 'Codex') =>
   `${agent} has not confirmed a turn since restart. This session holds a project slot. Check ${agent} in this terminal. Send a prompt only if ${agent} is running, idle and has no queued work.`;
 
@@ -223,6 +225,7 @@ const awaitsReport = ({ hooksSeen, state, attentionKind }: Session): boolean =>
 interface UnreportedStart {
   terminalId: string;
   restoredPrompt: string | undefined;
+  uncertainPrompt: boolean;
   onFailure: ((message: string) => void) | undefined;
   at: number;
   overdue: boolean;
@@ -948,7 +951,18 @@ export class SessionService {
     return this.projectWakes?.().reservedWake(session);
   }
 
+  private awaitingShellPrompt(session: Session, start: UnreportedStart): boolean {
+    return (
+      start.uncertainPrompt &&
+      session.hooksSeen &&
+      session.state === 'idle' &&
+      !!this.launches.get(start.terminalId)?.initialPromptPending
+    );
+  }
+
   private startNotice(session: Session, start: UnreportedStart): string | undefined {
+    if (this.awaitingShellPrompt(session, start) && session.attention === null)
+      return SHELL_PROMPT_NOTICE;
     if (!start.restoredPrompt) return awaitsReport(session) ? START_NOTICE : undefined;
     if (
       (session.state === 'waiting' || (session.state === 'idle' && session.attention === null)) &&
@@ -1005,13 +1019,14 @@ export class SessionService {
         !session ||
         (start.restoredPrompt
           ? this.projectSubmission(session) !== start.restoredPrompt
-          : session.hooksSeen || this.agentExited(start, due));
+          : !this.awaitingShellPrompt(session, start) &&
+            (session.hooksSeen || this.agentExited(start, due)));
       if (ended) {
         this.unreported.delete(sessionId);
         const failure = session && this.archiveFailedAutomaticStart(session, start);
         if (failure) failures.push(failure);
       } else if (start.overdue || !due || !this.startNotice(session, start)) continue;
-      else if (!start.restoredPrompt)
+      else if (!start.restoredPrompt && !session.hooksSeen)
         this.store.addActivity(sessionId, START_NOTICE, 'attention', now);
       if (ended && !start.overdue) continue;
       start.overdue = true;
@@ -1121,6 +1136,11 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
+    if (internal.autopilot && agentPrompt(agentConfig.command, this.shellName()) === null)
+      throw new RpcError(
+        'The shell can change the task in the agent command. Remove the task or quote variables such as "$MODEL", then retry.',
+        'invalid',
+      );
     const model =
       params.model === undefined ? (agentConfig.defaultModel ?? null) : checkedModel(params.model);
     const template = modelTemplate(agent, agentConfig);
@@ -5572,8 +5592,8 @@ export class SessionService {
     const launchedCommand = command;
     const session = this.get(record.sessionId);
     const codex = this.isCodexSession(session);
-    const initialPromptPending =
-      'SESSIONHUB_PROMPT' in extraEnv || agentPrompt(command, this.shellName()) !== undefined;
+    const initialPrompt = extraEnv.SESSIONHUB_PROMPT ?? agentPrompt(command, this.shellName());
+    const initialPromptPending = initialPrompt !== undefined;
     if (gemini)
       command +=
         ' --settings ' + shellQuote(geminiSettings(this.geminiCallback, record.id, this.env));
@@ -5726,6 +5746,7 @@ export class SessionService {
         this.unreported.set(record.sessionId, {
           terminalId: record.id,
           restoredPrompt,
+          uncertainPrompt: !!session.projectId && initialPrompt === null,
           onFailure,
           at: Date.now(),
           overdue: false,

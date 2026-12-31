@@ -2569,6 +2569,53 @@ it.each(['bash', 'sh', 'zsh', 'ksh'])('does not replay brace expansions under %s
 });
 
 it.each([
+  'claude --model $MODEL',
+  'claude --model $MODEL --',
+  'claude --model $MODEL -- summarize',
+  'claude --resume original --model $MODEL -- summarize',
+  'claude --model $MODEL summarize',
+  'claude --resume original --model=${MODEL}',
+  'claude --model "prefix-"$MODEL',
+  'codex --model $MODEL',
+  'codex --model=$MODEL',
+  'codex resume 0199 -m$MODEL',
+  'codex resume -m $MODEL -- 0199',
+  'codex fork -m $MODEL -- 0199',
+  'codex resume 0199 --model $MODEL continue',
+  'codex resume --last --model ${MODEL}',
+  'codex -m $(cat model)',
+])('reserves a possible task when the shell can split the option in %s', (command) => {
+  expect(agentPrompt(command)).toBeNull();
+});
+
+it('counts explicit Zsh field splitting in an option value', () => {
+  expect(agentPrompt('claude --model $=MODEL', 'zsh')).toBeNull();
+  expect(agentPrompt('codex resume -m$=MODEL --last', 'zsh')).toBeNull();
+  expect(agentPrompt('claude --model $=MODEL', 'bash')).toBeUndefined();
+});
+
+it.each([
+  ['claude --model "$MODEL"', undefined],
+  ['claude --model "$MODEL" summarize', 'summarize'],
+  ['claude --resume original --model="${MODEL}"', undefined],
+  ['claude --model "$SESSIONHUB_MODEL"', undefined],
+  ['claude --model \\$MODEL', undefined],
+  ['claude --model "$MODEL" -- summarize', 'summarize'],
+  ['claude summarize --model $MODEL', 'summarize'],
+  ['claude --add-dir $DIRS', undefined],
+  ['codex --model=\\$MODEL', undefined],
+  ['codex resume 0199 -m"$MODEL"', undefined],
+  ['codex --model "$(cat model)"', undefined],
+  ['codex --model $((1+2))', undefined],
+  ["codex -m '$MODEL'", undefined],
+  ['codex resume 0199 --model $MODEL -- continue', 'continue'],
+  ['codex fork --model $MODEL -- 0199 continue', 'continue'],
+  ['codex resume --model $MODEL --last -- continue', 'continue'],
+])('preserves explicit prompts and single option values in %s', (command, expected) => {
+  expect(agentPrompt(command)).toBe(expected);
+});
+
+it.each([
   ['claude --add-dir src "other project"', undefined],
   ['claude --resume original --add-dir src "$DOCS"', undefined],
   ['claude --add-dir src - docs tests', undefined],

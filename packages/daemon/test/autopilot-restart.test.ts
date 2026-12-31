@@ -466,11 +466,7 @@ describe('dependency waits across a daemon restart', () => {
 describe('restart before a project session begins its first turn', () => {
   useDaemon();
 
-  const launch = async (prompt?: string) => {
-    await setConfig({
-      agents: { fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` } },
-      remindToReport: false,
-    });
+  const plan = () => {
     const { id: projectId } = daemon.projects.create({ name: 'Parser' });
     const view = () => daemon.projects.get(projectId);
     daemon.projects.request(
@@ -499,6 +495,15 @@ describe('restart before a project session begins its first turn', () => {
     });
     const enable = (prompt: string) =>
       daemon.projects.setAutopilot({ projectId, enabled: true, prompt, limit: 1 });
+    return { projectId, view, parser, enable };
+  };
+
+  const launch = async (prompt?: string) => {
+    await setConfig({
+      agents: { fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` } },
+      remindToReport: false,
+    });
+    const { projectId, view, parser, enable } = plan();
     let id: string;
     if (prompt) {
       ({ id } = await client.request('sessions.create', { cwd: repo, projectId, prompt }));
@@ -884,6 +889,105 @@ describe('restart before a project session begins its first turn', () => {
     };
     return { id, projectId, open, send, restart, refuse, profile };
   };
+
+  it('requires an explicit retry before launching an assignment with a corrected model variable', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), MODEL: 'opus summarize' } });
+    const command = fakeClaude(home);
+    const profile = (model: string) =>
+      setConfig({ agents: { fake: { command: command + ' --model ' + model, resume: null } } });
+    const { projectId, view, parser, enable } = plan();
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'remove', stepId: view().steps[1]!.id }],
+    });
+    await profile('$MODEL');
+    enable('Review the parser.');
+    await waitFor(() => !!view().steps[0]!.sessionId || !!view().autopilot!.failures.length);
+    expect(view().sessionIds).toEqual([]);
+    expect(view().steps[0]!.sessionId).toBeNull();
+    expect(view().autopilot!.failures).toEqual([
+      { stepIds: [parser], message: expect.stringMatching(/quote.*retry/i) },
+    ]);
+    await profile('"$MODEL"');
+    expect(view().autopilot!.failures).toHaveLength(1);
+    enable('Review the parser.');
+    await waitFor(() => !!view().steps[0]!.sessionId);
+    const id = view().steps[0]!.sessionId!;
+    await waitFor(() => !!daemon.sessions.agentTerminal(id));
+    const args = await waitForAgentArgs(() =>
+      daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id),
+    );
+    expect(args.slice(0, 2)).toEqual(['--model', 'opus summarize']);
+    expect(args).toContainEqual(expect.stringContaining(parser!));
+  });
+
+  const startWithModel = async (model: string, value = '$MODEL') => {
+    const env = { ...daemonEnv(), MODEL: model };
+    await restartDaemon(undefined, { env });
+    const command = fakeClaude(home);
+    await setConfig({
+      agents: {
+        fake: {
+          command: command + ' --model ' + value,
+          resume: command + ' --resume {id} --model $MODEL',
+        },
+      },
+    });
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    const { id } = await client.request('sessions.create', { cwd: repo, projectId });
+    const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
+    const args = await waitForAgentArgs(output);
+    const hook = (event: string) =>
+      client.request(
+        'hooks.event',
+        hookEvent(event, { session_id: 'original' }, { sessionEnv: id, ...agentChain(id) }),
+      );
+    await hook('SessionStart');
+    return { id, env, args, output, hook };
+  };
+
+  it('reserves a Claude task split from a model variable and asks the owner after restart', async () => {
+    const { id, args } = await startWithModel('opus summarize');
+    expect(args.slice(0, 3)).toEqual(['--model', 'opus', 'summarize']);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    await restartDaemon();
+    expect(daemon.sessions.get(id)).toMatchObject({ state: 'ended', needsReopen: false });
+    expect(daemon.store.activityOf([id])).toContainEqual(
+      expect.objectContaining({ text: expect.stringMatching(/shell.*resubmit/i) }),
+    );
+  });
+
+  it.each([
+    ['launch', 'UserPromptSubmit'],
+    ['resume', 'Interrupt'],
+  ])('warns about a possible split task on %s until %s', async (phase, event) => {
+    const { id, env, args, output, hook } = await startWithModel(
+      'opus',
+      phase === 'resume' ? '"$MODEL"' : '$MODEL',
+    );
+    expect(args.slice(0, 2)).toEqual(['--model', 'opus']);
+    if (phase === 'resume') {
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+      await restartDaemon(undefined, { env });
+      await waitFor(() => !daemon.sessions.get(id).needsReopen);
+      await waitForAgentArgs(output);
+      await hook('SessionStart');
+    }
+    await daemon.sessions.expireStarts(Date.now());
+    expect(daemon.sessions.overdueStarts()).toEqual([]);
+    await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+    const { session } = await client.request('overview.get', { sessionId: id });
+    expect(session).toMatchObject({ state: 'needs_you', attentionKind: 'startup' });
+    expect(session.attention).toMatch(/shell.*split/i);
+    expect(session.attention).toMatch(/project slot/i);
+    expect(session.attention).toMatch(/quote.*model/i);
+    expect(session.attention).toMatch(/stop/i);
+    expect(daemon.sessions.get(id).state).toBe('idle');
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    await hook(event);
+    expect(daemon.sessions.overdueStarts()).toEqual([]);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+  });
 
   it.each(['SessionEnd', 'SessionStart'])(
     'asks the owner for a shell-expanded Codex task after only %s',
