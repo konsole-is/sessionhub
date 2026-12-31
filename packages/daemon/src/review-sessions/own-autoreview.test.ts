@@ -325,4 +325,68 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
     await pr.addAuthorReview('R_BEFORE', 'Author context written before autoreview.');
     expect(sends().at(-1)).toContain('Author context written before autoreview.');
   });
+
+  it('includes owner replies to a point concern in the follow-up message', async () => {
+    await pr.propose(null, ['Add a regression test.']);
+    await pr.assess(wait);
+    const [point] = pr.points();
+    expect(point).toBeDefined();
+
+    await pr.world.env.client.request('reviews.reply', {
+      sessionId: pr.world.session.id,
+      target: { kind: 'point', id: point!.id },
+      body: 'Unit tests only, skip integration.',
+    });
+    const posted = pr.world.record().hostData.comments.at(-1)!;
+    await pr.syncComment(posted.id, posted.body);
+    expect(sends().at(-1)).toContain(`The owner replied about the concern ${point!.id}`);
+    expect(sends().at(-1)).toContain('owner (the owner):');
+    expect(sends().at(-1)).toContain('Unit tests only, skip integration.');
+  });
+
+  it('notifies once when finishing with a reply even after the host replaces submittedAt', async () => {
+    await pr.propose('Check nullability.');
+    await pr.assess(wait);
+    await pr.say('T_1', 'owner', '[Claude]\n\nFixed it.');
+    await pr.assess({
+      outcome: 'approve',
+      reason: 'All settled after fix.',
+      concerns: [decide('T_1', { decision: 'settled', suggested_reply: 'Looks good now.' })],
+    });
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({
+      title: 'acme/widgets #1: Review finished',
+      body: 'All settled after fix.',
+    });
+
+    // Polling again with GitHub's second-precision timestamp must not notify a second time.
+    await pr.read();
+    expect(alerts()).toHaveLength(1);
+  });
+
+  it('recognizes draft thread replies submitted via reviews.submit as reviewer replies', async () => {
+    await pr.propose('Check nullability.');
+    await pr.assess(wait);
+    await pr.world.env.client.request('reviews.setPermission', {
+      sessionId: pr.world.session.id,
+      permission: 'ask',
+    });
+    const head = pr.world.record().head;
+    const base = pr.world.record().base;
+    await pr.world.env.client.request('reviews.addDraft', {
+      sessionId: pr.world.session.id,
+      replyTo: 'T_1',
+      body: 'Please also guard undefined.',
+      origin: 'you',
+    });
+    await pr.world.env.client.request('reviews.submit', {
+      sessionId: pr.world.session.id,
+      event: 'comment',
+      body: '',
+      head,
+      base,
+    });
+    await pr.read();
+    expect((await pr.concern('T_1')).group).toBe('waiting');
+  });
 });

@@ -313,6 +313,8 @@ export interface Following {
   sentReplies?: string[];
   /** The ids of the reviews that the owner submitted from sessionhub. */
   ownReviews?: string[];
+  /** Replies in threads that the owner submitted via a review from sessionhub. */
+  ownThreadReplies?: Array<{ threadId: string; body: string }>;
   /** The `commentKey` of each comment that an assessment covers. */
   handled: string[];
   /** What the owner got a notification about: an `Attention`, a `requestCall` or an approval. */
@@ -449,7 +451,13 @@ function isOwnSessionComment(
   const { viewer } = review.hostData;
   if (viewer === null || comment.author.login !== viewer) return false;
   if (isSentReply(comment.id, review.following)) return true;
-  return published(thread)[0]?.id === comment.id && isSubmittedReview(thread.reviewId, review);
+  if (published(thread)[0]?.id === comment.id && isSubmittedReview(thread.reviewId, review))
+    return true;
+  return (
+    review.following.ownThreadReplies?.some(
+      ({ threadId, body }) => threadId === thread.id && isSameText(body, comment.body),
+    ) ?? false
+  );
 }
 
 /** Whether `comment` in `thread` belongs to the reviewer side. */

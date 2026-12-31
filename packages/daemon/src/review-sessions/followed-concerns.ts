@@ -6,6 +6,7 @@ import {
   isAutoreviewComment,
   isOwnAutoreview,
   isReviewerComment,
+  isSentReply,
   matchedAnswers,
   published,
   resolvedByReviewer,
@@ -76,6 +77,9 @@ export function followed(
       }));
   const nameOf = (login: string) => (login === viewer ? `${login} (the owner)` : login);
   const authorTalk = ownAuto ? authorComments(review) : [...onPullRequest, ...reviews];
+  const sentTalk = ownAuto
+    ? onPullRequest.filter(({ id: commentId }) => isSentReply(commentId, review.following))
+    : [];
   const earlier = review.following.concerns[id]?.decision.replace('_', ' ') ?? null;
   if (point) {
     const { text, quote, unmatched } = point;
@@ -92,9 +96,15 @@ export function followed(
                 author: ownAuto ? `${author.login} (the author)` : nameOf(author.login),
                 body,
               })),
+            ...sentTalk
+              .filter((each) => each.id === match.id)
+              .map(({ author, body }) => ({ author: `${author.login} (the owner)`, body })),
             ...replyIn(match.id, id),
           ]
         : [],
+    );
+    const isRoundPoint = review.following.rounds.some(
+      ({ reviewId }) => reviewId === point.commentId,
     );
     return {
       id,
@@ -108,7 +118,9 @@ export function followed(
       earlier,
       comments: [
         {
-          author: ownAuto ? `${viewer!} (autoreview)` : nameOf(viewer!),
+          author: ownAuto
+            ? `${viewer!} (${isRoundPoint ? 'autoreview' : 'the owner'})`
+            : nameOf(viewer!),
           body: hasQuote(quote, text) ? quote : `${text} The words: "${quote}"`,
         },
         ...talk,

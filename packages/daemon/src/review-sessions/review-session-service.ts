@@ -2116,6 +2116,13 @@ export class ReviewSessionService {
     // A turn of the agent can open or close the request while the host takes the review.
     const { suggestions, following } = this.reviewOf(sessionId);
     const ownReviews = [...new Set([...(following.ownReviews ?? []), reviewId])];
+    const submittedReplies = drafts.flatMap((draft) =>
+      draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
+    );
+    const ownThreadReplies =
+      submittedReplies.length > 0
+        ? [...(following.ownThreadReplies ?? []), ...submittedReplies]
+        : following.ownThreadReplies;
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
@@ -2127,6 +2134,7 @@ export class ReviewSessionService {
           reviewedBaseRef: review.baseRefName,
         }),
         ownReviews,
+        ...(ownThreadReplies ? { ownThreadReplies } : {}),
         permission: afterSubmit(following.permission, approveWhenSettled),
         remind: remindEarly ?? following.remind,
       },

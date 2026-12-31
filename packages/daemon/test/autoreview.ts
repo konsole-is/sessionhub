@@ -246,6 +246,11 @@ export function autoreview({ isOwn = false }: { isOwn?: boolean } = {}) {
       } as (typeof reviews)[number]);
       await read();
     },
+    /** Records an already-posted PR comment from `reviews.reply` on the fake host. */
+    syncComment: async (id: string, body: string) => {
+      wide.push(written(id, 'owner', body));
+      await read();
+    },
     /** Records an already-posted reply from `reviews.reply` on the fake host. */
     syncReply: async (threadId: string, id: string, body: string) => {
       talks.get(threadId)!.nodes.push(written(id, 'owner', body));

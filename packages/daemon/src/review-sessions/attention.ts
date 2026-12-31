@@ -14,7 +14,6 @@ import {
   isOwnAutoreview,
   isSentReply,
   lastReviewAt,
-  lastRoundAt,
   openRequest,
   ownKey,
   requestKey,
@@ -235,11 +234,13 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   // The questions on the concerns say it already, but not a question outside them.
   if (outcome === 'ask_owner' && !moment.round && !assessment!.authorAsks && calls.length > 0)
     return calls;
+  const lastRound =
+    following.rounds.findLast(({ reviewId }) => reviewId !== null)?.reviewId ?? null;
   const about =
     outcome === 'ask_owner'
       ? assessment!.comments
       : outcome === 'approve' && review.isOwn
-        ? [review.head, lastRoundAt(review)]
+        ? [review.head, lastRound]
         : review.head;
   const key = JSON.stringify([
     outcome,
