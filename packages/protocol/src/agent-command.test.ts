@@ -2462,6 +2462,9 @@ it.each([
   ['codex resume 0199 -- TASK="src":~/repo', 'bash'],
   ['codex resume --last _TASK2+=src:~+/repo', 'bash'],
   ['codex -- ~/task', 'zsh'],
+  ['codex -- =ls', 'zsh'],
+  ['codex -- ""=ls', 'zsh'],
+  ['codex resume 0199 -- ="ls"', 'zsh'],
   ['codex -- *.ts', 'sh'],
   ['codex -- {a,b}', 'bash'],
   ['codex -- (cat task)', 'fish'],
@@ -2535,6 +2538,22 @@ it.each([
   ['claude -- "Check! A!=B !(note)"', 'Check! A!=B !(note)'],
 ])('respects Zsh history quoting in %s', (command, expected) => {
   expect(agentPrompt(command, 'zsh')).toBe(expected);
+});
+
+it.each([
+  ['claude --resume original -- =ls', null],
+  ['claude -- "=ls"', '=ls'],
+  ["codex -- '='ls", '=ls'],
+  ['codex resume 0199 -- \\=ls', '=ls'],
+  ['claude -- task=ls', 'task=ls'],
+  ['codex -- =', '='],
+  ['codex -- =""', '='],
+])('respects leading equals quoting in the Zsh task %s', (command, expected) => {
+  expect(agentPrompt(command, 'zsh')).toBe(expected);
+});
+
+it.each(['bash', 'dash', 'sh', 'fish'])('keeps a leading equals sign literal in %s', (shell) => {
+  expect(agentPrompt('codex -- =ls', shell)).toBe('=ls');
 });
 
 it('keeps literal brace arguments under dash', () => {

@@ -1457,6 +1457,7 @@ function shellWord(
   let pattern = false;
   let expands = false;
   let bashAssignment: boolean | undefined;
+  let zshEquals = false;
   let brace = false;
   let i = start;
   if (mode === 'command' && bashOrZsh(shell) && /^\[\[(?=\s)/.test(line.slice(start))) {
@@ -1479,6 +1480,7 @@ function shellWord(
         if (shell === 'bash') pattern = true;
       }
       if ((c === '~' && i === start) || c === '(') expands = true;
+      if (c === '=' && shell === 'zsh' && !word) zshEquals = true;
       if (
         !expands &&
         shell === 'bash' &&
@@ -1638,6 +1640,7 @@ function shellWord(
     }
     word += c;
   }
+  if (zshEquals && word.length > 1) expands = true;
   return { word, end: i, pattern, expands };
 }
 
