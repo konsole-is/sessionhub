@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -382,7 +383,7 @@ it.each([
     const { id: projectId } = daemon.projects.create({ name: 'Parser' });
     daemon.projects.request(
       projectId,
-      { kind: 'addRepository', path: cwd(), name: 'parser' },
+      { kind: 'addRepository', path: realpathSync(cwd()), name: 'parser' },
       { sessionId: null, confirmed: [] },
     );
     daemon.projects.changePlan({
@@ -402,7 +403,12 @@ it.each([
     const watch = vi.spyOn(geminiExit, 'watchGeminiExit');
     onTestFinished(() => watch.mockRestore());
     const agent = async () => {
-      await waitFor(() => !!step().sessionId && !!daemon.sessions.agentTerminal(step().sessionId!));
+      await waitFor(
+        () =>
+          !!view().autopilot?.failures.length ||
+          (!!step().sessionId && !!daemon.sessions.agentTerminal(step().sessionId!)),
+      );
+      expect(view().autopilot!.failures).toEqual([]);
       return waitForLaunch(step().sessionId!);
     };
     enable();

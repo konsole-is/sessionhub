@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { slashed } from '../../../test/platform.ts';
 import { CodexInbox } from '../src/agents/codex-inbox.ts';
 import { TerminalHost } from '../src/pty/terminal-host.ts';
 import { SessionService } from '../src/sessions/session-service.ts';
@@ -10,6 +11,7 @@ import {
   agentChain,
   client,
   daemon,
+  daemonEnv,
   home,
   hookEvent,
   paths,
@@ -868,10 +870,17 @@ describe('restart before a project session begins its first turn', () => {
       projectId,
       changes: [{ kind: 'remove', stepId: view().steps[1]!.id }],
     });
-    const command = fakeClaude(home);
+    const command = slashed(join(home, 'claude'));
+    writeFileSync(
+      command,
+      `#!/bin/sh\nprintf '%s\\0' "$@" >> "$0.args"\nexec ${fakeAgentCommand} "$@"\n`,
+      { mode: 0o755 },
+    );
+    const argument = assignment.split('\n').map(shellQuote).join("$'\\n'");
+    const restart = () => restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
     await setConfig({
       agents: {
-        fake: { command, resume: command + ' --resume {id} -- ' + shellQuote(assignment) },
+        fake: { command, resume: command + ' --resume {id} -- ' + argument },
       },
     });
     const pause = () =>
@@ -888,7 +897,7 @@ describe('restart before a project session begins its first turn', () => {
           pause();
         });
       else pause();
-      await restartDaemon();
+      await restart();
       await resume.mock.results[0]!.value;
       if (duringLaunch) expect(ready).toHaveBeenCalledOnce();
       else expect(ready).not.toHaveBeenCalled();
@@ -901,7 +910,7 @@ describe('restart before a project session begins its first turn', () => {
     expect(commands()).toHaveLength(0);
     expect(daemon.sessions.get(id)).toMatchObject({ state: 'idle', needsReopen: true });
     expect(daemon.sessions.launchOf(id)).toBeUndefined();
-    return { ...task, commands };
+    return { ...task, commands, restart };
   };
 
   it.each([false, true])(
@@ -917,7 +926,9 @@ describe('restart before a project session begins its first turn', () => {
       expect(reopen).not.toHaveBeenCalled();
       release();
       await waitFor(() => !daemon.sessions.get(id).needsReopen);
-      expect(await waitForAgentArgs(output)).toContain(assignment);
+      await waitForAgentOutput(output, 'fake agent ready');
+      const args = readFileSync(join(home, 'claude.args'), 'utf8').split('\0').slice(0, -1);
+      expect(args.slice(args.indexOf('--') + 1)).toEqual([assignment]);
       const send = vi.fn(async () => true);
       daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
       await hook('SessionStart');
@@ -931,7 +942,7 @@ describe('restart before a project session begins its first turn', () => {
   );
 
   it('drops a deferred automatic resume when the session loses its assignment', async () => {
-    const { view, projectId, enable, commands } = await deferredProfile(false);
+    const { view, projectId, enable, commands, restart } = await deferredProfile(false);
     const change = daemon.projects.changePlan({
       projectId,
       changes: [{ kind: 'remove', stepId: view().steps[0]!.id }],
@@ -945,7 +956,7 @@ describe('restart before a project session begins its first turn', () => {
     expect(commands()).toHaveLength(0);
     const resume = vi.spyOn(SessionService.prototype, 'resumeAfterStart');
     try {
-      await restartDaemon();
+      await restart();
       await resume.mock.results[0]!.value;
     } finally {
       resume.mockRestore();
