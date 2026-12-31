@@ -265,6 +265,12 @@ describe('McpTools.call', () => {
     projects.changePlan({
       projectId,
       sessionId: 'a',
+      changes: [{ kind: 'declare', stepId: dependency_step_id, waitsFor: [], repository: null }],
+    });
+    await expect(end({ ...wait, dependency_step_id })).rejects.toMatchObject({ code: 'invalid' });
+    projects.changePlan({
+      projectId,
+      sessionId: 'a',
       changes: [
         { kind: 'wait', stepId: dependency_step_id, on: parser!.id, reason: 'Names the formats' },
         { kind: 'declare', stepId: dependency_step_id, waitsFor: [parser!.id], repository: null },

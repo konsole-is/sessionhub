@@ -321,6 +321,25 @@ describe('project autopilot', () => {
       expect(messages[0]).toContain(docs);
     });
 
+    it('resumes once after the last prerequisite is removed and the empty set is confirmed', async () => {
+      const { autopilot, plan, docs, parser, projects, projectId, declare, notifier } = context;
+      autopilot.start();
+      plan({ kind: 'unwait', stepId: docs, on: parser });
+      await settle();
+      expect(messages).toEqual([]);
+      projects.changePlan({
+        projectId,
+        sessionId: 's',
+        changes: [declare(docs, null, [])],
+      });
+      await settle();
+      expect(messages[0]).toMatch(/^s /);
+      expect(messages[0]).toContain(`The prerequisites of your step ${docs} no longer block it`);
+      notifier.changed('sessions');
+      await settle();
+      expect(messages).toHaveLength(1);
+    });
+
     it('counts manual work and gives a free slot to a resume before a new start', async () => {
       const { store, sessions, notifier, autopilot, repo, plan, declare, tests } = context;
       const starts = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('Unexpected start'));

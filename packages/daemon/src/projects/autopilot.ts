@@ -245,7 +245,6 @@ export class Autopilot {
       end.dependencyStepId !== step.id ||
       step.sessionId !== sessionId ||
       !step.dependenciesDeclared ||
-      !step.waits?.length ||
       step.state === 'done' ||
       !view.sessionIds.includes(sessionId)
     )
@@ -266,7 +265,7 @@ export class Autopilot {
       !pendingStop(sessionId) &&
       !store.pendingQuestions(sessionId).length &&
       !view.pending.some((pending) => pending.requestedBy === sessionId) &&
-      step.waits.every((wait) =>
+      (step.waits ?? []).every((wait) =>
         view.steps.some((other) => other.id === wait.on && other.state === 'done'),
       )
     );
@@ -295,14 +294,14 @@ export class Autopilot {
     };
     try {
       await sessions.refreshAgents();
-      const purpose = 'project prerequisites are done';
+      const purpose = 'project step is unblocked';
       if (
         !current() ||
         !sessions.agentRunning(sessionId) ||
         !sessions.takesMessage(sessionId, purpose)
       )
         return;
-      const message = `[sessionhub project] The prerequisites of your step ${end.dependencyStepId} are done. Call read_project and read_step, then continue your work on that step.`;
+      const message = `[sessionhub project] The prerequisites of your step ${end.dependencyStepId} no longer block it. Call read_project and read_step, then continue your work on that step.`;
       const sent = await sessions.deliverToAgent(sessionId, message, {
         label: { from: 'sessionhub', purpose },
         signal: this.stopping.signal,
