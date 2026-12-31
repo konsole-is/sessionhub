@@ -604,6 +604,31 @@ describe('the project part of a reminder', () => {
       const [first] = await Promise.all([before, turns.end('s1', false)]);
       expect(first ?? '').not.toContain(question);
     });
+
+    it('keeps the answer when a prompt arrives during the comparison of the documents', async () => {
+      const { dir } = repo();
+      let prompt = () => {};
+      const turns = new TurnReports({
+        roots: async () => [dir],
+        covered: () => new Set(['restore.go']),
+        linkedTests: () => new Set(),
+        sharedDocuments: () => {
+          prompt();
+          return [];
+        },
+      });
+      await ask(turns);
+      change(dir);
+      let started: Promise<void> | undefined;
+      prompt = () => {
+        started = turns.start('s1', Date.now());
+      };
+      await end(turns);
+      prompt = () => {};
+      await started;
+      change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+      expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
+    });
   });
 
   it('asks after the agent settled a question that the owner answered in the terminal', async () => {

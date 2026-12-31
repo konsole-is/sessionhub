@@ -364,9 +364,13 @@ export class TurnReports {
     turn: Turn,
     changedPaths: string[],
   ): Promise<string[]> {
-    // The daemon drops the reminder of a turn when a newer one started before it was ready.
-    if (this.turns.has(sessionId)) return [];
     const documents = this.options.sharedDocuments?.(sessionId);
+    // Git lists no file that it ignores, and none outside a repository.
+    const paths = new Set([...changedPaths, ...turn.edited]);
+    const differing = documents ? await changedDocuments(paths, documents) : [];
+    // The daemon drops the reminder of a turn when a newer one started before it was ready.
+    // This comes after the last wait, so that a dropped reminder does not use up the answer.
+    if (this.turns.has(sessionId)) return [];
     // The owner can answer while this turn still ends. That answer belongs to a later turn.
     const answered =
       changedPaths.length > 0 && (this.answered.get(sessionId) ?? Infinity) <= turn.order;
@@ -383,9 +387,7 @@ export class TurnReports {
         `Does ${source} change a rule, a dependency or a step that the project does not hold yet? If so, record it now with propose_decision, propose_correction, clarify_design or propose_plan_change. If nothing changed, say so and call no tool for it.`,
       );
     }
-    // Git lists no file that it ignores, and none outside a repository.
-    const paths = new Set([...changedPaths, ...turn.edited]);
-    for (const { path, documents: found } of await changedDocuments(paths, documents)) {
+    for (const { path, documents: found } of differing) {
       const [first, ...others] = found;
       reasons.push(
         others.length === 0
