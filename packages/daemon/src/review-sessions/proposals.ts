@@ -24,6 +24,8 @@ export interface ProposedOverall {
 export interface Proposals {
   comments: ProposedComment[];
   review?: ProposedOverall | undefined;
+  /** In place of `review`, each thing without a line that an agent that runs the review asks for. */
+  points?: string[] | undefined;
 }
 
 /** A proposal as `proposeComments` hands it to be stored. */
@@ -31,6 +33,12 @@ export type ProposalRow = Omit<
   ReviewCommentRecord,
   'id' | 'createdAt' | 'updatedAt' | 'rejectedFrom' | 'hostReviewId'
 >;
+
+/** The text of an overall comment that asks for `points`. */
+const listOf = (points: string[]) =>
+  points.length === 1
+    ? points[0]!
+    : points.map((point) => `- ${point.trim().replaceAll('\n', '\n  ')}`).join('\n');
 
 /**
  * Stores with `record`, as proposals of the agent, the comments of `proposals` that it does not
@@ -49,11 +57,22 @@ export async function proposeComments(
     sessionId: string,
     rows: ProposalRow[],
     overall: ProposedReview | null,
+    points?: string[],
   ) => Promise<boolean>,
 ): Promise<string> {
-  const { comments, review: overall } = proposals;
+  const { comments, points = [] } = proposals;
   const review = store.review(session.id);
   if (!review) throw new RpcError('This tool works only in a review session.', 'invalid');
+  const goesOut = takesProposals(review);
+  if (points.length > 0 && !goesOut)
+    throw new RpcError(
+      'Give points only for your answer to a message that says that you run the review. Otherwise put them into the body of review.',
+      'invalid',
+    );
+  if (points.length > 0 && proposals.review)
+    throw new RpcError('Give points or review, not both.', 'invalid');
+  const overall =
+    points.length > 0 ? { body: listOf(points), verdict: 'comment' as const } : proposals.review;
   if (comments.length === 0 && !overall)
     throw new RpcError('Give at least one comment, or the overall review.', 'invalid');
   // The agent can move HEAD; its lines then belong to a commit whose diff the review lacks.
@@ -65,7 +84,6 @@ export async function proposeComments(
     );
   // The merge base of an earlier head can be older than the pinned one.
   const base = (await mergeBase(review.mainCheckout, review.base, commit)) ?? review.base;
-  const goesOut = takesProposals(review);
   const files = await pinnedDiff(review.mainCheckout, base, commit);
   const refused: string[] = [];
   const rows: ProposalRow[] = [];
@@ -102,7 +120,10 @@ export async function proposeComments(
       : null;
   let kept: boolean;
   if (record) {
-    kept = rows.length > 0 || proposed ? await record(session.id, rows, proposed) : false;
+    kept =
+      rows.length > 0 || proposed
+        ? await record(session.id, rows, proposed, points.length > 0 ? points : undefined)
+        : false;
   } else {
     for (const row of rows) store.insertReviewComment(session.id, row);
     const pinned = store.review(session.id);

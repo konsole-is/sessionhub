@@ -1,13 +1,20 @@
 import { isDeepStrictEqual } from 'node:util';
-import { RpcError, type HostReview, type ReviewEvent } from '@sessionhub/protocol';
 import {
+  RpcError,
+  type HostReview,
+  type HostReviewThread,
+  type ReviewEvent,
+} from '@sessionhub/protocol';
+import {
+  itemKey,
   MAY_HAVE_PUBLISHED_TEXT,
+  type CodeHost,
   type PullRequestForReview,
   type SubmitReviewInput,
 } from '../hosts/code-host.ts';
 import type { Notifier } from '../notifier.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
-import type { AutomaticReview, Following } from './following.ts';
+import { commentKey, published, type AutomaticReview, type Following } from './following.ts';
 import type { ReviewSessionService } from './review-session-service.ts';
 
 export interface AutomaticReviewDeps {
@@ -31,6 +38,10 @@ export interface Outgoing {
   body: string;
   /** Its comments on lines. */
   threads?: SubmitReviewInput['threads'];
+  /** Its replies in threads. */
+  replies?: SubmitReviewInput['replies'];
+  /** Whether it answers the author, so that it must not go out after a newer comment. */
+  answers?: boolean;
   /** Whether the pull request, as the host shows it last, still allows the review. */
   allowedBy?: (now: PullRequestForReview) => boolean;
   /** Adds the review before it goes out, as `kept`. */
@@ -118,7 +129,7 @@ export abstract class AutomaticReviewer {
     if (!outgoing) return false;
     const review = store.review(sessionId)!;
     const { slug, number, head, baseRefName, hostData } = review;
-    const { event, state, body, threads = [] } = outgoing;
+    const { event, state, body, threads = [], replies = [] } = outgoing;
     const host = reviews.hostOf(review);
     const update = (change: (following: Following) => Partial<Following>) => {
       const current = store.review(sessionId)!.following;
@@ -127,13 +138,22 @@ export abstract class AutomaticReviewer {
     const known = hostData.sentReviews.map(({ id }) => id);
     let isStored = false;
     let isHeldBack = false;
-    const beforeWrite = async () => {
+    /** The review as it was before this one was stored in it. */
+    const withoutThis = (current: ReviewRecord): ReviewRecord => ({
+      ...current,
+      pendingReview: false,
+      following: { ...current.following, ...outgoing.refused(current.following, null) },
+    });
+    const stopIfChanged = async () => {
+      const isSameTalk = !outgoing.answers || (await isTalkRead(host, review));
       // The host refuses no review because of the base branch, so this is the last thing to read.
       const now = await host.pullRequestForReview(slug, number);
-      const due = this.dueNow(sessionId);
+      const current = this.liveReview(sessionId);
+      const due = current && this.due(isStored ? withoutThis(current) : current);
       isHeldBack = reviews.isHeldBack(sessionId);
       if (
         isHeldBack ||
+        !isSameTalk ||
         now?.state !== review.state ||
         now.headRefOid !== head ||
         now.baseRefName !== baseRefName ||
@@ -141,9 +161,14 @@ export abstract class AutomaticReviewer {
         outgoing.allowedBy?.(now) === false ||
         // The owner can start to type, or to discuss a comment, during that read.
         due?.body !== body ||
-        !isDeepStrictEqual(due.threads ?? [], threads)
+        due.event !== event ||
+        !isDeepStrictEqual(due.threads ?? [], threads) ||
+        !isDeepStrictEqual(due.replies ?? [], replies)
       )
         throw new Error(CHANGED);
+    };
+    const beforeWrite = async () => {
+      await stopIfChanged();
       // Stored first, so that a daemon that stops here finds out later if the review went out.
       update((following) => outgoing.start(following, { reviewId: null, head, known }));
       isStored = true;
@@ -156,8 +181,9 @@ export abstract class AutomaticReviewer {
         event,
         body,
         threads,
-        replies: [],
+        replies,
         beforeWrite,
+        beforePublish: stopIfChanged,
       });
       update((following) => outgoing.sent(following, reviewId));
       store.updateReview(sessionId, {
@@ -172,7 +198,7 @@ export abstract class AutomaticReviewer {
               body,
               submittedAt: Date.now(),
               commitOid: head,
-              commentCount: threads.length,
+              commentCount: threads.length + replies.length,
             },
           ],
           reviewRequest: null,
@@ -180,7 +206,10 @@ export abstract class AutomaticReviewer {
       });
     } catch (error) {
       const { message } = error as Error;
-      if (message === CHANGED) return isHeldBack;
+      if (message === CHANGED) {
+        if (isStored) update((following) => outgoing.refused(following, null));
+        return isHeldBack;
+      }
       // The host did not refuse the review, because it did not get one.
       if (!isStored) throw error;
       // The next read of the host finds out.
@@ -197,6 +226,32 @@ export abstract class AutomaticReviewer {
     }
     return false;
   }
+}
+
+/** Whether the host has only the comments and the resolved threads that `review` has. */
+async function isTalkRead(host: CodeHost, review: ReviewRecord): Promise<boolean> {
+  const ref = { ...host.parseUrl(review.url)!, kind: 'pr' as const };
+  const read = (await host.fetchItems([ref], true)).get(itemKey(ref));
+  if (read instanceof Error) throw read;
+  if (!read || read === 'missing' || read.kind !== 'pr') return false;
+  const talkOf = (
+    threads: HostReviewThread[],
+    { comments, reviews }: Pick<ReviewRecord['hostData'], 'comments' | 'reviews'>,
+  ) => [
+    threads
+      // The new threads of the review that goes out are on the host already, unpublished.
+      .filter((thread) => published(thread).length > 0)
+      .map((thread) => [thread.id, thread.resolved, published(thread).map(commentKey)]),
+    [...comments, ...reviews.filter(({ author }) => author.login === review.author)].map(
+      commentKey,
+    ),
+  ];
+  const { threads, comments, reviews } = read.detail;
+  const submitted = reviews.filter(({ state }) => state !== 'pending');
+  return isDeepStrictEqual(
+    talkOf(threads, { comments, reviews: submitted }),
+    talkOf(review.hostThreads, review.hostData),
+  );
 }
 
 /** `all` with the id `reviewId` for the review that waits for the answer of the host. */

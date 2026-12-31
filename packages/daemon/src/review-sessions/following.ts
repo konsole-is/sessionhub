@@ -8,6 +8,7 @@ import type {
   ReviewPermission,
   ReviewPoint,
 } from '@sessionhub/protocol';
+import { isSameText } from '../hosts/code-host.ts';
 import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import type { ConcernMark } from './concerns.ts';
@@ -74,6 +75,10 @@ export interface ConcernAssessment extends ThreadState {
   /** The first line of the commit that `fix` names. */
   fixSubject?: string;
   suggestedReply?: string;
+  /** An agent that runs the review sends `suggestedReply` in its next review. */
+  sends?: true;
+  /** The agent opened it again after it settled it, and the author wrote nothing in between. */
+  broken?: true;
   /** The author waits for an answer of the owner. */
   authorAsks: boolean;
   /**
@@ -143,6 +148,8 @@ export interface Assessment {
   comments: string[];
   /** `Heard.ownReplies` then. */
   ownReplies: string[];
+  /** The answers to comments outside the concerns, which go out in the next review of the agent. */
+  replies?: Array<{ comment: string; body: string }>;
   at: number;
 }
 
@@ -173,16 +180,36 @@ export interface Reminder extends AutomaticReview {
   assessedAt: number;
 }
 
+/** A reply of an agent that runs the review. */
+export interface RoundReply {
+  /** A `comment` is one of the author on the whole pull request, outside the concerns. */
+  kind: 'thread' | 'point' | 'comment';
+  /** The id of the thread, the point or the comment. */
+  id: string;
+  /** The text as it went out. Only the one in a thread has the label. */
+  body: string;
+}
+
 /** A review with the comments of an agent that runs the review, after the assessment of `assessedAt`. */
 export interface Round extends AutomaticReview {
   body: string;
-  /** How many comments on lines it has. */
+  /** How many comments on lines and replies in threads it has. */
   commentCount: number;
   assessedAt: number;
   /** The ids of the review comments of the session that it sends. */
   comments: number[];
   /** The `at` of the proposed overall comment that it sends, or null without one. */
   overallAt: number | null;
+  /** The text of that overall comment. */
+  overall?: string;
+  /** The points of that overall comment. Missing when the whole text is one. */
+  points?: string[];
+  replies?: RoundReply[];
+  /**
+   * Set when it names a problem after an approval that still counted: who approved, and what the
+   * agent found. After an approval of the agent, the review requests changes.
+   */
+  problem?: { approvedBy: 'agent' | 'owner'; reason: string };
 }
 
 /** A comment that tells the author what is open, before the owner posts it. */
@@ -234,11 +261,22 @@ export interface Following {
   rounds: Round[];
   /**
    * What the agent proposed for its next review: the ids of the comments, whether the proposed
-   * overall comment belongs to it, and the assessment that ended it, or null before that one.
+   * overall comment belongs to it, the points of that one as in `Round`, and the assessment that
+   * ended it, or null before that one.
    */
-  round: { comments: number[]; overall: boolean; assessedAt: number | null };
+  round: { comments: number[]; overall: boolean; points?: string[]; assessedAt: number | null };
   /** How often the host refused the review after the assessment of `assessedAt`. */
   roundRefused: { assessedAt: number; tries: number; error: string } | null;
+  /**
+   * The texts of the last review that the agent tried to send, until the host has it. The host can
+   * keep them in a review that nobody submitted.
+   */
+  leftTexts: string[] | null;
+  /**
+   * When the owner last answered the agent in the chat about a concern, by its id. `WIDE` is about
+   * the comments outside the concerns.
+   */
+  chatAnswers: Record<string, number>;
   /** The ids of the suggestions that the owner had a say in, by an edit or in a discussion. */
   editedSuggestions: number[];
   update: UpdateDraft | null;
@@ -276,6 +314,9 @@ export interface Following {
   notified: string[];
 }
 
+/** In place of the id of a concern: all comments of the author outside the concerns. */
+export const WIDE = '';
+
 export const NO_ROUND: Following['round'] = { comments: [], overall: false, assessedAt: null };
 
 export const NOT_FOLLOWED: Following = {
@@ -288,6 +329,8 @@ export const NOT_FOLLOWED: Following = {
   rounds: [],
   round: NO_ROUND,
   roundRefused: null,
+  leftTexts: null,
+  chatAnswers: {},
   editedSuggestions: [],
   update: null,
   sentUpdates: [],
@@ -382,12 +425,36 @@ export function authorComments({ author, hostData }: Pick<ReviewRecord, 'author'
   return [...comments, ...reviews].filter((each) => each.author.login === author);
 }
 
-/** The key of the comments of the owner `viewer` in `thread`, or null without one. */
-export const ownKey = (thread: HostReviewThread, viewer: string): string | null =>
-  published(thread)
-    .filter(({ author }) => author.login === viewer)
-    .map(commentKey)
-    .join(' ') || null;
+/** Whether the reply that the agent gave for the concern `id` in the assessment of `at` went out. */
+export const isReplySent = ({ rounds }: Following, id: string, at: number) =>
+  rounds.some(
+    ({ reviewId, assessedAt, replies = [] }) =>
+      reviewId !== null && assessedAt === at && replies.some((reply) => reply.id === id),
+  );
+
+/** The texts that an agent that ran the review replied in the thread `threadId`. */
+const repliesIn = (threadId: string, { rounds }: Following) =>
+  rounds.flatMap(({ replies = [] }) =>
+    replies.flatMap(({ kind, id, body }) => (kind === 'thread' && id === threadId ? body : [])),
+  );
+
+/** The comments in `thread` that the owner wrote, and no agent that ran the review replied. */
+export function writtenByOwner(
+  thread: HostReviewThread,
+  { hostData: { viewer }, following }: Pick<ReviewRecord, 'hostData' | 'following'>,
+): HostComment[] {
+  const replies = repliesIn(thread.id, following);
+  return published(thread).filter(
+    ({ author, body }) =>
+      author.login === viewer && !replies.some((reply) => isSameText(reply, body)),
+  );
+}
+
+/** The key of the comments of the owner in `thread`, as `writtenByOwner`, or null without one. */
+export const ownKey = (
+  thread: HostReviewThread,
+  review: Pick<ReviewRecord, 'hostData' | 'following'>,
+): string | null => writtenByOwner(thread, review).map(commentKey).join(' ') || null;
 
 /** Whether `now` has a comment of `before` after an edit. Each is a `commentKey` or an `ownKey`. */
 export function isRewritten(before: string | null, now: string | null): boolean {
@@ -474,16 +541,22 @@ export function isSameThread(
   );
 }
 
-/** The key of what the owner wrote about a point, and what belongs to it since. */
+/**
+ * The key of what the owner wrote about a point, and what belongs to it since. A review in which an
+ * agent replied to the point also starts what came since, but it is not in the key.
+ */
 export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostData'>) {
   const { since } = point;
-  const { viewer, comments } = review.hostData;
+  const { viewer, comments, sentReviews } = review.hostData;
+  const sent = new Set(sentReviews.map(({ id }) => id));
   const byOwner = new Map(
     comments
       .filter(({ author }) => author.login === viewer)
       .map((comment) => [comment.id, commentKey(comment)]),
   );
-  const at = since.findLastIndex((match) => match.kind === 'comment' && byOwner.has(match.id));
+  const at = since.findLastIndex(
+    (match) => match.kind === 'comment' && (byOwner.has(match.id) || sent.has(match.id)),
+  );
   const keys = [
     wholeKey(point, review),
     ...since.flatMap((match) => (match.kind === 'comment' ? (byOwner.get(match.id) ?? []) : [])),
@@ -521,8 +594,8 @@ export const isAboutPoint = (
 export const isAbout = (
   found: ConcernAssessment,
   thread: HostReviewThread,
-  review: Pick<ReviewRecord, 'author' | 'hostData'>,
-) => isSameThread(found, thread, review) && found.own === ownKey(thread, review.hostData.viewer!);
+  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
+) => isSameThread(found, thread, review) && found.own === ownKey(thread, review);
 
 /** Whether `mark` knew `comment` as it is now. */
 export const isKnown = (mark: ConcernMark, comment: Parameters<typeof commentKey>[0]) =>
@@ -623,12 +696,25 @@ export function approvalCounts({
   return !headNeedsApproval || last.commitOid === head;
 }
 
+/** Who gave the approval that counts on the host, or null without one. */
+export function approvedBy(
+  review: Pick<ReviewRecord, 'head' | 'hostData' | 'following'>,
+): 'agent' | 'owner' | null {
+  // A new review request does not end the approval on the host.
+  if (!approvalCounts({ ...review, hostData: { ...review.hostData, reviewRequest: null } }))
+    return null;
+  const last = review.hostData.sentReviews.findLast(({ state }) => state !== 'commented');
+  return review.following.approvals.some(({ reviewId }) => reviewId === last!.id)
+    ? 'agent'
+    : 'owner';
+}
+
 /** The review that `approvedAt` is about, or null. */
 function ownApproval({
   hostData: { sentReviews },
-  following: { approvals },
+  following: { approvals, rounds },
 }: Pick<ReviewRecord, 'hostData' | 'following'>): HostReview | null {
-  const automatic = new Set(approvals.map(({ reviewId }) => reviewId));
+  const automatic = new Set([...approvals, ...rounds].map(({ reviewId }) => reviewId));
   const last = sentReviews.findLast(({ id, state }) => state !== 'commented' && !automatic.has(id));
   return last?.state === 'approved' ? last : null;
 }

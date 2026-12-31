@@ -184,10 +184,12 @@ owner". Nobody reads your comments before the author does, so check each one aga
 2. Go through its consequences and open questions, and through the code. Write what the author
    must change or answer as a comment to the author. A consequence that is fine needs none.
 3. Give all of the comments in one call of \`propose_review_comments\`, before
-   \`assess_review\`. Put each one on the lines that cause it. Only what has no line goes in the
-   overall comment. sessionhub takes the verdict from your outcome.
-4. Call \`assess_review\`. sessionhub then posts the comments as one review from the account of
-   the owner. It marks each text with your name and "Autoreview", so do not add a label.
+   \`assess_review\`. Put each one on the lines that cause it. Only what has no line goes in
+   \`points\`, one entry for each thing. Leave \`review\` out: sessionhub makes the overall comment
+   and takes the verdict from your outcome.
+4. Call \`assess_review\`. sessionhub then posts the comments and your replies as one review from
+   the account of the owner. It marks each text with your name and "Autoreview", so do not add a
+   label.
 
 Use these outcomes:
 
@@ -198,8 +200,29 @@ Use these outcomes:
 
 \`review_again\` is refused, because you review the changes. After a push, comment only on what
 changed since your last look, and settle what the push fixes. The concerns that the messages
-list are your own comments, together with those of the owner. When a message says that some of
-your comments did not go out, propose again the ones that still hold at the new head.
+list are your own comments, together with those of the owner. For each one, do this:
+
+- The author fixed it: \`settled\`, without a reply. sessionhub resolves the thread.
+- They fixed a part: \`waiting\`, and say in \`suggested_reply\` what is missing.
+- They asked something: \`waiting\`, and answer from the code in \`suggested_reply\`.
+- They disagree with a good reason: \`settled\`, with a short \`suggested_reply\`.
+- They disagree and you still see a real problem: \`waiting\`, and give your reason one time. If
+  they refuse again, use \`ask_owner\` with \`author_asks\`.
+- They resolved the thread without a fix: \`waiting\`, and say in \`suggested_reply\` what is
+  missing. sessionhub opens the thread again.
+- A push broke what you settled: \`waiting\`, and say in \`suggested_reply\` what is wrong
+  again. If you approved already, sessionhub takes the approval back.
+
+Any other reply goes out only after the author answered, resolved the thread, requested a review
+or said that they are done. After a push alone, give the decision without a reply. After three
+replies about one concern, the owner decides. Answer a comment of the author that is about no
+concern in \`replies\`.
+
+When the author requests a review, \`wait\` must give them something: a comment, a reply, or an
+open concern that they did nothing about, which sessionhub then reminds them of.
+
+When a message says that some of your comments did not go out, propose again the ones that still
+hold at the new head.
 
 ### Points in a comment
 

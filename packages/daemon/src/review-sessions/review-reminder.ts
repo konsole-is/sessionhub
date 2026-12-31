@@ -1,4 +1,4 @@
-import { reminderText } from '@sessionhub/protocol';
+import { reminderText, withAutoreviewLabel } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import {
   answered,
@@ -7,6 +7,7 @@ import {
   type AutomaticReviewDeps,
   type Outgoing,
 } from './automatic-review.ts';
+import { isAutoreview } from './following.ts';
 import { dueReminder } from './reminder.ts';
 
 /** Reminds the author of the open concerns when they request a review of the owner too early. */
@@ -21,11 +22,14 @@ export class ReviewReminder extends AutomaticReviewer {
   }
 
   protected due(review: ReviewRecord): Outgoing | null {
-    const reminder = dueReminder(review, this.deps.reviews.momentOf(review.sessionId));
-    if (!reminder) return null;
+    const { reviews, store } = this.deps;
+    const reminder = dueReminder(review, reviews.momentOf(review.sessionId));
+    if (!reminder || reviews.sendsRound(review)) return null;
     const { requestAt, concerns } = reminder;
     const { at: assessedAt } = review.following.assessment!;
-    const body = reminderText(this.template(), concerns);
+    const text = reminderText(this.template(), concerns);
+    const { agent } = store.getSession(review.sessionId)!;
+    const body = isAutoreview(review.following) ? withAutoreviewLabel(agent, text) : text;
     return {
       event: 'comment',
       state: 'commented',

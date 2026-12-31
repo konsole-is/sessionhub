@@ -189,16 +189,37 @@ export class FakeCodeHost implements CodeHost {
     if (this.requestedFail) throw this.requestedFail;
     return { rows: this.requested, incomplete: this.requestedIncomplete };
   }
+  /** The texts of the review of the owner that nobody submitted, or null without one. */
+  pendingTexts: string[] | null = null;
+  async discardPending(
+    _slug: string,
+    _number: number,
+    isOurs: (texts: string[]) => boolean,
+  ): Promise<boolean> {
+    if (this.pendingTexts && !isOurs(this.pendingTexts)) return false;
+    this.pendingTexts = null;
+    return true;
+  }
   /** The reviews that `submitReview` sent, in order. */
   readonly submitted: SubmitReviewInput[] = [];
   /** The error that `submitReview` rejects with, or null. */
   submitFail: Error | null = null;
   /** What `submitReview` waits for before it answers, or null. */
   submitGate: Promise<void> | null = null;
-  async submitReview({ beforeWrite, ...input }: SubmitReviewInput): Promise<string> {
+  /** The review with replies that waits for `beforePublish`, or null. Only the owner sees it. */
+  unpublished: Pick<SubmitReviewInput, 'threads' | 'replies'> | null = null;
+  async submitReview({ beforeWrite, beforePublish, ...input }: SubmitReviewInput): Promise<string> {
     await beforeWrite?.();
     await this.submitGate;
     if (this.submitFail) throw this.submitFail;
+    if (input.replies.length > 0) {
+      this.unpublished = input;
+      try {
+        await beforePublish?.();
+      } finally {
+        this.unpublished = null;
+      }
+    }
     this.submitted.push(input);
     return `PRR_${this.submitted.length}`;
   }

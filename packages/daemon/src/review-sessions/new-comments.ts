@@ -6,7 +6,7 @@ import type {
 } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvedAt, shownAt } from './following.ts';
+import { approvedAt, shownAt, writtenByOwner } from './following.ts';
 
 /** A comment of someone else on the pull request that the owner did not see yet. */
 export interface NewComment {
@@ -90,9 +90,8 @@ export function newComments(review: ReviewRecord): NewComment[] {
     const shown = thread.comments
       .filter(({ pending }) => !pending)
       .sort((a, b) => shownAt(a) - shownAt(b));
-    const answered = shown.findLastIndex(
-      ({ id, author }) => author.login === viewer && !seen.has(id),
-    );
+    const own = new Set(writtenByOwner(thread, review).map(({ id }) => id));
+    const answered = shown.findLastIndex(({ id }) => own.has(id) && !seen.has(id));
     for (const comment of shown.slice(answered + 1))
       add(comment, { entry, did: `${owners ? 'answered' : 'wrote'} on ${thread.path}` }, owners);
   }

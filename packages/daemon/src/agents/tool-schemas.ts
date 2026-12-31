@@ -275,7 +275,9 @@ const finding = {
     .min(1)
     .max(65_536)
     .optional()
-    .describe('A reply to the author, in the words of the owner. Only the owner can send it.'),
+    .describe(
+      'A reply to the author, in the words of the owner. Only the owner can send it. When you run the review, sessionhub posts it with your label.',
+    ),
   answers: z
     .array(z.string().max(200))
     .max(100)
@@ -499,6 +501,13 @@ export const toolSchemas = {
       .describe(
         'The overall comment and verdict that you propose for the review. It replaces your earlier one.',
       ),
+    points: z
+      .array(z.string().trim().min(1).max(4000))
+      .max(50)
+      .default([])
+      .describe(
+        'Only when you run the review, in place of review: each thing that the author must change or answer and that has no line, in Markdown. sessionhub makes the overall comment of them and follows each one on its own.',
+      ),
   }),
   write_update: z.object({
     entries: z
@@ -595,6 +604,21 @@ export const toolSchemas = {
       .default([])
       .describe(
         'The ids of the concerns, and of the comments on the whole pull request, that the owner answered in the chat. They then no longer show as new.',
+      ),
+    replies: z
+      .array(
+        z.object({
+          comment_id: z
+            .string()
+            .max(200)
+            .describe('The id of the comment, as the message gives it.'),
+          body: z.string().trim().min(1).max(10_000).describe('Your answer, in Markdown.'),
+        }),
+      )
+      .max(20)
+      .default([])
+      .describe(
+        'Only when you run the review: your answers to comments of the author on the whole pull request that are about no concern. sessionhub posts them.',
       ),
   }),
   update_review_comment: z.object({
@@ -820,7 +844,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   propose_review_comments:
     'Only in a review session: propose review comments on lines of the pull request, and the overall comment and verdict of the review. The owner accepts, edits or rejects each one before it goes out. When a message says that you run the review, they go out after your next assess_review instead. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
   assess_review:
-    'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, list the points of each comment that the message tells you to read, and say what the owner must do. Call it again with the number of the last message when the owner answers in the chat what a concern or the pull request waited for. It posts nothing on the code host, except when a message says that you run the review: sessionhub then posts the comments that you proposed since that message.',
+    'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, list the points of each comment that the message tells you to read, and say what the owner must do. Call it again with the number of the last message when the owner answers in the chat what a concern or the pull request waited for. It posts nothing on the code host, except when a message says that you run the review: sessionhub then posts the comments that you proposed since that message, and your replies.',
   write_update:
     'Only in a review session, after the owner asked for an update for the author: say for each concern that waits for the author what is still missing. sessionhub makes one comment of it, which the owner edits and posts. It posts nothing on the code host.',
   update_review_comment:

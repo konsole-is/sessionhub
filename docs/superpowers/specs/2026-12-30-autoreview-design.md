@@ -131,7 +131,7 @@ A concern that the owner wrote personally follows the same rules. The replies ha
 
 What autoreview posts is not news for the agent. It starts no round, and it does not count as an answer of the owner.
 
-The reminder about open concerns is on in this mode, with the label, when the author requests a review too early. The owner gets no notification about such a request, unless the agent does not assess it in time.
+The reminder about open concerns is on in this mode, with the label, when the author requests a review too early. The owner gets no notification about such a request, unless the agent does not assess it in time or the reminder cannot go out. After a request, sessionhub refuses the answer "wait" of the agent when it gives the author nothing, so that no request stays without an answer.
 
 ### The label
 
