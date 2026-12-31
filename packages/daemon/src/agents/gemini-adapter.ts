@@ -546,10 +546,8 @@ export class GeminiAdapter {
           patch.attention = null;
         }
         const tool = payload.toolCall as { name?: unknown; args?: unknown } | undefined;
-        if (event.event === 'PreToolUse' && typeof tool?.name === 'string') {
-          this.store.addActivity(id, tool.name, 'info', at);
+        if (event.event === 'PreToolUse' && typeof tool?.name === 'string')
           turns.noteTool(id, tool.name, tool.args);
-        }
         break;
       }
       case 'Stop': {

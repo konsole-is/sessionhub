@@ -7,13 +7,22 @@ import { windowsPathEntries } from '@sessionhub/protocol/windows';
 import { z } from 'zod';
 import { geminiCommand, geminiHome } from '../agents/gemini-command.ts';
 import { expandHome, literalFolder, nativeShellPath } from '../config.ts';
+import { realPathOrNull } from '../fs/folders.ts';
 import { run } from '../processes/command.ts';
 import { hash, read, skills, update } from './install-files.ts';
+
+const MCP_PERMISSION = 'mcp(sessionhub/*)';
+
+const ownedPermission = z.strictObject({
+  rule: z.string(),
+  target: z.string(),
+});
 
 const registry = z.strictObject({
   hooks: z.record(z.string(), z.array(z.unknown())),
   skills: z.record(z.string(), z.string()),
   mcp: z.record(z.string(), z.unknown()).optional(),
+  permissions: z.record(z.string(), ownedPermission).optional(),
 });
 
 const nativeJSON = JSON as JSON & {
@@ -71,6 +80,45 @@ function geminiRoot(configDir: string, platform = process.platform) {
   if (name(configDir) === 'config' && name(root) === '.gemini') return root;
 }
 
+function canonicalPath(file: string, platform: NodeJS.Platform) {
+  const tail: string[] = [];
+  let current = resolve(file);
+  while (true) {
+    const real = realPathOrNull(current);
+    if (real) {
+      const full = tail.length ? join(real, ...tail.reverse()) : real;
+      return platform === 'win32' ? full.toLowerCase() : full;
+    }
+    const parent = dirname(current);
+    if (parent === current) return platform === 'win32' ? file.toLowerCase() : file;
+    tail.push(basename(current));
+    current = parent;
+  }
+}
+
+function geminiSettingsRoot(configDir: string, home: string, platform: NodeJS.Platform) {
+  const root = geminiRoot(configDir, platform);
+  if (root) return root;
+  const defaultRoot = join(home, '.gemini');
+  if (canonicalPath(configDir, platform) === canonicalPath(join(defaultRoot, 'config'), platform))
+    return defaultRoot;
+}
+
+export function geminiInstallKey(
+  configDir: string,
+  env = process.env,
+  platform = process.platform,
+) {
+  const home = geminiHome(env, platform);
+  const resolved = resolve(expandHome(configDir, home));
+  const settingsRoot = geminiSettingsRoot(resolved, home, platform);
+  return (
+    canonicalPath(resolved, platform) +
+    '\0' +
+    (settingsRoot ? canonicalPath(settingsRoot, platform) : '')
+  );
+}
+
 const format = (data: unknown) => JSON.stringify(data, null, 2) + '\n';
 
 /** Repairs or removes only entries that still match the last install. Conflicts appear in problem. */
@@ -109,7 +157,12 @@ export function geminiSetup(
     return { ...status, problem: manifest + ' could not be read. Correct the file and retry.' };
   }
   const managed = () =>
-    Boolean(owned.mcp || Object.keys(owned.hooks).length || Object.keys(owned.skills).length);
+    Boolean(
+      owned.mcp ||
+      Object.keys(owned.permissions ?? {}).length ||
+      Object.keys(owned.hooks).length ||
+      Object.keys(owned.skills).length,
+    );
   status.managed = managed();
   const problems: string[] = [];
   const changes: { file: string; before: string | undefined; after: string | undefined }[] = [];
@@ -198,6 +251,70 @@ export function geminiSetup(
     return action === 'install';
   });
 
+  const root = geminiSettingsRoot(configDir, home, platform);
+  let permission = false;
+  if (!root) {
+    if (action !== 'remove')
+      problems.push(
+        configDir +
+          ': Cannot locate antigravity-cli/settings.json. Allow ' +
+          MCP_PERMISSION +
+          ' in Antigravity CLI settings.',
+      );
+  } else if (action !== 'install' || status.mcp) {
+    const settingsFile = join(root, 'antigravity-cli', 'settings.json');
+    const profilePath = join(canonicalPath(root, platform), 'antigravity-cli', 'settings.json');
+    const profileKey = platform === 'win32' ? profilePath.toLowerCase() : profilePath;
+    const targetKey = canonicalPath(settingsFile, platform);
+    const clearOwnedPermission = () => {
+      if (!owned.permissions) return;
+      delete owned.permissions[profileKey];
+      if (!Object.keys(owned.permissions).length) delete owned.permissions;
+    };
+    permission = inspect(settingsFile, (raw) => {
+      if (raw === undefined && action !== 'install') {
+        if (action === 'remove') clearOwnedPermission();
+        return false;
+      }
+      const data = parseSettings(raw ?? '{}');
+      const permissions = data.permissions === undefined ? {} : object(data.permissions);
+      if (permissions.allow !== undefined && !Array.isArray(permissions.allow))
+        throw new Error('Expected permissions.allow to be an array.');
+      const allow = permissions.allow ? [...permissions.allow] : [];
+      const has = allow.includes(MCP_PERMISSION);
+      if (action === 'status') return has;
+      if (action === 'install') {
+        if (has) return true;
+        allow.push(MCP_PERMISSION);
+        permissions.allow = allow;
+        data.permissions = permissions;
+        owned.permissions = {
+          ...owned.permissions,
+          [profileKey]: { rule: MCP_PERMISSION, target: targetKey },
+        };
+      } else {
+        const entry = owned.permissions?.[profileKey];
+        const ours =
+          entry?.rule === MCP_PERMISSION &&
+          (entry.target === targetKey || targetKey === profileKey);
+        clearOwnedPermission();
+        if (!ours || !has) return false;
+        const kept = allow.filter((item) => item !== MCP_PERMISSION);
+        if (kept.length) permissions.allow = kept;
+        else delete permissions.allow;
+        if (Object.keys(permissions).length) data.permissions = permissions;
+        else delete data.permissions;
+      }
+      changes.push({
+        file: settingsFile,
+        before: raw,
+        after: format(data),
+      });
+      return action === 'install';
+    });
+  }
+  status.mcp &&= permission;
+
   const installed = skills.map(([name, markdown]) => {
     const file = join(skillRoot, name, 'SKILL.md');
     return inspect(file, (raw) => {
@@ -213,10 +330,10 @@ export function geminiSetup(
   });
   status.skills = installed.every(Boolean);
   if (action !== 'remove') {
-    const root = geminiRoot(configDir, platform) ?? join(home, '.gemini');
+    const skillOverrideRoot = root ?? join(home, '.gemini');
     for (const folder of ['antigravity-cli/skills', 'skills']) {
       for (const [name, markdown] of skills) {
-        const file = join(root, folder, name, 'SKILL.md');
+        const file = join(skillOverrideRoot, folder, name, 'SKILL.md');
         const compatible = inspect(file, (raw) => {
           if (raw !== undefined && raw !== markdown)
             throw new Error('Antigravity loads this skill instead of the Sessionhub copy.');

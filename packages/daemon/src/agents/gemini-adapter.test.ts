@@ -23,6 +23,7 @@ import { GeminiQueue } from './gemini-queue.ts';
 import { labelled } from './message-label.ts';
 import { geminiSettings } from './gemini-status.ts';
 import { transcriptEntries } from './transcript.ts';
+import { TurnReports } from './turn-reports.ts';
 import { Daemon } from '../daemon.ts';
 
 let home: string;
@@ -40,6 +41,11 @@ const env = () => ({
 });
 const settings = () => join(home, '.gemini', 'antigravity-cli', 'settings.json');
 const cwd = () => join(home, 'work');
+function spyNoteTool() {
+  const spy = vi.spyOn(TurnReports.prototype, 'noteTool');
+  onTestFinished(() => spy.mockRestore());
+  return spy;
+}
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'sh-agy-'));
@@ -250,9 +256,11 @@ it('waits briefly for status and gives instructions once to the first confirmed 
   );
   expect(a.session().state).toBe('working');
   expect(await hook('a', 'PreInvocation', { invocationNum: 1 })).toBeNull();
+  const noteTool = spyNoteTool();
   await hook('a', 'PreToolUse', { toolCall: { name: 'run_command', id: '1', args: {} } });
+  expect(noteTool).toHaveBeenCalledWith(a.id, 'run_command', {});
   expect(daemon.store.activityOf([a.id]).some((row) => row.text.includes('run_command'))).toBe(
-    true,
+    false,
   );
   await hook('child', 'Stop', { rootConversationId: 'a', fullyIdle: true });
   expect(a.session().state).toBe('working');
@@ -3217,6 +3225,7 @@ it.each(['PreInvocation', 'PreToolUse', 'PostToolUse'])(
     await a.status('a');
     await hook('a', 'PreInvocation', { lastUserInput: taggedPrompt }, 1200);
     await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+    const noteTool = spyNoteTool();
     await hook(
       'a',
       event,
@@ -3225,6 +3234,7 @@ it.each(['PreInvocation', 'PreToolUse', 'PostToolUse'])(
     );
     await stop('a');
     expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+    expect(noteTool).not.toHaveBeenCalled();
     const activity = daemon.store.activityOf([a.id]).map((row) => row.text);
     expect(activity).not.toContain('stale_tool');
     expect(activity).not.toContain('Old request');
@@ -3359,12 +3369,14 @@ it('ignores a delayed tool hook after cancellation', async () => {
   const a = await start();
   await a.status('a');
   await invoke('a');
+  const noteTool = spyNoteTool();
   await delayRefresh(
     () => hook('a', 'PreToolUse', { toolCall: { name: 'stale_tool' } }),
     () => stop('a', { terminationReason: 'USER_CANCELED' }),
   );
   expect(a.session().state).toBe('idle');
   expect(daemon.sessions.gemini.activeTurn(a.id)).toBeUndefined();
+  expect(noteTool).not.toHaveBeenCalled();
   expect(daemon.store.activityOf([a.id]).some((item) => item.text === 'stale_tool')).toBe(false);
 });
 
@@ -3373,10 +3385,12 @@ it.each(['PreToolUse', 'PostToolUse'])(
   async (event) => {
     const a = await start();
     await a.status('a');
+    const noteTool = spyNoteTool();
     await delayRefresh(
       () => hook('a', event, { lastUserInput: 'Old request', toolCall: { name: 'stale_tool' } }),
       () => a.status('a', { agent_state: 'working' }),
     );
+    expect(noteTool).not.toHaveBeenCalled();
     const activity = daemon.store.activityOf([a.id]).map((row) => row.text);
     expect(activity).not.toContain('stale_tool');
     expect(activity).not.toContain('Old request');
@@ -3393,6 +3407,7 @@ it.each(['startup', 'same turn'])(
       await a.status('a');
       await invoke('a');
     }
+    const noteTool = spyNoteTool();
     await delayRefresh(
       () =>
         hook('a', 'PreToolUse', {
@@ -3401,8 +3416,9 @@ it.each(['startup', 'same turn'])(
         }),
       () => a.status('a', { agent_state: 'working' }),
     );
+    expect(noteTool).toHaveBeenCalledWith(a.id, 'current_tool', undefined);
     const activity = daemon.store.activityOf([a.id]).map((row) => row.text);
-    expect(activity).toContain('current_tool');
+    expect(activity).not.toContain('current_tool');
     expect(activity.filter((text) => text === 'Inspect this folder')).toHaveLength(1);
   },
 );
