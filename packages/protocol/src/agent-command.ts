@@ -82,12 +82,15 @@ export function codexArguments(command: string, shell = 'bash'): string[] | null
 
 /** The options of Codex that take no value. */
 const codexSwitches = new Set([
+  '-h',
+  '-V',
   '--all',
   '--approve-for-me',
   '--cloud',
   '--dangerously-bypass-approvals-and-sandbox',
   '--dangerously-bypass-hook-trust',
   '--full-auto',
+  '--help',
   '--include-non-interactive',
   '--last',
   '--no-alt-screen',
@@ -95,26 +98,69 @@ const codexSwitches = new Set([
   '--oss',
   '--search',
   '--strict-config',
+  '--version',
   '--worktree',
   '--yolo',
 ]);
 
 const claudeSwitches = new Set([
   '-c',
+  '-h',
   '-p',
+  '-v',
+  '--allow-account-switch',
   '--allow-dangerously-skip-permissions',
+  '--ax-screen-reader',
+  '--background',
   '--bare',
+  '--bg',
+  '--brief',
   '--chrome',
   '--continue',
   '--dangerously-skip-permissions',
+  '--desktop',
   '--disable-slash-commands',
+  '--exclude-dynamic-system-prompt-sections',
   '--fork-session',
+  '--forward-subagent-text',
+  '--help',
   '--ide',
+  '--include-hook-events',
+  '--include-partial-messages',
   '--no-chrome',
   '--no-session-persistence',
   '--print',
+  '--replay-user-messages',
+  '--restricted',
+  '--safe-mode',
   '--strict-mcp-config',
+  '--tmux',
   '--verbose',
+  '--version',
+]);
+
+const claudeHyphenValues = new Set([
+  '-n',
+  '--add-dir',
+  '--agent',
+  '--agents',
+  '--allowed-tools',
+  '--allowedTools',
+  '--append-system-prompt',
+  '--betas',
+  '--debug-file',
+  '--disallowed-tools',
+  '--disallowedTools',
+  '--fallback-model',
+  '--file',
+  '--mcp-config',
+  '--model',
+  '--name',
+  '--plugin-dir',
+  '--remote-control-session-name-prefix',
+  '--settings',
+  '--system-prompt',
+  '--tools',
 ]);
 
 const claudeSubcommands = new Set([
@@ -168,18 +214,30 @@ export function agentPrompt(command: string, shell = 'bash'): string | null | un
 
 function promptArgument(command: string, shell: string, start: number, agent: 'claude' | 'codex') {
   const { words, spans } = shellWords(command, shell, undefined, start);
-  const end = words.includes('--') ? words.indexOf('--') : words.length;
-  const options = words.slice(0, end);
-  const args = words.map((word, i) => (spans[i]!.expands ? null : word));
-  const after = args.slice(end + 1);
   const switches = agent === 'codex' ? codexSwitches : claudeSwitches;
-  const takesValue = (word = '') => /^-[^=]*$/.test(word) && !switches.has(word);
-  const [first, ...rest] = args
-    .slice(0, end)
-    .filter((_, i) => !options[i]!.startsWith('-') && !takesValue(options[i - 1]));
+  const positional: Array<string | null> = [];
+  const after: Array<string | null> = [];
+  let last = false;
+  let afterDelimiter = false;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    const value = spans[i]!.expands ? null : word;
+    if (afterDelimiter) after.push(value);
+    else if (word === '--') afterDelimiter = true;
+    else if (!word.startsWith('-')) positional.push(value);
+    else if (agent === 'codex' && word === '--last') last = true;
+    else if (!switches.has(word) && !word.includes('=')) {
+      const next = words[i + 1];
+      if (agent === 'codex') {
+        const attached = word.length > 2 && !word.startsWith('--');
+        if (!attached && next !== '--') i++;
+      } else if (claudeHyphenValues.has(word) || !next?.startsWith('-')) i++;
+    }
+  }
+  const [first, ...rest] = positional;
   if (agent === 'codex' && (first === 'resume' || first === 'fork'))
     // The id of the session comes before the prompt, and --last takes its place.
-    return [...rest, ...after][options.includes('--last') ? 0 : 1];
+    return [...rest, ...after][last ? 0 : 1];
   if (agent === 'claude' && first && claudeSubcommands.has(first)) return;
   if (after.length) return after[0];
   if (first === null || (first && (agent === 'claude' || /\s/.test(first)))) return first;
