@@ -8,16 +8,20 @@ import { SettingsView, type SectionId } from './SettingsView.tsx';
 
 /**
  * Opens Settings on the tab `section`, with the reviews settings `reviews` over the defaults, and
- * a daemon that names `features`. `saved` gives the configuration of the last save.
+ * a daemon that names `features`, once they are there. `saved` gives the configuration of the last save.
  */
 export async function openSettings(
   section: SectionId,
   reviews: Partial<Config['reviews']> = {},
-  features: Feature[] = [...FEATURES],
+  features: Feature[] | Promise<Feature[]> = [...FEATURES],
 ) {
   const current = defaultConfig();
   current.reviews = { ...current.reviews, ...reviews };
-  const daemonInfo = vi.fn(async () => ({ app: '0.0.0', daemon: '0.0.0', features }));
+  const daemonInfo = vi.fn(async () => ({
+    app: '0.0.0',
+    daemon: '0.0.0',
+    features: await features,
+  }));
   const bridge = { ...installBridge({ 'config.get': () => current }), daemonInfo };
   window.sessionhub!.daemonInfo = daemonInfo;
   renderWithQueries(<SettingsView onClose={() => {}} initialSection={section} />);

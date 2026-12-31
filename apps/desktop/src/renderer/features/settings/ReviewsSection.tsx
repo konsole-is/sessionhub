@@ -13,7 +13,6 @@ import {
   type OpenPoint,
   type ReviewPullRequest,
 } from '@sessionhub/protocol';
-import { useFeature } from '../../api/queries.ts';
 import { CheckSetting, TextAreaSetting } from './fields.tsx';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import type { SectionProps } from './SettingsView.tsx';
@@ -75,12 +74,19 @@ const openExample: OpenPoint = {
 };
 
 /** The Reviews tab of Settings: what a review session is told at its start and after Submit. */
-export function ReviewsSection({ config, save, errors }: SectionProps) {
+export function ReviewsSection({
+  config,
+  save,
+  errors,
+  canAutoreview,
+}: SectionProps & {
+  /** Whether the daemon can let the agent run a review. */
+  canAutoreview: boolean;
+}) {
   const previewId = useId();
   const followId = useId();
   const autoreviewId = useId();
   const reminderId = useId();
-  const canAutoreview = useFeature('autoreview') ?? false;
   const saveFollow = (
     name: keyof Config['reviews']['follow'],
     patch: Partial<Config['reviews']['follow']>,

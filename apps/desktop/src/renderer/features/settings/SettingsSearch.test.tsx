@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import type { Feature } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
@@ -73,6 +74,21 @@ describe('The search of Settings', () => {
     ).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Instructions for each session' })).toBeVisible();
     expect(tabButton('Agents')).toHaveAccessibleDescription('3 matches');
+  });
+
+  it('finds a setting that shows only after the daemon named its feature', async () => {
+    let name!: (features: Feature[]) => void;
+    const features = new Promise<Feature[]>((resolve) => (name = resolve));
+    const { user } = await openSettings('general', {}, features);
+    await user.click(searchBox());
+    await user.paste('autoreview');
+    expect(screen.getByRole('status')).toHaveTextContent('No setting matches.');
+    name(['autoreview']);
+    expect(
+      await screen.findByRole('textbox', { name: 'Your instructions for autoreview' }),
+    ).toBeVisible();
+    expect(tabButton('Reviews')).toHaveAccessibleDescription('1 match');
+    expect(screen.getByRole('status')).toHaveTextContent('1 setting matches.');
   });
 
   it('finds a built-in theme by its name', async () => {
