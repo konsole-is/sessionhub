@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import {
   autopilotRepository,
   type PlanChange,
@@ -22,7 +22,12 @@ export function StepDependencies({ step, view, busy, onChange }: StepDependencie
   const current = autopilotRepository(step, repositories);
   const [review, setReview] = useState<{ version: string; picked?: string }>();
   const toggle = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    return () => {
+      if (element.contains(document.activeElement)) toggle.current?.focus();
+    };
+  }, []);
   const description = useId();
   const label = `Dependencies for "${step.title}"`;
   const waits = step.waits ?? [];
@@ -42,8 +47,7 @@ export function StepDependencies({ step, view, busy, onChange }: StepDependencie
     ]);
     if (saved) {
       setReview(undefined);
-      const active = document.activeElement;
-      if (active === document.body || panel.current?.contains(active)) toggle.current?.focus();
+      if (document.activeElement === document.body) toggle.current?.focus();
     }
   };
   return (

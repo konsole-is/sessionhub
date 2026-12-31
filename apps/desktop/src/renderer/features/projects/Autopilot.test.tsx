@@ -308,7 +308,10 @@ describe('Step dependencies', () => {
   it('requires a new review if another session changes the waits during confirmation', async () => {
     const autopilot = { ...settings, enabled: true };
     const { user, client } = show({ autopilot });
-    await user.click(await dependencies());
+    const toggle = await dependencies();
+    await user.click(toggle);
+    await user.tab();
+    expect(screen.getByRole('combobox', { name: 'Repository' })).toHaveFocus();
     expect(button('Confirm dependencies')).toBeEnabled();
     act(() => {
       client.setQueryData(
@@ -323,13 +326,34 @@ describe('Step dependencies', () => {
         }),
       );
     });
-    await waitFor(() =>
-      expect(button('Dependencies for "Docs"')).toHaveAttribute('aria-expanded', 'false'),
-    );
-    await user.click(await dependencies());
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
+    expect(toggle).toHaveFocus();
+    await user.click(toggle);
     const panel = within(screen.getByRole('group', { name: 'Dependencies for "Docs"' }));
     expect(panel.getByText('API')).toBeVisible();
     expect(button('Confirm dependencies')).toBeEnabled();
+  });
+
+  it('returns focus from Confirm when another session changes the repository', async () => {
+    const autopilot = { ...settings, enabled: true };
+    const { user, client } = show({ autopilot });
+    const toggle = await dependencies();
+    await user.click(toggle);
+    await user.tab();
+    await user.tab();
+    expect(button('Confirm dependencies')).toHaveFocus();
+    act(() => {
+      client.setQueryData(
+        keys.project('p1'),
+        projectView({
+          autopilot,
+          repositories: [widgets],
+          steps: [{ ...docs, repository: widgets.path }],
+        }),
+      );
+    });
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
+    expect(toggle).toHaveFocus();
   });
 
   it('leaves focus with the approval when a session holds the step', async () => {
@@ -340,7 +364,7 @@ describe('Step dependencies', () => {
     });
     const refresh = Promise.withResolvers<ProjectData>();
     let editing = false;
-    const { user } = show(
+    const { user, client } = show(
       {},
       {
         'projects.get': () => (editing ? refresh.promise : view),
@@ -360,10 +384,16 @@ describe('Step dependencies', () => {
     await user.click(button('Confirm dependencies'));
     const reason = await screen.findByRole('textbox', { name: 'Reason' });
     expect(reason).toHaveFocus();
-    refresh.resolve(view);
+    const updated = { ...view, steps: [{ ...view.steps[0]!, repository: widgets.path }] };
+    act(() => {
+      client.setQueryData(keys.project('p1'), updated);
+    });
     await waitFor(() =>
       expect(button('Dependencies for "Docs"')).toHaveAttribute('aria-expanded', 'false'),
     );
+    expect(reason).toHaveFocus();
+    refresh.resolve(updated);
+    await waitFor(() => expect(client.isFetching({ queryKey: keys.project('p1') })).toBe(0));
     expect(reason).toHaveFocus();
   });
 
