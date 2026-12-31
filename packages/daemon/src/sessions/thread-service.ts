@@ -620,7 +620,13 @@ export class ThreadService {
                   { author: `${quote.author}, the owner`, text: answer.text },
                   `Your pending question: ${answer.question}\n${hostReplyInstruction(item.hostName)}`,
                 )
-              : formatComment(thread, '', quote),
+              : formatComment(
+                  thread,
+                  '',
+                  entry.own
+                    ? { author: `${quote.author}, the owner`, text: entry.own.text }
+                    : quote,
+                ),
             pending: (attempt) => ({
               key: item.key,
               ref: target.ref,

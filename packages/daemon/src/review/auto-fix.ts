@@ -31,13 +31,13 @@ export interface AutoFixOptions {
 }
 
 /**
- * Sends new review feedback to the owning session while auto-fix is on. It looks again
- * whenever the Git data or a session changes, so that a new read, the end of an agent's
- * turn and a change of the setting all count. The owner's reply on the code host to a question
- * of the session goes to the session too. An entry that waited when auto-fix was turned
- * on is never sent. A session whose agent does not run keeps its entries until it runs.
- * An entry from a read that started before the agent was free is read from the code host again
- * before it is sent, because the agent can resolve it while it works.
+ * Sends new review feedback to the owning session while auto-fix is on. It looks again whenever
+ * the Git data or a session changes, so that a new read, the end of an agent's turn and a change
+ * of the setting all count. The owner's reply on the code host to a question of the session goes
+ * to the session too, and so does the owner's review of their own pull request. An entry that
+ * waited when auto-fix was turned on is never sent. A session whose agent does not run keeps its
+ * entries until it runs. An entry from a read that started before the agent was free is read from
+ * the code host again before it is sent, because the agent can resolve it while it works.
  */
 export class AutoFix {
   private readonly options: AutoFixOptions;

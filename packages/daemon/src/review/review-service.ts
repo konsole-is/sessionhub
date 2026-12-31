@@ -15,7 +15,12 @@ import type {
   WaitingEntry,
   AgentWaitingEntry,
 } from '@sessionhub/protocol';
-import { isAutoFixNote, REVIEW_QUESTION_NOTICE, RpcError } from '@sessionhub/protocol';
+import {
+  AUTO_FIX_AUTHOR,
+  isAutoFixNote,
+  REVIEW_QUESTION_NOTICE,
+  RpcError,
+} from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import {
   CommentRefusedError,
@@ -40,6 +45,7 @@ import {
   entrySnapshot,
   hostAnswers,
   mergeStatus,
+  ownReviewEntries,
   waitingEntries,
   withDiscussions,
   type DueEntry,
@@ -231,6 +237,9 @@ export class ReviewService {
     // would send them all.
     if (this.store.value('botReviewsFrom') === null)
       this.store.setValue('botReviewsFrom', String(Date.now()));
+    // Likewise for the reviews of the owner, which auto-fix left out before this value existed.
+    if (this.store.value('ownReviewsFrom') === null)
+      this.store.setValue('ownReviewsFrom', String(Date.now()));
     this.getsCiResults = options.getsCiResults ?? (() => false);
     this.getsAutoFix = options.getsAutoFix ?? (() => false);
   }
@@ -1186,9 +1195,10 @@ export class ReviewService {
   }
 
   /**
-   * The entries that auto-fix can send, by owning session: those that wait for the owner, and
-   * the owner's answers on the code host, each for the session that asked. Leaves out what auto-fix
-   * sent or found waiting when it was turned on, and items whose review threads are not copied yet.
+   * The entries that auto-fix can send, by owning session: those that wait for the owner, the
+   * owner's reviews of their own pull requests, and the owner's answers on the code host, each
+   * for the session that asked. Leaves out what auto-fix sent or found waiting when it was turned
+   * on, and items whose review threads are not copied yet.
    */
   autoFixDue(): Map<string, Array<{ key: string; entries: DueEntry[] }>> {
     const due = new Map<string, Array<{ key: string; entries: DueEntry[] }>>();
@@ -1267,8 +1277,8 @@ export class ReviewService {
   }
 
   /**
-   * The entries of each owned item that would wait for the owner if auto-fix sent nothing, and
-   * the owner's answers on the code host.
+   * The entries of each owned item that would wait for the owner if auto-fix sent nothing, the
+   * owner's reviews of their own pull requests, and the owner's answers on the code host.
    */
   private candidates() {
     const rows = this.store.hostItems();
@@ -1277,6 +1287,8 @@ export class ReviewService {
       this.hosts.parseItemUrl(url),
     );
     const questions = this.store.answerableQuestions();
+    const ownReviewsFrom = Number(this.store.value('ownReviewsFrom'));
+    const agents = Object.keys(this.config().agents);
     const found: Array<{
       member: ItemMember;
       entries: DueEntry[];
@@ -1287,12 +1299,8 @@ export class ReviewService {
       const viewer = this.viewers.get(member.ref.host);
       if (member.linkedOnly || !viewer || !row?.detail || row.missingAt !== null || !row.baselined)
         continue;
-      const waiting = waitingEntries(
-        row.detail,
-        viewer,
-        stored.marks.get(member.key) ?? new Map(),
-        waitingRules(member.key, stored),
-      );
+      const marks = stored.marks.get(member.key) ?? new Map();
+      const waiting = waitingEntries(row.detail, viewer, marks, waitingRules(member.key, stored));
       const answers = hostAnswers(
         row.detail,
         viewer,
@@ -1300,6 +1308,14 @@ export class ReviewService {
         (threadId, comment) => this.postedHere(threadId, comment),
       );
       const entries: DueEntry[] = [...waiting, ...answers];
+      const known = new Set(entries.map((entry) => entry.id));
+      const own = ownReviewEntries(row.detail, viewer, marks, {
+        waits: stored.waits,
+        from: ownReviewsFrom,
+        bySession: (threadId, comment) =>
+          this.postedHere(threadId, comment) || hasReplyLabel(comment.body, agents),
+      });
+      entries.push(...own.filter((entry) => !known.has(entry.id)));
       if (entries.length > 0) found.push({ member, entries, detail: row.detail });
     }
     return found;
@@ -1935,6 +1951,17 @@ function publicReply(thread: Thread, message: Message): string {
     message.privateReplyPending === undefined ? request?.authorName : null,
   );
   return `[${label}]\n\n${body}`;
+}
+
+/**
+ * Whether `body` starts with the label of a reply that a session posted. It tells such a reply
+ * from the owner's text after the session is deleted here.
+ */
+function hasReplyLabel(body: string, agents: string[]): boolean {
+  const [first] = body.split(/\r?\n/, 1);
+  return agents.some((agent) =>
+    [null, AUTO_FIX_AUTHOR].some((by) => first === `[${agentLabel(agent, by)}]`),
+  );
 }
 
 function agentLabel(agent: string, requestedBy: string | null | undefined): string {

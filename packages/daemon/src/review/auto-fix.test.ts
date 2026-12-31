@@ -93,17 +93,19 @@ const comment = (id: string, login: string, body: string): HostComment => ({
 });
 
 /**
- * The session A, whose agent runs, with the pull request PR read once unless `read` is false,
- * and auto-fix off. The
+ * The session A, whose agent runs, with the pull request PR of the user `author` read once
+ * unless `read` is false, and auto-fix off. The
  * read has a merge conflict, the comments IC_1 and IC_2, and the review thread T1.
  */
-async function setup({ read = true } = {}) {
+async function setup({ read = true, author = 'alice' } = {}) {
+  const prOf = () => prRead({ author: { login: author, __typename: 'User' } });
   const store = memoryStore();
   store.insertSession(sessionRecord({ id: 'A', cwd: '/nowhere', state: 'idle', hooksSeen: true }));
   store.insertTerminal({ id: 'term-A', sessionId: 'A', kind: 'agent', title: '', cwd: '/r' });
   store.addArtifact('A', { kind: 'pr', title: '#5', url: PR });
   const terminals = new FakeTerminals();
   const code = new FakeCodeHost();
+  code.answer = () => prOf();
   const notifier = quietNotifier();
   const settings: Config = defaultConfig();
   const config = () => settings;
@@ -131,7 +133,7 @@ async function setup({ read = true } = {}) {
   if (read) await reviews.poll(false);
   /** Lets the host answer with the read of PR plus `comments`, and reads it again. */
   const add = async (...comments: HostComment[]) => {
-    const read = prRead();
+    const read = prOf();
     code.answer = () => ({
       ...read,
       detail: { ...read.detail, comments: [...read.detail.comments, ...comments] },
@@ -164,7 +166,7 @@ async function setup({ read = true } = {}) {
         },
       });
     }
-    const read = prRead();
+    const read = prOf();
     code.answer = () => ({
       ...read,
       detail: {
@@ -1308,6 +1310,183 @@ describe('AutoFix', () => {
     );
     reviews.resolveDiscussion(KEY, 'T_a');
     expect(waiting().map((entry) => entry.threadId)).not.toContain('T_a');
+  });
+
+  describe('a review of the owner on their own pull request', () => {
+    const own = (id: string, body: string): HostComment => comment(id, 'Owner', body);
+    const ownReview = (id: string, body: string): HostReview => ({
+      ...review(id, 'Owner', body),
+      author: { login: 'Owner', bot: false },
+    });
+    const ownThread = (
+      id: string,
+      reviewId: string,
+      comments: HostComment[],
+    ): HostReviewThread => ({
+      ...reviewThread(id, reviewId, 'Owner', ''),
+      comments,
+    });
+    /** `texts` as lines of a message that is typed to the agent. */
+    const lines = (...texts: string[]) => texts.join('\x1b\r');
+    /** Auto-fix is on, and nothing waits on the pull request of the user `author`. */
+    const reviewed = async (author = 'owner') => {
+      const context = await setup({ author });
+      context.settings.reviews.autoFix = true;
+      await context.autoFix.run();
+      const submit = async (added: Parameters<typeof context.addReviews>[0]) => {
+        await context.addReviews(added);
+        await context.autoFix.run();
+      };
+      return { ...context, submit };
+    };
+
+    it('reaches the session with its threads as one block that names the owner', async () => {
+      const { submit, typed } = await reviewed();
+      await submit({
+        reviews: [ownReview('R_own', 'Two remarks.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      });
+      expect(typed()).toContain(lines('GitHub review by Owner, the owner:', '> Two remarks.'));
+      expect(typed()).toContain('Its threads:');
+      expect(typed()).toContain(
+        lines('GitHub review comment by Owner, the owner:', '> Rename this.'),
+      );
+    });
+
+    it('reaches the session once', async () => {
+      const { submit, typed } = await reviewed();
+      const added = {
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      };
+      await submit(added);
+      await submit(added);
+      expect(typed().match(/One remark\./g)).toHaveLength(1);
+      expect(typed().match(/Rename this\./g)).toHaveLength(1);
+    });
+
+    it('does not wait for the owner, also while auto-fix is off', async () => {
+      const { submit, settings, waiting, typed } = await reviewed();
+      settings.reviews.autoFix = false;
+      await submit({
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      });
+      expect(waiting().map(({ id }) => id)).not.toEqual(
+        expect.arrayContaining([expect.stringMatching(/^(R_own|C_1)$/)]),
+      );
+      expect(typed()).toBe('');
+    });
+
+    it('is not a draft, and reaches the session after the owner submits it', async () => {
+      const { submit, typed } = await reviewed();
+      const draft = own('C_1', 'Rename this.');
+      await submit({ threads: [ownThread('T_own', 'R_own', [{ ...draft, pending: true }])] });
+      expect(typed()).toBe('');
+      await submit({ threads: [ownThread('T_own', 'R_own', [draft])] });
+      expect(typed()).toContain('Rename this.');
+    });
+
+    it('reaches the session after the owner submits a draft from before the first read', async () => {
+      const { reviews, autoFix, settings, addReviews, typed } = await setup({
+        author: 'owner',
+        read: false,
+      });
+      const draft = { ...own('C_1', 'Rename this.'), pending: true };
+      await addReviews({ threads: [ownThread('T_own', 'R_own', [draft])] });
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      expect(reviews.autoFixDue().size).toBe(0);
+      await addReviews({ threads: [ownThread('T_own', 'R_own', [{ ...draft, pending: false }])] });
+      await autoFix.run();
+      expect(typed()).toContain('Rename this.');
+    });
+
+    it('does not send back the answer of the session, and sends what the owner replies to it', async () => {
+      const { submit, typed, threads, reviews, store, terminals, code } = await reviewed();
+      const first = own('C_1', 'Rename this.');
+      await submit({ threads: [ownThread('T_own', 'R_own', [first])] });
+      const threadId = store.findHostThread('A', 'T_own')!;
+      await threads.agentReply('A', threadId, 'Renamed it.', false);
+      const body = code.writes.at(-1)!.replace('reply T_own: ', '');
+      const answer = own('C_posted', body);
+      terminals.written.length = 0;
+      await submit({ threads: [ownThread('T_own', 'R_own', [first, answer])] });
+      expect(reviews.autoFixDue().size).toBe(0);
+      await submit({
+        threads: [ownThread('T_own', 'R_own', [first, answer, own('C_2', 'Not that name.')])],
+      });
+      await vi.waitFor(() => expect(typed()).toContain('Not that name.'));
+      expect(typed()).not.toContain('Renamed it.');
+    });
+
+    it('does not send back a labelled answer that no session here has a record of', async () => {
+      const { submit, typed } = await reviewed();
+      const comments = [own('C_1', 'Rename this.'), own('C_2', '[Claude Autofix]\n\nRenamed it.')];
+      await submit({ threads: [ownThread('T_own', 'R_own', comments)] });
+      expect(typed()).toBe('');
+    });
+
+    it('gives the session each comment of the owner since its last answer', async () => {
+      const { submit, typed } = await reviewed();
+      const comments = [own('C_1', 'Rename this.'), own('C_2', 'And add a test.')];
+      await submit({ threads: [ownThread('T_own', 'R_own', comments)] });
+      expect(typed()).toContain(lines('> Rename this.', '> ', '> And add a test.'));
+    });
+
+    it('leaves out a resolved thread and a kind that the owner switched off', async () => {
+      const { submit, settings, typed } = await reviewed();
+      settings.reviews.waits.comments = false;
+      await submit({
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [{ ...ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')]), resolved: true }],
+      });
+      expect(typed()).toBe('');
+    });
+
+    it('leaves out a plain comment and a reply in the thread of another reviewer', async () => {
+      const { submit, add, autoFix, typed } = await reviewed();
+      const thread = reviewThread('T_bot', 'R_bot', 'erin', 'Add a metric?');
+      await submit({
+        threads: [{ ...thread, comments: [...thread.comments, own('C_1', 'No.')] }],
+      });
+      await add(own('IC_own', 'Looks good.'));
+      await autoFix.run();
+      expect(typed()).toBe('');
+    });
+
+    it('leaves out a review on the pull request of someone else', async () => {
+      const { submit, typed } = await reviewed('alice');
+      await submit({
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      });
+      expect(typed()).toBe('');
+    });
+
+    it('leaves out a review from before the update that sends the reviews of the owner', async () => {
+      const { submit, store, typed } = await reviewed();
+      store.setValue('ownReviewsFrom', String(Date.now() + 60_000));
+      await submit({
+        reviews: [ownReview('R_own', 'One remark.')],
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.')])],
+      });
+      expect(typed()).toBe('');
+    });
+
+    it('sends the answer to a question of the session as that answer only', async () => {
+      const { submit, typed, threads, store, terminals } = await reviewed();
+      const first = own('C_1', 'Add a metric?');
+      await submit({ threads: [ownThread('T_own', 'R_own', [first])] });
+      threads.askOwner('A', store.findHostThread('A', 'T_own')!, 'A metric, or log only?');
+      await vi.waitFor(() => expect(typed()).toMatch(/\r$/));
+      terminals.written.length = 0;
+      const answer = { ...own('C_2', 'Log only.'), createdAt: Date.now() + 2000 };
+      await submit({ threads: [ownThread('T_own', 'R_own', [first, answer])] });
+      await vi.waitFor(() => expect(typed()).toContain('Log only.'));
+      expect(typed().match(/Log only\./g)).toHaveLength(1);
+      expect(typed()).toContain('Your pending question: A metric, or log only?');
+    });
   });
 
   describe('a reply of the owner on the code host to a question of the session', () => {
