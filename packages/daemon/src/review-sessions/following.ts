@@ -315,6 +315,8 @@ export interface Following {
   ownReviews?: string[];
   /** Replies in threads that the owner submitted via a review from sessionhub. */
   ownThreadReplies?: Array<{ threadId: string; body: string }>;
+  /** The ids of the threads that the owner resolved from sessionhub. */
+  resolvedThreads?: string[];
   /** The `commentKey` of each comment that an assessment covers. */
   handled: string[];
   /** What the owner got a notification about: an `Attention`, a `requestCall` or an approval. */
@@ -471,18 +473,14 @@ export const isReviewerComment = (
     : comment.author.login === review.hostData.viewer;
 
 /** Whether the reviewer side resolved `thread`. */
-export function resolvedByReviewer(
-  thread: HostReviewThread,
-  review: ReviewIdentity & Pick<ReviewRecord, 'concernMarks'>,
-): boolean {
+export function resolvedByReviewer(thread: HostReviewThread, review: ReviewIdentity): boolean {
   if (!thread.resolved) return false;
   const { viewer } = review.hostData;
   if (viewer === null || thread.resolvedBy !== viewer) return false;
   if (!isOwnAutoreview(review)) return true;
-  const mark = review.concernMarks[thread.id];
   return (
     review.following.concerns[thread.id]?.closed === true ||
-    (mark?.group === 'settled' && mark.resolved)
+    (review.following.resolvedThreads?.includes(thread.id) ?? false)
   );
 }
 

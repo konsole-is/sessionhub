@@ -389,4 +389,52 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
     await pr.read();
     expect((await pr.concern('T_1')).group).toBe('waiting');
   });
+
+  it('tracks owner thread resolves separately from in-app settle and follow-up replies', async () => {
+    await pr.propose('Check error handling.');
+    await pr.assess(wait);
+
+    // Owner resolves T_1 from sessionhub, then posts a follow-up reply with settle=false.
+    await pr.world.env.client.request('reviews.resolveThread', {
+      sessionId: pr.world.session.id,
+      threadId: 'T_1',
+      resolved: true,
+    });
+    await pr.world.env.client.request('reviews.reply', {
+      sessionId: pr.world.session.id,
+      target: { kind: 'thread', threadId: 'T_1' },
+      body: 'Follow-up note for later.',
+    });
+    const posted = pr.world
+      .record()
+      .hostThreads.find((t) => t.id === 'T_1')!
+      .comments.at(-1)!;
+    await pr.syncReply('T_1', posted.id, posted.body);
+    expect(sends().at(-1)).toContain('resolved by owner (the owner)');
+    // Agent can mark waiting without suggested_reply because the owner (not the author) resolved it.
+    await pr.assess({ ...wait, concerns: [decide('T_1', { decision: 'waiting' })] });
+    expect(pr.resolves()).toEqual(['resolve T_1']);
+
+    // Conversely, if the author resolves T_2 and the owner settles in-app, a later author reply still reopens it.
+    await pr.push('one\nSECOND\nthree\n');
+    await pr.propose('Guard the second path.');
+    await pr.assess({ ...wait, concerns: [decide('T_1', { decision: 'settled' })] });
+    await pr.resolve('T_2', 'owner');
+    await pr.assess({
+      ...wait,
+      concerns: [decide('T_1', { decision: 'settled' }), decide('T_2', { decision: 'ask_owner' })],
+    });
+    await pr.world.env.client.request('reviews.settle', {
+      sessionId: pr.world.session.id,
+      id: 'T_2',
+      settled: true,
+    });
+    await pr.say('T_2', 'owner', '[Claude]\n\nActually reverted this.');
+    expect(sends().at(-1)).toContain('resolved by owner (the author)');
+    await pr.assess({
+      ...wait,
+      concerns: [reply('T_2', 'Please keep the guard.')],
+    });
+    expect(pr.resolves()).toEqual(['resolve T_1', 'unresolve T_2']);
+  });
 });

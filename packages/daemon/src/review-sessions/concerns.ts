@@ -198,6 +198,22 @@ export function withReopened(
   return entries.length > 0 ? { ...concerns, ...Object.fromEntries(entries) } : concerns;
 }
 
+/** `resolvedThreads` after a read of `threads`, dropping threads that are open or resolved by another user. */
+export function resolvedThreadsAfter(
+  resolvedThreads: string[] | undefined,
+  threads: HostReviewThread[],
+  viewer: string | null,
+): string[] | undefined {
+  if (!resolvedThreads?.length) return resolvedThreads;
+  const dropped = new Set(
+    threads
+      .filter((thread) => !thread.resolved || thread.resolvedBy !== viewer)
+      .map(({ id }) => id),
+  );
+  const kept = resolvedThreads.filter((id) => !dropped.has(id));
+  return kept.length === resolvedThreads.length ? resolvedThreads : kept;
+}
+
 /** The threads of `review` that the reviewer started, in the order of the host. */
 export const concernThreads = (review: ReviewIdentity & Pick<ReviewRecord, 'hostThreads'>) =>
   review.hostThreads.filter((thread) => isConcern(thread, review));

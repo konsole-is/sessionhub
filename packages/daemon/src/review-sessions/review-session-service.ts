@@ -1499,14 +1499,34 @@ export class ReviewSessionService {
   }
 
   /** Stores the decision of the owner about `thread`, whose comments they saw. */
-  private decided(review: ReviewRecord, thread: HostReviewThread, settled: boolean): void {
+  private decided(
+    review: ReviewRecord,
+    thread: HostReviewThread,
+    settled: boolean,
+    resolvedOnHost?: boolean,
+  ): void {
     const { sessionId, hostThreads } = review;
     const { seenComments, following } = this.reviewOf(sessionId);
+    const resolvedThreads =
+      resolvedOnHost === undefined
+        ? following.resolvedThreads
+        : resolvedOnHost
+          ? [...new Set([...(following.resolvedThreads ?? []), thread.id])]
+          : (following.resolvedThreads ?? []).filter((id) => id !== thread.id);
+    const nextFollowing: Following = {
+      ...following,
+      concerns: withReopened(following.concerns, [thread]),
+      ...(resolvedThreads ? { resolvedThreads } : {}),
+    };
     this.store.updateReview(sessionId, {
       hostThreads: hostThreads.map((each) => (each.id === thread.id ? thread : each)),
-      following: { ...following, concerns: withReopened(following.concerns, [thread]) },
+      following: nextFollowing,
       seenComments: [...new Set([...seenComments, ...thread.comments.map(({ id }) => id)])],
-      ...this.marked(review, thread, settled ? 'settled' : 'waiting'),
+      ...this.marked(
+        { ...review, following: nextFollowing },
+        thread,
+        settled ? 'settled' : 'waiting',
+      ),
     });
     this.notifier.changed('reviews', sessionId);
   }
@@ -1535,7 +1555,7 @@ export class ReviewSessionService {
       try {
         await this.setResolved(host, sessionId, threadId, resolved);
         const resolvedBy = resolved ? (review.hostData.viewer ?? host.viewer()) : null;
-        this.decided(review, { ...thread, resolved, resolvedBy }, resolved);
+        this.decided(review, { ...thread, resolved, resolvedBy }, resolved, resolved);
       } finally {
         this.countWrite(sessionId);
       }
@@ -1562,6 +1582,7 @@ export class ReviewSessionService {
       );
       const { concerns, heard } = following;
       const { closed: _, ...found } = { ...concerns[threadId]! };
+      const resolvedThreads = following.resolvedThreads?.filter((id) => id !== threadId);
       const state = stateOfThread(
         now.find(({ id }) => id === threadId)!,
         {
@@ -1573,6 +1594,7 @@ export class ReviewSessionService {
         hostThreads: now,
         following: {
           ...following,
+          ...(resolvedThreads ? { resolvedThreads } : {}),
           concerns: {
             ...concerns,
             [threadId]: {
