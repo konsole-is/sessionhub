@@ -366,6 +366,7 @@ export class GeminiAdapter {
   ownerSubmitted(terminalId: string, questionId?: string) {
     const launch = this.launches.get(terminalId);
     if (!launch) return;
+    delete launch.backgroundAfterCancelAt;
     if (!launch.turn && launch.activitySinceIdle) launch.activitySinceIdle = false;
     invalidateIdle(launch);
     const { sessionId } = launch;
@@ -383,7 +384,10 @@ export class GeminiAdapter {
     if (!launch) return false;
     try {
       const accepted = await sendToGemini(delivery);
-      if (accepted && !launch.turn) launch.activitySinceIdle = false;
+      if (accepted && !launch.turn) {
+        delete launch.backgroundAfterCancelAt;
+        launch.activitySinceIdle = false;
+      }
       return accepted;
     } finally {
       for (const client of this.launches.values())
@@ -593,10 +597,7 @@ export class GeminiAdapter {
         if (canceled) {
           const status = visible?.status;
           const background =
-            payload.fullyIdle === false &&
-            status &&
-            status !== visible.staleIdle &&
-            hasGeminiBackgroundWork(status);
+            payload.fullyIdle === false && status && hasGeminiBackgroundWork(status);
           resetTurn(id, 'canceled');
           this.advanceTurn(launch);
           delete launch.turn;

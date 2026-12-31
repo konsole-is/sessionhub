@@ -407,8 +407,11 @@ it('keeps a subagent permission prompt when only the parent stops', async () => 
   await a.status('a');
   await invoke('a');
   const subagents = [{ status: 'running' }];
-  await a.status('a', { subagents, tool_confirmation_pending: true });
-  await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false });
+  const pending = () => a.status('a', { subagents, tool_confirmation_pending: true });
+  await pending();
+  await delayRefresh(pending, () =>
+    stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false }),
+  );
   expect(daemon.sessions.gemini.awaitsPermission(a.terminal.id)).toBe(true);
   expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
   await a.status('a', { subagents });
@@ -435,6 +438,20 @@ it.each(['none', 'before', 'during'])(
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
+
+it('accepts a new prompt without hooks while a canceled turn’s subagent still runs', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  const subagents = [{ status: 'running' }];
+  await a.status('a', { subagents });
+  await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false });
+  daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+  await a.status('a', { agent_state: 'working', subagents });
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Where next?' });
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Where next?' });
+});
 
 it('clears an old Done report when a reconnect finds a running subagent', async () => {
   const a = await start();
