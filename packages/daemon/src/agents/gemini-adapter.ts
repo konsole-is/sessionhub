@@ -268,11 +268,11 @@ export class GeminiAdapter {
       toolConfirmationPending;
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active;
-    const backgroundAfterStop = background && session.state === 'idle' && !session.done;
+    const backgroundInIdleSession = background && session.state === 'idle' && !session.done;
     const firstStatus = launch.activitySinceIdle === undefined;
-    const newWork = launch.turn
-      ? active && launch.turn.sawIdle
-      : parentActive && (!launch.activitySinceIdle || backgroundAfterStop);
+    const newWork =
+      parentActive &&
+      (launch.turn ? launch.turn.sawIdle : !launch.activitySinceIdle || backgroundInIdleSession);
     if (parentActive) launch.activitySinceIdle = true;
     else if (agentState === 'idle') {
       if (!launch.turn) launch.activitySinceIdle = false;
@@ -306,7 +306,7 @@ export class GeminiAdapter {
       newWork ||
       session.state === 'starting' ||
       session.attentionKind === 'permission' ||
-      backgroundAfterStop
+      backgroundInIdleSession
     ) {
       patch.state = launch.turn || active ? 'working' : 'idle';
       patch.attention = null;

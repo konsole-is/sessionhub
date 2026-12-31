@@ -414,6 +414,8 @@ it('keeps a report for a delayed Stop but drops it if another turn starts first'
   await call('a', 'end_turn', { waiting_for: 'answer', question: 'Where next?' });
   await a.status('a');
   expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+  await a.status('a', { subagents: [{ status: 'running' }] });
+  expect(a.session().state).toBe('working');
   await stop('a');
   expect(a.session().attention).toBe('Where next?');
   await invoke('a');
