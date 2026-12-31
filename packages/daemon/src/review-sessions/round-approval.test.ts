@@ -174,11 +174,14 @@ describe('autoreview after an interrupted write', manyGitCommands, () => {
     expect(pr.world.alerts).toEqual([]);
   });
 
+  const left = new RpcError(PENDING_LEFT_TEXT, 'unavailable');
+  const kept = new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
   it.each([
-    ['after an interrupted write', new RpcError(PENDING_LEFT_TEXT, 'unavailable')],
-    ['before it was published', new RpcError(PENDING_REVIEW_TEXT, 'pending_review')],
-  ])('keeps a review that got another text %s, and tells the owner', async (_, error) => {
-    await interrupt([`${LABEL}That is no reason.`, 'My own words.'], error);
+    ['another text after an interrupted write', 'My own words.', left],
+    ['another text before it was published', 'My own words.', kept],
+    ['a copy of its text', `${LABEL}That is no reason.`, kept],
+  ])('keeps a review that got %s, and tells the owner', async (_, text, error) => {
+    await interrupt([`${LABEL}That is no reason.`, text], error);
     expect(host().pendingTexts).toHaveLength(2);
     expect(pr.submitted()).toHaveLength(1);
     expect(pr.world.alerts).toHaveLength(1);

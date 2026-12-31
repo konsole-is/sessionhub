@@ -1,5 +1,5 @@
 import { withAutoreviewLabel } from '@sessionhub/protocol';
-import { isSameText } from '../hosts/code-host.ts';
+import { isPartOf } from '../hosts/code-host.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import { answered, AutomaticReviewer, withoutOpen, type Outgoing } from './automatic-review.ts';
 import { withRoundPoints } from './points.ts';
@@ -31,8 +31,7 @@ export class RoundSender extends AutomaticReviewer {
       const now = this.liveReview(sessionId);
       if (!now || !isLeft(now)) return;
       const texts = now.following.leftTexts!;
-      const isOurs = (left: string[]) =>
-        left.every((text) => texts.some((each) => isSameText(each, text)));
+      const isOurs = (left: string[]) => isPartOf(left, texts);
       const isGone = await reviews.hostOf(now).discardPending(now.slug, now.number, isOurs);
       const { following } = store.review(sessionId)!;
       store.updateReview(sessionId, {

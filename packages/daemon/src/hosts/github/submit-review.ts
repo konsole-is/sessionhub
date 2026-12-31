@@ -1,7 +1,7 @@
 import { RpcError, type ReviewEvent } from '@sessionhub/protocol';
 import {
   HostUnavailableError,
-  isSameText,
+  isPartOf,
   MAY_HAVE_PUBLISHED_TEXT,
   PENDING_LEFT_TEXT,
   PENDING_REVIEW_TEXT,
@@ -143,45 +143,61 @@ function refused(error: unknown): boolean {
   );
 }
 
-/** What a review holds on GitHub, with the texts of its first 100 comments. */
+/** What a review holds on GitHub, with the text of each comment. */
 interface HeldReview {
   state: string;
   body: string;
-  comments: { totalCount: number; nodes: Array<{ body: string }> };
+  comments: string[];
 }
 
 /** Null when GitHub does not have the review `reviewId`. */
 async function readReview(graphql: GraphqlRunner, reviewId: string): Promise<HeldReview | null> {
-  const data = (await graphql(
-    `
-      query ($review: ID!) {
-        node(id: $review) {
-          ... on PullRequestReview {
-            state
-            body
-            comments(first: 100) {
-              totalCount
-              nodes {
-                body
+  const comments: string[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const data = (await graphql(
+      `
+        query ($review: ID!, $after: String) {
+          node(id: $review) {
+            ... on PullRequestReview {
+              state
+              body
+              comments(first: 100, after: $after) {
+                pageInfo {
+                  hasNextPage
+                  endCursor
+                }
+                nodes {
+                  body
+                }
               }
             }
           }
         }
-      }
-    `,
-    { review: reviewId },
-  )) as { node: HeldReview | null };
-  return data.node;
+      `,
+      { review: reviewId, ...(after === null ? {} : { after }) },
+    )) as {
+      node: {
+        state: string;
+        body: string;
+        comments: {
+          pageInfo: { hasNextPage: boolean; endCursor: string | null };
+          nodes: Array<{ body: string }>;
+        };
+      } | null;
+    };
+    if (!data.node) return null;
+    const { state, body, comments: page } = data.node;
+    comments.push(...page.nodes.map((comment) => comment.body));
+    if (!page.pageInfo.hasNextPage) return { state, body, comments };
+    after = page.pageInfo.endCursor;
+  }
 }
 
 /** Whether a pending review holds no more than the threads and replies of `input`. */
 function isOnlyOurs({ body, comments }: HeldReview, { threads, replies }: SubmitReviewInput) {
-  const ours = [...threads, ...replies];
-  return (
-    body === '' &&
-    comments.totalCount <= ours.length &&
-    comments.nodes.every((held) => ours.some((each) => isSameText(each.body, held.body)))
-  );
+  const ours = [...threads, ...replies].map((each) => each.body);
+  return body === '' && isPartOf(comments, ours);
 }
 
 /**

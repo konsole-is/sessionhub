@@ -171,6 +171,15 @@ const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
 /** Whether two texts are the same on the host, which can change the line ends of one. */
 export const isSameText = (a: string, b: string) => plain(a) === plain(b);
 
+/** Whether `held` has only texts of `sent`, and none of them more often than `sent` has it. */
+export function isPartOf(held: string[], sent: string[]): boolean {
+  const left = [...sent];
+  return held.every((text) => {
+    const index = left.findIndex((each) => isSameText(each, text));
+    return index !== -1 && left.splice(index, 1).length === 1;
+  });
+}
+
 /** One review of a pull request, as `submitReview` sends it. */
 export interface SubmitReviewInput {
   /** "owner/repo". */

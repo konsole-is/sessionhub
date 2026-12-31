@@ -620,7 +620,6 @@ describe('GithubHost.submitReview', () => {
   interface Held {
     body?: string;
     comments: string[];
-    total?: number;
   }
   /**
    * A host whose GraphQL answers each call by its operation, and records each call. `held` gives
@@ -652,9 +651,13 @@ describe('GithubHost.submitReview', () => {
           repository: { pullRequest: { reviews: { nodes: reviews(reads++) } } },
         };
       if (query.includes('node(id:')) {
-        const { body = '', comments, total = comments.length } = held(sentTexts());
-        const nodes = comments.map((text) => ({ body: text }));
-        return { node: { state: reviewState, body, comments: { totalCount: total, nodes } } };
+        const { body = '', comments } = held(sentTexts());
+        const end = Number(variables.after ?? 0) + 100;
+        const page = {
+          pageInfo: { hasNextPage: end < comments.length, endCursor: String(end) },
+          nodes: comments.slice(end - 100, end).map((text) => ({ body: text })),
+        };
+        return { node: { state: reviewState, body, comments: page } };
       }
       if (query.includes('pullRequest(number: 7)'))
         return { repository: { pullRequest: { id: 'PR_7' } } };
@@ -772,7 +775,10 @@ describe('GithubHost.submitReview', () => {
       ['an edited comment', (sent) => ({ comments: ['My edit.', ...sent.slice(1)] })],
       ['an overall comment', (sent) => ({ comments: sent, body: 'My draft.' })],
       ['a copy of a comment', (sent) => ({ comments: [...sent, sent[0]!] })],
-      ['a comment that the read leaves out', (sent) => ({ comments: sent, total: 101 })],
+      [
+        'a copy in place of another comment',
+        (sent) => ({ comments: [sent[0]!, ...sent.slice(0, 2)] }),
+      ],
     ])('publishes and deletes nothing: %s', async (_, held) => {
       const { host, calls } = recordingHost(undefined, undefined, 'PENDING', held);
       await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
@@ -799,6 +805,30 @@ describe('GithubHost.submitReview', () => {
       });
       expect(isSent(calls, 'deletePullRequestReview')).toBe(false);
     });
+  });
+
+  it.each([
+    ['publishes a review with more comments than one page', 'Text 150', 'submitPullRequestReview'],
+    ['leaves an edited comment on the second page alone', 'My edit.', null],
+  ])('%s', async (_, text, last) => {
+    const threads = Array.from({ length: 150 }, (_, index) => ({
+      path: 'src/a.ts',
+      line: index + 1,
+      startLine: null,
+      body: `Text ${index + 1}`,
+    }));
+    const { host, calls } = recordingHost(undefined, undefined, 'PENDING', (sent) => ({
+      comments: sent.map((each) => (each === 'Text 150' ? text : each)),
+    }));
+    const sent = host.submitReview(
+      input({ threads, replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] }),
+    );
+    if (last) await sent;
+    else await expect(sent).rejects.toMatchObject({ code: 'pending_review' });
+    const mutations = calls.filter(({ query }) => /(submit|delete)PullRequestReview/.test(query));
+    expect(mutations.map(({ query }) => /(\w+)\(\s*input/.exec(query)![1])).toEqual(
+      last ? [last] : [],
+    );
   });
 
   it('publishes a review with replies when GitHub changed only the line ends', async () => {
