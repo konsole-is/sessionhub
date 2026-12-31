@@ -576,18 +576,34 @@ describe('the project part of a reminder', () => {
     expect(await end(turns)).toContain(question);
   });
 
-  it('keeps the answer for its own turn when the turn before still ends', async () => {
-    const { dir } = repo();
-    const turns = inProject(dir);
-    await turns.start('s1', Date.now());
-    change(dir);
-    turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Manual or Rolling?' });
-    const before = turns.end('s1', false);
-    const started = turns.start('s1', Date.now());
-    await before;
-    await started;
-    change(dir, 'package app\n\nfunc restore() error { return nil }\n');
-    expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
+  describe('while the turn before still ends', () => {
+    /** Starts the turn with the answer, and gives the end of the turn that asked. */
+    async function overlap(turns: TurnReports, dir: string) {
+      await turns.start('s1', Date.now());
+      change(dir);
+      turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Manual or Rolling?' });
+      const before = turns.end('s1', false);
+      const started = turns.start('s1', Date.now());
+      return { before, started };
+    }
+
+    it('keeps the answer for its own turn', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      const { before, started } = await overlap(turns, dir);
+      await before;
+      await started;
+      change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+      expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
+    });
+
+    it('keeps the answer also when both turns end at the same time', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      const { before } = await overlap(turns, dir);
+      const [first] = await Promise.all([before, turns.end('s1', false)]);
+      expect(first ?? '').not.toContain(question);
+    });
   });
 
   it('asks after the agent settled a question that the owner answered in the terminal', async () => {
