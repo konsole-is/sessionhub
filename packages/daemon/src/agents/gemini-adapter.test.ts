@@ -402,34 +402,37 @@ it.each([
   },
 );
 
-it('keeps a subagent permission prompt when only the parent stops', async () => {
-  const a = await start();
-  await a.status('a');
-  await invoke('a');
-  const subagents = [{ status: 'running' }];
-  const pending = () => a.status('a', { subagents, tool_confirmation_pending: true });
-  await pending();
-  await delayRefresh(pending, () =>
-    stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false }),
-  );
-  expect(daemon.sessions.gemini.awaitsPermission(a.terminal.id)).toBe(true);
-  expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
-  await a.status('a', { subagents });
-  expect(a.session()).toMatchObject({ state: 'working', attention: null });
-});
+it.each([false, true])(
+  'keeps a subagent permission prompt when only the parent stops (already shown %s)',
+  async (shown) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const subagents = [{ status: 'running' }];
+    await a.status('a', { subagents, tool_confirmation_pending: shown });
+    await delayRefresh(
+      () => a.status('a', { subagents, tool_confirmation_pending: true }),
+      () => stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false }),
+    );
+    expect(daemon.sessions.gemini.awaitsPermission(a.terminal.id)).toBe(true);
+    expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+    await a.status('a', { subagents });
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
 
-it.each(['none', 'before', 'during'])(
-  'ends surviving work only at the final Stop (repeated status: %s)',
+it.each(['first after cancellation', 'none', 'before', 'during'])(
+  'ends surviving work only at the final Stop (status timing %s)',
   async (repeat) => {
     const a = await start();
     await a.status('a');
     await invoke('a');
     await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
     const running = () => a.status('a', { subagents: [{ status: 'running' }] });
-    await running();
+    if (repeat !== 'first after cancellation') await running();
     const canceledAt = Date.now();
     await hook('a', 'Stop', { terminationReason: 'USER_CANCELED', fullyIdle: false }, canceledAt);
-    if (repeat === 'before') await running();
+    if (repeat === 'before' || repeat === 'first after cancellation') await running();
     await hook('a', 'Stop', { fullyIdle: true }, canceledAt - 1);
     expect(a.session().state).toBe('working');
     if (repeat === 'during') await delayRefresh(() => stop('a'), running);

@@ -45,7 +45,12 @@ interface Launch {
   marker?: string;
   generation: number;
   turnRevision: number;
-  claim?: { conversationId: string; pending: boolean; toolConfirmationPending: boolean };
+  claim?: {
+    conversationId: string;
+    pending: boolean;
+    toolConfirmationPending: boolean;
+    background: boolean;
+  };
   status?: GeminiStatus;
   staleIdle?: GeminiStatus;
   activitySinceIdle?: boolean;
@@ -223,7 +228,8 @@ export class GeminiAdapter {
     const { sessionId: _id, launchId: _launchId, ...status } = parsed.data;
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (launch.status?.conversationId !== conversationId) delete launch.status;
-    const claim = { conversationId, pending: true, toolConfirmationPending };
+    const background = hasGeminiBackgroundWork(status);
+    const claim = { conversationId, pending: true, toolConfirmationPending, background };
     launch.claim = claim;
     for (const [terminalId, other] of this.launches) {
       if (
@@ -261,7 +267,6 @@ export class GeminiAdapter {
       this.store.setValue(transcriptKey(id), transcriptPath);
       patch.transcriptPath = transcriptPath;
     }
-    const background = hasGeminiBackgroundWork(status);
     const parentActive =
       agentState === 'working' ||
       agentState === 'tool_use' ||
@@ -296,12 +301,7 @@ export class GeminiAdapter {
       patch.done = null;
     }
     if (toolConfirmationPending && (launch.turn || surviving)) {
-      if (session.attentionKind !== 'permission') {
-        patch.state = 'needs_you';
-        patch.attentionKind = 'permission';
-        patch.attention = 'Answer the permission request in Antigravity.';
-        this.store.addActivity(id, patch.attention, 'attention');
-      }
+      this.showPermission(session, patch);
     } else if (idle && (session.state === 'working' || session.attentionKind === 'permission')) {
       patch.state = 'idle';
       patch.attention = null;
@@ -465,6 +465,14 @@ export class GeminiAdapter {
     overviewChanged(this.notifier, this.store, id);
   }
 
+  private showPermission(session: SessionRecord, patch: Partial<SessionRecord>) {
+    if (session.attentionKind === 'permission') return;
+    patch.state = 'needs_you';
+    patch.attentionKind = 'permission';
+    patch.attention = 'Answer the permission request in Antigravity.';
+    this.store.addActivity(session.id, patch.attention, 'attention');
+  }
+
   private advanceTurn(launch: Launch) {
     delete launch.backgroundAfterCancelAt;
     launch.turnRevision = ++this.revision;
@@ -595,17 +603,18 @@ export class GeminiAdapter {
           };
         }
         if (canceled) {
-          const status = visible?.status;
-          const background =
-            payload.fullyIdle === false && status && hasGeminiBackgroundWork(status);
+          const claim = visible?.claim;
+          const background = payload.fullyIdle === false && claim?.background;
           resetTurn(id, 'canceled');
           this.advanceTurn(launch);
           delete launch.turn;
-          if (background) {
+          if (payload.fullyIdle === false) {
             launch.backgroundAfterCancelAt = at;
-            launch.activitySinceIdle = false;
+            if (background) launch.activitySinceIdle = false;
           }
-          if (!background || !status.toolConfirmationPending) {
+          if (background && claim.toolConfirmationPending) {
+            this.showPermission(this.store.getSession(id)!, patch);
+          } else {
             patch.state = background ? 'working' : 'idle';
             patch.attention = null;
           }
