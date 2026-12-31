@@ -4566,9 +4566,10 @@ export class SessionService {
   ): Promise<void> {
     pending.queued = true;
     const { initial } = pending;
+    const projectId = initial?.projectId ?? this.get(sessionId).projectId;
     const submitted = () => {
       const launch = this.launches.get(terminalId);
-      if (!initial && launch && this.continuations.get(terminalId) === pending)
+      if (!projectId && launch && this.continuations.get(terminalId) === pending)
         launch.initialPromptPending = true;
     };
     const ready = () => {
@@ -4603,16 +4604,26 @@ export class SessionService {
             expireOnRestart: true,
             ready,
             canSubmit: ready,
-            ...(initial && {
+            ...(projectId && {
+              returnOnInboxRejection: !initial && this.queueOpen(sessionId),
               beforeSubmit: () => {
-                const { projectId, stepIds, conversation } = initial;
-                pending.initial = { projectId, stepIds, conversation, submitted: true };
-                this.store.setValue(initialPromptKey(sessionId), JSON.stringify(pending.initial));
+                const marker: SavedProjectPrompt = {
+                  projectId,
+                  stepIds: initial?.stepIds ?? [],
+                  conversation: pending.conversation,
+                  submitted: true,
+                };
+                this.store.setValue(initialPromptKey(sessionId), JSON.stringify(marker));
+                pending.initial = marker;
               },
               onInboxRejected: () => {
                 if (this.continuations.get(terminalId) === pending) {
-                  pending.initial = initial;
-                  this.store.setValue(initialPromptKey(sessionId), JSON.stringify(initial));
+                  if (initial) pending.initial = initial;
+                  else delete pending.initial;
+                  this.store.setValue(
+                    initialPromptKey(sessionId),
+                    initial ? JSON.stringify(initial) : null,
+                  );
                 }
               },
             }),

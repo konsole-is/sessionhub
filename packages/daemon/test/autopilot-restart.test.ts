@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { CodexInbox } from '../src/agents/codex-inbox.ts';
 import { SessionService } from '../src/sessions/session-service.ts';
 import {
   agentChain,
@@ -549,9 +550,10 @@ describe('project capacity during interrupted turn recovery', () => {
   it.each(['accepted', 'uncertain', 'refused', 'cancelled'])(
     'keeps one slot until the continuation ends or is cancelled (%s)',
     async (result) => {
+      const command = result === 'cancelled' ? fakeAgentCommand : `${fakeCodex(home)} ${fakeAgent}`;
       await setConfig({
         agents: {
-          fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` },
+          fake: { command, resume: `${command} --resume {id}` },
         },
         remindToReport: false,
       });
@@ -561,8 +563,17 @@ describe('project capacity during interrupted turn recovery', () => {
       const hook = (event: string) =>
         client.request(
           'hooks.event',
-          hookEvent(event, { session_id: 'original' }, { sessionEnv: id }),
+          hookEvent(
+            event,
+            { session_id: 'original' },
+            {
+              sessionEnv: id,
+              agent: result === 'cancelled' ? 'claude' : 'codex',
+              searchPath: process.env.PATH,
+            },
+          ),
         );
+      await hook('SessionStart');
       await hook('UserPromptSubmit');
       expect(daemon.sessions.get(id).state).toBe('working');
       const { id: projectId } = daemon.projects.create({ name: 'Parser', fromSessionId: id });
@@ -591,6 +602,14 @@ describe('project capacity during interrupted turn recovery', () => {
         });
       const starts = vi.spyOn(SessionService.prototype, 'create');
       onTestFinished(() => starts.mockRestore());
+      const send = vi.fn(async () => {
+        if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+        return result !== 'refused';
+      });
+      const open = vi
+        .spyOn(CodexInbox.prototype, 'open')
+        .mockResolvedValue({ send, close: () => {} });
+      onTestFinished(() => open.mockRestore());
       const held = async () => {
         daemon.notifier.changed('sessions');
         await setImmediate();
@@ -608,30 +627,28 @@ describe('project capacity during interrupted turn recovery', () => {
       await waitFor(() => !daemon.sessions.get(id).needsReopen);
       const terminal = daemon.sessions.agentTerminal(id)!;
       await waitForAgentOutput(() => daemon.host.buffer(terminal.id), 'fake agent ready');
-      await held();
       if (result === 'cancelled') {
+        await held();
         daemon.sessions.ownerTypes(terminal.id, 'own prompt\r');
       } else {
-        const send = async () => {
-          if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
-          return true;
-        };
-        daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
-        const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
-        if (result === 'refused') delivery.mockResolvedValue(false);
-        const recovery = vi.spyOn(daemon.sessions, 'continueAfterRestart');
-        await hook('SessionStart');
-        await recovery.mock.results[0]!.value;
-        expect(delivery).toHaveBeenCalledOnce();
+        await waitFor(() => send.mock.calls.length > 0);
+        expect(daemon.sessions.queueOpen(id)).toBe(true);
+        expect(send).toHaveBeenCalledOnce();
         if (result !== 'refused') {
           await held();
+          await restartDaemon();
+          await waitFor(() => daemon.sessions.queueOpen(id));
+          await held();
+          expect(send).toHaveBeenCalledOnce();
           await hook('UserPromptSubmit');
+          expect(daemon.sessions.get(id).state).toBe('working');
           await held();
           await hook('Stop');
         }
       }
       await waitFor(() => !!view().steps[0]?.sessionId);
       expect(starts).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledTimes(result === 'cancelled' ? 0 : 1);
     },
   );
 });
