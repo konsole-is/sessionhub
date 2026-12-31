@@ -160,6 +160,28 @@ describe('dependency waits across a daemon restart', () => {
     },
   );
 
+  it('starts independent work after the reconnected Codex queue refuses a resume', async () => {
+    const { id, complete, set, output, independent } = await waiting('codex');
+    await restartDaemon();
+    await waitFor(() => daemon.sessions.queueOpen(id));
+    const step = independent();
+    const send = vi.fn(async () => true).mockResolvedValueOnce(false);
+    daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+    const starts = vi.spyOn(daemon.sessions, 'create');
+    complete();
+    set(true);
+    await waitFor(() => send.mock.results.length > 0);
+    await setImmediate();
+    await setImmediate();
+    expect(starts).toHaveBeenCalledOnce();
+    expect(daemon.sessions.get(id).hooksSeen).toBe(false);
+    expect(oneLine(output())).not.toContain('[sessionhub project]');
+    await waitFor(() => !!step().sessionId);
+    await daemon.sessions.stop(step().sessionId!);
+    await waitFor(() => send.mock.results.length === 2);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it('resumes through the original Codex queue without another hook', async () => {
     const log = join(home, 'queue.log');
     writeFileSync(

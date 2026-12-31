@@ -615,6 +615,8 @@ export interface SendOptions {
   beforeSubmit?: () => void;
   /** Rolls back staging when the inbox refuses a send or the terminal withholds Enter. */
   onInboxRejected?: () => void;
+  /** Let the caller try other work instead of waiting for terminal input. */
+  returnOnInboxRejection?: boolean;
   /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */
   onSubmitted?: () => void;
 }
@@ -3519,6 +3521,7 @@ export class SessionService {
       canSubmit,
       beforeSubmit,
       onInboxRejected,
+      returnOnInboxRejection,
       onSubmitted,
       onUnconfirmed,
     }: SendOptions,
@@ -3569,7 +3572,7 @@ export class SessionService {
           this.inboxSubmissions.delete(submission);
         }
         onInboxRejected?.();
-        if (this.stopping) return false;
+        if (this.stopping || returnOnInboxRejection) return false;
       }
       failed = inbox;
       // Before the first hook, a login or trust dialog can be open that no event tells of.

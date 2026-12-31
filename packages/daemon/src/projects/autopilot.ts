@@ -275,6 +275,7 @@ export class Autopilot {
         canSubmit: current,
         beforeSubmit: submitted,
         onInboxRejected: () => turns.setResumeSubmitted(sessionId, end, false),
+        returnOnInboxRejection: true,
         onSubmitted: submitted,
         onUnconfirmed: submitted,
       });
