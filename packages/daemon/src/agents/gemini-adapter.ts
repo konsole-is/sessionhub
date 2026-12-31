@@ -270,6 +270,12 @@ export class GeminiAdapter {
       backgroundAt: background ? Date.now() : undefined,
     };
     launch.claim = claim;
+    if (
+      claim.backgroundAt !== undefined &&
+      this.store.getSession(id)?.agentSessionId === conversationId &&
+      this.live(launchId, id)
+    )
+      launch.backgroundAt = claim.backgroundAt;
     for (const [terminalId, other] of this.launches) {
       if (
         other !== launch &&
@@ -585,11 +591,11 @@ export class GeminiAdapter {
 
   private finishBackground(launch: Launch, at: number) {
     const { sessionId, backgroundAfterCancelAt, beforePermission, claim } = launch;
-    const backgroundAt =
-      backgroundAfterCancelAt ??
-      (claim?.pending ? claim.backgroundAt : undefined) ??
-      launch.backgroundAt;
-    if (backgroundAt === undefined || at < backgroundAt) return;
+    const pendingAt = claim?.pending ? claim.backgroundAt : undefined;
+    const timestamps = [backgroundAfterCancelAt, launch.backgroundAt, pendingAt].filter(
+      (time) => time !== undefined,
+    );
+    if (!timestamps.length || at < Math.max(...timestamps)) return;
     if (claim) {
       claim.pending = false;
       claim.toolConfirmationPending = false;

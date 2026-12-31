@@ -439,7 +439,7 @@ it.each([false, true])(
   },
 );
 
-it.each(['first after cancellation', 'none', 'before', 'during'])(
+it.each(['first after cancellation', 'none', 'before', 'during', 'pending'])(
   'ends surviving work only at the final Stop (status timing %s)',
   async (repeat) => {
     const a = await start();
@@ -452,11 +452,19 @@ it.each(['first after cancellation', 'none', 'before', 'during'])(
     await hook('a', 'Stop', { terminationReason: 'USER_CANCELED', fullyIdle: false }, canceledAt);
     expect(a.session().state).toBe('working');
     expect((await daemon.sessions.restartStatus()).safe).toBe(false);
-    if (repeat === 'before' || repeat === 'first after cancellation') await running();
     await hook('a', 'Stop', { fullyIdle: true }, canceledAt - 1);
     expect(a.session().state).toBe('working');
-    if (repeat === 'during') await delayRefresh(() => stop('a'), running);
-    else await stop('a');
+    const delayedAt = canceledAt + 1;
+    const delayed = () => hook('a', 'Stop', { fullyIdle: true }, delayedAt);
+    await waitFor(() => Date.now() > delayedAt);
+    if (repeat === 'before' || repeat === 'first after cancellation') {
+      await running();
+      await delayed();
+    } else if (repeat === 'during') await delayRefresh(delayed, running);
+    else if (repeat === 'pending') await delayRefresh(running, delayed);
+    expect(a.session().state).toBe('working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await stop('a');
     expect(a.session()).toMatchObject({ state: 'idle', attention: null });
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
@@ -505,30 +513,37 @@ it.each(['same launch', 'reconnect'])(
   },
 );
 
-it('checks the first pending background claim after reconnecting to a saved question', async () => {
-  const a = await start();
-  await a.status('a');
-  await askWhichBranch();
-  await detachGemini(a);
-  await daemon.sessions.reopen(a.id);
-  const resumed = await waitForLaunch(a.id);
-  await delayRefresh(
-    () => resumed.status('a', { subagents: [{ status: 'running' }] }),
-    async () => {
-      expect(resumed.session().attentionKind).toBe('question');
-      expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
-      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
-    },
-  );
-  expect((await daemon.sessions.restartStatus()).safe).toBe(false);
-  await resumed.status('a');
-  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
-  await delayRefresh(
-    () => resumed.status('fork', { subagents: [{ status: 'running' }] }),
-    async () => expect((await daemon.sessions.restartStatus()).safe).toBe(true),
-  );
-  expect(resumed.session().attention).toBe('Which branch?');
-});
+it.each(['none', 'malformed', 'fork'])(
+  'retains the first pending background claim on reconnect after an interruption (%s)',
+  async (interruption) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    await detachGemini(a);
+    await daemon.sessions.reopen(a.id);
+    const resumed = await waitForLaunch(a.id);
+    await delayRefresh(
+      () => resumed.status('a', { subagents: [{ status: 'running' }] }),
+      async () => {
+        expect(resumed.session().attentionKind).toBe('question');
+        expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+        expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+        if (interruption === 'malformed') await resumed.status('a', { subagents: null });
+        if (interruption === 'fork') await resumed.status('fork');
+        expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      },
+    );
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await resumed.status('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    await delayRefresh(
+      () => resumed.status('fork', { subagents: [{ status: 'running' }] }),
+      async () => expect((await daemon.sessions.restartStatus()).safe).toBe(true),
+    );
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    expect(resumed.session().attention).toBe('Which branch?');
+  },
+);
 
 it('keeps a final question when a delayed working update includes a subagent', async () => {
   const a = await start();
