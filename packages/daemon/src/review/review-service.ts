@@ -349,12 +349,18 @@ export class ReviewService {
     const archived = [...history.members.values()]
       .filter((member) => !tracked.has(member.key))
       .map((member) => ({ ...member, linkedOnly: true, artifacts: [] }));
-    // A project still shows the item for its archived sessions, so they get each change too.
-    const viewers = ({ key, sessions }: ItemMember) => [
-      ...sessions.keys(),
-      ...(history.members.get(key)?.sessions.keys() ?? []),
-    ];
-    return { tracked, archived, viewers };
+    return { tracked, archived, viewers: (member: ItemMember) => this.viewersOf(member, history) };
+  }
+
+  /**
+   * The sessions whose Git view shows the item. A project still shows it for its archived
+   * sessions, so they are among them.
+   */
+  private viewersOf(
+    { key, sessions }: ItemMember,
+    history = this.archivedMembers(this.store.hostItems()),
+  ): string[] {
+    return [...sessions.keys(), ...(history.members.get(key)?.sessions.keys() ?? [])];
   }
 
   /**
@@ -378,12 +384,14 @@ export class ReviewService {
     );
   }
 
-  /** The sessions that work on a pull request or an issue of the host. */
+  /** The sessions whose Git view shows a pull request or an issue of the host. */
   private sessionsOn(hostId: string): Set<string> {
-    const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
-    const onHost = [...members.values()].filter((member) => member.ref.host === hostId);
+    const all = [...members.values(), ...this.archivedMembers(rows).members.values()];
+    const onHost = all.filter((member) => member.ref.host === hostId);
     return new Set(onHost.flatMap((member) => [...member.sessions.keys()]));
   }
 
@@ -1582,7 +1590,7 @@ export class ReviewService {
    * owning session any more, the session stops showing review feedback as wanting the owner.
    */
   private settle(member: ItemMember): void {
-    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+    for (const id of this.viewersOf(member)) gitChanged(this.notifier, this.store, id);
     this.notifier.changed('sessions');
     const owner = this.store.getSession(member.ownerSessionId);
     if (owner?.attentionKind !== 'review') return;
@@ -1703,7 +1711,7 @@ export class ReviewService {
     const { member, host } = this.listed(key);
     await host.updateDescription(member.ref, body, expectedBody);
     this.store.setHostItemBody(key, body);
-    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+    for (const id of this.viewersOf(member)) gitChanged(this.notifier, this.store, id);
   }
 
   /** Finds the folder of the session whose remote is the pull request's repository. */

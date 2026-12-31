@@ -243,13 +243,28 @@ describe('ReviewService items', () => {
       expect(store.activityOf(['child'])).toEqual(before);
     });
 
-    it('tells its project of a read that a session outside the project caused', async () => {
-      const { store, reviews, changed } = await inProject(PR, 'pr');
+    it.each<[string, (reviews: ReviewService, host: FakeCodeHost) => Promise<unknown>]>([
+      ['a read', (reviews) => reviews.poll(true)],
+      ['a reply', (reviews) => reviews.reply('github:acme/widgets#5', { kind: 'item' }, 'Thanks')],
+      [
+        'a new description',
+        (reviews) =>
+          reviews.updateDescription('github:acme/widgets#5', 'New text', prRead().detail.body),
+      ],
+      [
+        'a rate limit',
+        (reviews, host) => {
+          host.fail = new RateLimitError('API rate limit exceeded', Date.now() + 60_000);
+          return reviews.pullRequestStates('other');
+        },
+      ],
+    ])('tells its project of %s that a session outside the project caused', async (_name, act) => {
+      const { store, host, reviews, changed } = await inProject(PR, 'pr');
       store.addArtifact('other', { kind: 'pr', title: '#5', url: PR });
       const tick = () => new Promise((resolve) => setImmediate(resolve));
       await tick();
       changed.length = 0;
-      await reviews.poll(true);
+      await act(reviews, host);
       await tick();
       expect(changed).toContainEqual({ topic: 'git', sessionId: 'child' });
     });
