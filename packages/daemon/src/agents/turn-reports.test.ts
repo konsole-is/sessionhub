@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { git } from '../git/git.ts';
-import { END_TURN_CHOICES, TurnReports, type SharedDocument } from './turn-reports.ts';
+import type { SharedDocument } from '../projects/shared-documents.ts';
+import { END_TURN_CHOICES, TurnReports } from './turn-reports.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-turn-'));
@@ -575,6 +576,25 @@ describe('the project part of a reminder', () => {
     expect(await end(turns)).toContain(question);
   });
 
+  it('asks after the agent settled a question that the owner answered in the terminal', async () => {
+    const { dir } = repo();
+    const turns = inProject(dir);
+    await turns.start('s1', Date.now());
+    turns.noteCall('s1', 'resolve_owner_question', { comment_id: 7, asked_at: 1 });
+    change(dir);
+    expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
+  });
+
+  it('stays silent when the agent recorded the change before it settled the question', async () => {
+    const { dir } = repo();
+    const turns = inProject(dir);
+    await turns.start('s1', Date.now());
+    turns.noteCall('s1', 'propose_decision', {});
+    turns.noteCall('s1', 'resolve_owner_question', { comment_id: 7, asked_at: 1 });
+    change(dir);
+    expect(await end(turns)).toBeNull();
+  });
+
   it('asks after the turn opened a pull request', async () => {
     const { dir } = repo();
     const turns = inProject(dir);
@@ -618,7 +638,13 @@ describe('the project part of a reminder', () => {
 
   describe('for a shared document', () => {
     const digest = (text: string) => createHash('sha256').update(text).digest('hex');
-    const shared = { id: 'f1', name: 'design.md', version: 2, digest: digest('# Rolling\n') };
+    const shared = {
+      id: 'f1',
+      name: 'design.md',
+      version: 2,
+      size: 10,
+      digest: digest('# Rolling\n'),
+    };
 
     it.each([
       ['another version', '# Manual\n', 'file_id "f1" and expected_version 2'],
@@ -631,6 +657,44 @@ describe('the project part of a reminder', () => {
       const reminder = await end(turns);
       if (expected) expect(reminder).toContain(expected);
       else expect(reminder).toBeNull();
+    });
+
+    it.each([
+      ['that Git ignores', repo().dir],
+      ['in a folder without Git', null],
+    ])('compares an edited file %s', async (_case, dir) => {
+      const folder = dir ?? mkdtempSync(join(tmpdir(), 'sessionhub-turn-'));
+      const turns = new TurnReports({
+        roots: async () => (dir ? [dir] : []),
+        covered: () => new Set(),
+        linkedTests: () => new Set(),
+        sharedDocuments: () => [shared],
+      });
+      if (dir) writeFileSync(join(dir, '.git/info/exclude'), 'design.md\n');
+      await turns.start('s1', Date.now());
+      writeFileSync(join(folder, 'design.md'), '# Manual\n');
+      turns.noteTool('s1', 'Write', { file_path: join(folder, 'design.md') });
+      expect(await end(turns)).toContain('file_id "f1" and expected_version 2');
+    });
+
+    it('names a file once when Git and an edit both show it', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir, [shared]);
+      await turns.start('s1', Date.now());
+      writeFileSync(join(dir, 'design.md'), '# Manual\n');
+      turns.noteTool('s1', 'Write', { file_path: join(dir, 'design.md') });
+      expect((await end(turns))!.split('This turn changed')).toHaveLength(2);
+    });
+
+    it('names no document to update when two have the name of the file', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir, [shared, { ...shared, id: 'f2', digest: digest('# Auto\n') }]);
+      await turns.start('s1', Date.now());
+      writeFileSync(join(dir, 'design.md'), '# Manual\n');
+      const reminder = await end(turns);
+      expect(reminder).toContain('2 documents with that name');
+      expect(reminder).toContain('shared_files in read_project');
+      expect(reminder).not.toContain('expected_version 2');
     });
 
     it('ignores a deleted file and a file that no document is named after', async () => {

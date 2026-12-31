@@ -1,8 +1,7 @@
-import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { basename, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
+import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
 import { PROJECT_UPDATE_TOOLS } from './project-skill.ts';
 import { END_TURN_CHOICES } from './skill.ts';
 
@@ -38,15 +37,6 @@ interface RootStart {
   head: string | null;
   /** Each uncommitted file with its modification time, null for a deleted file. */
   uncommitted: Map<string, number | null>;
-}
-
-/** The newest version of a document that the project of a session holds. */
-export interface SharedDocument {
-  id: string;
-  name: string;
-  version: number;
-  /** The SHA-256 of its content, in hex. */
-  digest: string;
 }
 
 export interface TurnReportsOptions {
@@ -247,6 +237,7 @@ export class TurnReports {
     const turn = this.turns.get(sessionId);
     if (!turn) return;
     turn.calls.add(tool);
+    if (tool === 'resolve_owner_question' && !recorded(turn)) this.answered.add(sessionId);
     const file = (args ?? {}) as { coverage_file?: unknown };
     if (tool === 'report_coverage' || (tool === 'link_tests' && file.coverage_file))
       turn.coverage = true;
@@ -371,8 +362,7 @@ export class TurnReports {
     const answered = changedPaths.length > 0 && this.answered.delete(sessionId);
     if (!documents) return [];
     const reasons: string[] = [];
-    const recorded = [...turn.calls].some((tool) => PROJECT_UPDATE_TOOLS.has(tool));
-    const opened = turn.pullRequests.size > 0 && !recorded;
+    const opened = turn.pullRequests.size > 0 && !recorded(turn);
     if (answered || opened) {
       const source = [
         ...(answered ? ['the answer of the owner'] : []),
@@ -382,21 +372,23 @@ export class TurnReports {
         `Does ${source} change a rule, a dependency or a step that the project does not hold yet? If so, record it now with propose_decision, propose_correction, clarify_design or propose_plan_change. If nothing changed, say so and call no tool for it.`,
       );
     }
-    for (const path of changedPaths) {
-      const sameName = documents.filter((document) => document.name === basename(path));
-      const newest = sameName.at(-1);
-      if (!newest) continue;
-      const digest = await readFile(path).then(
-        (bytes) => createHash('sha256').update(bytes).digest('hex'),
-        () => null,
-      );
-      if (digest === null || sameName.some((document) => document.digest === digest)) continue;
+    // Git lists no file that it ignores, and none outside a repository.
+    const paths = new Set([...changedPaths, ...turn.edited]);
+    for (const { path, documents: found } of await changedDocuments(paths, documents)) {
+      const [first, ...others] = found;
       reasons.push(
-        `This turn changed ${path}, and the project holds another version of a document with that name. If it is the same document, share the new version with share_project_file, file_id "${newest.id}" and expected_version ${newest.version}.`,
+        others.length === 0
+          ? `This turn changed ${path}, and the project holds another version of a document with that name. If it is the same document, share the new version with share_project_file, file_id "${first!.id}" and expected_version ${first!.version}.`
+          : `This turn changed ${path}, and the project holds ${found.length} documents with that name, each with other content. If it is one of them, find its file_id and version under shared_files in read_project, and share the new version with share_project_file.`,
       );
     }
     return reasons;
   }
+}
+
+/** Whether the agent recorded a change in the project during the turn. */
+function recorded(turn: Turn): boolean {
+  return [...turn.calls].some((tool) => PROJECT_UPDATE_TOOLS.has(tool));
 }
 
 /** The first NAMED_FILES paths, and how many more there are. */
