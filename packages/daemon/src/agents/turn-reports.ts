@@ -92,6 +92,7 @@ export interface TurnEnd {
   /** The held step whose prerequisites alone delay this turn. */
   dependencyStepId?: string;
   dependencyWait?: { conversationId: string; waitingSince: number };
+  resumeSubmitted?: true;
   /** The short answers that the owner can pick with a button, or null for none. */
   options: string[] | null;
 }
@@ -197,22 +198,26 @@ export class TurnReports {
       conversationId: session.agentSessionId,
       waitingSince: session.waitingSince,
     };
-    this.persistDependencyWait(sessionId, end, true);
+    this.setResumeSubmitted(sessionId, end, false);
   }
 
   /** Stale delivery callbacks must leave a later turn's wait intact. */
-  persistDependencyWait(sessionId: string, end: TurnEnd, keep: boolean): void {
-    if (!end.dependencyWait || this.ends.get(sessionId) !== end) return;
-    this.options.store?.setValue(dependencyWaitKey(sessionId), keep ? JSON.stringify(end) : null);
+  setResumeSubmitted(sessionId: string, end: TurnEnd, submitted: boolean): void {
+    if (this.ends.get(sessionId) !== end) return;
+    if (submitted) end.resumeSubmitted = true;
+    else delete end.resumeSubmitted;
+    if (end.dependencyWait)
+      this.options.store?.setValue(dependencyWaitKey(sessionId), JSON.stringify(end));
   }
 
-  private savedDependencyWait(sessionId: string): TurnEnd | null {
+  private dependencyWait(sessionId: string): TurnEnd | null {
+    const current = this.ends.get(sessionId);
+    if (current && !current.dependencyWait) return current;
     const { store } = this.options;
     if (!store) return null;
-    const key = dependencyWaitKey(sessionId);
-    const saved = store.value(key);
-    if (!saved) return null;
-    const end = JSON.parse(saved) as TurnEnd;
+    const saved = current ? null : store.value(dependencyWaitKey(sessionId));
+    const end = current ?? (saved && (JSON.parse(saved) as TurnEnd));
+    if (!end) return null;
     const session = store.getSession(sessionId);
     if (
       !end.dependencyWait ||
@@ -220,21 +225,26 @@ export class TurnReports {
       session.agentSessionId !== end.dependencyWait.conversationId ||
       session.waitingSince !== end.dependencyWait.waitingSince
     ) {
-      store.setValue(key, null);
+      this.clearEnd(sessionId);
       return null;
     }
     return end;
   }
 
   waitsForDependencies(sessionId: string): boolean {
-    return !!(this.ends.get(sessionId) ?? this.savedDependencyWait(sessionId))?.dependencyStepId;
+    return !!this.dependencyWait(sessionId)?.dependencyStepId;
+  }
+
+  hasSubmittedResume(sessionId: string): boolean {
+    return !!this.dependencyWait(sessionId)?.resumeSubmitted;
   }
 
   /** The reopened agent must confirm its conversation before the wait can resume. */
   restoreDependencyWait(sessionId: string, conversationId: unknown): boolean {
     if (!conversationId || this.ends.has(sessionId)) return false;
-    const end = this.savedDependencyWait(sessionId);
-    if (!end || end.dependencyWait?.conversationId !== conversationId) return false;
+    const end = this.dependencyWait(sessionId);
+    if (!end || end.resumeSubmitted || end.dependencyWait?.conversationId !== conversationId)
+      return false;
     this.ends.set(sessionId, end);
     return true;
   }

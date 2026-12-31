@@ -61,7 +61,6 @@ export class Autopilot {
   private readonly options: Options;
   private readonly stopping = new AbortController();
   private readonly resuming = new Set<TurnEnd>();
-  private readonly submitted = new WeakSet<TurnEnd>();
   private readonly launching = new Set<string>();
   private readonly pending = new Set<Promise<void>>();
   private scheduled = false;
@@ -117,7 +116,7 @@ export class Autopilot {
         state === 'starting' ||
         // SessionStart can report idle before the agent begins its first turn.
         (state === 'idle' && sessions.hasPendingPrompt(id)) ||
-        (state === 'waiting' && end && (this.resuming.has(end) || this.submitted.has(end)))
+        (state === 'waiting' && ((end && this.resuming.has(end)) || turns.hasSubmittedResume(id)))
       )
         slots--;
     }
@@ -135,7 +134,7 @@ export class Autopilot {
         !end ||
         tried.has(end) ||
         this.resuming.has(end) ||
-        this.submitted.has(end) ||
+        end.resumeSubmitted ||
         !this.canResume(view, step, sessionId, end)
       )
         continue;
@@ -255,7 +254,9 @@ export class Autopilot {
         this.canResume(now, step, sessionId, end)
       );
     };
-    const submitted = () => this.submitted.add(end);
+    const submitted = () => {
+      if (!end.resumeSubmitted) turns.setResumeSubmitted(sessionId, end, true);
+    };
     try {
       await sessions.refreshAgents();
       const purpose = 'project prerequisites are done';
@@ -272,15 +273,15 @@ export class Autopilot {
         expireOnRestart: true,
         ready: current,
         canSubmit: current,
-        beforeSubmit: () => turns.persistDependencyWait(sessionId, end, false),
-        onInboxRejected: () => turns.persistDependencyWait(sessionId, end, true),
+        beforeSubmit: submitted,
+        onInboxRejected: () => turns.setResumeSubmitted(sessionId, end, false),
         onSubmitted: submitted,
         onUnconfirmed: submitted,
       });
       if (sent) submitted();
     } finally {
       this.resuming.delete(end);
-      if (!this.submitted.has(end)) {
+      if (!end.resumeSubmitted) {
         const view = this.enabled(projectId);
         if (view) this.reconcile(view, tried);
       }

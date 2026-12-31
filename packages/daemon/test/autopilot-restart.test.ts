@@ -103,8 +103,62 @@ describe('dependency waits across a daemon restart', () => {
         expect(oneLine(output())).not.toContain(docs);
       };
     };
-    return { id, docs: docs!, hook, end, complete, set, output, restart };
+    const independent = () => {
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'add', title: 'Release', after: null, sessionId: null }],
+      });
+      const step = () => daemon.projects.get(projectId).steps.find((s) => s.title === 'Release')!;
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'declare', stepId: step().id, waitsFor: [], repository: null }],
+      });
+      return step;
+    };
+    return { id, docs: docs!, hook, end, complete, set, output, restart, independent };
   }
+
+  it.each(['accepted', 'uncertain', 'later wait'])(
+    'reserves the slot across restart while a dependency resume awaits its turn (%s)',
+    async (result) => {
+      const { id, complete, set, hook, independent, restart } = await waiting();
+      daemon.sessions.setInbox(id, {
+        open: async () => ({
+          close: () => {},
+          send: async () => {
+            if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+            return true;
+          },
+        }),
+      });
+      const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
+      complete();
+      set(true);
+      await waitFor(() => delivery.mock.results.length === 1);
+      expect(await delivery.mock.results[0]!.value).toBe(result !== 'uncertain');
+      const step = independent();
+      const starts = vi.spyOn(SessionService.prototype, 'create');
+      onTestFinished(() => starts.mockRestore());
+      const quiet = await restart();
+      await quiet();
+      expect(starts).not.toHaveBeenCalled();
+      await hook('SessionStart');
+      await quiet();
+      expect(starts).not.toHaveBeenCalled();
+      if (result === 'accepted') {
+        await hook('UserPromptSubmit');
+        await quiet();
+        expect(starts).not.toHaveBeenCalled();
+        await hook('Stop');
+      } else if (result === 'uncertain') await hook('Interrupt');
+      else {
+        daemon.store.updateSession(id, { waitingSince: 12 });
+        daemon.notifier.changed('sessions');
+      }
+      await waitFor(() => !!step().sessionId);
+      expect(starts).toHaveBeenCalledOnce();
+    },
+  );
 
   it('resumes through the original Codex queue without another hook', async () => {
     const log = join(home, 'queue.log');
