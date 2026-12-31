@@ -153,7 +153,8 @@ export interface ThreadServiceOptions {
   notifier: Notifier;
   /**
    * Called when a message of the owner to an open question of the session goes to the agent as
-   * the comment `commentId`. The agent may not know it yet, and it may not settle the question.
+   * the comment `commentId`, also when its delivery is uncertain. The agent may not know it yet,
+   * and it may not settle the question.
    */
   ownerAnswered?: (sessionId: string, commentId: number) => void;
   /** Holds back what sessionhub sends on its own for a review, as `ReviewSessionService.holdBack`. */
@@ -1223,13 +1224,16 @@ export class ThreadService {
           'invalid',
         );
       const commentId = privateId === null ? threadId : -privateId;
+      const reportAnswer = () => {
+        if (privateReply && question?.sessionId === thread.sessionId)
+          this.ownerAnswered?.(thread.sessionId, commentId);
+      };
       const record = () => {
         this.store.transaction(() => {
           const request = privateReply ? null : this.store.pendingComment(threadId);
           if (privateReply && key && ref && current())
             this.store.setDiscussionWait(key, ref, thread.sessionId);
-          if (privateReply && question?.sessionId === thread.sessionId)
-            this.ownerAnswered?.(thread.sessionId, commentId);
+          reportAnswer();
           onDelivery?.();
           if (request) this.confirmComment(threadId, request);
         });
@@ -1286,6 +1290,8 @@ export class ThreadService {
       });
       const unconfirmed = () => {
         if (this.stagedComments.get(commentId) !== record) return;
+        // The agent can have the message, and a later reply does not call record.
+        reportAnswer();
         onDelivery?.();
         this.stagedComments.delete(commentId);
       };

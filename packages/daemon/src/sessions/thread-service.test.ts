@@ -5416,6 +5416,21 @@ describe('ThreadService.ask from the Git tab', () => {
       ]);
     });
 
+    it('comes for a private answer whose delivery is uncertain', async () => {
+      const { threads, ownerAnswered, sessionService } = asked();
+      const send = async () => {
+        throw new Error('lost acknowledgment');
+      };
+      sessionService.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+      await expect(threads.ask({ ...entry, body: 'Go ahead.', fix: false })).rejects.toThrow(
+        'Could not confirm delivery',
+      );
+      expect(ownerAnswered.mock.calls).toEqual([['A', expect.any(Number)]]);
+      const id = ownerAnswered.mock.calls[0]![1] as number;
+      await threads.agentReply('A', id, 'Added.', true);
+      expect(ownerAnswered).toHaveBeenCalledTimes(1);
+    });
+
     it('does not come for a message from before the question', async () => {
       const { threads, reopen, ownerAnswered, copyOf } = withItem([{ id: 'A' }], ['A']);
       reopen('A');
