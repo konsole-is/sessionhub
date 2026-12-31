@@ -514,6 +514,46 @@ it.each(['same launch', 'reconnect'])(
   },
 );
 
+it.each([
+  { sample: { subagents: [{ status: 'running' }] }, busy: true },
+  { sample: { task_count: 1 }, busy: true },
+  { sample: { subagents: [{ status: 'completed' }] }, busy: false },
+])(
+  'checks background work while the first Gemini status is pending before binding ($sample)',
+  async ({ sample, busy }) => {
+    const a = await start();
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    await delayRefresh(
+      () => a.status('a', sample),
+      async () => {
+        expect(a.session()).toMatchObject({ state: 'starting', agentSessionId: null });
+        const { safe, midTurn } = await daemon.sessions.restartStatus();
+        expect(safe).toBe(!busy);
+        expect(midTurn.map((session) => session.id)).toEqual(busy ? [a.id] : []);
+      },
+    );
+    expect(a.session()).toMatchObject({ state: busy ? 'working' : 'idle', agentSessionId: 'a' });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(!busy);
+    await a.status('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it('keeps startup work through a malformed report until Gemini confirms idle', async () => {
+  const a = await start();
+  await delayRefresh(
+    () => a.status('a', { subagents: [{ status: 'running' }] }),
+    async () => {
+      await a.status('a', { subagents: null });
+      expect(a.session()).toMatchObject({ state: 'starting', agentSessionId: null });
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    },
+  );
+  expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+  await a.status('a');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+});
+
 it.each(['none', 'malformed', 'fork'])(
   'retains the first pending background claim on reconnect after an interruption (%s)',
   async (interruption) => {

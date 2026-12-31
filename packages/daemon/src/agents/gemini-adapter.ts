@@ -7,7 +7,6 @@ import {
   type DoneReport,
   type GeminiStatus,
   type HookEventParams,
-  type Session,
 } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { readRegularFile } from '../fs/regular-file.ts';
@@ -306,8 +305,11 @@ export class GeminiAdapter {
       backgroundAt: confirmsWork(ownerLaunch ?? launch) ? reportedAt : undefined,
     };
     launch.claim = claim;
-    if (ownerLaunch && claim.backgroundAt !== undefined && this.live(launchId, id))
-      ownerLaunch.backgroundAt = claim.backgroundAt;
+    if (claim.backgroundAt !== undefined && this.live(launchId, id)) {
+      if (ownerLaunch) ownerLaunch.backgroundAt = claim.backgroundAt;
+      else if (this.store.getSession(id)?.agentSessionId === null)
+        launch.backgroundAt = claim.backgroundAt;
+    }
     for (const [terminalId, other] of this.launches) {
       if (
         other !== launch &&
@@ -455,8 +457,9 @@ export class GeminiAdapter {
 
   private pendingClaim(launch: Launch) {
     const { claim, sessionId } = launch;
-    if (claim?.pending && claim.conversationId === this.store.getSession(sessionId)?.agentSessionId)
-      return claim;
+    if (!claim?.pending) return;
+    const bound = this.store.getSession(sessionId)?.agentSessionId;
+    if (bound === null || bound === claim.conversationId) return claim;
   }
 
   private latestBackgroundAt(launch: Launch) {
@@ -467,9 +470,8 @@ export class GeminiAdapter {
     return timestamps.length ? Math.max(...timestamps) : undefined;
   }
 
-  hasBackgroundWork(session: Session) {
-    if (!session.agentSessionId) return false;
-    const launch = this.running(session.id);
+  hasBackgroundWork(sessionId: string) {
+    const launch = this.running(sessionId);
     return !!launch && this.latestBackgroundAt(launch) !== undefined;
   }
 

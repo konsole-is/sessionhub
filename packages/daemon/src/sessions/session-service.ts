@@ -4607,8 +4607,10 @@ export class SessionService {
       session.state === 'idle' ||
       (session.state === 'needs_you' && session.attentionKind === 'question');
     // A restart kills the watcher of a waiting session, so it counts as busy.
-    const midTurn = live.filter((session) =>
-      betweenTurns(session) ? this.gemini.hasBackgroundWork(session) : session.state !== 'starting',
+    const midTurn = live.filter(
+      (session) =>
+        (session.state !== 'starting' && !betweenTurns(session)) ||
+        this.gemini.hasBackgroundWork(session.id),
     );
     const shells = live.flatMap((session) => {
       if (!betweenTurns(session) || !this.isClaudeCode(session.agent)) return [];
