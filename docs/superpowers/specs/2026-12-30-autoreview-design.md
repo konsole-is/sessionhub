@@ -143,7 +143,7 @@ Each text starts with the label on a line of its own, then an empty line. Auto-f
 If the second half of the backup fails, the first half stays applied.
 ```
 
-This covers line comments, the overall comment, replies, reminders and the approval. sessionhub adds the label when the text goes out. If the agent wrote the label itself, it does not show twice.
+This covers line comments, the overall comment, replies, reminders and the approval. A review without an overall comment says, after the label, how many comments it has, such as "I left 2 comments on the changes." sessionhub adds the label when the text goes out. If the agent wrote the label itself, it does not show twice.
 
 An approval has no text today. In this mode it says, after the label, "Approved. Every discussion is settled." or, without a discussion, "Approved. I found nothing that must change." The reason of the agent stays private, in the notification.
 

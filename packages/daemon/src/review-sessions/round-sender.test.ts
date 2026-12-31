@@ -157,6 +157,32 @@ describe('autoreview', manyGitCommands, () => {
       expect(sends()).toHaveLength(before);
     });
 
+    it('says how many comments a review without an overall comment has', async () => {
+      await propose();
+      await assess(wait);
+      await settle();
+      expect(submitted()).toMatchObject([{ body: `${LABEL}I left 1 comment on the changes.` }]);
+      expect((await view()).concerns).toEqual([]);
+    });
+
+    it('keeps its overall comment as a concern, and approves only after it is settled', async () => {
+      const before = sends().length;
+      await propose('Why?', 'Please add a test.');
+      await assess(wait);
+      await settle();
+      await pollSent();
+      const [concern, ...others] = (await view()).concerns!;
+      expect(others).toEqual([]);
+      expect((await view()).points).toMatchObject([
+        { id: concern!.id, commentId: 'PRR_1', text: 'Please add a test.', by: 'agent' },
+      ]);
+      expect(sends()).toHaveLength(before);
+      await expect(assess(approve)).rejects.toThrow(concern!.id);
+      await assess({ ...approve, concerns: [world.decide(concern!.id)] });
+      await settle();
+      expect(submitted().at(-1)).toMatchObject({ event: 'approve' });
+    });
+
     it('goes on after a push, and names the open comment', async () => {
       await propose();
       await assess(wait);
@@ -250,6 +276,44 @@ describe('autoreview', manyGitCommands, () => {
       expect(await comments()).toEqual([{ state: 'proposed', body: 'Why not?' }]);
     });
 
+    it('leaves a suggestion with lines of the owner to the owner', async () => {
+      await propose();
+      const [proposal] = (await view()).comments;
+      await world.env.client.request('reviews.updateComment', {
+        sessionId: world.session.id,
+        id: proposal!.id,
+        action: 'edit',
+        toLine: 1,
+        head: record().head,
+        proposed: true,
+      });
+      await assess(wait);
+      await settle();
+      expect(submitted()).toEqual([]);
+      expect(await comments()).toEqual([{ state: 'proposed', body: 'Why?' }]);
+    });
+
+    it('leaves an overall comment that came after the assessment to the owner', async () => {
+      const { store, reviewSessions } = world.env.daemon;
+      await propose('Why?', 'Please add a test.');
+      // Holds the review back until the agent proposed again.
+      store.updateReview(world.session.id, { pendingReview: true });
+      await assess(wait);
+      const { head, base } = record();
+      await reviewSessions.storeProposals(world.session.id, [], {
+        body: 'Another thought.',
+        event: 'comment',
+        at: Date.now() + 1,
+        head,
+        base,
+      });
+      store.updateReview(world.session.id, { pendingReview: false });
+      await settle();
+      expect(submitted()).toMatchObject([{ threads: [{ body: `${LABEL}Why?` }] }]);
+      expect(submitted()[0]!.body).not.toContain('Another thought.');
+      expect((await view()).proposedReview).toMatchObject({ body: 'Another thought.' });
+    });
+
     it('leaves the suggestions that the owner asked for to the owner, and waits for them', async () => {
       world.env.daemon.store.updateReview(world.session.id, {
         suggestions: { state: 'asked', at: Date.now(), found: 0 },
@@ -293,24 +357,27 @@ describe('autoreview', manyGitCommands, () => {
       expect(await comments()).toEqual([{ state: 'proposed', body: 'Why?' }]);
     });
 
-    it('stops while the host prepares the review when the owner takes over', async () => {
-      await propose();
-      const { host } = world.env;
+    it.each([
+      ['its comments', wait],
+      ['its approval', approve],
+    ])('sends none of %s when the owner takes over during the last read', async (_, answered) => {
+      if (answered === wait) await propose();
+      const { host, client } = world.env;
       const read = host.pullRequestForReview.bind(host);
-      let stopped = false;
+      let takeOver: Promise<unknown> | null = null;
       host.pullRequestForReview = async (...params) => {
-        if (!stopped) {
-          stopped = true;
-          const { store } = world.env.daemon;
-          const { following } = record();
-          store.updateReview(world.session.id, { following: { ...following, permission: 'ask' } });
-        }
+        takeOver ??= allow('ask');
+        // The daemon takes the requests of an app in order, so it has the first one after this.
+        await client.request('config.get', {});
         return read(...params);
       };
-      await assess(wait);
+      await assess(answered);
       await settle();
-      expect(stopped).toBe(true);
+      expect(takeOver).not.toBeNull();
+      await takeOver;
+      await settle();
       expect(submitted()).toEqual([]);
+      expect(record().following.permission).toBe('ask');
     });
 
     it('sends nothing when its comments change while the host prepares the review', async () => {
@@ -400,7 +467,33 @@ describe('autoreview', manyGitCommands, () => {
       expect(record().following.rounds).toMatchObject([{ reviewId: 'PRR_1' }]);
       expect(await comments()).toEqual([{ state: 'submitted', body: 'Why?' }]);
       expect((await view()).proposedReview).toBeNull();
+      expect((await view()).points).toMatchObject([{ text: 'Please add a test.' }]);
       expect(submitted()).toHaveLength(1);
+    });
+
+    it('takes no review of the owner for one that the host never got', async () => {
+      const { host } = world.env;
+      vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const at = new Date().toISOString();
+      const ofOwner = world.ownReview('R_9', 'COMMENTED', record().head, at);
+      const reviews = { nodes: [{ ...ofOwner, comments: { totalCount: 1 } }] };
+      const threads = [
+        {
+          ...thread('T_9', [comment('C_9', 'owner')]),
+          reviewOf: { nodes: [{ pullRequestReview: { id: 'R_9' } }] },
+        },
+      ];
+      vi.spyOn(host, 'submitReview').mockImplementation(async ({ beforeWrite }) => {
+        await beforeWrite?.();
+        answer(threads, { reviews });
+        throw new Error(MAY_HAVE_PUBLISHED_TEXT);
+      });
+      await propose();
+      await assess(wait);
+      await settle();
+      await poll(threads, { reviews });
+      expect(record().following.rounds).toEqual([]);
+      expect(record().reviewedHead).toBe(record().head);
     });
 
     it('sends the review again when the host never got it', async () => {
@@ -462,6 +555,57 @@ describe('autoreview', manyGitCommands, () => {
       await poll([]);
       expect(sends().at(-1)).not.toContain('Name the limit.');
       expect(await comments()).toEqual([{ state: 'proposed', body: 'Name the limit.' }]);
+    });
+  });
+
+  describe('that the owner hands over with suggestions', () => {
+    /** Runs `change` after the message to the agent is ready and before the agent gets it. */
+    const beforeDelivery = (change: () => unknown) => {
+      const { sessions } = world.env.daemon;
+      const deliver = sessions.deliverToAgent.bind(sessions);
+      vi.spyOn(sessions, 'deliverToAgent').mockImplementationOnce(async (...params) => {
+        await change();
+        return deliver(...params);
+      });
+    };
+
+    beforeEach(async () => {
+      await poll([]);
+      await assess(wait);
+      await propose('Name the limit.', 'Please add a test.');
+    });
+
+    it('keeps a suggestion that the owner changes while the message is on its way', async () => {
+      const [proposal] = (await view()).comments;
+      beforeDelivery(() =>
+        world.env.client.request('reviews.updateComment', {
+          sessionId: world.session.id,
+          id: proposal!.id,
+          action: 'edit',
+          body: 'Name both limits.',
+          replaces: 'Name the limit.',
+          proposed: true,
+        }),
+      );
+      await allow('autoreview');
+      await poll([]);
+      expect(sends().at(-1)).toContain('You run this review for the owner:');
+      expect(await comments()).toEqual([{ state: 'proposed', body: 'Name both limits.' }]);
+      expect((await view()).proposedReview).toBeNull();
+    });
+
+    it('keeps an overall comment that the owner starts to discuss meanwhile', async () => {
+      const { store } = world.env.daemon;
+      beforeDelivery(() =>
+        vi
+          .spyOn(store, 'discussionAbout')
+          .mockImplementation((_, about) => (about.kind === 'overall' ? { id: 1 } : null) as never),
+      );
+      await allow('autoreview');
+      await poll([]);
+      expect(sends().at(-1)).toContain('You run this review for the owner:');
+      expect(await comments()).toEqual([]);
+      expect(record().proposedReview).toMatchObject({ body: 'Please add a test.' });
     });
   });
 

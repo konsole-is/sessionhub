@@ -132,6 +132,7 @@ export abstract class AutomaticReviewer {
         now.baseRefName !== baseRefName ||
         now.baseRefOid !== baseTip ||
         outgoing.allowedBy?.(now) === false ||
+        reviews.hasNewPermission(sessionId) ||
         // The owner can start to type, or to discuss a comment, during that read.
         due?.body !== body ||
         !isDeepStrictEqual(due.threads ?? [], threads)

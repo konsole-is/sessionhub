@@ -1,10 +1,10 @@
 import type { PointMatch, ReviewPoint } from '@sessionhub/protocol';
+import { randomUUID } from 'node:crypto';
 import { textId } from '../sessions/text-id.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import {
   authorComments,
   commentKey,
-  reviewsOfOwner,
   type Following,
   type Point,
   type ThreadState,
@@ -20,17 +20,23 @@ export interface OwnerComment {
   key: string;
 }
 
-/** The comments of the owner that can ask for something, oldest first. An update cannot. */
+/**
+ * The comments of the owner that can ask for something, oldest first. An update cannot. The
+ * overall comment of an agent that ran the review counts as one of the owner.
+ */
 export function ownerComments(
   review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
 ): OwnerComment[] {
-  const { viewer, comments } = review.hostData;
-  const { updates, approvals } = review.following;
-  const approved = new Set(approvals.map(({ reviewId }) => reviewId));
+  const { viewer, comments, sentReviews } = review.hostData;
+  const { updates, approvals, reminders, rounds } = review.following;
+  const withoutOverall = rounds.filter(({ overallAt }) => overallAt === null);
+  const asksNothing = new Set(
+    [...approvals, ...reminders, ...withoutOverall].map(({ reviewId }) => reviewId),
+  );
   if (viewer === null || viewer === review.author) return [];
   const found = [
-    ...reviewsOfOwner(review)
-      .filter(({ id }) => !approved.has(id))
+    ...sentReviews
+      .filter(({ id }) => !asksNothing.has(id))
       .map(({ id, body, submittedAt }) => ({
         id,
         kind: 'review' as const,
@@ -50,14 +56,17 @@ export function ownerComments(
 
 /**
  * The comments of the owner that the agent did not go through as they are now. A reply about a
- * point belongs to that point.
+ * point belongs to that point. What an agent sent in a review is never one of them.
  */
 export function unreadComments(review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>) {
-  const { read, points } = review.following;
+  const { read, points, rounds } = review.following;
+  const byAgent = new Set(rounds.map(({ reviewId }) => reviewId));
   const matched = new Set(
     points.flatMap(({ since }) => since.map((each) => (each.kind === 'comment' ? each.id : ''))),
   );
-  return ownerComments(review).filter(({ id, key }) => read[id] !== key && !matched.has(id));
+  return ownerComments(review).filter(
+    ({ id, key }) => read[id] !== key && !matched.has(id) && !byAgent.has(id),
+  );
 }
 
 /**
@@ -73,6 +82,34 @@ export function pointsOf(review: Pick<ReviewRecord, 'author' | 'hostData' | 'fol
       ),
   );
 }
+
+/**
+ * `following` with a point for each overall comment that an agent sent in a review, so that it is
+ * a concern like a comment on a line. Call it when the host gave a round its id.
+ */
+export function withOverallPoints(following: Following): Following {
+  const known = new Set(following.points.map(({ commentId }) => commentId));
+  const added = following.rounds.flatMap(({ reviewId, overallAt, body }): Point[] => {
+    if (reviewId === null || overallAt === null || known.has(reviewId)) return [];
+    // The label has the first line.
+    const text = body.slice(body.indexOf('\n')).trim();
+    return [
+      {
+        id: newPointId(),
+        commentId: reviewId,
+        text,
+        quote: text,
+        by: 'agent',
+        since: [],
+        unmatched: [],
+        changedAt: null,
+      },
+    ];
+  });
+  return added.length > 0 ? { ...following, points: [...following.points, ...added] } : following;
+}
+
+export const newPointId = () => `point-${randomUUID().slice(0, 8)}`;
 
 /** The points that are concerns of the owner. */
 export const openPoints = (review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>) =>

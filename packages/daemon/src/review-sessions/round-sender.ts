@@ -1,6 +1,7 @@
 import { withAutoreviewLabel } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { answered, AutomaticReviewer, withoutOpen, type Outgoing } from './automatic-review.ts';
+import { withOverallPoints } from './points.ts';
 import { dueRound } from './rounds.ts';
 
 /** Sends the comments of an agent that runs the review, as one review after each assessment. */
@@ -20,7 +21,9 @@ export class RoundSender extends AutomaticReviewer {
     const { agent } = store.getSession(sessionId)!;
     const { comments, overall } = due;
     const { at: assessedAt } = review.following.assessment!;
-    const body = overall ? withAutoreviewLabel(agent, overall.body) : '';
+    const count = `${comments.length} comment${comments.length === 1 ? '' : 's'}`;
+    // Without a text, `roundsAfter` could take a review of the owner for this one.
+    const body = withAutoreviewLabel(agent, overall?.body ?? `I left ${count} on the changes.`);
     const threads = comments.map((comment) => ({
       path: comment.path,
       line: comment.toLine!,
@@ -45,8 +48,8 @@ export class RoundSender extends AutomaticReviewer {
           },
         ],
       }),
-      sent: ({ rounds }, reviewId) => ({
-        rounds: answered(rounds, reviewId),
+      sent: (following, reviewId) => ({
+        ...withOverallPoints({ ...following, rounds: answered(following.rounds, reviewId) }),
         roundRefused: null,
       }),
       refused: ({ rounds, roundRefused: before }, error) => ({

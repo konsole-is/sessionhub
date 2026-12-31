@@ -184,6 +184,8 @@ export class ReviewSessionService {
   private readonly sinceReview = new Map<string, { commits: string; files: string[] }>();
   /** The first post of each public reply whose answer from the host is unknown. */
   private readonly unsure = new Map<string, FirstPost>();
+  /** How many permissions of the owner wait for their turn, by session. */
+  private readonly newPermissions = new Map<string, number>();
   private readonly finishedWrites = new Map<string, number>();
   /** The number of the last write that resolved or reopened a thread, by session and thread id. */
   private readonly resolveWrites = new Map<string, number>();
@@ -537,10 +539,27 @@ export class ReviewSessionService {
   }
 
   /** Changes what sessionhub can do on its own, as `reviews.setPermission` says. */
-  setPermission({
+  async setPermission({
     sessionId,
     permission,
   }: ParamsOf<'reviews.setPermission'>): Promise<ResultOf<'reviews.setPermission'>> {
+    const waiting = this.newPermissions.get(sessionId) ?? 0;
+    this.newPermissions.set(sessionId, waiting + 1);
+    try {
+      return await this.setPermissionInTurn(sessionId, permission);
+    } finally {
+      const left = this.newPermissions.get(sessionId)! - 1;
+      if (left > 0) this.newPermissions.set(sessionId, left);
+      else this.newPermissions.delete(sessionId);
+    }
+  }
+
+  /** Whether the owner chose a permission that the review does not have yet. */
+  hasNewPermission(sessionId: string): boolean {
+    return this.newPermissions.has(sessionId);
+  }
+
+  private setPermissionInTurn(sessionId: string, permission: ReviewPermission): Promise<null> {
     return this.inTurn(sessionId, async () => {
       if (!['ask', 'after_review', 'without_review', 'autoreview'].includes(permission))
         throw new RpcError(`unknown permission ${String(permission)}`, 'invalid');
@@ -606,12 +625,15 @@ export class ReviewSessionService {
     return { comments, overall: isOpen ? proposedReview : null };
   }
 
-  /** Takes the comments of `unsent` out of the review, because the agent proposes them again. */
+  /**
+   * Takes the comments of `unsent` out of the review, because the agent proposes them again. What
+   * the owner changed or started to discuss since then stays.
+   */
   dropRound(sessionId: string, unsent: UnsentRound): void {
-    for (const { id } of unsent.comments)
-      if (this.store.reviewComment(id)?.state === 'proposed') this.store.deleteReviewComment(id);
-    const { proposedReview } = this.reviewOf(sessionId);
-    if (unsent.overall && proposedReview?.at === unsent.overall.at)
+    const now = this.unsentRound(this.reviewOf(sessionId));
+    const told = new Set(unsent.comments.map(({ id }) => id));
+    for (const { id } of now.comments) if (told.has(id)) this.store.deleteReviewComment(id);
+    if (unsent.overall && now.overall?.at === unsent.overall.at)
       this.store.updateReview(sessionId, { proposedReview: null });
   }
 
@@ -1686,7 +1708,6 @@ export class ReviewSessionService {
         if (params.body !== undefined) {
           checkReplaces(params.replaces, comment.body);
           Object.assign(patch, { body: checkedBody(params.body), previous: null });
-          if (params.proposed) this.keepSuggestion(review, comment.id);
         }
         if (params.toLine !== undefined || params.fromLine !== undefined) {
           if (comment.replyTo !== null)
@@ -1707,6 +1728,8 @@ export class ReviewSessionService {
         throw new RpcError(`unknown action ${String(params.action)}`, 'invalid');
     }
     this.store.updateReviewComment(comment.id, patch);
+    if (params.action === 'edit' && patch.state === 'proposed')
+      this.keepSuggestion(params.sessionId, comment.id);
     // The head and the base can have moved while the comment was rejected.
     if (params.action === 'undo') {
       if (this.behindHead(review)) await this.moveNow(review);
@@ -1717,8 +1740,9 @@ export class ReviewSessionService {
     return publicComment(updated);
   }
 
-  /** Keeps the suggestion `id` with a text of the owner out of the reviews of the agent. */
-  private keepSuggestion({ sessionId, following }: ReviewRecord, id: number): void {
+  /** Keeps the suggestion `id`, which the owner edited, out of the reviews of the agent. */
+  private keepSuggestion(sessionId: string, id: number): void {
+    const { following } = this.reviewOf(sessionId);
     const editedSuggestions = [...new Set([...following.editedSuggestions, id])];
     this.store.updateReview(sessionId, { following: { ...following, editedSuggestions } });
   }
@@ -2133,17 +2157,21 @@ export class ReviewSessionService {
       const before = this.reviewOf(sessionId);
       const kept = overall !== null && overall.head === before.head && overall.base === before.base;
       if (kept) this.store.updateReview(sessionId, { proposedReview: overall });
-      if (takesProposals(before)) {
-        const { following } = before;
-        const { round } = following;
-        const comments = [...round.comments, ...ids];
+      const { following } = before;
+      const { round } = following;
+      const answers = takesProposals(before);
+      if (answers || kept)
         this.store.updateReview(sessionId, {
           following: {
             ...following,
-            round: { ...round, comments, overall: round.overall || kept },
+            round: {
+              ...round,
+              comments: answers ? [...round.comments, ...ids] : round.comments,
+              // The new overall comment takes the place of the one before it.
+              overall: kept ? answers : round.overall,
+            },
           },
         });
-      }
       const review = this.reviewOf(sessionId);
       const found = rows.length + (kept ? 1 : 0);
       if (review.suggestions && found > 0)
