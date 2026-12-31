@@ -373,6 +373,7 @@ it.each([
   await a.status('a');
   await invoke('a');
   await call('a', 'end_turn', { waiting_for: 'external', waiting_on: 'the build' });
+  await a.status('a');
   await stop('a', { fullyIdle: false });
   await a.status('a', background);
   const listed = await rpc.request('sessions.list', {});
@@ -2974,6 +2975,65 @@ it.each(['confirmed', 'overlapping', 'approval', 'delayed'])(
     });
     daemon.sessions.ownerTypes(a.terminal.id, 'Use main\r');
     expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
+
+it.each(['approval', 'final Stop', 'idle status'])(
+  'restores a saved question when a non-idle Stop precedes the next %s',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    await stop('a', { fullyIdle: false });
+    expect(a.session().state).toBe('working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    if (next === 'approval') {
+      await a.status('a', { subagents: [{ status: 'running' }], tool_confirmation_pending: true });
+      expect(a.session().attentionKind).toBe('permission');
+    }
+    if (next === 'idle status') await a.status('a');
+    else await stop('a');
+    expect(daemon.overview(a.id).session).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions,
+      questionId,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['pending', 'shown', 'cleared'])(
+  'restores the saved question after partial cancellation and a final Stop (approval %s)',
+  async (approval) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    const subagents = [{ status: 'running' }];
+    const request = () => a.status('a', { subagents, tool_confirmation_pending: true });
+    const cancel = async () => {
+      await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false });
+      expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    };
+    if (approval === 'pending') await delayRefresh(request, cancel);
+    else {
+      await request();
+      await cancel();
+    }
+    if (approval === 'cleared') await a.status('a', { subagents });
+    await stop('a');
+    expect(daemon.overview(a.id).session).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions,
+      questionId,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
 
@@ -6220,9 +6280,33 @@ it.each(['pending', 'accepted'])(
   },
 );
 
+it.each(finalReports)(
+  'keeps the $report.waiting_for report across an idle status and a non-idle Stop',
+  async ({ report, expected }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', report);
+    await a.status('a');
+    expect(a.session().state).toBe('idle');
+    const check = daemon.sessions.gemini.stopCheck(a.id);
+    await stop('a', { fullyIdle: false });
+    expect(a.session()).toMatchObject({ state: 'working', attention: null, done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    expect(check()).toBeUndefined();
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    await stop('a');
+    expect(a.session()).toMatchObject(expected);
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session()).toMatchObject(expected);
+  },
+);
+
 it.each([
+  ['NO_TOOL_CALL', 'idle'],
   ['USER_CANCELED', 'idle'],
   ['ERROR', 'idle'],
+  ['NO_TOOL_CALL', 'done'],
   ['USER_CANCELED', 'done'],
   ['ERROR', 'done'],
 ])(
@@ -6253,23 +6337,26 @@ it.each([
   },
 );
 
-it('shows a pending approval on the first partial Stop without an active turn', async () => {
-  const a = await start();
-  await a.status('a');
-  await delayRefresh(
-    () => a.status('a', { subagents: [{ status: 'running' }], tool_confirmation_pending: true }),
-    async () => {
-      await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false });
-      expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
-      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
-    },
-  );
-  expect(a.session().attentionKind).toBe('permission');
-  await a.status('a', { subagents: [{ status: 'running' }] });
-  expect(a.session()).toMatchObject({ state: 'working', attention: null });
-  await stop('a');
-  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
-});
+it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
+  'shows a pending approval on the first partial %s Stop without an active turn',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await delayRefresh(
+      () => a.status('a', { subagents: [{ status: 'running' }], tool_confirmation_pending: true }),
+      async () => {
+        await stop('a', { terminationReason, fullyIdle: false });
+        expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+        expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      },
+    );
+    expect(a.session().attentionKind).toBe('permission');
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+    await stop('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
 
 it.each(['idle status', 'final Stop'])(
   'ignores a first partial cancellation older than the latest %s',
