@@ -482,12 +482,13 @@ export class GeminiAdapter {
     invalidateStatus(launch);
   }
 
-  private submitted(launch: Launch) {
+  private submitted(launch: Launch, at: number) {
     if (launch.nonIdleStop) {
       launch.backgroundAt = this.latestBackgroundAt(launch);
       delete launch.nonIdleStop;
     }
     if (!launch.turn) {
+      if (launch.backgroundAt !== undefined && at > launch.backgroundAt) launch.backgroundAt = at;
       launch.submittedBetweenTurns = true;
       return;
     }
@@ -511,7 +512,7 @@ export class GeminiAdapter {
         this.sessions.geminiMessages.questionId(sessionId) !== questionId)
     )
       return;
-    this.submitted(launch);
+    this.submitted(launch, Date.now());
     this.questionAnswered(sessionId);
     if (session.attentionKind === 'question')
       this.update(sessionId, { state: 'working', attention: null });
@@ -527,7 +528,7 @@ export class GeminiAdapter {
         submittedAt !== undefined &&
         submittedAt > canceledAt
       )
-        this.submitted(launch);
+        this.submitted(launch, submittedAt);
       if (launch.savedAttention?.attentionKind === 'question') delete launch.savedAttention;
     }
   }
@@ -536,8 +537,15 @@ export class GeminiAdapter {
     const launch = this.find(delivery.conversationId);
     if (!launch) return false;
     try {
-      const accepted = await sendToGemini(delivery);
-      if (accepted) this.submitted(launch);
+      let submittedAt = Date.now();
+      const accepted = await sendToGemini({
+        ...delivery,
+        onAccepted(at) {
+          if (Number.isFinite(at)) submittedAt = at;
+          delivery.onAccepted?.(at);
+        },
+      });
+      if (accepted) this.submitted(launch, submittedAt);
       return accepted;
     } finally {
       for (const client of this.launches.values())
@@ -694,6 +702,7 @@ export class GeminiAdapter {
       launch.status = { ...launch.status, toolConfirmationPending: false };
     this.advanceTurn(launch);
     launch.idleAt = at;
+    delete launch.submittedBetweenTurns;
     delete launch.turn;
   }
 

@@ -3266,6 +3266,51 @@ it.each(['terminal', 'saved prompt'])(
     await stop('a');
     expect(a.session()).toMatchObject({ state: 'idle', attention: null, attentionOptions: null });
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session().state).toBe('idle');
+    expect(daemon.sessions.gemini.activeTurn(a.id)).toBeUndefined();
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session().state).toBe('working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+  },
+);
+
+it.each(['terminal', 'choice'])(
+  'keeps a hidden question’s answer when a delayed Stop predates the submission (%s)',
+  async (source) => {
+    const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+    onTestFinished(() => support.mockRestore());
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const receipt = Promise.withResolvers<boolean>();
+    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockReturnValueOnce(receipt.promise);
+    try {
+      if (source === 'choice') {
+        expect(await chooseOption(a.id, 0)).toBe(true);
+        await waitFor(() => send.mock.calls.length > 0);
+      }
+      await stop('a', { fullyIdle: false });
+      const earlierStop = Date.now();
+      await waitFor(() => Date.now() > earlierStop);
+      if (source === 'choice') {
+        send.mock.calls[0]![0].onAccepted?.(Date.now());
+        receipt.resolve(true);
+        await daemon.sessions.geminiMessages.settle();
+      } else daemon.sessions.ownerTypes(a.terminal.id, 'Use main\r');
+      await hook('a', 'Stop', { fullyIdle: true }, earlierStop);
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      await a.status('a', { agent_state: 'working' });
+      expect(a.session().state).toBe('working');
+      await call('a', 'end_turn', completionReport);
+      await stop('a');
+      expect(a.session().done?.summary).toBe('Finished');
+    } finally {
+      receipt.resolve(false);
+      send.mockRestore();
+    }
   },
 );
 
