@@ -152,7 +152,10 @@ export interface SessionServiceOptions {
   hasReadItem?: (key: string) => boolean;
   geminiNews?: GeminiNews;
   canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait';
-  projectWakes?: () => Pick<Autopilot, 'canWake' | 'reserveWake' | 'canReopenPrompt'>;
+  projectWakes?: () => Pick<
+    Autopilot,
+    'canWake' | 'reserveWake' | 'reservedWake' | 'canReopenPrompt'
+  >;
   recordPermissionAnswer?: (
     session: SessionRecord,
     allow: boolean,
@@ -219,7 +222,7 @@ const awaitsReport = ({ hooksSeen, state, attentionKind }: Session): boolean =>
 /** An agent that must report after its start. */
 interface UnreportedStart {
   terminalId: string;
-  restoredCodexPrompt: boolean;
+  restoredCodexPrompt: string | undefined;
   onFailure: ((message: string) => void) | undefined;
   at: number;
   overdue: boolean;
@@ -936,15 +939,17 @@ export class SessionService {
     });
   }
 
+  private codexSubmission(session: SessionRecord | null): string | undefined {
+    if (!session?.projectId || !session.agentSessionId) return;
+    if (this.hasSubmittedPrompt(session)) return 'continuation';
+    return this.projectWakes?.().reservedWake(session);
+  }
+
   private startNotice(session: Session, start: UnreportedStart): string | undefined {
     if (!start.restoredCodexPrompt) return awaitsReport(session) ? START_NOTICE : undefined;
-    const pending = this.continuations.get(start.terminalId);
     if (
-      pending?.initial?.submitted &&
-      session.state === 'idle' &&
-      session.attention === null &&
-      session.projectId === pending.initial.projectId &&
-      session.agentSessionId === pending.conversation
+      (session.state === 'waiting' || (session.state === 'idle' && session.attention === null)) &&
+      this.codexSubmission(this.store.getSession(session.id)) === start.restoredCodexPrompt
     )
       return CODEX_RESUME_NOTICE;
   }
@@ -996,7 +1001,7 @@ export class SessionService {
       const ended =
         !session ||
         (start.restoredCodexPrompt
-          ? !this.continuations.has(start.terminalId)
+          ? this.codexSubmission(session) !== start.restoredCodexPrompt
           : session.hooksSeen || this.agentExited(start, due));
       if (ended) {
         this.unreported.delete(sessionId);
@@ -5524,7 +5529,8 @@ export class SessionService {
     if (enterAfterCheck && sibling.worktrees.some(({ path }) => isHeldOpen(path))) return false;
     const shell = this.shellCommand(record.id, enterAfterCheck ? record.cwd : undefined);
     const launchedCommand = command;
-    const codex = this.isCodexSession(this.get(record.sessionId));
+    const session = this.get(record.sessionId);
+    const codex = this.isCodexSession(session);
     const initialPromptPending =
       'SESSIONHUB_PROMPT' in extraEnv || agentPrompt(command, this.shellName()) !== undefined;
     if (gemini)
@@ -5628,7 +5634,10 @@ export class SessionService {
           input = `${cd} ${folder} || exit 1; ${input}`;
         }
       }
-      const restoredCodexPrompt = codex && !!this.savedInitialPrompt(record.sessionId)?.submitted;
+      const restoredCodexPrompt =
+        codex && session.needsReopen && !initialPromptPending
+          ? this.codexSubmission(this.store.getSession(record.sessionId))
+          : undefined;
       try {
         if (gemini) {
           rejectControlCharacters(resolve(this.shellStateDir), 'runtime folder');

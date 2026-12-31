@@ -214,11 +214,21 @@ export class TurnReports {
   }
 
   hasSubmittedWake(session: SessionRecord, batch?: string | null): boolean {
+    return !!this.submittedWakeId(session, batch);
+  }
+
+  submittedWakeId(session: SessionRecord, batch?: string | null): string | undefined {
     const { store } = this.options;
     const key = wakeKey(session.id);
     const saved = store?.value(key);
-    if (!saved) return false;
-    const { agentSessionId, waitingSince, feedbackBatch = null, nextTurn } = JSON.parse(saved);
+    if (!saved) return;
+    const {
+      attempt,
+      agentSessionId,
+      waitingSince,
+      feedbackBatch = null,
+      nextTurn,
+    } = JSON.parse(saved);
     if (
       agentSessionId === session.agentSessionId &&
       (nextTurn
@@ -228,9 +238,8 @@ export class TurnReports {
             session.state === 'waiting' ||
             session.state === 'needs_you'))
     )
-      return batch === undefined || batch === feedbackBatch;
+      return batch === undefined || batch === feedbackBatch ? attempt : undefined;
     store?.setValue(key, null);
-    return false;
   }
 
   /** Only a Stop that ends the turn can establish a wait across restarts. */

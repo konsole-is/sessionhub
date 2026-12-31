@@ -107,20 +107,28 @@ export class Autopilot {
       .finally(() => this.pending.delete(work));
   }
 
+  reservedWake(session: SessionRecord): string | undefined {
+    const { turns } = this.options;
+    const wake = turns.submittedWakeId(session);
+    if (wake) return wake;
+    if (session.state === 'waiting' && turns.hasSubmittedResume(session.id))
+      return `dependency:${session.waitingSince}`;
+  }
+
   private occupiesSlot(session: SessionRecord): boolean {
     const { sessions, turns } = this.options;
     const { id, state } = session;
     const end = turns.turnEnd(id);
     return (
       this.options.pendingStop(id) ||
-      turns.hasSubmittedWake(session) ||
+      !!this.reservedWake(session) ||
       state === 'working' ||
       state === 'starting' ||
       (state === 'needs_you' && session.attentionKind === 'permission') ||
       // SessionStart can report idle before the agent begins its first turn.
       ((state === 'idle' || (state === 'needs_you' && session.attentionKind === 'review')) &&
         sessions.hasPendingPrompt(id)) ||
-      (state === 'waiting' && ((!!end && this.resuming.has(end)) || turns.hasSubmittedResume(id)))
+      (state === 'waiting' && !!end && this.resuming.has(end))
     );
   }
 

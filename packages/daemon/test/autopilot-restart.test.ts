@@ -193,7 +193,7 @@ describe('dependency waits across a daemon restart', () => {
       join(repo, 'queue'),
       `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n');`,
     );
-    const { id, docs, complete, set } = await waiting('codex');
+    const { id, docs, complete, set, hook, independent } = await waiting('codex');
     set(true);
     await restartDaemon();
     complete();
@@ -202,7 +202,62 @@ describe('dependency waits across a daemon restart', () => {
     await waitFor(() => queued().includes(`prerequisites of your step ${docs}`));
     expect(queued()).toContain('--thread=original --message=[sessionhub project]');
     expect(daemon.sessions.get(id)).toMatchObject({ state: 'waiting', hooksSeen: false });
+    await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+    expect(daemon.sessions.overdueStarts()).toEqual([]);
+    const step = independent();
+    await restartDaemon();
+    await waitFor(() => daemon.sessions.queueOpen(id));
+    const shown = async () => (await client.request('overview.get', { sessionId: id })).session;
+    await daemon.sessions.expireStarts(Date.now());
+    expect(await shown()).toMatchObject({ state: 'waiting', attention: 'Parser' });
+    await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+    expect((await shown()).attention).toMatch(/holds a project slot/i);
+    await hook('SessionStart');
+    await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+    expect(await shown()).toMatchObject({ state: 'needs_you', attentionKind: 'startup' });
+    expect(daemon.sessions.get(id)).toMatchObject({ state: 'waiting', attention: 'Parser' });
+    expect(step().sessionId).toBeNull();
+    expect(queued().split('--message=')).toHaveLength(2);
+    await hook('UserPromptSubmit');
+    expect(daemon.sessions.overdueStarts()).toEqual([]);
+    await hook('Stop');
+    await waitFor(() => !!step().sessionId);
   });
+
+  it.each(['idle', 'waiting'] as const)(
+    'warns only about a restored Codex project wake while %s',
+    async (state) => {
+      const { id, hook, end } = await waiting('codex');
+      if (state === 'idle') await hook('Interrupt');
+      else await end(false);
+      const reserve = () => daemon.sessions.projectWakes!().reserveWake(id, 'feedback');
+      expect(reserve()).toBeTypeOf('function');
+      await restartDaemon();
+      await waitFor(() => daemon.sessions.queueOpen(id));
+      await hook('SessionStart');
+      const current = daemon.sessions.get(id);
+      expect(current.state).toBe(state);
+      await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+      const review = {
+        ...current,
+        state: 'needs_you' as const,
+        attentionKind: 'review' as const,
+        attention: 'Review?',
+        waitingSince: null,
+      };
+      expect(daemon.sessions.asShown([review])).toEqual([review]);
+      const shown = async () =>
+        (await client.request('sessions.list', {})).find((s) => s.id === id)!;
+      expect(await shown()).toMatchObject({ state: 'needs_you', attentionKind: 'startup' });
+      expect(daemon.sessions.overdueStarts()[0]?.attention).toMatch(/holds a project slot/i);
+      expect(daemon.sessions.get(id)).toEqual(current);
+      if (state === 'idle') await hook('Interrupt');
+      else daemon.store.updateSession(id, { waitingSince: current.waitingSince! + 1 });
+      expect(reserve()).toBeTypeOf('function');
+      expect(daemon.sessions.overdueStarts()).toEqual([]);
+      expect((await shown()).state).toBe(state);
+    },
+  );
 
   it('resumes once after the same conversation reconnects and the owner enables autopilot', async () => {
     const { docs, hook, complete, set, output, restart } = await waiting();
